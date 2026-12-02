@@ -11,10 +11,10 @@ export const CODE_ALPHABET = '23456789abcdefghjkmnpqrstvwxyz';
 const CODE_RE = /^[2-9a-hjkmnp-tv-z]{6}$/i;
 export const isLinkCode = (s) => CODE_RE.test(String(s || ''));
 
+// Each letter equally likely (a byte % 30 favoured the first 16).
 export function newCode() {
-  const bytes = crypto.randomBytes(6);
   let out = '';
-  for (const b of bytes) out += CODE_ALPHABET[b % 30];
+  for (let i = 0; i < 6; i++) out += CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)];
   return out;
 }
 
