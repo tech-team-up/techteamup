@@ -123,6 +123,11 @@ else
 fi
 VERSION="$(git -C "$APP_DIR" rev-parse --short HEAD 2>/dev/null || echo "$REF")"
 
+missing_tools=""
+for t in ffmpeg pdftoppm; do command -v "$t" >/dev/null || missing_tools="$missing_tools $t"; done
+if [ -n "$missing_tools" ]; then
+  say "Recommended:$missing_tools not found. Install ffmpeg and poppler-utils with your package manager so PDFs open as pages and videos and voice notes get previews (docs/install.md)."
+fi
 say "Installing its packages (a minute or two the first time)"
 # Ready-built native modules, so no compiler is needed (scripts/check-native.js says why).
 (cd "$APP_DIR" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null) || die "npm could not install the packages (above). Run the script again; if it fails the same way, see docs/install.md"
