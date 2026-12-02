@@ -1,0 +1,16 @@
+import { createLater } from "../../src/later.js";
+import { createApp } from '../../src/server.js';
+import { createAsk } from '../../src/ask.js';
+import { createHermes } from '../../src/agents/hermes/client.js';
+import { openDb, importSeed } from '../../src/db.js';
+import { createTaskService } from '../../src/tasks.js';
+import { seed, quiet } from '../helpers.js';
+const db = openDb(process.env.TEST_DB);
+importSeed(db, seed);
+const adapter = createHermes({ url: process.env.TEST_HERMES, key: 'test', log: quiet, retryBaseMs: 5 });
+const tasks = createTaskService({ db, adapter, baseUrl: 'http://test', log: quiet, telegram: { send: async () => {} } });
+const ask = createAsk({ db, adapter, baseUrl: 'http://test', log: quiet, pollMs: 10, retryMs: 20 });
+ask.resume();
+const later = createLater({ db, ask, tasks, log: quiet, everyMs: 30, onChange: (kind, taskId) => kind === "message" ? tasks.changed(taskId) : tasks.hub.emit("any", { type: "later" }) });
+later.start();
+const server = createApp({ db, adapter, tasks, ask, later, log: quiet, mcpToken: 'test' }).listen(Number(process.env.TEST_PORT || 0), '127.0.0.1', () => process.send({ port: server.address().port }));

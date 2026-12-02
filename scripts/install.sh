@@ -1,0 +1,243 @@
+#!/usr/bin/env bash
+# TechTeamUp installer. Installs or updates TechTeamUp for the current user and runs it as a service.
+#
+#   curl -fsSL https://raw.githubusercontent.com/tech-team-up/techteamup/main/scripts/install.sh | bash
+#
+# Run it again at any time to update: your settings and data are kept. Nothing needs root: Node.js
+# is downloaded into the install's own folder when the system's is missing or older than 22.
+#
+# Options (flags, or the TTU_* variables of the same name):
+#   --name NAME      a name for this install (default techteamup): its folder, config and service
+#   --port PORT      the port it listens on (default 3140)
+#   --host HOST      the address it listens on (default 0.0.0.0, every network interface; use
+#                    127.0.0.1 when a proxy on this machine puts HTTPS in front of it)
+#   --url URL        its public address, e.g. https://tasks.example.com (default: set in the setup)
+#   --repo REPO      where the code comes from (a git URL or path; default the public repo)
+#   --ref REF        the branch or tag (default main)
+#   --no-service     install only; print how to start it instead of making a service
+#
+# Linux with systemd runs it as a user service (systemctl --user). Elsewhere it is installed and you
+# are told how to start it; on macOS and Windows the container image is the easy route (docs/install.md).
+set -euo pipefail
+
+# All of it in one function, called on the last line: piped into bash, the whole script is read
+# before anything runs (a command reading standard input can't swallow the rest of it).
+main() {
+NAME="${TTU_NAME:-techteamup}"
+PORT="${TTU_PORT:-3140}"
+HOST="${TTU_HOST:-0.0.0.0}"
+URL="${TTU_URL:-}"
+REPO="${TTU_REPO:-https://github.com/tech-team-up/techteamup.git}"
+REF="${TTU_REF:-main}"
+SERVICE=1
+NODE_MAJOR=22
+PORT_GIVEN="${TTU_PORT:+1}"
+
+say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
+note() { printf '    %s\n' "$*"; }
+die() { printf '\033[31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --name) NAME="${2:?--name needs a value}"; shift 2 ;;
+    --port) PORT="${2:?--port needs a value}"; PORT_GIVEN=1; shift 2 ;;
+    --host) HOST="${2:?--host needs a value}"; shift 2 ;;
+    --url) URL="${2:?--url needs a value}"; shift 2 ;;
+    --repo) REPO="${2:?--repo needs a value}"; shift 2 ;;
+    --ref) REF="${2:?--ref needs a value}"; shift 2 ;;
+    --no-service) SERVICE=0; shift ;;
+    -h|--help) sed -n '2,22p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option $1 (try --help)" ;;
+  esac
+done
+
+[[ "$NAME" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || die "--name: lowercase letters, digits and dashes, starting with a letter"
+[[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "--port: a number from 1 to 65535"
+if [ -n "$URL" ]; then [[ "$URL" =~ ^https?://[^/]+/?$ ]] || die "--url: an address like https://tasks.example.com"; URL="${URL%/}"; fi
+[ "$(id -u)" -ne 0 ] || die "run this as the user who will own TechTeamUp, not as root"
+[ -d "$REPO" ] && REPO="file://$(cd "$REPO" && pwd)"
+export NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_FUND=false
+for c in curl tar; do command -v "$c" >/dev/null || die "$c is needed (install it with your package manager)"; done
+
+HOME_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/$NAME"
+APP_DIR="$HOME_DIR/app"
+DATA_DIR="$HOME_DIR/data"
+NODE_DIR="$HOME_DIR/node"
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/$NAME"
+ENV_FILE="$CONF_DIR/app.env"
+MARK="# Made by the TechTeamUp install script."
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+
+# Another TechTeamUp (set up by hand) may already use this config folder: never take it over.
+if [ -f "$ENV_FILE" ] && ! grep -qF "$MARK" "$ENV_FILE"; then
+  die "$ENV_FILE belongs to a TechTeamUp set up another way. Install this one under another name: --name techteamup2"
+fi
+
+# --- Node.js ---------------------------------------------------------------------------------------
+node_ok() { "$1" -e "process.exit(+process.versions.node.split('.')[0] >= $NODE_MAJOR ? 0 : 1)" 2>/dev/null; }
+NODE=""
+if [ -x "$NODE_DIR/bin/node" ] && node_ok "$NODE_DIR/bin/node"; then NODE="$NODE_DIR/bin/node"
+elif command -v node >/dev/null && node_ok "$(command -v node)"; then NODE="$(command -v node)"
+fi
+if [ -z "$NODE" ]; then
+  case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) die "no Node.js $NODE_MAJOR+ here: install it, then run this again" ;; esac
+  case "$(uname -m)" in x86_64|amd64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) die "no Node.js $NODE_MAJOR+ for $(uname -m): install it, then run this again" ;; esac
+  say "Downloading Node.js $NODE_MAJOR (only for TechTeamUp, in $NODE_DIR)"
+  base="https://nodejs.org/dist/latest-v$NODE_MAJOR.x"
+  tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+  curl -fsSL "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
+  file="$(grep -oE "node-v[0-9.]+-$os-$arch\.tar\.gz" "$tmp/SHASUMS256.txt" | head -1)"
+  [ -n "$file" ] || die "no Node.js download found for $os-$arch"
+  curl -fsSL "$base/$file" -o "$tmp/$file"
+  (cd "$tmp" && grep " $file\$" SHASUMS256.txt | sha256sum -c --status) || die "the Node.js download did not match its checksum"
+  rm -rf "$NODE_DIR" && mkdir -p "$NODE_DIR"
+  tar -xzf "$tmp/$file" -C "$NODE_DIR" --strip-components=1
+  NODE="$NODE_DIR/bin/node"
+fi
+NODE_BIN="$(dirname "$NODE")"
+export PATH="$NODE_BIN:$PATH"
+note "Node.js $("$NODE" -v) at $NODE"
+
+# --- The code ---------------------------------------------------------------------------------------
+mkdir -p "$HOME_DIR" "$DATA_DIR" "$CONF_DIR"
+# Only this user can read the install: its database, keys and settings.
+chmod 700 "$HOME_DIR" "$DATA_DIR" "$CONF_DIR"
+UPDATE=0
+if [ -d "$APP_DIR/.git" ]; then
+  UPDATE=1
+  say "Updating TechTeamUp in $APP_DIR"
+  command -v git >/dev/null || die "git is needed to update (install it with your package manager)"
+  git -C "$APP_DIR" fetch --quiet --depth 1 origin "$REF"
+  git -C "$APP_DIR" reset --quiet --hard FETCH_HEAD
+elif command -v git >/dev/null; then
+  say "Downloading TechTeamUp into $APP_DIR"
+  rm -rf "$APP_DIR"
+  git clone --quiet --depth 1 --branch "$REF" "$REPO" "$APP_DIR"
+else
+  [[ "$REPO" =~ ^https://github\.com/([^/]+)/([^/.]+)(\.git)?$ ]] || die "git is needed to download from $REPO"
+  say "Downloading TechTeamUp into $APP_DIR (no git here: updates will download it again)"
+  rm -rf "$APP_DIR.new" && mkdir -p "$APP_DIR.new"
+  curl -fsSL "https://codeload.github.com/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/tar.gz/$REF" | tar -xz -C "$APP_DIR.new" --strip-components=1
+  [ -d "$APP_DIR" ] && UPDATE=1
+  rm -rf "$APP_DIR" && mv "$APP_DIR.new" "$APP_DIR"
+fi
+VERSION="$(git -C "$APP_DIR" rev-parse --short HEAD 2>/dev/null || echo "$REF")"
+
+say "Installing its packages (a minute or two the first time)"
+# Ready-built native modules, so no compiler is needed (scripts/check-native.js says why).
+(cd "$APP_DIR" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null) || die "npm could not install the packages (above). Run the script again; if it fails the same way, see docs/install.md"
+(cd "$APP_DIR" && "$NODE" scripts/check-native.js >/dev/null) || die "its packages don't run on this machine (above): see docs/install.md, or use the container image"
+
+# --- Settings ---------------------------------------------------------------------------------------
+# Only what the app needs to start. Its secrets are made on first start beside the database, and
+# everything else (the agent, alerts, names) is set in the app.
+if [ ! -f "$ENV_FILE" ]; then
+  umask 077
+  {
+    echo "$MARK"
+    echo "# Most settings are in the app (Account > Admin settings). This file is only where it runs; see .env.example."
+    echo "PORT=$PORT"
+    echo "HOST=$HOST"
+    echo "DB_PATH=$DATA_DIR/techteamup.db"
+    echo "BACKUP_DIR=$HOME_DIR/backups"
+    echo "CONFIG_DIR=$CONF_DIR"
+    [ -n "$URL" ] && echo "APP_BASE_URL=$URL"
+  } > "$ENV_FILE"
+  umask 022
+  note "Settings: $ENV_FILE"
+else
+  # An update keeps the file; a flag given now still changes its line.
+  setline() { if grep -q "^$1=" "$ENV_FILE"; then sed -i.bak "s|^$1=.*|$1=$2|" "$ENV_FILE" && rm -f "$ENV_FILE.bak"; else echo "$1=$2" >> "$ENV_FILE"; fi; }
+  [ -n "$PORT_GIVEN" ] && setline PORT "$PORT" || true
+  setline CONFIG_DIR "$CONF_DIR"
+  [ -n "$URL" ] && setline APP_BASE_URL "$URL" || true
+  PORT="$(sed -n 's/^PORT=//p' "$ENV_FILE" | tail -1)"; PORT="${PORT:-3140}"
+fi
+chmod 600 "$ENV_FILE"
+
+# --- The service ------------------------------------------------------------------------------------
+health() { curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; }
+START_CMD="cd '$APP_DIR' && set -a && . '$ENV_FILE' && set +a && '$NODE' src/server.js"
+if [ "$SERVICE" = 1 ] && command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+  if [ "$UPDATE" = 0 ] && health; then die "something already answers on port $PORT: pick another with --port"; fi
+  say "Setting it up as a service: $NAME (systemctl --user)"
+  mkdir -p "$UNIT_DIR"
+  cat > "$UNIT_DIR/$NAME.service" <<EOF
+[Unit]
+Description=TechTeamUp ($NAME)
+After=network-online.target
+
+[Service]
+WorkingDirectory=$APP_DIR
+EnvironmentFile=$ENV_FILE
+ExecStart=$NODE src/server.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+EOF
+  cat > "$UNIT_DIR/$NAME-backup.service" <<EOF
+[Unit]
+Description=TechTeamUp ($NAME) nightly database backup
+
+[Service]
+Type=oneshot
+WorkingDirectory=$APP_DIR
+EnvironmentFile=$ENV_FILE
+ExecStart=$NODE scripts/backup.js
+EOF
+  cat > "$UNIT_DIR/$NAME-backup.timer" <<EOF
+[Unit]
+Description=TechTeamUp ($NAME) nightly database backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=900
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl --user daemon-reload
+  systemctl --user enable --quiet "$NAME.service" "$NAME-backup.timer"
+  systemctl --user restart "$NAME.service"
+  systemctl --user start "$NAME-backup.timer"
+  # Keep running after logging out, and start when the machine starts.
+  if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null || echo no)" != yes ]; then
+    loginctl enable-linger "$USER" 2>/dev/null || note "To keep it running after you log out, ask an admin to run: sudo loginctl enable-linger $USER"
+  fi
+  for _ in $(seq 1 60); do health && break; sleep 1; done
+  health || { journalctl --user -u "$NAME" -n 30 --no-pager 2>/dev/null || true; die "it did not start (the log is above)"; }
+  LOGS="journalctl --user -u $NAME -f"
+else
+  [ "$SERVICE" = 1 ] && note "No systemd user services here, so it is not set up as a service."
+  say "Installed. Start it with:"
+  note "$START_CMD"
+  note "(or run it in Docker instead: docs/install.md)"
+  exit 0
+fi
+
+# --- Done ---------------------------------------------------------------------------------------------
+say "TechTeamUp $VERSION is running on port $PORT"
+CODE="$(cat "$DATA_DIR/setup-code" 2>/dev/null || true)"
+if [ -n "$CODE" ]; then
+  if [ -n "$URL" ]; then at=("$URL"); else
+    at=("http://localhost:$PORT")
+    if [ "$HOST" != 127.0.0.1 ]; then
+      for ip in $(hostname -I 2>/dev/null || true); do [[ "$ip" =~ ^[0-9.]+$ ]] && at+=("http://$ip:$PORT"); done
+    fi
+  fi
+  echo
+  echo "  Finish setting it up in your browser:"
+  for a in "${at[@]}"; do echo "    $a/setup?code=$CODE"; done
+  echo
+  note "The code works once, to create your admin login. Phone notifications need HTTPS in front of it (docs/install.md)."
+else
+  note "Open it at ${URL:-http://localhost:$PORT}"
+fi
+note "Logs: $LOGS"
+note "Update: run this script again. Your data is in $DATA_DIR."
+}
+
+main "$@"

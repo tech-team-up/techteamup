@@ -1,0 +1,28 @@
+name: Bug report
+description: Something doesn't work the way it should
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What you did
+      description: The steps, so we can do the same.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What you expected, and what happened instead
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Version
+      description: Open /api/version on your install.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Agent, device and browser
+      description: e.g. Hermes Agent, Android phone, Chrome
+  - type: markdown
+    attributes:
+      value: Leave out passwords, keys and anyone's personal details. Security problems go privately (see SECURITY.md), never in an issue.

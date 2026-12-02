@@ -1,0 +1,17 @@
+[Unit]
+Description=TechTeamUp transcription (its own Whisper, for voice notes)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/projects/techteamup/transcribe
+# Its own settings (the app's env file keeps only the app's own secrets).
+EnvironmentFile=%h/.config/techteamup/transcribe.env
+ExecStart=%h/projects/techteamup/transcribe/.venv/bin/python server.py
+Restart=always
+RestartSec=5
+# Typing up uses the CPU in bursts; the app always comes first.
+Nice=10
+MemoryMax=4G
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,21 @@
+{
+  "_note": "Example workspaces (brands), tags and routines (repeating jobs) for a made-up company. Imported once on first start; after that the app's database is the source of truth and the assistant manages the tags. Copy to your config directory (SEED_PATH) and edit before the first start. Tag kinds: brand and work (a type of work). A brand's icon and colour are optional (the names tag_set lists). A routine's project (a client, event, site or ongoing responsibility) goes in project; without one it goes in its brand's Other.",
+  "brands": [
+    { "key": "SC", "name": "Sample Co", "icon": "briefcase", "colour": "blue" },
+    { "key": "HC", "name": "Harbour Coffee", "icon": "utensils", "colour": "teal" },
+    { "key": "LL", "name": "Lumen Lighting", "icon": "bag", "colour": "orange" },
+    { "key": "ME", "name": "Personal", "icon": "user", "colour": "red" },
+    { "key": "SYS", "name": "Systems", "icon": "cpu", "colour": "slate" }
+  ],
+  "tags": [
+    { "name": "SEO", "kind": "work" },
+    { "name": "Web design", "kind": "work" },
+    { "name": "Social media", "kind": "work" },
+    { "name": "Content", "kind": "work" },
+    { "name": "Hosting", "kind": "work" }
+  ],
+  "task_types": [
+    { "cron_job_id": "000000000001", "brand": "SYS", "tags": ["Hosting"], "name": "Nightly health check" },
+    { "cron_job_id": "000000000002", "brand": "SC", "tags": ["Content"], "project": "Press", "name": "Journalist requests" }
+  ]
+}

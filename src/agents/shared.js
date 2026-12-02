@@ -1,0 +1,202 @@
+// Helpers any agent adapter can use (docs/agent-adapters.md): telling an outage from a refusal, reporting
+// an outage once, and the one queue for the agent's run slots. Nothing here knows which agent.
+
+// The agent down or restarting (bad gateway, connection refused or reset, no answer in time), as
+// opposed to a request it answered with an error. Callers stop their pass on this instead of
+// logging every remaining item: the adapter reports the outage once (createOutage).
+export const UNREACHABLE_STATUS = [502, 503, 504];
+export function isUnreachable(e) {
+  if (!e) return false;
+  if (e.unreachable) return true;
+  if (e.status) return UNREACHABLE_STATUS.includes(e.status);
+  return e.name === 'TimeoutError' || e.name === 'AbortError' || (e.name === 'TypeError' && /fetch failed/i.test(e.message || ''));
+}
+
+// The agent no longer holds this session (deleted, e.g. a routine run's fork session pruned): a
+// known, permanent state, not a fault. Callers say so or drop the work quietly. An
+// adapter says so by throwing with gone: true (or status 404 and the code session_not_found in its
+// message). Any other 404 (a missing route after an upgrade) is still a fault.
+export function isSessionGone(e) {
+  return e?.gone === true || (e?.status === 404 && /session_not_found/.test(e?.message || ''));
+}
+
+// What actually went wrong under undici's bare "fetch failed": the cause (ECONNREFUSED,
+// UND_ERR_CONNECT_TIMEOUT, other side closed, ...).
+export function causeOf(e) {
+  const c = e?.cause;
+  if (!c) return '';
+  const inner = c.errors?.length ? c.errors[0] : c;
+  const code = inner.code || c.code || '';
+  const msg = inner.message || c.message || '';
+  if (!msg) return code;
+  return code && !msg.includes(code) ? `${code}: ${msg}` : msg;
+}
+
+// One outage, one entry (any agent or service the app calls): failures within graceMs of the last good answer (a planned restart takes
+// a few seconds) are no error at all; a longer one is logged once when it passes graceMs, and its
+// end once as a plain log line.
+export function createOutage({ name = 'The agent', log = console, graceMs = 60_000, now = Date.now } = {}) {
+  let since = null;
+  let lastOk = 0;
+  let last = null;
+  let reported = false;
+  const secs = () => Math.round((now() - since) / 1000);
+  return {
+    down(err, startedAt = now()) {
+      const from = Math.max(startedAt, lastOk);
+      since = since == null ? from : Math.min(since, from);
+      last = err;
+      if (!reported && now() - since >= graceMs) {
+        reported = true;
+        log.error(`${name} unreachable for ${secs()}s (last error: ${err?.message || err})`);
+      }
+    },
+    up() {
+      lastOk = now();
+      if (since == null) return;
+      if (reported) log.log(`${name} reachable again after ${secs()}s`);
+      since = null;
+      last = null;
+      reported = false;
+    },
+    state: () => ({ down: since != null, since, reported, last: last?.message || null }),
+  };
+}
+
+// Who gets a run slot first when the agent is full. An agent takes a limited number of runs at once
+// and refuses the next with status 429 (Hermes: gateway.api_server.max_concurrent_runs, default 10);
+// every run the app starts (owner asks, task turns, reviews) and every step-label completion takes
+// one of those slots.
+//   owner      - the owner's own words: an ask, a task's first run, a message. Waits for a slot, first in line.
+//   work       - a task carrying on by itself (results back, continue, nudge). Waits, behind the owner.
+//   background - reviews and step labels. Never waits and never takes a slot while anything above
+//                is waiting or the agent has just said it is full: it is told "busy" at once (busyError)
+//                and its own scheduler tries again later.
+//   now        - a turn the owner let through with Run now: first of all, the moment the
+//                agent has a slot. A waiting start becomes one when Run now is pressed while it waits.
+export const PRIORITY = { now: -1, owner: 0, work: 1, background: 2 };
+
+export function busyError(why) {
+  const e = new Error(`The agent is at its limit of concurrent runs (${why})`);
+  e.status = 429;
+  e.busy = true;
+  return e;
+}
+
+export const abortError = (signal) => signal.reason instanceof Error ? signal.reason : Object.assign(new Error('stopped while waiting for a run slot'), { name: 'AbortError' });
+
+// One queue for the agent's run slots, shared by every caller in the app. A 429 starts a shared
+// back-off (baseMs doubling to maxMs, reset by any start that gets through or a run of ours
+// ending); waiting callers then try one at a time in priority order, so the owner's words start the
+// moment a slot frees. A waiting caller waits as long as it takes (a run slot is freed when some
+// run ends, which can be minutes): giving up after a fixed number of retries is what lost the
+// owner's asks. Its signal (an ask cancelled, the app stopping) ends the wait.
+export function createRunGate({ baseMs = 2000, maxMs = 15_000, tickMs = 250, now = Date.now } = {}) {
+  const waiters = [];
+  let seq = 0;
+  let busyUntil = 0;
+  let delay = 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const full = () => {
+    delay = delay ? Math.min(maxMs, delay * 2) : baseMs;
+    busyUntil = now() + delay;
+  };
+  const free = () => {
+    delay = 0;
+    busyUntil = 0;
+  };
+  // The agent full (429), or for the owner's and the app's own work, the agent not answering at all
+  // (restarting, draining before a restart, a timeout): both are waited out in this one queue, so
+  // when it is back the owner's words go first and work follows. A background start is
+  // refused at once instead (its own scheduler tries again).
+  const refused = (e, p) => e?.status === 429 || (p !== PRIORITY.background && isUnreachable(e));
+  async function attempt(fn, p) {
+    try {
+      const r = await fn();
+      free();
+      return { ok: true, r };
+    } catch (e) {
+      if (!refused(e, p)) throw e;
+      full();
+      if (e.status === 429) e.busy = true;
+      return { ok: false, e };
+    }
+  }
+
+  // urgent(): true once the owner pressed Run now on the turn, so a start already waiting moves to the front.
+  async function run(priority, fn, { signal, onWait, urgent = null } = {}) {
+    const p = PRIORITY[priority] ?? PRIORITY.work;
+    const isUrgent = () => {
+      try {
+        return !!urgent?.();
+      } catch {
+        return false;
+      }
+    };
+    if (signal?.aborted) throw abortError(signal);
+    if (p === PRIORITY.background) {
+      if (waiters.length) throw busyError('owner work is waiting for a slot');
+      if (now() < busyUntil) throw busyError('backing off after a refusal');
+      const a = await attempt(fn, p);
+      if (a.ok) return a.r;
+      throw a.e;
+    }
+    if (!waiters.length && now() >= busyUntil) {
+      const a = await attempt(fn, p);
+      if (a.ok) return a.r;
+    }
+    const me = { p, seq: seq++ };
+    waiters.push(me);
+    waiters.sort((x, y) => x.p - y.p || x.seq - y.seq);
+    try {
+      onWait?.();
+    } catch {
+      // the caller's notice is best effort
+    }
+    try {
+      for (;;) {
+        while (waiters[0] !== me || now() < busyUntil) {
+          if (signal?.aborted) throw abortError(signal);
+          if (me.p !== PRIORITY.now && isUrgent()) {
+            me.p = PRIORITY.now;
+            waiters.sort((x, y) => x.p - y.p || x.seq - y.seq);
+            continue;
+          }
+          await sleep(waiters[0] === me ? Math.max(1, Math.min(tickMs, busyUntil - now())) : tickMs);
+        }
+        if (signal?.aborted) throw abortError(signal);
+        const a = await attempt(fn, p);
+        if (a.ok) return a.r;
+      }
+    } finally {
+      waiters.splice(waiters.indexOf(me), 1);
+    }
+  }
+
+  return {
+    run,
+    // One of our runs ended, so a slot is probably free: waiting callers try again at once.
+    freed: free,
+    state: () => ({ waiting: waiters.length, busy_for_ms: Math.max(0, busyUntil - now()) }),
+  };
+}
+
+// Longest wait between a start's retries after a server error.
+export const RETRY_MAX_MS = 30_000;
+export const abortableSleep = (ms, signal) =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(abortError(signal));
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+    };
+    const stop = () => {
+      done();
+      reject(abortError(signal));
+    };
+    const timer = setTimeout(() => {
+      done();
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', stop, { once: true });
+  });

@@ -1,0 +1,13 @@
+[Unit]
+Description=TechTeamUp (task workspace for a Hermes Agent)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/projects/techteamup
+EnvironmentFile=%h/.config/techteamup/app.env
+ExecStart=/usr/bin/node src/server.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,3225 @@
+import { dashboardData, findWorkspace, workspaceById, workspaceData, workspaceIdOfChat } from './dashboard.js';
+import { refreshLooks, workspaceIcon } from './workspaces.js';
+import { createLinkNames, sshDriveNames, youtubeNames } from './linknames.js';
+import { createVoice } from './voice.js';
+import { showTests, TESTS_COOKIE, withTests } from './testview.js';
+import crypto from 'node:crypto';
+import express from 'express';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execSync } from 'node:child_process';
+import zlib from 'node:zlib';
+import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
+import { findBrand, findTag, getMeta, getTask, getTaskById, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { createAsk } from './ask.js';
+import { createLater } from './later.js';
+import { labelSends, sendNote, sendsFor } from './sends.js';
+import { createAppFeedback } from './appfeedback.js';
+import { checkRuns, createWorkers } from './workers.js';
+import { sshProcShow, sshProcsReader, sshProgressReader, sshTurnsReader, sshUnitReader } from './procs.js';
+import { createNotifier, deviceName } from './notify.js';
+import { saveQuiet, isQuiet } from './quiet.js';
+import { ALERT_KINDS, FOLLOW, TELEGRAM_WHEN, migrateTelegramChat, readPrefs, savePrefs } from './prefs.js';
+import { agentKey, createConnections } from './connections.js';
+import { createSecretBox, loadMasterKey } from './secretbox.js';
+import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
+import { addPerson, createAuth, safeNext, setOwner, setPassword } from './auth.js';
+import * as sv from './setupviews.js';
+import { isSessionGone, isUnreachable } from './agents/shared.js';
+import { AGENT_CONNECTIONS, agentKind, createAgent, describeAgent, limitedByRules } from './agents/index.js';
+import { createTelegram } from './telegram.js';
+import { createTaskService } from './tasks.js';
+import { createCronSync, cronRunState } from './cronsync.js';
+import { routineRunTasks, routineSkips, RUN_TASK_DAYS } from './runtasks.js';
+import { agentName as displayAgent, createRoutineCost, loadAccountAliases, createRunSync, groupRuns, liveRuns, routineOutcomes, groupTitle, mergeAccounts, periodStart, routineUsage, runTree, sshRunsReader, taskUsage, usageByAccount, usageByOwner } from './runs.js';
+import { createReview, parkedOn } from './stale.js';
+import { isSnoozed } from './snooze.js';
+import { isPaused } from './pause.js';
+import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenProject } from './projects.js';
+import { getStrategy } from './strategy.js';
+import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
+import { mcpHandler } from './mcp.js';
+import { groupSteps, isInjected, parseTranscript, refsIn, steerText, transcriptWork, unlookMade } from './timeline.js';
+import { createFiles, sshFetcher, localFetcher, PDF_PAGES, unavailable, extractFiles, ownFolder, fileKey, otherFolderTask, uploadCapBytes, DEFAULT_MEMBER_UPLOAD_GB } from './files.js';
+import { Transform } from 'node:stream';
+import { createTranscriber } from './transcribe.js';
+import { createVoiceSends } from './voicesend.js';
+import { SHARE_MAX_BYTES, SHARE_TARGET, shareTasks } from './share.js';
+import { createSearch } from './search.js';
+import { Readable } from 'node:stream';
+import { openSet } from './questions.js';
+import { createUsage, sshUsageReader } from './usage.js';
+import { nextReset } from './workhold.js';
+import { PRIORITIES, PRIORITY_LABELS, routineKey, writeLimit, writeRoutineLimit } from './slots.js';
+import { createTokenUse, sshLedgerReader } from './tokens.js';
+import { warmDb } from './dbcache.js';
+import { cachedReads } from './cachedreads.js';
+import { createUsageReporter } from './usagereport.js';
+import { createWalSync } from './walsync.js';
+import { PERIODS, tokenUsagePage } from './tokenviews.js';
+import { appStopping, markStopping } from './bridge.js';
+import { createLabeller } from './labeller.js';
+import * as v from './views.js';
+import { names, readNamesFrom, refsToTitles, setNames } from './names.js';
+import { cookieName, secureAttr } from './cookies.js';
+import { withViewer, viewer } from './viewer.js';
+import { ASSIGN, accountOwnerId, canSee, cleanName, scopeFor, isAdmin, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, person, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, taskMessages, taskPeople, visibleWorkspaces, workerOf } from './people.js';
+import { captureConsole, createErrorLog } from './errors.js';
+import { createStallWatch, createWaitSampler } from './stall.js';
+import Database from 'better-sqlite3';
+import inspector from 'node:inspector';
+import { isSelfAgent, selfAgent, setSelfAgent } from './self.js';
+import { appClock, loadClock, saveClock, zoneList } from './clock.js';
+import { createAgentKeys } from './agentkeys.js';
+import { plainHttpFromOutside } from './plainhttp.js';
+import { cspMiddleware, OPENER_POLICY, PERMISSIONS_POLICY } from './csp.js';
+import { lockDown } from './filemodes.js';
+import { baseUrlOf, chooseAlerts, cleanBaseUrl, codeOk, finishSetup, installSecrets, joinInstruction, markJoined, markOlderInstallSetUp, proofOk, saveBaseUrl, seedPathOf, setupCode, setupLogLine, setupProof, setupState, SETUP_PROOF_MS } from './firstrun.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TAB_COOKIE = 'inbox_tab';
+const PERIOD_COOKIE = 'runs_period';
+// Proof the setup link was opened with the right code (firstrun.js setupProof), for /setup only.
+const SETUP_COOKIE = 'ttu_setup';
+const cookieOf = (req, name) => {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(i + 1).trim());
+      } catch {
+        return ''; // not a cookie this app wrote
+      }
+    }
+  }
+  return '';
+};
+
+// Every file in a task, newest first: its own session, its workers' logs, and the owner's uploads.
+export async function taskFiles({ db, adapter, workers }, task, messages = null) {
+  const list = [];
+  const made = { paths: new Set(), dirs: new Set(), touched: new Set() };
+  const add = (work) => {
+    work.made.paths.forEach((p) => made.paths.add(p));
+    work.made.dirs.forEach((d) => made.dirs.add(d));
+    work.made.touched.forEach((d) => made.touched.add(d));
+  };
+  if (task.session_id) {
+    const work = transcriptWork(messages || (await adapter.messages(task.session_id).catch(() => [])));
+    add(work);
+    list.push(...work.files);
+  }
+  let ref = task.ref;
+  const exists = new Map();
+  const isTask = (r) => {
+    if (!exists.has(r)) exists.set(r, !!db.prepare('SELECT 1 FROM tasks WHERE ref = ? COLLATE NOCASE').get(r));
+    return exists.get(r);
+  };
+  for (const w of workers ? workers.list(task.id) : []) {
+    if (w.kind === 'cron_job') continue;
+    const src = await workers.source(w).catch(() => null);
+    if (!src) continue;
+    if (ref === undefined) ref = db.prepare('SELECT ref FROM tasks WHERE id = ?').get(task.id)?.ref || null;
+    const own = String(ref || '').toUpperCase();
+    const work = transcriptWork(src.msgs);
+    add(work);
+    // A file a helper made for another task: a task can start helpers to build reports for two
+    // other tasks; they work in those tasks' tmp folders and put the PDFs on those tasks' approval
+    // cards, and without this both PDFs would fill the first task's Files. A file a helper's call made in
+    // another task's work folder (tmpRefs), or handed to another task's record (handoff), belongs
+    // to that task, unless the same helper also tied it to this one. Otherwise it stays here.
+    const mine = new Set();
+    const theirs = new Map();
+    for (const f of work.files) {
+      const k = fileKey(f);
+      // Where the file itself sits says most: in this task's folder it is this task's, in another
+      // task's tmp folder that task's; otherwise the folder the call worked in, or the record it
+      // handed the file to (a helper can save shots in its own task's folder while reading another task's notes).
+      const inside = f.type === 'path' ? refsIn(f.path) : [];
+      const refs = inside.length ? inside : [f.to, ...(f.at || [])].filter(Boolean);
+      if (!refs.length) continue;
+      if (refs.includes(own) || (f.type === 'path' && ownFolder(f.path, own))) mine.add(k);
+      else {
+        const other = refs.find(isTask);
+        if (other && !theirs.has(k)) theirs.set(k, other);
+      }
+    }
+    // A helper's brief is the agent's instructions to it, not the owner's words: a file it names counts
+    // the way a tool's output does, only when it is this task's (a fix helper's brief quoted the
+    // path of another task's screenshot it was asked to keep off the card, and the card showed it).
+    // Its replies stay its own words, but a file it made for another task is left out (elsewhere).
+    for (const f of work.files) {
+      const k = fileKey(f);
+      const g = f.from === 'owner' ? { ...f, from: 'call' } : f;
+      list.push(theirs.has(k) && !mine.has(k) ? { ...g, elsewhere: theirs.get(k) } : g);
+    }
+  }
+  // A picture the task (or one of its helpers) made and later only listed is still its own.
+  unlookMade(list, made, { skip: (f) => !!f.elsewhere });
+  for (const u of db.prepare("SELECT id FROM files WHERE source = 'upload' AND task_id = ?").all(task.id)) list.push({ type: 'upload', id: u.id, ts: 0 });
+  return list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+}
+
+// Keeps a task card's image strip current: its newest images, whatever was said since.
+// A task's history up to the run going now (its steps come from the live stream). The run starts
+// at its own input, which Hermes stores a moment after the app records the start: cut at the
+// newest owner message from around then, else at the start time itself. (A fixed margin before the
+// start used to drop the end of a run that finished less than a second before the next began, so
+// a run between two others vanished from the page.) Words the owner pushed into the run (Send
+// now) and notices Hermes adds mid-turn are user rows inside the run, never where it began: cutting
+// at one put the whole run so far in the history, above the message that started it, and again in
+// the live area below. Hermes' stored rows are not always in time order (compaction
+// stores the opening messages again with their old times), so every row is looked at.
+export function beforeRun(messages, startedAt) {
+  let cut = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== 'user' || !m.timestamp || m.timestamp * 1000 < startedAt - 3000) continue;
+    const content = String(m.content || '');
+    if (steerText(content) !== null || isInjected(content)) continue;
+    cut = i;
+    break;
+  }
+  if (cut >= 0) return messages.slice(0, cut);
+  return messages.filter((m) => !m.timestamp || m.timestamp * 1000 < startedAt);
+}
+
+export async function updateStrip({ db, adapter, files, workers, changed = null }, task, messages = null) {
+  if (!files?.enabled || !task) return;
+  const ids = await files.latestImages(await taskFiles({ db, adapter, workers }, task, messages), task.id, task.ref);
+  const json = ids.length ? JSON.stringify(ids) : null;
+  // When the strip was last worked out, so a restart only looks again at tasks changed since.
+  db.prepare('UPDATE tasks SET strip_at = ? WHERE id = ?').run(Date.now(), task.id);
+  if (json === (task.recent_files || null)) return;
+  db.prepare('UPDATE tasks SET recent_files = ? WHERE id = ?').run(json, task.id);
+  // New thumbnails on the card: open lists refresh.
+  changed?.(task.id);
+}
+
+// The app's own files the service worker keeps for offline opening: every script and the stylesheet.
+export function shellFiles(dir = path.join(ROOT, 'public')) {
+  const walk = (d, pre = '') =>
+    fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'brand' ? [] : walk(path.join(d, e.name), `${pre}${e.name}/`)) : /\.(m?js|css)$/.test(e.name) && e.name !== 'sw.js' ? [`${pre}${e.name}`] : []));
+  return walk(dir).sort();
+}
+
+export function serviceWorkerScript(version, dir = path.join(ROOT, 'public')) {
+  return fs
+    .readFileSync(path.join(dir, 'sw.js'), 'utf8')
+    .replace("const BUILD = 'dev';", `const BUILD = ${JSON.stringify(String(version || 'dev'))};`)
+    .replace('const FILES = [];', `const FILES = ${JSON.stringify(shellFiles(dir))};`);
+}
+
+// Hub changes the open pages are not told about: a run's step-by-step progress
+// ('event') is for the open task's own stream; lists keep their "Now:" line current on their own
+// 15 s refresh. Sent to every page, it made each one fetch its whole list after every step (405 of
+// 456 messages in two minutes, measured live).
+export const LIST_QUIET = new Set(['event']);
+
+// TRUST_PROXY: which proxy's X-Forwarded-For says who the visitor is (their address is what the
+// login lock counts). Loopback (a proxy on this machine) unless set: a Docker or other-host proxy is
+// named by address or range ('loopback, 172.18.0.0/16'), or as a hop count ('1'). Anything Express's
+// 'trust proxy' takes; that proxy must overwrite X-Forwarded-For, never pass on the visitor's own.
+export function trustProxyOf(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return 'loopback';
+  if (/^\d+$/.test(s)) return Number(s);
+  if (s === 'true' || s === 'false') return s === 'true';
+  return s;
+}
+
+// A file the app chose (never a path from a request), sent from its own folder. res.sendFile(abs)
+// refuses any path with a dot folder in it, and the install script keeps the data in
+// ~/.local/share/<name>, so every upload, thumbnail and agent file answered 500 there. With root set,
+// send checks only the file's own name: a hidden file is still never served.
+export const sendFrom = (res, file, opts = {}) => res.sendFile(path.basename(file), { ...opts, root: path.dirname(file) });
+
+export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null }) {
+  // Connections: main() passes the app's own (sealed with its master key); tests get one
+  // with a throwaway key.
+  connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
+  // Urgent requests; main() passes the one its timers run, tests get their own.
+  urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
+  const app = express();
+  app.disable('x-powered-by');
+  // Search: one search over everything, answering as the owner types. Its index fills
+  // itself a slice at a time soon after start-up.
+  const searcher = createSearch({ db, log });
+  setTimeout(() => db.open && searcher.warm(), 1500).unref?.();
+  const searchIcons = (results) => {
+    const icons = {};
+    for (const r of results) if (r.brand && !icons[r.brand]) icons[r.brand] = workspaceIcon(r.brand);
+    return icons;
+  };
+  // Workspace icons and colours for this request's pages.
+  app.use((req, res, next) => { refreshLooks(db); next(); });
+  // Every request's start and end, so a freeze is recorded with the page it happened during.
+  if (stalls) app.use(stalls.middleware);
+  // No page of the app may be framed by another site (every app on this host is same-site to it),
+  // nothing is sniffed into another type, and links out carry no task URLs.
+  // Scripts run only from the app and its own nonce-marked inline script (csp.js); the microphone
+  // only for the app, no camera, location, payments or USB, and no window shared with another site.
+  app.use((req, res, next) => {
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', PERMISSIONS_POLICY);
+    res.setHeader('Cross-Origin-Opener-Policy', OPENER_POLICY);
+    cspMiddleware(req, res, next);
+  });
+  app.set('trust proxy', trustProxyOf(trustProxy));
+  // A release restart. server.close() stops new connections, but in Node a connection that is
+  // busy at that moment stays kept-alive afterwards and goes on answering whatever the proxy
+  // sends down it, until the process exits: pages then got "up for an hour" from the old
+  // process mid-restart and logged the restart's 502s as faults. So every answer
+  // written once shutdown has begun, including one that was already in progress, closes its
+  // connection, and the proxy finds the new process instead.
+  app.use((req, res, next) => {
+    const writeHead = res.writeHead;
+    res.writeHead = function (...args) {
+      if (appStopping() && !this.headersSent) this.setHeader('Connection', 'close');
+      return writeHead.apply(this, args);
+    };
+    next();
+  });
+  // Pages and JSON go gzipped to browsers that take it: a task page is 200-400KB of HTML,
+  // about a tenth of that compressed, which matters on a phone. Live streams (res.write) and
+  // files (sendFile) are left as they are.
+  app.use((req, res, next) => {
+    if (!/\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) return next();
+    const send = res.send.bind(res);
+    res.send = (body) => {
+      if (typeof body !== 'string' || body.length < 2048 || res.getHeader('Content-Encoding')) return send(body);
+      if (!res.getHeader('Content-Type')) res.type('html');
+      res.setHeader('Content-Encoding', 'gzip');
+      res.vary('Accept-Encoding');
+      return send(zlib.gzipSync(body, { level: 6 }));
+    };
+    next();
+  });
+  // Shared list renders (see /live-list): the change count they are kept against. Any
+  // change on the hub, and any owner request that can change data, makes the next list fresh, so
+  // what the owner just did shows at once. This sits before every route, so no page's POST gets
+  // past it. Agents' calls (/mcp, several a second, mostly reads) and browser error reports are
+  // left out: an agent's change is announced on the hub like any other.
+  let listGen = 0;
+  tasks.hub.on('any', () => listGen++);
+  const NOT_OWNER_CHANGE = /^\/(mcp|api\/errors)(\/|$)/;
+  // Every response says where in that count it stands (X-TTU-Gen): a read, the count when
+  // it was asked (what it shows is at least that new); an owner's change, a new count taken once its
+  // change is made, as its answer goes out. A page then never lets a list or task view asked before
+  // its own tap finished put back what the tap changed: on a busy inbox the list is fetched about once
+  // a second, so one already on its way came back after an Approve and showed the card and its
+  // button again, and the owner tapped a second time. GEN_BOOT tells a page the app restarted (the
+  // count starts again from 0).
+  const GEN_BOOT = Date.now().toString(36);
+  app.use((req, res, next) => {
+    const change = req.method !== 'GET' && req.method !== 'HEAD' && !NOT_OWNER_CHANGE.test(req.path);
+    const asked = listGen;
+    const writeHead = res.writeHead;
+    res.writeHead = function (...args) {
+      if (!this.headersSent && !this.hasHeader('X-TTU-Gen')) this.setHeader('X-TTU-Gen', `${GEN_BOOT}.${change ? ++listGen : asked}`);
+      return writeHead.apply(this, args);
+    };
+    if (change) res.on('finish', () => listGen++);
+    next();
+  });
+
+  v.setTaskTitles((ref) => taskTitleByRef(db, ref));
+  v.setAssetVersion(version);
+  // The big picture chat: the header's Call button rings about all the work through it.
+  let bigChatRef = null;
+  if (voice?.on) Promise.resolve(tasks.ensureChat?.(null)).then((c) => (bigChatRef = c?.ref || null), () => {});
+  // Hold all work: its state for the sidebar switch, with the suggested end time.
+  const holdNav = () => {
+    const u = usage?.peek() || null;
+    return { ...tasks.holdState(), suggest: nextReset(u) };
+  };
+  // Who is looking: a member sees only their own work, so the parts of the frame that are
+  // about the whole account (hold, usage, calls, other workspaces) are an admin's.
+  const member = () => viewer()?.role === 'member';
+  const viewerId = () => viewer()?.id ?? null;
+  const tagsFor = () => {
+    const ws = visibleWorkspaces(db, viewer());
+    return ws ? tagList(db).filter((t) => t.kind === 'brand' && ws.has(t.brand_id)) : tagList(db);
+  };
+  // The quick setup's state (firstrun.js): the strip above an admin's pages until it is finished.
+  const setupCfg = { dataDir: path.join(ROOT, 'data'), addressFixed: true, joinHelp: null, ...(setup || {}) };
+  const SETUP_ORDER = ['agent', 'alerts', 'join'];
+  const pushOn = () => !!db.prepare('SELECT 1 FROM push_subs LIMIT 1').get();
+  const setupNow = () => setupState(db, { agentOn: connections.on(agentKey('main')), alertsOn: pushOn() || connections.on('telegram') });
+  const setupNav = () => {
+    const s = setupNow();
+    return s.done || !s.left ? null : s;
+  };
+  // The agents' keys as they are now: an admin can replace either in Admin settings > Agents
+  // (agentkeys.js), and the old one stops working at once.
+  const mcpKey = agentKeys ? agentKeys.mcp : typeof mcpToken === 'function' ? mcpToken : () => mcpToken || '';
+  const urgentKey = agentKeys ? agentKeys.urgent : typeof urgentToken === 'function' ? urgentToken : () => urgentToken || '';
+  const joinText = () => (mcpKey() ? joinInstruction({ baseUrl: names.baseUrl, token: mcpKey(), joinHelp: setupCfg.joinHelp }) : '');
+  const nav = () => ({ hold: member() ? null : holdNav(), callRef: member() ? null : bigChatRef, urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
+  // Where a server error happened: the page or call, and the task it was about.
+  const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
+  const serverError = (req, e, kind = 'route', extra = {}) =>
+    errors?.record({ source: 'server', kind, message: e.message || String(e), stack: e.stack, where: `${req.method} ${req.route?.path || req.path}`, route: `${req.method} ${req.originalUrl}`.slice(0, 500), ref: reqRef(req), ...extra });
+
+  // Any answer of 500 or more is an error, whatever produced it.
+  if (errors) {
+    app.use((req, res, next) => {
+      res.on('finish', () => {
+        if (res.statusCode >= 500 && !res.locals.errorRecorded && req.path !== '/mcp') {
+          serverError(req, { message: `${req.method} ${req.route?.path || req.path} answered ${res.statusCode}` }, 'http', { detail: { status: res.statusCode } });
+        }
+      });
+      next();
+    });
+  }
+  const page = (res, opts) => res.type('html').send(v.layout({ nav: opts.setupPage ? { ...nav(), setup: null } : nav(), ...opts }));
+  // What a member may reach: their tasks (each checked by app.param('ref')), the files on
+  // them, search over them, the Ask box, notifications and their urgent requests. Everything else
+  // (the overview, routines, processes, usage, runs, settings, people) is an admin's.
+  const MEMBER_ROUTES = [
+    ['GET', /^\/$/], ['GET', /^\/inbox$/], ['GET', /^\/live-list$/], ['GET', /^\/events$/], ['GET', /^\/api\/tab$/],
+    ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial))?$/],
+    ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
+    ['PUT', /^\/t\/[^/]+\/upload$/], ['DELETE', /^\/uploads\/[^/]+$/],
+    ['GET', /^\/files\/(meta|[^/]+(\/(thumb|pages|page\/\d+))?)$/],
+    ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
+    ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
+    ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
+    ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
+    // My settings: every person's own.
+    ['GET', /^\/settings$/], ['POST', /^\/settings(\/test-alert)?$/],
+    ['POST', /^\/ask$/], ['PUT', /^\/ask\/upload$/], ['GET', /^\/ask\/[^/]+$/], ['POST', /^\/ask\/[^/]+\/cancel$/],
+  ];
+  const memberMay = (method, p) => MEMBER_ROUTES.some(([m, re]) => m === method && re.test(p));
+  // The agents for Admin settings, each with whether a member's runs with it rest on its rules.
+  const agentsShown = () => listAgents(db).map((a) => ({ ...a, ruleLimited: limitedByRules(a.kind) }));
+  const wantsJsonOf = (req) => req.is('json') || req.accepts(['html', 'json']) === 'json';
+  function refuse(req, res, why, status = 403) {
+    if (req.method === 'GET' && !wantsJsonOf(req)) return res.status(status).type('html').send(v.layout({ nav: nav(), title: 'Not for you', page: 'wide', wide: v.notFound(why) }));
+    return res.status(status).json({ error: why });
+  }
+  // The task's owner, or an admin: answers its questions, approves it, snoozes or pauses it.
+  const ownsOrAdmin = (req, task) => !req.user || isAdmin(req.user) || (task && ownerIdOf(db, task) === req.user.id);
+  const missing = (res, what) => res.status(404).type('html').send(v.layout({ nav: nav(), title: 'Not found', page: 'wide', wide: v.notFound(what) }));
+  // The tag filter from ?tags=a,b (slugs or names); unknown ones (an old link) are dropped.
+  const activeTags = (raw) => {
+    const out = [];
+    for (const s of String(raw || '').split(',')) {
+      const t = s.trim() && findTag(db, s);
+      if (t && !out.some((x) => x.id === t.id)) out.push(t);
+    }
+    return out;
+  };
+  const slugsOf = (active) => active.map((t) => t.slug);
+  // Live "Now:" line for anything the assistant is running, including a Done task the owner just picked up again.
+  // Where each task waiting for a run slot stands in the line, read once per render.
+  const linePlaces = () => {
+    const line = new Map((tasks.slots?.queue() || []).map((w) => [w.taskId, w]));
+    return (t) => line.get(t.id) || null;
+  };
+  // Routine runs waiting in the same line; with tags chosen, only those routines.
+  const lineRoutines = (active = []) => {
+    const ws = (tasks.slots?.queue() || []).filter((w) => w.routine);
+    if (!active.length || !ws.length) return ws;
+    const ids = new Set(routineRows(active).map((t) => t.id));
+    return ws.filter((w) => ids.has(w.routine.typeId));
+  };
+  // Every task waiting in line, whatever its status (a Done or Review task the owner wrote
+  // to waits as Done until its turn starts), within the tags chosen: the In line lists draw from the
+  // line itself, so no place in it is counted but not shown.
+  const lineTasks = (active = []) => {
+    const ids = (tasks.slots?.queue() || []).filter((w) => !w.routine).map((w) => w.taskId).filter(Number.isFinite);
+    return ids.length ? listTasks(db, { tags: slugsOf(active), ids, limit: ids.length }) : [];
+  };
+  const nowOf = (t) => (t.global_held_since ? null : t.status === 'working' || tasks.activeRun(t.id) ? tasks.currentStep(t.id) || (tasks.activeRun(t.id) ? 'getting started' : null) : null);
+
+  // Voice calls: the voice service's own API (its key, loopback).
+  voice?.routes(app);
+
+  // Test tasks show only to a browser that opted in (an automated check's own login).
+  app.use((req, res, next) => withTests(cookieOf(req, cookieName(TESTS_COOKIE)) === '1', next));
+
+  // Everything needs a login except the MCP endpoint, the version check and what the
+  // login page and installed app need to load.
+  if (auth) {
+    app.use(auth.middleware);
+    // Who is looking, for every list, count and badge in this request (viewer.js).
+    app.use((req, res, next) => withViewer(req.user || null, next));
+    // A member reaches only their tasks and what working on them needs; the rest is an admin's.
+    app.use((req, res, next) => {
+      if (req.user?.role !== 'member') return next();
+      const m = req.method === 'HEAD' ? 'GET' : req.method;
+      if (memberMay(m, req.path)) return next();
+      return refuse(req, res, 'Only an admin can open this.');
+    });
+    // Any task by its ref: a member sees only the ones they may (people.js canSee).
+    app.param('ref', (req, res, next, ref) => {
+      if (req.user?.role !== 'member') return next();
+      const t = getTask(db, ref);
+      if (t && canSee(db, req.user, t)) return next();
+      if (req.method === 'GET' && req.accepts(['html', 'json']) === 'html') return missing(res, `No task ${ref}.`);
+      return res.status(404).json({ error: `No task ${ref}.` });
+    });
+    app.get('/tests/view', (req, res) => {
+      const on = String(req.query.on || '') === '1';
+      res.append('Set-Cookie', `${cookieName(TESTS_COOKIE)}=${on ? '1' : ''}; Path=/; Max-Age=${on ? 86400 : 0}; SameSite=Lax`);
+      res.set('Cache-Control', 'no-store').json({ tests: on });
+    });
+    app.get('/login', (req, res) => {
+      if (auth.session(req)) return res.redirect(303, safeNext(req.query.next));
+      res.type('html').send(v.loginPage({ next: safeNext(req.query.next), noOwner: !auth.hasOwner(), plain: plainHttpFromOutside(req) }));
+    });
+    app.post('/login', express.urlencoded({ extended: false }), async (req, res) => {
+      if (typeof req.body?.email !== 'string' || typeof req.body?.password !== 'string') return res.status(400).type('text').send('Email and password are required.');
+      const r = await auth.login(req, res, req.body.email, req.body.password);
+      if (r.ok) return res.redirect(303, safeNext(req.body.next));
+      res.status(r.status).type('html').send(v.loginPage({ error: r.error, next: safeNext(req.body.next), email: req.body.email, noOwner: !auth.hasOwner(), plain: plainHttpFromOutside(req) }));
+    });
+    app.post('/logout', (req, res) => {
+      auth.logout(req, res);
+      res.redirect(303, '/login');
+    });
+  }
+
+  // The app's own scripts and stylesheet load from /static/v/<build>/ (views.asset), so every
+  // relative import a module makes stays inside that build: a newer page can never pair with an
+  // older cached module. A build's files never change, so they cache for good; a page
+  // still open from an earlier build gets the current files, marked not to be kept.
+  const staticFiles = express.static(path.join(ROOT, 'public'), { maxAge: 0, cacheControl: false });
+  app.use('/static/v/:build', (req, res, next) => {
+    res.set('Cache-Control', req.params.build === version && version !== 'dev' ? 'public, max-age=31536000, immutable' : 'no-cache');
+    staticFiles(req, res, next);
+  });
+  app.use('/static', express.static(path.join(ROOT, 'public'), { maxAge: 0 }));
+  app.use('/fonts/geist', express.static(path.join(ROOT, 'node_modules', '@fontsource-variable', 'geist', 'files'), { maxAge: '30d', immutable: true }));
+  app.use('/fonts/geist-mono', express.static(path.join(ROOT, 'node_modules', '@fontsource-variable', 'geist-mono', 'files'), { maxAge: '30d', immutable: true }));
+  // Installable app: opens straight to the inbox.
+  app.get('/manifest.webmanifest', (req, res) =>
+    res.type('application/manifest+json').send(JSON.stringify({
+      name: 'TechTeamUp',
+      short_name: 'TechTeamUp',
+      start_url: '/',
+      scope: '/',
+      display: 'standalone',
+      background_color: '#0e0f10',
+      theme_color: '#0e0f10',
+      icons: [
+        { src: '/static/brand/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: '/static/brand/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: '/static/brand/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      ],
+      // In the phone's share menu: text, links and files go to a task or a new ask.
+      share_target: SHARE_TARGET,
+    })));
+  // The service worker carries the build and the list of the app's files, so each release is a new
+  // worker that pre-caches exactly that build (for opening offline) and drops the one before.
+  const swScript = serviceWorkerScript(version);
+  app.get('/sw.js', (req, res) => res.type('application/javascript').set('Cache-Control', 'no-cache').send(swScript));
+  app.get('/favicon.ico', (req, res) => sendFrom(res, path.join(ROOT, 'public', 'brand', 'icon-192.png')));
+  // The first time the agent comes in with the token, the setup's Join step shows it has joined.
+  const mcpSeen = { done: false };
+  app.all('/mcp', express.json({ limit: '2mb' }), (req, res, next) => {
+    if (!mcpSeen.done && mcpKey()) {
+      const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
+      const want = Buffer.from(String(mcpKey()));
+      if (got.length === want.length && crypto.timingSafeEqual(got, want)) {
+        markJoined(db);
+        mcpSeen.done = true;
+      }
+    }
+    next();
+  }, mcpHandler({ db, tasks, workers, urgent, adapter, token: mcpKey, errors, log }));
+
+  app.get('/api/version', (req, res) => res.json({ version }));
+  // Model usage left on the account the assistant runs on now (signed in only; no tokens).
+  app.get('/api/usage', async (req, res) => {
+    const u = usage ? await usage.get() : null;
+    res.set('Cache-Control', 'no-store').json({ usage: u, html: v.usageBadge(u), left: v.usageLeft(u) });
+  });
+  // The browser tab title's figures: tasks needing the owner (the sidebar Inbox count)
+  // and the usage left (the sidebar figure). Cheap, never waits on the usage host: a background
+  // tab asks every 30 seconds.
+  app.get('/api/tab', (req, res) => {
+    res.set('Cache-Control', 'no-store').json({ needs: needsCounts(db).total, left: v.usageLeft(usage?.peek() || null) });
+  });
+  // up: seconds since this process started, so a page can tell a release restart from a fault.
+  // While shutting down the old process still answers on connections the proxy kept open, with
+  // its long uptime, so a page checking after a 502 read "up and settled" and logged the restart
+  // as a fault. From the first moment of shutdown it says it is stopping instead (503),
+  // which the page reads as a restart.
+  app.get('/healthz', (req, res) => {
+    const up = Math.round(process.uptime());
+    res.set('Cache-Control', 'no-store');
+    if (appStopping()) return res.status(503).json({ ok: false, stopping: true, up });
+    res.json({ ok: true, up });
+  });
+
+  // Inbox: one tab per status (Needs you, Review, Working, Waiting, Done) with counts; only the
+  // chosen tab's tasks show. The chosen tab lives in a cookie so it is remembered and the
+  // live refresh renders the same tab. Done lists every done task, newest first.
+  const tabOf = (req) => {
+    const t = String(req.query.tab || cookieOf(req, cookieName(TAB_COOKIE)) || '');
+    return v.INBOX_TABS.includes(t) ? t : 'needs_you';
+  };
+  function inbox(selected = '', active = [], tab = 'needs_you', period = 'today') {
+    const tags = slugsOf(active);
+    // Needs you and Ready for review are what waits on the person looking: the tasks they own.
+    const me = viewer();
+    const groups = Object.fromEntries([...v.TABS, 'review'].map((s) => [s, listTasks(db, { tags, status: s, ...(s !== 'done' ? { snoozed: false } : {}), ...(me && (s === 'needs_you' || s === 'review') ? { mine: me } : {}) })]));
+    // Paused, delayed or snoozed by the owner: their own section on the Waiting tab, never mixed in with
+    // the real waits (a task held by the owner is not waiting on anyone).
+    groups.held = listTasks(db, { tags, snoozed: true });
+    // Waiting on someone else's answer or review: on the person's Waiting tab, not lost.
+    const theirs = me ? ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, snoozed: false, mine: { ...me, not: true } })) : [];
+    if (theirs.length) groups.waiting = [...theirs, ...(groups.waiting || [])];
+    const counts = statusCounts(db, tags);
+    if (me) {
+      const own = mineSql(db, me);
+      const sc = scopeFor(db, me);
+      const mineCounts = statusCounts(db, tags, { sql: [sc?.sql, own.sql.replace(/^ AND /, '')].filter(Boolean).join(' AND '), args: [...(sc?.args || []), ...own.args] });
+      counts.waiting += counts.needs_you + counts.review - mineCounts.needs_you - mineCounts.review;
+      counts.needs_you = mineCounts.needs_you;
+      counts.review = mineCounts.review;
+    }
+    const placeOf = linePlaces();
+    // Parked on our own scheduled job: out of Working, into Upcoming at the time it picks up.
+    const parked = [];
+    groups.working = (groups.working || []).filter((t) => {
+      const p = t.global_held_since || tasks.activeRun(t.id) || placeOf(t) ? null : parkedOn(db, t.id);
+      if (p) parked.push({ ...t, parked: p });
+      return !p;
+    });
+    counts.working = Math.max(0, (counts.working || 0) - parked.length);
+    // A member's inbox: their tasks only, none of the account's routines or runs.
+    if (member()) return v.inboxHtml({ tabsShown: v.TABS, urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf, placeOf, lineRoutines: [], lineTasks: lineTasks(active), selected, active, routines: 0, upcoming: [], parked, runs: null });
+    const routines = active.length ? routineRows(active).length : 0;
+    return v.inboxHtml({ urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf, placeOf, lineRoutines: lineRoutines(active), lineTasks: lineTasks(active), selected, active, routines, upcoming: upcomingRoutines(active), parked, runs: runsData(period, active) });
+  }
+  // The Runs tab's period (Today / 7 days), remembered like the tab so live refreshes keep it.
+  const periodOf = (p) => (p === '7d' ? '7d' : 'today');
+  const periodFrom = (req) => periodOf(String(req.query.period || cookieOf(req, cookieName(PERIOD_COOKIE)) || ''));
+  const inboxColumn = (selected, active = [], tab, period) => `${v.searchBox()}${inbox(selected, active, tab, periodOf(period))}`;
+
+  // The Runs tab: what is running now on every agent, and what used what in the period.
+  // With a tag filter, only the tasks and routines with those tags (runs tied to neither drop out).
+  const typeName = db.prepare('SELECT id, name, agent, link_code FROM task_types WHERE id = ?');
+  const agentName = (a) => (a && !isSelfAgent(a) ? displayAgent(a) : '');
+  function ownerInfo(o) {
+    if (o.owner_kind === 'task') {
+      const t = getTaskById(db, o.owner_id);
+      if (t?.status === 'chat' && processIdOfChat(t)) {
+        const p = getProcess(db, processIdOfChat(t));
+        return { title: p ? p.name : t.title, href: p ? processHref(p, { chat: true }) : '/processes', kind: 'Process chat' };
+      }
+      if (t?.status === 'chat' && t.task_type_id) return { title: t.type_name || t.title, href: routineHref({ id: t.task_type_id, link_code: t.type_code, name: t.type_name }, { chat: true }), kind: 'Routine chat' };
+      if (t?.status === 'chat') {
+        const slug = t.project_slug || t.project?.slug;
+        const name = t.project_name || t.project?.name;
+        if (slug) return { title: name, href: `/projects/${slug}`, kind: 'Project chat' };
+        const w = workspaceById(db, workspaceIdOfChat(t) ?? 0);
+        return w ? { title: w.group ? 'Group chat' : `${w.name} chat`, href: `/w/${w.slug}/chat`, kind: 'Workspace chat' } : { title: 'Group chat', href: '/w/group/chat', kind: 'Workspace chat' };
+      }
+      return t ? { title: t.title, href: `/t/${t.ref}`, kind: 'Task' } : null;
+    }
+    if (o.owner_kind === 'routine') {
+      const t = typeName.get(o.owner_id);
+      return t ? { title: t.name, href: routineHref(t), kind: 'Routine', agent: agentName(t.agent) } : null;
+    }
+    if (o.owner_kind === 'ask') return { title: 'Ask box', href: '/runs/ask', kind: 'Quick asks' };
+    const key = String(o.owner_key || '').replace(/^none:/, '');
+    return { title: groupTitle(key), href: runGroupHref(o.owner_key), kind: 'Not tied to a task', agent: '' };
+  }
+  function runsData(period = 'today', active = []) {
+    const nowSec = Date.now() / 1000;
+    let allow = null;
+    if (active.length) {
+      const tagSlugs = slugsOf(active);
+      allow = new Set([
+        ...listTasks(db, { tags: tagSlugs, limit: 100000 }).map((t) => `task:${t.id}`),
+        ...routineRows(active).map((t) => `routine:${t.id}`),
+      ]);
+    }
+    const ok = (key) => !allow || allow.has(key);
+    // Running now: tasks with a turn or a worker going (the app's own record), then routine runs
+    // the scheduler has running and other sessions active in the last few minutes, one row per owner.
+    const waitingJobs = new Set((tasks.slots?.queue() || []).filter(w => w.routine).map(w => w.routine.jobId));
+    const live = new Map();
+    for (const t of db.prepare("SELECT id FROM tasks WHERE status != 'done'").all()) {
+      const going = !!tasks.activeRun(t.id) || (workers ? workers.running(t.id).some(w => w.kind !== 'cron_job') : false);
+      if (!going || !ok(`task:${t.id}`)) continue;
+      live.set(`task:${t.id}`, { owner_kind: 'task', owner_id: t.id, owner_key: `task:${t.id}`, n: 0, started: null, cost: 0 });
+    }
+    for (const r of liveRuns(db, nowSec)) {
+      if (!r.owner_key || !ok(r.owner_key)) continue;
+      // Scheduler processes waiting for admission have not started an agent. They are
+      // already shown in the slot queue, not Running now (including during global hold).
+      if (r.source === 'cron' && waitingJobs.has(r.job_id)) continue;
+      if (r.owner_kind === 'task' && tasks.holding(r.owner_id) && !tasks.activeRun(r.owner_id)) continue;
+      const o = live.get(r.owner_key) || { owner_kind: r.owner_kind, owner_id: r.owner_id, owner_key: r.owner_key, n: 0, started: null, cost: 0, agent: r.agent };
+      o.n += 1;
+      o.started = o.started == null ? r.started_at : Math.min(o.started, r.started_at);
+      o.cost += r.cost || 0;
+      live.set(r.owner_key, o);
+    }
+    const liveRows = [...live.values()]
+      .map((o) => {
+        const info = ownerInfo(o);
+        if (!info) return null;
+        const firstWorker = o.owner_kind === 'task' ? db.prepare("SELECT MIN(started_at) AS s FROM workers WHERE task_id = ? AND status = 'running'").get(o.owner_id)?.s : null;
+        const started = o.started ?? (o.owner_kind === 'task' ? (tasks.activeRun(o.owner_id)?.created_at || firstWorker || Date.now()) / 1000 : nowSec);
+        const cost = o.owner_kind === 'task' ? taskUsage(db, o.owner_id).cost : o.cost;
+        return { ...info, agent: info.agent || agentName(o.agent), n: o.n, started, cost };
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.started - a.started);
+    const used = usageByOwner(db, period)
+      .filter((o) => ok(o.owner_key))
+      .map((o) => {
+        const info = ownerInfo(o);
+        return info ? { ...info, runs: o.runs, tokens: o.tokens, cost: o.cost } : null;
+      })
+      .filter(Boolean);
+    let accounts;
+    if (allow) {
+      const keys = [...allow];
+      accounts = keys.length
+        ? mergeAccounts(db.prepare(`SELECT d.provider, d.account, SUM(d.tokens) AS tokens, SUM(d.cost) AS cost FROM usage_days d JOIN runs r ON r.session_id = d.session_id WHERE d.day >= ? AND r.owner_key IN (${keys.map(() => '?').join(',')}) GROUP BY 1, 2`).all(periodStart(period), ...keys))
+        : [];
+    } else accounts = usageByAccount(db, period);
+    const total = { cost: used.reduce((s, o) => s + o.cost, 0), tokens: used.reduce((s, o) => s + o.tokens, 0) };
+    const st = runSync?.status?.() || null;
+    // Task slots: in use, the limit, the Claude allowance and the line, each waiting task
+    // with what it has used so far.
+    const ss = tasks.slots?.status() || null;
+    const slots = ss && {
+      ...ss,
+      waiting: ss.waiting
+        .map((w) => {
+          // A routine run waiting before its agent starts: the routine's name and page.
+          if (w.routine) return { ...w, kind: 'routine', title: w.routine.title, href: w.routine.href, priorityLabel: PRIORITY_LABELS[w.priority] || 'Normal', cost: 0, runNow: `/runs/routine/${encodeURIComponent(w.routine.sessionId)}/run-now`, line: `/runs/routine/${encodeURIComponent(w.routine.sessionId)}/line` };
+          const t = getTaskById(db, w.taskId);
+          return t ? { ...w, kind: 'task', title: t.title, href: `/t/${t.ref}`, priorityLabel: tasks.priorityLabel(t), cost: taskUsage(db, t.id).cost, runNow: `/t/${t.ref}/run-now`, line: `/t/${t.ref}/line` } : null;
+        })
+        .filter(Boolean),
+    };
+    return { period, slots, live: liveRows, used, accounts, total, stale: !!st?.failing, syncedAt: st?.at || null, agentErrors: st?.agentErrors || [] };
+  }
+
+  app.get('/', (req, res) => {
+    const active = activeTags(req.query.tags);
+    const tab = tabOf(req);
+    if (req.query.tab && v.INBOX_TABS.includes(String(req.query.tab))) res.append('Set-Cookie', `${cookieName(TAB_COOKIE)}=${tab}; Path=/; Max-Age=31536000; SameSite=Lax`);
+    if (req.query.period) res.append('Set-Cookie', `${cookieName(PERIOD_COOKIE)}=${periodOf(String(req.query.period))}; Path=/; Max-Age=31536000; SameSite=Lax`);
+    page(res, { title: active.length ? active.map((t) => t.name).join(' + ') : 'Tasks', page: 'home', active: 'inbox', chips: true, filter: { active, base: '/' }, list: inboxColumn('', active, tab, periodFrom(req)) });
+  });
+
+  // Every page listens here and refreshes its list and counts when anything changes.
+  app.get('/events', (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.write('data: {"type":"hello"}\n\n');
+    const send = (msg) => {
+      if (LIST_QUIET.has(msg.type)) return;
+      res.write(`data: ${JSON.stringify({ type: msg.type, ...(msg.jobs ? { jobs: msg.jobs } : {}) })}\n\n`);
+    };
+    tasks.hub.on('any', send);
+    const ping = setInterval(() => res.write('event: heartbeat\ndata: {}\n\n'), 20_000);
+    res.on('error', (e) => serverError(req, e, 'sse'));
+    req.on('close', () => {
+      clearInterval(ping);
+      tasks.hub.off('any', send);
+    });
+  });
+
+  // The list column for a page, plus the counts, for live refresh.
+  // One render per list per change, shared by every page that asks. Every change makes
+  // every open page ask for its list again, and a list is ~500 KB of HTML that takes ~0.2 s of the
+  // app's only thread to render: a few open tabs and phones asking after the same change added up
+  // to second-long freezes. A list is rendered again only once something changed since (anything
+  // on the hub, or any request that can change data), and never kept longer than LIST_FRESH_MS, so
+  // its times stay current. A page sends the version it has (v): an unchanged list is not sent.
+  const LIST_FRESH_MS = 3000;
+  const listCache = new Map();
+  function sharedList(key, build) {
+    const hit = listCache.get(key);
+    if (hit && hit.gen === listGen && Date.now() - hit.at < LIST_FRESH_MS) return hit.body;
+    const gen = listGen;
+    const list = build();
+    const body = { list, counts: needsCounts(db), v: list == null ? null : crypto.createHash('sha1').update(list).digest('base64url').slice(0, 16) };
+    listCache.delete(key);
+    listCache.set(key, { gen, at: Date.now(), body });
+    if (listCache.size > 64) listCache.delete(listCache.keys().next().value);
+    return body;
+  }
+  const safeDecode = (s) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+  app.get('/live-list', (req, res) => {
+    let u;
+    try {
+      u = new URL(String(req.query.path || '/'), 'http://x');
+    } catch {
+      return res.status(400).json({ error: 'Not a page.' });
+    }
+    const m = u.pathname.match(/^\/t\/([^/]+)$/);
+    // The list of a page the person may open, by the same rules as the page itself: a member's
+    // inbox, or a task they can see; an admin's views (overview, workspaces, projects, routines) are
+    // an admin's.
+    if (req.user?.role === 'member') {
+      if (!memberMay('GET', u.pathname)) return refuse(req, res, 'Only an admin can open this.');
+      if (m && !canSee(db, req.user, getTask(db, safeDecode(m[1])))) return res.status(404).json({ error: 'Not found.' });
+    }
+    const pm = u.pathname.match(/^\/projects\/([^/]+)$/);
+    const rm = u.pathname.match(/^\/type\/(\d+)(\/chat)?$/) || u.pathname.match(/^\/routines\/([^/]+)(?:\/[^/]+)?(\/chat)?$/);
+    const tags = u.searchParams.get('tags') || '';
+    const tab = tabOf(req);
+    const period = periodFrom(req);
+    const body = sharedList(JSON.stringify([u.pathname, tags, tab, period, showTests(), viewerId()]), () => {
+      if (rm) {
+        const id = /^\d+$/.test(rm[1]) ? rm[1] : routineIdOfCode(rm[1]);
+        const view = id ? routineView(id) : null;
+        return view ? v.routineColumn({ ...view, chat: !!rm[2] || /\/chat$/.test(u.pathname) }) : null;
+      }
+      const wm = u.pathname.match(/^\/w\/([^/]+)(\/chat)?$/);
+      return u.pathname === '/' || m ? inboxColumn(m ? decodeURIComponent(m[1]) : '', activeTags(tags), tab, period)
+        : u.pathname === '/overview' ? dashboardHtml()
+          : wm ? workspaceListOf(findWorkspace(db, decodeURIComponent(wm[1])), 'chat')
+            : pm ? projectList(decodeURIComponent(pm[1])) : null;
+    });
+    if (body.v && req.query.v === body.v) return res.json({ list: null, counts: body.counts, v: body.v });
+    res.json(body);
+  });
+  // Done: Mark all as read (the Done tasks within the current tag filter).
+  app.post('/done/read', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+    const slugs = slugsOf(activeTags(req.body?.tags));
+    const marked = markDoneRead(db, slugs);
+    tasks.hub.emit('any', { type: 'seen' });
+    if (req.is('json') || req.accepts(['html', 'json']) === 'json') return res.json({ ok: true, marked });
+    const q = v.tagQuery(slugs);
+    res.redirect(303, `/${q ? `${q}&` : '?'}tab=done`);
+  });
+  app.get('/inbox', (req, res) => res.type('html').send(inbox(String(req.query.sel || ''), activeTags(req.query.tags), tabOf(req), periodFrom(req))));
+
+  // Brands and projects became tags: their old links open the same work as a filter.
+  app.get('/b', (req, res) => res.redirect('/'));
+  app.get('/b/:key', (req, res) => {
+    const brand = findBrand(db, req.params.key);
+    const tag = brand && db.prepare('SELECT slug FROM tags WHERE brand_id = ?').get(brand.id);
+    res.redirect(301, tag ? `/w/${tag.slug}` : '/overview');
+  });
+  app.get('/p/:id', (req, res) => {
+    const slugs = /^\d+$/.test(req.params.id)
+      ? db.prepare("SELECT tg.slug FROM project_link_tags l JOIN tags tg ON tg.id = l.tag_id WHERE l.project_id = ? ORDER BY CASE tg.kind WHEN 'brand' THEN 0 WHEN 'work' THEN 1 ELSE 2 END, tg.name").all(Number(req.params.id)).map((r) => r.slug)
+      : [];
+    res.redirect(301, `/${v.tagQuery(slugs)}`);
+  });
+
+  // A job's own last run comes first: some runs end before waking the agent and leave no session.
+  // Its brand is its first brand tag.
+  // Each routine's use in the last 7 days, and the average of its last 10 runs (helpers included):
+  // refreshed off the list render, a few routines at a time (runs.js createRoutineCost).
+  const routineCost = createRoutineCost(db, { log });
+  const brandOrder = () => new Map(tagList(db).filter((t) => t.kind === 'brand').map((t, i) => [t.slug, { i, key: t.brand_key, name: t.name, slug: t.slug }]));
+  const typesWithLast = (where, ...args) => {
+    const order = brandOrder();
+    return db.prepare(`SELECT tt.*, ${TYPE_TAGS_SQL} AS tags_json, pj.name AS project_name, pj.slug AS project_slug,
+      (SELECT MAX(started_at) * 1000 FROM cron_runs c WHERE c.cron_job_id = tt.cron_job_id) AS last_cron,
+      (SELECT MAX(created_at) FROM tasks t WHERE t.task_type_id = tt.id) AS last_task
+      FROM task_types tt LEFT JOIN type_projects ypj ON ypj.type_id = tt.id LEFT JOIN projects pj ON pj.id = ypj.project_id ${where}`).all(...args)
+      .map((t) => {
+        const tags = parseTags(t.tags_json);
+        const home = order.get(tags.find((x) => x.kind === 'brand')?.slug) || { i: 1e9, key: '', name: 'No workspace', slug: '' };
+        const cost = routineCost.get(t.id);
+        const oc = t.cron_job_id ? routineCost.outcomes?.get(t.cron_job_id) : null;
+        return { ...t, tags, project: t.project_slug ? { name: t.project_name, slug: t.project_slug } : null, brand: home, last: Math.max(Date.parse(t.last_run_at || '') || t.last_cron || 0, t.last_task || 0) || null,
+          agent_name: t.agent && !isSelfAgent(t.agent) ? displayAgent(t.agent) : '', week_cost: cost?.week || 0, per_run: cost?.per_run || 0, week_outcomes: oc || null };
+      })
+      .sort((a, b) => a.brand.i - b.brand.i || a.name.localeCompare(b.name));
+  };
+  const routineRows = (active) => {
+    const f = withAllTags('tt.id', 'type', active.map((t) => t.id));
+    return f ? typesWithLast(`WHERE ${f.sql}`, ...f.args) : typesWithLast('');
+  };
+
+  // Upcoming: every scheduled routine (running, not paused or removed) at its next run, as
+  // the job's own schedule last reported it (the cron sync keeps next_run_at live), soonest first.
+  const upcomingRoutines = (active) =>
+    routineRows(active)
+      .filter((t) => t.cron_job_id && t.enabled === 1 && t.last_status !== 'removed' && Date.parse(t.next_run_at || ''))
+      .map((t) => ({ ...t, next: Date.parse(t.next_run_at) }))
+      .sort((a, b) => a.next - b.next || a.name.localeCompare(b.name));
+
+  // Usage: where the assistant's model allowance goes, by the work it was for (tokens.js).
+  const usageReport = createUsageReporter({ db, log });
+  app.get('/usage', async (req, res) => {
+    const days = PERIODS.map(([d]) => d).includes(Number(req.query.days)) ? Number(req.query.days) : 7;
+    if (!tokens) createTokenUse({ db }); // its tables, as before
+    const report = await usageReport({ days, brandKey: String(req.query.brand || ''), cat: String(req.query.cat || '') });
+    page(res, { title: 'Usage', page: 'wide', active: 'usage', wide: tokenUsagePage(report, { syncedAt: tokens?.syncedAt?.(), ledgerStart: tokens?.ledgerStart?.(), enabled: !!tokens?.enabled }) });
+  });
+  app.get('/routines', (req, res) => {
+    const active = activeTags(req.query.tags);
+    const groups = [];
+    for (const t of routineRows(active)) {
+      let g = groups[groups.length - 1];
+      if (!g || g.brand.slug !== t.brand.slug) groups.push((g = { brand: t.brand, types: [] }));
+      g.types.push(t);
+    }
+    page(res, { title: 'Routines', page: 'wide', active: 'routines', chips: true, filter: { active, base: '/routines' }, wide: v.routinesPage({ groups, active, status: String(req.query.status || '') }) });
+  });
+
+  // Processes: the standard processes on Tamer Shahin's structure (pillars > functions >
+  // processes > sub-processes > steps), each drawn once with where every project it runs on stands.
+  // Brand tags pick which brands' projects are counted and shown.
+  const brandIdsOf = (active) => {
+    const ids = active.filter((t) => t.kind === 'brand' && t.brand_id).map((t) => t.brand_id);
+    return ids.length ? ids : null;
+  };
+  app.get('/processes', (req, res) => {
+    const active = activeTags(req.query.tags);
+    const map = systemsMap(db, { brandIds: brandIdsOf(active) });
+    page(res, { title: 'Processes', page: 'wide', active: 'processes', chips: true, filter: { active, base: '/processes' }, wide: v.processesPage({ map, active, tab: String(req.query.tab || '') }) });
+  });
+  // A process: its map with where each project stands; its chat beside it on a computer (on a
+  // phone, from the Chat row).
+  async function processChatPane(p) {
+    try {
+      const chat = await tasks.ensureProcessChat(p);
+      tasks.markSeen(chat.id);
+      return v.taskDetail({ ...(await taskView(chat)), top: v.processChatTop({ p }), chat: true });
+    } catch (e) {
+      errors?.record({ source: 'server', kind: 'hermes', message: `Process chat not opened: ${e.message}`, stack: e.stack, where: 'process page' });
+      return `<div class="pane-empty"><p>The chat for this process can't open while ${v.esc(names.assistant)} is out of reach. Reload to try again.</p></div>`;
+    }
+  }
+  async function processPage(req, res, { chatOpen }) {
+    const active = activeTags(req.query.tags);
+    const p = getProcess(db, String(req.params.slug || ''), { brandIds: brandIdsOf(active) });
+    if (!p) return missing(res, 'No such process.');
+    if (chatOpen) return page(res, { title: `Chat: ${p.name}`, page: 'task', active: 'processes', list: v.processColumn({ p, chat: true, active }), detail: await processChatPane(p) });
+    page(res, { title: p.name, page: 'wide', active: 'processes', chips: true, filter: { active, base: `/processes/${p.slug}` }, wide: v.processPage({ p, active }) });
+  }
+  app.get('/processes/:slug', (req, res) => processPage(req, res, { chatOpen: false }));
+  app.get('/processes/:slug/chat', (req, res) => processPage(req, res, { chatOpen: true }));
+  // One project on a process: where it is, step by step.
+  app.get('/processes/:slug/on/:project', (req, res) => {
+    const r = processOnProject(db, String(req.params.slug || ''), String(req.params.project || ''));
+    if (!r) return missing(res, 'No such process or project.');
+    page(res, { title: `${r.process.name}: ${r.project.name}`, page: 'wide', active: 'processes', wide: v.processOnProjectPage(r) });
+  });
+
+  // Overview: every business's projects (one line each), and what's coming up. Desktop: a
+  // project opens beside the list, as a task does in the Inbox.
+  // The Overview is a dashboard; each workspace has its own page with its chat beside it.
+  const ovNow = () => overview(db, { line: tasks.slots?.queue() || [] });
+  const dashboardHtml = () => v.dashboardHtml(dashboardData(db, { ov: ovNow(), usage: usage?.peek() || null }));
+  const workspaceListOf = (w, selected = '') => (w ? v.workspaceColumn(workspaceData(db, w, { ov: ovNow() }), { selected }) : null);
+  // A project's page lists its workspace beside its chat.
+  const projectList = (slug) => {
+    const row = getProjectBySlug(db, slug);
+    return row ? workspaceListOf(workspaceById(db, row.brand_id), row.slug) : null;
+  };
+  const workspaceChat = (w) => (w.group ? tasks.ensureChat(null) : tasks.ensureWorkspaceChat(w));
+  // What a project's chat header shows: the project with its tasks, routines and dates.
+  function projectData(row) {
+    const ov = overview(db, { line: tasks.slots?.queue() || [] });
+    const p = { ...row, ...ov.byId.get(row.id) };
+    const ids = db.prepare('SELECT task_id FROM task_projects WHERE project_id = ?').all(row.id).map((r) => r.task_id);
+    const all = ids.map((id) => getTaskById(db, id)).filter(Boolean);
+    const rank = { needs_you: 0, review: 1, working: 2, waiting: 3 };
+    const open = all.filter((t) => t.status in rank).sort((a, b) => rank[a.status] - rank[b.status] || b.updated_at - a.updated_at);
+    const done = all.filter((t) => t.status === 'done').sort((a, b) => b.updated_at - a.updated_at).slice(0, 5);
+    const routines = typesWithLast('WHERE ypj.project_id = ? AND tt.enabled = 1 AND COALESCE(tt.last_status, \'\') != \'removed\'', row.id)
+      .sort((a, b) => (Date.parse(a.next_run_at || '') || Infinity) - (Date.parse(b.next_run_at || '') || Infinity));
+    const placeOf = linePlaces();
+    // A task waiting in line goes in the In line section whatever its status.
+    const lineTasks = all.filter((t) => placeOf(t));
+    const processes = projectProcesses(db, row.id);
+    return { p, open, done: done.filter((t) => !placeOf(t)), routines, processes, strategy: getStrategy(db, row.brand_id), placeOf, lineRoutines: lineRoutines(), lineTasks };
+  }
+  // The header of a chat: its project at a glance, or the big picture.
+  const chatTop = (chat) => {
+    if (processIdOfChat(chat)) {
+      const p = getProcess(db, processIdOfChat(chat));
+      return p ? v.processChatTop({ p }) : '';
+    }
+    if (chat.task_type_id) {
+      const type = typesWithLast('WHERE tt.id = ?', chat.task_type_id)[0];
+      return type ? v.routineChatTop({ type }) : '';
+    }
+    if (!chat.project) {
+      const w = workspaceById(db, workspaceIdOfChat(chat) ?? 0);
+      return w ? v.workspaceChatTop({ w: workspaceData(db, w, { ov: ovNow() }) }) : '';
+    }
+    const row = getProjectBySlug(db, chat.project.slug);
+    return row ? v.projectChatTop(projectData(row)) : '';
+  };
+  async function chatDetail(chat) {
+    tasks.markSeen(chat.id);
+    return v.taskDetail({ ...(await taskView(chat)), top: chatTop(chat), chat: true });
+  }
+  // Overview: every business's projects (one line each) and what's coming up. On a computer the big
+  // picture chat sits beside the list; a project opens its chat there instead.
+  app.get('/overview', (req, res) => {
+    page(res, { title: 'Overview', page: 'wide', active: 'overview', wide: `<div data-live-list>${dashboardHtml()}</div>` });
+  });
+  // The big picture chat became the Group's chat: its history stays there.
+  app.get('/overview/chat', (req, res) => res.redirect(301, '/w/group/chat'));
+  // A workspace's page: its overview, with its chat beside it on a computer; on a phone the chat is
+  // a tap away (/w/<workspace>/chat).
+  async function workspacePage(req, res, { chatOpen }) {
+    const w = findWorkspace(db, req.params.slug);
+    if (!w) return missing(res, 'No such workspace.');
+    if (w.slug !== req.params.slug) return res.redirect(301, `/w/${w.slug}${chatOpen ? '/chat' : ''}`);
+    page(res, { title: chatOpen ? `${w.name} chat` : w.name, page: chatOpen ? 'task' : 'overview', active: `ws:${w.slug}`, list: workspaceListOf(w, 'chat'), detail: await workspaceChatPane(w) });
+  }
+  // Its chat is made on first use; while the assistant is out of reach the page still opens.
+  async function workspaceChatPane(w) {
+    try {
+      return await chatDetail(await workspaceChat(w));
+    } catch (e) {
+      errors?.record({ source: 'server', kind: 'hermes', message: `Workspace chat not opened: ${e.message}`, stack: e.stack, where: 'workspace page' });
+      return `<div class="pane-empty"><p>The chat for ${v.esc(w.name)} can't open while ${v.esc(names.assistant)} is out of reach. Reload to try again.</p></div>`;
+    }
+  }
+  app.get('/w', (req, res) => res.redirect(302, '/overview'));
+  app.get('/w/:slug', (req, res) => workspacePage(req, res, { chatOpen: false }));
+  app.get('/w/:slug/chat', (req, res) => workspacePage(req, res, { chatOpen: true }));
+  app.get('/projects', (req, res) => res.redirect('/overview'));
+  app.get('/projects/:slug', async (req, res) => {
+    const row = getProjectBySlug(db, req.params.slug);
+    if (!row) return missing(res, 'No such project.');
+    const chat = await tasks.ensureChat(row);
+    page(res, { title: row.name, page: 'task', active: row.brand_slug ? `ws:${row.brand_slug}` : 'overview', list: projectList(row.slug), detail: await chatDetail(chat) });
+  });
+  // The owner's answers on a project ready for review: Approve (Finished) or Not finished / Reopen.
+  const projectAnswer = (fn) => (req, res) => {
+    const row = getProjectBySlug(db, req.params.slug);
+    if (!row) return missing(res, 'No such project.');
+    fn(db, row.id);
+    tasks.broadcast?.('projects');
+    res.redirect(303, `/projects/${row.slug}`);
+  };
+  app.post('/projects/:slug/approve', projectAnswer(approveProject));
+  app.post('/projects/:slug/reopen', projectAnswer(reopenProject));
+
+  // Every tag, for the phone's "More".
+  app.get('/tags', (req, res) => {
+    const active = activeTags(req.query.tags);
+    const base = ['/routines', '/search'].includes(req.query.from) ? req.query.from : '/';
+    page(res, { title: 'Tags', page: 'wide', active: base === '/routines' ? 'routines' : 'inbox', filter: { active, base }, wide: v.tagsPage({ tags: tagList(db), active, base }) });
+  });
+
+  const DRIVE_KIND = { 'application/vnd.google-apps.document': 'gdoc', 'application/vnd.google-apps.spreadsheet': 'gsheet', 'application/vnd.google-apps.presentation': 'gslides', 'application/vnd.google-apps.form': 'gform', 'application/pdf': 'pdflink' };
+  // A Google file or YouTube link with its file's own name, once known; one none of our
+  // Google logins can read is marked so its chip says so instead of guessing.
+  const namedLink = (f, taskId) => {
+    const n = linkNames?.peek(f, taskId);
+    // A Drive file link (drive.google.com/file/...) takes its file's real type for its icon: a Doc,
+    // Sheet, Slides, Form or PDF kept in Drive shows as one, a folder or anything else as Drive.
+    if (n?.status === 'ok' && n.name) return { ...f, title: n.name, named: true, kind: f.kind === 'gdrive' ? DRIVE_KIND[n.mime] || 'gdrive' : f.kind };
+    if (n?.status === 'no_access') return { ...f, unreadable: true };
+    return f;
+  };
+  // The links a task's page shows, so their names can be fetched before it renders.
+  // The steps already carry the files each one names (`files`), so those are gathered rather than
+  // read again; a raw transcript (messages) is read one reply at a time, the owner's fields too.
+  const linksIn = (task, items = [], messages = null) => {
+    const out = [];
+    const walk = (x, depth = 0) => {
+      if (!x || typeof x !== 'object' || depth > 6) return;
+      if (Array.isArray(x)) return x.forEach((y) => walk(y, depth + 1));
+      if (Array.isArray(x.files)) for (const f of x.files) if (f?.type === 'link') out.push(f);
+      for (const k of ['items', 'calls', 'steps', 'children']) if (x[k]) walk(x[k], depth + 1);
+    };
+    walk(items);
+    for (const m of messages || []) if (m?.role === 'assistant' && typeof m.content === 'string' && m.content.includes('google.com')) out.push(...extractFiles(m.content).filter((f) => f.type === 'link'));
+    for (const text of [task.request, task.needs, task.summary, task.context, task.result, task.purpose]) if (text) out.push(...extractFiles(text).filter((f) => f.type === 'link'));
+    return out;
+  };
+  // Turns a detected file reference into what the page shows (or nothing when it isn't available).
+  const resolver = (taskId) => {
+    const ref = taskId != null ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(taskId)?.ref : null;
+    const fn = (f) => resolveFile(f, taskId, ref);
+    // For people's words (the owner's and other people's messages, requests, answers).
+    fn.people = (f) => resolveFile(f, taskId, ref, { people: true });
+    return fn;
+  };
+  const resolveFile = (f, taskId, ref, { people = false } = {}) => {
+    // What a call that only looked printed is not this task's: left out wherever only a
+    // tool's output named it, and never recorded as this task's file. Its own folder is the exception.
+    if (f.looked && !(f.type === 'path' && ownFolder(f.path, ref))) return { other: true, looked: true };
+    // Made by one of its helpers for another task: that task's, not this one's.
+    if (f.elsewhere) return { other: true, elsewhere: f.elsewhere };
+    // In another task's scratch folder: that task's (otherFolderTask). Left out where only a tool
+    // named it; shown where the owner or the assistant named it, without recording it as this task's.
+    const theirs = f.type === 'path' && !!ref && !ownFolder(f.path, ref) && !!otherFolderTask(db, f.path, ref);
+    if (theirs && f.from === 'call') return { other: true };
+    if (f.type === 'link') return namedLink(f, taskId);
+    if (!files) return null;
+    if (f.type === 'upload') {
+      const r = files.row(f.id);
+      if (!r || r.status !== 'ok') return null;
+      // A member's view names (and plays, with its words) only a file they may open.
+      if (!mayOpenFile({ user: viewer() }, r)) return null;
+      // other: not recorded as this task's file, left out where only a tool's output named it.
+      const other = taskId != null && r.task_id !== taskId;
+      return r.kind === 'audio' ? { id: r.id, kind: r.kind, name: r.name, duration: r.duration, transcript: r.transcript, tstatus: r.transcript_status, other } : { id: r.id, kind: r.kind, name: r.name, other };
+    }
+    // A host path in people's words (theirs, or the owner's in the agent's session) never makes a file
+    // the app fetches: it shows only a file already this task's (one the agent named in its own
+    // session), and to a member only in the task's own folder.
+    if (f.type === 'path' && files.enabled && (people || f.from === 'owner')) {
+      const r = files.pathRow(f.path);
+      if (!r || taskId == null || r.task_id !== taskId || unavailable(r.status)) return null;
+      if (!isAdmin(viewer()) && !ownFolder(f.path, ref)) return null;
+      return { id: r.id, kind: r.kind, name: r.name, other: false };
+    }
+    if (f.type === 'path' && files.enabled) {
+      const r = files.forPath(f.path, theirs ? null : taskId);
+      if (!mayOpenFile({ user: viewer() }, r)) return null;
+      // other: first seen in another task, left out where only a tool's output named it.
+      return unavailable(r.status) ? null : { id: r.id, kind: r.kind, name: r.name, other: !theirs && taskId != null && r.task_id != null && r.task_id !== taskId };
+    }
+    return null;
+  };
+  v.setFileResolver((taskId) => resolver(taskId));
+
+  // Image/video thumbnails for a routine run's files (from its stored history).
+  const runThumbs = (r) => {
+    if (!files?.enabled || !r?.files_json) return [];
+    let list;
+    try {
+      list = JSON.parse(r.files_json);
+    } catch {
+      return [];
+    }
+    const out = [];
+    for (const f of list) {
+      if (f.type !== 'path') continue;
+      const row = files.forPath(f.path);
+      if (['image', 'video'].includes(row.kind) && !unavailable(row.status)) out.push(row.id);
+      if (out.length >= 3) break;
+    }
+    return out;
+  };
+
+  // Steps with the best labels so far; asks the assistant to word any steps that have none yet.
+  function steps(sessionId, messages, opts, context, canLabel, loader) {
+    const labels = labeller ? labeller.stored(sessionId) : [];
+    const { items, pending } = groupSteps(parseTranscript(messages, opts), { labels });
+    const todo = pending.some((c) => c.result != null);
+    const labelling = !!(labeller && canLabel && todo && labeller.request(sessionId, context, opts, loader));
+    return { items, labelling };
+  }
+
+  // A task's stored history only changes while a run goes, and every run start and end marks
+  // the task updated. So between runs the copy fetched last is still exact, and opening the
+  // task again doesn't wait on the assistant. While a run goes, the page shows that run's steps
+  // from the live stream and takes only what came before it from here: a copy fetched after the
+  // run started holds all of that, so the open task refreshing on every change (and a row
+  // fetched ahead on hover) doesn't download the whole history again each time.
+  // A few dozen are kept; each for at most 5 minutes.
+  const transcripts = new Map();
+  // Why a task's or run's steps could not be read from Hermes, worded for the owner, and whether the
+  // open page should simply try again. Hermes restarting (unreachable, 502-504, timeout)
+  // is expected and short: the page retries on its own and nothing is logged as an app error. A
+  // session Hermes no longer has will not come back, so the page says so instead of retrying, and
+  // as a known state it is not an app error either (it was recorded on every view).
+  function stepsFailure(e, what, { ref, where }) {
+    if (isUnreachable(e)) {
+      return { error: `${names.assistant} is restarting, so the steps can't be read for a moment. They will show here on their own.`, retry: true };
+    }
+    if (isSessionGone(e)) return { error: `These steps are no longer in ${names.assistant}'s history (the conversation was deleted).`, retry: false };
+    errors?.record({ source: 'server', kind: 'hermes', message: `${what} steps not loaded: ${e.message}`, stack: e.stack, where, ref });
+    if (e.status === 404) return { error: `These steps are no longer in ${names.assistant}'s history (the conversation was deleted).`, retry: false };
+    return { error: `Could not load the steps from ${names.assistant} just now (${e.message.slice(0, 120)}). Trying again.`, retry: true };
+  }
+
+  async function transcript(task, running) {
+    // Filed a moment ago and its session is still being made: nothing has happened in it yet.
+    if (task.session_pending) return [];
+    const hit = transcripts.get(task.session_id);
+    const live = running && tasks.liveEvents(task.id);
+    // A run shown from its transcript (its live events gone) needs a copy taken since it last moved on.
+    const since = live?.partial ? Math.max(live.startedAt || 0, live.progressAt || 0) : live?.startedAt;
+    const fresh = hit && Date.now() - hit.at < 5 * 60_000 && (running ? !!live?.startedAt && hit.at >= since : hit.at > task.updated_at);
+    if (fresh) return hit.messages;
+    // Not going: the copy held shows at once and is brought up to date behind it; the open page
+    // hears when it changed and refreshes (each open waited on Hermes for the whole
+    // history, 5-50 s while it was busy). A going run still waits, for its boundary to be exact.
+    // A copy taken before the task's last run ended lacks that run: it waits (one short read).
+    if (hit && !running && hit.at > (runEnded.get(task.id) || 0)) {
+      readTranscript(task).catch(() => {});
+      return hit.messages;
+    }
+    return readTranscript(task);
+  }
+
+  // Reads a task's history from Hermes into the copy held; tells the open task page when it changed.
+  async function readTranscript(task) {
+    const sid = task.session_id;
+    const before = transcripts.get(sid);
+    const at = Date.now();
+    const messages = await adapter.messages(sid);
+    const now = transcripts.get(sid);
+    if (now && now.at > at) return now.messages; // a later read already landed
+    transcripts.delete(sid);
+    transcripts.set(sid, { at, messages });
+    if (transcripts.size > 150) transcripts.delete(transcripts.keys().next().value);
+    // The linked files' names are fetched now too, so the page that opens next shows them.
+    if (linkNames) for (const f of linksIn(task, [], messages)) linkNames.peek(f, task.id);
+    const tip = (m) => (m.length ? `${m.length}:${m[m.length - 1].id ?? m[m.length - 1].timestamp}:${String(m[m.length - 1].content || '').length}` : '0');
+    if (before && tip(before.messages) !== tip(messages)) tasks.hub.emit(`task:${task.id}`, { type: 'history' });
+    return messages;
+  }
+
+  // Tasks waiting on the owner (Needs you, Ready for review) keep their history read, so opening the
+  // next one in a run through them never waits on Hermes. One at a time, only what changed.
+  let warming = false;
+  async function warmWaiting() {
+    if (warming || !adapter?.messages) return;
+    warming = true;
+    try {
+      const rows = db.prepare("SELECT id FROM tasks WHERE status IN ('needs_you', 'review') AND session_id IS NOT NULL AND COALESCE(session_pending, 0) = 0 ORDER BY updated_at DESC LIMIT 60").all();
+      for (const { id } of rows) {
+        const task = getTaskById(db, id);
+        if (!task?.session_id || tasks.activeRun(task.id)) continue;
+        const hit = transcripts.get(task.session_id);
+        if (hit && hit.at > task.updated_at && Date.now() - hit.at < 30 * 60_000) continue;
+        await readTranscript(task).catch(() => {});
+      }
+    } finally {
+      warming = false;
+    }
+  }
+  // A run ending or a task changing re-reads the waiting tasks soon after; a minute tick catches the rest.
+  let warmTimer = null;
+  const warmSoon = (ms = 1500) => {
+    if (warmTimer) return;
+    warmTimer = setTimeout(() => {
+      warmTimer = null;
+      warmWaiting().catch(() => {});
+    }, ms);
+    warmTimer.unref?.();
+  };
+  // When each task's last run ended; its history is read at once so the page that opens next has it.
+  const runEnded = new Map();
+  tasks?.hub?.on('any', (m) => {
+    if (m?.type === 'run_end' && m.taskId) {
+      runEnded.set(m.taskId, Date.now());
+      if (runEnded.size > 500) runEnded.delete(runEnded.keys().next().value);
+      const t = getTaskById(db, m.taskId);
+      if (t?.session_id && !t.session_pending && adapter?.messages) readTranscript(t).catch(() => {});
+    }
+    if (m?.type === 'run_end' || m?.type === 'task') warmSoon();
+  });
+  setInterval(() => warmWaiting().catch(() => {}), 60_000).unref?.();
+  warmSoon(5000);
+
+  // Who owns, works and watches a task, and what the person looking may change. Shown only
+  // once the account has more than one person or the task has watchers, so a one-person setup reads
+  // as before.
+  function peopleView(task) {
+    if (task.status === 'chat') return null;
+    const p = taskPeople(db, task);
+    const all = listPeople(db);
+    if (all.length < 2 && !p.watchers.length) return null;
+    const me = viewer();
+    const myId = me?.id ?? accountOwnerId(db);
+    return {
+      ...p,
+      me: myId,
+      canChange: !me || isAdmin(me) || p.owner?.id === me.id,
+      watching: p.watchers.some((w) => w.id === myId),
+      isOwner: p.owner?.id === myId,
+      isWorker: p.worker.type === 'person' && p.worker.id === myId,
+      people: all,
+      agents: listAgents(db).filter((a) => !me || mayUseAgent(db, me, a.id)),
+    };
+  }
+
+  async function taskView(task, active = []) {
+    const running = !!tasks.activeRun(task.id);
+    const queued = tasks.queuedFor(task.id);
+    let items = [];
+    let labelling = false;
+    let error = null;
+    let retry = false;
+    let going = 0;
+    // A routine run's task shows the run's own steps until the owner writes in it; from
+    // then its own session (forked from the run's) holds them. Another agent keeps its runs' steps.
+    const runOnly = !!task.run_key && (!task.session_id || task.session_pending);
+    const ownSteps = !task.run_key || isSelfAgent(task.run_agent) || !runOnly;
+    const view = runOnly ? { ...task, session_id: task.run_session, session_pending: 0 } : task;
+    const opts = { brief: task.status !== 'chat' && !task.run_key, cron: !!task.run_key };
+    // A task a person works that no agent ever ran has no session to read: its brief shows instead.
+    const personOnly = workerOf(db, task).type === 'person' && !db.prepare('SELECT 1 FROM task_runs WHERE task_id = ? LIMIT 1').get(task.id);
+    if (!ownSteps) error = `${displayAgent(task.run_agent)} keeps the steps of its own runs; what this run reported is above.`;
+    else if (view.session_id && !personOnly) {
+      try {
+        let messages = await transcript(view, running);
+        // While a run is going its steps come from the live stream, so leave them out here. When
+        // Hermes no longer has its live events (partial), the stored ones show in their place.
+        const live = running && tasks.liveEvents(task.id);
+        if (live?.partial) going = live.startedAt || 0;
+        else if (live?.startedAt) messages = beforeRun(messages, live.startedAt);
+        if (!runOnly) updateStrip({ db, adapter, files, workers, changed: tasks.changed }, task, messages).catch(() => {});
+        // A chat has no brief: its first message is the owner's, shown as theirs. A run's first
+        // message is its job's instructions.
+        ({ items, labelling } = steps(view.session_id, messages, opts, task.status === 'chat' ? `Chat "${task.title}"` : task.run_key ? `Scheduled job "${task.type_name || task.title}"` : `Task "${task.title}": ${task.brief}`, !running));
+      } catch (e) {
+        // A routine run's task carried on in a fork of the run's session: if that fork is gone
+        // from Hermes, the run's own steps are still there, so show those rather than an error.
+        const fallback = e.status === 404 && task.run_key && task.run_session && view.session_id !== task.run_session;
+        if (fallback) {
+          try {
+            ({ items, labelling } = steps(task.run_session, await adapter.messages(task.run_session), { ...opts, cron: true }, `Scheduled job "${task.type_name || task.title}"`, true));
+          } catch (e2) {
+            ({ error, retry } = stepsFailure(e2, 'Task', { ref: task.ref, where: 'task view' }));
+          }
+        } else ({ error, retry } = stepsFailure(e, 'Task', { ref: task.ref, where: 'task view' }));
+      }
+    }
+    // How each owner message got here: sent into the going run, started a new run, or scheduled.
+    labelSends(items, sendsFor(db, task.id));
+    const ws = workers ? workers.list(task.id) : [];
+    const cron = ws.filter((w) => w.kind === 'cron_job');
+    // Each attached check's newest runs, and a pointer to its own page for earlier ones.
+    const cronRuns = cron.map((w) => ({ w, ...checkRuns(db, w) }));
+    const checks = cron.length
+      ? [
+          ...v.checkEntries(cronRuns.flatMap((c) => c.runs).sort((a, b) => a.started_at - b.started_at), (r) => runPathFor(db, r.session_id)),
+          ...cronRuns.filter((c) => c.earlier).map((c) => v.earlierChecksEntry(task.ref, c.w, c.runs[0].started_at * 1000 - 1)),
+        ]
+      : [];
+    if (linkNames) await linkNames.ensure(linksIn(task, items), 3000, task.id).catch(() => {});
+    const resolve = resolver(task.id);
+    const hasFiles = items.some((it) => (it.files || []).some((f) => resolve(f))) || !!db.prepare("SELECT 1 FROM files WHERE source = 'upload' AND task_id = ?").get(task.id);
+    const runId = running ? tasks.liveEvents(task.id)?.runId || tasks.activeRun(task.id)?.run_id || null : null;
+    const requestFiles = files ? files.requestFiles(task.id) : [];
+    const calls = (voice?.callsFor(task.id) || []).map((c) => ({ ts: c.started_at, html: v.callLogHtml(c) }));
+    // Notes kept on a Done / Ready for review task without a turn.
+    const kept = (tasks.keptNotes?.(task.id) || []).map((n) => ({ ts: n.created_at, html: v.keptNoteHtml(n, resolve) }));
+    // What people said on it while a person worked it, in time order with the rest.
+    const said = taskMessages(db, task.id).map((m) => ({ ts: m.created_at, html: v.personMessageHtml(m, resolve, viewerId()) }));
+    kept.push(...said);
+    if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
+    return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, usage: taskUsage(db, task.id), back: `/${v.tagQuery(slugsOf(active))}` };
+  }
+
+  app.get('/t/:ref', async (req, res) => {
+    const task = getTask(db, req.params.ref);
+    if (!task) return missing(res, `No task ${req.params.ref}.`);
+    const active = activeTags(req.query.tags);
+    if (task.status === 'chat' && processIdOfChat(task)) {
+      const p = getProcess(db, processIdOfChat(task));
+      return res.redirect(302, p ? processHref(p, { chat: true }) : '/processes');
+    }
+    if (task.status === 'chat') return res.redirect(302, task.task_type_id ? routineHref({ id: task.task_type_id, link_code: task.type_code, name: task.type_name }, { chat: true }) : task.project ? `/projects/${task.project.slug}` : `/w/${workspaceById(db, workspaceIdOfChat(task) ?? 0)?.slug || 'group'}/chat`);
+    if (task.ref !== req.params.ref) return res.redirect(301, `/t/${task.ref}${v.tagQuery(slugsOf(active))}`);
+    tasks.markSeen(task.id);
+    page(res, { title: task.title, page: 'task', active: 'inbox', filter: { active, base: '/' }, list: inboxColumn(task.ref, active), detail: v.taskDetail(await taskView(task, active)) });
+  });
+
+  // The open task alone, for the desktop pane.
+  app.get('/t/:ref/pane', async (req, res) => {
+    const task = getTask(db, req.params.ref);
+    if (!task) return res.status(404).json({ error: 'not found' });
+    // ?peek=1 is the page fetching a task ahead (pointer resting on its row): not yet seen.
+    if (!req.query.peek) tasks.markSeen(task.id);
+    res.json({ title: `${task.title} · TechTeamUp`, html: v.taskDetail(await taskView(task)) });
+  });
+
+  // Fresh top card + thread after a run ends or the task changes.
+  app.get('/t/:ref/partial', async (req, res) => {
+    const task = getTask(db, req.params.ref);
+    if (!task) return res.status(404).json({ error: 'not found' });
+    tasks.markSeen(task.id);
+    const view = await taskView(task);
+    res.json({ top: task.status === 'chat' ? chatTop(task) : v.taskTop(task, view), thread: v.threadHtml(view.items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles: view.requestFiles, ref: task.ref, workers: view.workers, checks: view.checks, resolve: view.resolve, going: view.going }), queue: v.queueHtml(view.queued, { running: view.running, resolve: view.resolve, held: view.held, mayChange: view.mayChange }), later: v.laterHtml(view.later), running: view.running, runId: view.runId, labelling: view.labelling, error: view.error, retry: view.retry });
+  });
+
+  app.get('/t/:ref/live', (req, res) => {
+    const task = getTask(db, req.params.ref);
+    if (!task) return res.status(404).end();
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    // The owner's message that started the run, and any pushed into it, go with their html: their
+    // words and the files sent with them as previews, as the thread shows them once the run ends.
+    const resolve = resolver(task.id);
+    const body = (text) => v.ownerBody(String(text || '').replace(/^\[Relayed from [^\]]+\] /, ''), resolve);
+    // With how it got here: read by the going run at a time, or started this run.
+    const note = (text, ts, isSteer) => sendNote({ text: String(text || '').replace(/^\[Relayed from [^\]]+\] /, ''), ts, steer: isSteer }, sendsFor(db, task.id))?.text || null;
+    const steer = (ev) => (ev?.event === 'owner.steer' ? { ...ev, html: body(ev.text), sent: note(ev.text, ev.at, true) } : ev);
+    // A member's live steps name other tasks only by the titles they may see.
+    const scope = req.user && !isAdmin(req.user) ? scopeFor(db, req.user) : null;
+    const scoped = (ev) => (ev && ev.rawPreview != null ? { ...ev, preview: scope ? refsToTitles(ev.rawPreview, (ref) => taskTitleByRef(db, ref, scope)) : ev.preview, rawPreview: undefined } : ev);
+    const withHtml = (msg) => {
+      let out = msg;
+      if (Array.isArray(out.events)) out = { ...out, events: out.events.map(scoped) };
+      if (out.type === 'event' && out.ev) out = { ...out, ev: scoped(out.ev) };
+      if (msg.kind === 'message' && msg.input && (msg.type === 'replay' || msg.type === 'run_start')) out = { ...out, html: body(msg.input), sent: note(msg.input, msg.startedAt || Date.now(), false) };
+      if (Array.isArray(out.events) && out.events.some((e) => e?.event === 'owner.steer')) out = { ...out, events: out.events.map(steer) };
+      if (out.type === 'event' && out.ev?.event === 'owner.steer') out = { ...out, ev: steer(out.ev) };
+      return out;
+    };
+    const send = (msg) => res.write(`data: ${JSON.stringify(withHtml(msg))}\n\n`);
+    const live = tasks.liveEvents(task.id);
+    // A run shown from its transcript (partial) is in the thread already: the live area only says it goes.
+    if (live?.partial) send({ type: 'replay', runId: live.runId, partial: true, startedAt: live.startedAt || null, events: [] });
+    else send({ type: 'replay', runId: live?.runId || null, kind: live?.kind, input: live?.input, note: live?.note, startedAt: live?.startedAt || null, events: live?.events || [] });
+    const key = `task:${task.id}`;
+    tasks.hub.on(key, send);
+    const ping = setInterval(() => res.write('event: heartbeat\ndata: {}\n\n'), 20_000);
+    res.on('error', (e) => serverError(req, e, 'sse'));
+    req.on('close', () => {
+      clearInterval(ping);
+      tasks.hub.off(key, send);
+    });
+  });
+
+  // A worker's page (sub-task REF/n) and its live refresh.
+  async function workerView(ref, n) {
+    if (!workers || !/^\d+$/.test(n)) return null;
+    const task = getTask(db, ref);
+    const w = task && workers.get(task.ref, n);
+    if (!w) return null;
+    let items = [];
+    let labelling = false;
+    let error = null;
+    let runs = [];
+    let proc = null;
+    let started = [];
+    if (w.kind === 'cron_job') {
+      runs = withRunHrefs(db.prepare('SELECT session_id, started_at, final_text FROM cron_runs WHERE cron_job_id = ? AND started_at >= ? ORDER BY started_at DESC LIMIT 100').all(w.source_id, w.started_at / 1000));
+    } else {
+      try {
+        const src = await workers.source(w);
+        // Steps are labelled per Hermes session (a hermes -z process's own run session included).
+        const key = w.kind.startsWith('hermes') ? w.source_id : w.kind === 'process' && w.run_session ? w.run_session : `${w.kind}:${w.source_id}`;
+        ({ items, labelling } = steps(key, src.msgs, { brief: true }, `Worker for task "${task.title}": ${w.title}`, w.status !== 'running', async () => (await workers.source(w)).msgs));
+        if (src.meta.missing) error = 'Could not find this worker\'s log on this server.';
+      } catch (e) {
+        error = `Could not load this worker's steps just now (${e.message.slice(0, 120)}). Reload to try again.`;
+        errors?.record({ source: 'server', kind: 'hermes', message: `Worker steps not loaded: ${e.message}`, stack: e.stack, where: `worker view ${w.kind}`, ref: task.ref });
+      }
+      // A background process: what it is, its output, what it is running now and the Hermes runs it
+      // started (each with its own steps), from the agent's host.
+      if (w.kind === 'process') {
+        ({ proc, started } = await processDetail(task, w));
+        started = (started || []).map((x) => (x?.run?.session_id ? { ...x, href: runPathFor(db, x.run.session_id) } : x));
+      }
+    }
+    return { task, w, items, runs, labelling, error, proc, started, resolve: resolver(task.id) };
+  }
+
+  // The newest few Hermes runs a background process started show their steps on its page; any
+  // older ones are listed with a link to their own page.
+  const STARTED_INLINE = 4;
+  async function processDetail(task, w) {
+    let proc;
+    try {
+      proc = await workers.show(w);
+    } catch (e) {
+      proc = { error: `Could not read this run from the agent's host just now (${String(e.message).slice(0, 120)}). It will show on the next refresh.` };
+    }
+    const list = (proc?.runs || []).filter((r) => r.session_id && r.session_id !== w.run_session);
+    const started = await Promise.all(
+      list.map(async (r, i) => {
+        const rec = db.prepare('SELECT title, started_at, ended_at, last_active FROM runs WHERE session_id = ?').get(r.session_id);
+        const run = { session_id: r.session_id, started_at: rec?.started_at || r.started_at, ended_at: rec?.ended_at ?? null, last_active: rec?.last_active || null, title: rec?.title || '' };
+        if (i < list.length - STARTED_INLINE) return { run, items: null };
+        try {
+          const msgs = await adapter.messages(r.session_id);
+          const last = msgs.length ? Date.parse(msgs[msgs.length - 1].timestamp) || 0 : 0;
+          // The host says whether the run's own process is still going; older records can't, so
+          // then it is done once it has ended or gone quiet for 30 minutes.
+          const done = r.alive === false || run.ended_at != null || (r.alive == null && last && Date.now() - last > 30 * 60_000);
+          const { items } = steps(r.session_id, msgs, { brief: true }, `Run started by "${w.title}" for task "${task.title}"`, done);
+          return { run: { ...run, running: !done }, items };
+        } catch (e) {
+          return { run, items: null, error: e.status === 404 ? 'Starting…' : null };
+        }
+      }),
+    );
+    return { proc, started };
+  }
+
+  app.get('/t/:ref/:n/partial', async (req, res) => {
+    const view = await workerView(req.params.ref, req.params.n);
+    if (!view) return res.status(404).json({ error: 'not found' });
+    res.json({ html: v.workerPage(view), live: view.w.status === 'running' || view.labelling || view.started?.some((x) => x.run.running) });
+  });
+
+  app.get('/t/:ref/:n', async (req, res, next) => {
+    const view = await workerView(req.params.ref, req.params.n);
+    if (!view) return next();
+    page(res, { title: refsToTitles(view.w.title, (ref) => taskTitleByRef(db, ref)), page: 'run', active: 'inbox', wide: v.workerPage(view) });
+  });
+
+  app.post('/t/:ref/message', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
+    const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
+    try {
+      const ids = ownUploads(req, Array.isArray(req.body.files) ? req.body.files.filter((x) => typeof x === 'string').slice(0, 20) : []);
+      const task = getTask(db, req.params.ref);
+      // A card's answers are its owner's; another person writes, they don't answer for them.
+      const answering = req.body.tap === true || req.body.tap === 1 || req.body.tap === '1' || (req.body.q != null && req.body.q !== '');
+      if (task && answering && !ownsOrAdmin(req, task)) return refuse(req, res, `Only ${person(db, ownerIdOf(db, task))?.label || 'its owner'} answers this task's questions.`);
+      // Writing to a task an agent works is using that agent: a member needs it allowed.
+      if (task && req.user && workerOf(db, task).type === 'agent' && !mayUseAgent(db, req.user, workerOf(db, task).id)) return refuse(req, res, `You can't use ${workerOf(db, task).name}: an admin can allow it on the People page.`);
+      if (task && files) files.claim(ids, task.id);
+      // q: the question an answer button (or the box, while questions are open) was answering.
+      const device = deviceName(req.headers['user-agent']);
+      // An answer to an open question is saved at once, not after Whisper types up a voice note
+      // sent with it (the card sat on the question for the 20s that took, the note gone).
+      const asking = !!(task && task.status === 'needs_you' && openSet(db, task.id));
+      // The page's own id for this send: a retry after a dropped connection is the same message.
+      const receipt = typeof req.body.receipt === 'string' && /^[\w-]{8,64}$/.test(req.body.receipt) ? `web-${req.body.receipt}` : null;
+      // A voice note still being typed up (or an earlier message to the task still waiting for
+      // one): written down now and the page answered at once; it goes to the task when the words
+      // are ready, surviving restarts (the phone waited open for Whisper and lost it).
+      // The same send again (the phone never heard back): already held, or sent from here.
+      if (task && receipt && voiceSends?.row(receipt)) {
+        tasks.markSeen(task.id);
+        if (wantsJson) return res.json({ ref: task.ref, held: true, queue: queueFor(task.id) });
+        return res.redirect(303, `/t/${task.ref}`);
+      }
+      // Held voice notes go later without a sender, so only the owner's are held.
+      if (task && voiceSends && !asking && ownerIdOf(db, task) === (req.user?.id ?? ownerIdOf(db, task)) && voiceSends.holds(task.id, ids)) {
+        voiceSends.hold({ id: receipt || `srv-${crypto.randomUUID()}`, taskId: task.id, text: req.body.text, ids, device });
+        tasks.markSeen(task.id);
+        if (wantsJson) return res.json({ ref: task.ref, held: true, queue: queueFor(task.id) });
+        return res.redirect(303, `/t/${task.ref}`);
+      }
+      const tap = req.body.tap === true || req.body.tap === 1 || req.body.tap === '1';
+      const r = await tasks.message(req.params.ref, req.body.text, { files: files ? await attachmentsFor(ids, { wait: !asking }) : null, q: req.body.q ?? null, device, receipt, tap, user: req.user || null, bystander: !!task && !ownsOrAdmin(req, task) });
+      if (r.answered) console.log(`answer ${r.ref}${req.body.q != null ? ` q${req.body.q}` : ''}${r.repeat ? ' (repeat)' : ''} from ${device || 'unknown device'}: ${String(req.body.text || '').replace(/\s+/g, ' ').slice(0, 60)}`);
+      const t = getTask(db, r.ref);
+      if (t) tasks.markSeen(t.id);
+      // A queued message comes back with the queue as it now stands, so the page swaps its
+      // sending bubble for the queued one in one step (nothing blinks out in between).
+      if (wantsJson) return res.json(r.queued && t ? { ...r, queue: queueFor(t.id) } : r);
+      res.redirect(303, `/t/${r.ref}`);
+    } catch (e) {
+      const code = e.status === 409 ? 409 : 400;
+      // A refused stale answer is the protection working, not a fault: noted, not an error.
+      if (code === 409) console.log(`answer refused ${req.params.ref}${req.body.q != null ? ` q${req.body.q}` : ''}${req.body.tap ? ` tap "${String(req.body.text || '').slice(0, 60)}"` : ''} from ${deviceName(req.headers['user-agent']) || 'unknown device'}: ${e.message}`);
+      else log.error(`message ${req.params.ref}: ${e.message}`);
+      if (wantsJson) return res.status(code).json({ error: e.message });
+      res.status(code).type('text').send(e.message);
+    }
+  });
+
+  // A message with a voice note that could not be sent after its tries: Try again.
+  app.post('/t/:ref/voice-send/:id/retry', express.json(), (req, res) => {
+    const t = getTask(db, req.params.ref);
+    const r = t && voiceSends?.row(req.params.id);
+    if (!r || r.task_id !== t.id) return res.status(404).json({ error: 'not found' });
+    voiceSends.retry(r.id);
+    res.json({ ok: true, queue: queueFor(t.id) });
+  });
+
+  // A queued message: Edit (new words), Cancel (never sent) or Send now (into the going run).
+  // Each answers with the queue as it now stands; 409 when the assistant already has it.
+  app.post('/t/:ref/queued/:id/:act', express.json(), async (req, res, next) => {
+    const { ref, id, act } = req.params;
+    if (!['edit', 'cancel', 'now'].includes(act)) return next();
+    // A queued message is its author's: only they, the task's owner or an admin change, withdraw or
+    // push it, and pushing it into the run is using the agent, so a member needs leave for that too.
+    const qt = getTask(db, ref);
+    if (qt && req.user && !isAdmin(req.user)) {
+      const row = db.prepare('SELECT author_id FROM queued WHERE id = ? AND task_id = ?').get(Number(id), qt.id);
+      if (row && row.author_id !== req.user.id && !ownsOrAdmin(req, qt)) return refuse(req, res, 'Only who wrote this message, or the task\'s owner, can change it.');
+      if (act === 'now' && workerOf(db, qt).type === 'agent' && !mayUseAgent(db, req.user, workerOf(db, qt).id)) return refuse(req, res, `You can't use ${workerOf(db, qt).name}: an admin can allow it on the People page.`);
+    }
+    try {
+      const r = act === 'edit' ? tasks.editQueued(ref, id, req.body?.text) : act === 'cancel' ? tasks.cancelQueued(ref, id) : await tasks.sendQueuedNow(ref, id);
+      const t = getTask(db, r.ref);
+      tasks.markSeen(t.id);
+      console.log(`queued ${act} ${r.ref} #${r.id}${act === 'now' ? (r.steered ? ' (into the going run)' : ' (as the next run)') : ''}`);
+      res.json({ ...r, queue: queueFor(t.id) });
+    } catch (e) {
+      const code = [400, 404, 409].includes(e.status) ? e.status : 500;
+      if (code === 500) log.error(`queued ${req.params.act} ${req.params.ref}: ${e.message}`);
+      const t = getTask(db, req.params.ref);
+      res.status(code).json({ error: e.message, sent: !!e.sent, ...(t ? { queue: queueFor(t.id) } : {}) });
+    }
+  });
+
+  // Answering one after another: everything waiting on the owner, in the Needs you tab's order
+  // (questions, then work ready for review), plus where the given task now stands.
+  app.get('/queue', (req, res) => {
+    const tags = slugsOf(activeTags(req.query.tags));
+    const refs = ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, snoozed: false }).map((t) => t.ref));
+    const cur = req.query.cur ? getTask(db, String(req.query.cur)) : null;
+    res.json({ refs, status: cur?.status || null, snoozed: isSnoozed(cur) || isPaused(cur) });
+  });
+
+  // Stop a standing approval: the next ask for that action comes to the owner again.
+  app.post('/t/:ref/grant/:id/stop', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+    const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
+    try {
+      const r = tasks.stopGrant(req.params.ref, req.params.id);
+      if (wantsJson) return res.json(r);
+      res.redirect(303, `/t/${r.ref}`);
+    } catch (e) {
+      if (wantsJson) return res.status(400).json({ error: e.message });
+      res.status(400).type('text').send(e.message);
+    }
+  });
+
+  // Ready for review: the owner approves it and the task is Done. ("Not done" is a message.)
+  app.post('/t/:ref/approve', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+    const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
+    if (!ownsOrAdmin(req, getTask(db, req.params.ref))) return refuse(req, res, 'Only its owner approves a task.');
+    try {
+      const r = tasks.approve(req.params.ref);
+      if (wantsJson) return res.json(r);
+      res.redirect(303, `/t/${r.ref}`);
+    } catch (e) {
+      if (wantsJson) return res.status(400).json({ error: e.message });
+      res.status(400).type('text').send(e.message);
+    }
+  });
+
+  // Snooze a task waiting on the owner until tomorrow morning; snooze=off ends it early.
+  app.post('/t/:ref/snooze', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+    const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
+    if (!ownsOrAdmin(req, getTask(db, req.params.ref))) return refuse(req, res, 'Only its owner snoozes a task.');
+    try {
+      const r = tasks.snooze(req.params.ref, String(req.body?.snooze || 'on') !== 'off');
+      if (wantsJson) return res.json(r);
+      res.redirect(303, `/t/${r.ref}`);
+    } catch (e) {
+      if (wantsJson) return res.status(400).json({ error: e.message });
+      res.status(400).type('text').send(e.message);
+    }
+  });
+
+  // Task slots: a task's priority, letting a waiting task through now, and the limit.
+  const slotAnswer = (fn) => (req, res) => {
+    const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
+    try {
+      const r = fn(req);
+      if (wantsJson) return res.json(r);
+      res.redirect(303, req.get('Referer') || '/?tab=runs');
+    } catch (e) {
+      if (wantsJson) return res.status(400).json({ error: e.message });
+      res.status(400).type('text').send(e.message);
+    }
+  };
+  app.post('/t/:ref/priority', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => tasks.setPriority(req.params.ref, req.body?.priority)));
+  app.post('/t/:ref/line', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => tasks.moveInLine(req.params.ref, req.body?.move)));
+  app.post('/t/:ref/run-now', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => tasks.runNow(req.params.ref)));
+  // A routine's priority: where its runs wait in the line.
+  app.post('/type/:id/priority', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => setRoutinePriority(Number(req.params.id), req.body?.priority)));
+  function setRoutinePriority(id, priority) {
+    if (!PRIORITIES.includes(priority)) throw new Error('priority must be high, normal or low.');
+    if (!db.prepare('UPDATE task_types SET priority = ? WHERE id = ?').run(priority, id).changes) throw new Error('There is no such routine.');
+    tasks.slots?.routineReprioritise(id, priority);
+    tasks.hub.emit('any', { type: 'slots' });
+    return { id, priority };
+  }
+  // The owner moved a waiting routine run up or down the line, exactly like a task.
+  app.post('/runs/routine/:sid/line', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => {
+    const d = String(req.body?.move || '').toLowerCase();
+    if (d !== 'up' && d !== 'down') throw new Error('move must be up or down.');
+    const key = routineKey(req.params.sid);
+    if (!tasks.slots?.placeOf(key)) throw new Error('That routine run is not waiting for a slot.');
+    const place = tasks.slots.moveInLine(key, d);
+    tasks.hub.emit('any', { type: 'slots' });
+    return { session_id: req.params.sid, moved: !!place, position: place?.position || null, priority: place?.priority || null };
+  }));
+  app.post('/runs/routine/:sid/run-now', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => {
+    // Let through by hand: during Hold all work it is not stopped at its next beat either.
+    if (tasks.slots?.placeOf(routineKey(req.params.sid))) tasks.letRoutineThrough(req.params.sid);
+    const ok = tasks.slots?.runNow(routineKey(req.params.sid));
+    if (!ok) throw new Error('That routine run is not waiting for a slot.');
+    tasks.hub.emit('any', { type: 'slots' });
+    return { ok };
+  }));
+
+  // Routine runs and the line. Hermes' scheduler asks here, through the ttu_run_slots
+  // plugin, before a routine run's agent starts: the run waits in the same line as tasks and holds
+  // a slot until it ends. Bearer = the MCP token. POST /api/slots/routine {session_id, job_id,
+  // name, wait_s} answers within wait_s (at most 25s) with admitted true or the run's place in
+  // line, and the plugin asks again until admitted; /beat while it runs; /release when it ends.
+  // Run slots switched off (RUN_SLOTS=off) admit every run at once.
+  const bearerOk = (req) => {
+    const got = Buffer.from(String(req.get('authorization') || '').replace(/^Bearer\s+/i, ''));
+    const want = Buffer.from(String(mcpKey() || ''));
+    return want.length > 0 && got.length === want.length && crypto.timingSafeEqual(got, want);
+  };
+  // A run's session id: the job comes with the ask, or the agent can tell it from the session id
+  // (Hermes' older cron_<job>_<date>_<time>; its newer local-<hash> ids carry none).
+  const SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{3,199}$/;
+  const JOB_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
+  const routineMeta = (b) => {
+    const sessionId = String(b?.session_id || '');
+    if (!SESSION_RE.test(sessionId)) throw Object.assign(new Error('session_id must be the routine run\'s session id.'), { status: 400 });
+    const jobId = String(b?.job_id || adapter.jobOfSession?.(sessionId) || '');
+    if (!JOB_RE.test(jobId)) throw Object.assign(new Error('job_id is required with this session id.'), { status: 400 });
+    const type = db.prepare('SELECT id, name, job_name, priority, link_code FROM task_types WHERE cron_job_id = ?').get(jobId);
+    const title = type?.name || type?.job_name || String(b?.name || '').slice(0, 200) || 'Routine run';
+    return { sessionId, jobId, typeId: type?.id ?? null, title, href: type ? routineHref(type) : '/routines', priority: PRIORITIES.includes(type?.priority) ? type.priority : 'normal' };
+  };
+  const routineApi = (fn) => async (req, res) => {
+    if (!bearerOk(req)) return res.status(401).json({ error: 'Not signed in.' });
+    try {
+      res.set('Cache-Control', 'no-store').json(await fn(req.body || {}, req));
+    } catch (e) {
+      res.status(e.status || 500).json({ error: e.message });
+    }
+  };
+  app.post('/api/slots/routine', express.json(), routineApi(async (b, req) => {
+    const meta = routineMeta(b);
+    const slots = tasks.slots;
+    if (!slots) return { admitted: true, off: true };
+    const r = slots.routineAsk(meta);
+    if (!r.admitted) {
+      const waitMs = Math.min(Math.max(Number(b.wait_s) || 20, 0), 25) * 1000;
+      let timer;
+      // Waiting is idle: a freeze meanwhile is someone else's.
+      const wait = Promise.race([r.wait, new Promise((ok) => (timer = setTimeout(ok, waitMs)))]);
+      await (stalls ? stalls.idleWhile(req, wait) : wait);
+      clearTimeout(timer);
+    }
+    const admitted = slots.routineHeld(r.key);
+    const place = admitted ? null : slots.placeOf(r.key);
+    const st = slots.status();
+    return { admitted, position: place?.position ?? null, held: !!place?.held, used: st.used, limit: st.limit, routine_limit: st.routineLimit, routines_used: st.routinesUsed };
+  }));
+  app.post('/api/slots/routine/beat', express.json(), routineApi((b) => (tasks.slots ? tasks.slots.routineBeat(routineMeta(b)) : { admitted: true, off: true })));
+  app.post('/api/slots/routine/release', express.json(), routineApi((b) => ({ released: tasks.slots ? tasks.slots.routineEnd(routineMeta(b).sessionId) : false })));
+
+  app.post('/runs/limit', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => {
+    const limit = writeLimit(db, req.body?.limit);
+    tasks.slots?.pump();
+    tasks.hub.emit('any', { type: 'slots' });
+    return { limit };
+  }));
+
+  // How many slots routine runs may hold at once.
+  app.post('/runs/routine-limit', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => {
+    const routineLimit = writeRoutineLimit(db, req.body?.limit);
+    tasks.slots?.pump();
+    tasks.hub.emit('any', { type: 'slots' });
+    return { routineLimit };
+  }));
+
+  // Hold all work: on (with an optional end time: a picker value, read as UK time, or an
+  // ISO time) or off. The page asks first (the confirm dialog); a form post without script works too.
+  const holdJson = () => {
+    const h = holdNav();
+    return { ...h, parts: v.holdParts(h) };
+  };
+  app.get('/api/hold', (req, res) => res.set('Cache-Control', 'no-store').json(holdJson()));
+  app.post('/hold', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
+    const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
+    try {
+      const on = String(req.body?.hold || '') === 'on';
+      if (!on && String(req.body?.hold || '') !== 'off') throw Object.assign(new Error('hold must be on or off.'), { status: 400 });
+      const r = on ? tasks.holdOn({ until: req.body?.until || null, by: 'owner' }) : await tasks.holdOff({ via: 'owner' });
+      if (wantsJson) return res.json({ ...r, ...holdJson() });
+      let back = String(req.body?.next || '');
+      try {
+        if (!back && req.get('referer')) back = new URL(req.get('referer')).pathname + new URL(req.get('referer')).search;
+      } catch {
+        back = '/';
+      }
+      res.redirect(303, safeNext(back || '/'));
+    } catch (e) {
+      if (wantsJson) return res.status(e.status || 400).json({ error: e.message });
+      res.status(e.status || 400).type('text').send(e.message);
+    }
+  });
+
+  // Pause (pause=on), Delay (pause=on with until: a quick choice or a date and time) or Resume
+  // (pause=off) a task: everything going on for it stops now (tasks.pause).
+  app.post('/t/:ref/pause', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
+    const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
+    try {
+      const off = String(req.body?.pause || 'on') === 'off';
+      const until = req.body?.until === 'at' ? req.body?.at || null : req.body?.until || null;
+      if (req.body?.until === 'at' && !until) throw new Error('Pick a date and time to delay it until.');
+      const r = off ? await tasks.resumeTask(req.params.ref, { via: 'owner' }) : tasks.pause(req.params.ref, { until, via: 'owner' });
+      if (wantsJson) return res.json(r);
+      res.redirect(303, `/t/${r.ref}`);
+    } catch (e) {
+      if (wantsJson) return res.status(400).json({ error: e.message });
+      res.status(400).type('text').send(e.message);
+    }
+  });
+
+  // Question mode: back to the previous question, or skip the one on screen.
+  app.post('/t/:ref/question', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
+    const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
+    if (!ownsOrAdmin(req, getTask(db, req.params.ref))) return refuse(req, res, 'Only its owner answers its questions.');
+    try {
+      const r = await tasks.questionMove(req.params.ref, String(req.body.move || ''));
+      console.log(`question ${req.params.ref} ${String(req.body.move || '')} from ${deviceName(req.headers['user-agent']) || 'unknown device'}`);
+      const t = getTask(db, r.ref);
+      if (t) tasks.markSeen(t.id);
+      if (wantsJson) return res.json(r);
+      res.redirect(303, `/t/${r.ref}`);
+    } catch (e) {
+      if (wantsJson) return res.status(400).json({ error: e.message });
+      res.status(400).type('text').send(e.message);
+    }
+  });
+
+  const attachmentsFor = (ids, opts) => files.attachments(ids, names.baseUrl, opts);
+  // A task's queue as the page shows it: messages waiting for a voice note's words, then
+  // the queued ones.
+  const queueFor = (taskId) => v.queueHtml(tasks.queuedFor(taskId), { running: !!tasks.activeRun(taskId), resolve: resolver(taskId), held: voiceSends?.forTask(taskId) || [], mayChange: mayChangeQueued(taskId) });
+  // A member changes a queued message only if they wrote it or own the task (see the queued route).
+  const mayChangeQueued = (taskId) => {
+    const me = viewer();
+    if (!me || isAdmin(me)) return null;
+    const task = getTaskById(db, taskId);
+    const owns = task && ownerIdOf(db, task) === me.id;
+    return (q) => owns || q.author_id === me.id;
+  };
+
+  // A card's strip image turned out not to be there (moved, deleted, never on this host):
+  // the strips carrying it are worked out again, so the card stops offering it.
+  const dropFromStrips = (id) => {
+    for (const t of db.prepare('SELECT * FROM tasks WHERE recent_files LIKE ?').all(`%"${id}"%`)) {
+      updateStrip({ db, adapter, files, workers, changed: tasks.changed }, t).catch(() => {});
+    }
+  };
+
+  // Files: the file itself (with Range, so video seeks), a thumbnail, and a quick check
+  // of which ones are available. Served sandboxed and never sniffed.
+  const fileHeaders = (res, f, download) => {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="${encodeURIComponent(f.name)}"`);
+  };
+  // Who may open a file: an admin, the agent with the account's MCP key (it works for the whole
+  // account) and the app itself open every file. A member opens a file on a task they can see
+  // (people.js canSee, the rule every task page uses), or an upload of their own. Anything else
+  // answers as if the file did not exist.
+  const mayOpenFile = (req, f) => {
+    if (!f || isAdmin(req.user)) return true;
+    if (f.source === 'upload' && f.uploaded_by != null && f.uploaded_by === req.user.id) return true;
+    const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
+    return !!t && canSee(db, req.user, t);
+  };
+  const fileFor = (req, id) => {
+    const f = files?.row(id);
+    return f && mayOpenFile(req, f) ? f : null;
+  };
+  // The uploads a person may send with a message or ask, or discard: an admin, any (as before); a
+  // member, only their own that no task has taken yet.
+  const ownUploads = (req, ids) =>
+    isAdmin(req.user)
+      ? ids
+      : ids.filter((id) => {
+          const f = files?.row(id);
+          return !!f && f.source === 'upload' && f.task_id == null && f.uploaded_by === req.user.id;
+        });
+  app.get('/files/meta', async (req, res) => {
+    if (!files) return res.json({});
+    const ids = String(req.query.ids || '').split(',').filter((x) => /^[a-z0-9]{6,32}$/.test(x)).slice(0, 60);
+    const out = {};
+    await Promise.all(ids.map(async (id) => {
+      let f = files.row(id);
+      if (!f || !mayOpenFile(req, f)) return (out[id] = { ok: false });
+      if (f.source !== 'upload') f = await files.check(f);
+      if (f.status === 'ok' && f.kind === 'video' && f.duration == null) await files.thumb(f).catch(() => null);
+      f = files.row(id);
+      if (f.status !== 'ok') dropFromStrips(id);
+      out[id] = f.status === 'ok' ? { ok: true, size: f.size, duration: f.duration, name: f.name } : { ok: false };
+    }));
+    res.json(out);
+  });
+  app.get('/files/:id/thumb', async (req, res) => {
+    const f = fileFor(req, req.params.id);
+    const t = f && (await files.thumb(f).catch(() => null));
+    if (!t) {
+      if (f) dropFromStrips(f.id);
+      return res.status(404).end();
+    }
+    res.setHeader('Cache-Control', 'private, max-age=604800');
+    sendFrom(res.type('image/webp'), t);
+  });
+  // A PDF's pages for the app's viewer: how many there are, then each as an image.
+  app.get('/files/:id/pages', async (req, res) => {
+    const f = fileFor(req, req.params.id);
+    const n = f && f.kind === 'pdf' ? await files.pdfPages(f).catch(() => 0) : 0;
+    if (!n) return res.status(404).json({ pages: 0 });
+    res.json({ pages: n, shown: Math.min(n, PDF_PAGES) });
+  });
+  app.get('/files/:id/page/:n', async (req, res) => {
+    const f = fileFor(req, req.params.id);
+    const p = f && (await files.pdfPage(f, Number(req.params.n)).catch(() => null));
+    if (!p) return res.status(404).end();
+    res.setHeader('Cache-Control', 'private, max-age=604800');
+    sendFrom(res.type('image/webp'), p);
+  });
+  app.get('/files/:id', async (req, res) => {
+    const f = fileFor(req, req.params.id);
+    const p = f && (await files.local(f).catch(() => null));
+    if (!p) return res.status(404).type('text').send('Not available.');
+    fileHeaders(res, f, req.query.download === '1' || f.kind === 'doc');
+    sendFrom(res.type(f.mime || 'application/octet-stream'), p, { acceptRanges: true, cacheControl: false });
+  });
+  // The owner's uploads: one file per request, raw body. They join the task when the message
+  // carrying them is sent; one taken off before then is deleted.
+  // Upload space left for this person (files.js uploadCapBytes); unlimited for admins.
+  const roomFor = (req) => {
+    const cap = uploadCapBytes(db, req.user || null);
+    return cap === Infinity ? Infinity : cap - files.uploadsUsed(req.user.id);
+  };
+  // A refused upload: the body still coming is not read; the connection closes after the answer.
+  const refuseUpload = (req, res, e) => {
+    if (e.status === 413) res.set('Connection', 'close');
+    res.status(e.status || 400).json({ error: e.message });
+    if (e.status === 413) res.on('finish', () => req.destroy());
+  };
+  app.put('/t/:ref/upload', async (req, res) => {
+    const task = getTask(db, req.params.ref);
+    if (!task || !files) return res.status(404).json({ error: 'not found' });
+    try {
+      const f = await files.saveUpload({ name: req.query.name, mime: req.headers['content-type'], stream: req, taskId: null, seconds: req.query.seconds, by: req.user?.id ?? null, maxBytes: uploadMaxBytes, room: roomFor(req), length: req.headers['content-length'] });
+      res.json({ id: f.id, kind: f.kind, name: f.name, size: f.size });
+    } catch (e) {
+      refuseUpload(req, res, e);
+    }
+  });
+  app.delete('/uploads/:id', (req, res) => res.json({ ok: ownUploads(req, [req.params.id]).length > 0 && !!files?.discard(req.params.id) }));
+  // Files for the Ask box: not in a task yet; the task the ask files takes them.
+  app.put('/ask/upload', async (req, res) => {
+    if (!files) return res.status(404).json({ error: 'not found' });
+    try {
+      const f = await files.saveUpload({ name: req.query.name, mime: req.headers['content-type'], stream: req, taskId: null, seconds: req.query.seconds, by: req.user?.id ?? null, maxBytes: uploadMaxBytes, room: roomFor(req), length: req.headers['content-length'] });
+      res.json({ id: f.id, kind: f.kind, name: f.name, size: f.size });
+    } catch (e) {
+      refuseUpload(req, res, e);
+    }
+  });
+  app.get('/t/:ref/files', async (req, res, next) => {
+    const task = getTask(db, req.params.ref);
+    if (!task) return next();
+    const list = await taskFiles({ db, adapter, workers }, task);
+    page(res, { title: `Files · ${task.title}`, page: 'run', active: 'inbox', wide: v.filesPage({ task, list, resolve: resolver(task.id) }) });
+  });
+
+  // Web Push: the browser subscribes once; alerts then arrive as app notifications.
+  // Urgent requests. The owner answers one (a typed code or a tapped answer) from any page or
+  // from the notification; the page asks for the current ones when anything changes.
+  app.get('/urgent', (req, res) => res.set('Cache-Control', 'no-store').type('html').send(v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true })));
+  app.post('/u/:id/answer', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+    const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
+    // A member answers only the requests for them.
+    if (member() && !openUrgent(db, Date.now(), viewerId()).some((u) => String(u.id) === String(req.params.id))) return refuse(req, res, 'That request is not for you.', 404);
+    try {
+      const r = urgent.answer(req.params.id, req.body?.answer, { via: req.body?.via === 'notification' ? 'notification' : 'app' });
+      if (wantsJson) return res.json(r);
+      res.redirect(303, '/');
+    } catch (e) {
+      if (wantsJson) return res.status(e.status || 400).json({ error: e.message });
+      res.status(e.status || 400).type('text').send(e.message);
+    }
+  });
+  // For agents, routines and workers (bearer = the MCP token, or URGENT_TOKEN, which can only do this):
+  // POST /api/urgent {ref?, kind, question, options?, expires_in_minutes?, numeric?, from?, wait_s?} raises one
+  // and waits up to wait_s for the answer; GET /api/urgent/:id?wait_s= waits again; POST .../cancel.
+  // Which token it is: 'mcp' (the main agent: every request) or 'urgent' (helpers like a second agent: only
+  // the requests they raised themselves, so never a code the owner typed for the main agent).
+  const urgentBearer = (req) => {
+    const got = Buffer.from(String(req.get('authorization') || '').replace(/^Bearer\s+/i, ''));
+    const is = (want) => {
+      const w = Buffer.from(String(want || ''));
+      return w.length > 0 && got.length === w.length && crypto.timingSafeEqual(got, w);
+    };
+    return is(mcpKey()) ? 'mcp' : is(urgentKey()) ? 'urgent' : null;
+  };
+  const urgentApi = (fn) => async (req, res) => {
+    const by = urgentBearer(req);
+    if (!by) return res.status(401).json({ error: 'Not signed in.' });
+    if (req.params.id != null && by === 'urgent' && urgent.raisedWith(req.params.id) !== 'urgent') return res.status(404).json({ error: `No urgent request ${req.params.id}.` });
+    req.urgentBy = by;
+    const ac = new AbortController();
+    res.on('close', () => ac.abort());
+    try {
+      res.set('Cache-Control', 'no-store').json(await fn(req, ac.signal));
+    } catch (e) {
+      if (!res.headersSent) res.status(e.status || 400).json({ error: e.message });
+    }
+  };
+  const waitS = (v, d = 90) => Math.max(0, Math.min(MAX_WAIT_S, v == null || v === '' ? d : Number(v) || 0));
+  app.post('/api/urgent', express.json(), urgentApi(async (req, signal) => {
+    const r = urgent.raise(req.body || {}, { raisedWith: req.urgentBy });
+    return urgent.wait(r.id, waitS(req.body?.wait_s, 0), { signal });
+  }));
+  app.get('/api/urgent/:id', urgentApi((req, signal) => urgent.wait(req.params.id, waitS(req.query.wait_s), { signal })));
+  app.post('/api/urgent/:id/cancel', express.json(), urgentApi((req) => urgent.cancel(req.params.id)));
+  // POST /api/urgent/:id/report {text}: an armed action's runner says what it did with the answer.
+  app.post('/api/urgent/:id/report', express.json(), urgentApi((req) => urgent.report(req.params.id, req.body?.text)));
+
+  app.get('/push/key', (req, res) => res.json({ key: notifier?.publicKey || null }));
+  app.post('/push/subscribe', express.json(), (req, res) => {
+    try {
+      notifier.subscribe(req.body, req.get('user-agent'), req.user?.id ?? null);
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+  app.post('/push/unsubscribe', express.json(), (req, res) => {
+    notifier?.unsubscribe(req.body?.endpoint, req.user?.id ?? null);
+    res.json({ ok: true });
+  });
+  // Notifications left in the tray: an open page asks which tasks still need the owner and closes
+  // the rest; the device's service worker reports what its tray now shows.
+  app.get('/push/open', (req, res) => res.json({ tags: notifier?.openTags(req.user?.id ?? null) || [] }));
+  app.post('/push/shown', express.json(), (req, res) => {
+    res.json({ ok: !!notifier?.report(req.body?.endpoint, req.body?.tags, req.get('user-agent'), req.body?.forced === true, req.user?.id ?? null) });
+  });
+
+  app.post('/ask', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+    if (!ask) return res.status(503).json({ error: 'Ask is not available' });
+    // The Ask box is the main agent: a member needs it allowed, and what it files is theirs.
+    if (req.user && !mayUseAgent(db, req.user, mainAgent(db).id)) return res.status(403).json({ error: `You can't use ${mainAgent(db).name}: an admin can allow it on the People page.` });
+    try {
+      const ids = ownUploads(req, Array.isArray(req.body.files) ? req.body.files.filter((x) => typeof x === 'string').slice(0, 20) : []);
+      const replyTo = typeof req.body.reply_to === 'string' && req.body.reply_to ? req.body.reply_to : null;
+      if (replyTo && member() && db.prepare('SELECT user_id FROM asks WHERE id = ?').get(replyTo)?.user_id !== viewerId()) return res.status(404).json({ error: 'That answer can no longer be replied to. Ask again in the box.' });
+      res.json({ id: ask.start(req.body.text, { files: ids, replyTo, userId: req.user?.id ?? null }) });
+    } catch (e) {
+      res.status(e.status || 400).json({ error: e.message });
+    }
+  });
+
+  // Cancel an ask that is still going. Answers with its outcome: cancelled, or the task it had
+  // already filed before the stop landed.
+  // A member's asks are theirs alone.
+  const askNotMine = (id) => member() && db.prepare('SELECT user_id FROM asks WHERE id = ?').get(String(id))?.user_id !== viewerId();
+  app.post('/ask/:id/cancel', async (req, res) => {
+    if (askNotMine(req.params.id)) return res.status(404).json({ error: 'not found' });
+    const a = await ask?.cancel(req.params.id);
+    if (!a) return res.status(404).json({ error: 'not found' });
+    res.json(a);
+  });
+
+  app.get('/ask/:id', (req, res) => {
+    if (askNotMine(req.params.id)) return res.status(404).json({ error: 'not found' });
+    const a = ask?.get(req.params.id);
+    if (!a) return res.status(404).json({ error: 'not found' });
+    res.json(a);
+  });
+
+  // Send later: a message held until a time the owner picked (UK), then sent as if typed
+  // then. kind 'ask' (the Ask box) or 'message' (a task's box, ref). GET lists the Ask box's ones.
+  app.get('/later', (req, res) => res.json({ items: later ? later.asks() : [] }));
+  app.post('/later', express.json(), (req, res) => {
+    if (!later) return res.status(503).json({ error: 'Send later is not available' });
+    try {
+      const b = req.body || {};
+      const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: b.files, at: b.at });
+      const t = item.ref ? getTask(db, item.ref) : null;
+      res.json({ item, ...(t ? { later: v.laterHtml(later.forTask(t.id)) } : {}) });
+    } catch (e) {
+      res.status([400, 404, 409].includes(e.status) ? e.status : 400).json({ error: e.message });
+    }
+  });
+  // A held message: edit (words and/or time), cancel, now (send it now), seen (its outcome read).
+  app.post('/later/:id/:act', express.json(), async (req, res, next) => {
+    const { id, act } = req.params;
+    if (!later || !['edit', 'cancel', 'now', 'seen'].includes(act)) return next();
+    try {
+      const item = act === 'edit' ? later.edit(id, { text: req.body?.text, at: req.body?.at }) : act === 'cancel' ? later.cancel(id) : act === 'now' ? await later.sendNow(id) : later.seen(id);
+      const t = item.ref ? getTask(db, item.ref) : null;
+      res.json({ item, ...(t ? { later: v.laterHtml(later.forTask(t.id)) } : {}) });
+    } catch (e) {
+      const code = [400, 404, 409].includes(e.status) ? e.status : 500;
+      if (code === 500) log.error(`later ${act} ${id}: ${e.message}`);
+      res.status(code).json({ error: e.message, sent: !!e.sent });
+    }
+  });
+
+  // A routine: the routine at a glance with its runs, each a task of its own, and its
+  // chat. On a computer the chat sits beside the column (like the Overview's big picture chat);
+  // on a phone the column shows and the chat opens from its row (/type/:id/chat).
+  function routineView(id) {
+    const type = typesWithLast('WHERE tt.id = ?', id)[0];
+    if (!type) return null;
+    const nowSec = Date.now() / 1000;
+    const runs = routineRunTasks(db, type.id).map((r) => ({ ...r, thumbs: r.files_json ? runThumbs(r) : [] }));
+    const skips = type.cron_job_id ? routineSkips(db, type.cron_job_id, nowSec - RUN_TASK_DAYS * 86400) : [];
+    const week = type.cron_job_id ? routineOutcomes(db, type.cron_job_id, 7, nowSec, type.id) : null;
+    const others = listTasks(db, { typeId: type.id, runs: false, limit: 200 });
+    return { type, runs, skips, week, tasks: others, usage: routineUsage(db, type.id, '7d') };
+  }
+  async function routinePage(req, res, { chatOpen }) {
+    const view = routineView(req.params.id);
+    if (!view) return missing(res, 'No such routine.');
+    // The chat needs a session in the assistant: while it can't be reached, the routine and its
+    // runs still show and the chat says why it isn't there.
+    let detail;
+    try {
+      const chat = await tasks.ensureRoutineChat(view.type);
+      tasks.markSeen(chat.id);
+      detail = v.taskDetail({ ...(await taskView(chat)), top: v.routineChatTop({ type: view.type }), chat: true });
+    } catch (e) {
+      errors?.record({ source: 'server', kind: 'hermes', message: `Routine chat not opened: ${e.message}`, stack: e.stack, where: 'routine page' });
+      detail = `<div class="pane-empty"><p>The chat for this routine can't open while ${v.esc(names.assistant)} is out of reach. Reload to try again.</p></div>`;
+    }
+    page(res, { title: chatOpen ? `Chat: ${view.type.name}` : view.type.name, page: chatOpen ? 'task' : 'overview', active: 'routines', list: v.routineColumn({ ...view, chat: chatOpen }), detail });
+  }
+  // A routine's address is /routines/<code>/<words>; the old /type/<id> ones redirect there.
+  const typeLink = db.prepare('SELECT id, name, link_code FROM task_types WHERE id = ?');
+  const typeOfCode = db.prepare('SELECT id FROM task_types WHERE link_code = ?');
+  function routineIdOfCode(code) {
+    return isLinkCode(code) ? typeOfCode.get(String(code).toLowerCase())?.id || null : null;
+  }
+  const queryOf = (req) => { const i = req.originalUrl.indexOf('?'); return i < 0 ? '' : req.originalUrl.slice(i); };
+  function oldRoutine(req, res, chat) {
+    const id = /^\d+$/.test(req.params.id) ? Number(req.params.id) : null;
+    let t = id ? typeLink.get(id) : null;
+    if (!t) return missing(res, 'No such routine.');
+    if (!t.link_code) { fillLinkCodes(db, 'task_types', 'id = ?', t.id); t = typeLink.get(t.id); }
+    if (!t.link_code) return routinePage({ params: { id: t.id } }, res, { chatOpen: chat });
+    res.redirect(302, routineHref(t, { chat }) + queryOf(req));
+  }
+  function codeRoutine(req, res, chat) {
+    const id = routineIdOfCode(req.params.code);
+    if (!id) return missing(res, 'No such routine.');
+    const want = routineHref(typeLink.get(id), { chat });
+    if (req.path !== want) return res.redirect(302, want + queryOf(req));
+    return routinePage({ params: { id } }, res, { chatOpen: chat });
+  }
+  app.get('/type/:id', (req, res) => oldRoutine(req, res, false));
+  app.get('/type/:id/chat', (req, res) => oldRoutine(req, res, true));
+  app.get('/routines/:code', (req, res) => codeRoutine(req, res, false));
+  app.get('/routines/:code/:words', (req, res) => codeRoutine(req, res, req.params.words === 'chat'));
+  app.get('/routines/:code/:words/chat', (req, res) => codeRoutine(req, res, true));
+
+  // A run's page: a routine's run (cron_runs), or any other run on record (runs: one-off runs,
+  // chats, helpers not tied to a task), with what it used. Other agents keep their own steps:
+  // their runs show when they ran and what they used.
+  async function runView(sid) {
+    const cronRun = db.prepare('SELECT * FROM cron_runs WHERE session_id = ?').get(sid);
+    let rec = db.prepare('SELECT * FROM runs WHERE session_id = ?').get(sid);
+    // A run that started in the last minute is not in the runs sync yet (src/runs.js): Hermes has it.
+    if (!cronRun && !rec && /^[\w.-]{6,128}$/.test(sid)) {
+      const s = await adapter.session?.(sid).catch(() => null);
+      if (s && (s.id === sid || s.session_id === sid || s.started_at)) rec = { session_id: sid, agent: selfAgent.id, source: s.source || null, title: s.title || '', started_at: s.started_at || 0, ended_at: s.ended_at ?? null, last_active: s.last_active || s.started_at || 0 };
+    }
+    if (!cronRun && !rec) return null;
+    const run = { ...(cronRun || { session_id: sid, started_at: rec.started_at || 0, ended_at: rec.ended_at, last_active: rec.last_active, title: rec.title, checked: 0 }) };
+    const agent = rec?.agent || selfAgent.id;
+    run.agent_name = agentName(agent);
+    const type = (cronRun && typesWithLast('WHERE tt.cron_job_id = ?', cronRun.cron_job_id)[0]) || { id: null, name: rec?.title || 'Untitled run' };
+    let back = null;
+    if (!type.id && rec?.owner_key) {
+      const owner = rec.owner_kind === 'task' ? getTaskById(db, rec.owner_id) : null;
+      back = owner ? { href: `/t/${owner.ref}`, title: owner.title } : rec.owner_key === 'ask' ? { href: '/runs/ask', title: 'Ask box' } : { href: runGroupHref(rec.owner_key), title: groupTitle(String(rec.owner_key).replace(/^none:/, '')) };
+    }
+    let items = [];
+    let labelling = false;
+    let error = null;
+    let retry = false;
+    if (isSelfAgent(agent)) {
+      try {
+        const context = cronRun ? `Scheduled job "${type.name}"${type.job_name && type.job_name !== type.name ? ` (${type.job_name})` : ''}` : `Run "${type.name}"`;
+        const msgs = await adapter.messages(run.session_id);
+        // Hermes records no end for a one-off (hermes -z) run. It is one turn, so it has ended once its
+        // last message is a reply with no tool call pending: until then it is still going.
+        if (run.ended_at == null && rec?.source === 'oneshot') {
+          const last = msgs[msgs.length - 1];
+          if (last?.role === 'assistant' && !last.tool_calls?.length && String(last.content || '').trim()) {
+            const t = typeof last.timestamp === 'number' ? last.timestamp : Date.parse(last.timestamp) / 1000;
+            run.ended_at = Number.isFinite(t) ? (t > 1e12 ? t / 1000 : t) : run.last_active || run.started_at;
+          }
+        }
+        ({ items, labelling } = steps(run.session_id, msgs, { cron: true }, context, true));
+      } catch (e) {
+        ({ error, retry } = stepsFailure(e, 'Run', { where: 'run view' }));
+      }
+    } else error = `${run.agent_name} keeps the steps of its own runs; this shows when it ran and what it used.`;
+    return { type, run, items, labelling, error, retry, resolve: resolver(null), usage: runTree(db, sid), back };
+  }
+
+  // A group of runs tied to no task or routine (or the Ask box), from the Runs tab.
+  // Readable run addresses: a run is /runs/<code>/<words>, a group of runs
+  // /runs/ask or /runs/<agent>-<group words>. The old /run/<session id> and
+  // /runs/none%3A<agent>%3A<group> links redirect there.
+  const withRunHrefs = (rows) => rows.map((r) => ({ ...r, href: runPathFor(db, r.session_id) }));
+  app.get('/runs/:key', (req, res) => {
+    const part = String(req.params.key);
+    const sid = !part.includes('-') ? sidOfRunCode(db, part) : null;
+    if (sid) return res.redirect(302, runPathFor(db, sid) + queryOf(req));
+    const key = runGroupKey(part);
+    if (!key) return missing(res, 'No such run.');
+    if (runGroupHref(key) !== req.path) return res.redirect(302, runGroupHref(key) + queryOf(req));
+    const runs = withRunHrefs(groupRuns(db, key));
+    if (key !== 'ask' && !runs.length) return missing(res, 'No such run.');
+    const title = key === 'ask' ? 'Ask box' : groupTitle(key.replace(/^none:/, ''));
+    page(res, { title, page: 'wide', active: 'inbox', wide: v.runGroupPage({ title, runs }) });
+  });
+  app.get('/runs/:code/:words', async (req, res) => {
+    const sid = sidOfRunCode(db, req.params.code);
+    const view = sid ? await runView(sid) : null;
+    if (!view) return missing(res, 'No such run.');
+    const want = runPathFor(db, sid);
+    if (req.path !== want) return res.redirect(302, want + queryOf(req));
+    page(res, { title: view.type.name, page: 'run', active: view.type.id ? 'routines' : 'inbox', wide: v.runPage(view) });
+  });
+  app.get('/run/:sid', async (req, res) => {
+    const view = await runView(req.params.sid);
+    if (!view) return missing(res, 'No such run.');
+    if (ensureRunCode(db, req.params.sid)) return res.redirect(302, runPathFor(db, req.params.sid) + queryOf(req));
+    page(res, { title: view.type.name, page: 'run', active: view.type.id ? 'routines' : 'inbox', wide: v.runPage(view) });
+  });
+
+  app.get('/run/:sid/partial', async (req, res) => {
+    const view = await runView(req.params.sid);
+    if (!view) return res.status(404).json({ error: 'not found' });
+    res.json({ thread: v.threadHtml(view.items, { openWork: true, resolve: view.resolve }), top: v.runTop(view), live: cronRunState(view.run) === 'running', labelling: view.labelling, error: view.error, retry: view.retry });
+  });
+
+  // The Feedback tab on every page: what the owner sends becomes a task about this app (src/appfeedback.js).
+  app.post('/api/feedback', express.json({ limit: '5mb' }), async (req, res) => {
+    if (!feedback?.enabled) return res.status(404).json({ error: 'not found' });
+    try {
+      res.status(201).json(await feedback.submit(req.body || {}, { userAgent: req.get('user-agent') || '' }));
+    } catch (e) {
+      if (!e.status) log.error(`feedback: ${e.stack || e.message}`);
+      res.status(e.status || 500).json({ error: e.status ? e.message : "Couldn't send it. Try again." });
+    }
+  });
+
+  // Errors from the owner's browser: script errors, failed requests, lost live updates.
+  const BROWSER_KINDS = new Set(['js', 'promise', 'fetch', 'sse', 'console', 'keyboard']);
+  // Error reports from browsers: at most 60 records per person (or address) in 10 minutes, each
+  // tagged with who sent it, so a member's text reaches the agent's error review marked as theirs.
+  const errorQuota = new Map(); // who -> { n, since }
+  app.post('/api/errors', express.json({ limit: '64kb' }), (req, res) => {
+    if (!errors) return res.status(204).end();
+    const who = req.user ? `u${req.user.id}` : `ip${req.ip}`;
+    const q = errorQuota.get(who);
+    const fresh = !q || Date.now() - q.since > 10 * 60_000;
+    const used = fresh ? { n: 0, since: Date.now() } : q;
+    if (used.n >= 60) return res.status(429).end();
+    const list = (Array.isArray(req.body) ? req.body : [req.body]).slice(0, Math.min(20, 60 - used.n));
+    used.n += list.length;
+    errorQuota.set(who, used);
+    if (errorQuota.size > 10_000) errorQuota.delete(errorQuota.keys().next().value);
+    const reporter = req.user ? { id: req.user.id, role: isAdmin(req.user) ? 'admin' : 'member' } : { id: null, role: 'admin' };
+    for (const e of list) {
+      if (!e || typeof e !== 'object' || !e.message) continue;
+      const route = typeof e.route === 'string' ? e.route : '';
+      errors.record({
+        source: 'browser',
+        kind: BROWSER_KINDS.has(e.kind) ? e.kind : 'js',
+        message: String(e.message),
+        stack: typeof e.stack === 'string' ? e.stack : null,
+        where: typeof e.where === 'string' ? e.where : route.replace(/\/t\/[^/?#]+/, '/t/:ref').replace(/\/run\/[^/?#]+/, '/run/:sid').replace(/^\/(runs|routines|errors)\/[2-9a-hjkmnp-tv-z]{6}(\/[^/?#]+)?/, '/$1/:code').replace(/\?.*$/, ''),
+        route,
+        ref: typeof e.ref === 'string' ? e.ref : (route.match(/^\/t\/([^/?#]+)/) || [])[1] || null,
+        action: typeof e.action === 'string' ? e.action : null,
+        build: typeof e.build === 'string' ? e.build : undefined,
+        detail: { ...(e.detail && typeof e.detail === 'object' ? e.detail : {}), ua: String(req.headers['user-agent'] || '').slice(0, 300), reporter },
+      });
+    }
+    res.status(204).end();
+  });
+
+  // The errors, grouped: open ones first. A group's page has its stack and newest occurrences.
+  // My settings: every signed-in person's own name, alerts,
+  // Telegram, quiet hours and how closely they follow watched tasks. No login (tests, a scratch copy):
+  // the account owner's.
+  const meId = () => viewer()?.id ?? null;
+  const settingsHtml = (opts = {}) => {
+    const me = viewer() ? person(db, viewer().id) : null;
+    const prefs = opts.prefs || readPrefs(db, meId());
+    const mine = (s) => (s.user_id ?? accountOwnerId(db)) === (meId() ?? accountOwnerId(db));
+    const devices = db.prepare('SELECT device, user_id FROM push_subs').all().filter(mine);
+    return v.settingsPage({ me, prefs, quietNow: isQuiet(prefs.quiet), telegramOn: !!connections.config('telegram'), kinds: ALERT_KINDS, whens: TELEGRAM_WHEN, follows: FOLLOW, devices, admin: !viewer() || isAdmin(viewer()), ...opts });
+  };
+  const settingsFrom = (b = {}) => ({
+    quiet: { on: b.on === '1', days: [].concat(b.days ?? []).map(Number), start: String(b.start || ''), end: String(b.end || ''), summary: b.summary === '1' },
+    alerts: Object.fromEntries(Object.keys(ALERT_KINDS).map((k) => [k, b[`alert_${k}`] === '1'])),
+    telegram: { chat: String(b.tg_chat ?? ''), when: String(b.tg_when || '') },
+    follow: String(b.follow || ''),
+  });
+  const saveMySettings = (b) => {
+    const input = settingsFrom(b);
+    db.transaction(() => {
+      // The whole page (my=1); an older form or script sends quiet hours only.
+      if (b.my === '1') savePrefs(db, meId(), input);
+      else saveQuiet(db, input.quiet, meId());
+      if (viewer() && b.name != null && String(b.name).trim()) savePerson(db, viewer().id, { name: b.name });
+    })();
+    notifier?.quietTick().catch((e) => log.error(`quiet hours summary: ${e.message}`));
+  };
+  app.get('/settings', (req, res) => {
+    page(res, { title: 'My settings', page: 'wide', active: 'settings', wide: settingsHtml({ saved: req.query.saved === '1', tested: String(req.query.tested || '').slice(0, 200) }) });
+  });
+  app.post('/settings', express.urlencoded({ extended: false }), (req, res) => {
+    try {
+      saveMySettings(req.body || {});
+      res.redirect(303, '/settings?saved=1');
+    } catch (e) {
+      const typed = settingsFrom(req.body || {});
+      const prefs = { ...readPrefs(db, meId()), ...typed, telegram: { ...typed.telegram, when: TELEGRAM_WHEN[typed.telegram.when] ? typed.telegram.when : 'backup' }, follow: FOLLOW[typed.follow] ? typed.follow : 'status' };
+      res.status(e.status || 400);
+      page(res, { title: 'My settings', page: 'wide', active: 'settings', wide: settingsHtml({ prefs, error: e.message }) });
+    }
+  });
+  // Saves what is on the page, then sends a test alert through exactly what real alerts use.
+  app.post('/settings/test-alert', express.urlencoded({ extended: false }), async (req, res) => {
+    try {
+      saveMySettings(req.body || {});
+      const r = notifier ? await notifier.testAlert(meId()) : { push: 0, telegram: null };
+      const bits = [r.push ? `sent to ${r.push} device${r.push > 1 ? 's' : ''}` : 'no device has app notifications on', r.telegram === true ? 'and to Telegram' : r.telegram === false ? 'Telegram did not take it (check your chat ID and that you messaged the bot)' : ''].filter(Boolean);
+      res.redirect(303, `/settings?tested=${encodeURIComponent(`Saved. Test alert ${bits.join(', ')}.`)}`);
+    } catch (e) {
+      res.status(e.status || 400);
+      page(res, { title: 'My settings', page: 'wide', active: 'settings', wide: settingsHtml({ error: e.message }) });
+    }
+  });
+
+
+  app.get('/errors', (req, res) => {
+    if (!errors) return missing(res, 'There is no page here.');
+    page(res, { title: 'Errors', page: 'wide', active: 'errors', wide: v.errorsPage({ groups: errors.groups({ limit: 500 }), build: version }) });
+  });
+  // An error's address is /errors/<code>/<words of its message>; /errors/<id> redirects there.
+  const errorOfCode = db.prepare('SELECT id FROM error_groups WHERE link_code = ?');
+  const errorGroup = (part) => {
+    if (!errors) return null;
+    const p = String(part || '');
+    const id = /^\d{1,5}$/.test(p) ? Number(p) : isLinkCode(p) ? errorOfCode.get(p.toLowerCase())?.id : null;
+    let g = id ? errors.group(id) : null;
+    if (g && !g.link_code) { fillLinkCodes(db, 'error_groups', 'id = ?', g.id); g = errors.group(g.id); }
+    return g;
+  };
+  const errorPageFor = (req, res) => {
+    const g = errorGroup(req.params.id);
+    if (!g) return missing(res, 'No such error.');
+    if (req.path !== errorHref(g)) return res.redirect(302, errorHref(g) + queryOf(req));
+    page(res, { title: 'Error', page: 'wide', active: 'errors', wide: v.errorPage({ group: g, events: errors.events(g.id) }) });
+  };
+  app.get('/errors/:id', errorPageFor);
+  app.get('/errors/:id/:words', errorPageFor);
+
+  // Share to TechTeamUp. The page the share menu opens: the service worker normally takes
+  // the share in, keeps it on the phone and opens GET /share?k=<its id> (src/share.js, public/sw.js).
+  // POST is the same without the worker (a first open, or a worker mid-update): the files are saved
+  // as uploads with no task, as the message box saves them, and the page opens with them. Nothing is
+  // sent to a task from here; the page sends it the way the message box or the Ask box does.
+  const sharePage = (res, data = null) => page(res, { title: 'Share', page: 'share', active: '', wide: v.sharePage(data) });
+  app.get('/share', (req, res) => sharePage(res));
+  app.post('/share', async (req, res) => {
+    const tooBig = () => {
+      res.set('Connection', 'close').status(413).type('text').send(`That is too large to share here (${Math.round(shareMaxBytes / 1024 / 1024)} MB at most).`);
+      res.on('finish', () => req.destroy());
+    };
+    if (Number(req.headers['content-length'] || 0) > shareMaxBytes) return tooBig();
+    // Counted as it is read, so a body with no (or a false) Content-Length is stopped at the limit
+    // rather than held in memory whole.
+    let read = 0;
+    let over = false;
+    const counted = new Transform({
+      transform(chunk, enc, cb) {
+        read += chunk.length;
+        if (read > shareMaxBytes) {
+          over = true;
+          return cb(Object.assign(new Error('too large'), { status: 413 }));
+        }
+        cb(null, chunk);
+      },
+    });
+    req.on('error', (e) => counted.destroy(e));
+    req.pipe(counted);
+    let form;
+    try {
+      form = await new Request('http://share.local/', { method: 'POST', headers: { 'content-type': String(req.headers['content-type'] || '') }, body: Readable.toWeb(counted), duplex: 'half' }).formData();
+    } catch {
+      if (over) {
+        req.unpipe(counted);
+        req.pause();
+        return tooBig();
+      }
+      return res.status(400).type('text').send('That share could not be read. Share it again.');
+    }
+    const field = (k) => (typeof form.get(k) === 'string' ? form.get(k) : '');
+    const kept = [];
+    try {
+      for (const f of form.getAll('files')) {
+        if (typeof f === 'string' || !f.size || !files) continue;
+        const row = await files.saveUpload({ name: f.name, mime: f.type, stream: Readable.fromWeb(f.stream()), taskId: null, by: req.user?.id ?? null, room: roomFor(req) });
+        kept.push({ id: row.id, name: row.name, type: row.mime, size: row.size, kind: row.kind });
+      }
+    } catch (e) {
+      for (const f of kept) files.discard(f.id);
+      return res.status(e.status || 500).type('text').send(e.message);
+    }
+    const title = kept.some((f) => f.name === field('title').trim()) ? '' : field('title');
+    sharePage(res, { id: crypto.randomUUID(), title, text: field('text'), url: field('url'), files: kept });
+  });
+  app.get('/share/tasks', (req, res) => res.set('Cache-Control', 'no-store').json(shareTasks(db, String(req.query.q || '').slice(0, 100))));
+
+  // As-you-type search for the box over every page and the Find page.
+  // --- People ---------------------------------------------------------------------------
+  // Owner, worker and watchers on a task. Its owner or an admin changes who owns and works it and
+  // who watches; anyone who can see it may watch it themselves (watch=1 / watch=0).
+  app.post('/t/:ref/people', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+    const task = getTask(db, req.params.ref);
+    if (!task) return missing(res, `No task ${req.params.ref}.`);
+    const b = req.body || {};
+    try {
+      const self = b.watch != null && b.watch !== '' && b.owner == null && b.worker == null && b.add_watchers == null && b.remove_watchers == null;
+      if (self) {
+        if (!req.user) throw new Error('Sign in first.');
+        tasks.assign(task.ref, String(b.watch) === '0' ? { remove_watchers: String(req.user.id) } : { add_watchers: String(req.user.id) }, { by: req.user });
+      } else {
+        if (!ownsOrAdmin(req, task)) return refuse(req, res, 'Only its owner or an admin changes who owns, works or watches a task.');
+        // A member hands work only to an agent they may use (checked in tasks.assign on the resolved worker).
+        tasks.assign(task.ref, { owner: b.owner || null, worker: b.worker || null, add_watchers: b.add_watchers || null, remove_watchers: b.remove_watchers || null }, { by: req.user || null });
+      }
+      if (wantsJsonOf(req)) return res.json(tasks.publicTask(getTask(db, task.ref)));
+      res.redirect(303, `/t/${task.ref}`);
+    } catch (e) {
+      if (e.status === 403) return refuse(req, res, e.message);
+      if (wantsJsonOf(req)) return res.status(400).json({ error: e.message });
+      res.status(400).type('text').send(e.message);
+    }
+  });
+
+  // The person working a task moves it on: a question for its owner, ready for review, or working.
+  app.post('/t/:ref/status', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+    const task = getTask(db, req.params.ref);
+    if (!task) return missing(res, `No task ${req.params.ref}.`);
+    const w = workerOf(db, task);
+    if (req.user && !isAdmin(req.user) && !(w.type === 'person' && w.id === req.user.id)) return refuse(req, res, 'Only the person working it moves it on.');
+    try {
+      const r = tasks.personStatus(task.ref, String(req.body?.status || ''), req.body?.text, req.user || null);
+      if (wantsJsonOf(req)) return res.json(r);
+      res.redirect(303, `/t/${task.ref}`);
+    } catch (e) {
+      if (wantsJsonOf(req)) return res.status(400).json({ error: e.message });
+      res.status(400).type('text').send(e.message);
+    }
+  });
+
+  // People and access (admins): who can sign in, what each person sees, which agents they may use,
+  // and who each workspace's new tasks go to.
+  const peoplePage = (res, { error = '', added = null } = {}) => {
+    const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
+    const processes = db.prepare('SELECT id, name, function FROM processes WHERE parent_id IS NULL ORDER BY function, pos, name').all();
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, added })) });
+  };
+  const newTasksPage = (res, { error = '' } = {}) => {
+    const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('new-tasks', v.newTasksPage({ people: listPeople(db), agents: listAgents(db), brands, assign: ASSIGN }), { error }) });
+  };
+  const adminOnly = (req, res) => (req.user && !isAdmin(req.user) ? refuse(req, res, 'Only an admin can open this.') : null);
+  app.get('/people', (req, res) => adminOnly(req, res) || res.redirect(302, '/admin/people'));
+  // Admin settings: one place with tabs. People keeps its old address as a redirect.
+  app.get('/admin', (req, res) => adminOnly(req, res) || res.redirect(302, '/admin/people'));
+  app.get('/admin/people', (req, res) => adminOnly(req, res) || peoplePage(res));
+  app.get('/admin/new-tasks', (req, res) => adminOnly(req, res) || newTasksPage(res));
+  const generalPage = (res, { error = '', ok = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('general', v.generalPage({ clock: appClock, zones: zoneList(), memberGb: getMeta(db, 'upload_cap_member_gb') ?? String(DEFAULT_MEMBER_UPLOAD_GB) }), { error, ok }) });
+  app.get('/admin/general', (req, res) => adminOnly(req, res) || generalPage(res, { ok: req.query.saved ? 'Saved.' : '' }));
+  // Upload space per member, in GB (0 = no cap); admins have none.
+  app.post('/admin/general/uploads', express.urlencoded({ extended: false }), (req, res) => {
+    if (adminOnly(req, res)) return;
+    const gb = Number(String(req.body?.member_gb ?? '').trim());
+    if (!Number.isFinite(gb) || gb < 0 || gb > 100000) {
+      res.status(400);
+      return generalPage(res, { error: 'Give the upload space as a number of GB (0 for no limit).' });
+    }
+    setMeta(db, 'upload_cap_member_gb', String(gb));
+    res.redirect(303, '/admin/general?saved=1');
+  });
+  app.post('/admin/general', express.urlencoded({ extended: false }), (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      saveClock(db, req.body || {});
+      res.redirect(303, '/admin/general?saved=1');
+    } catch (e) {
+      res.status(e.status || 400);
+      generalPage(res, { error: e.message });
+    }
+  });
+  app.post('/people', express.urlencoded({ extended: false }), async (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      const b = req.body || {};
+      const id = await addPerson(db, { email: b.email, name: b.name, role: b.role === 'admin' ? 'admin' : 'member', password: b.password });
+      // A new member uses no agent until an admin ticks one: using an agent reaches the account
+      // through it (with their access only, but still an admin's choice). Admins use every agent.
+      savePerson(db, id, { agents: [].concat(b.agent ?? []).map(Number).filter(Number.isInteger) });
+      res.redirect(303, `/admin/people#p${id}`);
+    } catch (e) {
+      res.status(400);
+      peoplePage(res, { error: e.message });
+    }
+  });
+  const list = (x) => [].concat(x ?? []).map(String).filter(Boolean);
+  app.post('/people/:id', express.urlencoded({ extended: false }), (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      const b = req.body || {};
+      savePerson(db, Number(req.params.id), { name: b.name, role: b.role, access: { workspace: list(b.workspace), process: list(b.process), function: list(b.function) }, agents: list(b.agent).map(Number) });
+      res.redirect(303, `/admin/people#p${Number(req.params.id)}`);
+    } catch (e) {
+      res.status(400);
+      peoplePage(res, { error: e.message });
+    }
+  });
+  app.post('/people/:id/password', express.urlencoded({ extended: false }), async (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      await setPassword(db, Number(req.params.id), req.body?.password);
+      res.redirect(303, `/admin/people#p${Number(req.params.id)}`);
+    } catch (e) {
+      res.status(400);
+      peoplePage(res, { error: e.message });
+    }
+  });
+  app.post('/people/:id/remove', (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      if (Number(req.params.id) === req.user?.id) throw new Error('You cannot remove yourself.');
+      removePerson(db, Number(req.params.id));
+      tasks.changed?.();
+      res.redirect(303, '/admin/people');
+    } catch (e) {
+      res.status(400);
+      peoplePage(res, { error: e.message });
+    }
+  });
+  app.post('/people/workspaces/:id', express.urlencoded({ extended: false }), (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      const b = req.body || {};
+      saveWorkspaceRule(db, Number(req.params.id), { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: b.default_worker || '' });
+      res.redirect(303, `/admin/new-tasks#w${Number(req.params.id)}`);
+    } catch (e) {
+      res.status(400);
+      newTasksPage(res, { error: e.message });
+    }
+  });
+
+  // Agents: each agent, how it is connected (address and key, kept encrypted, tested live),
+  // and which members may use it.
+  const agentConns = () => {
+    const out = {};
+    for (const a of listAgents(db)) {
+      const key = agentKey(a.key);
+      try {
+        out[a.id] = connections.view(key);
+      } catch {
+        // no connection settings for this agent's adapter
+      }
+    }
+    return out;
+  };
+  const agentsPage = (res, { error = '', ok = '', fresh = null } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', v.agentsPage({ agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh }), { error, ok }) });
+  app.get('/admin/agents', (req, res) => adminOnly(req, res) || agentsPage(res, { ok: String(req.query.ok || '').slice(0, 300) }));
+  // Issue a new key (the agent's, or the helper key for urgent requests): the old one stops working at
+  // once. The page answers with the new key shown, the one time it is shown open, to send to the agent.
+  const sameSite = (req) => (auth ? auth.sameOrigin(req) : true);
+  app.post('/admin/agents/key', (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!agentKeys || !sameSite(req)) return refuse(req, res, 'Forbidden');
+    agentKeys.reissue('mcp');
+    log.log?.('agent key: a new one was issued in Admin settings; the old one no longer works');
+    res.set('Cache-Control', 'no-store');
+    agentsPage(res, { ok: 'A new key is issued and the old one no longer works. Send your agent the instruction below now, in your usual chat with it, so it uses the new key.', fresh: { kind: 'mcp' } });
+  });
+  app.post('/admin/agents/urgent-key', (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!agentKeys || !sameSite(req)) return refuse(req, res, 'Forbidden');
+    try {
+      const key = agentKeys.reissue('urgent');
+      log.log?.('helper key: a new one was issued in Admin settings; the old one no longer works');
+      res.set('Cache-Control', 'no-store');
+      agentsPage(res, { ok: 'A new helper key is issued and the old one no longer works. Give it to your helpers in place of the old URGENT_TOKEN now: it is shown only this once.', fresh: { kind: 'urgent', key } });
+    } catch (e) {
+      agentsPage(res.status(e.status || 500), { error: e.message });
+    }
+  });
+  const agentRow = (id) => listAgents(db).find((a) => a.id === Number(id));
+  app.post('/admin/agents/:id/connection', express.urlencoded({ extended: false }), async (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      const a = agentRow(req.params.id);
+      if (!a) throw Object.assign(new Error('No such agent.'), { status: 404 });
+      const r = await connections.connect(agentKey(a.key), req.body || {}, { by: meId() });
+      res.redirect(303, `/admin/agents?ok=${encodeURIComponent(`${a.name}: ${r.message}`)}`);
+    } catch (e) {
+      res.status(e.status || 400);
+      agentsPage(res, { error: e.message });
+    }
+  });
+  app.post('/admin/agents/:id/connection/test', async (req, res) => {
+    if (adminOnly(req, res)) return;
+    const a = agentRow(req.params.id);
+    if (!a) return missing(res, 'No such agent.');
+    const r = await connections.test(agentKey(a.key));
+    res.status(r.ok ? 200 : 400);
+    agentsPage(res, r.ok ? { ok: `${a.name}: ${r.message}` } : { error: `${a.name}: ${r.message}` });
+  });
+  app.post('/admin/agents/:id/about', express.urlencoded({ extended: false }), (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      const a = saveAgentAbout(db, req.params.id, { name: req.body?.name, rules: req.body?.rules });
+      res.redirect(303, `/admin/agents?ok=${encodeURIComponent(`Saved ${a.name}'s name and rules.`)}`);
+    } catch (e) {
+      res.status(e.status || 400);
+      agentsPage(res, { error: e.message });
+    }
+  });
+  app.post('/admin/agents/:id/people', express.urlencoded({ extended: false }), (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      const a = agentRow(req.params.id);
+      if (!a) throw Object.assign(new Error('No such agent.'), { status: 404 });
+      const chosen = new Set(list(req.body?.person).map(Number));
+      db.transaction(() => {
+        for (const p of listPeople(db).filter((x) => x.role !== 'admin')) {
+          const has = p.agents.includes(a.id);
+          if (chosen.has(p.id) && !has) db.prepare('INSERT OR IGNORE INTO user_agents (user_id, agent_id) VALUES (?, ?)').run(p.id, a.id);
+          if (!chosen.has(p.id) && has) db.prepare('DELETE FROM user_agents WHERE user_id = ? AND agent_id = ?').run(p.id, a.id);
+        }
+      })();
+      res.redirect(303, `/admin/agents?ok=${encodeURIComponent(`Saved who may use ${a.name}.`)}`);
+    } catch (e) {
+      res.status(e.status || 400);
+      agentsPage(res, { error: e.message });
+    }
+  });
+
+  // The quick setup after a new install (firstrun.js, setupviews.js, docs/install.md). Before there is
+  // an account owner it is the only page that works, and only with the one-time setup code; after
+  // that it is an admin's, open again any time.
+  const setupRoutes = () => {
+    const dir = setupCfg.dataDir;
+    const firstStep = () => SETUP_ORDER.find((k) => !setupNow().steps[k]) || 'join';
+    const wizard = (req, res, { step, ok = '', error = '' } = {}) => {
+      const s = SETUP_ORDER.includes(step) ? step : firstStep();
+      const conn = (() => {
+        try {
+          return connections.view(agentKey('main'));
+        } catch {
+          return null;
+        }
+      })();
+      let telegram = null;
+      try {
+        telegram = connections.view('telegram');
+      } catch {
+        // no Telegram connection defined
+      }
+      page(res, { title: 'Quick setup', page: 'wide', active: 'admin', setupPage: true, wide: sv.setupWizard({ step: s, state: setupNow(), agent: mainAgent(db), conn, telegram, chat: readPrefs(db, meId()).telegram.chat, pushOn: pushOn(), secure: /^https:\/\//.test(names.baseUrl) || /^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(names.baseUrl), instruction: joinText(), ok, error }) });
+    };
+    let creating = false;
+    app.get('/setup', (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      if (auth && !auth.hasOwner()) {
+        const code = setupCode(db, { dir });
+        // A code typed in counts toward the same per-address lock as a password.
+        if (req.query.code) {
+          const wait = auth.tryStart(req);
+          if (wait) return res.status(429).type('text').send(`Too many attempts. Try again in ${wait} minute${wait === 1 ? '' : 's'}.`);
+          const right = codeOk(req.query.code, code);
+          auth.tryEnd(req, right);
+          if (!right) return res.status(403).type('html').send(sv.setupCodePage({ dataDir: dir, wrong: true, plain: plainHttpFromOutside(req) }));
+          // The right code: kept as proof in a short-lived cookie for /setup only, and the browser sent
+          // on to /setup without it, so the code is not left in its history or in later log lines.
+          res.append('Set-Cookie', `${cookieName(SETUP_COOKIE)}=${setupProof(code)}; Path=/setup; HttpOnly;${secureAttr()} SameSite=Strict; Max-Age=${SETUP_PROOF_MS / 1000}`);
+          return res.redirect(303, '/setup');
+        }
+        if (proofOk(cookieOf(req, cookieName(SETUP_COOKIE)), code)) return res.type('html').send(sv.setupOwnerPage({ code: '', address: names.baseUrl, addressFixed: setupCfg.addressFixed, plain: plainHttpFromOutside(req) }));
+        // Sent here from a link on another site: a SameSite=Strict cookie is not sent with that
+        // redirect, so the page asks again from this site, which carries it (no extra click).
+        if (req.get('sec-fetch-site') === 'cross-site') return res.type('html').send(sv.setupHop());
+        return res.type('html').send(sv.setupCodePage({ dataDir: dir, wrong: false, plain: plainHttpFromOutside(req) }));
+      }
+      if (adminOnly(req, res)) return;
+      wizard(req, res, { step: String(req.query.step || ''), ok: String(req.query.ok || '').slice(0, 300) });
+    });
+    // The owner's login, then signed straight in. One at a time: a second form sent while the
+    // first is still being saved is refused, so it can never replace the first owner.
+    app.post('/setup', express.urlencoded({ extended: false }), async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      if (!auth || auth.hasOwner() || creating) return res.redirect(303, '/setup');
+      const code = setupCode(db, { dir });
+      const b = req.body || {};
+      const wait = auth.tryStart(req);
+      if (wait) return res.status(429).type('text').send(`Too many attempts. Try again in ${wait} minute${wait === 1 ? '' : 's'}.`);
+      // The code in the form, or the proof the setup link left in its cookie.
+      const right = codeOk(b.code, code) || proofOk(cookieOf(req, cookieName(SETUP_COOKIE)), code);
+      auth.tryEnd(req, right);
+      if (!right) return res.status(403).type('html').send(sv.setupCodePage({ dataDir: dir, wrong: true, plain: plainHttpFromOutside(req) }));
+      const values = { name: cleanName(b.name), email: String(b.email || '').trim(), address: String(b.address || '').trim() };
+      creating = true;
+      try {
+        if (!values.name) throw new Error('Give your name.');
+        const address = !setupCfg.addressFixed && values.address ? cleanBaseUrl(values.address) : null;
+        await setOwner(db, values.email, String(b.password || ''));
+        db.prepare('UPDATE users SET name = ? WHERE id = ?').run(values.name, accountOwnerId(db));
+        if (address) setNames({ baseUrl: saveBaseUrl(db, address) });
+        setupCode(db, { dir });
+        log.log(`setup: owner login created${address ? `, address ${address}` : ''}`);
+        const r = await auth.login(req, res, values.email, String(b.password || ''));
+        res.redirect(303, r.ok ? '/setup?step=agent' : '/login');
+      } catch (e) {
+        res.status(e.status || 400).type('html').send(sv.setupOwnerPage({ code: codeOk(b.code, code) ? String(b.code) : '', error: e.message, values, address: names.baseUrl, addressFixed: setupCfg.addressFixed, plain: plainHttpFromOutside(req) }));
+      } finally {
+        creating = false;
+      }
+    });
+    const back = (res, step, ok) => res.redirect(303, `/setup?step=${step}&ok=${encodeURIComponent(ok)}`);
+    app.post('/setup/agent', express.urlencoded({ extended: false }), async (req, res) => {
+      if (adminOnly(req, res)) return;
+      try {
+        const r = await connections.connect(agentKey('main'), req.body || {}, { by: meId() });
+        back(res, 'agent', r.message);
+      } catch (e) {
+        res.status(e.status || 400);
+        wizard(req, res, { step: 'agent', error: e.message });
+      }
+    });
+    app.post('/setup/agent/test', async (req, res) => {
+      if (adminOnly(req, res)) return;
+      const r = await connections.test(agentKey('main'));
+      res.status(r.ok ? 200 : 400);
+      wizard(req, res, { step: 'agent', ...(r.ok ? { ok: r.message } : { error: r.message }) });
+    });
+    app.post('/setup/agent/name', express.urlencoded({ extended: false }), (req, res) => {
+      if (adminOnly(req, res)) return;
+      try {
+        const a = saveAgentAbout(db, mainAgent(db)?.id, { name: req.body?.name });
+        back(res, 'agent', `Your agent is called ${a.name}.`);
+      } catch (e) {
+        res.status(e.status || 400);
+        wizard(req, res, { step: 'agent', error: e.message });
+      }
+    });
+    // Telegram: the person's chat first (My settings), then the bot, tested by a message to that chat.
+    app.post('/setup/telegram', express.urlencoded({ extended: false }), async (req, res) => {
+      if (adminOnly(req, res)) return;
+      try {
+        const chat = String(req.body?.chat || '').trim();
+        const p = readPrefs(db, meId());
+        savePrefs(db, meId(), { ...p, telegram: { ...p.telegram, chat } });
+        const r = await connections.connect('telegram', { bot_token: req.body?.bot_token || '' }, { by: meId(), ctx: { chat } });
+        chooseAlerts(db, 'telegram');
+        back(res, 'alerts', r.message);
+      } catch (e) {
+        res.status(e.status || 400);
+        wizard(req, res, { step: 'alerts', error: e.message });
+      }
+    });
+    app.post('/setup/alerts', (req, res) => {
+      if (adminOnly(req, res)) return;
+      chooseAlerts(db, 'app');
+      back(res, 'join', 'Alerts stay in the app.');
+    });
+    app.post('/setup/done', (req, res) => {
+      if (adminOnly(req, res)) return;
+      finishSetup(db);
+      res.redirect(303, '/');
+    });
+    // The Join step asks this every few seconds until the agent has reached the workspace.
+    app.get('/setup/state', (req, res) => {
+      if (adminOnly(req, res)) return;
+      const s = setupNow();
+      res.set('Cache-Control', 'no-store').json({ steps: s.steps, joined: !!s.joinedAt });
+    });
+  };
+  setupRoutes();
+
+  // Connections: outside services the features use. Connect = tested live, then kept
+  // encrypted; Test now; Disconnect.
+  const connectionsPage = (res, { error = '', ok = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list() }), { error, ok }) });
+  const testCtx = () => ({ chat: readPrefs(db, meId()).telegram.chat });
+  const serviceKey = (k) => {
+    if (!connections.SERVICES.some((x) => x.key === k)) throw Object.assign(new Error('No such connection.'), { status: 404 });
+    return k;
+  };
+  app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 300) }));
+  app.post('/admin/connections/:key', express.urlencoded({ extended: false }), async (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      const k = serviceKey(req.params.key);
+      const r = await connections.connect(k, req.body || {}, { by: meId(), ctx: testCtx() });
+      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(r.message)}#c-${k}`);
+    } catch (e) {
+      res.status(e.status || 400);
+      connectionsPage(res, { error: e.message });
+    }
+  });
+  app.post('/admin/connections/:key/test', async (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      const r = await connections.test(serviceKey(req.params.key), testCtx());
+      res.status(r.ok ? 200 : 400);
+      connectionsPage(res, r.ok ? { ok: r.message } : { error: r.message });
+    } catch (e) {
+      res.status(e.status || 400);
+      connectionsPage(res, { error: e.message });
+    }
+  });
+  app.post('/admin/connections/:key/disconnect', (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      const k = serviceKey(req.params.key);
+      connections.disconnect(k, { by: meId() });
+      res.redirect(303, `/admin/connections?ok=${encodeURIComponent('Disconnected.')}#c-${k}`);
+    } catch (e) {
+      res.status(e.status || 400);
+      connectionsPage(res, { error: e.message });
+    }
+  });
+
+  // A member's search finds only the tasks they may see: no projects, processes, routines or pages.
+  function mineOnly(out) {
+    if (!member()) return out;
+    const ok = (r) => {
+      const t = r.ref && getTask(db, r.ref);
+      return !!t && canSee(db, viewer(), t);
+    };
+    return { ...out, results: out.results.filter(ok), pages: [] };
+  }
+  app.get('/api/search', (req, res) => {
+    const q = String(req.query.q || '').slice(0, 200);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const tags = String(req.query.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
+    const out = mineOnly(searcher.search(q, { limit, tags }));
+    res.set('Cache-Control', 'no-store').set('Server-Timing', `search;dur=${out.took.toFixed(1)}`);
+    res.json({ results: out.results, pages: out.pages, empty: !!out.empty, more: out.more, took: Math.round(out.took * 10) / 10, icons: searchIcons([...out.results, ...(out.pages || [])]) });
+  });
+
+  app.get('/search', (req, res) => {
+    const q = String(req.query.q || '').trim();
+    const active = activeTags(req.query.tags);
+    const exact = q && getTask(db, q);
+    if (exact) return res.redirect(`/t/${exact.ref}`);
+    const found = mineOnly(searcher.search(q, { limit: 60, tags: slugsOf(active) }));
+    page(res, { title: q ? `Search: ${q}` : 'Search', page: 'list', active: '', filter: { active, base: '/' }, list: v.searchPage({ q, active, found: { ...found, icons: searchIcons([...found.results, ...(found.pages || [])]) } }) });
+  });
+
+  app.use((req, res) => missing(res, 'There is no page here.'));
+
+  app.use((err, req, res, next) => {
+    const status = Number(err.status || err.statusCode);
+    if (status >= 400 && status < 500) {
+      if (res.headersSent) return next(err);
+      if (status === 413) res.set('Connection', 'close');
+      const said = { 413: 'That is too large.', 415: 'That content type is not taken here.' }[status] || 'Bad request.';
+      return req.is('json') || wantsJsonOf(req) ? res.status(status).json({ error: said }) : res.status(status).type('text').send(said);
+    }
+    if (errors) {
+      serverError(req, err);
+      res.locals.errorRecorded = true;
+      process.stderr.write(`${err.stack || err.message}\n`);
+    } else log.error(err.stack || err.message);
+    if (res.headersSent) return next(err);
+    res.status(500).type('text').send('Something went wrong. Reload to try again.');
+  });
+
+  return app;
+}
+
+// The app sits behind tailscale serve, whose Go proxy keeps idle upstream sockets for ~90s
+// and reuses them. Node's default 5s keepAliveTimeout closed them first, so a request written
+// onto a socket Node was closing came back as a proxy 502 though the server had done the work
+//. Keep idle sockets longer than the proxy does; headersTimeout must sit above it.
+export const KEEP_ALIVE_MS = 120_000;
+export const HEADERS_TIMEOUT_MS = 125_000;
+
+export function listen(app, port, host, onListening) {
+  const server = app.listen(port, host, onListening);
+  server.keepAliveTimeout = KEEP_ALIVE_MS;
+  server.headersTimeout = HEADERS_TIMEOUT_MS;
+  return server;
+}
+
+async function main() {
+  const env = process.env;
+  // The id the add-on bridges report this app's own agent under (default 'main').
+  setSelfAgent(env.SELF_AGENT);
+  // BACKGROUND=0 (a scratch copy for checking pages): no run watchers, cron sync or worker polling.
+  const background = env.BACKGROUND !== '0';
+  const db = openDb(env.DB_PATH || path.join(ROOT, 'data', 'techteamup.db'));
+  // A new install needs nothing written by hand first (firstrun.js): the MCP token and push keys
+  // are made beside the database unless the env file gives them, and the app's address is
+  // APP_BASE_URL, else the one saved in the setup, else this host on its port.
+  const dataDir = path.dirname(db.name);
+  const secrets = installSecrets({ env, dir: dataDir });
+  // The data folder, the database and the keys beside it: readable by this user only (filemodes.js).
+  lockDown({ dir: dataDir, db: db.name });
+  const address = baseUrlOf(db, env);
+  setNames({ baseUrl: address.url });
+  if (address.from === 'default') console.log(`no APP_BASE_URL set: links use ${address.url} until the address is saved in the setup`);
+  // The owner's and the agent's names live in the database (My settings, Admin settings > Agents).
+  const movedNames = migrateNames(db, env);
+  if (movedNames.length) console.log(`names moved from the env file into the database (${movedNames.join(', ')} can now go)`);
+  readNamesFrom({ owner: () => ownerName(db), assistant: () => mainAgent(db)?.name || '' });
+  // The install's clock and reply language (Admin settings > Time and language).
+  loadClock(db);
+  // An install in use before the quick setup existed is already set up.
+  if (markOlderInstallSetUp(db)) console.log('setup: marked as done (this install was in use before it existed)');
+  // Older labels the add-on usage bridges recorded accounts under (runs.js).
+  loadAccountAliases(db);
+  setAgentNames(() => listAgents(db).map((a) => a.name));
+  // Commits are made durable and checkpointed by a worker thread, not this one.
+  const walSync = createWalSync({ db });
+  // The database into the app's own cache, long values included (cachedreads.js), in the background
+  // from the start, so the first reads after a restart don't wait on a busy disk.
+  let stoppingDb = false;
+  if (background) {
+    warmDb(db, { isStopped: () => stoppingDb }).then((w) => {
+      if (!w.skipped || w.skipped === 'cache full') console.log(`database warm: ${w.objects} tables and indexes, ${w.pages} pages; read from disk in ${w.diskMs} ms by a worker, ${w.warmMs} ms on this thread (largest ${w.slowest?.name} ${w.slowest?.ms} ms)${w.skipped ? ', cache full' : ''}`);
+    });
+  }
+  let version = 'dev';
+  try {
+    version = execSync('git rev-parse --short HEAD', { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    // not a git checkout (the container image): the build it was made from, if given
+    version = String(env.TTU_VERSION || '').trim() || 'dev';
+  }
+  // The app's own errors go in its database: everything logged with console.error, crashes and
+  // promises nobody caught, plus what the routes, runs, MCP tools and browsers report.
+  const errors = createErrorLog({ db, build: version });
+  captureConsole(errors);
+  // Without the extension, long values are read from the file on every read (cachedreads.js): said
+  // once where the install can't build it, an error where it should have worked.
+  const reads = cachedReads();
+  if (reads && !reads.active) (reads.missing ? console.log : console.error)(`database: long values are read from the file, not the app's own cache (cachedreads.js): ${reads.reason}`);
+  // The server freezing for a second or more is an error too: nothing failed, so nothing
+  // else recorded the freezes owners saw as disconnects.
+  const stalls = createStallWatch({ record: (e) => errors.record(e), sampler: createWaitSampler({ Database }) });
+  process.on('unhandledRejection', (e) => {
+    errors.record({ source: 'server', kind: 'promise', message: `Unhandled rejection: ${e?.message || e}`, stack: e?.stack });
+    process.stderr.write(`unhandled rejection: ${e?.stack || e}\n`);
+  });
+  process.on('uncaughtException', (e) => {
+    errors.record({ source: 'server', kind: 'crash', message: e?.message || String(e), stack: e?.stack });
+    process.stderr.write(`uncaught exception: ${e?.stack || e}\n`);
+    process.exit(1); // the service restarts it
+  });
+  // Workspaces to start with: SEED_PATH, else seed.json in this install's config folder, else the plain
+  // default (Work and Personal; seed/seed.example.json is the made-up company for demos).
+  const seedPath = seedPathOf({ env, root: ROOT });
+  if (importSeed(db, JSON.parse(fs.readFileSync(seedPath, 'utf8')))) console.log(`seed imported from ${seedPath}`);
+  // The agent that does the work, through its adapter (AGENT, default hermes; docs/agent-adapters.md). Its
+  // settings are its own (Hermes: AGENT_URL + AGENT_KEY, step labels LABEL_*); what it can't do
+  // stays off and the log says so.
+  // Outside services and the agent's link: kept in the database, sealed with the app's
+  // master key (ENCRYPTION_KEY, or encryption.key beside the database). An older install's env
+  // lines are read into it once here; after that the database is what counts.
+  let master;
+  try {
+    master = loadMasterKey({ env, dir: path.dirname(db.name) });
+  } catch (e) {
+    console.error(`not starting: ${e.message}`);
+    process.exit(1);
+  }
+  const connections = createConnections({ db, box: createSecretBox(master.key) });
+  const kind = agentKind(env);
+  if (AGENT_CONNECTIONS[kind]) connections.define({ key: agentKey('main'), name: 'Agent', gives: '', ...AGENT_CONNECTIONS[kind] });
+  if (migrateTelegramChat(db, env)) console.log("Telegram chat moved from the env file into the account owner's My settings (TELEGRAM_ALERT_CHAT_ID can now go)");
+  // Each one moved is tested at once in the background, so the Connections page shows whether it works.
+  for (const k of connections.importEnv(env)) connections.test(k).catch((e) => console.error(`connection ${k} test: ${e.message}`));
+  const agentCfg = connections.config(agentKey('main'));
+  const adapter = createAgent(agentCfg ? { ...env, AGENT_URL: agentCfg.url, AGENT_KEY: agentCfg.key } : env);
+  console.log(agentCfg || env.AGENT_URL || env.HERMES_API_URL ? describeAgent(adapter) : `agent: ${adapter.name} (${adapter.id}), not connected yet: connect it in the setup or Admin settings > Agents`);
+  // A new address or key saved in Admin settings > Agents is used from the next call on.
+  connections.onChange((key, cfg) => {
+    if (key === agentKey('main') && cfg && adapter.configure) adapter.configure({ url: cfg.url, key: cfg.key });
+  });
+  setMainAgentKind(db, adapter.id);
+  // Freshly worded steps: the page showing that session refreshes (task, worker or routine run).
+  const labelled = (sid) => {
+    const t = db.prepare('SELECT id FROM tasks WHERE session_id = ?').get(sid);
+    if (t) return tasks.changed(t.id);
+    const m = String(sid).match(/^(claude_code|codex):(.+)$/);
+    const w = m
+      ? db.prepare('SELECT task_id FROM workers WHERE kind = ? AND source_id = ?').get(m[1], m[2])
+      : db.prepare("SELECT task_id FROM workers WHERE (kind IN ('hermes_subagent', 'hermes_session') AND source_id = ?) OR (kind = 'process' AND run_session = ?)").get(sid, sid);
+    if (w) return tasks.changed(w.task_id);
+    const run = db.prepare('SELECT cron_job_id FROM cron_runs WHERE session_id = ?').get(sid);
+    if (run) tasks.routinesChanged([run.cron_job_id]);
+  };
+  const labeller = createLabeller({ db, adapter, onLabelled: (sid) => labelled(sid) });
+  // Telegram alerts: the bot from Connections; each person's chat from their My settings.
+  const telegram = createTelegram({ token: () => connections.config('telegram')?.bot_token, chatId: () => readPrefs(db, null).telegram.chat });
+  const baseUrl = () => names.baseUrl;
+  // Word a task's new steps as soon as its run ends, so they are ready when the owner looks.
+  let review = null;
+  const onRunEnd = (taskId) => {
+    review?.soon();
+    const t = getTaskById(db, taskId);
+    if (t?.session_id) labeller.request(t.session_id, `Task "${t.title}": ${t.brief}`, { brief: true });
+    updateStrip({ db, adapter, files, workers, changed: tasks.changed }, t).catch((e) => console.error(`strip ${t?.ref}: ${e.message}`));
+  };
+  let workers = null;
+  const notifier = createNotifier({ db, telegram, baseUrl, vapid: { ...secrets.vapid, subject: env.VAPID_SUBJECT } });
+  // A run that ends while helpers it just started are going is not "nothing running": look for them first.
+  const workersRunning = async (taskId) => {
+    if (!workers) return false;
+    await workers.discover().catch(() => {});
+    return workers.running(taskId).length > 0;
+  };
+  const tasks = createTaskService({ db, adapter, telegram, notifier, baseUrl, onRunEnd, workersRunning, slotsOn: env.RUN_SLOTS !== 'off', usage: () => usage?.peek() || null, onRunEvent: (taskId, ev) => workers?.fromEvent(taskId, ev), images: async (ids) => (await files.attachments(ids, names.baseUrl))?.images || [], errors });
+  // Urgent requests: pushed through the notifier; an answer no agent call collected goes to
+  // its task's own session as the owner's message, which resumes the task.
+  const urgent = createUrgent({ db, notifier, changed: () => tasks.hub.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
+  if (background) urgent.resume();
+  const stripAt = new Map(); // a worker's new activity refreshes its task's strip, at most once a minute
+  // Background process workers (by PID on the agent's host) are read through the host's read-only
+  // process bridge (ttu_proc_serve.py) with its own key (PROCS_SSH_KEY; host defaults to FILES_SSH_HOST).
+  const procsHost = env.PROCS_SSH_HOST || env.FILES_SSH_HOST;
+  workers = createWorkers({
+    db,
+    adapter,
+    cronWaiting: (jobId) => (tasks.slots?.queue() || []).some(w => w.routine?.jobId === jobId),
+    procs: procsHost && env.PROCS_SSH_KEY ? sshProcsReader({ host: procsHost, key: env.PROCS_SSH_KEY.replace(/^~/, os.homedir()) }) : null,
+    procShow: procsHost && env.PROCS_SSH_KEY ? sshProcShow({ host: procsHost, key: env.PROCS_SSH_KEY.replace(/^~/, os.homedir()) }) : null,
+    procUnit: procsHost && env.PROCS_SSH_KEY ? sshUnitReader({ host: procsHost, key: env.PROCS_SSH_KEY.replace(/^~/, os.homedir()) }) : null,
+    // Hermes turns' heartbeats and declared progress files, through the same bridge.
+    turns: procsHost && env.PROCS_SSH_KEY ? sshTurnsReader({ host: procsHost, key: env.PROCS_SSH_KEY.replace(/^~/, os.homedir()) }) : null,
+    progressFiles: procsHost && env.PROCS_SSH_KEY ? sshProgressReader({ host: procsHost, key: env.PROCS_SSH_KEY.replace(/^~/, os.homedir()) }) : null,
+    // Work came back for a task with nothing running: its session gets a turn (tasks.resumeForWorkers).
+    onSettle: (taskId, info) => tasks.resumeForWorkers(taskId, info),
+    onChange: (taskId) => {
+      tasks.changed(taskId);
+      if (Date.now() - (stripAt.get(taskId) || 0) < 60_000) return;
+      stripAt.set(taskId, Date.now());
+      updateStrip({ db, adapter, files, workers, changed: tasks.changed }, getTaskById(db, taskId)).catch(() => {});
+    },
+  });
+  if (background) workers.start();
+  if (background) tasks.resume();
+  // Scheduled jobs: a quick look every 30s, a full sync when something moved (and every
+  // 5 minutes regardless); each change refreshes the open routine pages and the tasks watching them.
+  const cron = createCronSync({ db, adapter, onChange: (jobIds) => tasks.routinesChanged(jobIds) });
+  // Routines come from the agent's scheduled jobs (the jobs capability); none without it.
+  if (background && adapter.jobs) cron.start();
+  // Every run on every agent with what it used, and other agents' routines: read from
+  // the agents' host over ssh with its own read-only key (RUNS_SSH_KEY; host defaults to FILES_SSH_HOST).
+  const runsHost = env.RUNS_SSH_HOST || env.FILES_SSH_HOST;
+  let liveSig = '';
+  const runSync = runsHost && env.RUNS_SSH_KEY
+    ? createRunSync({
+        db,
+        read: sshRunsReader({ host: runsHost, key: env.RUNS_SSH_KEY.replace(/^~/, os.homedir()) }),
+        onChange: (jobIds, r) => {
+          if (jobIds.length) tasks.routinesChanged(jobIds);
+          // Routine runs became tasks or finished: every list refreshes.
+          if (r?.runTasks) tasks.broadcast('task');
+          // A routine run a Hermes restart cut off carries on in its own run task.
+          tasks.carryOnCutRuns().catch((e) => console.error(`carry on cut runs: ${e.message}`));
+          // Lists refresh when what is running changes (the Runs tab count), not every minute.
+          const sig = [...new Set(liveRuns(db).map((r) => r.owner_key))].sort().join(',');
+          if (sig !== liveSig) {
+            liveSig = sig;
+            tasks.hub.emit('any', { type: 'runs' });
+          }
+        },
+      })
+    : null;
+  if (background && runSync) runSync.start();
+  // One periodic mechanism reviews all open tasks from their real live state.
+  review = createReview({ db, tasks });
+  if (background) review.start();
+  tasks.hub.on('review_requested', () => review.soon());
+  // Snoozes and delays end on the minute (and straight away after a restart, for any that ended while down).
+  if (background) {
+    const wake = () => {
+      try {
+        tasks.wakeSnoozed();
+      } catch (e) {
+        console.error(`snooze: ${e.message}`);
+      }
+      // Hold all work ends when its end time passes; then delays that have ended carry on.
+      tasks.wakeHold().catch((e) => console.error(`hold: ${e.message}`)).finally(() => tasks.wakePaused().catch((e) => console.error(`delay: ${e.message}`)));
+      // Open-ended pauses whose hold check is due come back to the owner.
+      tasks.wakeHolds().catch((e) => console.error(`hold check: ${e.message}`));
+      // Routine notes held while a task was paused or had questions open go to it now.
+      tasks.flushNotes().catch((e) => console.error(`notes: ${e.message}`));
+      // Urgent requests out of time (a safety pass; each also has its own timer).
+      urgent.expireDue();
+      // Notifications for anything handled without an event (e.g. a snooze or delay ending) leave the tray.
+      notifier.sweep();
+    };
+    wake();
+    setInterval(wake, 60_000).unref();
+  }
+  // (files is made below; the ask only reaches it once a request comes in)
+  const ask = createAsk({ db, adapter, baseUrl, tasks, attachments: (ids) => files.attachments(ids, names.baseUrl), claim: (ids, taskId, sentWith) => files.claim(ids, taskId, sentWith) });
+  // The agents' keys: the MCP key and the helper key, either replaceable in Admin settings > Agents.
+  const agentKeys = createAgentKeys({ dir: dataDir, db, mcp: secrets.mcpToken, urgent: env.URGENT_TOKEN || '', log: console });
+  // Changes must come from the app's public address when one is set (scheme included).
+  const auth = createAuth({ db, bearer: agentKeys.mcp, publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
+  // Files from where the assistant runs: over SSH (FILES_SSH_HOST + FILES_SSH_KEY), or the
+  // local disk under FILES_ROOTS when the app runs on the same host.
+  const fetcher = env.FILES_SSH_HOST && env.FILES_SSH_KEY
+    ? sshFetcher({ host: env.FILES_SSH_HOST, key: env.FILES_SSH_KEY.replace(/^~/, os.homedir()) })
+    : env.FILES_ROOTS
+      ? localFetcher({ roots: env.FILES_ROOTS.split(':').filter(Boolean) })
+      : null;
+  // Voice notes typed up: the 'Voice notes typed up' connection.
+  const transcriber = createTranscriber({ db, settings: () => connections.config('transcribe') });
+  // Files: FILES_DIR, else the checkout's data/files where an install already keeps them, else beside
+  // the database (the container image and the install script keep the code read-only apart from data).
+  const filesDir = env.FILES_DIR || [path.join(ROOT, 'data', 'files')].find((d) => fs.existsSync(d)) || path.join(dataDir, 'files');
+  const files = createFiles({ db, dir: filesDir, fetcher, transcriber });
+  // Uploads never sent, a day on, are deleted (files.js sweepUnsent): at start and every 15 minutes.
+  if (background) {
+    const sweepUploads = () => {
+      try {
+        const gone = files.sweepUnsent();
+        if (gone) console.log(`unsent uploads deleted: ${gone}`);
+      } catch (e) {
+        console.error(`unsent uploads: ${e.message}`);
+      }
+    };
+    sweepUploads();
+    setInterval(sweepUploads, 15 * 60_000).unref();
+  }
+  // Linked Google files show their own names: asked of the agent's host over ssh with
+  // its own read-only key (DOCNAMES_SSH_KEY; host defaults to FILES_SSH_HOST); YouTube titles
+  // from YouTube itself. A task that showed a name not known yet refreshes when it lands.
+  const docNamesHost = env.DOCNAMES_SSH_HOST || env.FILES_SSH_HOST;
+  const linkNames = createLinkNames({
+    db,
+    drive: docNamesHost && env.DOCNAMES_SSH_KEY ? sshDriveNames({ host: docNamesHost, key: env.DOCNAMES_SSH_KEY.replace(/^~/, os.homedir()) }) : null,
+    youtube: youtubeNames(),
+    onChange: (taskIds) => taskIds.forEach((id) => tasks.changed(id)),
+  });
+  // A voice note typed up after its message went shows its words in the thread as they arrive.
+  // An answer saved while its voice note was being typed up gets the words now.
+  transcriber.onChange = (taskId, fileId) => {
+    tasks.changed(taskId);
+    if (fileId) tasks.voiceTyped(fileId, files.lineFor(fileId, names.baseUrl)).catch((e) => console.error(`voice answer ${fileId}: ${e.message}`));
+    // A message whose wait for this note ran out gets its words now.
+    if (fileId) voiceSends.typed(fileId).catch((e) => console.error(`voice send ${fileId}: ${e.message}`));
+  };
+  // Messages with a voice note are written down at once and go when its words are ready.
+  const voiceSends = createVoiceSends({ db, tasks, files, baseUrl, onChange: (taskId) => tasks.changed(taskId) });
+  if (background) console.log(`voice notes being typed up again: ${transcriber.resume()}`);
+  // Typed up while the app was stopping: those answers get their words now.
+  // Held when the app last stopped: sent now (their notes are being typed up again above).
+  if (background) voiceSends.recover().then((n) => console.log(`voice messages resumed: ${n}`)).catch((e) => console.error(`voice messages: ${e.message}`));
+  if (background) tasks.voiceSweep((id) => files.row(id), (id) => files.lineFor(id, names.baseUrl)).catch((e) => console.error(`voice answers: ${e.message}`));
+  // Asks still being answered when the app last stopped (a release restart) are watched again.
+  if (background) console.log(`asks resumed: ${ask.resume()}`);
+  if (background && files.enabled) {
+    // Cards whose strip may be out of date, once at start (one task at a time): never worked out,
+    // or the task changed since. After that each run keeps it current. (Every task's whole history
+    // on every restart was hundreds of heavy reads from the assistant each release.)
+    (async () => {
+      for (const { id } of db.prepare('SELECT id FROM tasks WHERE strip_at IS NULL OR updated_at > strip_at ORDER BY updated_at DESC').all()) {
+        await updateStrip({ db, adapter, files, workers, changed: tasks.changed }, getTaskById(db, id)).catch((e) => console.error(`strip ${id}: ${e.message}`));
+      }
+      console.log(`strips: ${db.prepare('SELECT COUNT(*) n FROM tasks WHERE recent_files IS NOT NULL').get().n} tasks with images`);
+    })();
+  }
+  // Model usage for the indicator above Account: read from the agent's host over ssh with its
+  // own read-only key (USAGE_SSH_KEY; host defaults to FILES_SSH_HOST).
+  const usageHost = env.USAGE_SSH_HOST || env.FILES_SSH_HOST;
+  const usage = createUsage({ read: usageHost && env.USAGE_SSH_KEY ? sshUsageReader({ host: usageHost, key: env.USAGE_SSH_KEY.replace(/^~/, os.homedir()) }) : null });
+  // Token usage per call from the host's usage ledger, with its own read-only key (LEDGER_SSH_KEY;
+  // host defaults to FILES_SSH_HOST): the Usage page.
+  const ledgerHost = env.LEDGER_SSH_HOST || env.FILES_SSH_HOST;
+  const tokens = createTokenUse({ db, read: ledgerHost && env.LEDGER_SSH_KEY ? sshLedgerReader({ host: ledgerHost, key: env.LEDGER_SSH_KEY.replace(/^~/, os.homedir()) }) : null });
+  if (background) tokens.start();
+  // Feedback tab: filed under FEEDBACK_BRAND (and FEEDBACK_PROJECT); unset = no tab.
+  // Send later: messages held until their time, sent then (and any that fell due while down, at start).
+  const later = createLater({
+    db,
+    ask,
+    tasks,
+    attachments: (ids) => files.attachments(ids, names.baseUrl),
+    claim: (ids, taskId) => files.claim(ids, taskId),
+    discard: (id) => files.discard(id),
+    onChange: (kind, taskId) => (kind === 'message' && taskId ? tasks.changed(taskId) : tasks.hub.emit('any', { type: 'later' })),
+  });
+  if (background) later.start();
+  const feedback = createAppFeedback({ db, tasks, files, baseUrl, brand: env.FEEDBACK_BRAND || '', project: env.FEEDBACK_PROJECT || '' });
+  // Voice calls with the assistant: the app's own voice service beside it.
+  const voice = createVoice({ db, tasks, adapter, auth, settings: () => connections.config('voice') });
+  // The call socket is listened for only while voice calls are set up (voice.js refresh).
+  connections.onChange((key) => key === 'voice' && voice.refresh());
+  v.setCalls(() => voice.on);
+  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, version, stalls, connections, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null } });
+  const port = Number(env.PORT || 3140);
+  // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
+  // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.
+  const host = String(env.HOST || '127.0.0.1').trim();
+  const server = listen(app, port, host, () => {
+    console.log(`techteamup ${version} on ${host}:${port}`);
+    stalls.start();
+    // A new install: the one-time link that creates the owner's login (firstrun.js).
+    const code = setupCode(db, { dir: dataDir });
+    if (code) console.log(setupLogLine({ baseUrl: names.baseUrl, file: path.join(dataDir, 'setup-code') }));
+  });
+  voice.attach(server);
+  const shutdown = () => {
+    // First: ssh bridge calls killed by this stop are the restart, not host faults.
+    markStopping();
+    stoppingDb = true;
+    // A debugger left attached (a live profile) makes Node wait for it to disconnect before it can
+    // exit, so a release restart hung 90 s until systemd killed it: close it first.
+    closeInspector();
+    stalls.stop();
+    voice.stop();
+    voiceSends.stop();
+    transcriber.stop();
+    tasks.stop();
+    workers.stop();
+    cron.stop();
+    runSync?.stop();
+    review.stop();
+    ask.stop();
+    later.stop();
+    tokens.stop();
+    server.close(() => {
+      walSync.stop().finally(() => {
+        db.close();
+        process.exit(0);
+      });
+    });
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+}
+
+// Closes the inspector if one is open (kill -USR1 opens it); never throws.
+export function closeInspector(insp = inspector) {
+  try {
+    if (!insp.url()) return false;
+    insp.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  main().catch((e) => {
+    console.error(e.message);
+    process.exit(1);
+  });
+}

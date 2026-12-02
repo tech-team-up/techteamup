@@ -1,0 +1,1780 @@
+import { liveStream } from './live.js';
+import { initTask } from './task.js';
+import { initCall } from './call.js';
+import { initComposer } from './compose.js';
+import { holdRows, morph, morphOuter } from './morph.js';
+import { clickToggles, keyToggles, syncContext } from './context.js';
+import { initUsage } from './usage.js';
+import { initFloats, place } from './float.js';
+import { initTabsFit } from './tabsfit.js';
+import { timed, timedFresh } from './net.js';
+import { closeOnPop, onThumbInLink, onViewerClick } from './viewer.js';
+import { editorHtml, fileRefs, laterPost, sure } from './later.js';
+import { installExternalLinks } from './external-links.js';
+import { installOutsidePictures } from './pictures.js';
+import { initTabTitle, setPageTitle, setTabFigures } from './tabtitle.js';
+import { initTapGuard, jolt } from './tapguard.js';
+import { initLiveType } from './livetype.js';
+import { searchClosesOnPop } from './search.js';
+
+// Decision buttons ignore a tap that lands while they have just moved or changed.
+initTapGuard();
+initLiveType();
+
+// Links to other websites open in a new tab, ours stay in the same tab.
+installExternalLinks(['techteamup.com']);
+initFloats();
+initTabsFit();
+initUsage();
+initTabTitle();
+
+// Page behaviour shared by every page: the open task, the desktop task pane,
+// step lists, answer buttons, the Ask box and a light refresh of the inbox.
+const ASSISTANT = document.documentElement.dataset.assistant || 'Assistant';
+const wide = () => matchMedia('(min-width: 1100px)').matches;
+// The tag filter in force (?tags=...), kept when a task opens in the pane.
+const tagsQuery = () => {
+  const t = new URLSearchParams(location.search).get('tags');
+  return t ? `?tags=${t.split(',').map(encodeURIComponent).join(',')}` : '';
+};
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+let disposeTask = null;
+
+// The next task in a run through Needs you: the pane on desktop, the task page on a phone.
+// No next one: back to the inbox, where the Needs you tab shows what is left.
+document.addEventListener('open-task', async (e) => {
+  const ref = e.detail?.ref;
+  if (ref) {
+    if (wide() && document.getElementById('detail') && (await openPane(ref))) return;
+    location.href = `/t/${encodeURIComponent(ref)}${tagsQuery()}`;
+    return;
+  }
+  if (wide() && document.querySelector('#detail [data-task-root]')) {
+    if (disposeTask) disposeTask();
+    disposeTask = null;
+    document.getElementById('detail').innerHTML = document.querySelector('template#empty-pane')?.innerHTML || '';
+    history.pushState({}, '', `/${tagsQuery()}`);
+    document.body.classList.remove('p-task');
+    document.body.classList.add('p-home');
+    markSelected(null);
+    refreshInbox();
+  } else location.href = `/${tagsQuery()}`;
+});
+// A task that is part of a routine shows it on its row; the mark opens the routine.
+// It sits inside the row's own link, so it is handled first, before the row opens the task.
+function openRoutineMark(e) {
+  const mark = e.target.closest?.('[data-href].row-routine');
+  if (!mark) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.metaKey || e.ctrlKey || e.button === 1) window.open(mark.dataset.href, '_blank');
+  else location.href = mark.dataset.href;
+  return true;
+}
+document.addEventListener('click', openRoutineMark, true);
+// A picture in a card's or row's thumbnail strip opens over the list, not the task.
+document.addEventListener('click', onThumbInLink, true);
+document.addEventListener('auxclick', (e) => e.button === 1 && openRoutineMark(e), true);
+document.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && e.target.closest?.('.row-routine') && openRoutineMark(e), true);
+
+// Back on the inbox page itself: a run through Needs you is over, so skipped tasks count again.
+if (!document.querySelector('[data-task-root]')) try { sessionStorage.removeItem('skipped'); } catch { /* private mode */ }
+
+function mountTask() {
+  if (disposeTask) disposeTask();
+  disposeTask = null;
+  const root = document.querySelector('[data-task-root]');
+  if (root) disposeTask = initTask(root);
+}
+
+function markSelected(ref) {
+  // Task selection only: an Overview list keeps its open project marked.
+  document.querySelectorAll('.col-list .sel:not(.ov-p):not(.ov-chat)').forEach((el) => el.classList.remove('sel'));
+  if (!ref) return;
+  document.querySelectorAll(`.col-list [data-task="${CSS.escape(ref)}"]`).forEach((el) => (el.closest('.card') || el).classList.add('sel'));
+}
+
+// Opening a task feels instant: resting the pointer on a row fetches it ahead (without
+// marking it seen), and a click shows the selection and a loading bar at once.
+const peeks = new Map();
+const PEEK_MS = 15000;
+let paneSeq = 0;
+function peek(ref) {
+  const hit = peeks.get(ref);
+  if (hit && Date.now() - hit.at < PEEK_MS) return;
+  const p = timed(`/t/${encodeURIComponent(ref)}/pane?peek=1`, { headers: { Accept: 'application/json' } }, 30_000).then((r) => (r.ok ? r.json() : null), () => null);
+  peeks.set(ref, { at: Date.now(), p });
+}
+let hoverTimer = null;
+document.addEventListener('pointerover', (e) => {
+  const a = e.target.closest?.('.col-list a[data-task]:not([data-reply])');
+  clearTimeout(hoverTimer);
+  if (a && wide() && document.getElementById('detail')) hoverTimer = setTimeout(() => peek(a.dataset.task), 70);
+});
+document.addEventListener('pointerdown', (e) => {
+  const a = e.target.closest?.('.col-list a[data-task]:not([data-reply])');
+  if (a && wide() && document.getElementById('detail')) peek(a.dataset.task);
+});
+
+// Desktop: open a task in the right-hand pane without leaving the list.
+async function openPane(ref, { push = true, reply = false, notdone = false } = {}) {
+  const detail = document.getElementById('detail');
+  if (!detail) return false;
+  if (!document.querySelector('template#empty-pane') && detail.querySelector('.pane-empty')) {
+    const t = document.createElement('template');
+    t.id = 'empty-pane';
+    t.innerHTML = detail.innerHTML;
+    document.body.appendChild(t);
+  }
+  markSelected(ref);
+  detail.classList.add('loading');
+  const seq = ++paneSeq;
+  const hit = peeks.get(ref);
+  peeks.delete(ref);
+  let d = hit && Date.now() - hit.at < PEEK_MS ? await hit.p : null;
+  const early = !!d;
+  if (!d) d = await timed(`/t/${encodeURIComponent(ref)}/pane`, { headers: { Accept: 'application/json' } }, 30_000).then((r) => (r.ok ? r.json() : null), () => null);
+  if (seq !== paneSeq) return true; // another task was clicked meanwhile; it wins
+  detail.classList.remove('loading');
+  if (!d) return false;
+  detail.innerHTML = d.html;
+  setPageTitle(d.title);
+  if (push) history.pushState({ ref }, '', `/t/${ref}${tagsQuery()}${notdone ? '#notdone' : reply ? '#reply' : ''}`);
+  document.body.classList.remove('p-home');
+  document.body.classList.add('p-task');
+  markSelected(ref);
+  mountTask();
+  syncTray(); // its notification leaves the tray
+  // Fetched ahead: now mark it seen and bring it up to the moment.
+  if (early) detail.querySelector('[data-task-root]')?.__refresh?.();
+  refreshInbox(); // the open task's list entry becomes a compact row (its decision is in the pane)
+  if (notdone) detail.querySelector('[data-task-root]')?.__notDone?.();
+  else if (reply) (detail.querySelector('.task-top form.qreply textarea') || detail.querySelector('.composer textarea'))?.focus();
+  return true;
+}
+
+document.addEventListener('click', async (e) => {
+  const copy = e.target.closest('[data-copy]');
+  if (copy) return copyText(copy);
+  const ctxBtn = e.target.closest('[data-ctx-toggle]');
+  if (ctxBtn) return toggleContext(ctxBtn.previousElementSibling);
+  // The context text itself opens and shuts it too (not on a link inside, not after selecting text).
+  const ctxBox = e.target.closest('.decide-card .context');
+  if (ctxBox && clickToggles(e.target, ctxBox, getSelection())) return toggleContext(ctxBox);
+  const more = e.target.closest('.more-steps');
+  if (more) {
+    const work = more.closest('.work');
+    const all = work.classList.toggle('all');
+    more.querySelector('span').textContent = all ? 'Show fewer steps' : `Show all ${more.dataset.more} steps`;
+    more.classList.toggle('up', all);
+    return;
+  }
+  const reply = e.target.closest('[data-task-root] a[data-reply]');
+  if (reply) {
+    e.preventDefault();
+    const root = reply.closest('[data-task-root]');
+    if (reply.hasAttribute('data-notdone') && root.__notDone) root.__notDone();
+    else (root.querySelector('.task-top form.qreply textarea') || root.querySelector('.composer textarea'))?.focus();
+    return;
+  }
+  const link = e.target.closest('a[data-task]');
+  if (link && wide() && document.getElementById('detail') && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    e.preventDefault();
+    if (!(await openPane(link.dataset.task, { reply: link.hasAttribute('data-reply'), notdone: link.hasAttribute('data-notdone') }))) location.href = link.href;
+  }
+});
+
+window.addEventListener('popstate', () => {
+  if (closeOnPop()) return; // Back with a file open closes the file, and only that
+  if (searchClosesOnPop()) return; // Back with search open on a phone closes the search
+  const m = location.pathname.match(/^\/t\/([^/]+)$/);
+  if (m && wide()) openPane(decodeURIComponent(m[1]), { push: false });
+  else location.reload();
+});
+
+// A form that changes something hard to undo (a new agent key) asks first.
+document.addEventListener('submit', (e) => {
+  const form = e.target.closest('form[data-confirm]');
+  if (form && !window.confirm(form.dataset.confirm)) e.preventDefault();
+}, true);
+
+// Done: Mark all as read, without leaving the page.
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form.done-read');
+  if (!form) return;
+  e.preventDefault();
+  const btn = form.querySelector('button');
+  btn.disabled = true;
+  try {
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ tags: form.elements.tags.value }) });
+    if (!r.ok) throw new Error();
+    refreshInbox();
+  } catch {
+    btn.disabled = false;
+    if (!form.querySelector('.warn')) form.insertAdjacentHTML('beforeend', '<p class="warn">Not saved. Try again.</p>');
+  }
+});
+
+// When each question's answer buttons first appeared on this page (by task and question number).
+const SETTLE_MS = 900;
+const qSeen = new Map();
+const qKey = (form) => `${form.dataset.ref}#${form.elements.q?.value}`;
+const shownAt = (form) => qSeen.get(qKey(form)) ?? 0;
+const noteQuestions = (at) => document.querySelectorAll('form.answer.q').forEach((f) => qSeen.has(qKey(f)) || qSeen.set(qKey(f), at));
+// Questions already there when the page loads count as seen long ago; ones that appear later
+// (the next question patched in, or the next task opened in the pane) from that moment.
+noteQuestions(0);
+new MutationObserver(() => noteQuestions(Date.now())).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['value'] });
+
+// Answer buttons: in an open task they go through its composer path; on a card
+// they post the answer and refresh the inbox.
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form.answer');
+  if (!form || form.classList.contains('approve')) return;
+  e.preventDefault();
+  const text = e.submitter?.value;
+  if (!text) return;
+  const root = form.closest('[data-task-root]');
+  // A question of several: the answer is stored and the next question shows; no chat bubble.
+  if (form.classList.contains('q')) {
+    // The next question appears where the last one was, its recommended answer under the same
+    // finger: a tap on a question that came up a moment ago is the tail of the tap that answered
+    // the one before (a double tap), not a choice, so it is ignored.
+    if (Date.now() - shownAt(form) < SETTLE_MS) return;
+    form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    form.classList.add('acting');
+    form.parentElement?.querySelector(':scope > .warn')?.remove();
+    try {
+      // q: which question this is the answer to, so a tap on a card that had not caught up
+      // never answers a later question (the server refuses it and this shows the one now on).
+      const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, q: form.elements.q?.value }) });
+      form.classList.remove('acting');
+      if (r.status === 409) {
+        const d = await r.json().catch(() => ({}));
+        if (form.isConnected) form.insertAdjacentHTML('afterend', `<p class="warn">${esc(d.error || 'That question was already answered.')}</p>`);
+        if (root?.__refresh) root.__refresh();
+        refreshInbox();
+        return;
+      }
+      if (!r.ok) throw new Error();
+      if (root?.__acted) root.__acted();
+      else refreshInbox();
+    } catch {
+      form.classList.remove('acting');
+      form.querySelectorAll('button').forEach((b) => (b.disabled = false));
+      if (form.isConnected) form.insertAdjacentHTML('afterend', '<p class="warn">Not sent. Try again.</p>');
+    }
+    return;
+  }
+  if (root?.__send) {
+    form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    root.__send(text, [], { tap: true });
+    return;
+  }
+  form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  form.classList.add('acting');
+  const card = form.closest('.card');
+  try {
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, tap: 1 }) });
+    form.classList.remove('acting');
+    if (r.status === 409) {
+      // The card changed on the server before the tap arrived: nothing was sent.
+      const d = await r.json().catch(() => ({}));
+      (form.closest('.card-act') || card)?.insertAdjacentHTML('beforeend', `<p class="warn">${esc(d.error || 'That card changed, so nothing was sent.')}</p>`);
+      refreshInbox();
+      return;
+    }
+    if (!r.ok) throw new Error();
+    if (form.isConnected) form.outerHTML = `<p class="answered">Sent “${esc(text)}”</p>`;
+    refreshInbox();
+  } catch {
+    form.classList.remove('acting');
+    form.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    (form.closest('.card-act') || card)?.insertAdjacentHTML('beforeend', '<p class="warn">Not sent. Try again.</p>');
+  }
+});
+
+// Ready for review: Approve makes the task Done, in place (the open task or the inbox card).
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form.approve');
+  if (!form) return;
+  e.preventDefault();
+  const root = form.closest('[data-task-root]');
+  const btns = form.querySelectorAll('button, a.btn');
+  btns.forEach((b) => b.setAttribute('aria-disabled', 'true'));
+  form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  form.classList.add('acting');
+  try {
+    const r = await fetch(form.action, { method: 'POST', headers: { Accept: 'application/json' } });
+    form.classList.remove('acting');
+    if (!r.ok) throw new Error();
+    if (root?.__acted) root.__acted();
+    else if (form.isConnected) form.outerHTML = '<p class="answered">Approved, it is Done.</p>';
+    refreshInbox();
+  } catch {
+    form.classList.remove('acting');
+    btns.forEach((b) => b.removeAttribute('aria-disabled'));
+    form.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    if (form.isConnected && !form.parentElement.querySelector('.warn')) form.insertAdjacentHTML('afterend', '<p class="warn">Not saved. Try again.</p>');
+  }
+});
+
+// Snooze / Unsnooze, in place (the open task or the inbox card).
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form.snooze');
+  if (!form) return;
+  e.preventDefault();
+  const root = form.closest('[data-task-root]');
+  form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  form.classList.add('acting');
+  try {
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ snooze: e.submitter?.value || 'on' }) });
+    form.classList.remove('acting');
+    if (!r.ok) throw new Error();
+    if (root?.__acted) root.__acted();
+    refreshInbox();
+  } catch {
+    form.classList.remove('acting');
+    form.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    if (!form.querySelector('.warn')) form.insertAdjacentHTML('beforeend', '<p class="warn">Not saved. Try again.</p>');
+  }
+});
+
+// The live browser closed (Browserbase posts this from the frame): say so instead of a dead frame.
+window.addEventListener('message', (e) => {
+  if (e.data !== 'browserbase-disconnected') return;
+  document.querySelectorAll('[data-live-browser]').forEach((box) => {
+    const f = box.querySelector('iframe');
+    if (f && f.contentWindow !== e.source) return;
+    box.querySelector('.lb-frame')?.remove();
+    box.querySelector('.lb-gone')?.removeAttribute('hidden');
+  });
+});
+
+// Stop a standing approval, in place on the task page.
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form.grant-row');
+  if (!form) return;
+  e.preventDefault();
+  const root = form.closest('[data-task-root]');
+  form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  try {
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: '{}' });
+    if (!r.ok) throw new Error();
+    form.remove();
+    if (root?.__acted) root.__acted();
+  } catch {
+    form.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    if (!form.querySelector('.warn')) form.insertAdjacentHTML('beforeend', '<p class="warn">Not stopped. Try again.</p>');
+  }
+});
+
+// Pause / Delay / Resume, in place on the task page.
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form.pause');
+  if (!form) return;
+  e.preventDefault();
+  const root = form.closest('[data-task-root]');
+  const body = { pause: e.submitter?.name === 'pause' ? e.submitter.value : form.querySelector('input[name=pause]')?.value || 'on' };
+  if (e.submitter?.name === 'until') body.until = e.submitter.value;
+  const at = form.querySelector('input[name=at]')?.value;
+  if (at) body.at = at;
+  form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  form.querySelector('.warn')?.remove();
+  try {
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Not saved. Try again.');
+    if (root?.__refresh) root.__refresh();
+    else if (root?.__acted) root.__acted();
+    refreshInbox();
+  } catch (err) {
+    form.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    form.insertAdjacentHTML('beforeend', `<p class="warn">${String(err.message || 'Not saved. Try again.').replace(/[<&>]/g, '')}</p>`);
+  }
+});
+
+// Run slots: a task's priority, Run now, and the limit on the Runs tab, saved in place.
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form.slotctl');
+  if (!form) return;
+  e.preventDefault();
+  const b = e.submitter;
+  if (!b?.name) return;
+  const root = form.closest('[data-task-root]');
+  form.querySelectorAll('button').forEach((x) => (x.disabled = true));
+  form.querySelector('.warn')?.remove();
+  try {
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ [b.name]: b.value }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Not saved. Try again.');
+    if (root?.__refresh) root.__refresh();
+    else if (root?.__acted) root.__acted();
+    refreshInbox();
+    if (typeof refreshWide === 'function') refreshWide();
+  } catch (err) {
+    form.querySelectorAll('button').forEach((x) => (x.disabled = false));
+    form.insertAdjacentHTML('beforeend', `<p class="warn">${String(err.message || 'Not saved. Try again.').replace(/[<&>]/g, '')}</p>`);
+  }
+});
+
+// Question mode: Back and Skip move through the questions in place.
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form.qnav');
+  if (!form) return;
+  e.preventDefault();
+  const move = e.submitter?.value;
+  if (!move) return;
+  const root = form.closest('[data-task-root]');
+  form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  try {
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ move }) });
+    if (!r.ok) throw new Error();
+    if (root?.__refresh) root.__refresh();
+    else refreshInbox();
+  } catch {
+    form.querySelectorAll('button').forEach((b) => (b.disabled = false));
+  }
+});
+
+// Live updates everywhere: one stream says "something changed"; the page then
+// refreshes its list column and the counts. Quietly reconnects if the stream drops.
+let liveTimer = null;
+let liveBusy = false;
+// The task the quick chat last turned into, and when (its row lights up for ARRIVAL_MS).
+let arrival = null;
+const ARRIVAL_MS = 1800;
+async function refreshLive() {
+  const holder = document.querySelector('[data-live-list]');
+  if (liveBusy || document.hidden) return;
+  liveBusy = true;
+  try {
+    // The version this page has: the server sends the list only when it changed.
+    const have = holder?.__v ? `&v=${encodeURIComponent(holder.__v)}` : '';
+    // Never one asked before the owner's latest tap finished (it would bring that card back).
+    const r = await timedFresh(`/live-list?path=${encodeURIComponent(location.pathname + tagsQuery())}${have}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    for (const el of document.querySelectorAll('[data-count]')) {
+      const n = el.dataset.count === 'total' ? d.counts.total : d.counts.byTag[el.dataset.count] || 0;
+      el.textContent = n;
+      el.hidden = !n;
+    }
+    setTabFigures({ n: d.counts.total });
+    // Patched in place, so the list keeps its scroll, focus, open sections and search text.
+    if (holder && d.list != null && d.list !== holder.__html) {
+      holder.__html = d.list;
+      holder.__v = d.v || null;
+      holdRows(holder, () => morph(holder, d.list));
+      // A tab chosen while this refresh was on its way wins over the tab it was rendered for.
+      if (chosenTab) showTab(chosenTab);
+      if (wide()) markSelected((location.pathname.match(/^\/t\/([^/]+)$/) || [])[1]);
+      // A task just arrived from the quick chat keeps its highlight through a list refresh.
+      const since = arrival ? Date.now() - arrival.at : Infinity;
+      const lit = since < ARRIVAL_MS && holder.querySelector(`a[data-task="${CSS.escape(arrival.ref)}"]`);
+      if (lit) {
+        lit.classList.add('arrived');
+        lit.style.animationDelay = `-${since}ms`;
+      }
+    }
+  } catch {
+    // The server is out of reach (a restart, no signal): the next change or reconnect refreshes again.
+  } finally {
+    liveBusy = false;
+  }
+}
+// At most one refresh per 800ms, however busy the assistant is.
+const refreshInbox = () => {
+  if (liveTimer) return;
+  liveTimer = setTimeout(() => {
+    liveTimer = null;
+    refreshLive();
+  }, 800);
+};
+document.addEventListener('task-changed', refreshInbox);
+// The owner just answered or acted in the open task: the list follows now, without the wait that
+// gathers live changes together.
+document.addEventListener('task-acted', () => {
+  clearTimeout(liveTimer);
+  liveTimer = null;
+  refreshLive();
+});
+
+// A task's usage figure opens its breakdown just under it (public/float.js places it); a tap
+// anywhere else closes it.
+document.addEventListener('click', (e) => {
+  for (const d of document.querySelectorAll('[data-usage-pop][open]')) if (!d.contains(e.target)) d.open = false;
+});
+
+// Inbox tabs, one per status: switch instantly and remember the choice in a cookie, so the
+// next visit and every live refresh render the same tab. Left/Right move between tabs.
+let chosenTab = null;
+function showTab(name, focus = false) {
+  chosenTab = name;
+  const tabs = [...document.querySelectorAll('[data-live-list] [data-tab]')];
+  if (!tabs.some((t) => t.dataset.tab === name)) return;
+  for (const t of tabs) {
+    const on = t.dataset.tab === name;
+    t.setAttribute('aria-selected', String(on));
+    if (on) t.removeAttribute('tabindex');
+    else t.setAttribute('tabindex', '-1');
+    if (on && focus) t.focus();
+  }
+  document.querySelectorAll('[data-live-list] [data-panel]').forEach((p) => (p.hidden = p.dataset.panel !== name));
+  document.cookie = `inbox_tab${location.port ? `_${location.port}` : ''}=${name}; Path=/; Max-Age=31536000; SameSite=Lax`;
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-live-list] [data-tab]');
+  if (!t || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+  e.preventDefault();
+  showTab(t.dataset.tab);
+  // Upcoming shows times to come, Runs what is going now: bring them up to date as they open.
+  if (t.dataset.tab === 'upcoming' || t.dataset.tab === 'runs') refreshInbox();
+});
+// While Upcoming or Runs is open, keep it current: "Next · in 12 min", what is running, what it used.
+setInterval(() => {
+  const p = document.querySelector('[data-live-list] [data-panel="upcoming"]:not([hidden]), [data-live-list] [data-panel="runs"]:not([hidden])');
+  if (p) refreshLive();
+}, 30000);
+document.addEventListener('keydown', (e) => {
+  const t = e.target.closest?.('[data-live-list] [data-tab]');
+  if (!t || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  const tabs = [...t.parentElement.querySelectorAll('[data-tab]')];
+  const i = tabs.indexOf(t);
+  const j = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+  e.preventDefault();
+  showTab(tabs[j].dataset.tab, true);
+});
+document.addEventListener('visibilitychange', () => !document.hidden && refreshInbox());
+
+const events = liveStream('/events');
+events.onmessage = (m) => {
+  const msg = JSON.parse(m.data);
+  if (msg.type === 'hello') return;
+  if (msg.type === 'urgent') refreshUrgent();
+  if (msg.type === 'hold') refreshHold();
+  if (msg.type === 'later') return void document.dispatchEvent(new Event('later-changed'));
+  refreshInbox();
+  if (msg.type === 'routine' || msg.type === 'task' || msg.type === 'processes') refreshRoutinePage();
+};
+
+// Routine pages (Routines, one routine, one of its runs) have no list column: when a
+// scheduled job or task changes they load themselves again and swap the page body,
+// keeping the scroll position and any steps the owner has open.
+const routinePage = () => /^\/(routines|processes(\/[^/]+(\/on\/[^/]+)?)?|run\/[^/]+|runs\/[2-9a-hjkmnp-tv-z]{6}\/[^/]+)$/.test(location.pathname) && !/\/chat$/.test(location.pathname);
+
+// Routines page status tabs: switch at once with no fetch; the address keeps the choice
+// (the tab's own link, tags included) so a reload or live refresh shows the same tab. All is the
+// default for a fresh visit.
+let chosenRoutineTab = null;
+function showRoutineTab(name, focus = false) {
+  const tabs = [...document.querySelectorAll('[data-rtabs] [data-rtab]')];
+  const tab = tabs.find((t) => t.dataset.rtab === name);
+  if (!tab) return;
+  chosenRoutineTab = name;
+  for (const t of tabs) {
+    const on = t === tab;
+    t.setAttribute('aria-selected', String(on));
+    if (on) t.removeAttribute('tabindex');
+    else t.setAttribute('tabindex', '-1');
+    if (on && focus) t.focus();
+  }
+  document.querySelectorAll('[data-rpanel]').forEach((p) => (p.hidden = p.dataset.rpanel !== name));
+  const href = tab.getAttribute('href');
+  if (location.pathname + location.search !== href) history.replaceState(history.state, '', href);
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-rtabs] [data-rtab]');
+  if (!t || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+  e.preventDefault();
+  showRoutineTab(t.dataset.rtab);
+});
+document.addEventListener('keydown', (e) => {
+  const t = e.target.closest?.('[data-rtabs] [data-rtab]');
+  if (!t || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  const tabs = [...t.parentElement.querySelectorAll('[data-rtab]')];
+  const i = tabs.indexOf(t);
+  const j = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+  e.preventDefault();
+  showRoutineTab(tabs[j].dataset.rtab, true);
+});
+let wideTimer = null;
+let wideBusy = false;
+async function refreshWide() {
+  const main = document.querySelector('main.col-wide');
+  if (!main || !routinePage() || wideBusy || document.hidden) return;
+  wideBusy = true;
+  try {
+    const r = await timedFresh(location.pathname + location.search, { headers: { Accept: 'text/html' }, cache: 'no-store' }, 30_000);
+    if (!r.ok) return;
+    const fresh = new DOMParser().parseFromString(await r.text(), 'text/html').querySelector('main.col-wide');
+    if (!fresh) return;
+    morph(main, fresh.innerHTML);
+    if (chosenRoutineTab) showRoutineTab(chosenRoutineTab);
+  } catch {
+    // The server is out of reach (a restart, no signal): the next change refreshes again.
+  } finally {
+    wideBusy = false;
+  }
+}
+function refreshRoutinePage() {
+  if (wideTimer || !routinePage()) return;
+  wideTimer = setTimeout(() => {
+    wideTimer = null;
+    refreshWide();
+  }, 800);
+}
+document.addEventListener('visibilitychange', () => !document.hidden && refreshRoutinePage());
+// The "Now:" line moves with the assistant's steps; keep it current while anything is live.
+setInterval(() => document.querySelector('[data-live-list] .is-live') && refreshLive(), 15000);
+
+// Theme: Light, Dark or System (default), remembered on this device.
+function applyTheme(t) {
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  document.querySelectorAll('[data-theme-set]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeSet === (t || 'system'))));
+}
+applyTheme(localStorage.getItem('theme') || 'system');
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-theme-set]');
+  if (b) {
+    localStorage.setItem('theme', b.dataset.themeSet);
+    applyTheme(b.dataset.themeSet);
+    b.closest('details').open = false;
+    return;
+  }
+  document.querySelectorAll('details.theme-menu[open]').forEach((d) => !d.contains(e.target) && (d.open = false));
+});
+
+// Desktop: the sidebar folds to a slim strip (logo, Inbox, Routines, account) and back,
+// remembered on this device; the page sets it before first paint (views.js themeBoot).
+function applySide() {
+  const hidden = document.documentElement.dataset.side === 'hidden';
+  const label = hidden ? 'Show the sidebar' : 'Hide the sidebar';
+  document.querySelectorAll('[data-side-toggle]').forEach((b) => {
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.setAttribute('aria-expanded', String(!hidden));
+  });
+}
+applySide();
+
+// Desktop: drag the edge between the sidebar and the list, or between the list and the task, to
+// resize them (double-click resets; arrow keys work too). Limits keep each column usable: sidebar
+// 200-360px, list from 320px up to whatever leaves the task at least 480px. Remembered per device;
+// the page applies the saved widths before first paint (views.js themeBoot).
+const SIDE = [200, 360];
+const LIST_MIN = 320;
+const MAIN_MIN = 480;
+const sideNow = () => (document.documentElement.dataset.side === 'hidden' ? 64 : document.querySelector('.side')?.getBoundingClientRect().width || 248);
+const clampSide = (w) => Math.round(Math.min(SIDE[1], Math.max(SIDE[0], w)));
+const clampList = (w) => Math.round(Math.max(LIST_MIN, Math.min(w, innerWidth - sideNow() - MAIN_MIN)));
+function setWidth(kind, w) {
+  const v = kind === 'side' ? clampSide(w) : clampList(w);
+  document.documentElement.style.setProperty(kind === 'side' ? '--side-w' : '--list-w', `${v}px`);
+  return v;
+}
+function placeHandles() {
+  if (!wide()) return;
+  for (const h of document.querySelectorAll('.col-resize')) {
+    const col = document.querySelector(h.dataset.resize === 'side' ? '.side' : '.col-list');
+    if (col) h.style.left = `${col.getBoundingClientRect().right}px`;
+  }
+}
+// The saved widths again after the window changes size (the list never squeezes the task under its minimum).
+function reapplyWidths() {
+  if (!wide()) return;
+  const sw = +localStorage.getItem('sideW');
+  const lw = +localStorage.getItem('listW');
+  if (sw) setWidth('side', sw);
+  if (lw) setWidth('list', lw);
+  placeHandles();
+}
+let dragging = null;
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('.col-resize');
+  if (!h || e.button !== 0) return;
+  e.preventDefault();
+  const col = document.querySelector(h.dataset.resize === 'side' ? '.side' : '.col-list');
+  dragging = { h, kind: h.dataset.resize, left: col.getBoundingClientRect().left, w: 0 };
+  h.setPointerCapture(e.pointerId);
+  h.classList.add('on');
+  document.body.classList.add('resizing');
+});
+document.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  dragging.w = setWidth(dragging.kind, e.clientX - dragging.left);
+  placeHandles();
+});
+const endDrag = () => {
+  if (!dragging) return;
+  const { h, kind, w } = dragging;
+  dragging = null;
+  h.classList.remove('on');
+  document.body.classList.remove('resizing');
+  if (w) localStorage.setItem(kind === 'side' ? 'sideW' : 'listW', String(w));
+  window.dispatchEvent(new Event('resize'));
+};
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
+document.addEventListener('dblclick', (e) => {
+  const h = e.target.closest('.col-resize');
+  if (!h) return;
+  const kind = h.dataset.resize;
+  localStorage.removeItem(kind === 'side' ? 'sideW' : 'listW');
+  document.documentElement.style.removeProperty(kind === 'side' ? '--side-w' : '--list-w');
+  placeHandles();
+  window.dispatchEvent(new Event('resize'));
+});
+document.addEventListener('keydown', (e) => {
+  const h = e.target.closest?.('.col-resize');
+  if (!h || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+  e.preventDefault();
+  const kind = h.dataset.resize;
+  const col = document.querySelector(kind === 'side' ? '.side' : '.col-list');
+  const w = setWidth(kind, col.getBoundingClientRect().width + (e.key === 'ArrowRight' ? 20 : -20));
+  localStorage.setItem(kind === 'side' ? 'sideW' : 'listW', String(w));
+  placeHandles();
+});
+window.addEventListener('resize', () => !dragging && reapplyWidths());
+new ResizeObserver(() => placeHandles()).observe(document.body);
+reapplyWidths();
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-side-toggle]')) return;
+  const root = document.documentElement;
+  if (root.dataset.side === 'hidden') delete root.dataset.side;
+  else root.dataset.side = 'hidden';
+  try {
+    localStorage.setItem('side', root.dataset.side === 'hidden' ? 'hidden' : 'shown');
+  } catch {
+    // private mode: it still toggles for this page
+  }
+  applySide();
+  window.dispatchEvent(new Event('resize')); // boxes sized to the column (decision cards) fit again; the handles move
+});
+
+// Desktop keyboard: Esc closes the pane, Up/Down move through the list, Enter opens.
+// ("/" and Ctrl/Cmd-K open search: public/search.js.)
+document.addEventListener('keydown', (e) => {
+  const typing = e.target.closest('input, textarea, [contenteditable]');
+  if (e.key === 'Escape') {
+    if (!typing && wide() && document.querySelector('#detail [data-task-root]')) {
+      if (disposeTask) disposeTask();
+      disposeTask = null;
+      document.getElementById('detail').innerHTML = document.querySelector('template#empty-pane')?.innerHTML || '';
+      history.pushState({}, '', `/${tagsQuery()}`);
+      document.body.classList.remove('p-task');
+      document.body.classList.add('p-home');
+      markSelected(null);
+      refreshInbox();
+    }
+    return;
+  }
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !typing) {
+    const items = [...document.querySelectorAll('.col-list [data-live-list] a[data-task]:not([data-reply])')].filter((a) => a.offsetParent);
+    if (!items.length) return;
+    e.preventDefault();
+    const i = items.indexOf(document.activeElement);
+    const next = e.key === 'ArrowDown' ? items[Math.min(items.length - 1, i + 1)] : items[Math.max(0, i - 1)];
+    next.focus();
+    next.scrollIntoView({ block: 'nearest' });
+  }
+});
+
+navigator.serviceWorker?.addEventListener('message', (e) => e.data?.type === 'push' && refreshInbox());
+navigator.serviceWorker?.addEventListener('message', (e) => e.data?.type === 'push' && refreshUrgent());
+
+// Urgent requests: a code to type or a prompt to confirm, on top of the inbox and, where the
+// inbox column isn't on screen (a task on a phone, the wide pages), in a dock over the page. Each counts
+// down on the page's own clock; answering takes it off at once everywhere.
+let urgentBusy = false;
+// The dock takes its own room at the top instead of floating over the page: on a phone it
+// sat over the Needs you card, hiding its question and the top of its Send button. While a request
+// is docked the page starts below it (the tap guard covers the moment everything moves down).
+{
+  const dock = document.querySelector('[data-urgent-dock]');
+  const fit = () => {
+    const shown = !!dock && getComputedStyle(dock).display !== 'none' && !!dock.querySelector('.ucard');
+    const h = shown ? Math.ceil(dock.getBoundingClientRect().bottom) : 0;
+    document.documentElement.classList.toggle('has-udock', h > 0);
+    document.documentElement.style.setProperty('--udock', `${h}px`);
+  };
+  if (dock) {
+    new ResizeObserver(fit).observe(dock);
+    new MutationObserver(fit).observe(dock, { childList: true, subtree: true });
+    addEventListener('resize', fit);
+    fit();
+  }
+}
+async function refreshUrgent() {
+  const dock = document.querySelector('[data-urgent-dock]');
+  if (!dock || urgentBusy) return;
+  urgentBusy = true;
+  try {
+    const r = await timedFresh('/urgent');
+    if (r.ok) {
+      const html = await r.text();
+      if (html !== dock.__html) {
+        dock.__html = html;
+        morph(dock, html);
+        tickUrgent();
+      }
+    }
+  } catch {
+    // out of reach: the next change or reconnect asks again
+  } finally {
+    urgentBusy = false;
+  }
+}
+function urgentLeft(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+// A request that arrives while a page is open comes into view (the live refresh keeps the rows on
+// screen where they were, which left a card added above them off the top of the screen).
+const urgentSeen = new Set([...document.querySelectorAll('.ucard[data-urgent]')].map((c) => c.dataset.urgent));
+function showArrived() {
+  let first = null;
+  for (const c of document.querySelectorAll('.ucard[data-urgent]')) {
+    if (urgentSeen.has(c.dataset.urgent) || !c.offsetParent) continue;
+    urgentSeen.add(c.dataset.urgent);
+    first = first || c;
+  }
+  if (!first) return;
+  const b = first.getBoundingClientRect();
+  const head = document.querySelector('.top');
+  const top = head?.offsetParent ? head.getBoundingClientRect().bottom : 0;
+  if (b.top < top || b.bottom > window.innerHeight) {
+    // Everything on screen moves under the finger: no decision button takes a tap for a moment.
+    jolt();
+    first.scrollIntoView({ block: 'start' });
+  }
+}
+function tickUrgent() {
+  showArrived();
+  const at = Date.now();
+  for (const card of document.querySelectorAll('.ucard[data-expires]')) {
+    const left = Number(card.dataset.expires) - at;
+    const t = card.querySelector('.u-left time');
+    if (t) t.textContent = urgentLeft(left);
+    card.classList.toggle('low', left < 60_000);
+    if (left <= 0 && !card.classList.contains('gone')) {
+      card.classList.add('gone');
+      card.querySelectorAll('button, input').forEach((x) => (x.disabled = true));
+      setTimeout(() => {
+        refreshInbox();
+        refreshUrgent();
+      }, 1500);
+    }
+  }
+}
+setInterval(tickUrgent, 1000);
+tickUrgent();
+// Straight after an answer, what happens now: the armed action ("On it: ringing you now"),
+// or who it went to. A few seconds at the top of the screen, over whatever re-renders under it.
+let urgentAckTimer = null;
+function urgentAck(d) {
+  if (!d || d.status !== 'answered') return;
+  const text = d.doing ? `On it: ${d.doing}` : d.answer === "Can't now" ? 'Noted: not now' : `Sent to ${d.from || 'the assistant'}`;
+  let el = document.querySelector('.u-toast');
+  if (!el) {
+    el = document.createElement('p');
+    el.className = 'u-toast';
+    el.setAttribute('role', 'status');
+    document.body.append(el);
+  }
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(urgentAckTimer);
+  urgentAckTimer = setTimeout(() => (el.hidden = true), 4000);
+}
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form.u-answer');
+  if (!form) return;
+  e.preventDefault();
+  const id = form.dataset.urgent;
+  const input = form.querySelector('input[name="answer"]');
+  const answer = e.submitter?.name === 'answer' && e.submitter.value ? e.submitter.value : input?.value || '';
+  const err = form.querySelector('.u-err');
+  if (!answer.trim()) return input?.focus();
+  form.querySelectorAll('button, input').forEach((x) => (x.disabled = true));
+  form.classList.add('acting');
+  try {
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ answer }) });
+    form.classList.remove('acting');
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'Not sent. Try again.');
+    urgentAck(d);
+    document.querySelectorAll(`.ucard[data-urgent="${CSS.escape(id)}"]`).forEach((c) => c.remove());
+    document.querySelectorAll('section.urgent').forEach((s) => s.childElementCount || s.remove());
+    refreshInbox();
+    refreshUrgent();
+  } catch (x) {
+    form.classList.remove('acting');
+    form.querySelectorAll('button, input').forEach((b) => (b.disabled = false));
+    if (err) {
+      err.textContent = x.message || 'Not sent. Try again.';
+      err.hidden = false;
+    }
+  }
+});
+// Opened from its notification (/?u=<id>): straight to its box.
+{
+  const u = new URLSearchParams(location.search).get('u');
+  if (u) {
+    const card = [...document.querySelectorAll(`.ucard[data-urgent="${CSS.escape(u)}"]`)].find((c) => c.offsetParent);
+    card?.scrollIntoView({ block: 'center' });
+    card?.querySelector('input')?.focus();
+    history.replaceState(null, '', location.pathname + location.search.replace(/([?&])u=\d+&?/, '$1').replace(/[?&]$/, ''));
+  }
+}
+
+// Installed app: service worker (instant open, offline inbox, notifications).
+const swReady = 'serviceWorker' in navigator ? navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).catch(() => null) : Promise.resolve(null);
+// Shares sent while offline go as soon as the app is open and online again.
+const flushShares = () => swReady.then((reg) => reg?.active?.postMessage({ type: 'share-flush' })).catch(() => {});
+flushShares();
+window.addEventListener('online', flushShares);
+
+// Notifications left in this device's tray for things that no longer need the owner (handled here,
+// on another device, or by the assistant) go whenever the app is on screen, and so does the one
+// for the task being looked at. The service worker then tells the app what the tray still shows.
+let traySyncing = false;
+async function syncTray() {
+  const reg = await swReady;
+  if (!reg?.getNotifications || document.hidden || traySyncing) return;
+  traySyncing = true;
+  try {
+    const { tags } = await timed('/push/open', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {}));
+    if (!Array.isArray(tags)) return;
+    const here = (location.pathname.match(/^\/t\/([^/]+)$/) || [])[1];
+    const open = new Set(tags);
+    for (const n of await reg.getNotifications()) if (n.tag === 'user_visible_auto_notification' || n.tag === here || !open.has(n.tag)) n.close();
+    (navigator.serviceWorker.controller || reg.active)?.postMessage({ type: 'sync', open: tags, here: here || null });
+  } catch {
+    // offline: the next time the app is on screen
+  } finally {
+    traySyncing = false;
+  }
+}
+syncTray();
+document.addEventListener('visibilitychange', syncTray);
+window.addEventListener('pageshow', syncTray);
+navigator.serviceWorker?.addEventListener('message', (e) => e.data?.type === 'push' && setTimeout(syncTray, 1500));
+
+// One "Turn on notifications" button until notifications are on, then it's gone.
+(async () => {
+  const cta = document.querySelector('.push-cta');
+  const reg = await swReady;
+  if (!cta || !reg || !('PushManager' in window) || Notification.permission === 'denied') return;
+  const { key } = await timed('/push/key').then((r) => r.json()).catch(() => ({}));
+  if (!key) return;
+  const subscribed = await reg.pushManager.getSubscription();
+  if (subscribed && Notification.permission === 'granted') {
+    // Keep the server's copy current (it may have been removed after expiring).
+    fetch('/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(subscribed) }).catch(() => {}); // next visit tries again
+    return;
+  }
+  cta.hidden = false;
+  cta.querySelector('button').addEventListener('click', async () => {
+    try {
+      if ((await Notification.requestPermission()) !== 'granted') return (cta.hidden = true);
+      const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (key.length % 4)) % 4)), (c) => c.charCodeAt(0));
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+      const r = await fetch('/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub) });
+      if (r.ok) cta.hidden = true;
+    } catch {
+      cta.querySelector('button').textContent = 'Could not turn on notifications';
+    }
+  });
+})();
+
+window.addEventListener('online', refreshInbox);
+
+// Ask the assistant anything. Each message gets its own card and its own state, so several
+// can be on the go at once and none replaces another. A quick question is answered on its
+// card; real work becomes a task and the card flies into the list where the task now is.
+// Cards still waiting survive a reload (kept on this device until answered).
+// A card still going can be cancelled: it goes, the assistant stops, and the words go back in
+// the box to be corrected and sent again.
+// An answer can be replied to: Reply puts the box into reply mode ("Replying to ..."), and the
+// reply goes under the answer as the same conversation (the assistant has the whole exchange,
+// and a task it becomes opens with it). The X on any card of a conversation closes all of it.
+const ask = document.querySelector('form.ask');
+if (ask) {
+  const out = document.querySelector('.ask-out');
+  const KEEP = 'asks';
+  const cards = [];
+  let threads = 0;
+  let replyTarget = null; // the answer card the next message replies to
+  const toBar = ask.querySelector('.ask-to');
+  const lastOf = (thread) => cards.filter((x) => x.thread === thread).at(-1);
+  const canReply = (c) => c.state === 'answer' && !!c.id && lastOf(c.thread) === c;
+  const DOTS = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
+  const OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+  const CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
+  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const remember = () => {
+    try {
+      localStorage.setItem(KEEP, JSON.stringify(cards.filter((c) => c.id && c.state === 'waiting' && !c.laterId).map(({ id, text, label, started, replyTo, thread }) => ({ id, text, label, started, replyTo, thread }))));
+    } catch {
+      // storage unavailable
+    }
+  };
+  // Links in an answer open: this app's own pages in place (a task in the pane), others in a new tab.
+  const linkAnswer = (text) =>
+    esc(text).replace(/https?:\/\/[^\s<]*[^\s<.,;:!?)]/g, (url) => {
+      let u;
+      try { u = new URL(url.replace(/&amp;/g, '&')); } catch { return url; }
+      if (u.origin !== location.origin) return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
+      const ref = u.pathname.match(/^\/t\/([A-Z]{2,5}-\d+)$/)?.[1];
+      return `<a href="${esc(u.pathname + u.search + u.hash)}"${ref ? ` data-task="${ref}"` : ''}>${esc(u.pathname === '/overview' ? 'Overview' : ref ? 'the task' : u.pathname)}</a>`;
+    });
+  const fileLabel = (files) => (files.length ? (files.length === 1 ? (files[0].voice != null || /^voice-note-/.test(files[0].name) ? 'Voice note' : files[0].name) : `${files.length} files`) : '');
+
+  function render(c) {
+    const q = c.text || c.label ? `<div class="q">${esc(c.text)}${c.label ? `<span class="q-files">${c.text ? ' · ' : ''}${esc(c.label)}</span>` : ''}</div>` : '';
+    const close = '<button type="button" class="ask-close" aria-label="Close">×</button>';
+    const cancel = '<button type="button" class="ask-cancel">Cancel</button>';
+    const line = {
+      sending: `<div class="a status">${DOTS}<span>Sending…</span>${cancel}</div>`,
+      waiting: `<div class="a status">${DOTS}<span>${c.note ? esc(c.note) : `${esc(ASSISTANT)} is reading this`}</span>${cancel}</div>`,
+      late: `<div class="a status filed">${OK}<span>Too late to cancel, it's already a task: <a href="/t/${esc(c.ref || '')}" data-task="${esc(c.ref || '')}">${esc(c.title || 'open it')}</a></span></div>${close}`,
+      answer: `<div class="a">${q ? `<span class="a-who">${esc(ASSISTANT)}</span>` : ''}${linkAnswer(c.answer)}</div>${canReply(c) ? '<div class="ask-acts"><button type="button" class="ask-reply"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11Z"/></svg>Reply</button></div>' : ''}${close}`,
+      filed: `<div class="a status filed">${OK}<span>Now a task${c.title ? `: ${esc(c.title)}` : ''}</span></div>`,
+      linked: `<div class="a status filed">${OK}<span>Now a task: <a href="/t/${esc(c.ref || '')}" data-task="${esc(c.ref || '')}">${esc(c.title || 'open it')}</a></span></div>${close}`,
+      failed: `<div class="a">${c.error ? esc(c.error) : `${esc(ASSISTANT)} could not take this just now. <button type="button" class="ask-retry">Try again</button>`}</div>${close}`,
+      // Send later: held until its time, then it goes like any other ask.
+      later: `<div class="a status later">${CLOCK}<span>Sends ${esc(c.when || '')} (${esc(document.documentElement.dataset.tzLabel || 'local')})</span></div><div class="ask-acts"><button type="button" data-lact="edit">Edit</button><button type="button" data-lact="now">Send now</button><button type="button" data-lact="cancel">Cancel</button></div>`,
+      lsending: `<div class="a status">${DOTS}<span>Sending…</span></div>`,
+      ledit: `<div class="ask-ledit">${editorHtml(esc, c.text || '', c.at || '')}</div>`,
+    }[c.state];
+    // Joined to the card above when it continues a conversation on screen.
+    const joined = cards.includes(c) && cards.find((x) => x.thread === c.thread) !== c;
+    c.el.className = `ask-msg is-${c.state}${joined ? ' is-reply' : ''}${replyTarget === c ? ' is-target' : ''}`;
+    c.el.innerHTML = (c.state === 'ledit' ? '' : q) + line;
+  }
+
+  // A reply goes straight after the last card of its conversation; anything else at the end.
+  function addCard(c) {
+    c.el = document.createElement('div');
+    c.el.setAttribute('role', 'status');
+    c.thread ||= `t${Date.now()}-${threads++}`;
+    const prev = lastOf(c.thread);
+    cards.push(c);
+    render(c);
+    if (prev?.el?.isConnected) prev.el.after(c.el);
+    else out.appendChild(c.el);
+    if (prev) render(prev); // its Reply button moves to the newest card
+    if (out.lastElementChild === c.el) out.scrollTop = out.scrollHeight;
+    else c.el.scrollIntoView({ block: 'nearest' });
+    return c;
+  }
+
+  // Reply mode: the box says what it replies to, and the next message goes in that conversation.
+  const placeholder = ask.querySelector('textarea')?.placeholder || '';
+  function replyTo(c) {
+    const was = replyTarget;
+    replyTarget = c || null;
+    if (toBar) {
+      toBar.hidden = !replyTarget;
+      if (replyTarget) toBar.querySelector('b').textContent = replyTarget.text || replyTarget.label || `${ASSISTANT}'s answer`;
+    }
+    ask.classList.toggle('replying', !!replyTarget);
+    const box = ask.querySelector('textarea');
+    if (box) box.placeholder = replyTarget ? `Reply to ${ASSISTANT}…` : placeholder;
+    for (const x of [was, replyTarget]) if (x && cards.includes(x)) render(x);
+    if (replyTarget) box?.focus();
+  }
+
+  function drop(c) {
+    const i = cards.indexOf(c);
+    if (i >= 0) cards.splice(i, 1);
+    if (replyTarget === c) replyTo(null);
+    // The card before it in the conversation is the newest again: its Reply button comes back.
+    const prev = lastOf(c.thread);
+    if (prev && i >= 0) render(prev);
+    remember();
+    if (reduced()) return c.el.remove();
+    // Fold the card away so the cards above it settle smoothly.
+    c.el.animate([{ opacity: 1, height: `${c.el.offsetHeight}px` }, { opacity: 0, height: '0px', marginBottom: '0px', paddingTop: '0px', paddingBottom: '0px' }], { duration: 180, easing: 'ease-in' }).finished.then(() => c.el.remove(), () => c.el.remove());
+  }
+
+  // Scroll the list so a row sits in clear view: below the header and above the quick chat.
+  function reveal(row) {
+    const list = row.closest('.col-list');
+    const inner = list && list.scrollHeight > list.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(list).overflowY);
+    const top = inner ? list.getBoundingClientRect().top : Math.max(0, document.querySelector('.top')?.getBoundingClientRect().bottom || 0);
+    const bottom = document.querySelector('.ask-wrap')?.getBoundingClientRect().top ?? innerHeight;
+    const r = row.getBoundingClientRect();
+    const dy = r.bottom > bottom - 12 ? r.bottom - bottom + 24 : r.top < top + 8 ? r.top - top - 16 : 0;
+    if (dy) (inner ? list : window).scrollBy({ top: dy, behavior: reduced() ? 'auto' : 'smooth' });
+    return dy;
+  }
+
+  // The rest of a card's conversation (the task it became holds the whole exchange).
+  const rest = (c) => cards.filter((x) => x.thread === c.thread && x !== c);
+
+  // The card becomes the task: it shrinks onto the task's row in the list, which lights up.
+  async function flyToTask(c) {
+    // The list may be mid-refresh; look again for a moment until the new task's row is in it.
+    const find = () => [...document.querySelectorAll(`[data-live-list] a[data-task="${CSS.escape(c.ref)}"]`)].find((a) => a.offsetParent);
+    let row = null;
+    for (let i = 0; i < 8 && !(row = find()); i++) {
+      await refreshLive();
+      if (!(row = find())) await new Promise((r) => setTimeout(r, 400));
+    }
+    if (!row) {
+      // Not in this list (e.g. a tag filter hides it): the card links to it instead.
+      c.state = 'linked';
+      render(c);
+      rest(c).forEach(drop); // the task holds the conversation now; this card links to it
+      return;
+    }
+    row = reveal(row) ? (await new Promise((r) => setTimeout(r, reduced() ? 0 : 380)), find() || row) : row;
+    const from = c.el.getBoundingClientRect();
+    const to = row.getBoundingClientRect();
+    if (!reduced()) {
+      const ghost = c.el.cloneNode(true);
+      ghost.classList.add('ask-ghost');
+      Object.assign(ghost.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+      document.body.appendChild(ghost);
+      c.el.style.visibility = 'hidden';
+      drop(c);
+      rest(c).forEach(drop);
+      // Its words fade as it goes, so they never print over the row it lands on.
+      for (const ch of ghost.children) ch.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, fill: 'forwards' });
+      const dx = to.left - from.left;
+      const dy = to.top - from.top;
+      await ghost
+        .animate(
+          [
+            { transform: 'none', width: `${from.width}px`, height: `${from.height}px`, opacity: 1 },
+            { transform: `translate(${dx}px, ${dy}px)`, width: `${to.width}px`, height: `${to.height}px`, opacity: 0.35 },
+          ],
+          { duration: 520, easing: 'cubic-bezier(.3,.7,.2,1)', fill: 'forwards' },
+        )
+        .finished.catch(() => {});
+      ghost.remove();
+    } else {
+      drop(c);
+      rest(c).forEach(drop);
+    }
+    const target = document.querySelector(`[data-live-list] a[data-task="${CSS.escape(c.ref)}"]`) || row;
+    arrival = { ref: c.ref, at: Date.now() };
+    target.classList.remove('arrived');
+    void target.offsetWidth;
+    target.classList.add('arrived');
+    // On a computer the new task also opens beside the list, unless another task is open there.
+    if (wide() && !document.querySelector('#detail [data-task-root]')) openPane(c.ref);
+  }
+
+  // The card waits for the ask's true outcome, however long that takes (the server keeps every
+  // ask until it ends, and a busy assistant can take minutes). While the app restarts for a release
+  // the server answers 502/503 (or nothing) for a few seconds: that is still waiting. "not found"
+  // only means lost once it has said so for a minute. 'filed' = the task exists: open it now.
+  async function follow(c) {
+    let goneSince = 0;
+    const began = Date.now();
+    while (cards.includes(c)) {
+      await new Promise((res) => setTimeout(res, Date.now() - began < 120_000 ? 1000 : 2000));
+      // Each poll gives up after 15s: a request stalled on a dropped connection would otherwise hold
+      // the card for minutes after the answer is ready (the browser can take 17 min to fail it).
+      const r = await timed(`/ask/${c.id}`).catch(() => null);
+      if (!r) continue; // offline for a moment, or the request stalled: keep waiting
+      if (r.status === 404) {
+        goneSince = goneSince || Date.now();
+        if (Date.now() - goneSince < 60_000) continue;
+      } else {
+        goneSince = 0;
+        if (!r.ok) continue; // restarting (502/503) or a passing server error: keep waiting
+      }
+      const s = r.status === 404 ? { status: 'failed' } : await r.json().catch(() => null);
+      if (!s) continue;
+      if (s.status === 'running') {
+        // Waiting for Claude (rate-limited) says so on the card.
+        if ((s.note || '') !== (c.note || '')) {
+          c.note = s.note || '';
+          if (c.state === 'waiting') render(c);
+        }
+        continue;
+      }
+      if (s.status === 'cancelled') return drop(c);
+      if (s.ref) {
+        Object.assign(c, { state: 'filed', ref: s.ref, title: s.title || '' });
+        render(c);
+        remember();
+        await new Promise((res) => setTimeout(res, reduced() ? 0 : 450));
+        return flyToTask(c);
+      }
+      Object.assign(c, s.answer ? { state: 'answer', answer: s.answer } : { state: 'failed' });
+      render(c);
+      return remember();
+    }
+  }
+
+  async function send(c) {
+    c.state = 'sending';
+    render(c);
+    try {
+      const r = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text: c.text, files: c.fileIds, ...(c.replyTo ? { reply_to: c.replyTo } : {}) }) });
+      const d = await r.json();
+      // A reply refused for a reason worth reading (its answer has gone, or the last reply is still going).
+      if (r.status === 404 || r.status === 409) c.error = d.error;
+      if (!r.ok) throw new Error(d.error);
+      if (c.cancelled) return withdraw(Object.assign(c, { id: d.id }));
+      Object.assign(c, { id: d.id, state: 'waiting', started: Date.now() });
+      render(c);
+      remember();
+      follow(c);
+    } catch {
+      if (c.cancelled) return;
+      c.state = 'failed';
+      render(c);
+    }
+  }
+
+  // Cancel: the card goes at once and the words go back in the box (unless something new is
+  // already being typed there). The server stops the assistant; if it had already filed the
+  // ask as a task, a card says so, since that task now exists.
+  function cancelCard(c) {
+    c.cancelled = true;
+    drop(c);
+    if (!composer.box.value.trim()) {
+      // A cancelled reply goes back as a reply to the same answer.
+      const parent = c.replyTo && cards.find((x) => x.id === c.replyTo);
+      if (parent) replyTo(parent);
+      composer.restore(c.text || '', c.files || []);
+      composer.box.focus();
+    }
+    if (c.id) withdraw(c);
+  }
+
+  async function withdraw(c) {
+    for (let i = 0; i < 5; i++) {
+      const r = await fetch(`/ask/${c.id}/cancel`, { method: 'POST' }).catch(() => null);
+      if (r && r.status === 404) return;
+      const d = r && r.ok ? await r.json().catch(() => null) : null;
+      if (!d) {
+        await new Promise((res) => setTimeout(res, 2000)); // restarting or offline: try again
+        continue;
+      }
+      if (d.ref) addCard({ text: c.text, label: c.label, state: 'late', ref: d.ref, title: d.title || '', fileIds: [] });
+      return;
+    }
+  }
+
+  // The list keeps room under its last row for the quick chat however tall it grows (phone).
+  const wrap = ask.closest('.ask-wrap');
+  if (wrap) new ResizeObserver(() => document.documentElement.style.setProperty('--ask-h', `${Math.ceil(wrap.offsetHeight)}px`)).observe(wrap);
+
+  const composer = initComposer(ask, {
+    draftKey: 'draft:ask',
+    dropZone: ask.closest('.col-list') || ask,
+    onError: (msg) => addCard({ text: '', label: '', state: 'answer', answer: msg, fileIds: [] }),
+    // Send later: held on the server (any device sees it) until its time, as a card above the box.
+    onLater: async (text, files, at) => {
+      if (replyTarget) throw new Error('Send this reply now, or leave reply mode to schedule a new request.');
+      const { ok, d } = await laterPost('/later', { kind: 'ask', text, files: fileRefs(files), at });
+      if (!ok) throw new Error(d.error || 'Could not hold it. Try again.');
+      showLater(d.item);
+    },
+    onSend: (text, files) => {
+      const to = replyTarget && cards.includes(replyTarget) ? replyTarget : null;
+      replyTo(null);
+      send(addCard({ text, label: fileLabel(files), files, fileIds: files.map((f) => f.id), state: 'sending', ...(to ? { replyTo: to.id, thread: to.thread } : {}) }));
+    },
+  });
+  toBar?.querySelector('.ask-to-x')?.addEventListener('click', () => {
+    replyTo(null);
+    composer.box.focus();
+  });
+  composer.box.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && replyTarget) replyTo(null);
+  });
+
+  // Send later. Held asks live on the server, so every device shows them and they
+  // survive restarts. Each is a card: when it goes, Edit (words and time), Send now, Cancel. When it
+  // goes, its card becomes an ordinary ask card (reading it, then the task it filed or the answer).
+  const seenLater = (c) => c.laterId && laterPost(`/later/${encodeURIComponent(c.laterId)}/seen`);
+  function showLater(item) {
+    let c = cards.find((x) => x.laterId === item.id);
+    if (!c) {
+      if (!['pending', 'sending'].includes(item.status) && !item.ask_id && item.status !== 'failed') return;
+      c = { laterId: item.id, text: item.text, label: fileLabel(item.files || []), fileIds: [], state: 'later' };
+      addCard(c);
+    }
+    if (c.state === 'ledit') return; // being changed: left alone until saved or closed
+    Object.assign(c, { text: item.text, when: item.when, at: item.at });
+    if (item.status === 'pending') c.state = 'later';
+    else if (item.status === 'sending') c.state = 'lsending';
+    else if (item.status === 'failed') Object.assign(c, { state: 'failed', error: item.error || 'It could not be sent.' });
+    else if (item.ask_id && !c.id) {
+      Object.assign(c, { id: item.ask_id, state: 'waiting', started: Date.now() });
+      render(c);
+      return void follow(c).then(() => seenLater(c));
+    }
+    render(c);
+  }
+  let syncing = null;
+  async function syncLater() {
+    if (syncing) return syncing;
+    syncing = (async () => {
+      const r = await timed('/later', { headers: { Accept: 'application/json' } }).catch(() => null);
+      const d = r && r.ok ? await r.json().catch(() => null) : null;
+      if (!d) return;
+      const ids = new Set(d.items.map((x) => x.id));
+      // Cancelled or sent from another device: a card still only waiting for its time goes.
+      for (const c of [...cards]) if (c.laterId && !ids.has(c.laterId) && ['later', 'lsending'].includes(c.state)) drop(c);
+      d.items.forEach(showLater);
+    })().finally(() => (syncing = null));
+    return syncing;
+  }
+  syncLater();
+  document.addEventListener('later-changed', syncLater);
+  document.addEventListener('visibilitychange', () => !document.hidden && syncLater());
+
+  async function laterAct(c, b) {
+    const act = b.dataset.lact;
+    if (act === 'edit') {
+      c.state = 'ledit';
+      render(c);
+      const ta = c.el.querySelector('textarea');
+      ta?.focus();
+      ta?.setSelectionRange(ta.value.length, ta.value.length);
+      return;
+    }
+    if (act === 'cancel' && !sure(b)) return;
+    c.el.querySelectorAll('[data-lact]').forEach((x) => (x.disabled = true));
+    const { ok, d } = await laterPost(`/later/${encodeURIComponent(c.laterId)}/${act}`);
+    if (!ok) {
+      c.el.querySelectorAll('[data-lact]').forEach((x) => (x.disabled = false));
+      const s = c.el.querySelector('.a span');
+      if (s) s.textContent = d.error || 'That did not work. Try again.';
+      if (d.sent) setTimeout(syncLater, 2000);
+      return;
+    }
+    if (act === 'cancel') return drop(c);
+    showLater(d.item);
+  }
+  async function laterEdit(c, b) {
+    if (b.dataset.led === 'back') {
+      c.state = 'later';
+      render(c);
+      return syncLater();
+    }
+    const text = c.el.querySelector('textarea').value.trim();
+    const at = c.el.querySelector('input[type=datetime-local]').value;
+    const controls = c.el.querySelectorAll('button, textarea, input');
+    controls.forEach((x) => (x.disabled = true));
+    const { ok, status, d } = await laterPost(`/later/${encodeURIComponent(c.laterId)}/edit`, { text, at });
+    controls.forEach((x) => (x.disabled = false));
+    if (ok) {
+      c.state = 'later';
+      return showLater(d.item);
+    }
+    const p = c.el.querySelector('.later-err');
+    p.hidden = false;
+    p.textContent = status === 409 ? 'Too late to change it: it has just been sent.' : d.error || 'Not saved. Try again.';
+    if (status === 409) {
+      c.state = 'later';
+      setTimeout(syncLater, 2000);
+    }
+  }
+
+  out.addEventListener('click', (e) => {
+    const el = e.target.closest('.ask-msg');
+    const c = cards.find((x) => x.el === el);
+    if (!c) return;
+    const lb = e.target.closest('[data-lact]');
+    if (lb && !lb.disabled) return void laterAct(c, lb);
+    const le = e.target.closest('[data-led]');
+    if (le && !le.disabled) return void laterEdit(c, le);
+    if (e.target.closest('.ask-close')) {
+      [...rest(c), c].forEach((x) => (seenLater(x), drop(x)));
+    }
+    else if (e.target.closest('.ask-reply')) replyTo(c);
+    else if (e.target.closest('.ask-cancel')) cancelCard(c);
+    else if (e.target.closest('.ask-retry')) send(c);
+  });
+
+  // Cards still waiting when the page was left pick up where they were.
+  try {
+    for (const k of JSON.parse(localStorage.getItem(KEEP) || '[]')) if (Date.now() - k.started < 25 * 60_000) follow(addCard({ ...k, state: 'waiting', fileIds: [] }));
+  } catch {
+    // nothing kept
+  }
+  remember();
+}
+
+// A background run's output box shows its latest lines: it follows the end as lines arrive,
+// unless the owner has scrolled up in it to read.
+const followTails = (boxes) => {
+  for (const pre of boxes) if (!pre.dataset.held) pre.scrollTop = pre.scrollHeight;
+};
+document.addEventListener('scroll', (e) => {
+  const pre = e.target.closest?.('pre[data-tail]');
+  if (!pre) return;
+  if (pre.scrollHeight - pre.scrollTop - pre.clientHeight > 24) pre.dataset.held = '1';
+  else delete pre.dataset.held;
+}, true);
+followTails(document.querySelectorAll('pre[data-tail]'));
+
+// A worker's page refreshes itself while the worker runs (or while its steps are being worded).
+const workerThread = document.querySelector('[data-worker-thread][data-live]');
+if (workerThread) {
+  const tick = async () => {
+    const d = await timed(workerThread.dataset.src).then((r) => r.json()).catch(() => null);
+    if (!d) return setTimeout(tick, 10000);
+    const sc = document.querySelector('[data-scroll]');
+    const atBottom = Math.abs(sc.scrollTop) < 80;
+    morphOuter(document.querySelector('.runview'), d.html);
+    followTails(document.querySelectorAll('pre[data-tail]'));
+    if (atBottom) sc.scrollTop = 0;
+    if (d.live) setTimeout(tick, 8000);
+  };
+  setTimeout(tick, 8000);
+}
+
+// Routine runs: swap in the assistant's step wording once it is ready, and load the steps on
+// their own once the assistant is back if it was restarting when the page opened.
+// A run still going (one a background job started, say) shows its steps as they happen.
+const runThread = document.querySelector('[data-run-thread][data-labelling], [data-run-thread][data-retry], [data-run-thread][data-live]');
+if (runThread) {
+  let tries = 0;
+  let wait = 5000;
+  const poll = async () => {
+    if (++tries > 120) return;
+    const d = await timed(`/run/${encodeURIComponent(runThread.dataset.sid)}/partial`).then((r) => r.json()).catch(() => null);
+    if (d && !d.error) {
+      morph(runThread, d.thread);
+      document.querySelector('[data-run-err]')?.remove();
+      if (d.live) tries = 0;
+      if (d.top) morphOuter(document.querySelector('.runview .task-top'), d.top);
+      if (!d.labelling && !d.live) return;
+    } else if (d?.error && !d.retry) {
+      const warn = document.querySelector('[data-run-err]');
+      if (warn) warn.textContent = d.error;
+      return;
+    }
+    wait = d?.error ? Math.min(wait * 2, 30000) : 5000;
+    setTimeout(poll, wait);
+  };
+  setTimeout(poll, wait);
+}
+
+// A copy box's Copy button puts its text on the clipboard, exactly as shown, and says Copied
+// for a moment. Without the clipboard API (an older browser) the text is selected and
+// copied the old way.
+async function copyText(btn) {
+  const text = btn.closest('.copybox')?.querySelector('.copy-text')?.textContent ?? '';
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  } catch {
+    const pre = btn.closest('.copybox')?.querySelector('.copy-text');
+    if (pre) {
+      const range = document.createRange();
+      range.selectNodeContents(pre);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      try {
+        ok = document.execCommand('copy');
+      } catch {
+        ok = false;
+      }
+      sel.removeAllRanges();
+    }
+  }
+  const label = btn.querySelector('span');
+  if (!label) return;
+  clearTimeout(btn.__copyT);
+  btn.classList.toggle('done', ok);
+  label.textContent = ok ? 'Copied' : 'Select and copy';
+  btn.__copyT = setTimeout(() => {
+    btn.classList.remove('done');
+    label.textContent = 'Copy';
+  }, 2000);
+}
+
+// Open or shut a decision context (its Show all / Show less link, or the text itself).
+function toggleContext(box) {
+  if (!box) return;
+  const all = box.classList.toggle('all');
+  if (!all) (box.querySelector('.ctx-body') || box).scrollTop = 0;
+  fadeContext(box);
+}
+document.addEventListener('keydown', (e) => {
+  const box = e.target.closest?.('.decide-card .context');
+  if (!box || !keyToggles(e, box)) return;
+  e.preventDefault(); // Space would scroll the page
+  toggleContext(box);
+});
+
+// A long context box fades at the bottom while there is more to scroll, so no line is cut in half.
+// Shut, it is marked long when it holds more than shows, which brings up its Show all button.
+// On the task page the text sits in an inner box: clamped when shut, scrolling (with the fade) when open.
+function fadeContext(el) {
+  const body = el.querySelector('.ctx-body');
+  const left = (s) => s.scrollHeight - s.scrollTop - s.clientHeight > 4;
+  if (!body) return el.classList.toggle('more', left(el));
+  const all = el.classList.contains('all');
+  body.classList.toggle('more', all && left(body));
+  if (!all) el.classList.toggle('long', body.scrollHeight - body.clientHeight > 4);
+  syncContext(el);
+}
+new MutationObserver(() => document.querySelectorAll('.context').forEach((el) => {
+  if (!el.dataset.fade) {
+    el.dataset.fade = '1';
+    el.addEventListener('scroll', () => fadeContext(el), { passive: true, capture: true }); // capture: the inner box's scroll too
+  }
+  fadeContext(el); // also when a live update changes the text
+})).observe(document.body, { childList: true, subtree: true, characterData: true });
+document.querySelectorAll('.context').forEach((el) => {
+  el.dataset.fade = '1';
+  el.addEventListener('scroll', () => fadeContext(el), { passive: true, capture: true });
+  fadeContext(el);
+});
+window.addEventListener('resize', () => document.querySelectorAll('.context').forEach(fadeContext));
+
+// An inbox decision card's context takes the free height, so its answer buttons end above
+// the fixed Ask bar. (On the task page the context stays compact so the conversation shows.)
+function fitDecisions() {
+  const ask = document.querySelector('.ask')?.getBoundingClientRect().top ?? innerHeight;
+  // Only a card that starts on screen: one scrolled past is left as it is, so nothing above the owner moves.
+  const first = [...document.querySelectorAll('.card.decision .context')].find((el) => el.offsetParent && el.getBoundingClientRect().top < innerHeight && el.closest('.card').getBoundingClientRect().top >= 0);
+  for (const [el, box, limit] of [[first, first?.closest('.card'), Math.min(ask, innerHeight) - 10]]) {
+    if (!el || !box || !el.offsetParent) continue;
+    el.style.maxHeight = '';
+    if (getComputedStyle(el).maxHeight === 'none') continue;
+    const h = Math.max(120, Math.min(el.scrollHeight + el.offsetHeight - el.clientHeight, el.offsetHeight + limit - box.getBoundingClientRect().bottom));
+    el.style.maxHeight = `${Math.round(h)}px`;
+    fadeContext(el);
+  }
+}
+let fitQueued = false;
+const queueFit = () => {
+  if (fitQueued) return;
+  fitQueued = true;
+  // A timer, not requestAnimationFrame: frames never come in a hidden or background tab.
+  setTimeout(() => {
+    fitQueued = false;
+    fitDecisions();
+  }, 0);
+};
+new MutationObserver(queueFit).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+new ResizeObserver(queueFit).observe(document.body); // e.g. fonts, images or the notifications button arriving
+window.addEventListener('resize', queueFit);
+window.addEventListener('load', queueFit);
+fitDecisions();
+
+// Files: hide what isn't available, fill in sizes and video lengths. What is known not to be
+// there is remembered: a live refresh that brings its tile back has it taken out again before
+// the page is drawn, so nothing flashes in and out.
+const checked = new Set();
+const unavailable = new Set();
+let pendingCheck = null;
+function dropFile(el) {
+  const grid = el.closest('.files');
+  const strip = el.closest('.strip');
+  el.remove();
+  if (grid && !grid.querySelector('[data-fid], a, .ftile')) grid.remove();
+  if (strip && !strip.querySelector('img')) strip.remove();
+}
+function dropUnavailable() {
+  if (!unavailable.size) return;
+  for (const el of document.querySelectorAll('[data-fid]')) if (unavailable.has(el.dataset.fid)) dropFile(el);
+}
+function checkFiles() {
+  const els = [...document.querySelectorAll('[data-fid]')].filter((el) => !checked.has(el));
+  if (!els.length) return;
+  els.forEach((el) => checked.add(el));
+  const ids = [...new Set(els.map((el) => el.dataset.fid))];
+  for (let i = 0; i < ids.length; i += 50) {
+    timed(`/files/meta?ids=${ids.slice(i, i + 50).join(',')}`).then((r) => r.json()).then((meta) => {
+      for (const el of els) {
+        const m = meta[el.dataset.fid];
+        if (!m) continue;
+        if (!m.ok) {
+          unavailable.add(el.dataset.fid);
+          dropFile(el);
+          continue;
+        }
+        const size = el.querySelector('[data-size]');
+        if (size && m.size) size.textContent = `${m.size > 1048576 ? (m.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(m.size / 1024)) + ' KB'} · `;
+        const dur = el.querySelector('[data-dur]');
+        if (dur && m.duration) dur.textContent = `${Math.floor(m.duration / 60)}:${String(Math.round(m.duration % 60)).padStart(2, '0')}`;
+      }
+    }).catch(() => {});
+  }
+}
+new MutationObserver(() => {
+  dropUnavailable(); // runs before the page is drawn: a tile known to be gone never shows
+  clearTimeout(pendingCheck);
+  pendingCheck = setTimeout(checkFiles, 150);
+}).observe(document.body, { childList: true, subtree: true });
+// A thumbnail that fails to load is taken out rather than left as a broken image.
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (img?.tagName !== 'IMG') return;
+  const el = img.closest('[data-fid]');
+  if (!el || !/\/files\//.test(img.getAttribute('src') || '')) return;
+  unavailable.add(el.dataset.fid);
+  dropFile(el);
+}, true);
+dropUnavailable();
+checkFiles();
+// A picture from another website that doesn't load shows as its link instead.
+installOutsidePictures(document);
+
+// Video plays where it is; tap the poster.
+document.addEventListener('click', (e) => {
+  const v = e.target.closest('[data-video]');
+  if (!v) return;
+  e.preventDefault();
+  const video = document.createElement('video');
+  video.src = v.dataset.video;
+  video.controls = true;
+  video.autoplay = true;
+  video.playsInline = true;
+  video.className = 'fplayer';
+  v.replaceWith(video);
+});
+
+// Files open in the app's own viewer over the page (viewer.js).
+document.addEventListener('click', (e) => onViewerClick(e));
+
+// Phone: the chips in the filter come first, so the row starts at its beginning.
+
+mountTask();
+if (wide()) markSelected((location.pathname.match(/^\/t\/([^/]+)$/) || [])[1]);
+
+// Overview on a computer: the open project's row is in view in the list beside it.
+{
+  const sel = document.querySelector('.col-list .ov-p.sel');
+  if (sel && wide()) sel.scrollIntoView({ block: 'center' });
+}
+
+// A file chip whose name is cut short shows its whole name on a long press: phones have
+// no hover. The tip sits above the chip (below it near the top of the screen) and goes when the
+// finger lifts away, the page scrolls or after a few seconds; a press that showed it doesn't open
+// the file. Chips whose name fits keep the phone's own long-press menu.
+{
+  let timer = 0;
+  let tip = null;
+  let held = 0;
+  const hide = () => {
+    clearTimeout(timer);
+    tip?.remove();
+    tip = null;
+  };
+  const show = (chip) => {
+    hide();
+    tip = document.createElement('div');
+    tip.className = 'fchip-tip';
+    tip.setAttribute('role', 'tooltip');
+    tip.textContent = chip.dataset.full || chip.querySelector('.fchip-n')?.textContent || '';
+    tip.popover = 'manual';
+    document.body.append(tip);
+    try { tip.showPopover(); } catch { /* no popovers: it stays a fixed box */ }
+    place(tip, chip.getBoundingClientRect(), { side: 'above', align: 'start', gap: 8 });
+    held = Date.now();
+    timer = setTimeout(hide, 4000);
+  };
+  const cut = (chip) => {
+    const n = chip.querySelector('.fchip-n');
+    return n && n.scrollWidth > n.clientWidth + 1;
+  };
+  document.addEventListener('touchstart', (e) => {
+    hide();
+    const chip = e.target.closest?.('.fchip');
+    if (!chip || !cut(chip)) return;
+    timer = setTimeout(() => show(chip), 450);
+  }, { passive: true });
+  for (const ev of ['touchmove', 'touchcancel', 'scroll']) document.addEventListener(ev, () => !tip && clearTimeout(timer), { passive: true, capture: true });
+  document.addEventListener('touchend', () => {
+    if (!tip) clearTimeout(timer);
+  }, { passive: true });
+  document.addEventListener('scroll', () => tip && hide(), { passive: true, capture: true });
+  // The phone's own long-press menu would cover the tip.
+  document.addEventListener('contextmenu', (e) => {
+    if (tip && e.target.closest?.('.fchip')) e.preventDefault();
+  });
+  document.addEventListener('click', (e) => {
+    if (held && Date.now() - held < 700 && e.target.closest?.('.fchip')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    held = 0;
+  }, true);
+}
+
+// Voice calls: every Call button on the page, including the top bar one.
+initCall();
+
+
+// Hold all work: the sidebar switch (a menu item and a strip on a phone) opens the one
+// dialog, which asks first; the parts redraw from /api/hold whenever the hold changes anywhere.
+const holdDlg = () => document.querySelector('[data-hold-dlg]');
+async function refreshHold() {
+  try {
+    const r = await timed('/api/hold', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    if (!r.ok) return;
+    const { parts } = await r.json();
+    for (const el of document.querySelectorAll('[data-hold-part]')) {
+      const html = parts?.[el.dataset.holdPart];
+      if (html == null || (el.dataset.holdPart === 'dlg' && el.open)) continue;
+      el.outerHTML = html;
+    }
+  } catch {
+    // the next change or page load redraws it
+  }
+}
+document.addEventListener('click', (e) => {
+  const open = e.target.closest('[data-hold-open]');
+  if (open) {
+    e.preventDefault();
+    document.querySelectorAll('details.theme-menu[open]').forEach((d) => (d.open = false));
+    const d = holdDlg();
+    if (!d) return;
+    d.querySelector('.hold-err')?.setAttribute('hidden', '');
+    d.showModal();
+    return;
+  }
+  if (e.target.closest('[data-hold-close]')) return void holdDlg()?.close();
+  const sug = e.target.closest('[data-hold-suggest]');
+  if (sug) {
+    const input = sug.closest('form')?.querySelector('input[name=until]');
+    if (input) input.value = sug.dataset.holdSuggest;
+    sug.setAttribute('aria-pressed', 'true');
+  }
+});
+document.addEventListener('input', (e) => {
+  if (e.target.matches?.('.hold-dlg input[name=until]')) e.target.closest('form')?.querySelector('[data-hold-suggest]')?.setAttribute('aria-pressed', 'false');
+});
+document.addEventListener('submit', async (e) => {
+  const f = e.target.closest('.hold-dlg form');
+  if (!f) return;
+  e.preventDefault();
+  const btn = e.submitter || f.querySelector('button[name=hold]');
+  const err = f.querySelector('.hold-err');
+  const body = { hold: btn?.value || 'on' };
+  const until = f.querySelector('input[name=until]')?.value;
+  if (body.hold === 'on' && until) body.until = until;
+  btn.disabled = true;
+  try {
+    const r = await fetch('/hold', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'That did not work. Try again.');
+    holdDlg()?.close();
+    await refreshHold();
+    refreshInbox();
+  } catch (x) {
+    if (err) {
+      err.textContent = x.message;
+      err.hidden = false;
+    }
+  } finally {
+    btn.disabled = false;
+  }
+});

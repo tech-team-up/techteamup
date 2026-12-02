@@ -1,0 +1,15 @@
+.git
+node_modules
+data
+*.db
+*.db-*
+_verify
+internal
+test
+docs
+voice
+transcribe
+bridges
+deploy
+.env
+STATE.md

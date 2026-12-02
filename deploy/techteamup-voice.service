@@ -1,0 +1,15 @@
+[Unit]
+Description=TechTeamUp voice calls (its own speech to text, voice and turn taking)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/projects/techteamup/voice
+# Its own settings (the app's env file keeps only the app's own secrets).
+EnvironmentFile=%h/.config/techteamup/voice.env
+ExecStart=%h/projects/techteamup/voice/run.sh
+Restart=always
+RestartSec=5
+MemoryMax=6G
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,98 @@
+// The cache budget and the background warm-up (src/dbcache.js).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { openDb } from '../src/db.js';
+import { cacheBudget, warmDb, CACHE_MIN_BYTES, CACHE_MAX_BYTES } from '../src/dbcache.js';
+import { cachedReads } from '../src/cachedreads.js';
+
+const readCalls = () => Number(/syscr:\s*(\d+)/.exec(fs.readFileSync('/proc/self/io', 'utf8'))[1]);
+const linux = fs.existsSync('/proc/self/io');
+const MB = 2 ** 20;
+
+test('cache budget: the whole database with room to grow, within bounds', () => {
+  assert.equal(cacheBudget(0), CACHE_MIN_BYTES / 1024);
+  assert.equal(cacheBudget(10 * MB), CACHE_MIN_BYTES / 1024);
+  // a live-sized database: 627 MB -> ~940 MB of cache
+  assert.equal(cacheBudget(627_527_680), Math.ceil((627_527_680 * 1.5) / 1024));
+  assert.equal(cacheBudget(50 * 2 ** 30), CACHE_MAX_BYTES / 1024);
+});
+
+test('openDb sizes the cache to the file it opens', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-dbcache-'));
+  try {
+    const db = openDb(path.join(dir, 'a.db'));
+    assert.equal(db.pragma('cache_size', { simple: true }), -cacheBudget(0));
+    assert.equal(db.pragma('mmap_size', { simple: true }), 0);
+    assert.equal(db.pragma('temp_store', { simple: true }), 2, 'temporary journals and sorts in memory, not files on the app thread');
+    db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function bigDb(file) {
+  const db = openDb(file);
+  db.exec('CREATE TABLE big (id INTEGER PRIMARY KEY, body BLOB NOT NULL); CREATE INDEX big_body ON big(substr(body, 1, 40))');
+  const ins = db.prepare('INSERT INTO big (body) VALUES (?)');
+  // Long text before a short column, like a task's brief before its status: the status is read by
+  // walking the brief's overflow pages.
+  db.exec('CREATE TABLE long (id INTEGER PRIMARY KEY, brief TEXT NOT NULL, status TEXT NOT NULL)');
+  const long = db.prepare('INSERT INTO long (brief, status) VALUES (?, ?)');
+  db.transaction(() => {
+    for (let i = 0; i < 8000; i++) ins.run(Buffer.alloc(4000, i % 251));
+    for (let i = 0; i < 600; i++) long.run('word '.repeat(4000 + i), i % 3 ? 'done' : 'working');
+  })();
+  db.close();
+}
+
+test('warm-up: after it every table and index is read without touching the file', { skip: !linux && 'needs /proc/self/io' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-dbcache-'));
+  const file = path.join(dir, 'app.db');
+  try {
+    bigDb(file);
+    const db = openDb(file);
+    const done = await warmDb(db);
+    assert.equal(done.skipped, '');
+    assert.ok(done.objects >= 4, `warmed ${done.objects} objects`);
+    assert.ok(done.pages >= 8000, `warmed ${done.pages} pages`);
+    const before = readCalls();
+    assert.equal(db.prepare('SELECT SUM(LENGTH(body)) AS n FROM big').get().n, 32_000_000);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM big INDEXED BY big_body WHERE substr(body, 1, 40) >= ?').get(Buffer.alloc(0)).n, 8000);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM long WHERE status = 'working'").get().n, 200);
+    // The long values themselves (their overflow pages) come from the cache too: SQLite used to read
+    // them straight from the file on every read, whatever its cache held (cachedreads.js; a machine
+    // that can't build it runs as stock SQLite).
+    if (!cachedReads()?.missing) assert.equal(db.prepare('SELECT SUM(LENGTH(CAST(brief AS BLOB))) AS n FROM long').get().n, 12_898_500);
+    const reads = readCalls() - before;
+    assert.ok(reads < 100, `reads after the warm-up went to the file ${reads} times`);
+    db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('warm-up stops when the cache is full, when the app stops, and skips a database in memory', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-dbcache-'));
+  const file = path.join(dir, 'app.db');
+  try {
+    bigDb(file);
+    const db = openDb(file);
+    db.pragma('cache_size = -4096'); // 4 MB: far less than the file
+    const full = await warmDb(db);
+    assert.equal(full.skipped, 'cache full');
+    let stop = false;
+    const stopped = warmDb(db, { isStopped: () => stop });
+    stop = true;
+    assert.equal((await stopped).skipped, 'stopped');
+    db.close();
+    assert.equal((await warmDb(db)).skipped, 'stopped', 'a closed database ends it quietly');
+    const mem = openDb(':memory:');
+    assert.equal((await warmDb(mem)).skipped, 'in memory');
+    mem.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,24 @@
+# The voice service
+
+`voice/` is TechTeamUp's own voice call service: it runs beside the app on loopback (`VOICE_HOST=127.0.0.1`, port 3142), takes calls the app passes through to it, and calls back on the app's `/api/voice/*` with its token. How it works and its settings are in the main [README](../README.md) (Voice calls) and [docs/security.md](../docs/security.md#voice).
+
+- `setup.sh` makes two virtualenvs: `.venv` (speech to text, Kokoro, the server) from `requirements.txt`, and `.venv-pocket` (the Pocket voice) from `requirements-pocket.txt`, and downloads the models into `models/`.
+- `server.py` is the service; `tts_pocket.py` runs the Pocket voice as its child process; `smart_turn.py` hears whether you have finished your turn; `fake_caller.py` is a scripted caller for testing.
+
+## The token
+
+`VOICE_TOKEN` must be at least 32 random characters (`openssl rand -hex 32`), set in `voice.env` and in Admin settings > Connections > Voice calls. The app refuses a weaker one, except a token an install already had when that rule came in, which keeps working with a warning at every start until it is replaced.
+
+## Model files are pinned
+
+Every model file the service downloads is checked against the SHA-256 it had when this release was tested, before it is used: `models.sha256` for the files `setup.sh` downloads (checked with `sha256sum -c`), and `pins.py` for the Pocket voice's files, which are also fetched from Hugging Face at a fixed revision (a commit hash). A file that does not match is refused, and the service says which. The Pocket model and voice are safetensors files, so loading them runs no code.
+
+## Why PyTorch is pinned to 2.6.0 + CUDA 12.4
+
+`requirements-pocket.txt` pins `torch==2.6.0+cu124` and `torchaudio==2.6.0+cu124`. PyTorch 2.6 with CUDA 12.4 is the last build that still runs on an older Pascal GPU (compute capability 6.1, e.g. a GTX 1060); later builds dropped it. On a newer GPU, or on the CPU, take the pins off and use the current release.
+
+That pin is an accepted risk of an optional part:
+
+- **What is known.** Audited as `torch==2.6.0` (pip-audit cannot resolve the `+cu124` builds), it has published advisories: mostly crashes or wrong results in particular operators, plus CVE-2026-24747 (the `weights_only` unpickler, reached by loading a crafted checkpoint; fixed in 2.10.0) and CVE-2025-2998, 2999, 3000 and 3001 (memory corruption in rnn, jit and lstm code, local).
+- **Why it is accepted.** Pocket loads only its own model files, which are safetensors (no pickle), fetched at a fixed revision and checked against pinned hashes. It never loads a checkpoint from a caller, a task or the network at large; it runs as a child process of the voice service on the same machine, which listens on loopback only.
+- **It is optional.** Calls work without it: with `ELEVENLABS_API_KEY` set the voice is ElevenLabs and Pocket is only the fallback, and `VOICE_LOCAL_ENGINE=kokoro` uses Kokoro (ONNX, no PyTorch) instead. Skip `.venv-pocket` altogether by not running the last two lines of `setup.sh`.

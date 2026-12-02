@@ -1,0 +1,7 @@
+[Unit]
+Description=TechTeamUp nightly SQLite backup
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/projects/techteamup
+ExecStart=/usr/bin/node scripts/backup.js

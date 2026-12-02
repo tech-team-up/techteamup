@@ -1,0 +1,9 @@
+{
+  "_note": "What a new install starts with when it has no seed file of its own: two workspaces. The agent adds more (tag_set) as work comes in, and you can rename these. seed.example.json is a fuller made-up company for demos.",
+  "brands": [
+    { "key": "WORK", "name": "Work", "icon": "briefcase", "colour": "blue" },
+    { "key": "ME", "name": "Personal", "icon": "user", "colour": "red" }
+  ],
+  "tags": [],
+  "task_types": []
+}

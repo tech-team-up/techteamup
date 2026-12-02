@@ -1,0 +1,27 @@
+// A process that opens the app's database the way the server does and commits like it:
+// small commits a few ms apart, then a burst. Run under strace by test/walsync.test.js.
+// usage: node walsync-commits.js <db file> <app|plain>
+import { openDb } from '../../src/db.js';
+import { createWalSync } from '../../src/walsync.js';
+
+const [file, mode] = process.argv.slice(2);
+const db = openDb(file);
+const sync = mode === 'app' ? createWalSync({ db, log: { error: (m) => console.error(m) } }) : null;
+db.exec('CREATE TABLE IF NOT EXISTS sys926 (id INTEGER PRIMARY KEY, v TEXT)');
+const ins = db.prepare('INSERT INTO sys926 (v) VALUES (?)');
+const row = 'x'.repeat(3000);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+await sleep(300);
+const t0 = Date.now() / 1000;
+for (let i = 0; i < 30; i++) {
+  ins.run(row);
+  await sleep(15);
+}
+for (let i = 0; i < 1300; i++) ins.run(row);
+await sleep(800);
+const t1 = Date.now() / 1000;
+const stats = sync ? await sync.stats() : null;
+const sync_ = db.pragma('synchronous', { simple: true });
+console.log(JSON.stringify({ tid: process.pid, t0, t1, stats, synchronous: sync_ }));
+await sync?.stop();
+db.close();

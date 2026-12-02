@@ -1,0 +1,400 @@
+import crypto from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isUnreachable } from './agents/shared.js';
+import { askThread, getTask, tagList } from './db.js';
+import { listProjects } from './projects.js';
+import { names } from './names.js';
+import { installRules, withImages } from './tasks.js';
+import { mainAgent, visibleWorkspaces } from './people.js';
+import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunRules } from './runscope.js';
+import { listStrategies, strategyBlock, strategyRecordedSince, strategyRule } from './strategy.js';
+import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, runFailure } from './ratelimit.js';
+
+
+// "Ask the assistant anything" on home: an intake run in its own Hermes session. Real work
+// becomes a task (the page then opens it); a quick question gets a short answer.
+// Files sent with the ask are shown to the intake, then go to the task it files: they show
+// with the request and the task's first run gets them (images inline).
+//
+// Asks live in the database (table asks), not in memory: the Hermes run carries on while the
+// app restarts for a release, so on start-up every ask still going is picked up again and ends
+// in its true outcome (the task it filed or the answer), and the page can always look it up.
+//
+// The owner can cancel an ask while it is going (a typo, a change of mind): its run is stopped
+// and the ask ends as cancelled, so it is never picked up again. If the intake had already filed
+// a task before the stop landed, the cancel says so (that task is real and stays).
+
+// asker: a member who asked (null: the owner or another admin). Their words are never called the
+// owner's, and big picture (strategy, an admin's) is neither shown nor recorded for them.
+export function intakeInstructions(baseUrl, { files = false, strategies = [], askId = null, catalogue = '', reply = false, asker = null } = {}) {
+  const { owner, assistant } = names;
+  const who = asker || owner;
+  return [
+    asker ? `${asker}, a member of the team (not ${owner}), typed this into the "Ask ${assistant} anything" box in TechTeamUp.` : `${owner} typed this into the "Ask ${assistant} anything" box in TechTeamUp.`,
+    reply
+      ? `It is ${who}'s reply to your last answer in this conversation (above): it continues that exchange, so read it in that light. The same rules apply: a follow-up that asks for work or a continuing conversation becomes a task, a quick follow-up question gets a brief answer. TechTeamUp puts the earlier question(s) and answer(s) into the task word for word, so the brief need only say what to do now with any context that is not in them.`
+      : '',
+    `If it is real work: file it straight away with ONE call to the TechTeamUp task_create tool (through tool_call when it is deferred; you do not need tool_describe, tags_list or projects_list first: its arguments and the current brands, types of work and projects are below). Arguments: brand (one brand below), tags (1-2 types of work below; any client, event or site goes in project), project (one of that brand's projects below, a new name for a new client, event, site or ongoing responsibility, or leave out for a one-off), title (short), brief (the full request with any context needed), request (${who}'s words exactly), start=${files ? 'false' : 'true'}${askId ? `, ask="${askId}"` : ''}. Reuse these names exactly; only call tags_list or projects_list if you genuinely need more detail than this. Do not do the work here; it runs in the task. Then reply with just the task ref, e.g. SC-14.`,
+    files
+      ? `${who} attached files (listed below the message; images are included so you can see them). Describe in the brief what they show where it matters to the work. TechTeamUp attaches the files to the task and starts it with them, which is why start=false.`
+      : '',
+    'A request for a discussion, conversation, brainstorming or planning is real work: create a task for the continuing exchange, even when no implementation is requested. This includes requests to talk something through or work out a decision together; judge intent, not the presence of a particular keyword or question mark.',
+    'An explicit request to create a task always takes the task route. For a discussion task, the brief must say to begin the conversation and ask the first unresolved question; do not settle open decisions or start implementing merely because a task was created.',
+    'Only a self-contained, one-off question with no requested ongoing conversation or work gets a brief plain answer here. A question about what a discussion means is not itself a request to have one.',
+    asker ? '' : `Big picture: ${strategyRule(owner, baseUrl)} Here in the Ask box that means: record it with strategy_set (via="Ask box"), then file one task (start=true, in that brand's Other unless a project fits) to check the brand's plans, open tasks, routines and project purposes against it, with their words in full in the brief. Reply in one or two plain lines, no ref on its own: that it is now held as that brand's strategy on the Overview (${baseUrl}/overview), and the checking task by its title with its link (${baseUrl}/t/<ref>).`,
+    asker ? '' : strategyBlock(strategies, owner, baseUrl),
+    catalogue,
+    `TechTeamUp: ${baseUrl}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+// The names task_create takes, from the live database, so the intake files the task in one call
+// instead of first loading the tool and listing tags and projects (each a model round trip).
+// member: a member's ask lists projects only of the workspaces they see.
+export function intakeCatalogue(db, { member = null } = {}) {
+  const tags = tagList(db);
+  const brands = tags.filter((t) => t.kind === 'brand').map((t) => t.name);
+  const work = tags.filter((t) => t.kind === 'work').map((t) => t.name);
+  const ids = member ? visibleWorkspaces(db, member) : null;
+  const seen = ids ? new Set(db.prepare('SELECT id, name FROM brands').all().filter((b) => ids.has(b.id)).map((b) => b.name)) : null;
+  const byBrand = new Map();
+  for (const p of listProjects(db)) {
+    if (seen && !seen.has(p.brand)) continue;
+    if (!byBrand.has(p.brand)) byBrand.set(p.brand, []);
+    byBrand.get(p.brand).push(p.name);
+  }
+  return [
+    `Brands: ${brands.join(', ')}`,
+    `Types of work: ${work.join(', ')}`,
+    `Projects, by brand (Other = that brand's one-offs):`,
+    ...[...byBrand].map(([b, ps]) => `- ${b}: ${ps.join('; ')}`),
+  ].join('\n');
+}
+
+const REF = /\b([A-Z]{2,4}-\d+)\b/g;
+
+// The task this intake filed: a ref in the reply that was created after the ask started.
+export function findFiledRef(db, output, since) {
+  for (const m of String(output || '').matchAll(REF)) {
+    const t = getTask(db, m[1]);
+    if (t && t.created_at >= since - 1000) return t.ref;
+  }
+  return null;
+}
+
+const DAY = 24 * 60 * 60_000;
+
+// Restarts that may cut one ask's turn before it gives up and says so (a chain of four restarts
+// in eight minutes can happen); anything beyond that is not a restart.
+export const CUT_MAX = 6;
+
+export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = async () => null, claim = () => {}, log = console, pollMs = 2000, keepMs = 7 * DAY, retryMs = 2000, cancelWaitMs = 20_000 }) {
+  const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl; // live: the setup can change it
+  let stopped = false;
+  const live = new Map(); // id -> the ask a run() in this process is following
+  const save = (id, fields) => {
+    const keys = Object.keys(fields);
+    db.prepare(`UPDATE asks SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), id);
+  };
+  const load = (row) => row && { ...row, files: JSON.parse(row.files || '[]') };
+  const finish = (ask, fields) => save(ask.id, { ...fields, ended_at: Date.now() });
+  // Claude rate limits: the same hold the tasks use, so an ask and the tasks back off together.
+  const cool = tasks?.claude || createClaudeCool({ db });
+
+  // The filed task gets the files: shown with the request, and given to its run.
+  async function handOver(ref, ask, att) {
+    const task = getTask(db, ref);
+    claim(ask.files, task.id, 'request');
+    if (!tasks) return;
+    await tasks.startAttached(ref, att);
+  }
+
+  // Session titles must be unique in Hermes; the same question asked again gets "(2)" and so on.
+  async function newSession(title, id) {
+    for (let n = 1; ; n++) {
+      try {
+        return await adapter.createSession(n === 1 ? title : `${title} (${n})`, { id });
+      } catch (e) {
+        if (n >= 20 || !/already in use/i.test(e.message)) throw e;
+      }
+    }
+  }
+
+  // The intake's reply. Hermes keeps a run's status only briefly, so a run it no longer knows
+  // (the app was down when it ended) is read from the session's last message instead.
+  async function outcome(ask) {
+    const r = await adapter.getRun(ask.run_id).catch((e) => (e.status === 404 ? { status: 'gone' } : null));
+    if (!r || r.status === 'running' || r.status === 'queued' || r.status === 'stopping') return null;
+    if (r.status === 'gone') {
+      const m = await adapter.lastMessage(ask.session_id).catch(() => null);
+      return { status: 'completed', output: m && m.role === 'assistant' ? m.content : '' };
+    }
+    return r;
+  }
+
+  // Retry only an unavailable transport, never an invalid request or a failed agent run.
+  // The persisted ask is the queue; neither age nor the number of attempts can discard it.
+  async function startup(ask, fn) {
+    let wait = retryMs;
+    for (;;) {
+      if (stopped || ask.cancelled) throw Object.assign(new Error('ask stopped'), { name: 'AbortError' });
+      try {
+        return await fn();
+      } catch (e) {
+        if (stopped || ask.cancelled || !isUnreachable(e)) throw e;
+        await delay(wait, undefined, { signal: ask.abort.signal });
+        wait = Math.min(30_000, wait * 2);
+      }
+    }
+  }
+
+  // Keyed by the ask, so starting it again after a restart gets the same run, never a second one.
+  // The owner's own words: when Hermes is full it waits first in line for a slot (the card
+  // stays in progress) rather than failing; cancelling the ask ends the wait.
+  // A member's ask runs with their access only (runscope.js): its own key, ended with the ask.
+  async function startAsk(ask, att, key) {
+    const input = withImages([ask.text, att?.text].filter(Boolean).join('\n\n'), att?.images);
+    const member = memberOf(db, ask.user_id);
+    endRunKey(ask.runKey?.token);
+    ask.runKey = member ? issueRunKey(db, member.id, { askId: ask.id }) : null;
+    const rules = [intakeInstructions(baseOf(), { files: !!att, strategies: member ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member }), reply: !!ask.parent_id, asker: member?.label || null }), installRules({ people: { worker: { agent: mainAgent(db) } } }), member ? memberRunRules(ask.runKey.token, member.label, names.owner) : ''].filter(Boolean).join('\n');
+    ask.run_id = await startup(ask, () => adapter.startRun({ ...(ask.runKey ? { scope: ask.runKey } : {}), input, sessionId: ask.session_id, instructions: rules, idempotencyKey: key, priority: 'owner', signal: ask.abort.signal }));
+    if (ask.runKey) bindRunKey(ask.runKey.token, ask.run_id);
+    if (!stopped) save(ask.id, { run_id: ask.run_id });
+  }
+
+  // Claude refused the intake with a rate limit: Hermes wrote "not processed" into the
+  // session. The card says it is waiting for Claude, and the same words go again once the hold ends
+  // (a new key: the refused run is over). Cancel still ends it; a restart picks the wait up (note).
+  async function askAgain(ask, att) {
+    if (!ask.note) {
+      ask.note = CLAUDE_WAIT_LINE;
+      save(ask.id, { note: ask.note });
+    }
+    await cool.wait(ask.abort.signal);
+    if (stopped || ask.cancelled) return;
+    ask.limited = (ask.limited || 0) + 1;
+    await startAsk(ask, att, `ask-${ask.id}-limited${ask.limited}-${Date.now()}`);
+    ask.note = null;
+    save(ask.id, { note: null });
+  }
+
+  async function run(ask) {
+    if (stopped || live.has(ask.id)) return;
+    live.set(ask.id, ask);
+    ask.abort = new AbortController();
+    try {
+      const att = ask.files.length ? await attachments(ask.files) : null;
+      if (!ask.run_id) {
+        if (!ask.session_id) {
+          // A voice note with no typed words is titled by what was said.
+          const said = att?.text.match(/own Whisper \(take it as the owner's words\): "(.*)"/)?.[1] || '';
+          const title = (ask.text || said).replace(/\s+/g, ' ').slice(0, 60) || 'Files';
+          // The identity is derived from the already committed ask, before the POST.
+          // If Hermes accepted the create but its reply was lost, retry resolves the same ID.
+          ask.session_id = await startup(ask, () => newSession(`Ask: ${title}`, `ttu-ask-${ask.id}`));
+          if (stopped) return;
+          save(ask.id, { session_id: ask.session_id });
+        }
+        if (stopped || ask.cancelled) return;
+        await startAsk(ask, att, `ask-${ask.id}`);
+        if (stopped) return;
+      } else if (ask.note) {
+        await askAgain(ask, att);
+        if (stopped || ask.cancelled) return;
+      }
+      for (;;) {
+        if (ask.cancelled) return; // cancel() takes it from here
+        await new Promise((r) => setTimeout(r, pollMs));
+        if (stopped || ask.cancelled) return;
+        const r = await outcome(ask);
+        if (!r) continue;
+        // Hermes restarted before the intake finished: free its session, keep a task it already filed,
+        // otherwise ask again (the owner's ask is never dropped for it).
+        if (r.status === 'unknown') {
+          if (adapter.resolveUnknownRun && r.admission_id) await adapter.resolveUnknownRun(ask.run_id, r.admission_id, r.execution_generation).catch((e) => log.error(`ask: resolving lost run ${ask.run_id}: ${e.message}`));
+          const filed = await filedBefore(ask);
+          if (!filed) {
+            ask.lost = (ask.lost || 0) + 1;
+            log.log(`ask ${ask.id}: run ${ask.run_id} was lost in a Hermes restart; asking again`);
+            await startAsk(ask, att, `ask-${ask.id}-lost${ask.lost}-${Date.now()}`);
+            continue;
+          }
+          r.status = 'completed';
+          r.output = filed;
+        }
+        // A Hermes restart ends the going turn as 'interrupted' or, when the
+        // shutdown is forced, as a plain 'cancelled' with no error. Only the owner's cancel (which
+        // returns above) or the app stopping ends an ask, so either is a turn lost to the restart:
+        // a task it already filed is kept, otherwise it is asked again in the same session.
+        if (r.status === 'cancelled' || r.status === 'interrupted') {
+          const filed = await filedBefore(ask);
+          if (stopped || ask.cancelled) return;
+          if (!filed) {
+            ask.cut = (ask.cut || 0) + 1;
+            if (ask.cut > CUT_MAX) throw new Error(`run ${r.status} ${ask.cut - 1} times in a row`);
+            log.log(`ask ${ask.id}: run ${ask.run_id} was ${r.status} by a Hermes restart; asking again`);
+            await startAsk(ask, att, `ask-${ask.id}-cut${ask.cut}-${Date.now()}`);
+            continue;
+          }
+          r.status = 'completed';
+          r.output = filed;
+        }
+        adapter.runEnded?.();
+        // Claude refused it: the 429 can be in the error or, with the whole pool limited,
+        // only in the output (no error at all). A task it filed first is kept.
+        if (r.status === 'failed' && isRateLimited(r.error, r.output, r.turn_exit_reason)) {
+          const filed = await filedBefore(ask);
+          if (filed) {
+            r.status = 'completed';
+            r.output = filed;
+          } else {
+            cool.hit();
+            log.log(`ask ${ask.id}: Claude was rate-limited; asking again when it is free`);
+            await askAgain(ask, att);
+            continue;
+          }
+        }
+        if (r.status !== 'completed') throw new Error(runFailure(r) || `run ${r.status}`);
+        cool.clear();
+        const ref = findFiledRef(db, r.output, ask.started) || filedRef(ask.id);
+        if (ref) {
+          // Keep the owner's own words on the task so it opens with "Your request".
+          if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
+          keepThread(ask, ref);
+          save(ask.id, { ref });
+          if (att) await handOver(ref, ask, att);
+          // Big picture recorded as well: the owner reads the reply (where it is held, and the
+          // task checking plans against it) instead of being flown to the task.
+          const strategy = strategyRecordedSince(db, ask.started);
+          finish(ask, { status: 'done', title: getTask(db, ref)?.title || '', ...(strategy ? { answer: String(r.output || '').trim() } : {}) });
+        } else {
+          finish(ask, { status: 'done', answer: String(r.output || '').trim() || `${names.assistant} had nothing to add.` });
+        }
+        return;
+      }
+    } catch (e) {
+      if (stopped || ask.cancelled) return;
+      log.error(`ask failed: ${e.message}`);
+      finish(ask, { status: 'failed', error: `${names.assistant} could not take this just now.` });
+    } finally {
+      ask.done = true;
+      endRunKey(ask.runKey?.token);
+      if (live.get(ask.id) === ask) live.delete(ask.id);
+    }
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // A reply that became a task: the task shows the exchange it continued (tasks.js linkAsk does
+  // this, and the brief, when the intake files with ask=; this covers a task found from its reply).
+  const keepThread = (ask, ref) => {
+    if (!ask.parent_id) return;
+    const thread = askThread(db, ask.parent_id);
+    if (thread.length) db.prepare('UPDATE tasks SET request_thread = ? WHERE ref = ? AND request_thread IS NULL').run(JSON.stringify(thread), ref);
+  };
+  // The task this ask's intake filed with task_create(ask=...), known the moment it was filed.
+  const filedRef = (id) => db.prepare('SELECT filed_ref FROM asks WHERE id = ?').get(id)?.filed_ref || null;
+
+  // A task the intake filed before it was stopped: its task_create answer is in the session.
+  async function filedBefore(ask) {
+    const linked = filedRef(ask.id);
+    if (linked) return linked;
+    if (!ask.session_id) return null;
+    const msgs = await adapter.messages(ask.session_id).catch(() => []);
+    const text = msgs.map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''))).join('\n');
+    return findFiledRef(db, text, ask.started);
+  }
+
+  async function cancel(id) {
+    const row = load(db.prepare('SELECT * FROM asks WHERE id = ?').get(String(id)));
+    if (!row) return null;
+    if (row.status !== 'running') return api.get(id); // already ended: its true outcome
+    const ask = live.get(row.id) || row;
+    ask.cancelled = true;
+    finish(ask, { status: 'cancelled' });
+    // Still waiting for a run slot: it never started, so ending the wait is the whole cancel.
+    ask.abort?.abort();
+    // The run may be starting this moment: wait briefly for its id so it can be stopped.
+    const end = Date.now() + cancelWaitMs;
+    while (!ask.run_id && !ask.done && live.get(ask.id) === ask && Date.now() < end) await sleep(Math.min(pollMs, 250));
+    if (!ask.run_id) return api.get(id);
+    await adapter.stopRun(ask.run_id).catch((e) => log.error(`ask cancel: stopping ${ask.run_id}: ${e.message}`));
+    // Once the run has really ended, see whether it got as far as filing a task.
+    while (Date.now() < end && !(await outcome(ask).catch(() => ({})))) await sleep(Math.min(pollMs, 500));
+    const ref = await filedBefore(ask);
+    if (ref) {
+      if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
+      keepThread(ask, ref);
+      finish(ask, { status: 'done', ref, title: getTask(db, ref)?.title || '' });
+      log.log(`ask cancelled after it filed ${ref}`);
+    }
+    return api.get(id);
+  }
+
+  const api = {
+    // replyTo: the ask whose answer this replies to. The reply runs in that ask's session, so the
+    // assistant has the whole exchange, and a task it files carries the exchange (askThread).
+    start(text, { files = [], replyTo = null, id = null, userId = null } = {}) {
+      const body = String(text || '').trim();
+      if (!body && !files.length) throw new Error('text is required.');
+      let parent = null;
+      if (replyTo) {
+        parent = db.prepare('SELECT id, session_id, status, answer FROM asks WHERE id = ?').get(String(replyTo));
+        if (!parent || !parent.session_id || parent.status !== 'done' || !parent.answer) throw Object.assign(new Error('That answer can no longer be replied to. Ask again in the box.'), { status: 404 });
+        // One turn at a time in a conversation: a reply already going in it answers first.
+        if (db.prepare("SELECT 1 FROM asks WHERE session_id = ? AND status = 'running'").get(parent.session_id)) throw Object.assign(new Error(`${names.assistant} is still answering your last reply.`), { status: 409 });
+      }
+      db.prepare("DELETE FROM asks WHERE status != 'running' AND started < ?").run(Date.now() - keepMs);
+      const ask = { id: id ? String(id) : crypto.randomUUID(), text: body, files, started: Date.now(), status: 'running', session_id: parent?.session_id || null, run_id: null, parent_id: parent?.id || null, user_id: userId };
+      // Who asked: the task it files is theirs.
+      db.prepare('INSERT INTO asks (id, text, files, started, status, session_id, parent_id, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(ask.id, ask.text, JSON.stringify(files), ask.started, ask.status, ask.session_id, ask.parent_id, userId);
+      run(ask);
+      return ask.id;
+    },
+    // On start-up: every ask that was still going when the app stopped is watched again.
+    resume() {
+      const rows = db.prepare(`SELECT a.* FROM asks a WHERE a.status = 'running' OR (
+        a.status = 'done' AND a.files != '[]' AND EXISTS (
+          SELECT 1 FROM tasks t WHERE t.ref = a.ref AND t.status = 'working'
+          AND t.start_pending = 0 AND t.turn_pending IS NULL
+          AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id = t.id)
+        )
+      )`).all().map(load);
+      for (const ask of rows) {
+        // It had filed its task and was handing the files over: that was under way, so it is done.
+        if (ask.ref) {
+          // Older releases could stop in handOver while waiting for a slot, before
+          // recording any durable task start. Recover that input, never replay a run.
+          const task = getTask(db, ask.ref);
+          const ran = task && db.prepare('SELECT 1 FROM task_runs WHERE task_id = ? LIMIT 1').get(task.id);
+          if (task && ask.files.length && !ran && !task.turn_pending && !task.start_pending) {
+            attachments(ask.files).then((att) => handOver(ask.ref, ask, att)).then(() => finish(ask, { status: 'done', title: task.title })).catch((e) => log.error(`ask handover ${ask.id}: ${e.message}`));
+          } else finish(ask, { status: 'done', title: task?.title || '' });
+        } else run(ask);
+      }
+      return rows.length;
+    },
+    get(id) {
+      const a = db.prepare('SELECT * FROM asks WHERE id = ?').get(String(id));
+      if (!a) return null;
+      // Filed by the intake while its run is still closing: shown as filed at once, so the page
+      // opens the task now rather than after the intake's closing reply.
+      if (a.status === 'running' && (a.filed_ref || a.ref)) {
+        const ref = a.filed_ref || a.ref;
+        return { status: 'filed', ref, title: a.title || getTask(db, ref)?.title || null, answer: null, error: null };
+      }
+      // A filed task normally has no answer; one that has (big picture recorded too) is shown as
+      // an answer, with the task linked in it.
+      return { status: a.status, ref: (!a.answer && a.ref) || null, title: a.title || null, answer: a.answer || null, ...(a.answer && a.ref ? { task: a.ref } : {}), error: a.error || null, ...(a.status === 'running' && a.note ? { note: a.note } : {}) };
+    },
+    cancel,
+    stop() {
+      stopped = true;
+      // Waits for a run slot end with the process; the next start-up picks those asks up again.
+      for (const a of live.values()) a.abort?.abort();
+    },
+  };
+  return api;
+}

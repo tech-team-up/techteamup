@@ -1,0 +1,361 @@
+import crypto from 'node:crypto';
+import { readCapped } from '../../outbound.js';
+import { RETRY_MAX_MS, UNREACHABLE_STATUS, abortableSleep, causeOf, createOutage, createRunGate, isSessionGone, isUnreachable } from '../shared.js';
+
+// The Hermes API server's client: what the Hermes adapter (./index.js) is made from. Everything
+// that knows Hermes' routes, its session and message records and its run events lives here.
+// A compacted conversation read back whole: each compaction re-adds shortened copies of a few
+// earlier tool results and calls after the boundary, plus rows Hermes marks hidden. Keep the
+// first (full) copy of every tool result and call, and leave the hidden rows out.
+export function fullHistory(messages) {
+  const results = new Set();
+  const calls = new Set();
+  const said = new Set();
+  const out = [];
+  for (const m of messages) {
+    if (m.display_kind === 'hidden') continue;
+    // When Hermes compacts a session it stores the conversation's opening messages again, with
+    // their original times, after the newest one: the same words at the same moment are one
+    // message, never two (otherwise the brief shows a second time as the owner's bubble).
+    if ((m.role === 'user' || m.role === 'assistant') && m.timestamp && typeof m.content === 'string' && m.content && !(Array.isArray(m.tool_calls) && m.tool_calls.length)) {
+      const k = `${m.role}\u0000${m.timestamp}\u0000${m.content}`;
+      if (said.has(k)) continue;
+      said.add(k);
+    }
+    if (m.role === 'tool' && m.tool_call_id) {
+      if (results.has(m.tool_call_id)) continue;
+      results.add(m.tool_call_id);
+    }
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+      const ids = m.tool_calls.map((c) => c.id || c.call_id).filter(Boolean);
+      if (ids.length && ids.every((id) => calls.has(id))) continue;
+      ids.forEach((id) => calls.add(id));
+    }
+    out.push(m);
+  }
+  return out;
+}
+
+// A chat completion Hermes answered without the model: the run failed (finish_reason "error",
+// its reason in `hermes.error`), or the provider refused before any model call (rate-limited or
+// no credentials). The last comes back as a 200 whose content is Hermes' own "⚠️ <label>:
+// <error>" line with no tokens used. Returns the reason, or '' for a real reply.
+export function modelFailure(d) {
+  const choice = d?.choices?.[0];
+  const content = String(choice?.message?.content || '').trim();
+  if (choice?.finish_reason === 'error' || d?.hermes?.failed) return String(d?.hermes?.error || content || 'the run failed').slice(0, 300);
+  const used = d?.usage?.total_tokens;
+  if (used === 0 && content.startsWith('⚠️')) return content.replace(/^⚠️\s*/, '').slice(0, 300);
+  return '';
+}
+
+// Thin client for the Hermes API server (the assistant).
+// retryBaseMs: first wait before retrying a start after a server error (doubles; 5 retries,
+// capped at 30s apart). An owner or work start waits out Hermes being unreachable in the run gate.
+// busyBaseMs/busyMaxMs/busyTickMs: the run gate's back-off when Hermes is full or unreachable (createRunGate).
+// maxAnswerBytes / maxHistoryPages / maxLineBytes: how much of Hermes' answers is read (one answer, a
+// session's history in pages, one line of a run's event stream), so an address that answers without
+// end can't fill the app's memory. Redirects are refused: the key goes only to the address given.
+export function createHermes({ url, key, labelModel = 'claude-sonnet-5-5', labelProvider = 'anthropic', labelComplete = null, fetchImpl = fetch, log = console, outageGraceMs = 60_000, retryBaseMs = 2000, busyBaseMs = retryBaseMs, busyMaxMs = 15_000, busyTickMs = 250, maxAnswerBytes = 64 * 1024 * 1024, maxHistoryPages = 400, maxLineBytes = 8 * 1024 * 1024 }) {
+  // Address and key can change while the app runs (Admin settings > Agents): configure().
+  let base = String(url || '').replace(/\/$/, '');
+  const outage = createOutage({ name: 'Hermes', log, graceMs: outageGraceMs });
+  const gate = createRunGate({ baseMs: busyBaseMs, maxMs: busyMaxMs, tickMs: busyTickMs });
+  // Each session's history as last read from Hermes (raw rows, before fullHistory), newest-used last.
+  const history = new Map();
+  const HISTORY_HELD = 150;
+  const PAGE = 500;
+  const page = (sessionId, offset) => call('GET', `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false&order=oldest&limit=${PAGE}&offset=${offset}&include_compacted=true`);
+  async function readHistory(sessionId, raw) {
+    let all = [];
+    let offset = 0;
+    // Carry on from the last row held, read again so a reply still being written is current.
+    if (raw?.length && raw[raw.length - 1]?.id != null) {
+      const from = raw.length - 1;
+      const d = await page(sessionId, from);
+      if (d.data[0]?.id === raw[from].id) {
+        all = raw.slice(0, from).concat(d.data);
+        if (d.data.length < PAGE) return all;
+        offset = from + d.data.length;
+      }
+    }
+    if (!all.length) offset = 0;
+    for (let pages = 0; ; offset += PAGE) {
+      if (++pages > maxHistoryPages) throw new Error(`Hermes session ${sessionId} history is too long to read (over ${maxHistoryPages * PAGE} rows).`);
+      const d = await page(sessionId, offset);
+      all.push(...d.data);
+      if (d.data.length < PAGE) return all;
+    }
+  }
+  let headers = { Authorization: `Bearer ${key}` };
+
+  async function call(method, path, body, extra = {}, timeoutMs = 60_000) {
+    // A new install starts with no agent connected (Admin settings > Agents, or the setup): work
+    // waits for it the way it waits out an outage, without counting as one.
+    if (!base) throw Object.assign(new Error('No agent connected yet: connect it in Admin settings > Agents.'), { unreachable: true, notConnected: true });
+    const started = Date.now();
+    let res;
+    let text;
+    try {
+      res = await fetchImpl(base + path, {
+        method,
+        headers: { ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}), ...extra },
+        body: body ? JSON.stringify(body) : undefined,
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      text = (await readCapped(res, maxAnswerBytes)).toString('utf8');
+    } catch (e) {
+      const why = causeOf(e);
+      const err = new Error(`Hermes ${method} ${path} failed: ${e.message}${why ? ` (${why})` : ''}`, { cause: e });
+      err.name = e.name;
+      err.code = e.cause?.code || e.code;
+      if (isUnreachable(e)) {
+        err.unreachable = true;
+        outage.down(err, started);
+      }
+      throw err;
+    }
+    if (!res.ok) {
+      const err = new Error(`Hermes ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
+      err.status = res.status;
+      if (res.status === 404 && /session_not_found/.test(text)) err.gone = true;
+      if (UNREACHABLE_STATUS.includes(res.status)) {
+        err.unreachable = true;
+        outage.down(err, started);
+      } else outage.up();
+      throw err;
+    }
+    outage.up();
+    return text ? JSON.parse(text) : {};
+  }
+
+  return {
+    // New address and key from Admin settings > Agents: every later call uses them.
+    configure({ url: u, key: k }) {
+      if (u) base = String(u).replace(/\/$/, '');
+      if (k) headers = { Authorization: `Bearer ${k}` };
+    },
+    // A live check for the Agents page: the API server answers with this key.
+    async check() {
+      const d = await call('GET', '/health/detailed', null, {}, 10_000);
+      return { pid: Number.isInteger(d?.pid) ? d.pid : null, version: d?.version || d?.hermes_version || null };
+    },
+    outage,
+    async createSession(title, { id = null } = {}) {
+      try {
+        const d = await call('POST', '/api/sessions', { title, ...(id ? { id } : {}) });
+        return d.session.id;
+      } catch (e) {
+        // A caller-chosen ID makes an ambiguous create safe across process restarts.
+        // A 409 alone is NOT success (deleted IDs also conflict): read that exact row.
+        if (!id || e.status !== 409) throw e;
+        const d = await call('GET', `/api/sessions/${encodeURIComponent(id)}`);
+        if (d.session?.id !== id) throw e;
+        return d.session.id;
+      }
+    },
+    // A new session holding a copy of another's messages (Hermes' /fork): a routine run's task
+    // carries on from the run with its whole history. The source keeps its own record.
+    async forkSession(sourceId, { id, title } = {}) {
+      const d = await call('POST', `/api/sessions/${encodeURIComponent(sourceId)}/fork`, { ...(id ? { id } : {}), ...(title ? { title } : {}) });
+      return d.session?.id || id;
+    },
+    async renameSession(id, title) {
+      return call('PATCH', `/api/sessions/${encodeURIComponent(id)}`, { title });
+    },
+    async deleteSession(id) {
+      return call('DELETE', `/api/sessions/${encodeURIComponent(id)}`);
+    },
+    // priority: who this run is for (PRIORITY). When Hermes is full or not answering (restarting,
+    // draining) an owner or work start waits in the run gate until it is back (onWait is told once,
+    // so the caller can answer "queued" instead of holding its caller); a background start is
+    // refused at once.
+    // Every attempt reuses one Idempotency-Key, so a start Hermes did take is never doubled.
+    // author: who wrote the input, for the agent's memory attribution only (Hermes runs API).
+    // onSend(true) is told just before a start request goes out, onSend(false) when Hermes plainly
+    // did not take it (it answered with an error, or refused the connection), so the caller knows
+    // when the input can still be changed or withdrawn without a run already going with it.
+    async startRun({ input, sessionId, instructions, idempotencyKey = null, priority = 'work', signal = null, onWait = null, onSend = null, author = null, urgent = null }) {
+      const idem = idempotencyKey || crypto.randomUUID();
+      const body = { input, session_id: sessionId, instructions, ...(author ? { author } : {}) };
+      let told = false;
+      const post = async () => {
+        onSend?.(true);
+        try {
+          return await call('POST', '/v1/runs', body, { 'Idempotency-Key': idem });
+        } catch (e) {
+          // Refused outright: full (429), restarting (503), or the request itself turned down (4xx).
+          // A timeout or other server error may have been taken, so the input stays fixed.
+          if (e.status === 429 || e.status === 503 || (e.status >= 400 && e.status < 500 && e.status !== 408) || e.code === 'ECONNREFUSED') onSend?.(false);
+          throw e;
+        }
+      };
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const d = await gate.run(priority, post, { signal, urgent, onWait: () => { if (!told) { told = true; onWait?.(); } } });
+          return d.run_id;
+        } catch (e) {
+          if (e.busy || e.name === 'AbortError' || signal?.aborted) throw e;
+          // An owner or work start waits out Hermes not answering in the run gate, however long
+          // (a restart or a drain before one). What reaches here is a background
+          // start Hermes didn't answer, or another server error: a few retries, then the caller decides.
+          const retryable = e.status >= 500 || e.name === 'TimeoutError' || !e.status;
+          if (!retryable || attempt >= 5) throw e;
+          await abortableSleep(Math.min(RETRY_MAX_MS, retryBaseMs * 2 ** Math.min(attempt, 16)), signal);
+        }
+      }
+    },
+    // A run of ours ended: a slot is probably free, so waiting starts try again now.
+    runEnded() {
+      gate.freed();
+    },
+    gate,
+    // Interrupts a run. A run that has already ended (or that this Hermes no longer holds) is
+    // simply reported, so stopping is safe to call whatever state it is in.
+    async stopRun(runId) {
+      return call('POST', `/v1/runs/${encodeURIComponent(runId)}/stop`, {});
+    },
+    // Mid-turn steering: Hermes hands the text to the going turn as the owner's message after its
+    // current tool step. Text it could not hand over before the turn ended comes back on the run's
+    // end as pending_steer. Refused (409) when the run is no longer taking input.
+    async steerRun(runId, text) {
+      return call('POST', `/v1/runs/${encodeURIComponent(runId)}/steer`, { input: text });
+    },
+    async getRun(runId) {
+      return call('GET', `/v1/runs/${encodeURIComponent(runId)}`);
+    },
+    // A run Hermes lost when it restarted mid-turn reads 'unknown'. That is not an ending: the
+    // session's later turns wait behind it until someone says it will not finish, which this does.
+    async resolveUnknownRun(runId, admissionId, generation) {
+      return call('POST', `/v1/runs/${encodeURIComponent(runId)}/resolve-unknown`, { admission_id: admissionId, execution_generation: generation });
+    },
+    // Opens the run's SSE stream; calls onEvent for each parsed event. Resolves when the stream ends.
+    // afterSeq: the last event already had (Hermes numbers them), so a reopened stream carries on
+    // from there. A 404 means Hermes no longer holds the run's events (error.status says so).
+    async streamRun(runId, onEvent, signal, afterSeq = -1) {
+      const res = await fetchImpl(`${base}/v1/runs/${encodeURIComponent(runId)}/events`, { headers: afterSeq >= 0 ? { ...headers, 'Last-Event-ID': String(afterSeq) } : headers, signal, redirect: 'error' });
+      if (!res.ok || !res.body) throw Object.assign(new Error(`Hermes events ${runId} -> ${res.status}`), { status: res.status });
+      const decoder = new TextDecoder();
+      let buf = '';
+      // A line longer than maxLineBytes is dropped (up to its end), not held: the events after it
+      // still arrive.
+      let skipping = false;
+      for await (const chunk of res.body) {
+        buf += decoder.decode(chunk, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i).replace(/\r$/, '');
+          buf = buf.slice(i + 1);
+          if (skipping) {
+            skipping = false;
+            continue;
+          }
+          if (!line.startsWith('data:')) continue;
+          try {
+            onEvent(JSON.parse(line.slice(5).trim()));
+          } catch {
+            // ignore malformed lines
+          }
+        }
+        if (buf.length > maxLineBytes) {
+          buf = '';
+          skipping = true;
+        }
+      }
+    },
+    // The whole conversation, including what context compaction took out of the model's view
+    // (Hermes keeps it, marked compacted): without it a long task's thread starts at the last
+    // compaction and the owner's earlier messages seem to vanish.
+    // Read again, only what is new is fetched: a long task's history is several 500-row
+    // pages (1-3 MB) and re-reading all of it on every open made each page wait on every page in
+    // turn. The copy held is extended from its last row, checked against that row's id (anything
+    // removed or reordered before it moves the anchor, and the whole history is read again).
+    // Callers asking at the same moment share one fetch.
+    messages(sessionId) {
+      const held = history.get(sessionId);
+      if (held?.pending) return held.pending;
+      const pending = readHistory(sessionId, held?.raw).then(
+        (raw) => {
+          history.delete(sessionId);
+          history.set(sessionId, { raw, at: Date.now() });
+          if (history.size > HISTORY_HELD) history.delete(history.keys().next().value);
+          return fullHistory(raw);
+        },
+        (e) => {
+          if (held?.raw) history.set(sessionId, { raw: held.raw, at: held.at });
+          else history.delete(sessionId);
+          // Hermes no longer has it: nothing to keep.
+          if (isSessionGone(e)) history.delete(sessionId);
+          throw e;
+        },
+      );
+      history.set(sessionId, { ...held, pending });
+      return pending;
+    },
+    // The newest n messages, newest first.
+    async recentMessages(sessionId, n = 20) {
+      const d = await call('GET', `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false&order=latest&limit=${n}`);
+      return d.data;
+    },
+    // The gateway's process id (/health/detailed): a new one means Hermes restarted in between.
+    // null when this Hermes does not report it.
+    async gatewayPid() {
+      const d = await call('GET', '/health/detailed');
+      return Number.isInteger(d?.pid) ? d.pid : null;
+    },
+    async lastMessage(sessionId) {
+      const d = await call('GET', `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false&order=latest&limit=1`);
+      return d.data[0] || null;
+    },
+    // One-off completion in a throwaway session (deleted afterwards). Used for step labels.
+    // A reply the model never wrote (see modelFailure) is thrown with modelUnavailable set.
+    // It takes a run slot like any run, so it is background work: refused at once (busy) while
+    // owner work waits or Hermes has just said it is full.
+    // With labelComplete (the host's lean label bridge, src/labelbridge.js) the request never
+    // becomes an agent turn: no system prompt, memory or tool schemas ride along, and it takes no
+    // run slot. Without it, the API server route below (a full agent turn, ~10x the tokens).
+    async complete(system, user) {
+      if (labelComplete) return labelComplete(system, user);
+      const sid = `ttu-label-${crypto.randomUUID()}`;
+      try {
+        const d = await gate.run('background', () => call('POST', '/v1/chat/completions', {
+          model: labelModel,
+          provider: labelProvider,
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: user },
+          ],
+        }, { 'X-Hermes-Session-Id': sid }, 240_000));
+        const failure = modelFailure(d);
+        if (failure) throw Object.assign(new Error(`label model unavailable: ${failure}`), { modelUnavailable: true });
+        return d.choices?.[0]?.message?.content || '';
+      } finally {
+        call('DELETE', `/api/sessions/${sid}`).catch(() => {});
+      }
+    },
+    async session(id) {
+      const d = await call('GET', `/api/sessions/${encodeURIComponent(id)}`);
+      return d.session || d;
+    },
+    // Child sessions (subagents) across recent sessions.
+    async children() {
+      const d = await call('GET', '/api/sessions?include_children=true&limit=200');
+      return d.data.filter((s) => s.parent_session_id);
+    },
+    // Paused jobs too: the default list leaves them out, and a job missing from the list counts as removed.
+    async jobs() {
+      return (await call('GET', '/api/jobs?include_disabled=true')).jobs;
+    },
+    // A scheduled job paused while the task it watches is paused, and turned back on when it carries on.
+    async pauseJob(id) {
+      return call('POST', `/api/jobs/${encodeURIComponent(id)}/pause`, {});
+    },
+    async resumeJob(id) {
+      return call('POST', `/api/jobs/${encodeURIComponent(id)}/resume`, {});
+    },
+    async cronSessions(limit, offset) {
+      return call('GET', `/api/sessions?source=cron&limit=${limit}&offset=${offset}`);
+    },
+  };
+}
