@@ -18,6 +18,11 @@ ENV NODE_ENV=production \
     DB_PATH=/data/techteamup.db \
     BACKUP_DIR=/data/backups
 
+# ffmpeg: video thumbnails and voice note lengths; poppler-utils: PDFs shown as their pages.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg poppler-utils \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY scripts/check-native.js ./scripts/check-native.js
