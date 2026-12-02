@@ -43,7 +43,14 @@ CREATE TABLE IF NOT EXISTS connections (
 `;
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
-const trimSlash = (u) => String(u || '').trim().replace(/\/+$/, '');
+// Drops the slashes an address ends in. A loop, not /\/+$/: that pattern takes seconds on a
+// long run of slashes followed by something else.
+const trimSlash = (u) => {
+  const s = String(u || '').trim();
+  let end = s.length;
+  while (end > 0 && s[end - 1] === '/') end--;
+  return s.slice(0, end);
+};
 const validUrl = (u) => {
   try {
     const x = new URL(u);
