@@ -6,6 +6,7 @@ Two ways in, both a few minutes: the install script (Linux, runs it as a service
 
 - An AI agent TechTeamUp has an adapter for. One ships: [Hermes Agent](https://github.com/NousResearch/hermes-agent) with its API server on (`API_SERVER_ENABLED=true` and an `API_SERVER_KEY` in its env file). Others can be added: [agent-adapters.md](agent-adapters.md).
 - A machine both you and the agent can reach. The same machine as the agent is simplest.
+- Recommended: `ffmpeg` and `poppler-utils` (e.g. `sudo apt install ffmpeg poppler-utils`). With them PDFs open as their pages in the app's own viewer, videos get a preview picture and voice notes show their length; without them those files open as plain downloads. The container image comes with both.
 - Optional: a C compiler (`cc`, e.g. Debian/Ubuntu's `build-essential`). With one, the app builds a small SQLite extension the first time it starts (`native/cachedreads.c`, under a second) so long texts are kept in its own memory and a busy machine can't make it wait on the disk; without one it runs as plain SQLite and says so once in its log. The container image comes with it built.
 
 ## The install script (Linux)
