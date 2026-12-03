@@ -559,6 +559,8 @@ export function createConnections({ db, box, services = SERVICES, log = console,
         name: def.name,
         gives: def.gives,
         docs: def.docs || '',
+        // The agent runs on this machine (through its own software here) rather than behind an address.
+        local: !!def.local,
         needs: def.needs,
         on: !!r && !!config(key),
         unreadable: !!r && !config(key),

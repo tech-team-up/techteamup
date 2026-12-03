@@ -39,7 +39,7 @@ test('a routine run a restart cut off carries on once, in its own run task, fork
   const r = adapter.runs.at(-1);
   const task = runTask(db, 'local-gsk-cut');
   assert.equal(r.sessionId, task.session_id, 'the run task has its own session');
-  assert.match(r.input, /cut off by a Hermes restart/);
+  assert.match(r.input, /cut off by a restart of the agent/);
   assert.match(r.input, /never redo or resend finished work/);
   assert.equal(task.status, 'working');
   assert.ok(task.run_carried_at, 'marked carried');

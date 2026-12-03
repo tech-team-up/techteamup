@@ -33,6 +33,7 @@ export function hermesSettings(env = process.env, { optional = false } = {}) {
 // older HERMES_API_URL/HERMES_API_KEY) in the env file are read once into it, then can go.
 export const HERMES_CONNECTION = Object.freeze({
   needs: "the Hermes API server's address and key",
+  docs: 'https://techteamup.com/docs/connect-your-agent/#hermes',
   fields: [
     { name: 'url', label: 'API server address', required: true, placeholder: 'http://127.0.0.1:8642', help: "Hermes' API server (API_SERVER_ENABLED=true in the agent's env file; port 8642 unless changed)." },
     { name: 'key', label: 'API server key', secret: true, required: true, help: "The API_SERVER_KEY in the agent's env file." },
