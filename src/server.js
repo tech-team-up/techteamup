@@ -32,7 +32,7 @@ import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
 import * as sv from './setupviews.js';
 import { isSessionGone, isUnreachable } from './agents/shared.js';
-import { AGENT_CONNECTIONS, agentKind, createAgent, describeAgent, limitedByRules } from './agents/index.js';
+import { AGENT_CONNECTIONS, createAgent, describeAgent, joinsItself, kindInfo, kindsOffered, limitedByRules, mainKind } from './agents/index.js';
 import { createAgentPool } from './agents/pool.js';
 import { createTelegram } from './telegram.js';
 import { createTaskService } from './tasks.js';
@@ -262,6 +262,13 @@ export function trustProxyOf(raw) {
 // send checks only the file's own name: a hidden file is still never served.
 export const sendFrom = (res, file, opts = {}) => res.sendFile(path.basename(file), { ...opts, root: path.dirname(file) });
 
+// When this process started: a page waiting out a restart (switching the agent) sees it change.
+const STARTED_AT = Date.now();
+// Whether something brings the app back after it exits (systemd sets INVOCATION_ID; the Docker
+// image runs with a restart policy; RESTARTS=1 says so for anything else). The service's own
+// shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
+export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
+
 export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
@@ -399,7 +406,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   const setupCfg = { dataDir: path.join(ROOT, 'data'), addressFixed: true, joinHelp: null, ...(setup || {}) };
   const SETUP_ORDER = ['agent', 'alerts', 'join'];
   const pushOn = () => !!db.prepare('SELECT 1 FROM push_subs LIMIT 1').get();
-  const setupNow = () => setupState(db, { agentOn: connections.on(agentKey('main')), alertsOn: pushOn() || connections.on('telegram') });
+  const setupNow = () => setupState(db, { agentOn: connections.on(agentKey('main')), alertsOn: pushOn() || connections.on('telegram'), selfJoin: joinsItself(setupCfg.kind) });
   const setupNav = () => {
     const s = setupNow();
     return s.done || !s.left ? null : s;
@@ -408,7 +415,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // (agentkeys.js), and the old one stops working at once.
   const mcpKey = agentKeys ? agentKeys.mcp : typeof mcpToken === 'function' ? mcpToken : () => mcpToken || '';
   const urgentKey = agentKeys ? agentKeys.urgent : typeof urgentToken === 'function' ? urgentToken : () => urgentToken || '';
-  const joinText = () => (mcpKey() ? joinInstruction({ baseUrl: names.baseUrl, token: mcpKey(), joinHelp: setupCfg.joinHelp }) : '');
+  const joinHelpOf = (kind) => AGENT_CONNECTIONS[String(kind || setupCfg.kind || '').toLowerCase()]?.joinHelp || setupCfg.joinHelp || null;
+  const joinText = () => (mcpKey() ? joinInstruction({ baseUrl: names.baseUrl, token: mcpKey(), joinHelp: joinHelpOf(setupCfg.kind) }) : '');
   // Several agents: a Call about all your work per agent (the main agent's rings the Group chat,
   // another's its own all-work chat, made once calls are on).
   const agentCallRef = new Map();
@@ -652,7 +660,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     next();
   }, mcpHandler({ db, tasks, workers, urgent, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
 
-  app.get('/api/version', (req, res) => res.json({ version }));
+  app.get('/api/version', (req, res) => res.json({ version, started: STARTED_AT }));
   // Model usage left on the account the assistant runs on now (signed in only; no tokens).
   app.get('/api/usage', async (req, res) => {
     const u = usage ? await usage.get() : null;
@@ -2721,21 +2729,24 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     }
     return out;
   };
-  const agentsPage = (res, { error = '', ok = '', fresh = null } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', v.agentsPage({ agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub }), { error, ok }) });
+  const agentsPage = (res, { error = '', ok = '', fresh = null } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', v.agentsPage({ agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
   // An added agent's own join instruction, with its own key (shown the one time it is issued).
-  const agentJoin = (key) => joinInstruction({ baseUrl: names.baseUrl, token: key, joinHelp: setupCfg.joinHelp });
+  const agentJoin = (key, kind) => joinInstruction({ baseUrl: names.baseUrl, token: key, joinHelp: joinHelpOf(kind) });
   // Add an agent: its name (and kind, when the app has adapters for more than one). It gets its own
   // key at once; its address and key are connected on its card below.
   app.post('/admin/agents/new', express.urlencoded({ extended: false }), (req, res) => {
     if (adminOnly(req, res)) return;
     if (!agentsHub || !sameSite(req)) return refuse(req, res, 'Forbidden');
     try {
-      const a = addAgent(db, { name: req.body?.name, kind: setup?.kind || mainAgent(db)?.kind || '' });
+      // Its kind: one the app has an adapter for, else the main agent's.
+      const asked = String(req.body?.kind || '').trim().toLowerCase();
+      const kind = kindsOffered().some((k) => k.id === asked) ? asked : setup?.kind || mainAgent(db)?.kind || '';
+      const a = addAgent(db, { name: req.body?.name, kind });
       agentsHub.define(a);
       const key = issueAgentKey(db, a.id);
-      log.log?.(`agent ${a.id} added: ${a.name}`);
+      log.log?.(`agent ${a.id} added: ${a.name} (${kind || 'main kind'})`);
       res.set('Cache-Control', 'no-store');
-      agentsPage(res, { ok: `${a.name} is added. Connect it below with its address and key, then send it its instruction in your usual chat with it: the key in it is shown only this once.`, fresh: { kind: 'agent', id: a.id, join: agentJoin(key) } });
+      agentsPage(res, { ok: joinsItself(kind) ? `${a.name} is added. Connect it below: TechTeamUp gives it its tools itself, so there is nothing to send it.` : `${a.name} is added. Connect it below, then send it its instruction in your usual chat with it: the key in it is shown only this once.`, fresh: { kind: 'agent', id: a.id, join: joinsItself(kind) ? '' : agentJoin(key, kind) } });
     } catch (e) {
       agentsPage(res.status(e.status || 400), { error: e.message });
     }
@@ -2748,9 +2759,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (!a) return missing(res, 'No such agent.');
     if (isMainAgent(a)) return res.redirect(307, '/admin/agents/key');
     const key = issueAgentKey(db, a.id);
+    agentsHub?.keyIssued?.(a, key);
     log.log?.(`agent ${a.id}: a new key was issued in Admin settings; the old one no longer works`);
     res.set('Cache-Control', 'no-store');
-    agentsPage(res, { ok: `A new key for ${a.name} is issued and the old one no longer works. Send it the instruction below now, in your usual chat with it.`, fresh: { kind: 'agent', id: a.id, join: agentJoin(key) } });
+    agentsPage(res, { ok: joinsItself(a.kind) ? `A new key for ${a.name} is issued and given to it; the old one no longer works.` : `A new key for ${a.name} is issued and the old one no longer works. Send it the instruction below now, in your usual chat with it.`, fresh: { kind: 'agent', id: a.id, join: joinsItself(a.kind) ? '' : agentJoin(key, a.kind) } });
   });
   // Pause: no new turns start on it (its tasks wait, a turn going now finishes); Carry on undoes it.
   app.post('/admin/agents/:id/pause', express.urlencoded({ extended: false }), (req, res) => {
@@ -2789,7 +2801,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       agentsPage(res.status(e.status || 400), { error: e.message });
     }
   });
-  app.get('/admin/agents', (req, res) => adminOnly(req, res) || agentsPage(res, { ok: String(req.query.ok || '').slice(0, 300) }));
+  app.post('/admin/agents/main/kind', express.urlencoded({ extended: false }), (req, res) => switchKind(req, res, '/admin/agents'));
+  app.get('/admin/agents', (req, res) => adminOnly(req, res) || agentsPage(res, { ok: String(req.query.ok || '').slice(0, 300), error: String(req.query.error || '').slice(0, 300) }));
   // Issue a new key (the agent's, or the helper key for urgent requests): the old one stops working at
   // once. The page answers with the new key shown, the one time it is shown open, to send to the agent.
   const sameSite = (req) => (auth ? auth.sameOrigin(req) : true);
@@ -2799,7 +2812,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     agentKeys.reissue('mcp');
     log.log?.('agent key: a new one was issued in Admin settings; the old one no longer works');
     res.set('Cache-Control', 'no-store');
-    agentsPage(res, { ok: 'A new key is issued and the old one no longer works. Send your agent the instruction below now, in your usual chat with it, so it uses the new key.', fresh: { kind: 'mcp' } });
+    agentsPage(res, { ok: joinsItself(setupCfg.kind) ? 'A new key is issued and given to your agent; the old one no longer works.' : 'A new key is issued and the old one no longer works. Send your agent the instruction below now, in your usual chat with it, so it uses the new key.', fresh: { kind: 'mcp' } });
   });
   app.post('/admin/agents/urgent-key', (req, res) => {
     if (adminOnly(req, res)) return;
@@ -2867,6 +2880,32 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // The quick setup after a new install (firstrun.js, setupviews.js, https://techteamup.com/docs/install/). Before there is
   // an account owner it is the only page that works, and only with the one-time setup code; after
   // that it is an admin's, open again any time.
+  // Whether the owner has said which agent they use: picked in the app, named in the env file, or
+  // an install already connected to one. A fresh install with none shows the choice first.
+  const kindPicked = () => !!getMeta(db, 'agent_kind') || !!setupCfg.kindFromEnv || !!connections?.on?.(agentKey('main'));
+  const switchKind = (req, res, back) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    const want = String(req.body?.kind || '').trim().toLowerCase();
+    const info = kindsOffered().find((k) => k.id === want);
+    const sep = back.includes('?') ? '&' : '?';
+    if (!info) return res.redirect(303, `${back}${sep}error=${encodeURIComponent('Pick one of the agents listed.')}`);
+    // The kind the app already runs on: saved as picked, no restart needed.
+    if (want === setupCfg.kind) {
+      setMeta(db, 'agent_kind', want);
+      return res.redirect(303, `${back}${sep}ok=${encodeURIComponent(`${info.name} is your agent. Connect it below.`)}`);
+    }
+    setMeta(db, 'agent_kind', want);
+    try {
+      connections?.disconnect?.(agentKey('main'), { by: meId() });
+    } catch {
+      // nothing was connected
+    }
+    log.log(`agent: switching the main agent from ${setupCfg.kind || 'none'} to ${want}${setupCfg.restart ? ', restarting' : ' (on the next start)'}`);
+    res.set('Cache-Control', 'no-store');
+    page(res, { title: 'Quick setup', page: 'wide', active: 'admin', setupPage: true, wide: sv.switchingPage({ name: info.name, next: back, started: STARTED_AT, restarts: !!setupCfg.restart }) });
+    if (setupCfg.restart) setTimeout(() => setupCfg.restart(), 400).unref?.();
+  };
   const setupRoutes = () => {
     const dir = setupCfg.dataDir;
     const firstStep = () => SETUP_ORDER.find((k) => !setupNow().steps[k]) || 'join';
@@ -2885,7 +2924,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       } catch {
         // no Telegram connection defined
       }
-      page(res, { title: 'Quick setup', page: 'wide', active: 'admin', setupPage: true, wide: sv.setupWizard({ step: s, state: setupNow(), agent: mainAgent(db), conn, telegram, chat: readPrefs(db, meId()).telegram.chat, pushOn: pushOn(), secure: /^https:\/\//.test(names.baseUrl) || /^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(names.baseUrl), instruction: joinText(), ok, error }) });
+      page(res, { title: 'Quick setup', page: 'wide', active: 'admin', setupPage: true, wide: sv.setupWizard({ step: s, state: setupNow(), agent: mainAgent(db), conn, kinds: kindsOffered(), kind: kindInfo(setupCfg.kind), picked: kindPicked(), selfJoin: joinsItself(setupCfg.kind), telegram, chat: readPrefs(db, meId()).telegram.chat, pushOn: pushOn(), secure: /^https:\/\//.test(names.baseUrl) || /^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(names.baseUrl), instruction: joinText(), ok, error }) });
     };
     let creating = false;
     app.get('/setup', (req, res) => {
@@ -2911,7 +2950,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
         return res.type('html').send(sv.setupCodePage({ dataDir: dir, wrong: false, plain: plainHttpFromOutside(req) }));
       }
       if (adminOnly(req, res)) return;
-      wizard(req, res, { step: String(req.query.step || ''), ok: String(req.query.ok || '').slice(0, 300) });
+      wizard(req, res, { step: String(req.query.step || ''), ok: String(req.query.ok || '').slice(0, 300), error: String(req.query.error || '').slice(0, 300) });
     });
     // The owner's login, then signed straight in. One at a time: a second form sent while the
     // first is still being saved is refused, so it can never replace the first owner.
@@ -2971,6 +3010,12 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
         wizard(req, res, { step: 'agent', error: e.message });
       }
     });
+    // Which agent the main agent is (setup's first question, and Admin settings > Agents). The app is
+    // built around its agent at start, so a switch is saved, the old agent's connection is cleared
+    // (its address and key mean nothing to the new kind) and the app restarts itself; the page
+    // waits out the restart and carries on. Started by hand (no service to restart it), the choice
+    // is kept and the page says to start it again.
+    app.post('/setup/agent/kind', express.urlencoded({ extended: false }), (req, res) => switchKind(req, res, '/setup?step=agent'));
     // Telegram: the person's chat first (My settings), then the bot, tested by a message to that chat.
     app.post('/setup/telegram', express.urlencoded({ extended: false }), async (req, res) => {
       if (adminOnly(req, res)) return;
@@ -3252,7 +3297,7 @@ async function main() {
   }
   // Folders the Agent's files connection may never be given: the app, its data and its config.
   const connections = createConnections({ db, box: createSecretBox(master.key), protect: [ROOT, dataDir, env.CONFIG_DIR || ''] });
-  const kind = agentKind(env);
+  const kind = mainKind(getMeta(db, 'agent_kind'), env);
   if (AGENT_CONNECTIONS[kind]) connections.define({ key: agentKey('main'), name: 'Agent', gives: '', ...AGENT_CONNECTIONS[kind] });
   if (migrateTelegramChat(db, env)) console.log("Telegram chat moved from the env file into the account owner's My settings (TELEGRAM_ALERT_CHAT_ID can now go)");
   // Each one moved is tested at once in the background, so the Connections page shows whether it works.
@@ -3265,17 +3310,55 @@ async function main() {
   const agentCfg = connections.config(agentKey('main'));
   // The adapter's own add-ons (Hermes: step labels over ssh) default to the same agent machine.
   const agentEnv = { ...env, FILES_SSH_HOST: agentHost() || '' };
-  const mainAdapter = createAgent(agentCfg ? { ...agentEnv, AGENT_URL: agentCfg.url, AGENT_KEY: agentCfg.key } : agentEnv);
+  // What every adapter is given besides its address and key: the connection's saved fields, the
+  // data folder, the app's database (for its own small tables) and mcp(), the workspace's MCP
+  // endpoint and this agent's own key. An adapter whose agent takes MCP servers through its API or
+  // per run (joinsItself on its connection) uses mcp() so the owner never pastes a join instruction.
+  // url is the app's address as people reach it; localUrl is this machine, for an agent run here.
+  const listenHost = String(env.HOST || '127.0.0.1').trim();
+  const localHost = ['', '0.0.0.0', '::'].includes(listenHost) ? '127.0.0.1' : listenHost.includes(':') ? `[${listenHost}]` : listenHost;
+  const localMcp = `http://${localHost}:${Number(env.PORT || 3140)}/mcp`;
+  const publicMcp = () => `${String(names.baseUrl).replace(/\/+$/, '')}/mcp`;
+  // The MCP key as it is now (a key replaced in Admin settings > Agents is used from then on); before
+  // the key store is made further down, the one the app started with.
+  const mcpKeyNow = () => {
+    try {
+      return agentKeys.mcp() || '';
+    } catch {
+      return secrets.mcpToken || '';
+    }
+  };
+  const optionsFor = (cfg, token) => ({ connection: cfg || null, settings: cfg || null, dataDir, db, mcp: () => ({ url: publicMcp(), localUrl: localMcp, token: token() }) });
+  // An adapter that adds the workspace's tools to its agent through the agent's own config API
+  // (joinWorkspace): done when it is connected, on start and when its key changes.
+  function joinItself(ad, opts, why) {
+    if (!ad?.joinWorkspace) return;
+    const m = opts.mcp();
+    if (!m.token) return;
+    ad.joinWorkspace({ url: m.url, name: 'techteamup', token: m.token }).then(
+      () => console.log(`agent ${ad.name}: added the workspace's tools to it (${why})`),
+      (e) => console.error(`agent ${ad.name}: could not add the workspace's tools to it (${why}): ${e.message}`),
+    );
+  }
+  const mainOpts = optionsFor(agentCfg, mcpKeyNow);
+  const mainAdapter = createAgent(agentCfg ? { ...agentEnv, AGENT: kind, AGENT_URL: agentCfg.url, AGENT_KEY: agentCfg.key } : { ...agentEnv, AGENT: kind }, mainOpts);
   console.log(agentCfg || env.AGENT_URL || env.HERMES_API_URL ? describeAgent(mainAdapter) : `agent: ${mainAdapter.name} (${mainAdapter.id}), not connected yet: connect it in the setup or Admin settings > Agents`);
   // A new address or key saved in Admin settings > Agents is used from the next call on.
   connections.onChange((key, cfg) => {
-    if (key === agentKey('main') && cfg && mainAdapter.configure) mainAdapter.configure({ url: cfg.url, key: cfg.key });
+    if (key !== agentKey('main') || !cfg) return;
+    mainAdapter.configure?.({ ...cfg, url: cfg.url, key: cfg.key });
+    joinItself(mainAdapter, mainOpts, 'connected');
   });
+  if (agentCfg) joinItself(mainAdapter, mainOpts, 'start');
   setMainAgentKind(db, mainAdapter.id);
   // Several agents (Admin settings > Agents > Add an agent): every other agent through its own adapter
   // and its own connection; the pool sends each task's calls to the agent that works it
   // (agents/pool.js). With only the main agent, every call goes straight to it as before.
   const adapter = createAgentPool({ db, main: mainAdapter, mainId: mainAgent(db).id });
+  // Added agents of a kind that joins the workspace itself hold their own key here: only its hash is
+  // stored, so each is given a new one when it is attached (on start and when it is connected).
+  const ownKeys = new Map();
+  const attached = new Map(); // agent id -> { made, opts }
   const agentsHub = {
     // Its connection's fields and live test come from its kind of adapter, as the main agent's do.
     define(a) {
@@ -3285,9 +3368,33 @@ async function main() {
     // Its own adapter, with its own address and key; nothing of the main agent's host add-ons.
     attach(a) {
       const cfg = connections.config(agentKey(a.key));
-      adapter.setAgent(a.id, cfg ? createAgent({ ...agentEnv, AGENT: a.kind || kind, AGENT_URL: cfg.url, AGENT_KEY: cfg.key, LABEL_SSH_KEY: '', LABEL_SSH_HOST: '' }) : null);
+      const k = a.kind || kind;
+      if (!cfg) {
+        attached.delete(a.id);
+        adapter.setAgent(a.id, null);
+        return null;
+      }
+      if (joinsItself(k)) ownKeys.set(a.id, issueAgentKey(db, a.id));
+      const opts = optionsFor(cfg, () => ownKeys.get(a.id) || '');
+      const made = createAgent({ ...agentEnv, AGENT: k, AGENT_URL: cfg.url, AGENT_KEY: cfg.key, LABEL_SSH_KEY: '', LABEL_SSH_HOST: '' }, opts);
+      adapter.setAgent(a.id, made);
+      attached.set(a.id, { made, opts });
+      joinItself(made, opts, `${a.name}, attached`);
+      return made;
     },
-    detach: (a) => adapter.setAgent(a.id, null),
+    // A new key for an added agent of a kind that joins itself: it is given straight to it, so
+    // nothing is pasted (the others get it in the instruction shown on the page).
+    keyIssued(a, key) {
+      if (!joinsItself(a.kind || kind)) return;
+      ownKeys.set(a.id, key);
+      const at = attached.get(a.id);
+      if (at) joinItself(at.made, at.opts, `${a.name}, new key`);
+    },
+    detach: (a) => {
+      attached.delete(a.id);
+      ownKeys.delete(a.id);
+      adapter.setAgent(a.id, null);
+    },
   };
   for (const a of listAgents(db)) {
     if (isMainAgent(a)) continue;
@@ -3422,6 +3529,13 @@ async function main() {
   const ask = createAsk({ db, adapter, baseUrl, tasks, attachments: (ids) => files.attachments(ids, names.baseUrl), claim: (ids, taskId, sentWith) => files.claim(ids, taskId, sentWith) });
   // The agents' keys: the MCP key and the helper key, either replaceable in Admin settings > Agents.
   const agentKeys = createAgentKeys({ dir: dataDir, db, mcp: secrets.mcpToken, urgent: env.URGENT_TOKEN || '', log: console });
+  // A replaced MCP key reaches an agent that joins the workspace itself at once.
+  const reissue = agentKeys.reissue;
+  agentKeys.reissue = (which) => {
+    const k = reissue(which);
+    if (which === 'mcp') joinItself(mainAdapter, mainOpts, 'new key');
+    return k;
+  };
   // Changes must come from the app's public address when one is set (scheme included).
   const auth = createAuth({ db, bearer: agentKeys.mcp, agentBearer: (t) => !!agentOfKey(db, t), publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
   // Files from where the assistant runs: the Agent's files connection (over SSH, or folders on this
@@ -3517,9 +3631,10 @@ async function main() {
   // Help & feedback to the TechTeamUp project (HELP_RELAY_URL; 'off' = no button).
   const help = createHelp({ db, adapter, files, relayUrl: env.HELP_RELAY_URL ?? DEFAULT_RELAY, version, baseUrl, names });
   if (background) help.resume();
-  // The microphone shows when voice notes are typed up: the transcriber's own answer, since a connection
-  // saved without a provider (the app's own Whisper service) is on too.
-  const voiceTyped = () => transcriber.enabled;
+  const voiceTyped = () => {
+    const c = connections.config('transcribe');
+    return !!c?.provider && c.provider !== 'off';
+  };
   // Voice calls with the assistant: the app's own voice service beside it.
   const voice = createVoice({ db, tasks, adapter, auth, settings: () => connections.config('voice') });
   // The call socket is listened for only while voice calls are set up (voice.js refresh).
@@ -3535,7 +3650,7 @@ async function main() {
     ['Google file names', 'DOCNAMES_SSH_KEY', 'The real names on Google Docs and Sheets links in tasks.', !!(docNamesHost && env.DOCNAMES_SSH_KEY)],
     ['Lean step labels', 'LABEL_SSH_KEY', 'Steps worded through a lighter call, using fewer tokens.', !!(agentEnv.LABEL_SSH_HOST || agentEnv.FILES_SSH_HOST) && !!env.LABEL_SSH_KEY],
   ].map(([name, key, what, on]) => ({ name, key, what, on }));
-  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, mailer, addons, version, stalls, connections, help, voiceTyped, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind } });
+  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, mailer, addons, version, stalls, connections, help, voiceTyped, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.

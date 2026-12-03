@@ -222,7 +222,7 @@ export function routineSkips(db, jobKey, sinceSec, limit = 300) {
 
 // A routine run that a Hermes restart cut off part-way (a /restart can cut a run mid-listing; filed
 // as Failed, nothing would carry it on until the routine's next run, perhaps many hours later). Hermes' own notice says such a run is resumed from its session, never resent.
-export const RESTART_CUT = /lost its durable fire claim|Gateway disconnected|Restart-safe cron worker exited|gateway[ _]shutdown|Gateway restarting|interrupted_by_system|cut off when Hermes restarted|lost when Hermes restarted/i;
+export const RESTART_CUT = /lost its durable fire claim|Gateway disconnected|Restart-safe cron worker exited|gateway[ _]shutdown|Gateway restarting|interrupted_by_system|cut off when Hermes restarted|lost when Hermes restarted|cut off when the agent restarted|lost when the agent restarted|a restart of the agent cut/i;
 // Only recent ones: an app restart or release never wakes a backlog of old runs.
 export const CARRY_WINDOW_MS = 6 * 3600_000;
 

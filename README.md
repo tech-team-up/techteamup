@@ -35,15 +35,25 @@ When the agent needs you, you see exactly what it needs with everything required
 
 - **Inbox**: what needs you first, then the work in progress, then what was finished.
 - **Approvals and questions**: one-tap answers, approve an action with its full context in front of you, or several decisions asked one at a time.
-- **Routines**: your agent's scheduled jobs, with every run that did something kept as a task.
+- **Routines**: your agent's scheduled jobs, with every run that did something kept as a task (for agents with a scheduler TechTeamUp can read, Hermes Agent today).
 - **Overview, projects and processes**: every workspace's projects, what's coming up, and each recurring process drawn as a map with its gaps.
 - **People and agents**: each task has one owner, one worker (a person or an agent) and any watchers. Connect several agents, each with its own key and Call button, and hand a task from one to another with its conversation. Admins choose who sees which workspaces and processes, and who may use which agent.
 - **Alerts your way**: phone and desktop notifications, Telegram, quiet hours, urgent codes and confirmations that need an answer now.
 - **Optional extras**: email (alerts, Forgot password, invites), your agent's files in its tasks, voice notes typed up and voice calls with your agent, each set up with your own service, key or server. They show in the app from the start and say what they need until you connect them ([optional extras](https://techteamup.com/docs/settings-and-connections/#optional-extras)), and where only certain services work, Connections lists the ones we recommend ([recommended services](https://techteamup.com/docs/settings-and-connections/#recommended)). Sharing from your phone's share menu.
 
-## Your agent stays yours
+## Works with the agent you already use
 
-TechTeamUp never installs anything into your agent or changes it. The agent reaches TechTeamUp through its MCP tools and the rules sent with each run, and TechTeamUp reaches the agent through the agent's own API. An adapter for [Hermes Agent](https://github.com/NousResearch/hermes-agent) ships today; adding another agent is one small module ([agent adapters](https://techteamup.com/docs/agent-adapters/)).
+The setup asks which agent you use, and you can switch later or run several side by side.
+
+| Agent | How TechTeamUp connects | Setup |
+|---|---|---|
+| [Claude Code](https://github.com/anthropics/claude-code) | Anthropic's Claude Agent SDK, on the same machine | [Connect Claude Code](https://techteamup.com/docs/connect-your-agent/#claude-code) |
+| [Codex](https://github.com/openai/codex) | Codex's app server | [Connect Codex](https://techteamup.com/docs/connect-your-agent/#codex) |
+| [OpenClaw](https://github.com/openclaw/openclaw) | The OpenClaw Gateway | [Connect OpenClaw](https://techteamup.com/docs/connect-your-agent/#openclaw) |
+| [OpenCode](https://github.com/anomalyco/opencode) | `opencode serve` | [Connect OpenCode](https://techteamup.com/docs/connect-your-agent/#opencode) |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Hermes' API server | [Connect Hermes Agent](https://techteamup.com/docs/connect-your-agent/#hermes) |
+
+TechTeamUp never installs anything into your agent or changes it. It reaches the agent through the interface the agent's makers provide, and the agent reaches TechTeamUp through its MCP tools and the rules sent with each run. Claude Code, Codex, OpenClaw and OpenCode are given those tools by TechTeamUp itself, so there is nothing to paste. Adding another agent is one small module ([agent adapters](https://techteamup.com/docs/agent-adapters/)).
 
 ## Install
 
@@ -59,7 +69,7 @@ Or with Docker:
 curl -fsSLO https://raw.githubusercontent.com/tech-team-up/techteamup/main/compose.yaml && docker compose up -d
 ```
 
-Open the setup link it prints (Docker: `docker compose logs techteamup`). The setup in the browser creates your admin login, connects your agent with a live check, asks where alerts go, and ends with one instruction you paste to your agent so it joins. Everything after the login can be skipped and done later.
+Open the setup link it prints (Docker: `docker compose logs techteamup`). The setup in the browser creates your admin login, asks which agent you use and connects it with a live check, then asks where alerts go. Hermes Agent ends with one instruction you paste to it, and the other agents need nothing pasted. Everything after the login can be skipped and done later.
 
 Options, updating, backups and HTTPS are in the [install guide](https://techteamup.com/docs/install/).
 
@@ -84,10 +94,10 @@ Then do the install.
 - Install ffmpeg and poppler-utils if you're allowed to, so PDFs, videos and voice notes preview in the app.
 - Run the install command from the guide as my normal user, never as root. Check it's running and that the page answers.
 - Ask me if I want to use it from my phone or away from home. If I do, set up HTTPS the way https://techteamup.com/docs/security/#https shows, and check with me before you change anything on my network.
-- If you're Hermes Agent, make sure your API server is switched on (https://techteamup.com/docs/connect-your-agent/#hermes). If that needs a restart, tell me what you changed and let me restart you. Don't restart yourself partway through. If you're a different agent, tell me whether TechTeamUp has an adapter for you yet (https://techteamup.com/docs/agent-adapters/).
-- Send me the setup link in this private chat and nowhere else, with your API server's address and where to find its key. The link holds a one-time code that protects the first login.
+- Find your own section on https://techteamup.com/docs/connect-your-agent/ (Claude Code, Codex, OpenClaw, OpenCode or Hermes Agent) and do what it says on your side, such as starting your server. If that needs a restart, tell me what you changed and let me restart you. Don't restart yourself partway through. If you're a different agent, tell me whether TechTeamUp has an adapter for you yet (https://techteamup.com/docs/agent-adapters/).
+- Send me the setup link in this private chat and nowhere else, with what the setup will ask for about you (your address and where to find your key or token, if you have one). The link holds a one-time code that protects the first login.
 
-When I've finished the setup in my browser, it gives me an instruction to send back to you. Once you've followed it, check you can see the workspace, then tell me how to update it, back it up and remove it.
+If the setup gives me an instruction to send back to you, follow it and check you can see the workspace. Then tell me how to update it, back it up and remove it.
 ```
 
 </details>
@@ -100,7 +110,7 @@ Everything is at [techteamup.com/docs](https://techteamup.com/docs/).
 - [How it works](https://techteamup.com/docs/how-it-works/), with tasks, answers, routines, alerts, Hold all work and Send later
 - [People and access](https://techteamup.com/docs/people-and-access/) and [settings and connections](https://techteamup.com/docs/settings-and-connections/)
 - [Security and HTTPS](https://techteamup.com/docs/security/) and [updating and backups](https://techteamup.com/docs/updating/)
-- [Agent adapters](https://techteamup.com/docs/agent-adapters/), for connecting an agent other than Hermes
+- [Agent adapters](https://techteamup.com/docs/agent-adapters/), how each agent is connected and how to add another
 
 ## Contributing
 

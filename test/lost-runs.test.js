@@ -73,7 +73,7 @@ test('a lost turn whose input did reach the session carries on instead of repeat
   adapter.messagesBySession[adapter.runs[0].sessionId] = [{ role: 'user', content: 'Do the thing carefully' }, { role: 'assistant', content: 'On it' }];
   lose(adapter, 'run_1');
   await until(() => adapter.runs.length === 2);
-  assert.match(String(adapter.runs[1].input), /^\[TechTeamUp\] The previous run ended with the turn was lost when Hermes restarted/);
+  assert.match(String(adapter.runs[1].input), /^\[TechTeamUp\] The previous run ended with the turn was lost when the agent restarted/);
 });
 
 test('a lost owner message is sent again', async (t) => {
@@ -254,7 +254,7 @@ test('a carry-on turn Hermes lost in a restart carries on again instead of askin
   await until(() => adapter.runs.length === 3);
   assert.deepEqual(db.prepare("SELECT kind, status, error FROM task_runs WHERE run_id = 'run_2'").get(), { kind: 'continue', status: 'interrupted', error: LOST_REASON });
   assert.equal(db.prepare("SELECT kind FROM task_runs WHERE run_id = 'run_3'").get().kind, 'continue');
-  assert.match(String(adapter.runs[2].input), /^\[TechTeamUp\] The previous run ended with the turn was lost when Hermes restarted before it finished; continue the task\.$/);
+  assert.match(String(adapter.runs[2].input), /^\[TechTeamUp\] The previous run ended with the turn was lost when the agent restarted before it finished; continue the task\.$/);
   const row = db.prepare('SELECT status, needs FROM tasks WHERE ref = ?').get(task.ref);
   assert.deepEqual(row, { status: 'working', needs: '' });
 });
@@ -286,7 +286,7 @@ test('a project chat whose carry-on was lost in a restart answers again', async 
   assert.match(String(adapter.runs[1].input), /answer .*last message/);
   lose(adapter, 'run_2');
   await until(() => adapter.runs.length === 3);
-  assert.match(String(adapter.runs[2].input), /lost when Hermes restarted.*answer .*last message/);
+  assert.match(String(adapter.runs[2].input), /lost when the agent restarted.*answer .*last message/);
 });
 
 test("a carry-on that genuinely fails still asks the owner, in a task and in a chat", async (t) => {

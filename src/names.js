@@ -42,9 +42,10 @@ export function readNamesFrom({ owner, assistant, several } = {}) {
   if (several) reads.several = several;
 }
 
-// Task refs (SYS-12, SYS-12/1) are never shown: a known one reads as the task's title.
+// Task refs (SYS-12, SYS-12/1) are never shown: a known one reads as the task's title. One inside
+// an address (a link to /t/SYS-12, ?ref=SYS-12) is left alone, so the link still works.
 export function refsToTitles(text, title) {
-  return String(text ?? '').replace(/\b([A-Z]{2,5}-\d+)(?:\/\d+)?\b/g, (m, ref) => {
+  return String(text ?? '').replace(/(?<![/=#?&\w-])([A-Z]{2,5}-\d+)(?:\/\d+)?\b/g, (m, ref) => {
     const t = title(ref);
     return t ? `“${t}”` : m;
   });
