@@ -14,13 +14,15 @@ test('recommended services: shown on the cards that need a particular service, n
   const c = createConnections({ db: setup().db, box: createSecretBox(crypto.randomBytes(32)), log: quiet });
   const html = connectionsPage({ list: c.list() });
   const card = (k) => html.slice(html.indexOf(`id="c-${k}"`), html.indexOf('</section>', html.indexOf(`id="c-${k}"`)));
-  assert.match(card('email'), /<summary>Recommended services<\/summary>[\s\S]*Any SMTP account works[\s\S]*href="https:\/\/emailit\.com\/" target="_blank" rel="noopener">Emailit<\/a>/);
+  assert.match(card('email'), /<summary>Recommended services<\/summary>[\s\S]*Any SMTP account works[\s\S]*href="https:\/\/dash\.emailit\.com\/\?ref=SAASPIC" target="_blank" rel="sponsored noopener">Emailit<\/a> <span class="svc-ours">our link<\/span>/);
   assert.match(card('transcribe'), /Your own Whisper costs nothing to run[\s\S]*Deepgram[\s\S]*Groq/);
   assert.match(card('voice'), /Claude[\s\S]*Deepgram[\s\S]*ElevenLabs/);
   assert.doesNotMatch(card('telegram'), /Recommended services/);
   assert.doesNotMatch(card('files'), /Recommended services/);
-  // No affiliate link yet: nothing says "our link" and no commission line.
-  assert.doesNotMatch(html, /our link|commission/);
+  // Affiliate links (Emailit, ElevenLabs) are marked and explained; the others are plain links.
+  assert.match(card('voice'), /href="https:\/\/try\.elevenlabs\.io\/1eucvdb6n24c" target="_blank" rel="sponsored noopener">ElevenLabs<\/a> <span class="svc-ours">our link<\/span>[\s\S]*small commission/);
+  assert.match(card('email'), /small commission, at no extra cost to you/);
+  assert.doesNotMatch(card('transcribe'), /our link|commission/);
   for (const r of Object.values(RECOMMENDED)) for (const x of r.list) assert.match(x.url, /^https:\/\//);
 });
 
