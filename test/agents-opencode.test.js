@@ -146,7 +146,7 @@ function fakeOpenCode() {
   }));
 }
 
-const make = (url, key = PASSWORD) => createAgent({ AGENT: 'opencode', AGENT_URL: url, AGENT_KEY: key }, { log: quiet, retryBaseMs: 5, busyBaseMs: 5 });
+const make = (url, key = PASSWORD) => createAgent({ AGENT: 'opencode', AGENT_URL: url, AGENT_KEY: key }, { log: quiet, retryBaseMs: 5, busyBaseMs: 5, idleCheckMs: 10 });
 
 test('the OpenCode adapter keeps to the contract and offers what its API supports', async () => {
   const a = make('http://127.0.0.1:9');
@@ -159,7 +159,7 @@ test('the OpenCode adapter keeps to the contract and offers what its API support
   assert.equal(c.runCredential, false);
   assert.equal(c.joinsItself, true);
   assert.equal(limitedByRules('opencode'), true);
-  assert.match(c.joinHelp({ url: 'http://app/mcp', name: 'techteamup', tokenVar: 'T' }).join('\n'), /nothing to change[\s\S]*"url": "http:\/\/app\/mcp"[\s\S]*\{env:T\}/);
+  assert.match(c.joinHelp({ url: 'http://app/mcp', name: 'techteamup', tokenVar: 'T' }).join('\n'), /nothing to do[\s\S]*"url": "http:\/\/app\/mcp"[\s\S]*\{env:T\}/);
 });
 
 test('connection test: a real call that proves the password', async (t) => {
@@ -274,6 +274,26 @@ test('Stop ends the running turn as cancelled; Send now reaches a busy turn and 
   await a.stopRun(r1); // safe once ended
 });
 
+test('a new turn waits for the session to be idle, so it never joins the turn already running', async (t) => {
+  const oc = await fakeOpenCode();
+  t.after(oc.close);
+  const a = createAgent({ AGENT: 'opencode', AGENT_URL: oc.url, AGENT_KEY: PASSWORD }, { log: quiet, idleCheckMs: 10 });
+  await a.createSession('T', { id: 'ttu-task-q' });
+  oc.st.hold = true;
+  const r1 = await a.startRun({ input: 'first', sessionId: 'ttu-task-q', instructions: '' });
+  let waited = false;
+  const second = a.startRun({ input: 'second', sessionId: 'ttu-task-q', instructions: '', onWait: () => { waited = true; } });
+  await until(() => waited);
+  assert.equal(oc.st.prompts.length, 1, 'not sent while the first turn runs');
+  oc.st.hold = false;
+  oc.release(oc.st.prompts[0].sid);
+  const r2 = await second;
+  assert.notEqual(r2, r1);
+  assert.equal(oc.st.prompts.length, 2);
+  assert.equal((await a.getRun(r1)).status, 'completed');
+  await until(async () => (await a.getRun(r2)).status === 'completed');
+});
+
 test("TechTeamUp's tools are added to OpenCode through its API, and again after OpenCode restarts", async (t) => {
   const oc = await fakeOpenCode();
   t.after(oc.close);
@@ -324,6 +344,7 @@ test('message and run-state mapping: steps between words, failures, a turn cut s
   const chat = toChat(list);
   assert.deepEqual(chat.map((m) => [m.role, m.content]), [['user', 'go'], ['assistant', 'Looking now.'], ['tool', 'A'], ['tool', 'Error: no such command'], ['assistant', 'All done.']]);
   assert.deepEqual(chat[1].tool_calls.map((c) => c.id), ['c1', 'c2']);
+  assert.equal(toChat([{ info: { id: 'x', role: 'assistant', time: { created: t } }, parts: [{ id: 'q', type: 'tool', tool: 'techteamup_task_update', callID: 'c9', state: { status: 'completed', input: {}, output: '{}', time: { start: t, end: t } } }] }])[0].tool_calls[0].function.name, 'mcp__techteamup__task_update');
   const span = runSpan(list, 'rA');
   assert.equal(span.length, 2);
   assert.equal(runSpan(list, 'rB'), null);

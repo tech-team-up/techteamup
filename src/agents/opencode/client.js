@@ -27,6 +27,10 @@ const TAKE_MS = 30_000;
 const textOf = (parts) => parts.filter((p) => p.type === 'text' && !p.synthetic && !p.ignored && p.text).map((p) => p.text).join('\n\n');
 const errText = (e) => (e ? String(e.data?.message || e.message || e.name || 'error').slice(0, 500) : '');
 export const ABORTED = 'MessageAbortedError';
+// OpenCode names an MCP server's tools <server>_<tool>. TechTeamUp's own come back in the usual
+// MCP form (mcp__techteamup__task_update), so the app words its steps and spots hand-overs as it
+// does for every agent.
+export const toolOf = (name) => String(name || 'tool').replace(new RegExp(`^${MCP_NAME}_`), `mcp__${MCP_NAME}__`);
 
 // OpenCode's messages (each { info, parts }) as chat-completions messages, oldest first. A user
 // message is its text; an assistant message is its words, and each tool call becomes an assistant
@@ -50,11 +54,11 @@ export function toChat(list) {
     let calls = [];
     const flushCalls = () => {
       if (!calls.length) return;
-      out.push({ id: `${info.id}:${calls[0].part.id}`, role: 'assistant', content: words.join('\n\n'), tool_calls: calls.map(({ part }) => ({ id: part.callID, type: 'function', function: { name: part.tool, arguments: JSON.stringify(part.state?.input ?? {}) } })), timestamp: wordsAt ?? SECONDS(calls[0].part.state?.time?.start) ?? at, ...hidden });
+      out.push({ id: `${info.id}:${calls[0].part.id}`, role: 'assistant', content: words.join('\n\n'), tool_calls: calls.map(({ part }) => ({ id: part.callID, type: 'function', function: { name: toolOf(part.tool), arguments: JSON.stringify(part.state?.input ?? {}) } })), timestamp: wordsAt ?? SECONDS(calls[0].part.state?.time?.start) ?? at, ...hidden });
       for (const { part } of calls) {
         const s = part.state || {};
         if (s.status !== 'completed' && s.status !== 'error') continue;
-        out.push({ id: part.id, role: 'tool', tool_call_id: part.callID, tool_name: part.tool, content: s.status === 'error' ? `Error: ${s.error || 'the tool failed'}` : String(s.output ?? ''), timestamp: SECONDS(s.time?.end) ?? at, ...hidden });
+        out.push({ id: part.id, role: 'tool', tool_call_id: part.callID, tool_name: toolOf(part.tool), content: s.status === 'error' ? `Error: ${s.error || 'the tool failed'}` : String(s.output ?? ''), timestamp: SECONDS(s.time?.end) ?? at, ...hidden });
       }
       words = [];
       wordsAt = undefined;
@@ -110,7 +114,7 @@ export function runState(span, busy, { startedAt = 0, now = Date.now() } = {}) {
 // url: its address (http://127.0.0.1:4096); key: OPENCODE_SERVER_PASSWORD (HTTP basic auth, user
 // `opencode` unless user is given); mcp(): where TechTeamUp's MCP server is and its key ({ url, token }),
 // added to OpenCode through its API so the user never pastes a join instruction.
-export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch, log = console, outageGraceMs = 60_000, retryBaseMs = 2000, busyBaseMs = retryBaseMs, busyMaxMs = 15_000, busyTickMs = 250, maxAnswerBytes = 64 * 1024 * 1024, maxLineBytes = 8 * 1024 * 1024, now = Date.now }) {
+export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch, log = console, outageGraceMs = 60_000, retryBaseMs = 2000, busyBaseMs = retryBaseMs, busyMaxMs = 15_000, busyTickMs = 250, maxAnswerBytes = 64 * 1024 * 1024, maxLineBytes = 8 * 1024 * 1024, idleCheckMs = 1000, now = Date.now }) {
   let base = String(url || '').replace(/\/+$/, '');
   const authOf = (k) => (k ? { Authorization: `Basic ${Buffer.from(`${user}:${k}`).toString('base64')}` } : {});
   let headers = authOf(key);
@@ -123,6 +127,9 @@ export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch,
   const creating = new Map();
   // run id -> { at, instructions } for runs started by this process (Send now carries the rules).
   const started = new Map();
+  // One start at a time per session: OpenCode hands a prompt sent while a session is busy to the
+  // turn already running (that is how Send now works), so a new turn waits for the session to be idle.
+  const lanes = new Map();
   let mcpGetter = null;
   let mcpAttached = '';
   let mcpWarned = '';
@@ -279,7 +286,9 @@ export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch,
       throw e;
     }
     const span = runSpan(list, tag);
-    return runState(span, span ? await busy(sid) : false, { startedAt: started.get(runId)?.at || 0, now: now() });
+    // Busy counts only while the run's part is the newest: a later turn's busy is not this run's.
+    const newest = span && list.at(-1) === span.at(-1);
+    return runState(span, newest ? await busy(sid) : false, { startedAt: started.get(runId)?.at || 0, now: now() });
   }
 
   return {
@@ -352,16 +361,40 @@ export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch,
           const recent = await call('GET', `/session/${encodeURIComponent(sid)}/message?limit=20`).catch(goneOn404(sessionId));
           if (runSpan(recent, tag)) return runId;
         }
-        onSend?.(true);
-        started.set(runId, { at: now(), instructions: instructions || '' });
+        // The session's own turn first: wait for it to be idle (another turn, or someone working in
+        // OpenCode itself), so this prompt starts a turn of its own instead of joining that one.
+        const prev = lanes.get(sid) || Promise.resolve();
+        let done;
+        const mine = new Promise((r) => { done = r; });
+        const lane = prev.then(() => mine);
+        lanes.set(sid, lane);
         try {
-          await call('POST', `/session/${encodeURIComponent(sid)}/prompt_async`, { ...(instructions ? { system: String(instructions) } : {}), parts: partsOf(input, { ttu_run: tag }) });
-        } catch (e) {
-          if (e.status === 404) throw gone(sessionId);
-          if (e.status === 429 || e.status === 503 || (e.status >= 400 && e.status < 500 && e.status !== 408) || e.code === 'ECONNREFUSED') onSend?.(false);
-          throw e;
+          await prev;
+          while (await busy(sid)) {
+            if (!told) { told = true; onWait?.(); }
+            await abortableSleep(idleCheckMs, signal);
+          }
+          onSend?.(true);
+          started.set(runId, { at: now(), instructions: instructions || '' });
+          try {
+            await call('POST', `/session/${encodeURIComponent(sid)}/prompt_async`, { ...(instructions ? { system: String(instructions) } : {}), parts: partsOf(input, { ttu_run: tag }) });
+          } catch (e) {
+            if (e.status === 404) throw gone(sessionId);
+            if (e.status === 429 || e.status === 503 || (e.status >= 400 && e.status < 500 && e.status !== 408) || e.code === 'ECONNREFUSED') onSend?.(false);
+            throw e;
+          }
+          // Held until OpenCode shows the turn going, so the next start in this session waits behind it.
+          for (const end = now() + TAKE_MS; now() < end; ) {
+            if (await busy(sid).catch(() => true)) break;
+            const span = runSpan(await call('GET', `/session/${encodeURIComponent(sid)}/message?limit=20`).catch(() => []), tag);
+            if (span && span.some((m) => m.info.role === 'assistant')) break;
+            await abortableSleep(idleCheckMs, null);
+          }
+          return runId;
+        } finally {
+          done();
+          if (lanes.get(sid) === lane) lanes.delete(sid);
         }
-        return runId;
       };
       for (let attempt = 0; ; attempt++) {
         try {
@@ -465,11 +498,11 @@ export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch,
               if ((s.status === 'running' || s.status === 'completed' || s.status === 'error') && !had) {
                 tools.set(part.callID, 'started');
                 const preview = s.title || (s.input && Object.keys(s.input).length ? JSON.stringify(s.input) : '');
-                emit({ event: 'tool.started', tool: part.tool, preview: String(preview).slice(0, 300) }, SECONDS(s.time?.start) ? s.time.start : at);
+                emit({ event: 'tool.started', tool: toolOf(part.tool), preview: String(preview).slice(0, 300) }, SECONDS(s.time?.start) ? s.time.start : at);
               }
               if ((s.status === 'completed' || s.status === 'error') && tools.get(part.callID) !== 'done') {
                 tools.set(part.callID, 'done');
-                emit({ event: 'tool.completed', tool: part.tool, ...(s.status === 'error' ? { error: String(s.error || '').slice(0, 300) } : {}) }, s.time?.end || at);
+                emit({ event: 'tool.completed', tool: toolOf(part.tool), ...(s.status === 'error' ? { error: String(s.error || '').slice(0, 300) } : {}) }, s.time?.end || at);
               }
             }
             return false;

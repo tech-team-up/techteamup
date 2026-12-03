@@ -28,8 +28,8 @@ export function openCodeSettings(env = process.env, { optional = false } = {}) {
 export const OPENCODE_CONNECTION = Object.freeze({
   needs: "the OpenCode server's address and password",
   fields: [
-    { name: 'url', label: 'Server address', required: true, placeholder: 'http://127.0.0.1:4096', help: 'Where opencode serve is running. Start it with: opencode serve --port 4096' },
-    { name: 'key', label: 'Server password', secret: true, help: 'The OPENCODE_SERVER_PASSWORD it was started with. Leave blank only if it has none and is reachable from this machine alone.' },
+    { name: 'url', label: 'Server address', required: true, placeholder: 'http://127.0.0.1:4096', help: 'The address of the OpenCode server, started on its machine with OPENCODE_SERVER_PASSWORD=<a password> opencode serve --port 4096' },
+    { name: 'key', label: 'Server password', secret: true, help: 'The password you started it with (OPENCODE_SERVER_PASSWORD). Leave it blank only if the server has none.' },
   ],
   env: { url: ['AGENT_URL', 'OPENCODE_URL'], key: ['AGENT_KEY', 'OPENCODE_SERVER_PASSWORD'] },
   // OpenCode's MCP servers are set for the whole server, not per prompt: a member run's key goes in
@@ -39,7 +39,7 @@ export const OPENCODE_CONNECTION = Object.freeze({
   joinsItself: true,
   docs: 'https://techteamup.com/docs/connect-your-agent#opencode',
   joinHelp: ({ url, name, tokenVar }) => [
-    'OpenCode: TechTeamUp adds this server to OpenCode by itself once OpenCode is connected in Admin settings > Agents, so there is nothing to change. To keep it in your own OpenCode config as well (for chats you start in OpenCode), put the token in your environment as ' + tokenVar + ' and add this to opencode.json:',
+    `OpenCode: there is nothing to do. TechTeamUp adds this server to OpenCode by itself once OpenCode is connected in Admin settings > Agents. Only if you also want it in chats you start in OpenCode yourself, put the token in ${tokenVar} in OpenCode's environment and add this to opencode.json:`,
     '"mcp": {',
     `  "${name || MCP_NAME}": {`,
     '    "type": "remote",',
