@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS help_reports (
   created_at INTEGER NOT NULL,
   posted_at INTEGER
 );
-CREATE INDEX IF NOT EXISTS help_reports_user ON help_reports(user_id, created_at);`;
+CREATE INDEX IF NOT EXISTS help_reports_user ON help_reports(user_id, created_at);
+CREATE INDEX IF NOT EXISTS help_reports_created ON help_reports(created_at);
+CREATE INDEX IF NOT EXISTS help_reports_status ON help_reports(status);`;
 
 export const DEFAULT_RELAY = 'https://feedback.techteamup.com';
 export const KINDS = {

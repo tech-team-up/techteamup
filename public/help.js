@@ -3,6 +3,8 @@
    app takes out anything private and the project's relay posts it (src/help.js). The panel follows
    the report until it is posted and shows the link; it keeps their earlier reports below.
    A device-made id means a retried send never makes a second report; a failed send keeps the words. */
+import { timed } from './net.js';
+
 const me = document.querySelector('script[src*="help.js"]');
 const voiceOn = me?.dataset.voice === '1';
 const agent = document.documentElement.dataset.assistant || 'Your agent';
@@ -18,7 +20,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const api = async (method, url, body) => {
-  const r = await fetch(url, { method, credentials: 'same-origin', headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  // Reads give up after a short wait (net.js), so a stalled phone connection never freezes the panel.
+  const r = await (method === 'GET' ? timed : fetch)(url, { method, credentials: 'same-origin', headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `Couldn't send (${r.status}). Try again.`);
   return j;
