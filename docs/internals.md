@@ -193,6 +193,10 @@ Nothing runs out of sight. With the runs add-on bridge set up (below), the Tasks
 
 ## Tasks that go quiet
 
+### A task whose chat the agent no longer holds
+
+An agent may delete a finished task's chat from its history (e.g. archived after the task has long been Done). Hermes keeps a deleted session's id retired and refuses a run on it (`POST /v1/runs` -> 409 `not_found`), which the Hermes adapter reports as `gone` (`isSessionGone`, src/agents/shared.js). When a run start is refused that way, `startRun` in src/tasks.js gives the task a fresh session id, makes the session and starts the same turn there, with one line added to that run's instructions telling the agent to read the task with `task_get` first; later turns stay in the fresh chat. Before, the task went to Needs you with "could not start on your message". Tests: test/archived-chat.test.js.
+
 ### Runs that are lost or hung
 
 A turn that shows "<agent> is on it" must really be going. The run watcher (`watch` in src/tasks.js) polls Hermes every 5 seconds and acts on two states that never end by themselves:
