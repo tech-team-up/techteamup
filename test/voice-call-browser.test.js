@@ -59,7 +59,7 @@ test('voice call on a phone: ask about the task, hear the answer, the call is ke
   const task = getTask(ctx.db, 'SC-1');
   ctx.adapter.messagesBySession[task.session_id] = [
     { role: 'user', content: 'Book a van for the show', timestamp: Date.now() / 1000 - 600 },
-    { role: 'assistant', content: 'Done: the van is booked with Hertz in Chelmsford for Thursday at 8am, collection from the Springfield Road branch.', timestamp: Date.now() / 1000 - 500 },
+    { role: 'assistant', content: 'Done: the van is booked with Hertz in Leeds for Thursday at 8am, collection from the Kirkstall Road branch.', timestamp: Date.now() / 1000 - 500 },
   ];
 
   const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${speech}`, '--autoplay-policy=no-user-gesture-required'] });

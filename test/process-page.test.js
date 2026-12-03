@@ -36,7 +36,7 @@ async function serve(t, h) {
     server.closeAllConnections();
     server.close();
   });
-  await ctx.tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   return { ...ctx, workers, base: `http://127.0.0.1:${server.address().port}` };
 }
 

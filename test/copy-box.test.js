@@ -31,11 +31,11 @@ test('a fenced block becomes a copy box holding the text exactly as written, esc
 });
 
 test('a box with no name, several boxes, and text without fences', () => {
-  const two = richText('Code:\n```\n482 913\n```\nAddress:\n```Venue\nExcel, E16 1XL\n```');
+  const two = richText('Code:\n```\n482 913\n```\nAddress:\n```Venue\nTown Hall, LS1 1UR\n```');
   assert.equal((two.match(/class="copybox"/g) || []).length, 2);
   assert.match(two, /<div class="copy-head"><button/, 'an unnamed box has just the button');
   assert.match(two, /<pre class="copy-text">482 913<\/pre>/);
-  assert.match(two, /<pre class="copy-text">Excel, E16 1XL<\/pre>/);
+  assert.match(two, /<pre class="copy-text">Town Hall, LS1 1UR<\/pre>/);
   // Unchanged: inline `code`, **bold** and links; an unclosed fence stays as the words.
   assert.equal(richText('Run `npm test` **now**'), 'Run <code>npm test</code> <strong>now</strong>');
   assert.ok(!richText('```\nnever closed').includes('copybox'));

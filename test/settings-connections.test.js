@@ -25,9 +25,9 @@ const box = () => createSecretBox(crypto.randomBytes(32));
 
 async function people(ctx = setup()) {
   await setOwner(ctx.db, 'owner@example.test', PW);
-  const rowe = await addPerson(ctx.db, { email: 'priya@example.test', name: 'Priya', role: 'member', password: PW });
+  const priya = await addPerson(ctx.db, { email: 'priya@example.test', name: 'Priya', role: 'member', password: PW });
   const kate = await addPerson(ctx.db, { email: 'kate@example.test', name: 'Kate', role: 'member', password: PW });
-  return { ...ctx, rowe, kate, owner: accountOwnerId(ctx.db) };
+  return { ...ctx, priya, kate, owner: accountOwnerId(ctx.db) };
 }
 
 // A service whose live test passes when the key is "good".
@@ -123,15 +123,15 @@ test('the built-in connections: each has fields, env names and a live test that 
 });
 
 test('My settings: defaults are what one owner always had; saves check their input; old settings move across', async () => {
-  const { db, rowe } = await people();
-  assert.deepEqual(readPrefs(db, rowe).alerts, DEFAULT_PREFS.alerts);
-  assert.equal(readPrefs(db, rowe).telegram.when, 'backup');
-  assert.equal(readPrefs(db, rowe).follow, 'status');
-  assert.throws(() => savePrefs(db, rowe, { telegram: { chat: 'not a chat' } }), /chat ID is a number/);
-  assert.throws(() => savePrefs(db, rowe, { follow: 'sometimes' }), /how closely/);
-  savePrefs(db, rowe, { alerts: { needs: true, review: false, messages: true }, telegram: { chat: '987654', when: 'always' }, follow: 'all', quiet: { on: true, days: [1], start: '09:00', end: '17:00', summary: true } });
-  assert.equal(readPrefs(db, rowe).alerts.review, false);
-  assert.equal(readQuiet(db, rowe).start, '09:00');
+  const { db, priya } = await people();
+  assert.deepEqual(readPrefs(db, priya).alerts, DEFAULT_PREFS.alerts);
+  assert.equal(readPrefs(db, priya).telegram.when, 'backup');
+  assert.equal(readPrefs(db, priya).follow, 'status');
+  assert.throws(() => savePrefs(db, priya, { telegram: { chat: 'not a chat' } }), /chat ID is a number/);
+  assert.throws(() => savePrefs(db, priya, { follow: 'sometimes' }), /how closely/);
+  savePrefs(db, priya, { alerts: { needs: true, review: false, messages: true }, telegram: { chat: '987654', when: 'always' }, follow: 'all', quiet: { on: true, days: [1], start: '09:00', end: '17:00', summary: true } });
+  assert.equal(readPrefs(db, priya).alerts.review, false);
+  assert.equal(readQuiet(db, priya).start, '09:00');
   assert.equal(readQuiet(db).on, false, "the account owner's own hours are untouched");
   // The account owner's quiet hours from before (meta.quiet_hours) and Telegram chat from the env.
   db.prepare("INSERT INTO meta (key, value) VALUES ('quiet_hours', ?)").run(JSON.stringify({ on: true, days: [1, 2], start: '07:00', end: '19:00', summary: false }));
@@ -141,8 +141,8 @@ test('My settings: defaults are what one owner always had; saves check their inp
   assert.equal(migrateTelegramChat(db, { TELEGRAM_ALERT_CHAT_ID: '555111' }), true);
   assert.equal(readPrefs(db, null).telegram.chat, '555111');
   assert.equal(migrateTelegramChat(db, { TELEGRAM_ALERT_CHAT_ID: '999' }), false, 'never over what they set');
-  removePerson(db, rowe);
-  assert.equal(db.prepare('SELECT 1 FROM user_prefs WHERE user_id = ?').get(rowe), undefined);
+  removePerson(db, priya);
+  assert.equal(db.prepare('SELECT 1 FROM user_prefs WHERE user_id = ?').get(priya), undefined);
 });
 
 // The app wired as in main(): the notifier, the task service, a Telegram that records each send.
@@ -159,7 +159,7 @@ async function wired() {
   const tasks = settling(createTaskService({ db: ctx.db, adapter: fakeAgent(), telegram, notifier, baseUrl: 'https://app.test', log: quiet, pollMs: 10 }));
   const sub = (name, user, ua = 'Mozilla/5.0 (Macintosh) Chrome/131.0') => notifier.subscribe({ endpoint: `https://fcm.googleapis.com/fcm/send/${name}`, keys: { p256dh: 'a', auth: 'b' } }, ua, user);
   sub('owner', ctx.owner);
-  sub('priya', ctx.rowe);
+  sub('priya', ctx.priya);
   sub('kate-phone', ctx.kate, 'Mozilla/5.0 (Linux; Android 15; K) Chrome/131.0');
   sub('kate-mac', ctx.kate);
   ctx.db.prepare('UPDATE push_subs SET last_ok_at = ?').run(Date.now());
@@ -199,8 +199,8 @@ test('alerts follow each owner\'s own choices: which, Telegram, quiet hours', as
 
 test('watchers follow a task as closely as they chose; nobody hears of their own change', async () => {
   const w = await wired();
-  const { db, rowe, kate, tasks, pushes } = w;
-  savePrefs(db, rowe, { alerts: DEFAULT_PREFS.alerts, follow: 'all', telegram: { chat: '', when: 'backup' } });
+  const { db, priya, kate, tasks, pushes } = w;
+  savePrefs(db, priya, { alerts: DEFAULT_PREFS.alerts, follow: 'all', telegram: { chat: '', when: 'backup' } });
   savePrefs(db, kate, { alerts: DEFAULT_PREFS.alerts, follow: 'done', telegram: { chat: '', when: 'backup' } });
   const { ref } = await tasks.create({ brand: 'SC', title: 'Followed', brief: 'x', start: false, watchers: ['Priya', 'Kate'] });
   const notes = (to) => pushes.filter((p) => p.to === to && p.body.url === `/t/${ref}` && /^msg-/.test(p.body.tag)).map((p) => p.body.body);
@@ -216,14 +216,14 @@ test('watchers follow a task as closely as they chose; nobody hears of their own
   assert.match(notes('kate-mac')[0], /^Done/);
   // Someone's own change never comes back to them.
   const before = notes('priya').length;
-  await w.notifier.follow(getTask(db, ref), 'done', { by: rowe });
+  await w.notifier.follow(getTask(db, ref), 'done', { by: priya });
   assert.equal(notes('priya').length, before);
   tasks.stop();
 });
 
 test('a member\'s My settings and an admin\'s Admin settings over the web; keys never reach the page', async (t) => {
   const ctx = await people();
-  const { db, rowe } = ctx;
+  const { db, priya } = ctx;
   t.after(() => ctx.tasks.stop());
   const connections = createConnections({ db, box: box(), services: [FAKE], log: quiet });
   const configured = [];
@@ -248,9 +248,9 @@ test('a member\'s My settings and an admin\'s Admin settings over the web; keys 
   assert.doesNotMatch(html, /href="\/admin"/, 'no Admin settings in a member\'s menu');
   let res = await form(rc, '/settings', [['my', '1'], ['name', 'Priya R'], ['alert_needs', '1'], ['alert_messages', '1'], ['follow', 'done'], ['tg_when', 'off'], ['tg_chat', ''], ['start', '08:00'], ['end', '18:00'], ['days', '1'], ['summary', '1']]);
   assert.equal(res.status, 303);
-  assert.equal(readPrefs(db, rowe).alerts.review, false);
-  assert.equal(readPrefs(db, rowe).follow, 'done');
-  assert.equal(db.prepare('SELECT name FROM users WHERE id = ?').get(rowe).name, 'Priya R');
+  assert.equal(readPrefs(db, priya).alerts.review, false);
+  assert.equal(readPrefs(db, priya).follow, 'done');
+  assert.equal(db.prepare('SELECT name FROM users WHERE id = ?').get(priya).name, 'Priya R');
   assert.equal(readPrefs(db, null).follow, 'status', "the owner's settings are untouched");
   res = await form(rc, '/settings', [['my', '1'], ['tg_chat', 'abc'], ['tg_when', 'always'], ['follow', 'all'], ['start', '08:00'], ['end', '18:00']]);
   assert.equal(res.status, 400);
@@ -294,11 +294,11 @@ test('a member\'s My settings and an admin\'s Admin settings over the web; keys 
   html = await page(oc, '/admin/agents');
   assert.doesNotMatch(html, /good-key-5678/);
   assert.match(html, /Who may use/);
-  res = await form(oc, `/admin/agents/${agent.id}/people`, [['person', String(rowe)]]);
+  res = await form(oc, `/admin/agents/${agent.id}/people`, [['person', String(priya)]]);
   assert.equal(res.status, 303);
-  assert.ok(db.prepare('SELECT 1 FROM user_agents WHERE user_id = ? AND agent_id = ?').get(rowe, agent.id));
+  assert.ok(db.prepare('SELECT 1 FROM user_agents WHERE user_id = ? AND agent_id = ?').get(priya, agent.id));
   assert.equal((await form(oc, `/admin/agents/${agent.id}/people`, [])).status, 303);
-  assert.equal(db.prepare('SELECT 1 FROM user_agents WHERE user_id = ? AND agent_id = ?').get(rowe, agent.id), undefined);
+  assert.equal(db.prepare('SELECT 1 FROM user_agents WHERE user_id = ? AND agent_id = ?').get(priya, agent.id), undefined);
   // People keeps its old address; Account menu has both levels.
   assert.equal((await fetch(`${base}/people`, { redirect: 'manual', headers: { cookie: oc } })).headers.get('location'), '/admin/people');
   html = await page(oc, '/');

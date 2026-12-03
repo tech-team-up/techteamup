@@ -7,7 +7,7 @@ for (const state of ['future', 'disabled', 'overdue', 'missing-time', 'removed']
   test(`end-of-turn reminder respects ${state} scheduled continuation`, async (t) => {
     const { db, adapter, tasks } = setup();
     t.after(() => tasks.stop());
-    await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Scheduled review', brief: 'b' });
+    await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Scheduled review', brief: 'b' });
     const task = getTask(db, 'SYS-1');
     const next = state === 'missing-time' ? null : new Date(Date.now() + (state === 'overdue' ? -60_000 : 60_000)).toISOString();
     db.prepare('INSERT INTO task_types (name, cron_job_id, enabled, next_run_at, last_status) VALUES (?, ?, ?, ?, ?)')
@@ -30,7 +30,7 @@ for (const state of ['future', 'disabled', 'overdue', 'missing-time', 'removed']
 test('a scheduled continuation still permits the whole task to enter review', async (t) => {
   const { db, tasks } = setup();
   t.after(() => tasks.stop());
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Delivered', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Delivered', brief: 'b', start: false });
   const task = getTask(db, 'SYS-1');
   db.prepare('INSERT INTO task_types (name, cron_job_id, enabled, next_run_at) VALUES (?, ?, 1, ?)')
     .run('Routine', 'future-job', new Date(Date.now() + 60_000).toISOString());

@@ -111,7 +111,7 @@ test("a card's strip is the task's newest images, whatever the owner said since"
   const ctx = setup();
   const fetcher = { kind: 'test', stat: async () => ({ size: 5, mime: 'image/jpeg' }), get: async () => false };
   const files = createFiles({ db: ctx.db, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-st-')), fetcher, log: quiet });
-  const task = await ctx.tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Strip', brief: 'b', start: false });
+  const task = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: 'Strip', brief: 'b', start: false });
   const t = (n) => ({ timestamp: 1_800_000_000 + n });
   const messages = [
     { role: 'assistant', content: 'Mockups:\nMEDIA:/srv/storage/a/1.jpg\nMEDIA:/srv/storage/a/2.jpg', ...t(1) },
@@ -125,8 +125,8 @@ test("a card's strip is the task's newest images, whatever the owner said since"
 });
 
 test('a whole-line path with spaces is taken whole; refs in step labels and call headers read as titles', async () => {
-  const found = extractFiles('Pricelist:\n/srv/storage/sc-2025/Printvision Core Collection 2024 Pricelist.xlsx\nMEDIA:/srv/a b/c d.jpg\nsee /srv/x/y.png too');
-  assert.deepEqual(found.map((f) => f.path), ['/srv/storage/sc-2025/Printvision Core Collection 2024 Pricelist.xlsx', '/srv/a b/c d.jpg', '/srv/x/y.png']);
+  const found = extractFiles('Pricelist:\n/srv/storage/shop-2025/Supplier Core Collection 2024 Pricelist.xlsx\nMEDIA:/srv/a b/c d.jpg\nsee /srv/x/y.png too');
+  assert.deepEqual(found.map((f) => f.path), ['/srv/storage/shop-2025/Supplier Core Collection 2024 Pricelist.xlsx', '/srv/a b/c d.jpg', '/srv/x/y.png']);
   const { stepHtml, setTaskTitles } = await import('../src/views.js');
   setTaskTitles((ref) => (ref === 'HC-3' ? 'Branded merchandise quote' : null));
   const html = stepHtml({ label: 'Opened the HC-3 task and marked it as in progress', calls: [{ tool: 'task_update', preview: ' HC-3', args: { ref: 'HC-3' }, result: 'ok' }] });
@@ -150,7 +150,7 @@ test("a card's strip never carries an image that is not there", async () => {
   const there = new Set(['/srv/storage/a/ok1.jpg', '/srv/storage/a/ok2.jpg']);
   const fetcher = { kind: 'test', stat: async (p) => (there.has(p) ? { size: 5, mime: 'image/jpeg' } : { error: 'missing' }), get: async () => false };
   const files = createFiles({ db: ctx.db, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-sg-')), fetcher, log: quiet });
-  const task = await ctx.tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Strip gone', brief: 'b', start: false });
+  const task = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: 'Strip gone', brief: 'b', start: false });
   const messages = [
     { role: 'assistant', content: 'MEDIA:/srv/storage/a/ok1.jpg\nMEDIA:/srv/storage/a/ok2.jpg', timestamp: 1_800_000_001 },
     // Website paths quoted in a reply look like files on the host but are not there.

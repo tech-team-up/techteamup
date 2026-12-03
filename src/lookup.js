@@ -30,7 +30,7 @@ export function nameList(v) {
   return (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]).flatMap(one);
 }
 
-// A website address and its name without the ending: pattesterkits.co.uk -> pattesterkits.
+// A website address and its name without the ending: acmewidgets.co.uk -> acmewidgets.
 export const isDomain = (s) => /^[a-z0-9][a-z0-9-]*(\.[a-z]{2,})+$/i.test(String(s).trim());
 const dropDomain = (s) => (isDomain(s) ? String(s).trim().replace(/(\.[a-z]{2,})+$/i, '') : String(s));
 const dropBrackets = (s) => String(s).replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
@@ -115,7 +115,7 @@ function brandByLeadingWords(db, s) {
 export function resolveBrandName(db, s) {
   const q = String(s ?? '').trim();
   if (!q || isGroupWord(q)) return { group: true };
-  // Its name, key or another name, "&" and punctuation aside ("Event & Food Safety").
+  // Its name, key or another name, "&" and punctuation aside ("Fish & Chips Co").
   const b = findBrand(db, q) || db.prepare('SELECT * FROM brands ORDER BY sort, id').all().find((x) => [x.name, x.key].some((n) => nameKey(n) && nameKey(n) === nameKey(q)));
   if (b) return { brand: b };
   const { matches } = projectMatches(db, q);

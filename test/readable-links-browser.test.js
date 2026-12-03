@@ -33,11 +33,11 @@ test('old and readable links open routines, runs, groups of runs and errors; the
   await setOwner(db, 'owner@example.test', 'correct horse battery');
 
   // A routine with a run, a group of runs tied to no task, and an error.
-  const id = db.prepare("INSERT INTO task_types (name, cron_job_id, enabled, schedule) VALUES ('Inbox action and tidy (SYS-68)', 'a8ffa57e13f1', 1, 'every 1h')").run().lastInsertRowid;
+  const id = db.prepare("INSERT INTO task_types (name, cron_job_id, enabled, schedule) VALUES ('Inbox action and tidy (SYS-68)', 'c0ffee12ab34', 1, 'every 1h')").run().lastInsertRowid;
   const code = db.prepare('SELECT link_code FROM task_types WHERE id = ?').get(id).link_code;
   const routine = `/routines/${code}/inbox-action-and-tidy`;
   const sid = 'local-' + 'c'.repeat(64);
-  db.prepare("INSERT INTO cron_runs (session_id, cron_job_id, started_at, ended_at, title) VALUES (?, 'a8ffa57e13f1', ?, ?, '')").run(sid, NOW - 600, NOW - 540);
+  db.prepare("INSERT INTO cron_runs (session_id, cron_job_id, started_at, ended_at, title) VALUES (?, 'c0ffee12ab34', ?, ?, '')").run(sid, NOW - 600, NOW - 540);
   db.prepare("INSERT INTO runs (session_id, agent, source, title, root_id, started_at, ended_at, owner_kind, owner_id, owner_key) VALUES (?, 'main', 'cron', '', ?, ?, ?, 'routine', ?, ?)").run(sid, sid, NOW - 600, NOW - 540, id, `routine:${id}`);
   ctx.adapter.messagesBySession[sid] = [{ role: 'user', content: 'Check the inbox.', timestamp: new Date((NOW - 600) * 1000).toISOString() }, { role: 'assistant', content: 'Two new enquiries answered.', timestamp: new Date((NOW - 560) * 1000).toISOString() }];
   const runCode = db.prepare('SELECT link_code FROM run_links WHERE session_id = ?').get(sid).link_code;

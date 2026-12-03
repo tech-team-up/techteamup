@@ -131,7 +131,7 @@ async function serve(t, { limit = 1, stalls = null } = {}) {
   const db = openDb(':memory:');
   importSeed(db, seed);
   writeLimit(db, limit);
-  db.prepare("INSERT INTO task_types (name, cron_job_id) VALUES ('Inbox routine', 'a8ffa57e13f1')").run();
+  db.prepare("INSERT INTO task_types (name, cron_job_id) VALUES ('Inbox routine', 'c0ffee12ab34')").run();
   // Hermes, as the plugin's caller: its older run ids name their job (cron_<job>_<date>_<time>).
   const adapter = { ...fakeAgent(), jobOfSession: jobIdFromSession };
   const tasks = settling(createTaskService({ db, adapter, telegram: { send: async () => {} }, baseUrl: 'https://app.test', log: quiet, pollMs: 10, slotsOn: true }));
@@ -153,17 +153,17 @@ async function serve(t, { limit = 1, stalls = null } = {}) {
 
 test('POST /api/slots/routine: bearer only, admits at once when free, else answers with the place in line', async (t) => {
   const { tasks, post } = await serve(t, { limit: 1 });
-  const sid = 'cron_a8ffa57e13f1_20261029_140501';
+  const sid = 'cron_c0ffee12ab34_20261029_140501';
   assert.equal((await post('/api/slots/routine', { session_id: sid }, null)).status, 401);
   assert.equal((await post('/api/slots/routine', { session_id: sid }, 'wrong')).status, 401);
   assert.equal((await post('/api/slots/routine', { session_id: 'a b' })).status, 400);
   assert.equal((await post('/api/slots/routine', { session_id: 'local-5adcd2babf4df3769dab86ef5c' })).status, 400, 'a local- id needs its job id');
 
-  const first = await (await post('/api/slots/routine', { session_id: sid, job_id: 'a8ffa57e13f1' })).json();
+  const first = await (await post('/api/slots/routine', { session_id: sid, job_id: 'c0ffee12ab34' })).json();
   assert.equal(first.admitted, true);
   assert.equal(first.used, 1);
 
-  const sid2 = 'cron_a8ffa57e13f1_20261029_143001';
+  const sid2 = 'cron_c0ffee12ab34_20261029_143001';
   const t0 = Date.now();
   const second = await (await post('/api/slots/routine', { session_id: sid2, wait_s: 0.3 })).json();
   assert.ok(Date.now() - t0 >= 250, 'it waits up to wait_s for a slot');
@@ -184,7 +184,7 @@ test('POST /api/slots/routine: bearer only, admits at once when free, else answe
 
 test('a task asking while a routine run holds the only slot waits in line for it', async (t) => {
   const { tasks, post } = await serve(t, { limit: 1 });
-  const sid = 'cron_a8ffa57e13f1_20261029_150001';
+  const sid = 'cron_c0ffee12ab34_20261029_150001';
   assert.equal((await (await post('/api/slots/routine', { session_id: sid })).json()).admitted, true);
   const t1 = { id: 4242, ref: 'SYS-42', priority: 'normal' };
   let went = false;
@@ -253,12 +253,12 @@ test('moving a task up the line past a waiting routine run puts it ahead; the ro
 
 test("Hermes' local-<hash> run ids are taken with the job id and named after the app's routine", async (t) => {
   const { tasks, post } = await serve(t, { limit: 1 });
-  await post('/api/slots/routine', { session_id: 'cron_a8ffa57e13f1_20261029_160001' });
+  await post('/api/slots/routine', { session_id: 'cron_c0ffee12ab34_20261029_160001' });
   const sid = 'local-5adcd2babf4df3769dab86ef5ca5ace1e216b2c2de76756d1d929cae14a0c69b';
-  const r = await (await post('/api/slots/routine', { session_id: sid, job_id: 'a8ffa57e13f1', name: 'x', wait_s: 0.1 })).json();
+  const r = await (await post('/api/slots/routine', { session_id: sid, job_id: 'c0ffee12ab34', name: 'x', wait_s: 0.1 })).json();
   assert.deepEqual([r.admitted, r.position], [false, 1]);
   assert.equal(tasks.slots.queue()[0].routine.title, 'Inbox routine');
-  assert.deepEqual(await (await post('/api/slots/routine/release', { session_id: sid, job_id: 'a8ffa57e13f1' })).json(), { released: true });
+  assert.deepEqual(await (await post('/api/slots/routine/release', { session_id: sid, job_id: 'c0ffee12ab34' })).json(), { released: true });
 });
 
 test("a routine's priority places its runs in the line, and changing it moves a run already waiting", async () => {
@@ -278,7 +278,7 @@ test("a routine's priority places its runs in the line, and changing it moves a 
 
 test('POST /type/:id/priority sets the routine priority; the next ask waits at it; the routine page shows the control', async (t) => {
   const { db, tasks, base, post } = await serve(t, { limit: 1 });
-  const id = db.prepare("SELECT id FROM task_types WHERE cron_job_id = 'a8ffa57e13f1'").get().id;
+  const id = db.prepare("SELECT id FROM task_types WHERE cron_job_id = 'c0ffee12ab34'").get().id;
   const { routinePrio } = await import('../src/views.js');
   assert.match(routinePrio({ id, priority: 'normal' }), new RegExp(`action="/type/${id}/priority"`));
   assert.match(routinePrio({ id, priority: 'high' }), /class="seg p-high on"/);
@@ -286,10 +286,10 @@ test('POST /type/:id/priority sets the routine priority; the next ask waits at i
   const r = await fetch(`${base}/type/${id}/priority`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ priority: 'high' }) });
   assert.ok([302, 303, 401].includes(r.status), 'the owner route needs a login');
   db.prepare('UPDATE task_types SET priority = ? WHERE id = ?').run('high', id);
-  await post('/api/slots/routine', { session_id: 'cron_a8ffa57e13f1_20261029_170001' });
+  await post('/api/slots/routine', { session_id: 'cron_c0ffee12ab34_20261029_170001' });
   const p = tasks.slots.acquire({ id: 7, ref: 'SYS-7', priority: 'normal' }, { owner: true });
   await tick(5);
-  const a = await (await post('/api/slots/routine', { session_id: 'cron_a8ffa57e13f1_20261029_170002', wait_s: 0.1 })).json();
+  const a = await (await post('/api/slots/routine', { session_id: 'cron_c0ffee12ab34_20261029_170002', wait_s: 0.1 })).json();
   assert.equal(a.position, 1, 'a High routine run goes ahead of a Normal task, even the owner\'s own words');
   assert.equal(tasks.slots.queue()[0].priority, 'high');
   tasks.slots.stop();
@@ -428,9 +428,9 @@ test('a freeze while a routine run waits for a slot is not blamed on the wait', 
   const stalls = createStallWatch({ record: (e) => recorded.push(e) });
   t.after(() => stalls.stop());
   const { post } = await serve(t, { limit: 1, stalls });
-  assert.equal((await (await post('/api/slots/routine', { session_id: 'cron_a8ffa57e13f1_20261029_160001' })).json()).admitted, true);
+  assert.equal((await (await post('/api/slots/routine', { session_id: 'cron_c0ffee12ab34_20261029_160001' })).json()).admitted, true);
   stalls.start();
-  const waiting = post('/api/slots/routine', { session_id: 'cron_a8ffa57e13f1_20261029_163001', wait_s: 3 }).then((r) => r.json());
+  const waiting = post('/api/slots/routine', { session_id: 'cron_c0ffee12ab34_20261029_163001', wait_s: 3 }).then((r) => r.json());
   await tick(300);
   busy(1300); // background work holding the thread while the run waits
   await tick(400);

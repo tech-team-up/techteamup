@@ -4,7 +4,7 @@
    kept in place). Sent to the app's own server, which keeps it and hands it to the team.
    A device-made id means a retried send never makes a second item; a failed send keeps everything typed.
 
-   <script type="module" src="/feedback-tab.js" data-endpoint="/api/feedback" data-app="Cockpit"
+   <script type="module" src="/feedback-tab.js" data-endpoint="/api/feedback" data-app="My App"
            data-note="It goes straight to the agent as a task." data-accent="#111" data-follow="/feedback"></script>
    modern-screenshot.mjs (MIT, vendored) must sit next to this file. */
 const me = document.querySelector('script[src*="feedback-tab"]');

@@ -25,7 +25,7 @@ function unitHost(units) {
 const procHost = (state) => async (pids) => ({ now: Date.now() / 1000, procs: Object.fromEntries(pids.map((p) => [p, state[p] || { alive: false }])) });
 const quiet = { log() {}, error() {} };
 async function parent(tasks) {
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
 }
 
 test('a systemd unit name is a valid process id shape', () => {

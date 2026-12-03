@@ -120,8 +120,8 @@ test('a sync asked for while one is going runs straight after it', async () => {
 test('routine changes reach every page once and each task watching that job', async () => {
   const { db, adapter, tasks } = setup();
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir: '/nonexistent', codexDir: '/nonexistent' });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Watching', brief: 'b', start: false });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Not watching', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Watching', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Not watching', brief: 'b', start: false });
   workers.attach('SYS-1', { kind: 'cron_job', id: 'abc123', title: 'Watch' });
   const any = [];
   const one = [];
@@ -140,7 +140,7 @@ test('a task filed without starting shows in open lists at once', async () => {
   const { tasks } = setup();
   const any = [];
   tasks.hub.on('any', (m) => any.push(m.type));
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Filed from chat', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Filed from chat', brief: 'b', start: false });
   assert.deepEqual(any, ['task']);
   tasks.stop();
 });

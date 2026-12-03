@@ -168,7 +168,7 @@ test('an owner pause on a task the hold stopped makes it his: turning the hold o
 });
 
 test('an end time releases it by itself, and the hold and its end time survive a restart', async (t) => {
-  const dir = fs.mkdtempSync(path.join(process.cwd(), '.sys739-test-'));
+  const dir = fs.mkdtempSync(path.join(process.cwd(), '.work-hold-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ttu.db');
   const db0 = openDb(file);
