@@ -8,7 +8,7 @@
 //                            is running now and the Hermes runs it started. The host remembers
 //                            these while the process lives, so a finished run still shows them.
 // The key can do nothing but ask; no environment or secrets folder is ever read.
-import { spawn } from 'node:child_process';
+import { spawn } from './spawner.js'; // never from the app itself (SYS-1346)
 import { describeEnd, endError, runSsh } from './bridge.js';
 
 export const MAX_PIDS = 50;

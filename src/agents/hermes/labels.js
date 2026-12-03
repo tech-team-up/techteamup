@@ -8,7 +8,7 @@
 // on the agent's host, key LABEL_SSH_KEY) runs the same request through
 // Hermes' one-shot mode with its own lean switches instead: same model, same instructions,
 // same account pool and fallbacks, ~9k tokens. No credential reaches this app.
-import { spawn } from 'node:child_process';
+import { spawn } from '../../spawner.js'; // never from the app itself (SYS-1346)
 import { describeEnd, endError, runSsh } from '../../bridge.js';
 
 const unavailable = (msg) => Object.assign(new Error(`label model unavailable: ${msg}`), { modelUnavailable: true });

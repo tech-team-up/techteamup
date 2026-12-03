@@ -12,7 +12,7 @@
 // model_prices by the runs sync (runs.js). The plans are subscriptions, so it is not a bill: it is
 // the one figure that compares work across models and accounts. Load (input + 1.25 x cache write
 // + 0.1 x cache read + 5 x output) is the older price-shaped weight, kept for callers that use it.
-import { spawn } from 'node:child_process';
+import { spawn } from './spawner.js'; // never from the app itself (SYS-1346)
 import { describeEnd, endError, isStopped, runSsh } from './bridge.js';
 import { claudeAccountId } from './runs.js';
 import { routineHref } from './links.js';

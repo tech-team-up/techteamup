@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn } from './spawner.js'; // never from the app itself (SYS-1346)
 import { runSsh } from './bridge.js';
 
 // Real names for linked files: a Google Doc, Sheet, Slides, Form or Drive link shows
