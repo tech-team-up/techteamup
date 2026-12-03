@@ -1,0 +1,365 @@
+// Help & feedback: what someone using this install wants the TechTeamUp project to know (a problem,
+// an idea, a question) goes straight to the project on GitHub, without them touching GitHub.
+//
+//  1. They say it in the Help & feedback panel (typed, or a voice note this install types up).
+//  2. The install's own agent writes it up the way the project's GitHub forms ask (src/help.js
+//     WRITE_UP), in general terms: no people, businesses, tasks or links.
+//  3. The app takes out anything private that is left (src/scrub.js, with every name the install
+//     knows) and sends it to the project's relay (HELP_RELAY_URL, https://feedback.techteamup.com
+//     unless set), which cleans it again and posts it with the project's own GitHub App: a Problem
+//     becomes a Bug report issue, an Idea a post in Discussions > Ideas, a Question a post in
+//     Discussions > Q&A. No install ever holds a GitHub token.
+//  4. The panel shows the link to the post. Each report is kept here (help_reports), so the person
+//     sees their earlier ones and a report that could not be posted can be sent again.
+// HELP_RELAY_URL=off turns it off (no button). Screenshots are never sent: they would show private work.
+import { scrub, scrubbedKinds } from './scrub.js';
+
+export const HELP_SCHEMA = `
+CREATE TABLE IF NOT EXISTS help_reports (
+  id INTEGER PRIMARY KEY,
+  client_id TEXT UNIQUE,          -- made on the device: a retried send never makes a second report
+  user_id INTEGER,
+  kind TEXT NOT NULL,             -- problem | idea | question
+  words TEXT NOT NULL DEFAULT '', -- what they typed
+  voice_file TEXT,                -- a voice note, typed up before the write-up
+  page TEXT NOT NULL DEFAULT '',  -- the screen it was sent from, private parts taken out
+  device TEXT NOT NULL DEFAULT '',
+  title TEXT,
+  body TEXT,
+  removed TEXT,                   -- which kinds of private detail were taken out (never the values)
+  status TEXT NOT NULL DEFAULT 'writing', -- typing | writing | posting | posted | failed
+  url TEXT,
+  number INTEGER,
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  posted_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS help_reports_user ON help_reports(user_id, created_at);`;
+
+export const DEFAULT_RELAY = 'https://feedback.techteamup.com';
+export const KINDS = {
+  problem: { label: 'Problem', post: 'Bug report' },
+  idea: { label: 'Idea', post: 'Idea' },
+  question: { label: 'Question', post: 'Question' },
+};
+const UUID = /^[0-9a-f-]{36}$/i;
+const HOUR = 60 * 60_000;
+const MAX_WORDS = 5000;
+
+export class HelpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// The sections each kind is written up in: the project's GitHub forms (.github/ISSUE_TEMPLATE/bug.yml
+// for problems), so a report from the app reads like one filed on GitHub.
+export const SECTIONS = {
+  problem: [
+    ['did', 'What you did', 'The steps, so the developers can do the same, in general terms.'],
+    ['happened', 'What you expected, and what happened instead', 'What should have happened, then what did.'],
+  ],
+  idea: [
+    ['job', "The job you couldn't do", 'What they were trying to get done, and what stopped them.'],
+    ['idea', 'What would help', 'Their idea, in their own terms.'],
+  ],
+  question: [['question', 'The question', 'What they want to know, with what they were doing when it came up.']],
+};
+
+const SYSTEM = `You write up a report for the developers of TechTeamUp, an open-source task and project app people use with their AI agents.
+It will be posted in public on GitHub. Do not use any tools. Reply with JSON only.`;
+
+export function writeUpPrompt({ kind, words, page, version, device }) {
+  const secs = SECTIONS[kind] || SECTIONS.problem;
+  return `Someone using TechTeamUp sent this ${KINDS[kind]?.label.toLowerCase() || 'problem'} from the app's Help & feedback button. Write it up for the developers.
+
+Their words:
+"""
+${words}
+"""
+
+Screen they sent it from: ${page || 'not known'}. App version: ${version || 'not known'}. Device: ${device || 'not known'}.
+
+Rules:
+- Keep their meaning; don't add steps, causes or fixes they didn't say. If something is unclear, write it as they said it.
+- Describe what the app did in general terms. Leave out anything private: names of people, businesses, clients, workspaces, projects or agents; task titles and refs; email addresses, phone numbers, web addresses; money, passwords and keys. Say "a task", "a workspace", "the agent" instead.
+- Plain, short sentences in the first person, as they would write it ("I opened a task..."). No greetings, no sign-off.
+- title: one line under 80 characters that says what is wrong or wanted, without a colon.
+
+Reply with {"title": "...", ${secs.map(([k, , hint]) => `"${k}": "${hint}"`).join(', ')}}`;
+}
+
+const strip = (s) => String(s ?? '').replace(/\r/g, '').trim();
+
+// The model's reply as { title, sections }, or null when it is not usable.
+export function parseWriteUp(reply, kind) {
+  const m = /\{[\s\S]*\}/.exec(String(reply || ''));
+  if (!m) return null;
+  let j;
+  try {
+    j = JSON.parse(m[0]);
+  } catch {
+    return null;
+  }
+  const title = strip(j.title).replace(/\s+/g, ' ').slice(0, 120);
+  const secs = (SECTIONS[kind] || SECTIONS.problem).map(([k, head]) => [head, strip(j[k])]);
+  if (!title || secs.some(([, t]) => !t)) return null;
+  return { title, sections: secs };
+}
+
+// Their own words as the report, when the agent can't write it up (no agent connected that can, or
+// it failed twice): nothing is lost, it just reads as they said it.
+export function plainWriteUp(kind, words) {
+  const first = strip(words).split('\n')[0].replace(/\s+/g, ' ');
+  const title = first.length > 80 ? `${first.slice(0, 77).replace(/\s+\S*$/, '')}...` : first;
+  const head = (SECTIONS[kind] || SECTIONS.problem)[0][1];
+  return { title, sections: [[head, strip(words)]] };
+}
+
+export function reportBody({ sections, page, version, device, kind }) {
+  const parts = sections.map(([head, text]) => `### ${head}\n\n${text}`);
+  if (kind === 'problem') parts.push(`### Version\n\n${version || 'not known'}`, `### Agent, device and browser\n\n${device || 'not known'}`);
+  if (page) parts.push(`### Screen\n\n${page}`);
+  return parts.join('\n\n');
+}
+
+// The screen as a pattern with nothing private in it: /t/ABC-12 -> /t/<task>, query strings dropped.
+export function pagePattern(url) {
+  let p;
+  try {
+    p = new URL(String(url || ''), 'http://x').pathname;
+  } catch {
+    return '';
+  }
+  return p
+    .split('/')
+    .map((seg, i, all) => {
+      if (!seg) return seg;
+      if (/^[A-Z]{2,5}-\d+$/i.test(seg) || /^CHAT-\d+$/i.test(seg)) return '<task>';
+      if (/^\d+$/.test(seg)) return '<n>';
+      if (/^[0-9a-f-]{8,}$/i.test(seg) || seg.length > 24) return '<id>';
+      if (['w', 'p', 'projects', 'process', 'type', 'run', 'files', 'u'].includes(all[i - 1])) return '<name>';
+      return seg;
+    })
+    .join('/')
+    .slice(0, 120);
+}
+
+// Browser and system from the user agent, without version noise: "Chrome on Android".
+export function deviceOf(ua, viewport = '') {
+  const s = String(ua || '');
+  const browser = /Edg\//.test(s) ? 'Edge' : /OPR\//.test(s) ? 'Opera' : /Firefox\//.test(s) ? 'Firefox' : /Chrome\//.test(s) ? 'Chrome' : /Safari\//.test(s) ? 'Safari' : 'a browser';
+  const os = /Android/.test(s) ? 'Android' : /iPhone|iPad/.test(s) ? 'iOS' : /Mac OS X/.test(s) ? 'macOS' : /Windows/.test(s) ? 'Windows' : /Linux/.test(s) ? 'Linux' : '';
+  const size = /^\d{2,5}x\d{2,5}$/.test(viewport) ? `, screen ${viewport}` : '';
+  return `${browser}${os ? ` on ${os}` : ''}${size}`;
+}
+
+// Everything the install knows by name, for the scrubber: its people, agents, workspaces, projects,
+// account and own address.
+export function knownNames(db, { owner = '', assistant = '', baseUrl = '' } = {}) {
+  const col = (sql) => {
+    try {
+      return db.prepare(sql).all().map((r) => r.v);
+    } catch {
+      return []; // a table this install doesn't have yet
+    }
+  };
+  const host = (() => {
+    try {
+      return new URL(baseUrl).hostname;
+    } catch {
+      return '';
+    }
+  })();
+  return [
+    ...[owner, ...col("SELECT name v FROM users WHERE name != ''")].map((text) => ({ text, as: 'name' })),
+    ...col("SELECT email v FROM users").map((text) => ({ text, as: 'email' })),
+    ...[assistant, ...col('SELECT name v FROM agents')].map((text) => ({ text, as: 'agent' })),
+    ...col('SELECT name v FROM brands').map((text) => ({ text, as: 'workspace' })),
+    ...col('SELECT name v FROM projects').map((text) => ({ text, as: 'project' })),
+    ...col("SELECT name v FROM accounts WHERE name != ''").map((text) => ({ text, as: 'name' })),
+    ...(host ? [{ text: host, as: 'site' }] : []),
+  ].filter((n) => n.text && !['the owner', 'Assistant'].includes(n.text));
+}
+
+// The relay: POST {kind, title, body, version} -> {url, number}. Its own errors come back in its words.
+export async function postToRelay(relay, report, { fetchImpl = fetch, timeoutMs = 30_000 } = {}) {
+  let r;
+  try {
+    r = await fetchImpl(`${relay.replace(/\/+$/, '')}/api/report`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': `TechTeamUp/${report.version || 'dev'}` },
+      body: JSON.stringify(report),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    throw Object.assign(new Error(`The TechTeamUp feedback service couldn't be reached (${e.name === 'TimeoutError' ? 'no answer in 30 seconds' : e.message}).`), { passing: true });
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.url) throw Object.assign(new Error(j.error || `The TechTeamUp feedback service answered ${r.status}.`), { passing: r.status >= 500 || r.status === 429 });
+  return { url: String(j.url), number: Number(j.number) || null };
+}
+
+export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAULT_RELAY, version = 'dev', baseUrl = '', names = null, fetchImpl = fetch, now = Date.now, log = console, typingWaitMs = 20 * 60_000, pollMs = 3000, retryMs = 60_000 }) {
+  db.exec(HELP_SCHEMA);
+  const RETRIES = 12;
+  const tries = new Map();
+  const relay = String(relayUrl ?? DEFAULT_RELAY).trim();
+  const enabled = !!relay && relay !== 'off' && /^https?:\/\//.test(relay);
+  const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl;
+  const busy = new Set();
+  const listeners = new Set();
+  const get = (id) => db.prepare('SELECT * FROM help_reports WHERE id = ?').get(id) || null;
+  const set = (id, fields) => {
+    const keys = Object.keys(fields);
+    db.prepare(`UPDATE help_reports SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), id);
+    for (const fn of listeners) fn(get(id));
+  };
+  const scrubNames = () => knownNames(db, { owner: names?.owner || '', assistant: names?.assistant || '', baseUrl: baseOf() });
+
+  // A report for the panel: never the words or write-up of someone else's.
+  const shown = (r) =>
+    r && {
+      id: r.id,
+      kind: r.kind,
+      post: KINDS[r.kind]?.post || 'Report',
+      status: r.status,
+      title: r.title || plainWriteUp(r.kind, r.words || 'Voice note').title,
+      url: r.url,
+      number: r.number,
+      error: r.error,
+      created_at: r.created_at,
+      posted_at: r.posted_at,
+    };
+
+  async function typedUp(r) {
+    if (!r.voice_file) return '';
+    if (!files) throw new Error('Voice notes are not kept on this install, so it could not be typed up. Type it instead.');
+    const until = now() + typingWaitMs;
+    for (;;) {
+      const f = files.row(r.voice_file);
+      if (!f) throw new Error('The voice note was not found. Record it again, or type it instead.');
+      if (f.transcript_status === 'done') return strip(f.transcript);
+      if (f.transcript_status === 'off') throw new Error("Voice notes aren't typed up on this install (no speech-to-text connected). Type it instead.");
+      if (f.transcript_status === 'failed') throw new Error(`The voice note couldn't be typed up (${f.transcript_error || 'no reason given'}). Type it instead.`);
+      if (now() > until) throw new Error('The voice note is taking too long to type up. Try again in a minute, or type it instead.');
+      await new Promise((ok) => setTimeout(ok, pollMs));
+    }
+  }
+
+  async function writeUp(r, words) {
+    const ctx = { kind: r.kind, words, page: r.page, version, device: r.device };
+    if (adapter?.complete) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const w = parseWriteUp(await adapter.complete(SYSTEM, writeUpPrompt(ctx)), r.kind);
+          if (w) return w;
+        } catch (e) {
+          log.error(`help report ${r.id}: write-up failed: ${e.message}`);
+        }
+      }
+    }
+    return plainWriteUp(r.kind, words);
+  }
+
+  // Typed up, written up, cleaned and posted. Safe to call again after a restart or a failure:
+  // a step already done is not redone (the write-up is kept once made).
+  async function work(id) {
+    if (busy.has(id)) return;
+    busy.add(id);
+    try {
+      let r = get(id);
+      if (!r || r.status === 'posted') return;
+      if (!r.title) {
+        let words = strip(r.words);
+        if (r.voice_file) {
+          set(id, { status: 'typing', error: null });
+          const said = await typedUp(r);
+          words = [said, words].filter(Boolean).join('\n\n');
+          if (!words) throw new Error('No words were heard in the voice note. Record it again, or type it instead.');
+          set(id, { words });
+          files?.discard?.(r.voice_file); // the words are kept; the recording isn't needed
+          set(id, { voice_file: null });
+        }
+        if (words.length < 3) throw new Error('There were no words to send. Type what you wanted to say, then send it again.');
+        set(id, { status: 'writing', error: null });
+        r = get(id);
+        const w = await writeUp(r, words);
+        const nm = scrubNames();
+        const title = scrub(w.title, { names: nm }).slice(0, 120);
+        const raw = reportBody({ sections: w.sections, page: r.page, version, device: r.device, kind: r.kind });
+        const body = scrub(raw, { names: nm });
+        set(id, { title, body, removed: scrubbedKinds(raw, body).join(',') || null });
+      }
+      set(id, { status: 'posting', error: null });
+      r = get(id);
+      const posted = await postToRelay(relay, { kind: r.kind, title: r.title, body: r.body, version }, { fetchImpl });
+      set(id, { status: 'posted', url: posted.url, number: posted.number, posted_at: now(), error: null });
+    } catch (e) {
+      log.error(`help report ${id}: ${e.message}`);
+      // The relay or GitHub not answering just now: kept and tried again by itself for about an
+      // hour, so a report is never lost to a passing outage.
+      const n = (tries.get(id) || 0) + 1;
+      if (e.passing && n <= RETRIES) {
+        tries.set(id, n);
+        set(id, { status: 'posting', error: `${e.message} Trying again by itself.` });
+        const t = setTimeout(() => work(id), retryMs * Math.min(n, 6));
+        t.unref?.();
+      } else {
+        tries.delete(id);
+        set(id, { status: 'failed', error: e.message });
+      }
+    } finally {
+      busy.delete(id);
+    }
+  }
+
+  function submit(b = {}, { userId = null, userAgent = '' } = {}) {
+    if (!enabled) throw new HelpError(404, 'Help & feedback is turned off on this install.');
+    const kind = KINDS[b.kind] ? String(b.kind) : 'problem';
+    const words = strip(b.message);
+    const voice = b.voice ? String(b.voice).slice(0, 64) : null;
+    if (!voice && words.length < 3) throw new HelpError(422, 'Tell us a little more first.');
+    if (words.length > MAX_WORDS) throw new HelpError(422, "That's very long. Keep it under 5,000 characters.");
+    if (voice && files && !files.row(voice)) throw new HelpError(422, 'The voice note was not found. Record it again.');
+    const cid = UUID.test(String(b.client_id || '')) ? String(b.client_id).toLowerCase() : null;
+    const dup = cid && db.prepare('SELECT * FROM help_reports WHERE client_id = ?').get(cid);
+    if (dup) return shown(dup);
+    const recent = db.prepare('SELECT count(*) n FROM help_reports WHERE created_at > ?').get(now() - HOUR).n;
+    if (recent >= 10) throw new HelpError(429, "That's a lot of reports in an hour. Try again later.");
+    const page = pagePattern(b.page);
+    const device = deviceOf(userAgent, String(b.viewport || '').slice(0, 20));
+    const { lastInsertRowid: id } = db
+      .prepare('INSERT INTO help_reports (client_id, user_id, kind, words, voice_file, page, device, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(cid, userId, kind, words, voice, page, device, voice ? 'typing' : 'writing', now());
+    work(Number(id));
+    return shown(get(Number(id)));
+  }
+
+  function retry(id, userId) {
+    const r = get(id);
+    if (!r || (userId != null && r.user_id != null && r.user_id !== userId)) throw new HelpError(404, 'not found');
+    if (r.status === 'failed') {
+      // a voice note that failed to type up is asked for again in words, so start over from the words
+      if (r.voice_file && !r.title) set(id, { voice_file: null });
+      work(id);
+    }
+    return shown(get(id));
+  }
+
+  const one = (id, userId) => {
+    const r = get(id);
+    return r && (userId == null || r.user_id == null || r.user_id === userId) ? shown(r) : null;
+  };
+  const mine = (userId, limit = 5) => db.prepare('SELECT * FROM help_reports WHERE user_id IS ? ORDER BY created_at DESC LIMIT ?').all(userId, limit).map(shown);
+
+  // After a restart: anything mid-way carries on.
+  function resume() {
+    const open = db.prepare("SELECT id FROM help_reports WHERE status IN ('typing', 'writing', 'posting')").all();
+    for (const { id } of open) work(id);
+    return open.length;
+  }
+
+  return { enabled, relay, submit, retry, one, mine, resume, work, onChange: (fn) => listeners.add(fn) };
+}
