@@ -17,7 +17,7 @@ import { createHermesAgent, HERMES_CONNECTION, hermesSettings } from '../src/age
 import { baseUrlOf, cleanBaseUrl, codeOk, installSecrets, joinInstruction, markOlderInstallSetUp, setupCode, setupState } from '../src/firstrun.js';
 import { quiet, setup } from './helpers.js';
 
-// A new install from first start to working (docs/install.md): nothing hand-written first, a
+// A new install from first start to working (https://techteamup.com/docs/install/): nothing hand-written first, a
 // one-time code guarding the first login, the agent connected on the page, and the join instruction.
 
 const PW = 'correct horse battery staple';

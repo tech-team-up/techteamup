@@ -1,4 +1,4 @@
-// A new install, from first start to working (docs/install.md).
+// A new install, from first start to working (https://techteamup.com/docs/install/).
 //
 // Nothing has to be hand-written before the first start: the secrets the app needs (the MCP token,
 // the push keys) are made once beside the database when the env file doesn't give them, the app's

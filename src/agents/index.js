@@ -1,6 +1,6 @@
 // Which agent this TechTeamUp works with: AGENT in the env file (default hermes). Each adapter is a
 // factory taking { env, ...test options } and returning an object kept to ./contract.js; to add an
-// agent, write src/agents/<name>/index.js and list it here (docs/agent-adapters.md "Adding an agent").
+// agent, write src/agents/<name>/index.js and list it here (https://techteamup.com/docs/agent-adapters/#adding).
 import { CAPABILITIES, defineAgent } from './contract.js';
 import { createHermesAgent, HERMES_CONNECTION } from './hermes/index.js';
 
@@ -20,7 +20,7 @@ export const limitedByRules = (kind) => AGENT_CONNECTIONS[String(kind || '').toL
 export function createAgent(env = process.env, options = {}) {
   const kind = agentKind(env);
   const make = ADAPTERS[kind];
-  if (!make) throw new Error(`AGENT=${kind}: there is no adapter by that name (known: ${Object.keys(ADAPTERS).join(', ')}). docs/agent-adapters.md says how to add one.`);
+  if (!make) throw new Error(`AGENT=${kind}: there is no adapter by that name (known: ${Object.keys(ADAPTERS).join(', ')}). https://techteamup.com/docs/agent-adapters/ says how to add one.`);
   return defineAgent(make({ env, ...options }));
 }
 

@@ -1,4 +1,4 @@
-// Helpers any agent adapter can use (docs/agent-adapters.md): telling an outage from a refusal, reporting
+// Helpers any agent adapter can use (https://techteamup.com/docs/agent-adapters/): telling an outage from a refusal, reporting
 // an outage once, and the one queue for the agent's run slots. Nothing here knows which agent.
 
 // The agent down or restarting (bad gateway, connection refused or reset, no answer in time), as

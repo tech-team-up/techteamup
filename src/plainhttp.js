@@ -1,7 +1,7 @@
 // Passwords sent over plain http from the internet: the login and setup pages say so (views.js
 // plainHttpWarning). The app keeps listening on every address by default (like n8n and Open WebUI)
 // so a new install can be opened from another machine; this is the nudge to put HTTPS in front
-// before it is used from outside (docs/install.md, HTTPS).
+// before it is used from outside (https://techteamup.com/docs/security/#https).
 import net from 'node:net';
 
 // Addresses that never cross the internet: this machine, private networks (RFC 1918, IPv6 unique

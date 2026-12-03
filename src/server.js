@@ -2605,7 +2605,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     }
   });
 
-  // The quick setup after a new install (firstrun.js, setupviews.js, docs/install.md). Before there is
+  // The quick setup after a new install (firstrun.js, setupviews.js, https://techteamup.com/docs/install/). Before there is
   // an account owner it is the only page that works, and only with the one-time setup code; after
   // that it is an admin's, open again any time.
   const setupRoutes = () => {
@@ -2921,7 +2921,7 @@ async function main() {
   // default (Work and Personal; seed/seed.example.json is the made-up company for demos).
   const seedPath = seedPathOf({ env, root: ROOT });
   if (importSeed(db, JSON.parse(fs.readFileSync(seedPath, 'utf8')))) console.log(`seed imported from ${seedPath}`);
-  // The agent that does the work, through its adapter (AGENT, default hermes; docs/agent-adapters.md). Its
+  // The agent that does the work, through its adapter (AGENT, default hermes; https://techteamup.com/docs/agent-adapters/). Its
   // settings are its own (Hermes: AGENT_URL + AGENT_KEY, step labels LABEL_*); what it can't do
   // stays off and the log says so.
   // Outside services and the agent's link: kept in the database, sealed with the app's

@@ -317,7 +317,7 @@ export function sshFetcher({ host, key, timeoutSec = 20, max = 4, spawnImpl = sp
       const old = await run([...base, verb, p], opts);
       if (old.code !== 2) {
         legacy = true;
-        log.log?.(`files: the agent host's file script predates ${verb}64; using ${verb} <path>. Install scripts/files-forced-command.py there (docs/install.md).`);
+        log.log?.(`files: the agent host's file script predates ${verb}64; using ${verb} <path>. Install scripts/files-forced-command.py there (https://techteamup.com/docs/install/#files).`);
         r = old;
       }
     }

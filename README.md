@@ -4,10 +4,11 @@
 
 <p align="center">
   The task workspace for your AI agent.<br>
-  <a href="docs/install.md">Install</a> ·
-  <a href="docs/how-it-works.md">How it works</a> ·
+  <a href="https://techteamup.com/docs/install/">Install</a> ·
+  <a href="https://techteamup.com/docs/how-it-works/">How it works</a> ·
+  <a href="https://techteamup.com/docs/">Docs</a> ·
   <a href="VISION.md">Vision</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
+  <a href="https://techteamup.com/docs/contributing/">Contributing</a>
 </p>
 
 # TechTeamUp
@@ -32,7 +33,7 @@ When the agent needs you, you see exactly what it needs with everything required
 
 ## Your agent stays yours
 
-TechTeamUp never installs anything into your agent or changes it. The agent reaches TechTeamUp through its MCP tools and the rules sent with each run, and TechTeamUp reaches the agent through the agent's own API. An adapter for [Hermes Agent](https://github.com/NousResearch/hermes-agent) ships today; adding another agent is one small module ([docs/agent-adapters.md](docs/agent-adapters.md)).
+TechTeamUp never installs anything into your agent or changes it. The agent reaches TechTeamUp through its MCP tools and the rules sent with each run, and TechTeamUp reaches the agent through the agent's own API. An adapter for [Hermes Agent](https://github.com/NousResearch/hermes-agent) ships today; adding another agent is one small module ([agent adapters](https://techteamup.com/docs/agent-adapters/)).
 
 ## Install
 
@@ -50,20 +51,21 @@ curl -fsSLO https://raw.githubusercontent.com/tech-team-up/techteamup/main/compo
 
 Open the setup link it prints (Docker: `docker compose logs techteamup`). The setup in the browser creates your admin login, connects your agent with a live check, asks where alerts go, and ends with one instruction you paste to your agent so it joins. Everything after the login can be skipped and done later.
 
-Options, updating, backups and HTTPS: [docs/install.md](docs/install.md).
+Options, updating, backups and HTTPS are in the [install guide](https://techteamup.com/docs/install/).
 
 ## Documentation
 
-Full documentation is moving to [techteamup.com](https://techteamup.com). Until it's there, it lives in [docs/](docs/):
+Everything is at [techteamup.com/docs](https://techteamup.com/docs/).
 
-- [How it works](docs/how-it-works.md): tasks, statuses, routines, projects, processes, alerts, workers and run slots.
-- [Install](docs/install.md), [Settings and connections](docs/settings-and-connections.md), [People and access](docs/people-and-access.md)
-- [Agent adapters](docs/agent-adapters.md), for connecting an agent other than Hermes
-- [Security](docs/security.md)
+- [Install](https://techteamup.com/docs/install/) and [connect your agent](https://techteamup.com/docs/connect-your-agent/)
+- [How it works](https://techteamup.com/docs/how-it-works/), with tasks, answers, routines, alerts, Hold all work and Send later
+- [People and access](https://techteamup.com/docs/people-and-access/) and [settings and connections](https://techteamup.com/docs/settings-and-connections/)
+- [Security and HTTPS](https://techteamup.com/docs/security/) and [updating and backups](https://techteamup.com/docs/updating/)
+- [Agent adapters](https://techteamup.com/docs/agent-adapters/), for connecting an agent other than Hermes
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. Read the [vision](VISION.md) first, then [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately ([SECURITY.md](SECURITY.md)).
+Bug reports, ideas and pull requests are welcome. Read the [vision](VISION.md) first, then [contributing](https://techteamup.com/docs/contributing/). Report security problems privately ([SECURITY.md](SECURITY.md)).
 
 ## Licence
 

@@ -3,7 +3,7 @@
 // TechTeamUp never modifies the agent. It talks to it through the agent's own standard API, by way
 // of an adapter, and the agent talks back through TechTeamUp's MCP tools and the rules sent with
 // each run. An adapter is a plain object of async functions, made by a factory in
-// src/agents/<name>/index.js and listed in src/agents/index.js. docs/agent-adapters.md explains every
+// src/agents/<name>/index.js and listed in src/agents/index.js. https://techteamup.com/docs/agent-adapters/ explains every
 // method with the shapes it takes and returns; this file checks an adapter keeps to it.
 //
 // The core is what every agent must do: keep a conversation (session) per task, start a run in it,
@@ -15,9 +15,9 @@ export const REQUIRED = Object.freeze({
   createSession: 'createSession(title, { id }) -> session id. With id (the app picks "ttu-task-<uuid>"), creating the same id twice returns it, never a second session.',
   startRun: 'startRun({ input, sessionId, instructions, idempotencyKey, priority, signal, onWait, onSend, author, urgent }) -> run id. One turn of the agent in that session. The same idempotencyKey never starts two runs.',
   getRun: 'getRun(runId) -> { status, error?, output? }. status: queued | running | completed | failed | cancelled | interrupted | unknown.',
-  streamRun: 'streamRun(runId, onEvent, signal, afterSeq) -> resolves when the stream ends. Calls onEvent for each run event (docs/agent-adapters.md "Run events"), ending with run.<status>.',
+  streamRun: 'streamRun(runId, onEvent, signal, afterSeq) -> resolves when the stream ends. Calls onEvent for each run event (https://techteamup.com/docs/agent-adapters/#events), ending with run.<status>.',
   stopRun: 'stopRun(runId). Safe on a run that has already ended.',
-  messages: 'messages(sessionId) -> the whole conversation, oldest first, as chat messages (docs/agent-adapters.md "Messages").',
+  messages: 'messages(sessionId) -> the whole conversation, oldest first, as chat messages (https://techteamup.com/docs/agent-adapters/#messages).',
 });
 
 // Optional capabilities. Each is offered when the adapter has all of its methods; `gives` is the
@@ -96,13 +96,13 @@ const fn = (v) => typeof v === 'function';
 // doesn't offer, so the app's `adapter.x?.()` guards and `can()` always agree. recentMessages and
 // lastMessage are optional too: without them they are read from messages().
 export function defineAgent(impl) {
-  if (!impl || typeof impl !== 'object') throw new Error('An agent adapter is an object of functions (docs/agent-adapters.md).');
+  if (!impl || typeof impl !== 'object') throw new Error('An agent adapter is an object of functions (https://techteamup.com/docs/agent-adapters/).');
   const id = String(impl.id || '').trim();
   const name = String(impl.name || '').trim();
   if (!/^[a-z][a-z0-9_-]*$/.test(id)) throw new Error('An agent adapter needs an id: lowercase letters, digits, - or _ (e.g. "hermes").');
   if (!name) throw new Error(`The ${id} adapter needs a name to show people (e.g. "Hermes").`);
   const missing = Object.keys(REQUIRED).filter((m) => !fn(impl[m]));
-  if (missing.length) throw new Error(`The ${name} adapter is missing ${missing.join(', ')}: every adapter must have ${Object.keys(REQUIRED).join(', ')} (docs/agent-adapters.md).`);
+  if (missing.length) throw new Error(`The ${name} adapter is missing ${missing.join(', ')}: every adapter must have ${Object.keys(REQUIRED).join(', ')} (https://techteamup.com/docs/agent-adapters/).`);
   const capabilities = new Set();
   for (const [cap, c] of Object.entries(CAPABILITIES)) {
     const have = c.methods.filter((m) => fn(impl[m]));

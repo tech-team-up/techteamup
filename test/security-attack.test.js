@@ -212,7 +212,7 @@ test('attack: a person\'s name is one line, without brackets, wherever it is set
 test('attack: allowing an agent that can\'t carry a per-run key says the member\'s runs rest on its rules, with the docs link', async (t) => {
   const a = await account(t);
   const owner = a.as(await a.login('owner@example.test'));
-  const line = /runs are limited by[^<]*following its rules[\s\S]{0,200}docs\/security\.md#member-runs/i;
+  const line = /runs are limited by[^<]*following its rules[\s\S]{0,200}href="https:\/\/techteamup\.com\/docs\/security\/#member-runs"/i;
   for (const p of ['/admin/people', '/admin/agents']) {
     const html = await (await owner.get(p)).text();
     assert.match(html, line, `${p} explains the limit under the tick`);

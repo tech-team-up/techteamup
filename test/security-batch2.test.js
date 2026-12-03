@@ -256,7 +256,7 @@ test('plain http from a public address: the login and setup pages warn and link 
   assert.equal(await warned('/login', from('203.0.113.7')), true, 'login, public address, http');
   const html = await (await fetch(`${f.base}/login`, { headers: from('203.0.113.7') })).text();
   assert.match(html, /unencrypted/);
-  assert.match(html, /docs\/install\.md#https/);
+  assert.match(html, /href="https:\/\/techteamup\.com\/docs\/security\/#https"/);
   for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.1.20', '172.16.5.4', '100.101.102.103', 'fd12::1', '::1']) {
     assert.equal(await warned('/login', from(ip)), false, `no warning from ${ip}`);
   }
@@ -264,11 +264,8 @@ test('plain http from a public address: the login and setup pages warn and link 
   assert.equal(await warned('/login', {}), false, 'this machine');
 });
 
-test('install docs: the HTTPS section gives the reverse-proxy recipe; compose shows the loopback-only port', () => {
-  const doc = fs.readFileSync(new URL('../docs/install.md', import.meta.url), 'utf8');
-  const https = doc.slice(doc.indexOf('## HTTPS'));
-  assert.match(https, /reverse_proxy 127\.0\.0\.1:3140/);
-  assert.match(https, /unencrypted/);
+test('compose shows the loopback-only port for running behind an HTTPS proxy', () => {
+  // The reverse-proxy recipe itself is on https://techteamup.com/docs/security/#https.
   const compose = fs.readFileSync(new URL('../compose.yaml', import.meta.url), 'utf8');
   assert.match(compose, /^\s+- "3140:3140"/m, 'the published port stays');
   assert.match(compose, /^\s+# - "127\.0\.0\.1:3140:3140"/m);

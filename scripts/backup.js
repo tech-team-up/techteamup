@@ -1,6 +1,6 @@
 // Nightly online backup of the app database; keeps the newest 14. The database only: never the
 // encryption key beside it (encryption.key), so a backup that goes astray can't open the connected
-// services' keys sealed in it. Keep a copy of the key somewhere else (docs/install.md). Backups are
+// services' keys sealed in it. Keep a copy of the key somewhere else (https://techteamup.com/docs/updating/#backups). Backups are
 // readable by this user only.
 import Database from 'better-sqlite3';
 import fs from 'node:fs';

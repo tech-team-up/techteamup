@@ -1,5 +1,5 @@
 # Dependency update pull requests (GitHub Dependabot). Security alerts for the same packages are a
-# repository setting (docs/security.md "Scanning on the public repository").
+# repository setting (https://techteamup.com/docs/security/#scanning).
 version: 2
 updates:
   - package-ecosystem: npm

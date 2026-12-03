@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { seedPathOf } from '../src/firstrun.js';
 
-// Which seed file a new install starts from (docs/install.md "Workspaces to start with"): SEED_PATH,
+// Which seed file a new install starts from (https://techteamup.com/docs/install/#seed): SEED_PATH,
 // else seed.json in THIS install's config folder, else the plain default. A second install made with
 // `install.sh --name other` must never read the first install's ~/.config/techteamup/seed.json.
 
