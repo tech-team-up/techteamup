@@ -1,4 +1,4 @@
-/* global window, document, AudioBufferSourceNode, innerHeight */
+/* global window, document, AudioBufferSourceNode, innerHeight, history */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -21,7 +21,8 @@ const CHROME = '/usr/bin/google-chrome';
 // search -> Projects -> Back, mid-call, with one socket throughout, no gap in the microphone and the
 // voice still playing; the address bar and title follow; the strip never covers the message box (with
 // the keyboard up too); a tap opens and folds what's been said; a drag moves the bar, and the next call
-// starts where it was left; Back straight after the call starts keeps the call. SHOTS_DIR=... saves screenshots of each step.
+// starts where it was left; Back steps through the pages opened during the call and stops at the page it
+// started on instead of leaving it. SHOTS_DIR=... saves screenshots of each step.
 // (The microphone measure starts once it is sending: Chrome's fake microphone takes a moment to start.)
 
 // A stand-in voice service: a WebSocket server written out by hand (the app has no WebSocket library).
@@ -172,6 +173,9 @@ for (const [name, device] of Object.entries(devices)) {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.text()) && errors.push(m.text()));
+    // The browser's own Back: one step of the whole history, the frame's included. (Playwright's goBack
+    // jumps between the top page's own entries, which no real Back button does.)
+    const back = () => page.evaluate(() => history.back());
     const tap = (loc) => (device.hasTouch ? loc.tap() : loc.click());
     const frameEl = page.locator('iframe.call-frame');
     const inFrame = page.frameLocator('iframe.call-frame');
@@ -253,7 +257,7 @@ for (const [name, device] of Object.entries(devices)) {
     // 3. Search: the search box, a result.
     // On a phone a task fills the screen: search is on the list pages, so back to the list first.
     if (!(await inFrame.locator('[data-search]:visible').count())) {
-      await page.goBack();
+      await back();
       await waitFor(async () => !/\/t\/SC-1/.test(page.url()), 10000, 'back to the list');
     }
     await tap(inFrame.locator('[data-search]:visible').first());
@@ -284,7 +288,7 @@ for (const [name, device] of Object.entries(devices)) {
     await shot(page, '6-projects');
 
     // 5. Back goes back through the pages, the call stays.
-    await page.goBack();
+    await back();
     await waitFor(async () => !/\/projects/.test(page.url()), 10000, 'Back');
     await page.waitForTimeout(1000);
     const t1 = Date.now();
@@ -335,18 +339,35 @@ for (const [name, device] of Object.entries(devices)) {
     await waitFor(async () => (await bar.getAttribute('data-state')) === 'listening', 20000, 'the task call connects');
     await waitFor(() => page.evaluate(() => document.documentElement.classList.contains('call-framed')), 10000, 'framed');
     assert.match(await bar.locator('.cb-task').textContent(), /Van hire/);
-    // Back straight away (nothing opened in the frame yet): the page before shows, the call stays.
+    // Back from the page the call started on stops there (it would leave the call): the bar says so,
+    // the call carries on. Pages opened since are stepped back through as usual.
     const sockets = st.sockets;
-    await page.goBack();
-    await waitFor(async () => !/\/t\/SC-1/.test(page.url()), 10000, 'Back shows the page before');
-    await page.waitForTimeout(1500);
-    assert.equal(await bar.getAttribute('data-state') !== 'ended', true, 'the call is still on after Back');
+    const startUrl = page.url();
+    await back();
+    await waitFor(async () => /Hang up to go back further/.test(await bar.locator('.cb-state').textContent()), 5000, 'the bar says Back stops here');
+    await back();
+    await page.waitForTimeout(1200);
+    assert.equal(page.url(), startUrl, 'still on the page the call started on');
     assert.equal(st.sockets, sockets, 'on the same socket');
     assert.equal(st.open, 1);
-    await page.goBack();
+    await tap(inFrame.locator('a[href="/overview"]:visible, a.back:visible').first());
+    await waitFor(async () => page.url() !== startUrl, 10000, 'a page opened in the frame');
+    const second = page.url();
     await page.waitForTimeout(800);
-    assert.equal(st.sockets, sockets, 'and after a second Back');
-    assert.ok(await bar.count(), 'the bar is still there');
+    if (!/\/overview/.test(second)) {
+      await tap(inFrame.locator('a[href="/overview"]:visible').first());
+      await waitFor(async () => /\/overview/.test(page.url()), 10000, 'Overview');
+      await page.waitForTimeout(800);
+      await back();
+      await waitFor(async () => page.url() === second, 10000, `Back from Overview to ${second} (at ${page.url()})`);
+    }
+    await back();
+    await waitFor(async () => page.url() === startUrl, 10000, `Back to the page the call started on (at ${page.url()})`);
+    await back();
+    await page.waitForTimeout(1200);
+    assert.equal(page.url(), startUrl, 'and no further');
+    assert.equal(st.sockets, sockets, 'the same socket throughout');
+    await waitFor(async () => /Hang up to go back further/.test(await bar.locator('.cb-state').textContent()), 5000, 'said again');
     await tap(bar.locator('.cb-end'));
     await waitFor(async () => !(await bar.count()), 5000, 'the bar goes');
     // Another Call, tapped inside the frame this time: still rings from the page above.
