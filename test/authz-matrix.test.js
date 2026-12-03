@@ -17,7 +17,7 @@ const VOICE = 'voice-key-for-tests';
 
 // Paths anyone may load (the login page and what the installed app needs) and paths that check a
 // key of their own instead of the login.
-const OPEN = [/^\/login$/, /^\/api\/version$/, /^\/healthz$/, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/];
+const OPEN = [/^\/login$/, /^\/forgot$/, /^\/reset\//, /^\/api\/version$/, /^\/healthz$/, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/];
 const KEYED = {
   mcp: [/^\/mcp$/, /^\/api\/slots\/routine/, /^\/api\/urgent/, /^\/files\//],
   urgent: [/^\/api\/urgent/],

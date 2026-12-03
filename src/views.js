@@ -1840,7 +1840,7 @@ export function filesPage({ task, list, resolve }) {
 // to fix it.
 export const plainHttpWarning = (plain) => (plain ? '<p class="warn" role="alert" data-plain-http>This page was opened over plain http from the internet, so a password typed here travels unencrypted and can be read on the way. Put HTTPS in front of the app first: <a href="https://techteamup.com/docs/security/#https" target="_blank" rel="noopener">techteamup.com/docs/security</a>.</p>' : '');
 
-export function loginPage({ error = '', next = '/', email = '', noOwner = false, plain = false }) {
+export function loginPage({ error = '', next = '/', email = '', noOwner = false, plain = false, mailOn = false }) {
   return `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -1864,8 +1864,57 @@ ${themeBoot()}
     ${error ? `<p class="warn" role="alert">${esc(error)}</p>` : ''}
     <button class="btn primary">Sign in</button>
   </form>
+  ${noOwner ? '' : mailOn ? '<p class="login-alt"><a href="/forgot">Forgot your password?</a></p>' : '<p class="login-alt">Forgot your password? Ask an admin to set a new one (Admin settings, People).</p>'}
 </main>
 </body></html>`;
+}
+
+// Forgot password (Email connected): asks for the email, then says a link is on its way if that
+// email has a login. Without Email: says who can help.
+function doorPage(title, inner, plain = false) {
+  return `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+${themeBoot()}
+<meta name="color-scheme" content="light dark">
+<title>${esc(title)} · TechTeamUp</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/brand/ttu-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="stylesheet" href="${asset('app.css')}">
+</head><body class="p-login">
+<main class="login">
+  <img class="login-logo only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="200">
+  <img class="login-logo only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="200">
+  ${plainHttpWarning(plain)}
+  ${inner}
+</main>
+</body></html>`;
+}
+export function forgotPage({ mailOn = false, email = '', sent = '', error = '', plain = false }) {
+  if (!mailOn) return doorPage('Forgot password', '<h1 class="login-h">Forgot your password?</h1><p class="login-alt">Ask an admin of this workspace to set a new one for you (Admin settings, People). Emailed reset links need Email connected in Admin settings, Connections.</p><p class="login-alt"><a href="/login">Back to sign in</a></p>', plain);
+  if (sent) return doorPage('Forgot password', `<h1 class="login-h">Check your email</h1><p class="login-alt">If ${esc(sent)} has a login here, a link to set a new password is on its way. It works for an hour.</p><p class="login-alt"><a href="/login">Back to sign in</a></p>`, plain);
+  return doorPage('Forgot password', `<h1 class="login-h">Forgot your password?</h1>
+  <form method="post" action="/forgot" class="login-form">
+    <label>Email<input name="email" type="email" autocomplete="username" value="${esc(email)}" required autofocus></label>
+    ${error ? `<p class="warn" role="alert">${esc(error)}</p>` : ''}
+    <button class="btn primary">Email me a link</button>
+  </form>
+  <p class="login-alt"><a href="/login">Back to sign in</a></p>`, plain);
+}
+// Setting a password from an emailed link (a reset, or an invite).
+export function resetPage({ token = '', email = '', invite = false, expired = false, error = '' }) {
+  if (expired) return doorPage('Set a password', `<h1 class="login-h">That link has expired</h1><p class="login-alt">${esc(error || 'It may have been used already, or be too old.')} Ask for a new one from Forgot your password, or ask an admin.</p><p class="login-alt"><a href="/forgot">Forgot your password?</a></p>`);
+  return doorPage('Set a password', `<h1 class="login-h">${invite ? 'Set your password' : 'Set a new password'}</h1>
+  <form method="post" action="/reset/${esc(token)}" class="login-form">
+    <input type="email" name="email" value="${esc(email)}" autocomplete="username" readonly hidden>
+    <p class="login-alt">For ${esc(email)}</p>
+    <label>New password<input name="password" type="password" autocomplete="new-password" minlength="12" required autofocus aria-describedby="pw-rule"><span class="login-alt" id="pw-rule">At least 12 characters.</span></label>
+    <label>Confirm new password<input name="again" type="password" autocomplete="new-password" minlength="12" required></label>
+    ${error ? `<p class="warn" role="alert">${esc(error)}</p>` : ''}
+    <button class="btn primary">${invite ? 'Set it and sign in' : 'Save and sign in'}</button>
+  </form>
+  <p class="login-alt"><a href="/login">Back to sign in</a></p>`);
 }
 
 // --- People -------------------------------------------------------------------------------
@@ -1918,8 +1967,9 @@ const agentLimit = (a) => (a.ruleLimited ? `<span class="agent-limit">Their runs
 // People and access (admins): who can sign in, what each person sees and which agents they may use,
 // and who each workspace's new tasks go to.
 const ASSIGN_WORDS = { agent: 'An agent', person: 'A person', both: 'An agent or a person' };
-export function peoplePage({ people, agents, brands, processes, functions, me, error = '' }) {
-  const err = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : '';
+export function peoplePage({ people, agents, brands, processes, functions, me, error = '', mailOn = false, sent = null }) {
+  const sentTo = sent ? people.find((p) => p.id === sent) : null;
+  const err = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : sentTo ? `<p class="set-msg set-ok" role="status">Emailed ${esc(sentTo.email)} a link to set a new password.</p>` : '';
   const ownerP = people.find((p) => p.is_owner);
   const byFn = new Map();
   for (const pr of processes) byFn.set(pr.function, [...(byFn.get(pr.function) || []), pr]);
@@ -1938,13 +1988,14 @@ export function peoplePage({ people, agents, brands, processes, functions, me, e
       </form>
       <details class="ppl-more"><summary>${p.is_owner || p.id === me?.id ? 'New password' : `New password, or remove ${esc(p.label)}`}</summary>
         <form method="post" action="/people/${p.id}/password" class="ppl-line"><label>New password<input type="password" name="password" minlength="12" autocomplete="new-password" required></label><button class="btn secondary">Set it</button></form>
+        ${p.id === me?.id ? '' : mailOn ? `<form method="post" action="/people/${p.id}/reset-link" class="ppl-line"><button class="btn secondary">Email ${esc(p.label)} a link to set a new password</button></form>` : '<p class="set-note">Or connect Email (Admin settings, Connections) to email people a link to set their own.</p>'}
         ${p.is_owner || p.id === me?.id ? '' : `<form method="post" action="/people/${p.id}/remove" class="ppl-remove"><button class="btn secondary danger">Remove ${esc(p.label)}</button><span class="set-note">Their tasks go back to their owners or to ${esc(ownerP?.label || 'the account owner')}.</span></form>`}
       </details></section>`;
   };
   return `${err}
   <section class="set-card"><h2 class="sec-h">Add a person</h2>
-    <form method="post" action="/people" class="ppl-line ppl-add"><label>Name<input name="name" maxlength="60" required></label><label>Email<input type="email" name="email" required autocomplete="off"></label><label>Password<input type="password" name="password" minlength="12" required autocomplete="new-password"></label><label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>${agents.length ? `<label class="set-check"><input type="checkbox" name="agent" value="${agents[0].id}"><span>May use ${esc(agents[0].name)}${agentLimit(agents[0])}</span></label>` : ''}<button class="btn primary">Add</button></form>
-    <p class="set-note">Share the email and password with them yourself. A member sees only what you tick on their card, and uses no agent until you allow one.</p>
+    <form method="post" action="/people" class="ppl-line ppl-add"><label>Name<input name="name" maxlength="60" required></label><label>Email<input type="email" name="email" required autocomplete="off"></label>${mailOn ? '<label><span>Password <i>(optional)</i></span><input type="password" name="password" minlength="12" autocomplete="new-password" placeholder="Leave blank to email an invite"></label>' : '<label>Password<input type="password" name="password" minlength="12" required autocomplete="new-password"></label>'}<label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>${agents.length ? `<label class="set-check"><input type="checkbox" name="agent" value="${agents[0].id}"><span>May use ${esc(agents[0].name)}${agentLimit(agents[0])}</span></label>` : ''}<button class="btn primary">Add</button></form>
+    <p class="set-note">${mailOn ? 'Leave the password blank and they get an email with a link to set their own (it works for a week). If you set one, share it with them yourself.' : 'Share the email and password with them yourself. Connect Email (Admin settings, Connections) to invite people by email instead.'} A member sees only what you tick on their card, and uses no agent until you allow one.</p>
   </section>
   ${people.map(personCard).join('')}
   <p class="set-note">Who each workspace's new tasks go to is on the <a href="/admin/new-tasks">New tasks</a> tab.</p>`;
@@ -1964,7 +2015,7 @@ const errorRow = (g, withPill = true) =>
 
 // My settings (quiet hours and everything a person decides for themselves): name,
 // which alerts reach them and how, quiet hours, and how closely they follow tasks they watch.
-export function settingsPage({ me = null, prefs, quietNow = false, saved = false, tested = '', error = '', telegramOn = false, kinds = {}, whens = {}, follows = {}, devices = [], admin = false }) {
+export function settingsPage({ me = null, prefs, quietNow = false, saved = false, tested = '', error = '', telegramOn = false, emailOn = false, kinds = {}, whens = {}, follows = {}, devices = [], admin = false }) {
   const quiet = prefs.quiet;
   const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
     .map((d, i) => `<label class="set-day"><input type="checkbox" name="days" value="${i + 1}"${quiet.days.includes(i + 1) ? ' checked' : ''}><span>${d}</span></label>`)
@@ -1980,6 +2031,10 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
     ? `<fieldset class="set-group"><legend>Telegram</legend><div class="set-radios">${radios('tg_when', whens, prefs.telegram.when)}</div></fieldset>
       <label class="set-field">Your Telegram chat ID<input name="tg_chat" inputmode="numeric" autocomplete="off" value="${esc(prefs.telegram.chat)}" placeholder="e.g. 123456789"${chatBad ? ' aria-invalid="true"' : ''}><span class="set-note">Message the bot once in Telegram, then ask @userinfobot for your ID.</span></label>`
     : `<p class="set-note set-off">Telegram alerts are off for everyone: ${admin ? '<a href="/admin/connections">connect Telegram</a> in Admin settings to use them' : 'an admin connects Telegram in Admin settings to turn them on'}.</p><input type="hidden" name="tg_when" value="${esc(prefs.telegram.when)}"><input type="hidden" name="tg_chat" value="${esc(prefs.telegram.chat)}">`;
+  const emailWhen = prefs.email?.when || 'backup';
+  const email = emailOn
+    ? `<fieldset class="set-group"><legend>Email${me?.email ? ` (to ${esc(me.email)})` : ''}</legend><div class="set-radios">${radios('email_when', whens, emailWhen)}</div></fieldset>`
+    : `<p class="set-note set-off">Email alerts are off for everyone: ${admin ? '<a href="/admin/connections#c-email">connect Email</a> in Admin settings to use them' : 'an admin connects Email in Admin settings to turn them on'}.</p><input type="hidden" name="email_when" value="${esc(emailWhen)}">`;
   return `<div class="widepage"><h1 class="headline">My settings</h1>
   <form method="post" action="/settings" class="set-form my-settings"><input type="hidden" name="my" value="1">
     ${me ? `<section class="set-card" aria-labelledby="set-me-h"><h2 class="sec-h" id="set-me-h">You</h2>
@@ -1991,6 +2046,7 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
       <p class="set-note">Urgent requests (a code or a confirm-now) always reach you. ${deviceLine}</p>
       <div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications on this device</button></div>
       ${telegram}
+      ${email}
       <div><button class="btn secondary" formaction="/settings/test-alert" formnovalidate>Send me a test alert</button></div>
     </section>
     <section class="set-card set-quiet" aria-labelledby="set-quiet-h"><h2 class="sec-h" id="set-quiet-h">Quiet hours</h2>
@@ -2086,9 +2142,15 @@ export function connectionCard(c, { action, people = null }) {
 
 // host: this server's CPU, memory and GPU in one line, and what fits it per feature (capability.js),
 // shown on the cards whose services run on your own server.
-export function connectionsPage({ list, host = '', fit = {} }) {
+// addons: readers of the agent's own machine set in the server's env file, listed so they are known.
+export function connectionsPage({ list, host = '', fit = {}, addons = [] }) {
   const card = (c) => ({ ...c, host: fit[c.key] ? `${host} ${fit[c.key]}`.trim() : '' });
-  return `<p class="set-note admin-lead">Outside services the app's features use. Keys are kept encrypted and never shown again.</p>${list.map((c) => connectionCard(card(c), { action: `/admin/connections/${encodeURIComponent(c.key)}` })).join('')}`;
+  const extra = addons.length
+    ? `<section class="set-card svc" id="c-addons"><div class="svc-head"><h2 class="sec-h">Add-ons on the agent's machine</h2></div>
+    <p class="svc-gives">Extras for an agent running on its own server. Each reads one thing from that machine over SSH, with its own read-only key and a small program there. They are set in the server's env file, not here, and most installs leave them off. <a href="https://techteamup.com/docs/settings-and-connections/#add-ons" target="_blank" rel="noopener">How to set them up</a></p>
+    <ul class="svc-addons">${addons.map((a) => `<li><span class="svc-addon"><b>${esc(a.name)}</b><span class="set-note">${esc(a.what)} <code>${esc(a.key)}</code></span></span>${a.on ? '<span class="pill h-ok"><i></i>On</span>' : '<span class="pill h-none"><i></i>Off</span>'}</li>`).join('')}</ul></section>`
+    : '';
+  return `<p class="set-note admin-lead">Outside services the app's features use. Each feature shows in the app before it is set up and says what it needs. Keys are kept encrypted and never shown again.</p>${list.map((c) => connectionCard(card(c), { action: `/admin/connections/${encodeURIComponent(c.key)}` })).join('')}${extra}`;
 }
 
 // The agents work is done by, how each is connected, and who may use it.

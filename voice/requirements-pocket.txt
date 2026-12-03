@@ -1,7 +1,6 @@
-# The call voice (voice/tts_pocket.py) in its own virtualenv, voice/.venv-pocket: Pocket TTS on
-# PyTorch 2.6 + CUDA 12.4, the last build that still runs on the GTX 1060 (sm_61). setup.sh installs it.
---extra-index-url https://download.pytorch.org/whl/cu124
-torch==2.6.0+cu124
-torchaudio==2.6.0+cu124
+# The call voice (voice/tts_pocket.py) in its own virtualenv, voice/.venv-pocket: Pocket TTS on the
+# current PyTorch. setup.sh installs it: the CUDA build with a current NVIDIA GPU, the CPU build of the
+# same version without one, and pascal-gpu.pins (PyTorch 2.6) on an older Pascal card.
+torch==2.15.0
 pocket-tts==4.0.1
 numpy>=2.5.5,<3

@@ -99,7 +99,7 @@ test('connections: moved from env once, sealed in the database, never shown; con
 });
 
 test('the built-in connections: each has fields, env names and a live test that says why it failed', async () => {
-  assert.deepEqual(SERVICES.map((s) => s.key), ['telegram', 'voice', 'transcribe']);
+  assert.deepEqual(SERVICES.map((s) => s.key), ['telegram', 'email', 'files', 'voice', 'transcribe']);
   const fetchImpl = async (url, opts = {}) => {
     const u = String(url);
     if (u.includes('/getMe')) return new Response(JSON.stringify(u.includes('botgood') ? { ok: true, result: { username: 'ttu_bot' } } : { ok: false }), { status: u.includes('botgood') ? 200 : 401 });

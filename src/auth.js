@@ -27,7 +27,7 @@ export const hashPassword = (pw) => argon2.hash(pw, { type: argon2.argon2id });
 // Paths that work without a login: the MCP endpoint and routine runs asking for a run slot
 // (each checks its own Bearer token), the
 // version check, and what the login page and installed app need to load.
-const PUBLIC = [/^\/login$/, /^\/mcp$/, /^\/api\/slots\/routine(\/beat|\/release)?$/, /^\/api\/urgent(\/\d+(\/(cancel|report))?)?$/, /^\/api\/version$/, /^\/api\/voice\//, /^\/healthz$/, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/, /^\/static\//, /^\/fonts\//];
+const PUBLIC = [/^\/login$/, /^\/forgot$/, /^\/reset\/[A-Za-z0-9_-]{20,100}$/, /^\/mcp$/, /^\/api\/slots\/routine(\/beat|\/release)?$/, /^\/api\/urgent(\/\d+(\/(cancel|report))?)?$/, /^\/api\/version$/, /^\/api\/voice\//, /^\/healthz$/, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/, /^\/static\//, /^\/fonts\//];
 // Requests from page scripts get a 401 instead of a redirect to the login page.
 const API = [/^\/api\/errors$/, /^\/api\/usage$/, /^\/api\/hold$/, /^\/files\//, /^\/live-list$/, /^\/events$/, /^\/inbox$/, /^\/ask(\/|$)/, /^\/later(\/|$)/, /^\/push\//, /^\/urgent$/, /^\/u\/\d+\/answer$/, /\/(partial|pane|live|message)$/];
 
@@ -62,11 +62,31 @@ export function setOwner(db, email, password) {
   });
 }
 
-// A new person (an admin adds them): their own login, admin or member.
-export async function addPerson(db, { email, name = '', role = 'member', password }) {
-  checkPassword(password);
+// A new person (an admin adds them): their own login, admin or member. invite: no password yet (the
+// person sets their own from an emailed link, makeLink 'invite'): a random one nobody knows meanwhile.
+export async function addPerson(db, { email, name = '', role = 'member', password, invite = false }) {
+  if (!invite) checkPassword(password);
   if (!validEmail(email)) throw new Error('A valid email is required.');
-  return insertPerson(db, { email, name, role, passHash: await hashPassword(password) });
+  return insertPerson(db, { email, name, role, passHash: await hashPassword(invite ? crypto.randomBytes(32).toString('base64url') : password) });
+}
+
+// Links that let a person set their own password, sent by email (the Email connection): 'reset'
+// (Forgot password, or an admin's Email a reset link) lasts an hour, 'invite' (a new person) a week.
+// Kept hashed; one use; a new link of either kind replaces the person's earlier ones.
+export const LINK_MS = { reset: 60 * 60_000, invite: 7 * DAY };
+export function makeLink(db, userId, kind = 'reset', at = Date.now()) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  db.transaction(() => {
+    db.prepare('DELETE FROM password_links WHERE user_id = ?').run(userId);
+    db.prepare('INSERT INTO password_links (token_hash, user_id, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?)').run(sha(token), userId, kind, at, at + LINK_MS[kind]);
+  })();
+  return token;
+}
+// The link's row while it can still be used, else null.
+export function linkOf(db, token, at = Date.now()) {
+  if (!/^[A-Za-z0-9_-]{20,100}$/.test(String(token || ''))) return null;
+  const r = db.prepare('SELECT l.*, u.email FROM password_links l JOIN users u ON u.id = l.user_id WHERE l.token_hash = ?').get(sha(token));
+  return r && r.expires_at > at ? r : null;
 }
 
 // A person's new password (an admin resets it): signs out their devices.
@@ -106,7 +126,7 @@ export function createAuth({ db, log = console, delayMs = 1000, now = () => Date
   // Failed tries, per visitor address and per account. A try is counted from the moment it starts
   // (pending), so tries sent all at once can't each get a password check before the lock; old
   // entries are let go, so the maps never grow without end.
-  function limiter(limit, what) {
+  function limiter(limit, what, label = 'login') {
     const map = new Map(); // key -> { times: [], lockedUntil, pending }
     let prunedAt = 0;
     const fresh = (f) => (f.times = f.times.filter((t) => t > now() - WINDOW_MS));
@@ -146,7 +166,7 @@ export function createAuth({ db, log = console, delayMs = 1000, now = () => Date
         if (f.times.length >= limit) {
           f.lockedUntil = now() + LOCK_MS;
           f.times = [];
-          log.log(`login locked for ${what === 'address' ? key : 'an account'} after ${limit} failed attempts`);
+          log.log(`${label} locked for ${what === 'address' ? key : 'an account'} after ${limit} ${label === 'login' ? 'failed attempts' : 'requests'}`);
         }
       },
       // A try that never got as far as a check (refused by the other lock).
@@ -236,6 +256,48 @@ export function createAuth({ db, log = console, delayMs = 1000, now = () => Date
     return { ok: true };
   }
 
+  // A person setting their password from an emailed link: checked, saved, every other link and
+  // session of theirs ended, and this device signed in.
+  async function useLink(req, res, token, password) {
+    const wait = byAddress.begin(req.ip || 'unknown');
+    if (wait) return tooMany(wait);
+    const link = linkOf(db, token, now());
+    byAddress.end(req.ip || 'unknown', !!link);
+    if (!link) return { ok: false, status: 400, error: 'That link has expired or has already been used. Ask for a new one.' };
+    try {
+      checkPassword(password);
+    } catch (e) {
+      return { ok: false, status: 400, error: e.message };
+    }
+    const hash = await hashPassword(String(password));
+    const t = crypto.randomBytes(32).toString('base64url');
+    const done = db.transaction(() => {
+      if (!db.prepare('DELETE FROM password_links WHERE token_hash = ?').run(sha(token)).changes) return false;
+      db.prepare('DELETE FROM password_links WHERE user_id = ?').run(link.user_id);
+      db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(hash, link.user_id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(link.user_id);
+      db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha(t), link.user_id, now(), now() + SESSION_MS);
+      return true;
+    })();
+    if (!done) return { ok: false, status: 400, error: 'That link has already been used. Ask for a new one.' };
+    log.log(`password set from a ${link.kind} link for person ${link.user_id}`);
+    cookie(res, t, SESSION_MS);
+    return { ok: true };
+  }
+  // Forgot password: at most 5 asks from one address and 3 for one email in 15 minutes. Whether the
+  // email has a login is never said; the answer always reads the same.
+  const forgotByAddress = limiter(5, 'address', 'Forgot password');
+  const forgotByEmail = limiter(3, 'account', 'Forgot password');
+  function forgotAllowed(req, email) {
+    const ip = req.ip || 'unknown';
+    const who = String(email || '').trim().toLowerCase();
+    if (forgotByAddress.begin(ip)) return false;
+    forgotByAddress.end(ip, false);
+    if (forgotByEmail.begin(who)) return false;
+    forgotByEmail.end(who, false);
+    return true;
+  }
+
   function logout(req, res) {
     const token = parseCookies(req.headers.cookie)[cookieName(COOKIE)];
     if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha(token));
@@ -287,7 +349,7 @@ export function createAuth({ db, log = console, delayMs = 1000, now = () => Date
       return next();
     }
     if (PUBLIC.some((r) => r.test(p))) {
-      if (p === '/login' && req.method === 'POST' && !sameOrigin(req)) return res.status(403).type('text').send('Forbidden');
+      if ((p === '/login' || p === '/forgot' || p.startsWith('/reset/')) && req.method === 'POST' && !sameOrigin(req)) return res.status(403).type('text').send('Forbidden');
       return next();
     }
     // The assistant fetches files (e.g. the owner's uploads) with its MCP Bearer token.
@@ -311,7 +373,7 @@ export function createAuth({ db, log = console, delayMs = 1000, now = () => Date
     next();
   }
 
-  return { middleware, login, logout, session, hasOwner, sameOrigin, tryStart, tryEnd, tracked: () => byAddress.size() + byAccount.size() };
+  return { middleware, login, logout, session, hasOwner, sameOrigin, tryStart, tryEnd, useLink, forgotAllowed, tracked: () => byAddress.size() + byAccount.size() };
 }
 
 // Only same-site paths after login (never another host).

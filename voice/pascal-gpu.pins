@@ -1,0 +1,9 @@
+# The call voice on an older NVIDIA Pascal card (compute capability 6.x, e.g. a GTX 1060): PyTorch 2.6
+# + CUDA 12.4 is the last build that still runs there. setup.sh uses this file instead of
+# requirements-pocket.txt only when it finds such a card. The known PyTorch 2.6 advisories and why
+# they are accepted for this one case are in README.md ('PyTorch on a Pascal card').
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
+torchaudio==2.6.0+cu124
+pocket-tts==4.0.1
+numpy>=2.5.5,<3

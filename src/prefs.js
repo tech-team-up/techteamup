@@ -6,6 +6,8 @@
 //   telegram       how: app notifications on every device they turned them on, and Telegram as well
 //                  ('always'), only when app notifications have not reached them lately ('backup'),
 //                  or never ('off'); with their own chat ID. Needs the Telegram connection.
+//   email          the same choice for email (backup by default), to their own sign-in address.
+//                  Needs the Email connection.
 //   follow         how closely they follow tasks they watch: every update, status changes, or only
 //                  when one is finished.
 // Stored in user_prefs (quiet.js has the table and the account owner's row 0). Missing values read as
@@ -22,6 +24,7 @@ export const TELEGRAM_WHEN = Object.freeze({
   always: 'Always, as well as app notifications',
   off: 'Never',
 });
+export const EMAIL_WHEN = TELEGRAM_WHEN;
 export const FOLLOW = Object.freeze({
   all: 'Every update',
   status: 'When its status changes',
@@ -30,6 +33,7 @@ export const FOLLOW = Object.freeze({
 export const DEFAULT_PREFS = Object.freeze({
   alerts: Object.freeze({ needs: true, review: true, messages: true }),
   telegram: Object.freeze({ chat: '', when: 'backup' }),
+  email: Object.freeze({ when: 'backup' }),
   follow: 'status',
 });
 
@@ -41,6 +45,7 @@ export function readPrefs(db, userId = null) {
     quiet: readQuiet(db, userId),
     alerts,
     telegram: { chat: String(p.telegram?.chat || ''), when: TELEGRAM_WHEN[p.telegram?.when] ? p.telegram.when : DEFAULT_PREFS.telegram.when },
+    email: { when: EMAIL_WHEN[p.email?.when] ? p.email.when : DEFAULT_PREFS.email.when },
     follow: FOLLOW[p.follow] ? p.follow : DEFAULT_PREFS.follow,
   };
 }
@@ -58,9 +63,11 @@ export function savePrefs(db, userId, input = {}) {
   if (chat && !validChat(chat)) throw bad('A Telegram chat ID is a number, like 123456789.');
   const when = String(input.telegram?.when || DEFAULT_PREFS.telegram.when);
   if (!TELEGRAM_WHEN[when]) throw bad('Pick when Telegram is used.');
+  const emailWhen = String(input.email?.when || readPrefs(db, userId).email.when);
+  if (!EMAIL_WHEN[emailWhen]) throw bad('Pick when email is used.');
   const follow = String(input.follow || DEFAULT_PREFS.follow);
   if (!FOLLOW[follow]) throw bad('Pick how closely to follow tasks you watch.');
-  const p = { ...readPrefsRaw(db, userId), quiet, alerts, telegram: { chat, when }, follow };
+  const p = { ...readPrefsRaw(db, userId), quiet, alerts, telegram: { chat, when }, email: { when: emailWhen }, follow };
   writePrefsRaw(db, userId, p);
   return readPrefs(db, userId);
 }

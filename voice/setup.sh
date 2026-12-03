@@ -50,17 +50,22 @@ if ! sha256sum -c --quiet models.sha256; then
 fi
 .venv/bin/python -c "from faster_whisper import WhisperModel; import os; WhisperModel(os.environ.get(\"VOICE_STT_MODEL\", \"small.en\"), device=\"cpu\", compute_type=\"int8\", download_root=\"models\")"
 # The call voice, Pocket TTS, in its own virtualenv (PyTorch, with its CUDA libraries on a GPU
-# server; see requirements-pocket.txt). Its model and the peter_yearsley voice download on first start.
+# server; see requirements-pocket.txt and pascal-gpu.pins). Its model and the peter_yearsley voice download on first start.
 U=$(command -v uv || echo "$HOME/.local/bin/uv")
 # No uv on this machine: use one installed into the service's own virtualenv (it fetches Python 3.12
 # itself when the machine has another version).
 [ -x "$U" ] || { .venv/bin/pip install --quiet uv; U=.venv/bin/uv; }
 [ -x .venv-pocket/bin/python ] || "$U" venv -q -p 3.12 .venv-pocket
-if [ "$VOICE_GPU" = 1 ]; then
-  "$U" pip install -q --python .venv-pocket/bin/python --index-strategy unsafe-best-match -r requirements-pocket.txt
+# An older Pascal card (compute capability 6.x) needs PyTorch 2.6, the last build that runs there.
+CAP=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d ' ' || true)
+if [ "$VOICE_GPU" = 1 ] && [ "${CAP%%.*}" = 6 ]; then
+  echo "Pascal card (compute capability $CAP): the call voice uses PyTorch 2.6 (pascal-gpu.pins)."
+  "$U" pip install -q --python .venv-pocket/bin/python --index-strategy unsafe-best-match -r pascal-gpu.pins
+elif [ "$VOICE_GPU" = 1 ]; then
+  "$U" pip install -q --python .venv-pocket/bin/python -r requirements-pocket.txt
 else
   # The same PyTorch release, CPU build (no CUDA libraries to download).
-  sed -e 's#/whl/cu[0-9]*#/whl/cpu#' -e 's/+cu[0-9]*/+cpu/' requirements-pocket.txt > .requirements-pocket-cpu.txt
+  { echo "--extra-index-url https://download.pytorch.org/whl/cpu"; sed -E 's/^(torch|torchaudio)==([0-9.]+)$/\1==\2+cpu/' requirements-pocket.txt; } > .requirements-pocket-cpu.txt
   "$U" pip install -q --python .venv-pocket/bin/python --index-strategy unsafe-best-match -r .requirements-pocket-cpu.txt
   rm -f .requirements-pocket-cpu.txt
 fi

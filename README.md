@@ -39,7 +39,7 @@ When the agent needs you, you see exactly what it needs with everything required
 - **Overview, projects and processes**: every workspace's projects, what's coming up, and each recurring process drawn as a map with its gaps.
 - **People and agents**: each task has one owner, one worker (a person or an agent) and any watchers. Admins choose who sees which workspaces and processes, and who may use which agent.
 - **Alerts your way**: phone and desktop notifications, Telegram, quiet hours, urgent codes and confirmations that need an answer now.
-- **Optional extras**: voice notes typed up and voice calls with your agent, run on your own server or with your own speech and model keys. Both show in the app from the start and say what they need until you connect them ([optional extras](https://techteamup.com/docs/settings-and-connections/#optional-extras)). Sharing from your phone's share menu.
+- **Optional extras**: email (alerts, Forgot password, invites), your agent's files in its tasks, voice notes typed up and voice calls with your agent, each set up with your own service, key or server. They show in the app from the start and say what they need until you connect them ([optional extras](https://techteamup.com/docs/settings-and-connections/#optional-extras)). Sharing from your phone's share menu.
 
 ## Your agent stays yours
 
