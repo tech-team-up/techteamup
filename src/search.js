@@ -564,7 +564,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
     const refLike = /^[a-z]{2,6}[- ]?\d+$/i.test(raw) ? raw.toLowerCase().replace(/^([a-z]+)[- ]?(\d)/, '$1-$2') : null;
     const exact = refLike && cat.get(refs.get(refLike));
     if (exact) found.set(exact.key, { e: exact, score: 1000, title: true });
-    // The start of a ref ("sys-103"): those tasks, newest first.
+    // The start of a ref ("hc-103"): those tasks, newest first.
     if (refLike) {
       for (const [r, key] of refs) {
         if (r !== refLike && r.startsWith(refLike)) {
