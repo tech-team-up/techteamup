@@ -584,7 +584,7 @@ export function createOpenClaw({ url, key, agentId = null, WebSocketImpl = globa
       const key = `ttu-label-${crypto.randomUUID()}`;
       const runId = `${key}~label`;
       try {
-        await gate.run('background', () => call('agent', { message: user, sessionKey: key, extraSystemPrompt: system, promptMode: 'none', deliver: false, idempotencyKey: runId, ...(agentId ? { agentId } : {}) }));
+        await gate.run('background', () => call('agent', { message: user, sessionKey: key, extraSystemPrompt: system, promptMode: 'minimal', deliver: false, idempotencyKey: runId, ...(agentId ? { agentId } : {}) }));
         const w = await call('agent.wait', { runId, timeoutMs: 240_000 }, 250_000);
         if (w?.status !== 'ok') throw Object.assign(new Error(`label model unavailable: ${w?.error || w?.status || 'no answer'}`), { modelUnavailable: true });
         return w.terminalReply?.text || '';

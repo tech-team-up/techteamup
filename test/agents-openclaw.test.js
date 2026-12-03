@@ -382,7 +382,7 @@ test('step labels: a one-off turn with only the labelling rules, in a throwaway 
   assert.equal(await a.complete('Word these steps', '[1] exec'), 'Done.');
   const sent = g.sent('agent')[0];
   assert.equal(sent.extraSystemPrompt, 'Word these steps');
-  assert.equal(sent.promptMode, 'none');
+  assert.equal(sent.promptMode, 'minimal');
   await until(() => g.sent('sessions.delete').length === 1);
   assert.equal(g.sent('sessions.delete')[0].key, sent.sessionKey);
 });

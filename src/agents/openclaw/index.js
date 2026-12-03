@@ -22,7 +22,7 @@ import { createOpenClaw } from './client.js';
 export function openclawSettings(env = process.env, { optional = false } = {}) {
   const url = env.AGENT_URL || '';
   const key = env.AGENT_KEY || '';
-  const missing = [!url && 'AGENT_URL (the OpenClaw Gateway address, e.g. ws://127.0.0.1:18789)', !key && 'AGENT_KEY (the Gateway token)'].filter(Boolean);
+  const missing = [!url && 'AGENT_URL (the OpenClaw Gateway address, e.g. http://127.0.0.1:18789)', !key && 'AGENT_KEY (the Gateway token)'].filter(Boolean);
   if (missing.length && !(optional && !url && !key)) throw new Error(`OpenClaw adapter: ${missing.join(' and ')} not set`);
   return { url, key, agentId: String(env.OPENCLAW_AGENT || '').trim() || null };
 }
@@ -33,7 +33,7 @@ export const OPENCLAW_CONNECTION = Object.freeze({
   needs: "the OpenClaw Gateway's address and token",
   docs: 'https://techteamup.com/docs/connect-your-agent#openclaw',
   fields: [
-    { name: 'url', label: 'Gateway address', required: true, placeholder: 'ws://127.0.0.1:18789', help: 'Where your OpenClaw Gateway listens. Port 18789 unless you changed it.' },
+    { name: 'url', label: 'Gateway address', required: true, placeholder: 'http://127.0.0.1:18789', help: 'Where your OpenClaw Gateway listens, the address its Control UI opens at. Port 18789 unless you changed it.' },
     { name: 'key', label: 'Gateway token', secret: true, required: true, help: 'Run openclaw gateway auth-token --show on the machine OpenClaw runs on, and paste what it prints.' },
   ],
   env: { url: ['AGENT_URL'], key: ['AGENT_KEY'] },
