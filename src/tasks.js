@@ -235,6 +235,17 @@ export function installRules(task) {
 // The run rules worded for the agent doing the run: caps is its adapter's capabilities (null = all,
 // as for Hermes). Lines about features its kind of agent doesn't have (helpers the app follows,
 // scheduled jobs, words reaching a running turn) are left out or said the general way.
+// The sentence holding marker, from the 'When ' before it to the end text after it, cut out with
+// plain index lookups (no pattern over the owner's name, so a long name can't slow it down).
+function dropSentence(text, marker, end) {
+  const at = text.indexOf(marker);
+  if (at < 0) return text;
+  const from = text.lastIndexOf('When ', at);
+  const to = text.indexOf(end, at);
+  if (from < 0 || to < 0 || at - from > 200) return text;
+  return text.slice(0, from) + text.slice(to + end.length);
+}
+
 export function rulesForAgent(text, caps = null) {
   if (!caps) return text;
   const has = (c) => (typeof caps.has === 'function' ? caps.has(c) : false);
@@ -244,7 +255,7 @@ export function rulesForAgent(text, caps = null) {
     t = t.replace('Any other worker you start for this task (a Claude Code session, a Codex or hermes -z run, another Hermes session, or a scheduled check that watches the work)', 'Any worker you start for this task that keeps going after your turn (a background process, another agent session, or a scheduled check that watches the work)');
   }
   if (!has('jobs')) t = t.replace('(a Hermes cron one-off, or a crontab line for a plain send)', '(a one-off job in your own scheduler if you have one, or a crontab line for a plain send)');
-  if (!has('steer')) t = t.replace(/When [^\n]*? sends you a message while you are working, it reaches you mid-turn as an OUT-OF-BAND USER MESSAGE\. Answer it first: your next text, before any further tool call, is your reply to them in plain words \(it shows to them as your reply, e\.g\. "[^"]*"\), then carry on or change course as they asked\. /, '');
+  if (!has('steer')) t = dropSentence(t, ' sends you a message while you are working, it reaches you mid-turn as an OUT-OF-BAND USER MESSAGE.', 'then carry on or change course as they asked. ');
   return t;
 }
 
