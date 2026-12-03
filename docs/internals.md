@@ -12,6 +12,7 @@ Engineering notes for contributors: how TechTeamUp behaves and why, with the fil
 | `voice/` | The optional voice-call service (Python), with its own `setup.sh`, `README.md` and `tests/`. |
 | `transcribe/` | The optional Whisper service that types up voice notes (Python), with its own `setup.sh`. |
 | `scripts/` | Install, backup, owner reset, the test lock and the services' unit installer. |
+| `relay/` | The feedback relay the Help & feedback button posts to (a Cloudflare Pages function): it puts reports on GitHub with the project's GitHub App. See its `README.md` and Help & feedback below. |
 | `deploy/` | Example systemd user units for a checkout. |
 | `native/` | A small SQLite extension (`cachedreads.c`), compiled into `build/` on first start (see Keeping the database in memory). |
 | `seed/` | The workspaces a new install starts with, and a made-up company for demos and tests. |

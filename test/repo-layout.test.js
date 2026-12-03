@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
-const FOLDERS = ['.github', 'deploy', 'docs', 'native', 'public', 'scripts', 'seed', 'src', 'test', 'transcribe', 'voice'];
+const FOLDERS = ['.github', 'deploy', 'docs', 'native', 'public', 'relay', 'scripts', 'seed', 'src', 'test', 'transcribe', 'voice'];
 const FILES = ['.dockerignore', '.env.example', '.gitignore', 'AGENTS.md', 'CLAUDE.md', 'compose.yaml', 'Dockerfile',
   'eslint.config.js', 'LICENSE', 'package-lock.json', 'package.json', 'README.md', 'VISION.md'];
 const MEDIA = /\.(png|jpe?g|webp|gif|avif|wav|mp3|ogg|m4a|webm|mp4|mov)$/i;
