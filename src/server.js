@@ -3129,7 +3129,16 @@ async function main() {
   if (markOlderInstallSetUp(db)) console.log('setup: marked as done (this install was in use before it existed)');
   // Older labels the add-on usage bridges recorded accounts under (runs.js).
   loadAccountAliases(db);
-  setAgentNames(() => listAgents(db).map((a) => a.name));
+  // Read again at most once a second: the process map asks for every link it draws (SYS-1363).
+  let agentNamesAt = 0;
+  let agentNamesHeld = [];
+  setAgentNames(() => {
+    if (Date.now() - agentNamesAt > 1000) {
+      agentNamesHeld = listAgents(db).map((a) => a.name);
+      agentNamesAt = Date.now();
+    }
+    return agentNamesHeld;
+  });
   // Commits are made durable and checkpointed by a worker thread, not this one.
   const walSync = createWalSync({ db });
   // The database into the app's own cache, long values included (cachedreads.js), in the background

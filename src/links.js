@@ -48,9 +48,17 @@ const UK_DAY = zoned({ day: 'numeric', month: 'short' }, 'en-GB');
 // --- Routines: /routines/<code>/<words>, its chat /routines/<code>/<words>/chat --------------
 
 // A routine called "Chat" must not read as its own chat page.
+// Kept per name: every list and process map links each routine, many times per render (SYS-1363).
+const wordsOf = new Map();
 const routineWords = (name) => {
-  const w = slugify(name) || 'routine';
-  return w === 'chat' ? 'chat-routine' : w;
+  let w = wordsOf.get(name);
+  if (w === undefined) {
+    if (wordsOf.size > 5000) wordsOf.clear();
+    w = slugify(name) || 'routine';
+    if (w === 'chat') w = 'chat-routine';
+    wordsOf.set(name, w);
+  }
+  return w;
 };
 // t: { id, link_code, name }. Without a code yet, the old address (it redirects once there is one).
 export function routineHref(t, { chat = false } = {}) {
