@@ -3,14 +3,17 @@
 // agent, write src/agents/<name>/index.js and list it here (https://techteamup.com/docs/agent-adapters/#adding).
 import { CAPABILITIES, defineAgent } from './contract.js';
 import { createHermesAgent, HERMES_CONNECTION } from './hermes/index.js';
+import { createOpenCodeAgent, OPENCODE_CONNECTION } from './opencode/index.js';
 
 export const ADAPTERS = Object.freeze({
   hermes: createHermesAgent,
+  opencode: createOpenCodeAgent,
 });
 
 // How each kind of agent is connected in Admin settings > Agents (fields, env names, live test).
 export const AGENT_CONNECTIONS = Object.freeze({
   hermes: HERMES_CONNECTION,
+  opencode: OPENCODE_CONNECTION,
 });
 export const agentKind = (env = process.env) => String(env.AGENT || 'hermes').trim().toLowerCase();
 // Whether a member's runs with this kind of agent rest on it following its rules: true unless its

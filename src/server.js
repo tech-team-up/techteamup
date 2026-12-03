@@ -3387,6 +3387,10 @@ async function main() {
   const ask = createAsk({ db, adapter, baseUrl, tasks, attachments: (ids) => files.attachments(ids, names.baseUrl), claim: (ids, taskId, sentWith) => files.claim(ids, taskId, sentWith) });
   // The agents' keys: the MCP key and the helper key, either replaceable in Admin settings > Agents.
   const agentKeys = createAgentKeys({ dir: dataDir, db, mcp: secrets.mcpToken, urgent: env.URGENT_TOKEN || '', log: console });
+  // An agent that takes MCP servers through its own API (OpenCode) is given the workspace's tools
+  // here, and again whenever it needs them: no join instruction to paste. A replaced key reaches it
+  // at its next run.
+  mainAdapter.useMcp?.(() => ({ url: `${String(names.baseUrl).replace(/\/+$/, '')}/mcp`, token: agentKeys.mcp() }));
   // Changes must come from the app's public address when one is set (scheme included).
   const auth = createAuth({ db, bearer: agentKeys.mcp, agentBearer: (t) => !!agentOfKey(db, t), publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
   // Files from where the assistant runs: the Agent's files connection (over SSH, or folders on this
