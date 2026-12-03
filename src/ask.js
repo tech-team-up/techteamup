@@ -5,7 +5,7 @@ import { askThread, getTask, tagList } from './db.js';
 import { listProjects } from './projects.js';
 import { names } from './names.js';
 import { installRules, withImages } from './tasks.js';
-import { mainAgent, visibleWorkspaces } from './people.js';
+import { mainAgent, mayUseAgent, readyAgents, visibleWorkspaces } from './people.js';
 import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunRules } from './runscope.js';
 import { listStrategies, strategyBlock, strategyRecordedSince, strategyRule } from './strategy.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, runFailure } from './ratelimit.js';
@@ -112,10 +112,18 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   }
 
   // Session titles must be unique in Hermes; the same question asked again gets "(2)" and so on.
-  async function newSession(title, id) {
+  // Which agent answers the Ask box: the main agent, or for a member who may not use it, the first
+  // agent they may use. (With one agent: always the main agent, as before.)
+  function askAgent(ask) {
+    const main = mainAgent(db);
+    const member = memberOf(db, ask.user_id);
+    if (!member || mayUseAgent(db, member, main.id)) return main;
+    return readyAgents(db, member)[0] || main;
+  }
+  async function newSession(title, id, agent = null) {
     for (let n = 1; ; n++) {
       try {
-        return await adapter.createSession(n === 1 ? title : `${title} (${n})`, { id });
+        return await adapter.createSession(n === 1 ? title : `${title} (${n})`, { id, ...(agent && adapter.holderOf ? { agent: agent.id } : {}) });
       } catch (e) {
         if (n >= 20 || !/already in use/i.test(e.message)) throw e;
       }
@@ -159,7 +167,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     const member = memberOf(db, ask.user_id);
     endRunKey(ask.runKey?.token);
     ask.runKey = member ? issueRunKey(db, member.id, { askId: ask.id }) : null;
-    const rules = [intakeInstructions(baseOf(), { files: !!att, strategies: member ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member }), reply: !!ask.parent_id, asker: member?.label || null }), installRules({ people: { worker: { agent: mainAgent(db) } } }), member ? memberRunRules(ask.runKey.token, member.label, names.owner) : ''].filter(Boolean).join('\n');
+    const rules = [intakeInstructions(baseOf(), { files: !!att, strategies: member ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member }), reply: !!ask.parent_id, asker: member?.label || null }), installRules({ people: { worker: { agent: askAgent(ask) } } }), member ? memberRunRules(ask.runKey.token, member.label, names.owner) : ''].filter(Boolean).join('\n');
     ask.run_id = await startup(ask, () => adapter.startRun({ ...(ask.runKey ? { scope: ask.runKey } : {}), input, sessionId: ask.session_id, instructions: rules, idempotencyKey: key, priority: 'owner', signal: ask.abort.signal }));
     if (ask.runKey) bindRunKey(ask.runKey.token, ask.run_id);
     if (!stopped) save(ask.id, { run_id: ask.run_id });
@@ -194,7 +202,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
           const title = (ask.text || said).replace(/\s+/g, ' ').slice(0, 60) || 'Files';
           // The identity is derived from the already committed ask, before the POST.
           // If Hermes accepted the create but its reply was lost, retry resolves the same ID.
-          ask.session_id = await startup(ask, () => newSession(`Ask: ${title}`, `ttu-ask-${ask.id}`));
+          ask.session_id = await startup(ask, () => newSession(`Ask: ${title}`, `ttu-ask-${ask.id}`, askAgent(ask)));
           if (stopped) return;
           save(ask.id, { session_id: ask.session_id });
         }
@@ -271,14 +279,14 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
           const strategy = strategyRecordedSince(db, ask.started);
           finish(ask, { status: 'done', title: getTask(db, ref)?.title || '', ...(strategy ? { answer: String(r.output || '').trim() } : {}) });
         } else {
-          finish(ask, { status: 'done', answer: String(r.output || '').trim() || `${names.assistant} had nothing to add.` });
+          finish(ask, { status: 'done', answer: String(r.output || '').trim() || `${askAgent(ask).name} had nothing to add.` });
         }
         return;
       }
     } catch (e) {
       if (stopped || ask.cancelled) return;
       log.error(`ask failed: ${e.message}`);
-      finish(ask, { status: 'failed', error: `${names.assistant} could not take this just now.` });
+      finish(ask, { status: 'failed', error: `${askAgent(ask).name} could not take this just now.` });
     } finally {
       ask.done = true;
       endRunKey(ask.runKey?.token);
@@ -344,7 +352,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
         parent = db.prepare('SELECT id, session_id, status, answer FROM asks WHERE id = ?').get(String(replyTo));
         if (!parent || !parent.session_id || parent.status !== 'done' || !parent.answer) throw Object.assign(new Error('That answer can no longer be replied to. Ask again in the box.'), { status: 404 });
         // One turn at a time in a conversation: a reply already going in it answers first.
-        if (db.prepare("SELECT 1 FROM asks WHERE session_id = ? AND status = 'running'").get(parent.session_id)) throw Object.assign(new Error(`${names.assistant} is still answering your last reply.`), { status: 409 });
+        if (db.prepare("SELECT 1 FROM asks WHERE session_id = ? AND status = 'running'").get(parent.session_id)) throw Object.assign(new Error(`${askAgent(parent).name} is still answering your last reply.`), { status: 409 });
       }
       db.prepare("DELETE FROM asks WHERE status != 'running' AND started < ?").run(Date.now() - keepMs);
       const ask = { id: id ? String(id) : crypto.randomUUID(), text: body, files, started: Date.now(), status: 'running', session_id: parent?.session_id || null, run_id: null, parent_id: parent?.id || null, user_id: userId };

@@ -434,6 +434,8 @@ test('workers: a huge transcript is read a bounded piece at a time, never all at
 test('hand-over: a member cannot hand their task to an agent they may not use, however it is named', async (t) => {
   const a = await account(t);
   const other = Number(a.db.prepare("INSERT INTO agents (key, name, rules, created_at) VALUES ('helper', 'Helper', '', ?)").run(Date.now()).lastInsertRowid);
+  // Connected, so work may go to it at all (Admin settings > Agents).
+  a.db.prepare("INSERT INTO connections (key, settings, updated_at) VALUES ('agent:helper', '{}', ?)").run(Date.now());
   const task = await a.tasks.create({ brand: 'SC', title: 'Priya\'s own', brief: 'x', owner: 'priya@example.test', worker: 'priya@example.test', start: false });
   const priya = a.as(await a.login('priya@example.test'));
   for (const worker of [` agent:${other}`, 'Helper', 'helper', `agent:${other}`, String(other)]) {

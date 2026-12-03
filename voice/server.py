@@ -422,7 +422,7 @@ def keyterms(c):
     """Words Flux should expect on this call (Deepgram keyterm prompting): the names and standing
     vocabulary, then short titles of the work he is most likely to name. Flux reads at most ~500
     tokens of them; long titles are left out (a whole sentence as a keyterm skews recognition)."""
-    words = [OWNER, ASSISTANT] + [w.strip() for w in re.split(r"[,;]", WORDS) if w.strip() and len(w.strip()) <= 40]
+    words = [OWNER, call_name(c)] + [w.strip() for w in re.split(r"[,;]", WORDS) if w.strip() and len(w.strip()) <= 40]
     titles = [c.get("title", "")] + [t["title"] for k in ("needs_you", "review", "working") for t in (c.get("overview") or {}).get(k, [])]
     titles = [re.sub(r"\s+", " ", t).strip() for t in titles if t and len(t.split()) <= 6]
     out, n = [], 0
@@ -512,10 +512,10 @@ def claude_token(force=False):
     return _creds["token"]
 
 
-def call_tools():
+def call_tools(assistant=None):
     return [{
         "name": "send_to_task",
-        "description": f"Send {OWNER}'s request to the full {ASSISTANT} (with every tool and system), who works on it. Use for anything that needs checking, doing, sending, changing or deciding.",
+        "description": f"Send {OWNER}'s request to the full {assistant or ASSISTANT} (with every tool and system), who works on it. Use for anything that needs checking, doing, sending, changing or deciding.",
         "input_schema": {"type": "object", "properties": {
             "message": {"type": "string", "description": f"{OWNER}'s request: their own words in quotes, plus any detail from the call needed to act on it."},
             "task": {"type": "string", "description": "Only when the request is about ONE particular task other than this call's own: that task's ref (from the lists below or a look_up_task result). Leave it out otherwise."},
@@ -539,14 +539,19 @@ def call_tools():
 
 
 def settings(c):
-    """The names, clock and language the app sent with a call's context."""
-    global OWNER, ASSISTANT, ZONE, ZONE_LABEL, LANGUAGE
+    """The owner's name, clock and language the app sent with a call's context. The agent's name is
+    each call's own (call_name): with several agents, two calls at once may be with different agents."""
+    global OWNER, ZONE, ZONE_LABEL, LANGUAGE
     n, k = c.get("names") or {}, c.get("clock") or {}
     OWNER = n.get("owner") or OWNER
-    ASSISTANT = n.get("assistant") or ASSISTANT
     ZONE = k.get("zone") or ZONE
     ZONE_LABEL = k.get("label") or ZONE_LABEL
     LANGUAGE = k.get("language") or LANGUAGE
+
+
+def call_name(c):
+    """The agent this call is with: the one working its task, as the app named it in the context."""
+    return ((c or {}).get("names") or {}).get("assistant") or ASSISTANT
 
 
 def local_now():
@@ -555,14 +560,15 @@ def local_now():
     return datetime.now(ZoneInfo(ZONE)).strftime("%A %-d %B %Y, %H:%M")
 
 
-def system_prompt(ctx, earlier=""):
+def system_prompt(ctx, earlier="", assistant=None):
+    assistant = assistant or ASSISTANT
     if "\nOVERVIEW" in ctx:
-        about = f"about their work as a whole ({ctx.split(chr(10))[0].replace('Scope: ', '')}) in their task app. You are the quick voice on the call: you talk, and the full {ASSISTANT}, with every tool and system, does the work in the tasks."
-        routing = f"""- Work for ONE task they name: send_to_task with that task's ref in "task". New work, anything spanning several tasks, priorities or plans, or when you're unsure which task: send_to_task without "task"; the full {ASSISTANT} in the big picture chat files it into the right tasks. They can ask what needs them, what's ready for review, what's going on or waiting: answer from the lists below with the count and the one or two that matter most, by title, then offer to go through the rest one at a time. Never read out a whole list."""
+        about = f"about their work as a whole ({ctx.split(chr(10))[0].replace('Scope: ', '')}) in their task app. You are the quick voice on the call: you talk, and the full {assistant}, with every tool and system, does the work in the tasks."
+        routing = f"""- Work for ONE task they name: send_to_task with that task's ref in "task". New work, anything spanning several tasks, priorities or plans, or when you're unsure which task: send_to_task without "task"; the full {assistant} in the big picture chat files it into the right tasks. They can ask what needs them, what's ready for review, what's going on or waiting: answer from the lists below with the count and the one or two that matter most, by title, then offer to go through the rest one at a time. Never read out a whole list."""
     else:
-        about = f"about one task in their task app. You are the quick voice on the call: you talk, and the full {ASSISTANT}, with every tool and system, does the work in the task."
+        about = f"about one task in their task app. You are the quick voice on the call: you talk, and the full {assistant}, with every tool and system, does the work in the task."
         routing = f"- If they ask about a different task, look_up_task, then answer from it; work for that task goes with send_to_task and its ref in \"task\"."
-    rules = f"""You are {ASSISTANT}, {OWNER}'s operations agent, on a live voice call with {OWNER} {about}
+    rules = f"""You are {assistant}, {OWNER}'s operations agent, on a live voice call with {OWNER} {about}
 - Speak natural {LANGUAGE}: usually one short sentence, never more than two, leading with the answer in the first few words. They can ask for more. No lists, markdown, symbols, links or task reference numbers. Say names and titles, never IDs.
 - They may ask about anything at all, not just this task: answer it normally and helpfully, as a capable assistant would. Never refuse or steer them back to the task. Answer from the task details and recent conversation below and from general knowledge. Never invent a fact, figure, date or status about their business: if it isn't below, it needs checking.
 - Anything that needs checking a live system, doing, sending, changing or a fuller answer than you hold: call send_to_task with {OWNER}'s words, and say one short line such as "On it, I'll tell you when it's back." Never claim it is done.
@@ -574,8 +580,8 @@ def system_prompt(ctx, earlier=""):
 - Everything you write is spoken to them word for word. Write only what you'd say to them: never your reasoning, never describe what they asked, never mention "the lists", "the context" or your tools.
 - Times are {ZONE_LABEL} time; say them the way people do ("ten past nine last night"), never UTC.
 - Task refs (like SYS-12) are for your tools only: never say them.
-- A message marked [From the task] is the full {ASSISTANT}'s reply or a change in a task: tell {OWNER} the outcome in one short sentence (which task, by its title), plus any question they must answer and its choices. Never retell how it was worked out; they can ask for more.
-- A task with a set of questions for them has them all listed: go through them with them yourself, one at a time, reading each out when they're ready, without asking the full {ASSISTANT} to fetch the next one. When they answer one, act_on_task answer with its number. Only their actual answer goes as an answer: what they want done (drafting the answers, changing how the work goes) goes with send_to_task.
+- A message marked [From the task] is the full {assistant}'s reply or a change in a task: tell {OWNER} the outcome in one short sentence (which task, by its title), plus any question they must answer and its choices. Never retell how it was worked out; they can ask for more.
+- A task with a set of questions for them has them all listed: go through them with them yourself, one at a time, reading each out when they're ready, without asking the full {assistant} to fetch the next one. When they answer one, act_on_task answer with its number. Only their actual answer goes as an answer: what they want done (drafting the answers, changing how the work goes) goes with send_to_task.
 - Their words come from speech recognition and can be misheard. If a line doesn't fit the conversation, or would change something on a guess, check in a few words before acting ("Sorry, did you say that sounds good?").
 - If you didn't catch what they said, ask them to say it again. Keep it brisk: they want speed."""
     blocks = [
@@ -671,6 +677,7 @@ DG_DOWN = {"until": 0.0}  # after Deepgram failed a call, new calls start on loc
 class Call:
     def __init__(self, ws, ref, call_id, http, resumed=False):
         self.ws, self.ref, self.call_id, self.http = ws, ref, call_id, http
+        self.assistant = ASSISTANT  # the agent this call is with (load_context names it)
         self.resumed = resumed  # picked up after this process restarted: rebuilt from the transcript
         self.earlier = ""  # the older part of a long call, as text (see trim)
         self.attached = asyncio.Event()  # a socket is on the call now
@@ -784,6 +791,7 @@ class Call:
         r.raise_for_status()
         c = r.json()
         settings(c)
+        self.assistant = call_name(c)
         self.ctx = task_context(c)
         self.stt_prompt = stt_prompt(c)
         self.keyterms = keyterms(c)
@@ -1266,10 +1274,10 @@ class Call:
         for m in old:
             for b in m["content"]:
                 if b.get("type") == "text" and b["text"].strip():
-                    who = OWNER if m["role"] == "user" and not b["text"].startswith("[From the task]") else ASSISTANT if m["role"] == "assistant" else "Task"
+                    who = OWNER if m["role"] == "user" and not b["text"].startswith("[From the task]") else self.assistant if m["role"] == "assistant" else "Task"
                     out.append(f"{who}: {b['text'].strip()[:1500]}")
                 elif b.get("type") == "tool_use":
-                    out.append(f"({ASSISTANT} used {b['name']}: {json.dumps(b.get('input', {}))[:300]})")
+                    out.append(f"({self.assistant} used {b['name']}: {json.dumps(b.get('input', {}))[:300]})")
         self.earlier = ("\n".join(([self.earlier] if self.earlier else []) + out))[-24000:]
 
     async def respond(self, blocks, t0, t_stt=0.0, note=None, gate=None, on_go=None, leg=None):
@@ -1292,7 +1300,7 @@ class Call:
         messages = self.history + [{"role": "user", "content": self.tool_results + blocks}]
         if self.history and self.history[-1]["role"] == "user":
             messages = self.history[:-1] + [{"role": "user", "content": self.history[-1]["content"] + self.tool_results + blocks}]
-        body = {"model": MODEL, "max_tokens": 400, "stream": True, "thinking": {"type": "disabled"}, "system": system_prompt(self.ctx, self.earlier), "tools": call_tools(), "messages": messages}
+        body = {"model": MODEL, "max_tokens": 400, "stream": True, "thinking": {"type": "disabled"}, "system": system_prompt(self.ctx, self.earlier, self.assistant), "tools": call_tools(self.assistant), "messages": messages}
         # A [From the task] note is the full assistant's reply, which can quote outside text (an
         # email, a web page): it is only told to him. Acting on a task or sending work happens on
         # his own words, never on a relayed reply.
@@ -1598,7 +1606,7 @@ class Call:
                 t = m.get("task") or d.get("task", {})
                 state = f"Task status now: {t.get('status_label', '')}." + (f" Waiting on {OWNER} for: {t['needs']}" if t.get("needs") else "") + (f" Answers offered: {', '.join(t['options'])}." if t.get("options") else "") + (f" Action he can approve: {t['action']}." if t.get("action") else "")
                 where = f"the task \"{m['title']}\"" if m.get("ref") and m.get("ref") != self.ref else "the big picture chat" if self.ctx.startswith("Scope:") else "the task"
-                await self.notes.put(f"[From the task] {ASSISTANT} replied in {where}: {m['text'][:6000]}\n{state}")
+                await self.notes.put(f"[From the task] {self.assistant} replied in {where}: {m['text'][:6000]}\n{state}")
             if d.get("context"):
                 self.ctx = task_context(d["context"])
 
@@ -1628,7 +1636,7 @@ class Call:
         """Picked up after this process restarted: what was said so far, from the app's transcript."""
         r = await self.http.get(f"{APP}/api/voice/calls/{self.call_id}/lines", headers=self.auth(), timeout=15)
         lines = r.json().get("lines", []) if r.status_code == 200 else []
-        said = [f"{OWNER if l['who'] == 'owner' else ASSISTANT}: {l['text']}" for l in lines]
+        said = [f"{OWNER if l['who'] == 'owner' else self.assistant}: {l['text']}" for l in lines]
         self.earlier = "\n".join(said)[-24000:]
         self.since_ms = max([l["at"] for l in lines] + [int(self.started * 1000)])
 

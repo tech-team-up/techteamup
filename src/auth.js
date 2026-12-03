@@ -118,7 +118,8 @@ export function parseCookies(header) {
 
 // publicOrigin: the app's public address when one is set (APP_BASE_URL or the setup's), else null;
 // a function, as the setup can change it while the app runs.
-export function createAuth({ db, log = console, delayMs = 1000, now = () => Date.now(), bearer = '', publicOrigin = () => null, verify = (hash, pw) => argon2.verify(hash, pw) }) {
+// agentBearer: whether a key is one of the added agents' own keys (agentkeys.js agentOfKey): they fetch files too.
+export function createAuth({ db, log = console, delayMs = 1000, now = () => Date.now(), bearer = '', agentBearer = () => false, publicOrigin = () => null, verify = (hash, pw) => argon2.verify(hash, pw) }) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const hasOwner = () => !!db.prepare('SELECT 1 FROM users LIMIT 1').get();
@@ -355,10 +356,12 @@ export function createAuth({ db, log = console, delayMs = 1000, now = () => Date
     // The assistant fetches files (e.g. the owner's uploads) with its MCP Bearer token.
     // bearer may be a function: the key as it is now (an admin can replace it; agentkeys.js).
     const key = String((typeof bearer === 'function' ? bearer() : bearer) || '');
-    if (p.startsWith('/files/') && key && req.method === 'GET') {
-      const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
+    if (p.startsWith('/files/') && req.method === 'GET' && req.headers.authorization) {
+      const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const got = Buffer.from(token);
       const want = Buffer.from(key);
-      if (got.length === want.length && crypto.timingSafeEqual(got, want)) return next();
+      if (key && got.length === want.length && crypto.timingSafeEqual(got, want)) return next();
+      if (token && agentBearer(token)) return next();
     }
     const s = session(req, res);
     if (!s) {

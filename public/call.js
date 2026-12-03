@@ -64,8 +64,12 @@ export function initCall() {
   document.documentElement.dataset.callReady = '1';
   document.addEventListener('click', (e) => {
     if (e.target.closest?.('[data-call-off-close]')) return void document.querySelector('[data-call-off-dlg]')?.close();
+    // Several agents: the top bar's button asks which one to call; each choice is a Call button.
+    if (e.target.closest?.('[data-call-pick-close]')) return void document.querySelector('[data-call-pick-dlg]')?.close();
+    if (e.target.closest?.('[data-call-pick]')) return void document.querySelector('[data-call-pick-dlg]')?.showModal();
     const btn = e.target.closest?.('[data-call]');
     if (!btn) return;
+    btn.closest('[data-call-pick-dlg]')?.close();
     // Calls not set up yet: say how, instead of ringing.
     if (btn.hasAttribute('data-call-off')) return void document.querySelector('[data-call-off-dlg]')?.showModal();
     const root = btn.closest('[data-task-root]');

@@ -177,7 +177,7 @@ export function memberGate(db, name, scope, a = {}) {
   return viewer;
 }
 
-function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter = null, bearerScope = null }) {
+function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
   const server = new McpServer({ name: 'techteamup', version: '1.0.0' }, { instructions: filingRule() });
   // Every tool takes the run key (run). With one (or with a member run's key as the bearer) the
   // call acts with that member's access only; without, the account key's as before.
@@ -263,7 +263,7 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
     // The goal is checked before anything is saved, so a wrong one never leaves a task behind.
     const b = findBrand(db, a.brand);
     const goalId = goal == null || goal === '' ? null : resolveGoal(db, b ? [b.id] : [], goal);
-    const r = await tasks.create(a);
+    const r = await tasks.create({ ...a, caller });
     if (goalId != null && r?.ref) db.prepare('UPDATE tasks SET goal_id = ? WHERE ref = ?').run(goalId, r.ref);
     // Until a workspace has goals there is nothing to link to, so nothing is said about it.
     if (goalId == null && (a.test || !hasGoals(db, b ? [b.id] : []))) return r;
@@ -308,7 +308,7 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
       priority: z.enum(['high', 'normal', 'low']).optional().describe(`How important the task is when the limit of tasks running at once is reached: high goes first, low waits behind the rest. Set it when ${names.owner} says how important it is. A priority-only update changes nothing else and alerts nobody.`),
       goal: z.union([z.string(), z.number()]).optional().describe('The goal this work serves: the id of an active goal of its workspace or the group (strategy_get lists them, also in your instructions), or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). A goal-only update changes nothing else and alerts nobody.'),
       owner: z.string().optional().describe('Make this person (name or email) the owner: they get its Needs you cards and approve it to Done. Only when the owner asks you to hand it over.'),
-      worker: z.string().optional().describe('Hand the work to another agent or a person (name or email). One worker only: handing it to a person ends your turns on it.'),
+      worker: z.string().optional().describe('Hand the work to another agent or a person (name or email). One worker only: handing it to a person ends your turns on it; handing it to another agent ends your turn and passes it the task with its conversation so far.'),
       add_watchers: tagsParam.optional().describe('People (names or emails) to add as watchers: told about it, may write on it, not responsible for it.'),
       remove_watchers: tagsParam.optional().describe('Watchers to take off.'),
     },
@@ -805,16 +805,20 @@ export function legacyCall(db, msg) {
 }
 
 // Stateless Streamable-HTTP MCP endpoint: one server + transport per request.
-export function mcpHandler({ db, tasks, workers, urgent = null, adapter = null, token, errors = null, log: logger = console }) {
+// agentOfKey: an added agent's own key -> its id (agentkeys.js); its calls are then that agent's (caller).
+export function mcpHandler({ db, tasks, workers, urgent = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
   log = logger;
   errorLog = errors;
   return async (req, res) => {
     // The account key, or a member run's own key (for agents that can give one run its own
     // credential): that call then acts with the member's access only.
     let bearerScope = null;
+    let caller = null;
     if (!tokenOk(req.headers.authorization, token)) {
-      bearerScope = runKey(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
-      if (!bearerScope) {
+      const given = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      caller = agentOfKey(given);
+      bearerScope = caller == null ? runKey(given) : null;
+      if (!bearerScope && caller == null) {
         res.status(401).json({ jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized' }, id: null });
         return;
       }
@@ -824,7 +828,7 @@ export function mcpHandler({ db, tasks, workers, urgent = null, adapter = null, 
       return;
     }
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
-    const server = buildServer({ db, tasks, workers, urgent, errors, adapter, bearerScope });
+    const server = buildServer({ db, tasks, workers, urgent, errors, adapter, bearerScope, caller });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       transport.close();

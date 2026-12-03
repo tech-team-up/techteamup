@@ -100,3 +100,54 @@ test('the Call about all your work is on every screen size and the phone top bar
   }
   console.log(JSON.stringify({ proof: 'Call about all your work on every size, phone top bar inside the screen', results }));
 });
+
+// Several agents (SYS-1355): the sidebar carries a Call per agent, each with its own name, and the
+// phone top bar one button that asks which agent to call, whose dialog lists each agent's Call.
+test('several agents: a Call per agent in the sidebar, and the top bar asks which agent', async (t) => {
+  setCalls(true);
+  t.after(() => setCalls(false));
+  // The page's own scripts are left out, as above (cut by position: the page is the app's own output).
+  const strip = (h) => h.split('<script').map((part, n) => (n ? part.slice(part.indexOf('</script>') + 9) : part)).join('');
+  const two = { ...nav, calls: [{ name: 'Assistant', ref: 'CHAT-1' }, { name: 'Alfred', ref: 'ACHAT-2' }] };
+  const pages = { '/': strip(layout({ title: 'Inbox', page: 'home', nav: two, list: '<p>Inbox</p>', chips: true, active: 'inbox' })) };
+  const srv = serve(pages).listen(0, '127.0.0.1');
+  await once(srv, 'listening');
+  t.after(() => srv.close());
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+  t.after(() => browser.close());
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  for (const w of [320, 390, 768, 1100, 1440]) {
+    for (const side of w >= 1100 ? ['open', 'hidden'] : ['open']) {
+      const ctx = await browser.newContext({ viewport: { width: w, height: 800 }, isMobile: w < 1100, hasTouch: w < 1100 });
+      const tab = await ctx.newPage();
+      await tab.goto(base + '/');
+      if (side === 'hidden') await tab.evaluate(() => { document.documentElement.dataset.side = 'hidden'; });
+      await tab.evaluate(() => document.fonts.ready);
+      const m = await tab.evaluate(check);
+      const at = `${w}px${side === 'hidden' ? ' (sidebar folded)' : ''}`;
+      assert.equal(m.docWidth, w, `${at}: the page never scrolls sideways`);
+      if (w >= 1100) {
+        assert.deepEqual(m.calls.map((c) => c.where), ['side', 'side'], `${at}: a Call per agent in the sidebar`);
+        assert.deepEqual(m.calls.map((c) => c.aria), ['Call Assistant about all your work', 'Call Alfred about all your work'], `${at}: each says which agent`);
+        if (side === 'open') assert.deepEqual(m.calls.map((c) => c.label), ['Call Assistant', 'Call Alfred']);
+        assert.ok(m.calls.every((c) => c.onTop), `${at}: nothing is drawn over either Call`);
+      } else {
+        assert.equal(m.calls.length, 0, `${at}: the phone top bar has no single-agent Call`);
+        const pick = await tab.evaluate(() => {
+          const b = document.querySelector('.top [data-call-pick]');
+          const r = b.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return { right: r.right, onTop: !!hit && (hit === b || b.contains(hit)), aria: b.getAttribute('aria-label') };
+        });
+        assert.ok(pick.right <= w && pick.onTop, `${at}: the top bar's Call is inside the screen and on top`);
+        assert.deepEqual(m.pastEdge, [], `${at}: every top bar control is inside the screen`);
+        assert.equal(pick.aria, 'Call an agent about all your work');
+        // The dialog opens with each agent's Call (public/call.js), and closes again.
+        await tab.evaluate(() => document.querySelector('[data-call-pick-dlg]').showModal());
+        const inDlg = await tab.evaluate(() => [...document.querySelectorAll('[data-call-pick-dlg] [data-call]')].map((b) => ({ who: b.dataset.who, ref: b.dataset.ref, shown: b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= innerWidth })));
+        assert.deepEqual(inDlg, [{ who: 'Assistant', ref: 'CHAT-1', shown: true }, { who: 'Alfred', ref: 'ACHAT-2', shown: true }], `${at}: the dialog lists a Call per agent`);
+      }
+      await ctx.close();
+    }
+  }
+});
