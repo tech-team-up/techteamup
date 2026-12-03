@@ -214,8 +214,20 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 const nth = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 const pad = (n) => String(n).padStart(2, '0');
 
-// Minutes the UK clock is ahead of UTC at a moment (0 in winter, 60 in summer).
+// Minutes the UK clock is ahead of UTC at a moment (0 in winter, 60 in summer). Clocks change only on
+// a quarter hour of UTC, so the answer is kept per quarter hour: the process map asks thousands of
+// times per page and formatting each was its biggest cost (SYS-1363).
+const offsets = new Map();
 export function ukOffset(ms) {
+  const k = `${appClock.zone}|${Math.floor(ms / 900_000)}`;
+  let o = offsets.get(k);
+  if (o === undefined) {
+    if (offsets.size > 5000) offsets.clear();
+    offsets.set(k, (o = offsetAt(ms)));
+  }
+  return o;
+}
+function offsetAt(ms) {
   const d = new Date(ms);
   const parts = formatter('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d);
   const h = Number(parts.find((p) => p.type === 'hour').value);

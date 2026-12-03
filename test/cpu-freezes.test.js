@@ -18,7 +18,8 @@ import zlib from 'node:zlib';
 import { createApp, taskFiles, updateStrip } from '../src/server.js';
 import { transcriptWork } from '../src/timeline.js';
 import { conversation, repliesSince } from '../src/voice.js';
-import { scheduleWords } from '../src/processes.js';
+import { scheduleWords, ukOffset } from '../src/processes.js';
+import { appClock, setClock } from '../src/clock.js';
 import { localeDate, localeNumber, localeString, localeTime } from '../src/clock.js';
 import { quiet, setup } from './helpers.js';
 
@@ -217,4 +218,21 @@ test('a list render reads what is running in one go, not once per open task', as
     db.prepare = prepare;
   }
   assert.ok(perTask < 10, `${perTask} per-task running lookups for 40 open tasks`);
+});
+
+test('the UK offset kept per quarter hour is right on both sides of each clock change', () => {
+  const was = { zone: appClock.zone, label: appClock.label };
+  setClock({ zone: 'Europe/London', label: 'UK' });
+  const real = (ms) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms)).map((q) => [q.type, q.value]));
+    let diff = Number(p.hour) * 60 + Number(p.minute) - (new Date(ms).getUTCHours() * 60 + new Date(ms).getUTCMinutes());
+    if (diff > 720) diff -= 1440;
+    if (diff < -720) diff += 1440;
+    return diff;
+  };
+  for (const edge of ['2026-03-29T01:00:00Z', '2026-10-25T01:00:00Z', '2027-03-28T01:00:00Z']) {
+    const at = Date.parse(edge);
+    for (let ms = at - 3_600_000; ms <= at + 3_600_000; ms += 60_000 * 7 + 13_000) assert.equal(ukOffset(ms), real(ms), new Date(ms).toISOString());
+  }
+  setClock(was);
 });
