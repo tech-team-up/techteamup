@@ -1756,7 +1756,7 @@ body.viewing .fbt-tab { display: none !important; }
 .cb-task:not(:empty)::before { content: '·'; margin-right: 6px; color: var(--muted); }
 .cb-l2 { color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 .cb-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--ink); }
-.callbar[data-state='reconnecting'] .cb-state { color: var(--amber-ink); }
+.callbar[data-state='reconnecting'] .cb-state, .callbar.noted .cb-state { color: var(--amber-ink); }
 .callbar[data-state='ended'] .cb-state { white-space: normal; font-weight: 500; }
 .callbar[data-state='ended'] .cb-l2 { white-space: normal; }
 .callbar[data-state='ended'] .cb-time { display: none; }
