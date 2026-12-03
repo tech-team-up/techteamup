@@ -2,6 +2,6 @@
 # PyTorch 2.6 + CUDA 12.4, the last build that still runs on the GTX 1060 (sm_61). setup.sh installs it.
 --extra-index-url https://download.pytorch.org/whl/cu124
 torch==2.6.0+cu124
-torchaudio==2.6.0+cu124
+torchaudio==2.11.1
 pocket-tts==4.0.1
 numpy>=2.5.5,<3
