@@ -190,9 +190,11 @@ export const CODEX_CONNECTION = Object.freeze({
   needs: "the Codex app-server's address and token",
   docs: 'https://techteamup.com/docs/connect-your-agent#codex',
   fields: [
-    { name: 'url', label: 'App-server address', required: true, placeholder: 'ws://127.0.0.1:4510', help: 'Where Codex listens: start it with codex app-server --listen ws://127.0.0.1:4510 --ws-auth capability-token --ws-token-file <the token file>.' },
-    { name: 'key', label: 'Token', secret: true, required: true, help: 'The text in the token file you gave the app-server (--ws-token-file).' },
-    { name: 'sandbox', label: 'What Codex may do on its machine', type: 'select', default: 'workspace-write', options: SANDBOXES, help: 'Codex runs on its own, with no one there to approve each command, so it stays inside this limit. Its working folder is the folder its app-server was started in.' },
+    // where: the token goes to this address (a changed address needs the token again), but it is a
+    // ws:// address, not a web one.
+    { name: 'url', label: 'App-server address', required: true, where: true, check: (v) => (/^wss?:\/\/[^\s/]+/i.test(v) ? '' : 'App-server address starts with ws:// (for example ws://127.0.0.1:4510).'), placeholder: 'ws://127.0.0.1:4510', help: 'Where Codex listens. In the folder Codex should work in, start it with: codex app-server --listen ws://127.0.0.1:4510 --ws-auth capability-token --ws-token-file /full/path/to/codex-token' },
+    { name: 'key', label: 'Token', secret: true, required: true, help: 'The secret in that token file. Make one first with: openssl rand -hex 32 > codex-token' },
+    { name: 'sandbox', label: 'What Codex may do on its machine', type: 'select', default: 'workspace-write', options: SANDBOXES, help: 'Codex works with no one there to approve each step, so it stays inside this limit. Its working folder is the one its app-server was started in. TechTeamUp\'s own tools work whatever you choose.' },
   ],
   env: { url: ['AGENT_URL', 'CODEX_APP_SERVER_URL'], key: ['AGENT_KEY', 'CODEX_APP_SERVER_TOKEN'] },
   // A thread's MCP servers are set when it is loaded, not per turn, so one run can't carry its own
@@ -216,7 +218,7 @@ export const CODEX_CONNECTION = Object.freeze({
       const acct = await c.call('account/read', {}).catch(() => null);
       const who = acct?.account?.type === 'chatgpt' ? `signed in with ChatGPT${acct.account.planType ? ` (${acct.account.planType})` : ''}` : acct?.account?.type === 'apiKey' ? 'using an API key' : null;
       if (!who && acct?.requiresOpenaiAuth) return { ok: false, message: `Codex ${info.version || ''} answered but is not signed in: run codex login on its machine, then Connect again.`.replace('  ', ' ') };
-      const sandboxNote = sandboxOf(cfg.sandbox) !== 'danger-full-access' && c.warnings().some((w) => /bubblewrap|namespace|sandbox/i.test(w)) ? " Its machine can't run Codex's sandbox, so commands it runs will be refused until that is fixed or the limit is set to no limits." : '';
+      const sandboxNote = sandboxOf(cfg.sandbox) !== 'danger-full-access' && c.warnings().some((w) => /bubblewrap|namespace|sandbox/i.test(w)) ? " Note: Codex's sandbox can't run on its machine, so Codex can't run commands there unless you choose No limits below. TechTeamUp's own tools work either way." : '';
       return { ok: true, message: `Codex ${info.version || ''} answered${who ? `, ${who}` : ''}.${sandboxNote}`.replace('Codex  ', 'Codex ') };
     } catch (e) {
       if (e.mismatch) return { ok: false, message: String(e.message).slice(0, 300) };
@@ -291,6 +293,7 @@ export function createCodexAgent({ env = process.env, settings = null, db = null
     switch (m.method) {
       case 'turn/started':
         logOf(runIdOf(tid, p.turn?.id));
+        if (subscribed.has(tid)) subscribed.set(tid, { status: 'active' });
         return;
       case 'item/started': {
         const s = stepOf(p.item);
@@ -325,6 +328,7 @@ export function createCodexAgent({ env = process.env, settings = null, db = null
       case 'turn/completed': {
         const t = p.turn || {};
         const r = runIdOf(tid, t.id);
+        if (subscribed.has(tid)) subscribed.set(tid, { status: 'idle' });
         const status = TURN_STATUS[t.status] || 'failed';
         const last = (t.items || []).filter((i) => i.type === 'agentMessage' && i.text).at(-1);
         end(r, status === 'running' ? 'interrupted' : status, { error: t.error?.message || (status === 'failed' ? logOf(r).error : null), output: last?.text || '' });
@@ -332,6 +336,9 @@ export function createCodexAgent({ env = process.env, settings = null, db = null
       }
       case 'thread/closed':
         subscribed.delete(tid);
+        return;
+      case 'thread/status/changed':
+        if (subscribed.has(tid)) subscribed.set(tid, { status: p.status?.type || 'idle' });
         return;
       default:
     }
@@ -488,7 +495,6 @@ export function createCodexAgent({ env = process.env, settings = null, db = null
       const l = runs.get(runId);
       if (l?.done) return { status: l.status, ...(l.error ? { error: l.error } : {}), output: l.output };
       const { threadId, turnId } = parseRunId(runId);
-      await follow(threadId);
       const t = await findTurn(threadId, turnId);
       if (!t) return { status: 'unknown' };
       let status = TURN_STATUS[t.status] || 'failed';

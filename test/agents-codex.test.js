@@ -422,6 +422,9 @@ test('a run started before an app restart is read back and followed by a new pro
   await streaming;
   assert.equal(events.at(-1).event, 'run.completed');
   assert.equal(codex.called('thread/start').length, 1, 'the id table kept the thread');
+  // The thread was busy when this process first followed it; once the turn ends the next starts.
+  const r2 = await b.startRun({ input: 'next', sessionId: sid, instructions: 'x' });
+  assert.notEqual(r2, r);
 });
 
 test('Codex down: calls say unreachable; the connection test says what is wrong in plain words', async (t) => {
