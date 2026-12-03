@@ -18,6 +18,7 @@ import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
 import { createAppFeedback } from './appfeedback.js';
+import { createHelp, DEFAULT_RELAY } from './help.js';
 import { checkRuns, createWorkers } from './workers.js';
 import { sshProcShow, sshProcsReader, sshProgressReader, sshTurnsReader, sshUnitReader } from './procs.js';
 import { createNotifier, deviceName } from './notify.js';
@@ -261,7 +262,7 @@ export function trustProxyOf(raw) {
 // send checks only the file's own name: a hidden file is still never served.
 export const sendFrom = (res, file, opts = {}) => res.sendFile(path.basename(file), { ...opts, root: path.dirname(file) });
 
-export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null }) {
+export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -424,7 +425,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       return { name: a.name, ref: agentCallRef.get(a.id) || null };
     });
   };
-  const nav = () => ({ hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
+  const nav = () => ({ hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), help: help?.enabled ? { voice: !!voiceTyped() } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -455,6 +456,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
+    // Help & feedback: anyone signed in can tell the TechTeamUp team (src/help.js).
+    ['GET', /^\/api\/help(\/\d+)?$/], ['POST', /^\/api\/help(\/\d+\/retry)?$/],
     // My settings: every person's own.
     ['GET', /^\/settings$/], ['POST', /^\/settings(\/test-alert)?$/],
     ['POST', /^\/ask$/], ['PUT', /^\/ask\/upload$/], ['GET', /^\/ask\/[^/]+$/], ['POST', /^\/ask\/[^/]+\/cancel$/],
@@ -2330,6 +2333,38 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     res.json({ thread: v.threadHtml(view.items, { openWork: true, resolve: view.resolve }), top: v.runTop(view), live: cronRunState(view.run) === 'running', labelling: view.labelling, error: view.error, retry: view.retry });
   });
 
+  // Help & feedback: a report for the TechTeamUp project on GitHub, written up by the agent (src/help.js).
+  const helpErr = (req, res, e) => {
+    if (!e.status) {
+      log.error(`help: ${e.stack || e.message}`);
+      serverError(req, e);
+      res.locals.errorRecorded = true;
+    }
+    res.status(e.status || 500).json({ error: e.status ? e.message : 'Something went wrong. Try again.' });
+  };
+  const helpOn = (res) => (help?.enabled ? true : (res.status(404).json({ error: 'not found' }), false));
+  app.get('/api/help', (req, res) => helpOn(res) && res.set('Cache-Control', 'no-store').json({ reports: help.mine(req.user?.id ?? null) }));
+  app.get('/api/help/:id', (req, res) => {
+    if (!helpOn(res)) return;
+    const r = help.one(Number(req.params.id), req.user?.id ?? null);
+    return r ? res.set('Cache-Control', 'no-store').json(r) : res.status(404).json({ error: 'not found' });
+  });
+  app.post('/api/help', express.json({ limit: '64kb' }), (req, res) => {
+    if (!helpOn(res)) return;
+    try {
+      res.status(201).json(help.submit(req.body || {}, { userId: req.user?.id ?? null, userAgent: req.get('user-agent') || '' }));
+    } catch (e) {
+      helpErr(req, res, e);
+    }
+  });
+  app.post('/api/help/:id/retry', (req, res) => {
+    if (!helpOn(res)) return;
+    try {
+      res.json(help.retry(Number(req.params.id), req.user?.id ?? null));
+    } catch (e) {
+      helpErr(req, res, e);
+    }
+  });
   // The Feedback tab on every page: what the owner sends becomes a task about this app (src/appfeedback.js).
   app.post('/api/feedback', express.json({ limit: '5mb' }), async (req, res) => {
     if (!feedback?.enabled) return res.status(404).json({ error: 'not found' });
@@ -3479,6 +3514,13 @@ async function main() {
   });
   if (background) later.start();
   const feedback = createAppFeedback({ db, tasks, files, baseUrl, brand: env.FEEDBACK_BRAND || '', project: env.FEEDBACK_PROJECT || '' });
+  // Help & feedback to the TechTeamUp project (HELP_RELAY_URL; 'off' = no button).
+  const help = createHelp({ db, adapter, files, relayUrl: env.HELP_RELAY_URL ?? DEFAULT_RELAY, version, baseUrl, names });
+  if (background) help.resume();
+  const voiceTyped = () => {
+    const c = connections.config('transcribe');
+    return !!c?.provider && c.provider !== 'off';
+  };
   // Voice calls with the assistant: the app's own voice service beside it.
   const voice = createVoice({ db, tasks, adapter, auth, settings: () => connections.config('voice') });
   // The call socket is listened for only while voice calls are set up (voice.js refresh).
@@ -3494,7 +3536,7 @@ async function main() {
     ['Google file names', 'DOCNAMES_SSH_KEY', 'The real names on Google Docs and Sheets links in tasks.', !!(docNamesHost && env.DOCNAMES_SSH_KEY)],
     ['Lean step labels', 'LABEL_SSH_KEY', 'Steps worded through a lighter call, using fewer tokens.', !!(agentEnv.LABEL_SSH_HOST || agentEnv.FILES_SSH_HOST) && !!env.LABEL_SSH_KEY],
   ].map(([name, key, what, on]) => ({ name, key, what, on }));
-  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, mailer, addons, version, stalls, connections, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind } });
+  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, mailer, addons, version, stalls, connections, help, voiceTyped, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.

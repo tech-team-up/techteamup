@@ -245,6 +245,7 @@ const I = {
   sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></svg>',
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>',
   music: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></svg>',
+  help: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.6M12 17h.01"/></svg>',
   mic: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>',
   clip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.7-7.7"/></svg>',
   files: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="9" cy="9.5" r="1.8"/><path d="m4 17 5-5 4 4 3-3 4 4"/></svg>',
@@ -513,13 +514,16 @@ export function holdDialog(h, nowMs = Date.now()) {
 }
 export const holdParts = (h, nowMs = Date.now()) => ({ side: holdSwitch(h, nowMs), menu: holdMenuItem(h), strip: holdStrip(h, nowMs), dlg: holdDialog(h, nowMs) });
 
+// Help & feedback (public/help.js opens the panel): just above Account in the sidebar.
+const helpButton = () => `<button type="button" class="help-btn" data-help-open aria-label="Help and feedback" title="Tell the TechTeamUp team about a problem, an idea or a question">${I.help}<span class="help-label">Help &amp; feedback</span></button>`;
 const brandMark = () => '<img class="mark" src="/static/brand/ttu-icon.svg" alt="" width="30" height="30">';
 // The account menu: My settings, Admin settings, Errors, the phone's Hold all work, Log out.
 // Nothing about looks: the app follows the device's light or dark mode unless a choice is saved
 // in My settings > Appearance (THEMES below, applied before first paint by themeBoot).
 // role: an admin also gets Admin settings; a member has no account-wide settings.
-const accountMenu = (signedIn, errors = false, hold = null, role = 'admin') => {
-  const items = `${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
+// help: Help & feedback as the first item (phones; the sidebar has its own button above Account).
+const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false) => {
+  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
   if (!items) return '';
   const label = signedIn ? 'Account' : 'Menu';
   return `<details class="account-menu"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span></summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
@@ -589,11 +593,11 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
       ${allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc((nav.calls || [])[0]?.name || names.assistant)}</span>`)}`}
     </nav>
     ${sideTags(nav, filter, active)}
-    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role)}</div>
+    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.help ? helpButton() : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role)}</div>
   </aside>
   <div class="col-resize" data-resize="side" role="separator" aria-orientation="vertical" aria-label="Sidebar width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>
   ${wide ? '' : '<div class="col-resize" data-resize="list" role="separator" aria-orientation="vertical" aria-label="Task list width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>'}
-  <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.role === 'member' ? '' : topLinks(active, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
+  <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.role === 'member' ? '' : topLinks(active, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, !!nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
   ${nav.signedIn ? holdStrip(nav.hold) : ''}
   ${chipsHtml}
   ${body}
@@ -602,6 +606,7 @@ ${nav.signedIn ? holdDialog(nav.hold) : ''}
 ${callsOn() ? '' : callOffDialog(nav.role)}${callPickDialog(nav)}
 <p class="conn" hidden>Reconnecting…</p>
 <script type="module" src="${asset('app.js')}"></script>
+${nav.help ? `<script type="module" src="${asset('help.js')}" data-voice="${nav.help.voice ? 1 : 0}"></script>` : ''}
 ${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="${names.several ? "It goes straight in as a task, with the page you're on." : `It goes straight to ${esc(names.assistant)} as a task, with the page you're on.`}" data-accent="var(--primary, #06748a)"></script>` : ''}
 </body></html>`;
 }

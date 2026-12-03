@@ -16,6 +16,7 @@ import { setupProjects } from '../src/projects.js';
 import { setupStrategy } from '../src/strategy.js';
 import { setupVoiceSends } from '../src/voicesend.js';
 import { APP_FEEDBACK_SCHEMA } from '../src/appfeedback.js';
+import { HELP_SCHEMA } from '../src/help.js';
 import { createLinkNames } from '../src/linknames.js';
 import { migrateCalls } from '../src/voice.js';
 import { setupSearch } from '../src/search.js';
@@ -25,7 +26,7 @@ const SRC = new URL('../src/', import.meta.url);
 // Tables that grow with use (one or more rows per task, run, session, call or file).
 const GROWING = ['tasks', 'task_runs', 'workers', 'notes', 'questions', 'question_sets', 'asks', 'subagent_ids', 'files', 'runs', 'cron_runs',
   'step_labels', 'token_calls', 'token_sessions', 'token_daily', 'usage_days', 'routine_outcomes', 'decisions', 'error_events', 'waiting_log',
-  'queued', 'sent_now', 'grants', 'urgent_asks', 'task_tags', 'task_projects', 'later', 'calls', 'call_lines', 'voice_sends'];
+  'queued', 'sent_now', 'grants', 'urgent_asks', 'task_tags', 'task_projects', 'later', 'calls', 'call_lines', 'voice_sends', 'help_reports'];
 
 // Statements that knowingly read the whole table, each with why that is fine.
 const ALLOWED = new Map([
@@ -67,6 +68,7 @@ test('every lookup by a value on a growing table uses an index (no full scans)',
   try {
     for (const setup of [setupRuns, setupTokenUse, setupLater, setupProjects, setupStrategy, setupVoiceSends, migrateCalls, setupSearch]) setup(db);
     db.exec(APP_FEEDBACK_SCHEMA);
+    db.exec(HELP_SCHEMA);
     createLinkNames({ db, log: { log() {}, error() {} } });
     const statements = literalStatements();
     assert.ok(statements.length > 100, `found only ${statements.length} statements: the source reader is broken`);
