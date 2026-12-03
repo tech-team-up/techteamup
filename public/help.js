@@ -90,6 +90,7 @@ function showForm(fresh) {
     form.querySelector('.help-l').textContent = LABEL.problem;
     form.querySelector('textarea').placeholder = PLACE.problem;
     state.cid = uid();
+    state.shown = null;
     dropVoice();
   }
   form.hidden = false;
@@ -163,7 +164,8 @@ function render(r) {
   box.hidden = false;
   if (r.status === 'posted') {
     state.cid = uid();
-    box.innerHTML = `<p class="help-done">Thanks, it's posted. The TechTeamUp team will see it there, and anyone can follow it.</p><p class="help-post">${postLink(r)}</p><p class="help-title">${esc(r.title)}</p><div class="help-acts"><button type="button" class="btn secondary" data-help-again>Send another</button><button type="button" class="btn primary" data-help-close>Close</button></div>`;
+    state.shown = r.id; // shown above, so not again in Your reports
+    box.innerHTML = `<p class="help-done">Thanks, it's posted on GitHub. The TechTeamUp team will see it, and anyone can follow it.</p><p class="help-post">${postLink(r)}</p><p class="help-title">${esc(r.title)}</p><div class="help-acts"><button type="button" class="btn secondary" data-help-again>Send another</button><button type="button" class="btn primary" data-help-close>Close</button></div>`;
     if (!dlg.open) toast(`Your report is on GitHub: ${r.post}${r.number ? ` #${r.number}` : ''}.`, r.url);
     return;
   }
@@ -174,7 +176,7 @@ async function loadMine() {
   try {
     const { reports } = await api('GET', '/api/help');
     const wrap = dlg.querySelector('.help-mine');
-    const list = (reports || []).filter((r) => r.id !== state.following);
+    const list = (reports || []).filter((r) => r.id !== state.following && r.id !== state.shown);
     wrap.hidden = !list.length;
     wrap.querySelector('ul').innerHTML = list
       .map((r) => `<li>${r.status === 'posted' ? postLink(r) : `<span class="help-st">${r.status === 'failed' ? 'Not posted' : 'Sending'}</span>`}<span class="help-t">${esc(r.title)}</span>${r.status === 'failed' ? `<button type="button" class="help-linkbtn" data-help-retry="${r.id}">Try again</button>` : ''}</li>`)
