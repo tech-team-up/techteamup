@@ -3517,10 +3517,9 @@ async function main() {
   // Help & feedback to the TechTeamUp project (HELP_RELAY_URL; 'off' = no button).
   const help = createHelp({ db, adapter, files, relayUrl: env.HELP_RELAY_URL ?? DEFAULT_RELAY, version, baseUrl, names });
   if (background) help.resume();
-  const voiceTyped = () => {
-    const c = connections.config('transcribe');
-    return !!c?.provider && c.provider !== 'off';
-  };
+  // The microphone shows when voice notes are typed up: the transcriber's own answer, since a connection
+  // saved without a provider (the app's own Whisper service) is on too.
+  const voiceTyped = () => transcriber.enabled;
   // Voice calls with the assistant: the app's own voice service beside it.
   const voice = createVoice({ db, tasks, adapter, auth, settings: () => connections.config('voice') });
   // The call socket is listened for only while voice calls are set up (voice.js refresh).
