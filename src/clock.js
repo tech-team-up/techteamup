@@ -77,7 +77,7 @@ export function loadClock(db) {
   return { ...appClock };
 }
 
-// Formatters made once and kept (SYS-1363). Building an Intl.DateTimeFormat or NumberFormat, which
+// Formatters made once and kept. Building an Intl.DateTimeFormat or NumberFormat, which
 // every toLocale*String call with options does, costs far more than using one: the process map built
 // thousands per page (ukOffset alone was two thirds of /processes and /overview, 0.5-0.9 s of the
 // app's only thread each). Everything in src/ formats dates and numbers through these

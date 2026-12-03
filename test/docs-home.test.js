@@ -1,6 +1,7 @@
-// The documentation's one home is techteamup.com/docs. The repo keeps only short pointers where the
-// user docs used to be (so old links still land), plus docs/internals.md for contributors. Nothing in
-// the code, its messages or its config may send people to a pointer instead of the page itself.
+// The documentation's one home is techteamup.com/docs. The repo keeps docs/internals.md for
+// contributors and two short pointers that the first public build (3834489, 2 Dec 2026) links to from
+// its plain-http warning and its member-runs note, so those builds' links still land. Nothing in the
+// code, its messages or its config may send people to a pointer instead of the page itself.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -9,7 +10,7 @@ import path from 'node:path';
 import { plainHttpWarning } from '../src/views.js';
 
 const root = path.resolve(import.meta.dirname, '..');
-const MOVED = ['install', 'how-it-works', 'agent-adapters', 'people-and-access', 'settings-and-connections', 'security', 'send-later', 'hold-all-work', 'voice-subscription-fallback'];
+const MOVED = ['install', 'security'];
 const tracked = () => execFileSync('git', ['ls-files'], { cwd: root }).toString().split('\n').filter(Boolean);
 
 test('every moved docs page is a short pointer to its techteamup.com page', () => {

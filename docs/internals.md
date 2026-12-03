@@ -1,6 +1,24 @@
 # Internals: how the code works
 
-Engineering notes for contributors: how TechTeamUp behaves and why, with the files and tests behind each part. The user documentation is on [techteamup.com/docs](https://techteamup.com/docs/) and is not repeated here; when a change alters what users see or do, the pull request names the site page to update (see [CONTRIBUTING.md](../CONTRIBUTING.md)). Keep this file current when you change the code it describes.
+Engineering notes for contributors: how TechTeamUp behaves and why, with the files and tests behind each part. The user documentation is on [techteamup.com/docs](https://techteamup.com/docs/) and is not repeated here; when a change alters what users see or do, the pull request names the site page to update (see [CONTRIBUTING.md](../.github/CONTRIBUTING.md)). Keep this file current when you change the code it describes.
+
+## Where things are
+
+| Path | What it is |
+| --- | --- |
+| `src/` | The app: one Node process, no build step. `server.js` boots it and holds the routes; one module per area (tasks, runs, workers, people, voice...). `src/agents/` holds the agent adapter contract and the Hermes adapter. |
+| `public/` | What the browser loads as is: page modules, styles, the service worker, `brand/` icons. |
+| `test/` | The app's tests (`node --test`, `npm test`), helpers and `fixtures/`. |
+| `voice/` | The optional voice-call service (Python), with its own `setup.sh`, `README.md` and `tests/`. |
+| `transcribe/` | The optional Whisper service that types up voice notes (Python), with its own `setup.sh`. |
+| `scripts/` | Install, backup, owner reset, the test lock and the services' unit installer. |
+| `deploy/` | Example systemd user units for a checkout. |
+| `native/` | A small SQLite extension (`cachedreads.c`), compiled into `build/` on first start (see Keeping the database in memory). |
+| `seed/` | The workspaces a new install starts with, and a made-up company for demos and tests. |
+| `docs/` | This file, the README's images and two pointers older builds link to. The user docs are on techteamup.com. |
+| `.github/` | Contributing guide, security policy, code of conduct, issue and pull request templates, CI. |
+
+The root keeps only what tools and people look for there: `README.md`, `VISION.md`, `LICENSE`, `AGENTS.md` (instructions for coding agents; `CLAUDE.md` imports it), `package.json` and its lockfile, `eslint.config.js`, `Dockerfile`, `compose.yaml`, `.env.example` and the ignore files. A running checkout also has `data/` (the database, git-ignored) and `node_modules/`.
 
 ## Tasks, statuses and cards
 
@@ -458,7 +476,7 @@ Call usage stores totals plus token buckets per responding model. Older calls wi
 
 Verification:
 
-    voice/.venv/bin/python -m unittest discover -s test -p voice_transport_test.py -v
+    (cd voice && .venv/bin/python -m unittest discover -s tests -p transport_test.py -v)
     npm run check
 
 The Python tests use mock provider responses and the actual Call implementation, without loading the speech models. Live acceptance additionally requires a real browser microphone recording through the call bar, real transcription, actual subscription fallback, speaker playback and a second turn. Tests never submit fabricated answers into a real task's question set.

@@ -216,7 +216,7 @@ const pad = (n) => String(n).padStart(2, '0');
 
 // Minutes the UK clock is ahead of UTC at a moment (0 in winter, 60 in summer). Clocks change only on
 // a quarter hour of UTC, so the answer is kept per quarter hour: the process map asks thousands of
-// times per page and formatting each was its biggest cost (SYS-1363).
+// times per page and formatting each was its biggest cost.
 const offsets = new Map();
 export function ukOffset(ms) {
   const k = `${appClock.zone}|${Math.floor(ms / 900_000)}`;

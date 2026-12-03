@@ -10,7 +10,7 @@ import { agentOfKey, issueAgentKey } from '../src/agentkeys.js';
 import { accountOwnerId, addAgent, agentById, agentReady, mainAgent, mayUseAgent, newTaskRoles, pauseAgent, removeAgent, savePerson, setTaskWorker, severalAgents } from '../src/people.js';
 import { fakeAgent, quiet, seed, settling, until } from './helpers.js';
 
-// Several agents in one workspace (SYS-1355): each task runs on its own agent's connection, a
+// Several agents in one workspace: each task runs on its own agent's connection, a
 // handover passes the conversation on, every agent shows in the Worker lists and has its own Call
 // button, members use only the agents they are given, and a one-agent install looks as it did.
 
@@ -49,34 +49,34 @@ function twoAgents() {
   const db = openDb(':memory:');
   importSeed(db, seed);
   const one = stoppable(fakeAgent());
-  const two = otherAgent('alfred');
+  const two = otherAgent('robin');
   const pool = createAgentPool({ db, main: one, mainId: mainAgent(db).id, log: quiet });
-  const alfred = addAgent(db, { name: 'Alfred', kind: 'hermes' });
-  connect(db, alfred);
-  pool.setAgent(alfred.id, two);
+  const robin = addAgent(db, { name: 'Robin', kind: 'hermes' });
+  connect(db, robin);
+  pool.setAgent(robin.id, two);
   const tasks = settling(createTaskService({ db, adapter: pool, telegram: { send: async () => {} }, baseUrl: 'https://app.test', log: quiet, pollMs: 10 }));
-  return { db, one, two, pool, alfred, tasks };
+  return { db, one, two, pool, robin, tasks };
 }
 
 test('each task runs on the connection of the agent that works it', async (t) => {
   const { db, one, two, pool, tasks } = twoAgents();
   t.after(() => tasks.stop());
   const a = await tasks.create({ brand: 'SC', title: 'For the main agent', brief: 'Do A' });
-  const b = await tasks.create({ brand: 'SC', title: 'For Alfred', brief: 'Do B', worker: 'Alfred' });
+  const b = await tasks.create({ brand: 'SC', title: 'For Robin', brief: 'Do B', worker: 'Robin' });
   assert.equal(one.runs.length, 1, 'the main agent ran its own task only');
-  assert.equal(two.runs.length, 1, "Alfred ran his task on his own connection");
+  assert.equal(two.runs.length, 1, "Robin ran his task on his own connection");
   const sa = getTask(db, a.ref).session_id;
   const sb = getTask(db, b.ref).session_id;
   assert.equal(one.runs[0].sessionId, sa);
   assert.equal(two.runs[0].sessionId, sb);
-  assert.ok(two.sessions.some((s) => s.id === sb) && !one.sessions.some((s) => s.id === sb), "Alfred's conversation is made on Alfred only");
+  assert.ok(two.sessions.some((s) => s.id === sb) && !one.sessions.some((s) => s.id === sb), "Robin's conversation is made on Robin only");
   assert.match(two.runs[0].input, /Do B/);
-  // Its run is read, followed and stopped on Alfred, never the main agent.
-  assert.equal(pool.agentOfRun(two.runs[0].id), agentById(db, db.prepare("SELECT id FROM agents WHERE name = 'Alfred'").get().id).id);
+  // Its run is read, followed and stopped on Robin, never the main agent.
+  assert.equal(pool.agentOfRun(two.runs[0].id), agentById(db, db.prepare("SELECT id FROM agents WHERE name = 'Robin'").get().id).id);
   assert.deepEqual(await pool.getRun(two.runs[0].id), { status: 'running' });
-  assert.equal(pool.holderOf(sb), db.prepare("SELECT id FROM agents WHERE name = 'Alfred'").get().id);
+  assert.equal(pool.holderOf(sb), db.prepare("SELECT id FROM agents WHERE name = 'Robin'").get().id);
   assert.equal(pool.holderOf(sa), mainAgent(db).id);
-  assert.equal(tasks.publicTask(getTask(db, b.ref)).worker, 'Alfred (agent)');
+  assert.equal(tasks.publicTask(getTask(db, b.ref)).worker, 'Robin (agent)');
 });
 
 test('handing a task to another agent passes its conversation on, and the page keeps the whole history', async (t) => {
@@ -89,20 +89,20 @@ test('handing a task to another agent passes its conversation on, and the page k
     { role: 'assistant', content: 'There are 14 stands so far.', timestamp: 101 },
   ];
   await settle(tasks, db, a.ref, one);
-  tasks.assign(a.ref, { worker: 'Alfred' }, { by: { id: accountOwnerId(db) } });
+  tasks.assign(a.ref, { worker: 'Robin' }, { by: { id: accountOwnerId(db) } });
   await until(() => two.runs.length === 1);
   const run = two.runs[0];
-  assert.equal(run.sessionId, sid, 'the same conversation id, now on Alfred');
+  assert.equal(run.sessionId, sid, 'the same conversation id, now on Robin');
   assert.ok(two.sessions.some((s) => s.id === sid));
   assert.match(run.input, /from Assistant, another agent/);
   assert.match(run.input, /There are 14 stands so far\./, 'what was said goes with it');
   assert.match(run.input, /Count the stands/);
-  // From now on Alfred holds it; reading it back gives both agents' parts in time order.
-  assert.equal(pool.holderOf(sid), db.prepare("SELECT id FROM agents WHERE name = 'Alfred'").get().id);
-  two.messagesBySession[sid] = [{ role: 'assistant', content: 'Alfred here: 15 now.', timestamp: 200 }];
+  // From now on Robin holds it; reading it back gives both agents' parts in time order.
+  assert.equal(pool.holderOf(sid), db.prepare("SELECT id FROM agents WHERE name = 'Robin'").get().id);
+  two.messagesBySession[sid] = [{ role: 'assistant', content: 'Robin here: 15 now.', timestamp: 200 }];
   const all = await pool.messages(sid);
-  assert.deepEqual(all.map((m) => m.content), ['Count the stands', 'There are 14 stands so far.', 'Alfred here: 15 now.']);
-  // The next message goes to Alfred, not the main agent.
+  assert.deepEqual(all.map((m) => m.content), ['Count the stands', 'There are 14 stands so far.', 'Robin here: 15 now.']);
+  // The next message goes to Robin, not the main agent.
   await settle(tasks, db, a.ref, two);
   const before = one.runs.length;
   await tasks.message(a.ref, 'And the counters?');
@@ -112,26 +112,26 @@ test('handing a task to another agent passes its conversation on, and the page k
 });
 
 test('a paused agent takes no new turns until it carries on; work only goes to ready agents', async (t) => {
-  const { db, two, alfred, tasks } = twoAgents();
+  const { db, two, robin, tasks } = twoAgents();
   t.after(() => tasks.stop());
-  const b = await tasks.create({ brand: 'SC', title: 'Alfred task', brief: 'x', worker: 'Alfred' });
+  const b = await tasks.create({ brand: 'SC', title: 'Robin task', brief: 'x', worker: 'Robin' });
   await settle(tasks, db, b.ref, two);
-  pauseAgent(db, alfred.id, true);
-  assert.equal(agentReady(db, agentById(db, alfred.id)), false);
+  pauseAgent(db, robin.id, true);
+  assert.equal(agentReady(db, agentById(db, robin.id)), false);
   void tasks.message(b.ref, 'One more thing');
   await new Promise((r) => setTimeout(r, 400));
   assert.equal(two.runs.length, 1, 'held while paused');
   // New work can't be handed to it meanwhile.
   const c = await tasks.create({ brand: 'SC', title: 'Main task', brief: 'y', start: false });
-  assert.throws(() => setTaskWorker(db, getTask(db, c.ref), 'Alfred'), /Alfred is paused/);
-  pauseAgent(db, alfred.id, false);
+  assert.throws(() => setTaskWorker(db, getTask(db, c.ref), 'Robin'), /Robin is paused/);
+  pauseAgent(db, robin.id, false);
   await until(() => two.runs.length === 2, 5000);
   assert.match(two.runs[1].input, /One more thing/);
   // An agent never connected is never given work.
-  const cody = addAgent(db, { name: 'Cody' });
-  assert.throws(() => setTaskWorker(db, getTask(db, c.ref), 'Cody'), /isn't connected yet/);
-  await assert.rejects(tasks.create({ brand: 'SC', title: 'z', brief: 'z', worker: 'Cody', start: false }), /isn't connected yet/);
-  removeAgent(db, cody.id);
+  const ivy = addAgent(db, { name: 'Ivy' });
+  assert.throws(() => setTaskWorker(db, getTask(db, c.ref), 'Ivy'), /isn't connected yet/);
+  await assert.rejects(tasks.create({ brand: 'SC', title: 'z', brief: 'z', worker: 'Ivy', start: false }), /isn't connected yet/);
+  removeAgent(db, ivy.id);
 });
 
 test('agent rules: names, keys, the agent filing a task works it, removal', () => {
@@ -139,34 +139,34 @@ test('agent rules: names, keys, the agent filing a task works it, removal', () =
   importSeed(db, seed);
   assert.equal(severalAgents(db), false, 'a new install has its one agent');
   const main = mainAgent(db);
-  const alfred = addAgent(db, { name: 'Alfred' });
-  assert.equal(alfred.key, `a${alfred.id}`);
+  const robin = addAgent(db, { name: 'Robin' });
+  assert.equal(robin.key, `a${robin.id}`);
   assert.equal(severalAgents(db), true);
-  assert.throws(() => addAgent(db, { name: 'alfred' }), /already called/);
+  assert.throws(() => addAgent(db, { name: 'robin' }), /already called/);
   assert.throws(() => addAgent(db, { name: ' ' }), /Give the agent a name/);
   assert.throws(() => removeAgent(db, main.id), /main agent cannot be removed/);
   // Its own key: only the hash is kept, and it names the agent.
-  const key = issueAgentKey(db, alfred.id);
-  assert.notEqual(agentById(db, alfred.id).key_hash, key);
-  assert.equal(agentOfKey(db, key), alfred.id);
+  const key = issueAgentKey(db, robin.id);
+  assert.notEqual(agentById(db, robin.id).key_hash, key);
+  assert.equal(agentOfKey(db, key), robin.id);
   assert.equal(agentOfKey(db, `${key}x`), null);
-  const again = issueAgentKey(db, alfred.id);
+  const again = issueAgentKey(db, robin.id);
   assert.equal(agentOfKey(db, key), null, 'a new key ends the old one');
-  assert.equal(agentOfKey(db, again), alfred.id);
+  assert.equal(agentOfKey(db, again), robin.id);
   // The agent filing a task works it when nothing else is said, once connected.
   const sc = db.prepare("SELECT id FROM brands WHERE key = 'SC'").get().id;
-  assert.equal(newTaskRoles(db, sc, { caller: alfred.id }).worker, null, 'not connected: the main agent works it');
-  connect(db, alfred);
-  assert.equal(newTaskRoles(db, sc, { caller: alfred.id }).worker, `agent:${alfred.id}`);
+  assert.equal(newTaskRoles(db, sc, { caller: robin.id }).worker, null, 'not connected: the main agent works it');
+  connect(db, robin);
+  assert.equal(newTaskRoles(db, sc, { caller: robin.id }).worker, `agent:${robin.id}`);
   assert.equal(newTaskRoles(db, sc, { caller: main.id }).worker, null);
-  assert.equal(newTaskRoles(db, sc, { caller: alfred.id, worker: `agent:${main.id}` }).worker, null, 'a named worker wins');
+  assert.equal(newTaskRoles(db, sc, { caller: robin.id, worker: `agent:${main.id}` }).worker, null, 'a named worker wins');
   // Removed: its connection and access go; nothing points at it.
-  db.prepare("UPDATE brands SET default_worker = ? WHERE id = ?").run(`agent:${alfred.id}`, sc);
-  removeAgent(db, alfred.id);
-  assert.equal(agentById(db, alfred.id), null);
+  db.prepare("UPDATE brands SET default_worker = ? WHERE id = ?").run(`agent:${robin.id}`, sc);
+  removeAgent(db, robin.id);
+  assert.equal(agentById(db, robin.id), null);
   assert.equal(db.prepare('SELECT default_worker FROM brands WHERE id = ?').get(sc).default_worker, '');
-  assert.equal(db.prepare("SELECT COUNT(*) n FROM connections WHERE key = ?").get(`agent:${alfred.key}`).n, 0);
-  assert.equal(mayUseAgent(db, null, alfred.id), false);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM connections WHERE key = ?").get(`agent:${robin.key}`).n, 0);
+  assert.equal(mayUseAgent(db, null, robin.id), false);
   assert.equal(severalAgents(db), false);
 });
 
@@ -177,7 +177,7 @@ test('the conversation handed over is plain lines, newest kept when long', () =>
     { role: 'assistant', content: [{ type: 'text', text: 'Hi there' }] },
     { role: 'assistant', content: '', tool_calls: [{ id: 1 }] },
   ];
-  assert.equal(conversationText(msgs, { owner: 'Tom', agent: 'Jeeves' }), 'Tom: Hello\n\nJeeves: Hi there');
+  assert.equal(conversationText(msgs, { owner: 'Alex', agent: 'Otto' }), 'Alex: Hello\n\nOtto: Hi there');
   const long = conversationText([{ role: 'user', content: 'a'.repeat(3000) }, { role: 'user', content: 'b'.repeat(3000) }], { max: 2000 });
   assert.match(long, /^\(earlier part left out\)/);
   assert.match(long, /b{100}$/);
@@ -233,22 +233,22 @@ test('one agent: the app reads exactly as before', async (t) => {
 
 test('several agents: Worker list, a Call button per agent, the right name per task, and the Agents page', async (t) => {
   const ctx = twoAgents();
-  const { db, tasks, alfred } = ctx;
+  const { db, tasks, robin } = ctx;
   readNamesFrom({ several: () => severalAgents(db) });
   const { login, get, post, hub } = await serve(t, ctx);
   await setOwner(db, 'owner@example.test', PW);
   const cookie = await login('owner@example.test');
-  const { ref } = await tasks.create({ brand: 'SC', title: 'Alfred works this', brief: 'x', worker: 'Alfred', start: false });
+  const { ref } = await tasks.create({ brand: 'SC', title: 'Robin works this', brief: 'x', worker: 'Robin', start: false });
   const page = await get(cookie, `/t/${ref}`);
-  assert.match(page, /Message Alfred/, 'the message box names the agent working it');
-  assert.match(page, /class="call-btn[^"]*" data-call[^>]*data-who="Alfred"/, 'the task Call rings Alfred');
+  assert.match(page, /Message Robin/, 'the message box names the agent working it');
+  assert.match(page, /class="call-btn[^"]*" data-call[^>]*data-who="Robin"/, 'the task Call rings Robin');
   assert.match(page, /data-part="people"/, 'two agents: the worker can be chosen');
   const worker = page.match(/<select name="worker">([\s\S]*?)<\/select>/)[1];
   assert.match(worker, />Assistant</);
-  assert.match(worker, /value="agent:\d+" selected>Alfred</);
+  assert.match(worker, /value="agent:\d+" selected>Robin</);
   // A Call button per agent in the sidebar; the top bar asks which.
   assert.match(page, /<span class="nav-label">Call Assistant<\/span>/);
-  assert.match(page, /<span class="nav-label">Call Alfred<\/span>/);
+  assert.match(page, /<span class="nav-label">Call Robin<\/span>/);
   assert.match(page, /data-ref="ACHAT-\d+"/);
   assert.match(page, /data-call-pick /);
   assert.match(page, /data-call-pick-dlg/);
@@ -258,41 +258,41 @@ test('several agents: Worker list, a Call button per agent, the right name per t
   const main = await tasks.create({ brand: 'SC', title: 'Main works this', brief: 'x', start: false });
   assert.match(await get(cookie, `/t/${main.ref}`), /Message Assistant/);
   // Workspace defaults offer every agent.
-  assert.match(await get(cookie, '/admin/new-tasks'), /<option value="agent:\d+">Alfred<\/option>/);
+  assert.match(await get(cookie, '/admin/new-tasks'), /<option value="agent:\d+">Robin<\/option>/);
 
   // Agents page: add, key once, pause, carry on, remove.
-  const added = await post(cookie, '/admin/agents/new', { name: 'Jeeves' });
+  const added = await post(cookie, '/admin/agents/new', { name: 'Otto' });
   const html = await added.text();
   assert.equal(added.status, 200);
-  assert.match(html, /Instruction for Jeeves/);
-  const jeeves = db.prepare("SELECT * FROM agents WHERE name = 'Jeeves'").get();
-  assert.ok(hub.added.includes(jeeves.id), 'its connection is defined');
+  assert.match(html, /Instruction for Otto/);
+  const otto = db.prepare("SELECT * FROM agents WHERE name = 'Otto'").get();
+  assert.ok(hub.added.includes(otto.id), 'its connection is defined');
   const token = html.match(/Bearer ([A-Za-z0-9_-]{40,})/)[1];
-  assert.equal(agentOfKey(db, token), jeeves.id, 'the instruction carries its own key');
+  assert.equal(agentOfKey(db, token), otto.id, 'the instruction carries its own key');
   assert.match(html, /Not connected yet/);
-  await post(cookie, `/admin/agents/${alfred.id}/pause`, { on: '1' });
-  assert.ok(agentById(db, alfred.id).paused_at);
+  await post(cookie, `/admin/agents/${robin.id}/pause`, { on: '1' });
+  assert.ok(agentById(db, robin.id).paused_at);
   assert.match(await get(cookie, '/admin/agents'), /Paused: its tasks wait/);
-  await post(cookie, `/admin/agents/${alfred.id}/pause`, { on: '0' });
-  assert.equal(agentById(db, alfred.id).paused_at, null);
-  const r = await post(cookie, `/admin/agents/${jeeves.id}/remove`, {});
+  await post(cookie, `/admin/agents/${robin.id}/pause`, { on: '0' });
+  assert.equal(agentById(db, robin.id).paused_at, null);
+  const r = await post(cookie, `/admin/agents/${otto.id}/remove`, {});
   assert.equal(r.status, 303);
-  assert.equal(agentById(db, jeeves.id), null);
+  assert.equal(agentById(db, otto.id), null);
   assert.equal(agentOfKey(db, token), null, 'its key goes with it');
 });
 
 test('an added agent files work with its own key: the task is its own', async (t) => {
   const ctx = twoAgents();
-  const { db, alfred } = ctx;
+  const { db, robin } = ctx;
   const { base } = await serve(t, ctx);
-  const key = issueAgentKey(db, alfred.id);
+  const key = issueAgentKey(db, robin.id);
   const res = await fetch(`${base}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'task_create', arguments: { brand: 'SC', title: 'Filed by Alfred', brief: 'x', start: false } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'task_create', arguments: { brand: 'SC', title: 'Filed by Robin', brief: 'x', start: false } } }),
   });
   const out = JSON.parse((await res.json()).result.content[0].text);
-  assert.equal(getTask(db, out.ref).worker, `agent:${alfred.id}`);
+  assert.equal(getTask(db, out.ref).worker, `agent:${robin.id}`);
   // The account key still files for the main agent.
   const res2 = await fetch(`${base}/mcp`, {
     method: 'POST',
@@ -307,35 +307,35 @@ test('an added agent files work with its own key: the task is its own', async (t
 
 test('a member uses only the agents ticked for them', async (t) => {
   const ctx = twoAgents();
-  const { db, tasks, alfred } = ctx;
+  const { db, tasks, robin } = ctx;
   readNamesFrom({ several: () => severalAgents(db) });
   const { login, get, post } = await serve(t, ctx);
   await setOwner(db, 'owner@example.test', PW);
-  const rowe = await addPerson(db, { email: 'rowe@example.test', name: 'Rowe', role: 'member', password: PW });
-  savePerson(db, rowe, { agents: [alfred.id] });
-  const { ref } = await tasks.create({ brand: 'SC', title: "Rowe's job", brief: 'x', owner: 'Rowe', worker: 'Alfred', start: false });
-  const cookie = await login('rowe@example.test');
+  const sam = await addPerson(db, { email: 'sam@example.test', name: 'Sam', role: 'member', password: PW });
+  savePerson(db, sam, { agents: [robin.id] });
+  const { ref } = await tasks.create({ brand: 'SC', title: "Sam's job", brief: 'x', owner: 'Sam', worker: 'Robin', start: false });
+  const cookie = await login('sam@example.test');
   const page = await get(cookie, `/t/${ref}`);
   const worker = page.match(/<select name="worker">([\s\S]*?)<\/select>/)[1];
-  assert.match(worker, />Alfred</);
+  assert.match(worker, />Robin</);
   assert.doesNotMatch(worker, />Assistant</, 'the main agent is not offered to him');
   const r = await post(cookie, `/t/${ref}/people`, { worker: `agent:${mainAgent(db).id}` });
   assert.equal(r.status, 403);
-  assert.equal(getTask(db, ref).worker, `agent:${alfred.id}`);
-  // The Ask box answers him through Alfred, and says so: Alfred is the one agent he may use.
-  assert.equal(mayUseAgent(db, { id: rowe, role: 'member' }, mainAgent(db).id), false);
-  assert.match(await get(cookie, '/'), /Ask Alfred anything/);
+  assert.equal(getTask(db, ref).worker, `agent:${robin.id}`);
+  // The Ask box answers him through Robin, and says so: Robin is the one agent he may use.
+  assert.equal(mayUseAgent(db, { id: sam, role: 'member' }, mainAgent(db).id), false);
+  assert.match(await get(cookie, '/'), /Ask Robin anything/);
 });
 
 test("a Call about all your work with another agent rings that agent's own chat", async (t) => {
-  const { db, one, two, alfred, tasks } = twoAgents();
+  const { db, one, two, robin, tasks } = twoAgents();
   t.after(() => tasks.stop());
-  const chat = await tasks.ensureAgentChat(agentById(db, alfred.id));
-  assert.equal(chat.ref, `ACHAT-${alfred.id}`);
+  const chat = await tasks.ensureAgentChat(agentById(db, robin.id));
+  assert.equal(chat.ref, `ACHAT-${robin.id}`);
   assert.equal(chat.status, 'chat');
-  assert.equal(chat.worker, `agent:${alfred.id}`);
+  assert.equal(chat.worker, `agent:${robin.id}`);
   assert.ok(two.sessions.some((s) => s.id === chat.session_id) && !one.sessions.some((s) => s.id === chat.session_id));
-  assert.equal((await tasks.ensureAgentChat(agentById(db, alfred.id))).id, chat.id, 'made once');
+  assert.equal((await tasks.ensureAgentChat(agentById(db, robin.id))).id, chat.id, 'made once');
   await tasks.message(chat.ref, 'What is on today?');
   await until(() => two.runs.some((r) => r.sessionId === chat.session_id));
   assert.equal(one.runs.length, 0);
@@ -348,10 +348,10 @@ test("a Call about all your work with another agent rings that agent's own chat"
 test('a conversation two agents held names each turn by its own agent, and the handover reads plainly', async () => {
   const { buildTimeline, toThread, appNudge } = await import('../src/timeline.js');
   const { threadHtml } = await import('../src/views.js');
-  const { db, one, two, pool, alfred } = twoAgents();
+  const { db, one, two, pool, robin } = twoAgents();
   const sid = 'ttu-task-two-agents';
   pool.keepHistory(sid);
-  await pool.createSession('Shared', { id: sid, agent: alfred.id });
+  await pool.createSession('Shared', { id: sid, agent: robin.id });
   one.messagesBySession[sid] = [
     { role: 'user', content: 'Check the titles', timestamp: 100 },
     { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'terminal', arguments: '{"command":"curl -s https://example.test"}' } }], timestamp: 101 },
@@ -359,22 +359,22 @@ test('a conversation two agents held names each turn by its own agent, and the h
     { role: 'assistant', content: 'Two are too long.', timestamp: 103 },
   ];
   two.messagesBySession[sid] = [
-    { role: 'user', content: '[TechTeamUp] Tom handed this task to you, Alfred, from Assistant, another agent: you have none of its conversation, so read the task with task_get first.', timestamp: 200 },
+    { role: 'user', content: '[TechTeamUp] Alex handed this task to you, Robin, from Assistant, another agent: you have none of its conversation, so read the task with task_get first.', timestamp: 200 },
     { role: 'assistant', content: '', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'terminal', arguments: '{"command":"curl -s https://example.test/b"}' } }], timestamp: 201 },
     { role: 'tool', tool_call_id: 'c2', content: 'ok', timestamp: 202 },
     { role: 'assistant', content: 'Only one is still too long.', timestamp: 203 },
   ];
   const msgs = await pool.messages(sid);
-  assert.deepEqual([...new Set(msgs.map((m) => m.agent_name))], ['Assistant', 'Alfred']);
+  assert.deepEqual([...new Set(msgs.map((m) => m.agent_name))], ['Assistant', 'Robin']);
   const thread = toThread(buildTimeline(msgs));
   const works = thread.filter((x) => x.kind === 'work');
-  assert.deepEqual(works.map((w) => w.agent), ['Assistant', 'Alfred'], 'each block of work is its own agent');
-  assert.equal(appNudge(two.messagesBySession[sid][0].content), 'Tom handed it from Assistant to Alfred');
-  assert.equal(appNudge('[TechTeamUp] Tom handed this task to you, Alfred (Priya was working it).'), 'Tom handed it from Priya to Alfred');
-  const html = threadHtml(buildTimeline(msgs), { actor: 'Alfred' });
+  assert.deepEqual(works.map((w) => w.agent), ['Assistant', 'Robin'], 'each block of work is its own agent');
+  assert.equal(appNudge(two.messagesBySession[sid][0].content), 'Alex handed it from Assistant to Robin');
+  assert.equal(appNudge('[TechTeamUp] Alex handed this task to you, Robin (Priya was working it).'), 'Alex handed it from Priya to Robin');
+  const html = threadHtml(buildTimeline(msgs), { actor: 'Robin' });
   assert.match(html, /<b>Assistant worked/);
-  assert.match(html, /<b>Alfred worked/);
-  assert.match(html, /Tom handed it from Assistant to Alfred/);
+  assert.match(html, /<b>Robin worked/);
+  assert.match(html, /Alex handed it from Assistant to Robin/);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM agent_sessions WHERE session_id = ?').get(sid).n, 2);
 });
 
@@ -382,25 +382,25 @@ test('a task waiting on its paused agent says so in the run line, not "all work 
   const db = openDb(':memory:');
   importSeed(db, seed);
   const one = fakeAgent();
-  const two = otherAgent('alfred');
+  const two = otherAgent('robin');
   const pool = createAgentPool({ db, main: one, mainId: mainAgent(db).id, log: quiet });
-  const alfred = addAgent(db, { name: 'Alfred', kind: 'hermes' });
-  connect(db, alfred);
-  pool.setAgent(alfred.id, two);
+  const robin = addAgent(db, { name: 'Robin', kind: 'hermes' });
+  connect(db, robin);
+  pool.setAgent(robin.id, two);
   const tasks = settling(createTaskService({ db, adapter: pool, telegram: { send: async () => {} }, baseUrl: 'https://app.test', log: quiet, pollMs: 10, slotsOn: true }));
   t.after(() => tasks.stop());
-  const b = await tasks.create({ brand: 'SC', title: 'Waits for Alfred', brief: 'x', worker: 'Alfred', start: false });
-  pauseAgent(db, alfred.id, true);
+  const b = await tasks.create({ brand: 'SC', title: 'Waits for Robin', brief: 'x', worker: 'Robin', start: false });
+  pauseAgent(db, robin.id, true);
   void tasks.message(b.ref, 'Go when you can');
   const id = getTask(db, b.ref).id;
   await until(() => tasks.slots.placeOf(id));
   const place = tasks.slots.placeOf(id);
   assert.equal(place.allHeld, true);
-  assert.equal(place.heldBy, 'Alfred is paused');
+  assert.equal(place.heldBy, 'Robin is paused');
   assert.equal(two.runs.length, 0);
   const { lineText } = await import('../src/views.js');
-  assert.equal(lineText(place), 'Waiting: Alfred is paused');
-  pauseAgent(db, alfred.id, false);
+  assert.equal(lineText(place), 'Waiting: Robin is paused');
+  pauseAgent(db, robin.id, false);
   tasks.slots.pump();
   await until(() => two.runs.length === 1, 8000);
 });

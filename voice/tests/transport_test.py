@@ -1,5 +1,5 @@
 """Voice subscription fallback regressions, without loading speech/GPU models.
-Run with the voice virtualenv: python -m unittest discover -s test -p voice_transport_test.py
+Run with the voice virtualenv: python -m unittest discover -s tests -p transport_test.py
 """
 import ast
 import asyncio
@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import httpx
 import numpy as np
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'voice'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import model_transport as model
 
 
@@ -209,7 +209,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 class CallTests(unittest.IsolatedAsyncioTestCase):
     def make_call(self, transport):
         # Load the REAL Call implementation, without initialising GPU speech models.
-        source=Path(__file__).resolve().parents[1]/'voice/server.py'
+        source=Path(__file__).resolve().parents[1]/'server.py'
         tree=ast.parse(source.read_text())
         subset=ast.Module(body=[n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='Call'],type_ignores=[])
         env={'re':re,'asyncio':asyncio,'time':time,'json':json,'np':np,'MODEL':'primary','OWNER':'Alex','ASSISTANT':'Max','Vad':lambda:None,'KEEP_MSGS':40,'OUT_RATE':24000,'RESUME_S':300,'REFRESH_S':300,'IN_RATE':16000,'call_tools':lambda *a:body()['tools'],'stream_reply':model.stream_reply,'model_paid_by_key': lambda m: False, 'claude_token':lambda **kw:'test','system_prompt':lambda *a:body()['system'],'for_voice':lambda x:x.strip(),'log':lambda *a:None,'PROMPT':None,'SILENCE_MS':550,'STT_ENGINE':'local','ELEVEN':False,'DG_DOWN':{'until':0.0}}

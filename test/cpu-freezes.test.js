@@ -1,4 +1,4 @@
-// The app froze for 1-2 s at a time on its only thread, doing CPU work (SYS-1363): a live profile
+// The app froze for 1-2 s at a time on its only thread, doing CPU work: a live profile
 // found the same few things filling those stretches.
 // 1. Every task page view, live refresh, run end and worker change re-parsed the task's whole
 //    transcript and every helper's transcript to find its newest images (updateStrip -> taskFiles),
@@ -26,8 +26,8 @@ import { quiet, setup } from './helpers.js';
 const transcript = (n, tag = 'a') => {
   const rows = [{ id: 1, role: 'user', content: `Task "x": brief ${tag}`, timestamp: 1_790_000_000 }];
   for (let i = 0; i < n; i++) {
-    rows.push({ id: rows.length + 1, role: 'assistant', content: `Making the chart ${i}`, tool_calls: [{ id: `c${i}`, function: { name: 'terminal', arguments: JSON.stringify({ command: `python3 plot.py > /home/tom/.hermes/tmp/SYS-1/chart-${i}.png` }) } }], timestamp: 1_790_000_000 + i });
-    rows.push({ id: rows.length + 1, role: 'tool', tool_call_id: `c${i}`, content: JSON.stringify({ output: `saved /home/tom/.hermes/tmp/SYS-1/chart-${i}.png`, exit_code: 0 }), timestamp: 1_790_000_000 + i });
+    rows.push({ id: rows.length + 1, role: 'assistant', content: `Making the chart ${i}`, tool_calls: [{ id: `c${i}`, function: { name: 'terminal', arguments: JSON.stringify({ command: `python3 plot.py > /home/alex/.hermes/tmp/SYS-1/chart-${i}.png` }) } }], timestamp: 1_790_000_000 + i });
+    rows.push({ id: rows.length + 1, role: 'tool', tool_call_id: `c${i}`, content: JSON.stringify({ output: `saved /home/alex/.hermes/tmp/SYS-1/chart-${i}.png`, exit_code: 0 }), timestamp: 1_790_000_000 + i });
   }
   return rows;
 };

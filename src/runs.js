@@ -21,7 +21,7 @@ import { syncRunTasks } from './runtasks.js';
 //   a scheduled job's run (any agent) -> that routine
 //   an Ask box session -> the task it filed, or the Ask box
 //   anything else -> where it came from (Telegram chats, one-off runs, ...), so it still shows.
-import { spawn } from './spawner.js'; // never from the app itself (SYS-1346)
+import { spawn } from './spawner.js'; // never from the app itself
 import { describeEnd, endError, isStopped, runSsh } from './bridge.js';
 import { addTags, brandTag, defaultBrand, getMeta, setMeta } from './db.js';
 import { fileType } from './projects.js';

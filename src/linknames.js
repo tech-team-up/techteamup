@@ -1,4 +1,4 @@
-import { spawn } from './spawner.js'; // never from the app itself (SYS-1346)
+import { spawn } from './spawner.js'; // never from the app itself
 import { runSsh } from './bridge.js';
 
 // Real names for linked files: a Google Doc, Sheet, Slides, Form or Drive link shows

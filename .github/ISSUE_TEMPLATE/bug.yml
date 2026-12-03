@@ -25,4 +25,4 @@ body:
       description: e.g. Hermes Agent, Android phone, Chrome
   - type: markdown
     attributes:
-      value: Leave out passwords, keys and anyone's personal details. Security problems go privately (see SECURITY.md), never in an issue.
+      value: Leave out passwords, keys and anyone's personal details. Security problems go privately (see .github/SECURITY.md), never in an issue.
