@@ -293,7 +293,7 @@ test('a question on screen is what an answer on the call answers', () => {
   assert.equal(answerText(t, 'Make it Thursday instead'), 'Make it Thursday instead');
 });
 
-test("a call's cost counts the work it started in every task it sent work to", async (t) => {
+test("a call's cost is its own use: the work it sends to tasks is counted on those tasks, not on the call", async (t) => {
   const a = await appWith(t);
   a.db.exec(TOKEN_SCHEMA);
   a.db.prepare('INSERT INTO model_prices (model, input, output, cache_read, cache_write, updated_at) VALUES (?, 4, 20, 0.2, 5, 0)').run('claude-opus-5-5');
@@ -305,10 +305,12 @@ test("a call's cost counts the work it started in every task it sent work to", a
   a.db.prepare('UPDATE calls SET touched = ?, ended_at = ? WHERE id = ?').run(JSON.stringify([other.id]), t0 + 60000, call);
   a.db.prepare("INSERT INTO task_runs (run_id, task_id, kind, input, created_at, ended_at, status) VALUES ('r9', ?, 'message', 'x', ?, ?, 'completed')").run(other.id, t0 + 1000, t0 + 3000);
   a.db.prepare("INSERT INTO token_calls (ts, day, session_id, kind, model, input, output, cache_read, cache_write) VALUES (?, '2026-11-19', ?, 'main', 'claude-opus-5-5', 1000, 0, 0, 0)").run((t0 + 2000) / 1000, other.session_id);
-  const u = a.voice.usageOf(a.db.prepare('SELECT * FROM calls WHERE id = ?').get(call), chat);
-  assert.equal(u.work.runs, 1);
-  assert.equal(u.work.tasks, 1);
-  assert.ok(Math.abs(u.work.cost - 0.004) < 1e-9, String(u.work.cost));
+  assert.equal(a.voice.usageOf(a.db.prepare('SELECT * FROM calls WHERE id = ?').get(call)).cost, 0);
+  const r = await fetch(`${a.base}/api/voice/calls/${call}/usage`, { method: 'POST', headers: key, body: JSON.stringify({ model: 'claude-haiku-5-5', turns: 1, input: 100, output: 10, cache_read: 0, cache_write: 0, stt_paid_s: 60, models: { 'claude-haiku-5-5': { input: 100, output: 10, cache_read: 0, cache_write: 0 } } }) });
+  assert.equal(r.status, 200);
+  const u = a.voice.usageOf(a.db.prepare('SELECT * FROM calls WHERE id = ?').get(call));
+  assert.equal(u.work, undefined);
+  assert.ok(Math.abs(u.cost - 0.0078) < 1e-9, String(u.cost)); // one minute heard at list price; the model on a login
 });
 
 test('the Call button rings once the voice service is set up, and shows dimmed before; a call shows its words folded', () => {
@@ -324,41 +326,32 @@ test('the Call button rings once the voice service is set up, and shows dimmed b
   assert.match(html, /Hello …/);
 });
 
-test('a call shows what it used: the quick voice as reported, plus the work it started in the task', async (t) => {
+test('a call shows what the call itself cost: hearing, speaking and the voice model, part by part', async (t) => {
   const a = await appWith(t);
-  a.db.exec(TOKEN_SCHEMA);
-  a.db.prepare('INSERT INTO model_prices (model, input, output, cache_read, cache_write, updated_at) VALUES (?, 4, 20, 0.2, 5, 0)').run('claude-opus-5-5');
   await a.tasks.create({ brand: 'SC', project: 'Content', title: 'Van booking', brief: 'b', start: false });
   const task = getTask(a.db, 'SC-1');
   const call = a.voice.start(task.id);
   const t0 = Date.now();
-  // The voice service reports after each turn; the last report stands.
+  // The voice service reports after each turn; the last report stands. The model was reached with a login.
   for (const turns of [1, 2]) {
-    const r = await fetch(`${a.base}/api/voice/calls/${call}/usage`, { method: 'POST', headers: key, body: JSON.stringify({ model: 'claude-haiku-5-5', turns, input: 10000, output: 200, cache_read: 0, cache_write: 0, stt_s: 0.5, tts_s: 1.2, heard_s: 8, spoken_s: 12 }) });
+    const r = await fetch(`${a.base}/api/voice/calls/${call}/usage`, { method: 'POST', headers: key, body: JSON.stringify({ model: 'claude-haiku-5-5', turns, input: 10000, output: 200, cache_read: 0, cache_write: 0, stt_s: 0, tts_s: 1.2, heard_s: 8, spoken_s: 12, stt_paid_s: 402, tts_chars: 1966, models: { 'claude-haiku-5-5': { input: 10000, output: 200, cache_read: 0, cache_write: 0 } } }) });
     assert.equal(r.status, 200);
   }
-  // A run the call started, and its model calls in the usage ledger (one before the call: not counted).
-  a.db.prepare("INSERT INTO task_runs (run_id, task_id, kind, input, created_at, ended_at, status) VALUES ('r1', ?, 'message', 'x', ?, ?, 'completed')").run(task.id, t0 + 1000, t0 + 30000);
-  const ins = a.db.prepare("INSERT INTO token_calls (ts, day, session_id, kind, model, input, output, cache_read, cache_write) VALUES (?, '2026-11-19', ?, 'main', 'claude-opus-5-5', ?, ?, ?, 0)");
-  ins.run((t0 - 60000) / 1000, task.session_id, 999999, 0, 0);
-  ins.run((t0 + 5000) / 1000, task.session_id, 1000, 100, 50000);
-  ins.run((t0 + 20000) / 1000, task.session_id, 1000, 100, 50000);
-  a.db.prepare('UPDATE calls SET ended_at = ? WHERE id = ?').run(t0 + 60000, call); // a 1-minute call
-  const u = a.voice.usageOf(a.db.prepare('SELECT * FROM calls WHERE id = ?').get(call), task);
+  a.db.prepare('UPDATE calls SET ended_at = ? WHERE id = ?').run(t0 + 60000, call);
+  const u = a.voice.usageOf(a.db.prepare('SELECT * FROM calls WHERE id = ?').get(call));
   assert.equal(u.voice.turns, 2);
-  assert.equal(u.work.calls, 2);
-  assert.equal(u.work.input, 2000);
-  // Haiku 5.5: 10000 in at $0.10/M + 200 out at $0.50/M; Opus 5.5: 2000 in, 200 out, 100k cache read.
-  assert.ok(Math.abs(u.voice.cost - 0.0011) < 1e-9, String(u.voice.cost));
-  assert.ok(Math.abs(u.work.cost - (2000 * 4 + 200 * 20 + 100000 * 0.2) / 1e6) < 1e-9, String(u.work.cost));
+  assert.equal(u.voice.on_plan, true);
+  assert.ok(Math.abs(u.cost - (402 / 60 * 0.0078 + 1.966 * 0.04)) < 1e-9, String(u.cost));
   a.db.prepare('INSERT INTO call_lines (call_id, who, text, at) VALUES (?, ?, ?, ?)').run(call, 'owner', 'Hello', t0);
   const page = await (await fetch(`${a.base}/t/SC-1`)).text();
-  assert.match(page, /class="call-use"><p><b>Used: /);
-  assert.match(page, /Voice: 2 replies, 10k tokens/);
-  assert.match(page, /work it started: 1 run, 2 model calls, 102k tokens/);
+  assert.match(page, /class="call-use"><p><b>This call cost \$0\.13<\/b>/);
+  assert.match(page, /Hearing you: 6\.7 min sent to speech-to-text, \$0\.05/);
+  assert.match(page, /Speaking: 1,966 characters of voice, \$0\.08/);
+  assert.match(page, /Voice model: 2 replies, 10k tokens on [^,]+, on your plan \(no charge per call\)/);
+  assert.doesNotMatch(page.match(/<div class="call-use">.*?<\/div>/)[0], /list price|work it started/);
 });
 
-test('a call on the paid voice providers counts their use at list price', async (t) => {
+test("a call on the paid voice providers counts their use at the connection's own rates, list price when none is set", async (t) => {
   const a = await appWith(t);
   await a.tasks.create({ brand: 'SC', project: 'Content', title: 'Van booking', brief: 'b', start: false });
   const task = getTask(a.db, 'SC-1');
@@ -366,10 +359,15 @@ test('a call on the paid voice providers counts their use at list price', async 
   // One minute of his audio sent to Deepgram and 1,000 characters spoken by ElevenLabs, no model use.
   const r = await fetch(`${a.base}/api/voice/calls/${call}/usage`, { method: 'POST', headers: key, body: JSON.stringify({ model: 'claude-haiku-5-5', turns: 1, input: 0, output: 0, cache_read: 0, cache_write: 0, stt_s: 0, tts_s: 0.4, heard_s: 30, spoken_s: 50, stt_paid_s: 60, tts_chars: 1000 }) });
   assert.equal(r.status, 200);
-  const u = a.voice.usageOf(a.db.prepare('SELECT * FROM calls WHERE id = ?').get(call), task);
+  const row = () => a.db.prepare('SELECT * FROM calls WHERE id = ?').get(call);
+  const u = a.voice.usageOf(row());
   assert.equal(u.voice.stt_paid_s, 60);
   assert.equal(u.voice.tts_chars, 1000);
   assert.ok(Math.abs(u.voice.cost - (0.0078 + 0.04)) < 1e-9, String(u.voice.cost));
+  // The install's own rates (a plan, another provider) replace the list prices.
+  const own = createVoice({ db: a.db, tasks: a.tasks, adapter: null, settings: () => ({ url: 'http://127.0.0.1:9', token: 'vtok', stt_per_min: '0.00785', tts_per_1k: '$0.031' }), log: quiet });
+  t.after(() => own.stop());
+  assert.ok(Math.abs(own.usageOf(row()).cost - (0.00785 + 0.031)) < 1e-9, String(own.usageOf(row()).cost));
 });
 
 test('a whole-work call: the voice gets the overview, can look a task up by name and send to it', async (t) => {
@@ -438,4 +436,11 @@ test('the desktop sidebar has the same Call for all the work, worded as on the p
   const off = await (await fetch(`${a.base}/`)).text();
   assert.match(off, /<button type="button" class="nav-item nav-call call-off" data-call data-call-off [^>]*data-title="All your work"/, 'while calls are off the Call shows dimmed, to say how to set them up');
   assert.doesNotMatch(off, /data-call data-ref/, 'and none rings');
+});
+
+test("the Voice calls connection takes each provider rate as a plain dollar amount", async () => {
+  const { ratePerUnitProblem } = await import("../src/connections.js");
+  assert.equal(ratePerUnitProblem("0.0078"), "");
+  assert.equal(ratePerUnitProblem("$0.031"), "");
+  assert.match(ratePerUnitProblem("about 4p"), /plain number of US dollars/);
 });

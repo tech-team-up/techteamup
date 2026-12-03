@@ -67,7 +67,7 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
     def make_call(self, answers, p_end=0.95, heard='What time is it in London?'):
         env = {'re': re, 'asyncio': asyncio, 'time': time, 'json': json, 'np': np, 'MODEL': 'primary', 'OWNER': 'Alex', 'ASSISTANT': 'Max',
                'Vad': lambda: None, 'KEEP_MSGS': 40, 'OUT_RATE': 24000, 'RESUME_S': 300, 'REFRESH_S': 300, 'IN_RATE': 16000, 'call_tools': lambda: [],
-               'stream_reply': model.stream_reply, 'claude_token': lambda **kw: 'test', 'system_prompt': lambda *a: [{'type': 'text', 'text': 'Be brief.'}],
+               'stream_reply': model.stream_reply, 'model_paid_by_key': lambda m: False, 'claude_token': lambda **kw: 'test', 'system_prompt': lambda *a: [{'type': 'text', 'text': 'Be brief.'}],
                'for_voice': lambda x: x.strip(), 'log': lambda *a: None, 'PROMPT': None, 'SILENCE_MS': 550, 'MAX_TURN_S': 60, 'START_WINS': 3,
                'BARGE_WINS': 7, 'PRE_WINS': 16, 'WIN_S': 512 / 16000, 'stt_pool': ThreadPoolExecutor(1), 'vad_pool': ThreadPoolExecutor(1),
                'transcribe': lambda audio, prompt=None: heard, 'ENDPOINT': lambda audio: p_end,
@@ -235,6 +235,25 @@ class PromptTests(unittest.TestCase):
         self.assertTrue(p.startswith('Hello. Words used here include Max.'))
         self.assertIn('Journalist answer bank: your answers', p)
         self.assertLess(len(p), 800)
+
+
+class ModelPaidByKey(unittest.TestCase):
+    """A call's model costs money per call only when a Claude model is reached with an API key."""
+
+    def paid(self, key, creds):
+        import os
+        env = {'os': os, 'ANTHROPIC_KEY': key, 'CREDS': creds}
+        exec(compile(take('model_paid_by_key'), str(SOURCE), 'exec'), env)
+        return env['model_paid_by_key']
+
+    def test_key_without_login_pays_per_token(self):
+        paid = self.paid('sk-test', '/nonexistent/credentials.json')
+        self.assertTrue(paid('claude-haiku-5-5'))
+        self.assertFalse(paid('gpt-6.1-sol'))  # the Codex fallback always goes through a login
+
+    def test_login_is_a_plan(self):
+        self.assertFalse(self.paid('sk-test', str(SOURCE))('claude-haiku-5-5'))  # a Claude login is present
+        self.assertFalse(self.paid('', '/nonexistent')('claude-haiku-5-5'))
 
 
 if __name__ == '__main__':

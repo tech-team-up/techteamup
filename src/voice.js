@@ -6,7 +6,7 @@ import { getMeta, getTask, getTaskById, listTasks, setMeta, STATUS_LABELS, taskO
 import { hasControl, voiceTokenProblem } from './connections.js';
 import { names } from './names.js';
 import { itemAt, itemsOf, openSet } from './questions.js';
-import { money } from './views.js';
+import { callMoney } from './views.js';
 import { parseTranscript } from './timeline.js';
 import { getProcess, processIdOfChat } from './processes.js';
 import { appClock } from './clock.js';
@@ -35,11 +35,16 @@ export const VOICE_PRICES = {
   'claude-haiku-5-5': { input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125 },
   'claude-haiku-4-5': { input: 1, output: 5, cache_read: 0.1, cache_write: 1.25 },
 };
-// The call's paid voice providers, at list price like the models: Deepgram Flux English
-// streaming $0.0065 a minute plus keyterm prompting $0.0013 (deepgram.com/pricing, Nov 2026),
-// billed per second of audio sent; ElevenLabs Flash/Turbo $0.04 per 1,000 characters
-// (elevenlabs.io/pricing/api, Nov 2026), inside the plan's included credits at this volume.
+// The call's paid voice providers when the Voice calls connection gives no rate of its own: list
+// prices. Deepgram Flux English streaming $0.0065 a minute plus keyterm prompting $0.0013
+// (deepgram.com/pricing, Nov 2026), billed per second of audio sent; ElevenLabs Flash/Turbo $0.04
+// per 1,000 characters (elevenlabs.io/pricing/api, Nov 2026). An install on a plan or another
+// provider sets its real rates on the connection (stt_per_min, tts_per_1k).
 export const VOICE_PROVIDER_PRICES = { deepgram_per_min: 0.0078, elevenlabs_per_1k_chars: 0.04 };
+const rateOr = (v, dflt) => {
+  const n = Number(String(v ?? '').trim().replace(/^\$/, ''));
+  return String(v ?? '').trim() !== '' && Number.isFinite(n) && n >= 0 ? n : dflt;
+};
 // How long a dropped call can take to come back as the same call.
 export const RESUME_MS = 5 * 60_000;
 const RECENT = 10; // messages of the task's conversation given to the voice at the start
@@ -233,7 +238,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
   migrateCalls(db);
   const cfg = () => {
     const s = settings ? settings() : { url, token };
-    return { url: s?.url || '', token: s?.token || '' };
+    return { url: s?.url || '', token: s?.token || '', stt_per_min: s?.stt_per_min ?? '', tts_per_1k: s?.tts_per_1k ?? '' };
   };
   const floor = voiceTokenFloor(db, cfg().token, { log, now: now() });
   // A token is used only when it meets the floor, or is the one this install had before it.
@@ -470,9 +475,10 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
       const b = req.body || {};
       const num = (k) => Math.max(0, Number(b[k]) || 0);
       const u = { model: String(b.model || '').slice(0, 60), ...Object.fromEntries(['turns', 'input', 'output', 'cache_read', 'cache_write', 'stt_s', 'tts_s', 'heard_s', 'spoken_s', 'stt_paid_s', 'tts_chars'].map((k) => [k, num(k)])) };
-      // Mixed-provider calls retain token totals by model for truthful list-price usage.
+      // Token totals by model (a call can fall back to another provider), and whether each was
+      // reached with an API key (paid per token) or a login (on a plan: no charge per call).
       if (b.models && typeof b.models === 'object' && !Array.isArray(b.models)) {
-        u.models = Object.fromEntries(Object.entries(b.models).slice(0, 10).map(([model, row]) => [model.slice(0, 60), Object.fromEntries(['input', 'output', 'cache_read', 'cache_write'].map((k) => [k, Math.max(0, Number(row?.[k]) || 0)]))]));
+        u.models = Object.fromEntries(Object.entries(b.models).slice(0, 10).map(([model, row]) => [model.slice(0, 60), { ...Object.fromEntries(['input', 'output', 'cache_read', 'cache_write'].map((k) => [k, Math.max(0, Number(row?.[k]) || 0)])), ...(row?.api === true ? { api: true } : {}) }]));
       }
       db.prepare('UPDATE calls SET usage = ? WHERE id = ?').run(JSON.stringify(u), c.id);
       return { ok: true };
@@ -632,52 +638,30 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
   sweeper.unref?.();
   sweeper?.unref?.();
 
-  // What a call used: the quick voice (as reported) and the full assistant's work it started in the
-  // call's task and every other task it sent work to: the usage ledger's model calls on each
-  // task's session, from the call's start until the last run started during the call ended. USD at
-  // API list prices: the plans are subscriptions.
-  function usageOf(c, task) {
+  // What the call itself cost: hearing him (speech-to-text), speaking (the voice) and the quick
+  // voice model, at what this install pays. Speech made on its own server costs nothing per call;
+  // the model costs nothing per call when reached with a login (a plan), and its tokens at list
+  // price only when reached with an API key. The work the call sends to tasks is counted on those
+  // tasks, not here.
+  function usageOf(c) {
     const voiceU = c.usage ? JSON.parse(c.usage) : null;
+    if (!voiceU) return { voice: null, cost: 0 };
+    const rates = cfg();
     const price = (model) => db.prepare('SELECT * FROM model_prices WHERE model = ?').get(model) || VOICE_PRICES[model] || null;
     const cost = (u, p) => (p ? (u.input * p.input + u.output * p.output + u.cache_read * p.cache_read + u.cache_write * p.cache_write) / 1e6 : 0);
-    const end = c.ended_at || now();
-    let work = { calls: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, cost: 0, runs: 0, tasks: 0 };
-    let ids = [];
-    try {
-      ids = JSON.parse(c.touched || '[]');
-    } catch {
-      // none
-    }
-    for (const tid of [c.task_id, ...ids]) {
-      const t = tid === c.task_id && task ? task : getTaskById(db, tid);
-      const runs = db.prepare('SELECT MAX(COALESCE(ended_at, ?)) AS until, COUNT(*) AS n FROM task_runs WHERE task_id = ? AND created_at >= ? AND created_at <= ?').get(now(), tid, c.started_at, end);
-      if (!runs.n) continue;
-      work.runs += runs.n;
-      work.tasks += 1;
-      if (!t?.session_id) continue;
-      try {
-        const rows = db.prepare('SELECT model, SUM(input) input, SUM(output) output, SUM(cache_read) cache_read, SUM(cache_write) cache_write, COUNT(*) n FROM token_calls WHERE session_id = ? AND ts >= ? AND ts <= ? GROUP BY model').all(t.session_id, c.started_at / 1000, (runs.until || end) / 1000 + 5);
-        for (const r of rows) {
-          work.calls += r.n;
-          for (const k of ['input', 'output', 'cache_read', 'cache_write']) work[k] += r[k] || 0;
-          work.cost += cost(r, price(r.model));
-        }
-      } catch {
-        work = { ...work, unknown: true }; // no usage ledger in this install
-      }
-    }
-    const modelCost = voiceU?.models ? Object.entries(voiceU.models).reduce((sum, [model, u]) => sum + cost(u, price(model)), 0) : voiceU ? cost(voiceU, price(voiceU.model)) : 0;
-    const providerCost = voiceU ? ((voiceU.stt_paid_s || 0) / 60) * VOICE_PROVIDER_PRICES.deepgram_per_min + ((voiceU.tts_chars || 0) / 1000) * VOICE_PROVIDER_PRICES.elevenlabs_per_1k_chars : 0;
-    const voiceCost = modelCost + providerCost;
-    return { voice: voiceU ? { ...voiceU, cost: voiceCost } : null, work, cost: voiceCost + work.cost };
+    const models = voiceU.models ? Object.entries(voiceU.models) : [];
+    const keyed = models.filter(([, u]) => u.api);
+    const model = keyed.reduce((sum, [m, u]) => sum + cost(u, price(m)), 0);
+    const listening = ((voiceU.stt_paid_s || 0) / 60) * rateOr(rates.stt_per_min, VOICE_PROVIDER_PRICES.deepgram_per_min);
+    const speaking = ((voiceU.tts_chars || 0) / 1000) * rateOr(rates.tts_per_1k, VOICE_PROVIDER_PRICES.elevenlabs_per_1k_chars);
+    const total = listening + speaking + model;
+    return { voice: { ...voiceU, listening, speaking, model_cost: model, on_plan: keyed.length === 0, cost: total }, cost: total };
   }
-  // The cost so far, in words for the call screen: "$0.42 so far".
+  // The cost so far, in words for the call screen: "$0.06 so far".
   const costLine = (id) => {
     const c = db.prepare('SELECT * FROM calls WHERE id = ?').get(Number(id));
     if (!c) return '';
-    const v = usageOf(c, getTaskById(db, c.task_id)).cost;
-    // The quick voice costs fractions of a cent a reply: shown to the tenth of a cent, not as $0.
-    return `${v > 0 && v < 0.01 ? `$${Math.max(v, 0.001).toFixed(3)}` : money(v)} so far`;
+    return `${callMoney(usageOf(c).cost)} so far`;
   };
 
   // The task's calls with their words, for its conversation.
@@ -685,9 +669,8 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
     const cs = db.prepare('SELECT * FROM calls WHERE task_id = ? ORDER BY started_at').all(taskId);
     if (!cs.length) return [];
     const lines = db.prepare(`SELECT * FROM call_lines WHERE call_id IN (${cs.map(() => '?').join(',')}) ORDER BY at, id`).all(...cs.map((c) => c.id));
-    const task = getTaskById(db, taskId);
     return cs
-      .map((c) => ({ ...c, lines: lines.filter((l) => l.call_id === c.id), use: usageOf(c, task) }))
+      .map((c) => ({ ...c, lines: lines.filter((l) => l.call_id === c.id), use: usageOf(c) }))
       .filter((c) => c.lines.length || !c.ended_at);
   }
 

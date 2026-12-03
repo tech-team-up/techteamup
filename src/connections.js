@@ -23,6 +23,12 @@ import { keyStrengthBits } from './secretbox.js';
 // it goes into a raw HTTP header, so no control characters. Null when it is fine.
 export const VOICE_TOKEN_MIN = 32;
 export const hasControl = (s) => [...String(s ?? '')].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
+// A call's provider rate: a plain amount of US dollars, e.g. 0.0078.
+export function ratePerUnitProblem(v) {
+  const t = String(v ?? '').trim().replace(/^\$/, '');
+  return /^\d+(\.\d+)?$/.test(t) && Number(t) < 100 ? '' : 'Enter the cost as a plain number of US dollars, e.g. 0.0078.';
+}
+
 export function voiceTokenProblem(token) {
   const t = String(token ?? '');
   if (hasControl(t)) return "The voice token can't hold control characters (line breaks, tabs): copy it again without them.";
@@ -301,6 +307,8 @@ export const SERVICES = [
     fields: [
       { name: 'url', label: 'Voice service address', required: true, placeholder: 'http://127.0.0.1:3142', help: 'The voice service that comes with TechTeamUp (voice/), running beside the app on your server.' },
       { name: 'token', label: 'Voice service token', secret: true, required: true, help: 'The VOICE_TOKEN the voice service was started with: at least 32 random characters (openssl rand -hex 32).', check: voiceTokenProblem },
+      { name: 'stt_per_min', label: 'Speech-to-text cost per minute (USD)', placeholder: '0.0078', help: 'What your speech-to-text service charges for each minute of audio it hears, so every call shows what it really cost. Empty = Deepgram Flux list price ($0.0065 plus $0.0013 for key terms). Not used when the voice service types speech up on your own server.', check: ratePerUnitProblem },
+      { name: 'tts_per_1k', label: 'Voice cost per 1,000 characters (USD)', placeholder: '0.04', help: 'What your voice service charges for every 1,000 characters it speaks. Empty = ElevenLabs Flash list price. On a monthly plan, work it out from the plan: price per credit times the credits ElevenLabs takes per character (each reply shows it in its character-cost header). Not used when the voice is made on your own server.', check: ratePerUnitProblem },
     ],
     env: { url: ['VOICE_URL'], token: ['VOICE_TOKEN'] },
     async test(cfg, { fetchImpl = fetch } = {}) {
