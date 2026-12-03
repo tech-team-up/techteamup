@@ -20,7 +20,7 @@ function harness() {
   }
   const timer = (fn, ms, repeat = false) => { timers.set(++id, { fn, at: now + ms, ms, repeat }); return id; };
   const context = vm.createContext({ document, navigator, EventSource: ES, Date: { now: () => now }, window: { addEventListener: (t, fn) => { listeners[t] = fn; } }, setTimeout: timer, setInterval: (fn, ms) => timer(fn, ms, true), clearTimeout: (i) => timers.delete(i), clearInterval: (i) => timers.delete(i) });
-  vm.runInContext(fs.readFileSync(new URL('../public/live.js', import.meta.url), 'utf8').replace('export function', 'function') + '\nthis.liveStream = liveStream;', context);
+  vm.runInContext(fs.readFileSync(new URL('../public/live.js', import.meta.url), 'utf8').replaceAll('export function', 'function') + '\nthis.liveStream = liveStream;', context);
   function tick(ms) {
     const end = now + ms;
     for (;;) {
