@@ -79,7 +79,7 @@ test('long voice notes on a phone: dropped upload and send are retried, shown as
   const page = await c.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const shot = (n) => shots && page.screenshot({ path: path.join(shots, `sys708-android-${n}.png`) });
+  const shot = (n) => shots && page.screenshot({ path: path.join(shots, `android-${n}.png`) });
   const inputs = () => [...ctx.adapter.runs.map((r) => JSON.stringify(r.input)), ...ctx.db.prepare('SELECT text FROM queued WHERE task_id = ?').all(taskId).map((q) => JSON.stringify(q.text))].join('\n');
   const notSent = () => page.locator('text=Not sent').count();
 

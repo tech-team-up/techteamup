@@ -35,7 +35,7 @@ const unitRefusal = (u, why) =>
   new Error(`${why} If the unit runs on the agent's host, run \`${unitCommand(u)}\` there and attach again with kind process and id = that number (the unit's main process; its page shows the unit's journal). ${REMOTE_FOLLOWER} For a remote unit, <remote pid> is \`ssh <host> ${unitCommand(u)}\`. Send it changed, not the same id.`);
 // An id naming another host ("buildhost:release.mjs ship x", "buildhost:4242", "alex@buildhost:4242").
 const REMOTE_ID = /^(?:[\w.-]+@)?[a-z][\w.-]*:/i;
-// A unit name given without its suffix ("sys478-ship-r1" for `systemd-run --user --unit=sys478-ship-r1`).
+// A unit name given without its suffix ("nightly-ship-r1" for `systemd-run --user --unit=nightly-ship-r1`).
 const BARE_UNIT = /^[A-Za-z0-9][A-Za-z0-9@_.-]*$/;
 // An id that is neither a PID nor a running unit: agents attached before the process existed
 // ("PLACEHOLDER", "TBD") or gave a background command a name of their own.

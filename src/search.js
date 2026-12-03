@@ -3,7 +3,7 @@
 // What it finds, best first:
 //   1. a task's ref typed exactly, or a title typed exactly;
 //   2. titles and names whose words match every word typed: whole words, the start of a word
-//      ("neur" finds NeuronWriter), a piece inside a word, or a word with a typo in it ("wmbledon",
+//      ("neur" finds NeuronWriter), a piece inside a word, or a word with a typo in it ("grenwich",
 //      "stnad central", "nueronwriter");
 //   3. everything written in or about a task: its brief, summary, result, notes, the questions and
 //      cards put to the owner with his answers, and the owner's own messages; and the purpose and
@@ -227,7 +227,7 @@ export function wordScore(t, w) {
   if (!max) return 0;
   const d = editDistance(t, w, max);
   if (d <= max) return d === 1 ? TYPO1 : TYPO2;
-  // A typo in the start of a longer word ("wimbl" -> wimbledon is a prefix; "wmbled" is a typo of one).
+  // A typo in the start of a longer word ("greenw" -> greenwich is a prefix; "grenwi" is a typo of one).
   if (w.length > t.length && editDistance(t, w.slice(0, t.length), 1) <= 1) return TYPO2;
   if (w.length > t.length + 1 && editDistance(t, w.slice(0, t.length + 1), 1) <= 1) return TYPO2;
   return 0;

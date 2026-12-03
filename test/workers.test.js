@@ -55,7 +55,7 @@ test('attach, live status from the log, Done blocked while a worker runs, cards 
   const file = path.join(dir, 'proj', 'abc-123.jsonl');
   writeJsonl(file, claudeLines.slice(0, 4));
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir: dir, codexDir: dir });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   const r = workers.attach('SYS-1', { kind: 'claude_code', id: 'abc-123', title: 'Build the login page' });
   assert.equal(r.worker, 'SYS-1/1');
   assert.equal(workers.attach('SYS-1', { kind: 'claude_code', id: 'abc-123', title: 'again' }).already, true);
@@ -86,7 +86,7 @@ test('worker_update ends a worker the app cannot see ending; unknown kinds are r
   const { db, adapter, tasks } = setup();
   t.after(() => tasks.stop());
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir: '/nonexistent', codexDir: '/nonexistent' });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   assert.throws(() => workers.attach('SYS-1', { kind: 'robot', id: 'x', title: 'y' }), /kind must be/);
   workers.attach('SYS-1', { kind: 'cron_job', id: '000000000001', title: 'Watch the build' });
   assert.equal(workers.update('SYS-1', 1, { status: 'finished', note: 'build passed' }).status, 'finished');
@@ -121,7 +121,7 @@ test('a cron job Hermes no longer lists is marked removed and its worker finishe
   const gone = db.prepare("SELECT enabled, last_status FROM task_types WHERE cron_job_id = '000000000001'").get();
   assert.deepEqual(gone, { enabled: 0, last_status: 'removed' });
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir: '/nonexistent', codexDir: '/nonexistent' });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   workers.attach('SYS-1', { kind: 'cron_job', id: '000000000001', title: 'Watch' });
   await workers.refresh(getTask(db, 'SYS-1').id);
   assert.equal(workers.get('SYS-1', 1).status, 'finished');
@@ -190,7 +190,7 @@ test('a pruned transcript is looked for once, not on every pass', async (t) => {
   const file = path.join(dir, 'proj-0', 'gone-1.jsonl');
   writeJsonl(file, claudeLines);
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir: dir, codexDir: dir });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   workers.attach('SYS-1', { kind: 'claude_code', id: 'gone-1', title: 'Build it' });
   await workers.refresh(getTask(db, 'SYS-1').id);
   db.prepare("UPDATE workers SET status = 'finished', manual = 0, ended_at = ?, settled_at = ? WHERE source_id = 'gone-1'").run(Date.now(), Date.now());
@@ -227,7 +227,7 @@ test('Claude Code and Codex transcripts are found and read without a synchronous
     { timestamp: '2026-11-30T10:00:03Z', type: 'response_item', payload: { type: 'function_call', name: 'shell', arguments: '{"command":["npm","test"]}', call_id: 'c1' } },
   ]);
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir, codexDir });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   workers.attach('SYS-1', { kind: 'claude_code', id: 'cc-1125', title: 'Claude lane' });
   workers.attach('SYS-1', { kind: 'codex', id: 'cx-1125', title: 'Codex lane' });
   const syncCalls = () => spyClaude() + spyCodex();

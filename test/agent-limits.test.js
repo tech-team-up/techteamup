@@ -119,7 +119,7 @@ test('waiting_on over the limit: the refusal names the length and how much to cu
   assert.match(upd.inputSchema.properties.waiting_since.description, /future.*now/);
 });
 
-// 324: a bare unit name ("sys478-ship-r1") is resolved as <name>.service when that unit runs; a
+// 324: a bare unit name ("nightly-ship-r1") is resolved as <name>.service when that unit runs; a
 // placeholder ("PLACEHOLDER", "TBD") is refused saying to attach once the process runs.
 function unitHost(units) {
   const read = async (name) => units[name] || { unit: name, found: false, active: 'inactive', pid: 0 };
@@ -130,13 +130,13 @@ const procHost = () => async (pids) => ({ now: Date.now() / 1000, procs: Object.
 test('worker_attach: a bare unit name is attached as <name>.service; a placeholder is refused with what to do', async (t) => {
   const { db, adapter, tasks } = setup();
   t.after(() => tasks.stop());
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
-  const units = unitHost({ 'sys478-ship-r1.service': { unit: 'sys478-ship-r1.service', found: true, active: 'active', pid: 4242 } });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
+  const units = unitHost({ 'nightly-ship-r1.service': { unit: 'nightly-ship-r1.service', found: true, active: 'active', pid: 4242 } });
   const workers = createWorkers({ db, adapter, log: quiet, procs: procHost(), procUnit: units });
-  const r = await workers.attachTool('SYS-1', { kind: 'process', id: 'sys478-ship-r1', title: 'ship' });
+  const r = await workers.attachTool('SYS-1', { kind: 'process', id: 'nightly-ship-r1', title: 'ship' });
   assert.equal(r.pid, 4242);
-  assert.match(r.note, /sys478-ship-r1\.service/);
-  for (const id of ['PLACEHOLDER', 'TBD', 'sys830-ipa-follow']) {
+  assert.match(r.note, /nightly-ship-r1\.service/);
+  for (const id of ['PLACEHOLDER', 'TBD', 'ipa-follow']) {
     await assert.rejects(workers.attachTool('SYS-1', { kind: 'process', id, title: 'x' }), (e) => /once it is running/.test(e.message) && e.message.includes(`"${id}"`) && /PID/.test(e.message));
   }
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM workers').get().n, 1);

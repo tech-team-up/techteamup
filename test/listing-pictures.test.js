@@ -201,7 +201,7 @@ const strip = (ctx, files, ref) => JSON.parse(getTaskRow(ctx.db, ref).recent_fil
 
 test('every tool that only reads attaches nothing it prints', () => {
   assert.deepEqual(refsIn('/home/max/.hermes/tmp/ll144/gup.py /tmp/ttu-ll143-fix/a /x/tmp/hc-203/b'), ['LL-144', 'LL-143', 'HC-203']);
-  assert.deepEqual(refsIn('/tmp/tmpab12cd/x /tmp/ttu-pics-x9Ab3x9q/a /srv/storage/hc277-shops/x'), [], 'not inside a random name, and only a folder in a tmp folder');
+  assert.deepEqual(refsIn('/tmp/tmpab12cd/x /tmp/ttu-pics-x9Ab3x9q/a /srv/storage/xy277-shops/x'), [], 'not inside a random name, and only a folder in a tmp folder');
   const looks = [
     ['honcho_search', { query: 'monthly report PDF' }],
     ['mcp__honcho__honcho_reasoning', { query: 'x' }],
@@ -235,7 +235,7 @@ test('every tool that only reads attaches nothing it prints', () => {
 test("Files leave out what a helper made for another task, other tasks' files a read printed, and show a Drive file once", async (t) => {
   const { ctx, files } = await world2(t);
   const sam = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: "Jordan's November report", brief: 'b', start: false });
-  const brett = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: "Chris's November report", brief: 'b', start: false });
+  const chris = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: "Chris's November report", brief: 'b', start: false });
   const task = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: 'November work summary', brief: 'b', start: false });
   const taskRow = getTaskRow(ctx.db, task.ref);
   const dir = (ref) => `/home/max/.hermes/tmp/${ref.toLowerCase().replace('-', '')}`;
@@ -269,8 +269,8 @@ test("Files leave out what a helper made for another task, other tasks' files a 
     { role: 'user', content: "Build Chris's November PDF.", timestamp: ts(20) },
     call('b1', 'terminal', { command: 'python3 ~/bin/upload.py chris.pdf' }, 21),
     out('b1', 'terminal', `{"link": "${drive(WP)}"}`, 22),
-    call('b2', 'tool_call', { calls: [{ name: 'mcp__techteamup__task_update', arguments: { ref: brett.ref, status: 'needs_you', context: `PDF: ${drive(WP)}` } }] }, 23),
-    out('b2', 'mcp__techteamup__task_update', `{"ref": "${brett.ref}", "context": "PDF: ${drive(WP)}"}`, 24),
+    call('b2', 'tool_call', { calls: [{ name: 'mcp__techteamup__task_update', arguments: { ref: chris.ref, status: 'needs_you', context: `PDF: ${drive(WP)}` } }] }, 23),
+    out('b2', 'mcp__techteamup__task_update', `{"ref": "${chris.ref}", "context": "PDF: ${drive(WP)}"}`, 24),
     { role: 'assistant', content: `Chris's PDF: ${drive(WP)}`, timestamp: ts(25) },
   ];
   const helpers = [samHelper, brettHelper];
@@ -363,9 +363,9 @@ test("a task's own pictures stay when its agent only listed or looked at them af
   // picture in that folder it only listed is not shown on that evidence alone.
   const t4 = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: 'App store QA', brief: 'b', start: false });
   const t4Row = getTaskRow(ctx.db, t4.ref);
-  const runDir = path.join(root, 'native-apps-build', 'runs', 'app-b5');
-  const toast = await shot('native-apps-build/runs/app-b5/f-toast2.png', '#4d7c0f');
-  const listed = await shot('native-apps-build/runs/app-b5/s-01.png', '#b45309');
+  const runDir = path.join(root, 'app-build', 'runs', 'app-b5');
+  const toast = await shot('app-build/runs/app-b5/f-toast2.png', '#4d7c0f');
+  const listed = await shot('app-build/runs/app-b5/s-01.png', '#b45309');
   await updateStrip({ db: ctx.db, adapter: ctx.adapter, files }, t4Row, [
     call('c1', 'terminal', { command: `bash qa_session.sh app-5.ipa ${runDir} > ${runDir}.log 2>&1` }, 1),
     out('c1', 'terminal', '', 2),

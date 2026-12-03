@@ -46,7 +46,7 @@ test('a step is failed only when its last action failed; a search that finds not
     { role: 'assistant', content: 'Checking the live site and Railway project state.', tool_calls: [call('a', 'terminal', { command: 'curl -sI https://x.test' })], timestamp: 1 },
     { role: 'tool', tool_call_id: 'a', content: JSON.stringify({ output: 'HTTP/2 404', exit_code: 0, error: null }), timestamp: 2 },
     // grep with no match: exit 1, no output, no error
-    { role: 'assistant', content: '', tool_calls: [call('b', 'terminal', { command: 'grep -r wowgold ~/x' })], timestamp: 3 },
+    { role: 'assistant', content: '', tool_calls: [call('b', 'terminal', { command: 'grep -r oldsite ~/x' })], timestamp: 3 },
     { role: 'tool', tool_call_id: 'b', content: JSON.stringify({ output: '', exit_code: 1, error: null }), timestamp: 4 },
     { role: 'assistant', content: 'Editing the guide.', tool_calls: [call('c', 'patch', { path: 'AGENTS.md' })], timestamp: 5 },
     { role: 'tool', tool_call_id: 'c', content: JSON.stringify({ error: 'BLOCKED: write to protected agent-instruction file(s) (AGENTS.md) approval prompt timed out' }), timestamp: 6 },

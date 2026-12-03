@@ -45,7 +45,7 @@ test('the watchdog names a blocking child process and a file the thread is held 
   assert.equal(child.state, 'S');
 
   // A read held on a FIFO no one writes to yet: the file is named.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sys11-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stall-wait-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const fifo = path.join(dir, 'held.fifo');
   execFileSync('mkfifo', [fifo]);

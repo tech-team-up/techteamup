@@ -47,7 +47,7 @@ function host({ procs = {}, turns = {}, files = {}, gateway = null }) {
 }
 
 async function parent(tasks) {
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
 }
 const msg = (role, content, at) => ({ role, content, timestamp: s(at) });
 

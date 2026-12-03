@@ -105,13 +105,13 @@ test('give-up date passed: due before the next check, the review is told to put 
 
 test('a give-up review that fails still brings the task to the owner', async (t) => {
   const { db, adapter, tasks } = await fixture(t);
-  tasks.update('SC-1', { status: 'waiting', ...WAIT({ waiting_on: 'Rowan at Colour Studios' }) });
+  tasks.update('SC-1', { status: 'waiting', ...WAIT({ waiting_on: 'Jordan at Acme Supplies' }) });
   db.prepare('UPDATE tasks SET give_up_at = ? WHERE ref = ?').run(Date.now() - 60_000, 'SC-1');
   await tasks.review('SC-1');
   await until(() => adapter.runs.length >= 1);
   adapter.status[adapter.runs.at(-1).id] = { status: 'failed', error: 'model error' };
   await until(() => getTask(db, 'SC-1').status === 'needs_you');
-  assert.match(getTask(db, 'SC-1').needs, /Rowan at Colour Studios/);
+  assert.match(getTask(db, 'SC-1').needs, /Jordan at Acme Supplies/);
 });
 
 test('Done except: the list row and the task page lead with the step left, who it waits on and since when', async (t) => {

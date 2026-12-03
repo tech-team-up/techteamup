@@ -12,8 +12,8 @@ const T = Date.UTC(2026, 9, 28, 17, 27, 24); // 17:27:24 UK (GMT)
 test('Send now read by the going run: sent and read times, at the point it was read', () => {
   const sends = { nows: [{ text: "That's intentional... these projects were archived.", sent_at: T, how: 'steer', run_id: 'r1' }], laters: [] };
   const items = labelSends(buildTimeline([
-    { role: 'user', content: 'Check wowgoldtracker', timestamp: (T - 120_000) / 1000 },
-    { role: 'assistant', content: 'Checking whether tradepotion.com is down too.', tool_calls: [{ id: 'a', function: { name: 'terminal', arguments: '{"command":"curl -s https://tradepotion.com"}' } }], timestamp: (T - 20_000) / 1000 },
+    { role: 'user', content: 'Check the old site', timestamp: (T - 120_000) / 1000 },
+    { role: 'assistant', content: 'Checking whether old-shop.example is down too.', tool_calls: [{ id: 'a', function: { name: 'terminal', arguments: '{"command":"curl -s https://old-shop.example"}' } }], timestamp: (T - 20_000) / 1000 },
     { role: 'tool', tool_call_id: 'a', content: '{"output":"404","exit_code":0}', timestamp: (T + 120_000) / 1000 },
     steer("That's intentional... these projects were archived.", T + 129_000),
     { role: 'assistant', content: "Understood - I'll stop.", timestamp: (T + 129_500) / 1000 },
@@ -22,7 +22,7 @@ test('Send now read by the going run: sent and read times, at the point it was r
   assert.equal(owner.sent.text, 'Sent now 17:27 · Assistant read it at 17:29');
   const html = threadHtml(items);
   // The step it waited for comes first, then the message with its label, then the answer.
-  const step = html.indexOf('tradepotion.com is down too');
+  const step = html.indexOf('old-shop.example is down too');
   const msg = html.indexOf('Sent now 17:27 · Assistant read it at 17:29');
   const answer = html.indexOf("Understood - I&#39;ll stop.");
   assert.ok(step > -1 && msg > step && answer > msg, 'step, then the message as read, then the answer');

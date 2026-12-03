@@ -9,8 +9,8 @@ import { quiet, setup, until } from './helpers.js';
 // conversation: it runs in the answered ask's Hermes session, and a task it becomes carries the
 // earlier question and answer word for word (shown on the task, and in its brief / first run).
 
-const Q1 = 'How are our affiliate applications going for saaspic.com?';
-const A1 = 'Four of five are live. AppSumo is stuck on the Twilio ticket, which needs a reply by 30 Oct.';
+const Q1 = 'How are the supplier applications going for acme-widgets.example?';
+const A1 = 'Four of five are live. One is stuck on a support ticket, which needs a reply by 30 Oct.';
 
 async function answered(ask, adapter, text, output) {
   const id = ask.start(text);
@@ -37,9 +37,9 @@ test('Ask reply: a quick follow-up is answered in the same conversation', async 
   assert.match(run.instructions, /reply to your last answer in this conversation/);
   assert.equal(run.input, 'Which PayPal account did Dealify ask about?');
   assert.equal(adapter.sessions.length, 1, 'no new session for a reply');
-  adapter.status[run.id] = { status: 'completed', output: 'The WDC one.' };
+  adapter.status[run.id] = { status: 'completed', output: 'The Acme one.' };
   await until(() => ask.get(reply).status === 'done');
-  assert.equal(ask.get(reply).answer, 'The WDC one.');
+  assert.equal(ask.get(reply).answer, 'The Acme one.');
 
   // A reply to the reply keeps going in the same conversation, with the whole thread behind it.
   const again = ask.start('Thanks', { replyTo: reply });
@@ -81,7 +81,7 @@ test('Ask reply: a follow-up that is real work becomes a task holding the earlie
 
   // On the task page: the exchange it continued, then the reply.
   const html = threadHtml([], { request: task.request, requestThread: task.request_thread, requestTs: task.created_at });
-  const iQ = html.indexOf('saaspic.com');
+  const iQ = html.indexOf('acme-widgets.example');
   const iA = html.indexOf('Four of five are live');
   const iR = html.indexOf('Draft the Twilio reply');
   assert.ok(iQ > -1 && iA > iQ && iR > iA, 'question, answer, then the reply, in that order');

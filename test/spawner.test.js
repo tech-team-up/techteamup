@@ -43,7 +43,7 @@ test('a process started through the helper behaves like a direct one', async () 
   assert.equal(got, 'in and out');
 
   // A missing program: 'error' (ENOENT) then 'close' (-2), as child_process gives.
-  const missing = await run('no-such-program-sys1346', []);
+  const missing = await run('no-such-program-xyz', []);
   assert.deepEqual(missing.events, ['error:ENOENT']);
   assert.equal(missing.code, -2);
 

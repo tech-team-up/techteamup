@@ -52,7 +52,7 @@ test('an armed answer shows "On it: ..." at once; an unarmed one says who it wen
       assert.ok(shownIn < 1500, `shown ${shownIn} ms after the tap`);
       assert.ok(m.left >= 0 && m.right <= m.vw && m.top >= 0 && m.top < 40 && !m.overflow, `inside the screen at the top (${scheme} ${width}: ${JSON.stringify(m)})`);
       assert.notEqual(m.fg, m.bg, 'readable');
-      if (scheme === 'dark' && width === 412) await page.screenshot({ path: process.env.SYS631_SHOT || '/tmp/sys631-toast.png' });
+      if (scheme === 'dark' && width === 412) await page.screenshot({ path: process.env.TOAST_SHOT || '/tmp/toast.png' });
       await page.waitForSelector('.u-toast', { state: 'hidden', timeout: 15000 });
       const n = await page.evaluate(() => document.querySelector('#tab-needs_you .tab-n')?.textContent ?? '0');
       assert.equal(n, '0', 'the Needs you count has caught up with the answer');

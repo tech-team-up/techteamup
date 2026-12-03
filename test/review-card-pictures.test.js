@@ -60,7 +60,7 @@ test("a card's strip never takes another task's pictures from a tool's output", 
   const unowned = await upload(null, 'logo.png'); // an older file, no task recorded
   theirs.push(unowned);
   // A screenshot another task's build made on the agent's host, first seen there.
-  const otherShot = files.forPath('/home/max/.hermes/tmp/native-apps-build/play-trader.png', otherRow.id).id;
+  const otherShot = files.forPath('/home/max/.hermes/tmp/app-build/store-listing.png', otherRow.id).id;
   const shared = await upload(otherRow.id, 'shown-on-purpose.png');
   const ts = (n) => 1_800_000_000 + n;
   const messages = [
@@ -72,7 +72,7 @@ test("a card's strip never takes another task's pictures from a tool's output", 
     { role: 'tool', tool_call_id: 'c1', tool_name: 'terminal', content: JSON.stringify({ output: theirs.map((id) => `0 0 0 False strip  https://app.example/files/${id}/thumb`).join('\n') + `\n1 1 1 True strip  https://app.example/files/${mine}/thumb`, exit_code: 0 }), timestamp: ts(4) },
     // A folder listing that printed that build's files.
     { role: 'assistant', content: '', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'terminal', arguments: '{"command":"ls"}' } }], timestamp: ts(5) },
-    { role: 'tool', tool_call_id: 'c2', tool_name: 'terminal', content: JSON.stringify({ output: '/home/max/.hermes/tmp/native-apps-build/play-trader.png\n/home/max/.hermes/tmp/native-apps-build/notes.txt', exit_code: 0 }), timestamp: ts(6) },
+    { role: 'tool', tool_call_id: 'c2', tool_name: 'terminal', content: JSON.stringify({ output: '/home/max/.hermes/tmp/app-build/store-listing.png\n/home/max/.hermes/tmp/app-build/notes.txt', exit_code: 0 }), timestamp: ts(6) },
   ];
   await updateStrip({ db: ctx.db, adapter: ctx.adapter, files }, taskRow, messages);
   const strip = JSON.parse(getTaskRow(ctx.db, task.ref).recent_files || '[]');

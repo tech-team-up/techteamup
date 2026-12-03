@@ -85,7 +85,7 @@ test('a reviewed error back after its fix task is done is new again; while the t
   const { db, tasks } = setup();
   t.after(() => tasks.stop());
   const errors = createErrorLog({ db, build: 'b1', isOlderBuild: () => false });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Fix the refusal', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Fix the refusal', brief: 'b', start: false });
   const id = errors.record({ source: 'server', kind: 'mcp', message: 'task_update: refused' });
   errors.mark([id], { status: 'reviewed', task_ref: 'SYS-1', note: 'fix task filed' });
   errors.record({ source: 'server', kind: 'mcp', message: 'task_update: refused' });

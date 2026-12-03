@@ -316,7 +316,7 @@ test("steps without wording get the assistant's labels, then show them on the pa
     server.close();
   });
   const base = `http://127.0.0.1:${server.address().port}`;
-  await ctx.tasks.create({ brand: 'SYS', project: 'Devserver', title: 'T', brief: 'b', start: false });
+  await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: 'T', brief: 'b', start: false });
   const sid = getTask(ctx.db, 'SYS-1').session_id;
   ctx.adapter.messagesBySession[sid] = [
     { role: 'user', content: 'b' },

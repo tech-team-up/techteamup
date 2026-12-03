@@ -33,7 +33,7 @@ test('a finished helper is read from Hermes until its end is recorded, then not 
   adapter.session = async (sid) => (sid === done ? { id: sid, started_at: ago(4000_000), ended_at: ago(3600_000), end_reason: 'completed' } : { id: sid, started_at: ago(60_000) });
   adapter.children = async () => [];
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir: '/nonexistent', codexDir: '/nonexistent' });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   workers.attach('SYS-1', { kind: 'hermes_subagent', id: done, title: 'Finished helper' });
   workers.attach('SYS-1', { kind: 'hermes_subagent', id: busy, title: 'Running helper' });
   await settle();
@@ -85,7 +85,7 @@ test('Hermes unreachable: the pass stops and the outage is one error with the re
   t.after(() => tasks.stop());
   const { adapter, state, sink } = realHermes({ graceMs: 0 });
   const workers = createWorkers({ db, adapter, log: sink.log, claudeDir: '/nonexistent', codexDir: '/nonexistent' });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   const task = getTask(db, 'SYS-1');
   for (let n = 1; n <= 6; n++) {
     db.prepare("INSERT INTO workers (task_id, n, kind, source_id, title, status, started_at, created_at) VALUES (?, ?, 'hermes_subagent', ?, 'h', 'running', ?, ?)").run(task.id, n, `20261022_0400_${n}`, Date.now(), Date.now());
@@ -116,7 +116,7 @@ test('a restart of a few seconds is no error at all, for the poller, discovery o
   const { adapter, state, sink } = realHermes({ graceMs: 60_000 });
   const workers = createWorkers({ db, adapter, log: sink.log, claudeDir: '/nonexistent', codexDir: '/nonexistent' });
   const cron = createCronSync({ db, adapter, log: sink.log });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   // A task with a session updated just now, so discovery asks Hermes for its helpers.
   db.prepare("UPDATE tasks SET session_id = 'api_9', updated_at = ? WHERE ref = 'SYS-1'").run(Date.now());
   db.prepare("INSERT INTO workers (task_id, n, kind, source_id, title, status, started_at, created_at) VALUES (?, 1, 'hermes_subagent', '20261022_0345_1', 'h', 'running', ?, ?)").run(getTask(db, 'SYS-1').id, Date.now(), Date.now());

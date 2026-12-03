@@ -35,10 +35,10 @@ const titles = (r) => r.results.map((x) => x.title);
 
 test('words: typos, swaps and the start of a word match; short and numeric words must be right', () => {
   assert.equal(editDistance('stnad', 'stand'), 1); // two letters swapped
-  assert.equal(editDistance('wmbledon', 'wimbledon'), 1);
+  assert.equal(editDistance('grenwich', 'greenwich'), 1);
   assert.ok(wordScore('neur', 'neuronwriter') >= 0.8, 'the start of a word');
   assert.ok(wordScore('nueronwriter', 'neuronwriter') > 0, 'a typo in a long word');
-  assert.ok(wordScore('wmbled', 'wimbledon') > 0, 'a typo in the start of a word');
+  assert.ok(wordScore('grenwi', 'greenwich') > 0, 'a typo in the start of a word');
   assert.equal(wordScore('cat', 'cut'), 0, 'three letters must be typed right');
   assert.equal(wordScore('1027', '1028'), 0, 'numbers must be typed right');
 });
@@ -62,14 +62,14 @@ test('ranking: exact ref, then titles with every word, then text; open and recen
 
 test('typos and part-words find titles and text', async () => {
   const { db, add } = make();
-  add('HC', 'Reach out about Wimbledon 2027', { status: 'waiting', ago: 3 });
+  add('HC', 'Reach out about Greenwich 2027', { status: 'waiting', ago: 3 });
   add('SC', 'NeuronWriter rewrite of the homepage', { ago: 10 });
   add('SYS', 'Pay run', { brief: 'Priya sent her timesheet; the invoice is in Drive.', ago: 5 });
   const s = createSearch({ db, workerVocab: false });
   s.warm();
   await until(() => s.filled());
-  assert.equal(titles(s.search('wmbledon', { now: NOW }))[0], 'Reach out about Wimbledon 2027');
-  assert.equal(titles(s.search('wimbl', { now: NOW }))[0], 'Reach out about Wimbledon 2027');
+  assert.equal(titles(s.search('grenwich', { now: NOW }))[0], 'Reach out about Greenwich 2027');
+  assert.equal(titles(s.search('greenw', { now: NOW }))[0], 'Reach out about Greenwich 2027');
   assert.equal(titles(s.search('nueronwriter', { now: NOW }))[0], 'NeuronWriter rewrite of the homepage');
   assert.equal(titles(s.search('neuron', { now: NOW }))[0], 'NeuronWriter rewrite of the homepage');
   // In text, a typo is put right from the index's own words.
@@ -135,7 +135,7 @@ test('the empty box lists tasks opened lately and places to go; chats are never 
 
 test('a search of the live-sized data answers in well under a keystroke', async () => {
   const { db, add } = make();
-  const words = 'harbour coffee link building outreach invoice audit sheet wimbledon neuronwriter report shop pricing'.split(' ');
+  const words = 'harbour coffee link building outreach invoice audit sheet greenwich neuronwriter report shop pricing'.split(' ');
   for (let i = 0; i < 3000; i++) add(['SC', 'HC', 'SYS'][i % 3], `${words[i % 13]} ${words[(i * 7) % 13]} task ${i}`, { brief: `${words[(i * 3) % 13]} `.repeat(40), ago: i % 200, status: i % 5 ? 'done' : 'working' });
   const s = createSearch({ db, workerVocab: false });
   s.warm();

@@ -21,8 +21,8 @@ test("the Runs tab names today's owners without a full task read for each", asyn
   const run = db.prepare("INSERT INTO runs (session_id, agent, source, title, root_id, started_at, last_active, owner_kind, owner_id, owner_key, tokens, cost) VALUES (?, 'main', 'api', '', ?, ?, ?, 'task', ?, ?, 10, 0.5)");
   const use = db.prepare("INSERT INTO usage_days (day, session_id, provider, account, tokens, cost) VALUES (?, ?, 'anthropic', 'a', 10, 0.5)");
   for (const id of ids) {
-    run.run(`sys1346-${id}`, `sys1346-${id}`, now - 3600, now - 3500, id, `task:${id}`);
-    use.run(day, `sys1346-${id}`);
+    run.run(`run-${id}`, `run-${id}`, now - 3600, now - 3500, id, `task:${id}`);
+    use.run(day, `run-${id}`);
   }
   const app = createApp({ db, tasks, adapter: null, mcpToken: 'secret', log: quiet });
   const server = await new Promise((r) => {

@@ -34,8 +34,8 @@ test('Ask reply in the browser: reply under the answer, same conversation, and a
       const run = { id: `run-${runs.size + 1}`, ...body };
       runs.set(key, run);
       const input = String(body.input);
-      if (/TEST first/.test(input)) out.set(run.id, 'ANSWER one: four of five are live.\nAppSumo waits on Twilio.');
-      else if (/TEST quick/.test(input)) out.set(run.id, 'ANSWER two: the WDC PayPal account.');
+      if (/TEST first/.test(input)) out.set(run.id, 'ANSWER one: four of five are live.\nOne waits on Twilio.');
+      else if (/TEST quick/.test(input)) out.set(run.id, 'ANSWER two: the Acme PayPal account.');
       else if (/TEST make it a task/.test(input)) {
         const askId = body.instructions.match(/ask="([^"]+)"/)[1];
         const r = await fetch(`http://127.0.0.1:${appPort}/mcp`, {

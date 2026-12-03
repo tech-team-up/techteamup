@@ -46,7 +46,7 @@ test('codes: 6 characters from 30 letters and digits with no look-alikes; read i
 });
 
 test('words: lower-case ASCII from the name, task refs dropped, cut at a word break', () => {
-  assert.equal(slugify('AppSumo deal watch (SYS-49)'), 'appsumo-deal-watch');
+  assert.equal(slugify('Deal watch (SYS-49)'), 'deal-watch');
   assert.equal(slugify("Priya's notes watcher"), 'priyas-notes-watcher');
   assert.equal(slugify('Quora + Reddit daily (all brands, mentions)'), 'quora-reddit-daily-all-brands-mentions');
   assert.equal(slugify('Café & Crème'), 'cafe-and-creme');
@@ -56,9 +56,9 @@ test('words: lower-case ASCII from the name, task refs dropped, cut at a word br
 });
 
 test('path builders: routine, its chat, error, run, groups of runs; no code yet = the old address', () => {
-  const tt = { id: 457, link_code: 'k7m2qx', name: 'AppSumo deal watch (SYS-49)' };
-  assert.equal(routineHref(tt), '/routines/k7m2qx/appsumo-deal-watch');
-  assert.equal(routineHref(tt, { chat: true }), '/routines/k7m2qx/appsumo-deal-watch/chat');
+  const tt = { id: 457, link_code: 'k7m2qx', name: 'Deal watch (SYS-49)' };
+  assert.equal(routineHref(tt), '/routines/k7m2qx/deal-watch');
+  assert.equal(routineHref(tt, { chat: true }), '/routines/k7m2qx/deal-watch/chat');
   assert.equal(routineHref({ id: 3, link_code: 'h4pw9d', name: 'Chat' }), '/routines/h4pw9d/chat-routine', 'a routine called Chat is not its own chat page');
   assert.equal(routineHref({ id: 457, link_code: null, name: 'x' }), '/type/457');
   assert.equal(errorHref({ id: 342, link_code: 'b2c3d4', message: 'task_update: No task ZHT-2.' }), '/errors/b2c3d4/task-update-no-task');

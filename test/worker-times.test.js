@@ -27,7 +27,7 @@ test('a Hermes helper attached after it ended shows the time its session really 
     { role: 'assistant', content: 'Done.', timestamp: at('2026-10-20T13:35:00.767Z') / 1000 },
   ];
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir: '/nonexistent', codexDir: '/nonexistent' });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   workers.attach('SYS-1', { kind: 'hermes_subagent', id: sid, title: 'Write the guides' });
   workers.update('SYS-1', 1, { status: 'finished' });
   await settle();
@@ -50,7 +50,7 @@ test('worker_update corrects the times at once, without waiting for the next ref
   adapter.session = async () => ({ id: sid, started_at: at('2026-10-21T07:42:53.444Z') / 1000, ended_at: at('2026-10-21T08:13:12.496Z') / 1000 });
   adapter.messagesBySession[sid] = [{ role: 'assistant', content: 'Re-planned.', timestamp: at('2026-10-21T08:13:11.774Z') / 1000 }];
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir: '/nonexistent', codexDir: '/nonexistent' });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   workers.attach('SYS-1', { kind: 'hermes_subagent', id: sid, title: 'Re-plan' });
   workers.update('SYS-1', 1, { status: 'finished' });
   await settle();
@@ -92,7 +92,7 @@ test('Claude Code and Codex transcripts filed after the fact take their first an
   const later = (Date.now() - 20 * 60_000) / 1000;
   fs.utimesSync(claude, later, later);
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir: dir, codexDir: dir });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   workers.attach('SYS-1', { kind: 'claude_code', id: 'cc-1', title: 'Build' });
   workers.attach('SYS-1', { kind: 'codex', id: 'cx-9', title: 'Fix' });
   await workers.refresh(getTask(db, 'SYS-1').id);
@@ -133,7 +133,7 @@ test('at start-up, helpers stored with the old times (or finished by hand with a
   adapter.session = async () => ({ id: sid, started_at: at('2026-10-21T13:19:59.542Z') / 1000, ended_at: at('2026-10-21T14:09:44.321Z') / 1000 });
   adapter.messagesBySession[sid] = [{ role: 'assistant', content: 'Fixed.', timestamp: at('2026-10-21T14:09:43Z') / 1000 }];
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir: '/nonexistent', codexDir: '/nonexistent' });
-  await tasks.create({ brand: 'SYS', project: 'Devserver', title: 'Parent', brief: 'b', start: false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   workers.attach('SYS-1', { kind: 'hermes_subagent', id: sid, title: 'Fix' });
   await settle();
   // As an older build left it: finished by hand at filing time, Now line still set.
