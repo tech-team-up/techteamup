@@ -1704,6 +1704,12 @@ body.viewing .fbt-tab { display: none !important; }
 .call-btn:hover { background: var(--line-2); }
 .call-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .call-btn + .files-link { margin-left: 0; }
+/* Calls not set up yet: the buttons stay, dimmed; a tap says how to set calls up. */
+.call-off { opacity: 0.5; }
+.call-off:hover { opacity: 0.8; }
+.call-off-in { display: flex; flex-direction: column; gap: 12px; padding: 20px; }
+[data-member] .admin-only { display: none; }
+.svc-host { margin: 0; }
 .callview { width: 100%; max-width: 480px; height: 100%; max-height: 100%; margin: auto; padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); border: 0; background: var(--surface); color: var(--ink); display: flex; flex-direction: column; align-items: stretch; gap: 16px; }
 .callview:not([open]) { display: none; }
 .callview::backdrop { background: var(--bg); }

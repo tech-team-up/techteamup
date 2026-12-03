@@ -369,6 +369,8 @@ export function openDb(file) {
   addColumn('files', 'transcript_status', 'TEXT');
   addColumn('files', 'transcript', 'TEXT');
   addColumn('files', 'transcript_error', 'TEXT');
+  // Which speech-to-text service typed it up (what the assistant is told); null = the own Whisper.
+  addColumn('files', 'transcript_by', 'TEXT');
   // Who uploaded a file (a person's id; null for the agent's files and uploads from before this was
   // kept): only they, or an admin, open, send or discard it before it joins a task.
   addColumn('files', 'uploaded_by', 'INTEGER');

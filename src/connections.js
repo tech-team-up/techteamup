@@ -81,6 +81,78 @@ export function silentWav(ms = 300, rate = 16000) {
   return b;
 }
 
+// The ways voice notes can be typed up: how each is asked and how its answer reads. request() resolves
+// { ok, status, text, error }; where() names it for messages; by() is what the agent is told typed it up.
+const hostOf = (u) => {
+  try {
+    return new URL(u).host;
+  } catch {
+    return String(u || '');
+  }
+};
+const termsOf = (words) =>
+  String(words || '')
+    .split(/[,\n]/)
+    .map((w) => w.trim())
+    .filter(Boolean)
+    .slice(0, 50);
+async function answer(r, read) {
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return { ok: false, status: r.status, error: String(j.error?.message || j.err_msg || j.error || j.message || '').slice(0, 200) };
+  return { ok: true, status: r.status, text: String(read(j) || '').replace(/\s+/g, ' ').trim() };
+}
+export const TRANSCRIBE_PROVIDERS = [
+  {
+    key: 'local',
+    label: 'Your own Whisper (on your server)',
+    where: (cfg) => `the Whisper service at ${hostOf(cfg.url)}`,
+    by: () => "TechTeamUp's own Whisper",
+    async request(cfg, audio, { fetchImpl = fetch, timeoutMs }) {
+      const u = new URL('/transcribe', trimSlash(cfg.url));
+      if (cfg.language) u.searchParams.set('language', cfg.language);
+      if (cfg.words) u.searchParams.set('prompt', String(cfg.words).slice(0, 800));
+      const r = await fetchImpl(u, { method: 'POST', headers: { authorization: `Bearer ${cfg.token}`, 'content-type': audio.mime || 'application/octet-stream' }, body: audio.body, signal: AbortSignal.timeout(timeoutMs) });
+      return answer(r, (j) => j.text);
+    },
+    health: (cfg) => ({ url: new URL('/health', trimSlash(cfg.url)) }),
+  },
+  {
+    key: 'openai',
+    label: 'Hosted, OpenAI-style API (OpenAI, Groq and others)',
+    where: (cfg) => hostOf(cfg.api_url || 'https://api.openai.com/v1'),
+    by: (cfg) => `${hostOf(cfg.api_url || 'https://api.openai.com/v1')} speech-to-text`,
+    async request(cfg, audio, { fetchImpl = fetch, timeoutMs }) {
+      const form = new FormData();
+      form.append('file', new Blob([audio.body], { type: audio.mime || 'application/octet-stream' }), audio.name || 'voice-note.webm');
+      form.append('model', cfg.model || 'whisper-1');
+      form.append('response_format', 'json');
+      if (cfg.language) form.append('language', cfg.language);
+      if (cfg.words) form.append('prompt', String(cfg.words).slice(0, 800));
+      const r = await fetchImpl(`${trimSlash(cfg.api_url || 'https://api.openai.com/v1')}/audio/transcriptions`, { method: 'POST', headers: { authorization: `Bearer ${cfg.api_key}` }, body: form, signal: AbortSignal.timeout(timeoutMs) });
+      return answer(r, (j) => j.text);
+    },
+    health: (cfg) => ({ url: `${trimSlash(cfg.api_url || 'https://api.openai.com/v1')}/models`, headers: { authorization: `Bearer ${cfg.api_key}` } }),
+  },
+  {
+    key: 'deepgram',
+    label: 'Hosted, Deepgram',
+    where: (cfg) => `Deepgram (${hostOf(cfg.dg_url || 'https://api.deepgram.com')})`,
+    by: () => 'Deepgram speech-to-text',
+    async request(cfg, audio, { fetchImpl = fetch, timeoutMs }) {
+      const u = new URL('/v1/listen', trimSlash(cfg.dg_url || 'https://api.deepgram.com'));
+      u.searchParams.set('model', 'nova-3');
+      u.searchParams.set('smart_format', 'true');
+      u.searchParams.set('language', cfg.language || 'en');
+      for (const t of termsOf(cfg.words)) u.searchParams.append('keyterm', t);
+      const r = await fetchImpl(u, { method: 'POST', headers: { authorization: `Token ${cfg.dg_key}`, 'content-type': audio.mime || 'application/octet-stream' }, body: audio.body, signal: AbortSignal.timeout(timeoutMs) });
+      return answer(r, (j) => j.results?.channels?.[0]?.alternatives?.[0]?.transcript);
+    },
+    health: (cfg) => ({ url: new URL('/v1/projects', trimSlash(cfg.dg_url || 'https://api.deepgram.com')), headers: { authorization: `Token ${cfg.dg_key}` } }),
+  },
+];
+// A connection saved before there was a choice is the own Whisper service.
+export const transcribeProvider = (cfg) => TRANSCRIBE_PROVIDERS.find((p) => p.key === (cfg?.provider || 'local')) || TRANSCRIBE_PROVIDERS[0];
+
 // The outside services TechTeamUp can use today. A new one is one more entry here (and the feature
 // reads it with connections.config(key)); https://techteamup.com/docs/settings-and-connections/ explains each part.
 //   fields: what Connect asks for. secret = sealed and never shown again; blank keeps the saved one.
@@ -120,10 +192,11 @@ export const SERVICES = [
   {
     key: 'voice',
     name: 'Voice calls',
-    gives: 'A Call button on every task and at the top of every page: talk to the agent and it does the work while you are on the call.',
-    needs: "the voice service's address and token",
+    docs: 'https://techteamup.com/docs/settings-and-connections/#voice-calls',
+    gives: 'A Call button on every task and at the top of every page: talk to the agent and it does the work while you are on the call. Until it is connected the Call buttons show dimmed and say how to set calls up.',
+    needs: 'the voice service that comes with TechTeamUp, set up on your server with a Claude login or an Anthropic API key',
     fields: [
-      { name: 'url', label: 'Voice service address', required: true, placeholder: 'http://127.0.0.1:3142', help: 'The voice service that comes with TechTeamUp (voice/), running beside the app.' },
+      { name: 'url', label: 'Voice service address', required: true, placeholder: 'http://127.0.0.1:3142', help: 'The voice service that comes with TechTeamUp (voice/), running beside the app on your server.' },
       { name: 'token', label: 'Voice service token', secret: true, required: true, help: 'The VOICE_TOKEN the voice service was started with: at least 32 random characters (openssl rand -hex 32).', check: voiceTokenProblem },
     ],
     env: { url: ['VOICE_URL'], token: ['VOICE_TOKEN'] },
@@ -136,7 +209,10 @@ export const SERVICES = [
         // A request with the token that is not a call: 401 = wrong token; anything else got past the check.
         const t = await fetchImpl(`${base}/call`, { headers: { 'X-Voice-Token': cfg.token }, signal: AbortSignal.timeout(8000) });
         if (t.status === 401) return { ok: false, message: 'The voice service is up but did not accept that token.' };
-        return { ok: true, message: `Voice service up${j.voice ? `: voice ${j.voice}` : ''}${j.hearing ? `, hearing ${j.hearing}` : ''}.` };
+        // A service that reports how it reaches its model (since it could use an API key): none = every
+        // call would fail at its first answer.
+        if (j.model_access === 'none') return { ok: false, message: 'The voice service is up but has no model to talk with: give it a Claude login (CLAUDE_CREDENTIALS) or an ANTHROPIC_API_KEY in its env file, then restart it.' };
+        return { ok: true, message: `Voice service up${j.voice ? `: voice ${j.voice}` : ''}${j.hearing ? `, hearing ${j.hearing}` : ''}${j.model_access ? `, model ${j.model} through ${j.model_access}` : ''}.` };
       } catch (e) {
         return { ok: false, message: `Could not reach the voice service at ${base} (${why(e)}).` };
       }
@@ -145,27 +221,41 @@ export const SERVICES = [
   {
     key: 'transcribe',
     name: 'Voice notes typed up',
-    gives: 'Voice notes recorded in the app are typed up, so the agent reads what was said and the words show under each note.',
-    needs: "the speech-to-text service's address and token",
+    docs: 'https://techteamup.com/docs/settings-and-connections/#voice-notes-typed-up',
+    gives: 'Voice notes recorded in the app are typed up, so the agent reads what was said and the words show under each note. Without it, voice notes still go to the agent as audio.',
+    needs: 'a speech-to-text service: your own Whisper (comes with TechTeamUp) or a hosted one with your API key',
+    // Three ways to type notes up (src/transcribe.js speaks each): the Whisper service that comes with
+    // TechTeamUp, run on your own server; any hosted service with the OpenAI-style transcription API
+    // (OpenAI, Groq, a self-hosted speaches or LocalAI); or Deepgram. Each keeps its own fields, so a
+    // key given for one is never sent to another.
     fields: [
-      { name: 'url', label: 'Speech-to-text service address', required: true, placeholder: 'http://127.0.0.1:3143', help: 'The speech-to-text service that comes with TechTeamUp (transcribe/).' },
-      { name: 'token', label: 'Service token', secret: true, required: true, help: 'The TRANSCRIBE_TOKEN the service was started with.' },
+      { name: 'provider', label: 'Speech-to-text', type: 'select', default: 'local', options: TRANSCRIBE_PROVIDERS.map((p) => [p.key, p.label]) },
+      { name: 'url', label: 'Whisper service address', when: { provider: ['local'] }, required: true, placeholder: 'http://127.0.0.1:3141', help: 'The Whisper service that comes with TechTeamUp (transcribe/), running on your own server. It needs no GPU.' },
+      { name: 'token', label: 'Whisper service token', when: { provider: ['local'] }, secret: true, required: true, help: 'The TRANSCRIBE_TOKEN the service was started with.' },
+      { name: 'api_url', label: 'API address', when: { provider: ['openai'] }, required: true, default: 'https://api.openai.com/v1', placeholder: 'https://api.openai.com/v1', help: 'Any service with the OpenAI-style transcription API, e.g. https://api.groq.com/openai/v1 for Groq.' },
+      { name: 'api_key', label: 'API key', when: { provider: ['openai'] }, secret: true, required: true, help: "Your own key from that service. It pays for what it types up, at the service's price." },
+      { name: 'model', label: 'Model', when: { provider: ['openai'] }, default: 'whisper-1', placeholder: 'whisper-1', help: 'whisper-1 at OpenAI, whisper-large-v3-turbo at Groq.' },
+      { name: 'dg_url', label: 'Deepgram address', when: { provider: ['deepgram'] }, required: true, default: 'https://api.deepgram.com', placeholder: 'https://api.deepgram.com', help: 'https://api.eu.deepgram.com keeps the audio in the EU.' },
+      { name: 'dg_key', label: 'Deepgram API key', when: { provider: ['deepgram'] }, secret: true, required: true, help: 'Your own key from console.deepgram.com.' },
       { name: 'language', label: 'Language', placeholder: 'en', default: 'en', help: 'Two-letter code of the language spoken (en when left blank).' },
       { name: 'words', label: 'Names and words to expect', type: 'textarea', help: 'Names, brands and terms it should spell right, separated by commas.' },
     ],
     env: { url: ['TRANSCRIBE_URL'], token: ['TRANSCRIBE_TOKEN'], language: ['TRANSCRIBE_LANGUAGE'], words: ['TRANSCRIBE_WORDS'] },
     async test(cfg, { fetchImpl = fetch } = {}) {
-      const base = trimSlash(cfg.url);
+      const p = transcribeProvider(cfg);
+      // A sentence starts with a capital, a host name stays as it is.
+      const where = (c) => p.where(c).replace(/^the /, 'The ');
       try {
-        const u = new URL('/transcribe', base);
-        if (cfg.language) u.searchParams.set('language', cfg.language);
-        const r = await fetchImpl(u, { method: 'POST', headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'audio/wav' }, body: silentWav(), signal: AbortSignal.timeout(60_000) });
-        if (r.status === 401) return { ok: false, message: 'The service is up but did not accept that token.' };
-        if (!r.ok) return { ok: false, message: `The service answered ${r.status}.` };
-        const h = await fetchImpl(new URL('/health', base), { signal: AbortSignal.timeout(8000) }).then((x) => x.json()).catch(() => ({}));
-        return { ok: true, message: `Typed up a test recording${h.model ? ` with ${h.model}` : ''}.` };
+        const r = await p.request(cfg, { body: silentWav(), mime: 'audio/wav', name: 'test.wav' }, { fetchImpl, timeoutMs: 60_000 });
+        if (r.status === 401 || r.status === 403) return { ok: false, message: `${where(cfg)} is up but did not accept that ${p.key === 'local' ? 'token' : 'key'}.` };
+        if (r.status === 404 && p.key === 'openai') return { ok: false, message: `${where(cfg)} has no transcription API at that address (404). Check the address ends where its /audio/transcriptions starts, e.g. /v1.` };
+        if (!r.ok) return { ok: false, message: `${where(cfg)} answered ${r.status}${r.error ? `: ${r.error}` : ''}.` };
+        let model = '';
+        if (p.key === 'local') model = await fetchImpl(new URL('/health', trimSlash(cfg.url)), { signal: AbortSignal.timeout(8000) }).then((x) => x.json()).then((j) => j.model || '').catch(() => '');
+        else model = p.key === 'openai' ? cfg.model || 'whisper-1' : 'nova-3';
+        return { ok: true, message: `${where(cfg)} typed up a test recording${model ? ` with ${model}` : ''}.` };
       } catch (e) {
-        return { ok: false, message: `Could not reach the service at ${base} (${why(e)}).` };
+        return { ok: false, message: `Could not reach ${p.where(cfg)} (${why(e)}).` };
       }
     },
   },
@@ -175,6 +265,17 @@ export const SERVICES = [
 // Its fields and test come from the adapter (adapter.connection); without one, the agent is set up in
 // the env file only.
 export const agentKey = (agentKeyName = 'main') => `agent:${agentKeyName}`;
+
+// A field shown only for some choices (when: { provider: ['openai'] }): does it apply to what was
+// entered? A choice left blank counts as its default.
+export function applies(def, f, input) {
+  if (!f.when) return true;
+  return Object.entries(f.when).every(([name, values]) => {
+    const g = def.fields.find((x) => x.name === name);
+    const v = String(input?.[name] ?? '').trim() || g?.default || '';
+    return values.includes(v);
+  });
+}
 
 // fetchImpl: every test's outbound calls; by default bounded (outbound.js: no redirects followed,
 // time-limited, answers read up to 1 MB).
@@ -228,8 +329,9 @@ export function createConnections({ db, box, services = SERVICES, log = console,
   function shape(def, input, before) {
     const settings = {};
     const secrets = {};
-    const moved = !!before && def.fields.some((f) => isAddress(f) && trimSlash(input?.[f.name]) !== trimSlash(before[f.name]));
-    for (const f of def.fields) {
+    const fields = def.fields.filter((f) => applies(def, f, input));
+    const moved = !!before && fields.some((f) => isAddress(f) && before[f.name] != null && trimSlash(input?.[f.name]) !== trimSlash(before[f.name]));
+    for (const f of fields) {
       let v = input?.[f.name];
       v = v == null ? '' : String(v).trim();
       const kept = f.secret && !v && before?.[f.name];
@@ -245,6 +347,7 @@ export function createConnections({ db, box, services = SERVICES, log = console,
       }
       if (!v && f.default) v = f.default;
       if (f.required && !v) throw bad(`${f.label} is needed.`);
+      if (f.type === 'select' && !f.options.some(([k]) => k === v)) throw bad(`${f.label}: choose one of the options.`);
       if (v && /address$/i.test(f.label)) {
         v = trimSlash(v);
         if (!validUrl(v)) throw bad(`${f.label} should be a web address starting http:// or https://.`);
@@ -343,6 +446,7 @@ export function createConnections({ db, box, services = SERVICES, log = console,
         key,
         name: def.name,
         gives: def.gives,
+        docs: def.docs || '',
         needs: def.needs,
         on: !!r && !!config(key),
         unreadable: !!r && !config(key),
@@ -369,7 +473,7 @@ export function createConnections({ db, box, services = SERVICES, log = console,
           const name = names.find((n) => env[n] != null && String(env[n]).trim() !== '');
           if (name) input[field] = env[name];
         }
-        if (!def.fields.filter((f) => f.required).every((f) => input[f.name])) continue;
+        if (!def.fields.filter((f) => f.required && applies(def, f, input)).every((f) => input[f.name])) continue;
         try {
           store(def.key, shape(def, input, null), { how: 'env' });
           moved.push(def.key);

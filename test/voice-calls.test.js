@@ -311,12 +311,12 @@ test("a call's cost counts the work it started in every task it sent work to", a
   assert.ok(Math.abs(u.work.cost - 0.004) < 1e-9, String(u.work.cost));
 });
 
-test('the Call button shows only with the voice service set up; a call shows its words folded', () => {
+test('the Call button rings once the voice service is set up, and shows dimmed before; a call shows its words folded', () => {
   const t = { ref: 'SC-1', title: 'Van', status: 'working', summary: '', tags: '[]' };
   setCalls(false);
-  assert.doesNotMatch(taskTop(t, { running: false, options: [] }), /data-call/);
+  assert.match(taskTop(t, { running: false, options: [] }), /<button type="button" class="call-btn call-off" data-call data-call-off /);
   setCalls(true);
-  assert.match(taskTop(t, { running: false, options: [] }), /<button type="button" class="call-btn" data-call/);
+  assert.match(taskTop(t, { running: false, options: [] }), /<button type="button" class="call-btn" data-call data-who/);
   setCalls(false);
   const html = callLogHtml({ started_at: 0, ended_at: 150_000, lines: [{ who: 'owner', text: 'Hi <there>' }, { who: 'assistant', text: 'Hello', cut: 1 }] });
   assert.match(html, /Voice call, 3 min/);
@@ -436,5 +436,6 @@ test('the desktop sidebar has the same Call for all the work, worded as on the p
   }
   setCalls(false);
   const off = await (await fetch(`${a.base}/`)).text();
-  assert.doesNotMatch(off, /data-title="All your work"/, 'no Call anywhere while calls are off');
+  assert.match(off, /<button type="button" class="nav-item nav-call call-off" data-call data-call-off [^>]*data-title="All your work"/, 'while calls are off the Call shows dimmed, to say how to set them up');
+  assert.doesNotMatch(off, /data-call data-ref/, 'and none rings');
 });

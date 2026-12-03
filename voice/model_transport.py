@@ -1,6 +1,8 @@
-"""Subscription-only voice model transport.
+"""Voice model transport.
 
-Both providers produce the existing call event format. Fall back only before any
+Claude through the owner's Claude login (subscription), or through an Anthropic API key when the
+install has no login (get_token then returns {"api_key": ...}); Codex through a ChatGPT login as the
+fallback. No OpenAI API key is ever read. Both providers produce the existing call event format. Fall back only before any
 text or tool block has started, so a partial reply/action is never replayed.
 Credentials are read afresh, but refresh ownership stays with the login tooling.
 """
@@ -16,6 +18,7 @@ CODEX_MODEL = os.environ.get("VOICE_CODEX_MODEL", "gpt-6.1-sol")
 CODEX_CREDS = os.path.expanduser(os.environ.get("CODEX_AUTH_FILE", "~/.codex/auth.json"))
 CODEX_URL = "https://chatgpt.com/backend-api/codex/responses"
 CLAUDE_URL = "https://api.anthropic.com/v1/messages"
+LOGIN_PREAMBLE = "You are Claude Code, Anthropic's official CLI for Claude."
 
 
 class ModelUnavailable(RuntimeError):
@@ -75,7 +78,7 @@ def codex_body(body):
                 content = block.get("content", "")
                 items.append({"type": "function_call_output", "call_id": block["tool_use_id"], "output": content if isinstance(content, str) else json.dumps(content)})
     # Claude's OAuth identity preamble is vendor-specific, not a user instruction.
-    instructions = "\n\n".join(b["text"] for b in body["system"] if b.get("type") == "text" and b["text"] != "You are Claude Code, Anthropic's official CLI for Claude.")
+    instructions = "\n\n".join(b["text"] for b in body["system"] if b.get("type") == "text" and b["text"] != LOGIN_PREAMBLE)
     return {"model": CODEX_MODEL, "instructions": instructions, "input": items,
             "tools": [{"type": "function", "name": t["name"], "description": t["description"], "parameters": t["input_schema"], "strict": False} for t in body.get("tools", [])],
             "tool_choice": "none" if (body.get("tool_choice") or {}).get("type") == "none" else "auto", "parallel_tool_calls": False, "store": False, "stream": True,
@@ -88,8 +91,15 @@ async def claude_stream(http, body, get_token):
             token = get_token(force=bool(attempt))
         except (OSError, KeyError, ValueError) as e:
             raise ModelUnavailable("Claude subscription login is unavailable") from e
-        headers = {"authorization": f"Bearer {token}", "anthropic-version": "2023-06-01", "anthropic-beta": "oauth-2025-04-20", "content-type": "application/json"}
-        async with http.stream("POST", CLAUDE_URL, json=body, headers=headers, timeout=httpx.Timeout(30, read=30)) as response:
+        send = body
+        if isinstance(token, dict):
+            # An Anthropic API key (ANTHROPIC_API_KEY), for an install with no Claude login: the
+            # login's identity line is left out, as it only applies to the subscription.
+            headers = {"x-api-key": token["api_key"], "anthropic-version": "2023-06-01", "content-type": "application/json"}
+            send = {**body, "system": [b for b in body["system"] if b.get("text") != LOGIN_PREAMBLE]}
+        else:
+            headers = {"authorization": f"Bearer {token}", "anthropic-version": "2023-06-01", "anthropic-beta": "oauth-2025-04-20", "content-type": "application/json"}
+        async with http.stream("POST", CLAUDE_URL, json=send, headers=headers, timeout=httpx.Timeout(30, read=30)) as response:
             if response.status_code == 401 and not attempt:
                 await response.aread()
                 continue

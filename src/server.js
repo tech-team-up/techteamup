@@ -23,6 +23,7 @@ import { createNotifier, deviceName } from './notify.js';
 import { saveQuiet, isQuiet } from './quiet.js';
 import { ALERT_KINDS, FOLLOW, TELEGRAM_WHEN, migrateTelegramChat, readPrefs, savePrefs } from './prefs.js';
 import { agentKey, createConnections } from './connections.js';
+import { describeHost, fits, hostCapability } from './capability.js';
 import { createSecretBox, loadMasterKey } from './secretbox.js';
 import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
 import { addPerson, createAuth, safeNext, setOwner, setPassword } from './auth.js';
@@ -331,7 +332,19 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   v.setAssetVersion(version);
   // The big picture chat: the header's Call button rings about all the work through it.
   let bigChatRef = null;
-  if (voice?.on) Promise.resolve(tasks.ensureChat?.(null)).then((c) => (bigChatRef = c?.ref || null), () => {});
+  // The Group chat the Call about all your work rings: found (or made) once calls are on, including
+  // when they are connected while the app runs. Before that the button only explains how to set calls
+  // up, so it needs no chat (and none is made for it).
+  let bigChatAsked = false;
+  const callRefNow = () => {
+    if (!voice?.on) return 'CHAT-0';
+    if (!bigChatRef && !bigChatAsked) {
+      bigChatAsked = true;
+      Promise.resolve(tasks.ensureChat?.(null)).then((c) => (bigChatRef = c?.ref || null), () => (bigChatAsked = false));
+    }
+    return bigChatRef;
+  };
+  callRefNow();
   // Hold all work: its state for the sidebar switch, with the suggested end time.
   const holdNav = () => {
     const u = usage?.peek() || null;
@@ -359,7 +372,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   const mcpKey = agentKeys ? agentKeys.mcp : typeof mcpToken === 'function' ? mcpToken : () => mcpToken || '';
   const urgentKey = agentKeys ? agentKeys.urgent : typeof urgentToken === 'function' ? urgentToken : () => urgentToken || '';
   const joinText = () => (mcpKey() ? joinInstruction({ baseUrl: names.baseUrl, token: mcpKey(), joinHelp: setupCfg.joinHelp }) : '');
-  const nav = () => ({ hold: member() ? null : holdNav(), callRef: member() ? null : bigChatRef, urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
+  const nav = () => ({ hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -2748,7 +2761,11 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
 
   // Connections: outside services the features use. Connect = tested live, then kept
   // encrypted; Test now; Disconnect.
-  const connectionsPage = (res, { error = '', ok = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list() }), { error, ok }) });
+  // With this server's CPU, memory and GPU, and what fits it, on the cards of services run on it.
+  const connectionsPage = async (res, { error = '', ok = '' } = {}) => {
+    const cap = await hostCapability().catch(() => null);
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list(), host: describeHost(cap), fit: fits(cap) }), { error, ok }) });
+  };
   const testCtx = () => ({ chat: readPrefs(db, meId()).telegram.chat });
   const serviceKey = (k) => {
     if (!connections.SERVICES.some((x) => x.key === k)) throw Object.assign(new Error('No such connection.'), { status: 404 });
