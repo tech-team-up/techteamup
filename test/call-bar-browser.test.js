@@ -21,7 +21,7 @@ const CHROME = '/usr/bin/google-chrome';
 // search -> Projects -> Back, mid-call, with one socket throughout, no gap in the microphone and the
 // voice still playing; the address bar and title follow; the strip never covers the message box (with
 // the keyboard up too); a tap opens and folds what's been said; a drag moves the bar, and the next call
-// starts where it was left. SHOTS_DIR=... saves screenshots of each step.
+// starts where it was left; Back straight after the call starts keeps the call. SHOTS_DIR=... saves screenshots of each step.
 // (The microphone measure starts once it is sending: Chrome's fake microphone takes a moment to start.)
 
 // A stand-in voice service: a WebSocket server written out by hand (the app has no WebSocket library).
@@ -335,10 +335,22 @@ for (const [name, device] of Object.entries(devices)) {
     await waitFor(async () => (await bar.getAttribute('data-state')) === 'listening', 20000, 'the task call connects');
     await waitFor(() => page.evaluate(() => document.documentElement.classList.contains('call-framed')), 10000, 'framed');
     assert.match(await bar.locator('.cb-task').textContent(), /Van hire/);
+    // Back straight away (nothing opened in the frame yet): the page before shows, the call stays.
+    const sockets = st.sockets;
+    await page.goBack();
+    await waitFor(async () => !/\/t\/SC-1/.test(page.url()), 10000, 'Back shows the page before');
+    await page.waitForTimeout(1500);
+    assert.equal(await bar.getAttribute('data-state') !== 'ended', true, 'the call is still on after Back');
+    assert.equal(st.sockets, sockets, 'on the same socket');
+    assert.equal(st.open, 1);
+    await page.goBack();
+    await page.waitForTimeout(800);
+    assert.equal(st.sockets, sockets, 'and after a second Back');
+    assert.ok(await bar.count(), 'the bar is still there');
     await tap(bar.locator('.cb-end'));
     await waitFor(async () => !(await bar.count()), 5000, 'the bar goes');
     // Another Call, tapped inside the frame this time: still rings from the page above.
-    await tap(inFrame.locator('.call-btn').first());
+    await tap(inFrame.locator('[data-call]:visible').first());
     await bar.waitFor();
     await waitFor(async () => (await bar.getAttribute('data-state')) === 'listening', 20000, 'the call from the frame connects');
     assert.equal(await page.locator('iframe.call-frame').count(), 1, 'one frame, never one inside another');
