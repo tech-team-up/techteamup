@@ -95,13 +95,13 @@ test('voice call on a phone: ask about the task, hear the answer, the call is ke
   assert.equal(await btn.isVisible(), true, 'Call is in the task header');
   if (shots) await page.screenshot({ path: path.join(shots, 'call-1-task-412.png') });
   await btn.tap();
-  const view = page.locator('dialog.callview');
+  const view = page.locator('.callbar');
   await view.waitFor();
   await waitFor(async () => (await view.getAttribute('data-state')) === 'listening', 20000, 'the call connects and listens');
   if (shots) await page.screenshot({ path: path.join(shots, 'call-2-listening-412.png') });
-  const owner = await waitFor(async () => (await view.locator('.cv-owner').count()) && view.locator('.cv-owner').first().textContent(), 20000, 'what was said is heard');
+  const owner = await waitFor(async () => (await view.locator('.cb-owner').count()) && view.locator('.cb-owner').first().textContent(), 20000, 'what was said is heard');
   assert.match(owner, /van/i);
-  const answer = await waitFor(async () => (await view.locator('.cv-assistant').count()) > 1 && view.locator('.cv-assistant').nth(1).textContent(), 20000, 'the answer');
+  const answer = await waitFor(async () => (await view.locator('.cb-assistant').count()) > 1 && view.locator('.cb-assistant').nth(1).textContent(), 20000, 'the answer');
   assert.match(answer, /Thursday/i, `answered from the task: ${answer}`);
   if (shots) await page.screenshot({ path: path.join(shots, 'call-3-answered-412.png') });
   const timing = JSON.parse(await view.getAttribute('data-last-timing'));
@@ -120,8 +120,8 @@ test('voice call on a phone: ask about the task, hear the answer, the call is ke
   assert.equal(heardEnergy.playing, true, 'the call channel is playing');
   await page.waitForTimeout(3000);
 
-  await view.locator('.cv-end').tap();
-  await waitFor(async () => !(await page.locator('dialog.callview').count()), 5000, 'the call screen closes');
+  await view.locator('.cb-end').tap();
+  await waitFor(async () => !(await page.locator('.callbar').count()), 5000, 'the call screen closes');
   await page.reload();
   const log = page.locator('.thread .t-call').first();
   await log.waitFor();
@@ -139,13 +139,13 @@ test('voice call on a phone: ask about the task, hear the answer, the call is ke
   assert.equal(await top.isVisible(), true, 'Call is in the top bar');
   if (shots) await page.screenshot({ path: path.join(shots, 'call-5-home-412.png') });
   await top.tap();
-  const all = page.locator('dialog.callview');
+  const all = page.locator('.callbar');
   await all.waitFor();
-  assert.equal(await all.locator('.cv-task').textContent(), 'All your work');
+  assert.equal(await all.locator('.cb-task').textContent(), 'All your work');
   await waitFor(async () => (await all.getAttribute('data-state')) === 'listening', 20000, 'the whole-work call connects');
   if (shots) await page.screenshot({ path: path.join(shots, 'call-6-all-work-412.png') });
-  await all.locator('.cv-end').tap();
-  await waitFor(async () => !(await page.locator('dialog.callview').count()), 5000, 'it closes');
+  await all.locator('.cb-end').tap();
+  await waitFor(async () => !(await page.locator('.callbar').count()), 5000, 'it closes');
   assert.deepEqual(errors, []);
   console.log(`timing: ${JSON.stringify(timing)}; heard "${owner.trim()}"; answered "${answer.trim()}"`);
 });

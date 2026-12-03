@@ -15,7 +15,12 @@ let left = num(root.dataset.tabLeft);
 // The page's own title, without the prefix the server put in front of it.
 let base = document.title.startsWith(prefix(needs, left)) ? document.title.slice(prefix(needs, left).length) : document.title;
 
+// A page put out of sight under a voice call (public/call.js): the tab shows the frame's title instead.
+let frozen = false;
+export function freezeTabTitle() { frozen = true; }
+
 function render() {
+  if (frozen) return;
   const t = prefix(needs, left) + base;
   if (document.title !== t) document.title = t;
 }
@@ -35,7 +40,7 @@ export function setTabFigures({ n, l } = {}) {
 
 let busy = false;
 export async function refreshTabTitle() {
-  if (busy) return;
+  if (busy || frozen) return;
   busy = true;
   try {
     const r = await timed('/api/tab', { headers: { Accept: 'application/json' } });

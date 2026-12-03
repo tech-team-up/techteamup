@@ -261,12 +261,14 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.use((req, res, next) => { refreshLooks(db); next(); });
   // Every request's start and end, so a freeze is recorded with the page it happened during.
   if (stalls) app.use(stalls.middleware);
-  // No page of the app may be framed by another site (every app on this host is same-site to it),
+  // No page of the app may be framed by another site or another app on this host (SAMEORIGIN and the
+  // CSP's frame-ancestors 'self' both count the port): only the app itself, which shows its own pages in
+  // a frame under a voice call (public/call.js),
   // nothing is sniffed into another type, and links out carry no task URLs.
   // Scripts run only from the app and its own nonce-marked inline script (csp.js); the microphone
   // only for the app, no camera, location, payments or USB, and no window shared with another site.
   app.use((req, res, next) => {
-    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('Permissions-Policy', PERMISSIONS_POLICY);
