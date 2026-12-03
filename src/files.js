@@ -772,9 +772,10 @@ export function createFiles({ db, dir, fetcher = null, transcriber = null, log =
   // What the assistant is told about an audio file's words (voice notes).
   function spoken(f) {
     if (f.kind !== 'audio') return '';
-    if (f.transcript_status === 'done') return f.transcript ? `\n  Voice note, typed up by TechTeamUp's own Whisper (take it as the owner's words): "${f.transcript}"` : '\n  Voice note: no words were heard in it.';
+    if (f.transcript_status === 'done') return f.transcript ? `\n  Voice note, typed up by ${f.transcript_by || "TechTeamUp's own Whisper"} (take it as the owner's words): "${f.transcript}"` : '\n  Voice note: no words were heard in it.';
     if (f.transcript_status === 'failed') return `\n  Voice note: it could not be typed up (${f.transcript_error || 'unknown reason'}). Listen to it at the link above.`;
     if (f.transcript_status === 'pending') return `\n  ${VOICE_PENDING} Listen to it at the link above, or ask the owner.`;
+    if (f.transcript_status === 'off') return '\n  Voice note: not typed up, as no speech-to-text service is connected in this workspace. Listen to it at the link above.';
     return '';
   }
   const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);

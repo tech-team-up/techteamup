@@ -545,7 +545,7 @@ export function layout({ title, page, nav, list = '', detail = '', wide = '', ch
     ? `<main class="col-wide">${setupHtml}${wide}</main>${dock}`
     : `${dock}<section class="col-list">${setupHtml}${page === 'home' ? '<div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications</button></div>' : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;
   return `<!doctype html>
-<html lang="en" data-assistant="${esc(names.assistant)}" data-tz="${esc(appClock.zone)}" data-tz-label="${esc(appClock.label)}" data-build="${esc(buildId)}"${tab ? ` data-tab-needs="${tab.needs}" data-tab-left="${tab.left ?? ''}"` : ''}><head>
+<html lang="en" data-assistant="${esc(names.assistant)}"${nav.role === 'member' ? ' data-member' : ''} data-tz="${esc(appClock.zone)}" data-tz-label="${esc(appClock.label)}" data-build="${esc(buildId)}"${tab ? ` data-tab-needs="${tab.needs}" data-tab-left="${tab.left ?? ''}"` : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 ${themeBoot()}
 ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
@@ -584,6 +584,7 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
   ${body}
 </div>
 ${nav.signedIn ? holdDialog(nav.hold) : ''}
+${callsOn() ? '' : callOffDialog(nav.role)}
 <p class="conn" hidden>Reconnecting…</p>
 <script type="module" src="${asset('app.js')}"></script>
 ${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="It goes straight to ${esc(names.assistant)} as a task, with the page you're on." data-accent="var(--primary, #06748a)"></script>` : ''}
@@ -1054,16 +1055,24 @@ export function slotRow(t, slot = null) {
   return `<div class="slot-row">${wait}${prio}</div>`;
 }
 
-// Voice calls: the Call button shows only when the app's voice service is set up.
+// Voice calls: an optional extra. The Call buttons always show, so people know calls exist; until an
+// admin connects a voice service (Admin settings > Connections > Voice calls) they are dimmed and a
+// tap says how to set calls up instead of ringing.
 // Calls on or off (the Voice calls connection, read at each page: it can change while the app runs).
 let callsOn = () => false;
 export const setCalls = (on) => (callsOn = typeof on === 'function' ? () => !!on() : () => !!on);
+const callAttrs = () => (callsOn() ? 'data-call' : 'data-call data-call-off');
 // The Call about all your work (rings the big picture chat). Phone/tablet: an icon in the top bar.
 // Desktop hides the top bar, so the sidebar carries the same button.
 function allWorkCall(nav, cls, label = '') {
-  if (!callsOn() || !nav.callRef) return '';
+  if (!nav.callRef) return '';
   const who = esc(names.assistant);
-  return `<button type="button" class="${cls}" data-call data-ref="${esc(nav.callRef)}" data-title="All your work" data-who="${who}" aria-label="Call ${who} about all your work" title="Call ${who} about all your work">${I.phone}${label}</button>`;
+  return `<button type="button" class="${cls}${callsOn() ? '' : ' call-off'}" ${callAttrs()} data-ref="${esc(nav.callRef)}" data-title="All your work" data-who="${who}" aria-label="Call ${who} about all your work${callsOn() ? '' : ' (not set up yet)'}" title="Call ${who} about all your work${callsOn() ? '' : ' (not set up yet)'}">${I.phone}${label}</button>`;
+}
+// What a tap on a Call button says while calls aren't set up: admins get the way to set them up.
+function callOffDialog(role) {
+  const admin = role !== 'member';
+  return `<dialog class="hold-dlg call-off-dlg" data-call-off-dlg aria-labelledby="call-off-h"><div class="call-off-in"><h2 id="call-off-h">Voice calls aren't set up yet</h2><p>Talk to ${esc(names.assistant)} on a call and it does the work while you talk. Calls need a voice service connected to this workspace${admin ? ', with your own speech and model keys or a server that can run the speech models.' : '. An admin can set it up in Admin settings, Connections.'}</p><div class="hold-acts"><button type="button" class="btn secondary" data-call-off-close${admin ? '' : ' autofocus'}>Close</button>${admin ? '<a class="btn primary" href="/admin/connections#c-voice" autofocus>Set up voice calls</a>' : ''}</div></div></dialog>`;
 }
 
 // One voice call in the task's conversation, at the time it started: its words, folded.
@@ -1121,7 +1130,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
     <nav class="crumb task-tags" aria-label="Tags">${tagPills(pillsOf(t), { link: true })}${
       t.task_type_id ? `<a class="type-link" href="${esc(routineHref({ id: t.task_type_id, link_code: t.type_code, name: t.type_name }))}">${I.routines}<span>${esc(noRefs(t.type_name))}</span></a>` : ''
     }</nav>
-    ${callsOn() ? `<button type="button" class="call-btn" data-call data-who="${esc(names.assistant)}" aria-label="Call ${esc(names.assistant)}">${I.phone}<span>Call</span></button>` : ''}${hasFiles ? `<a class="files-link" href="/t/${esc(t.ref)}/files" aria-label="Files">${I.files}<span>Files</span></a>` : ''}${usagePop(usage, { pushRight: !hasFiles && !callsOn() })}
+    <button type="button" class="call-btn${callsOn() ? '' : ' call-off'}" ${callAttrs()} data-who="${esc(names.assistant)}" aria-label="Call ${esc(names.assistant)}${callsOn() ? '' : ' (not set up yet)'}">${I.phone}<span>Call</span></button>${hasFiles ? `<a class="files-link" href="/t/${esc(t.ref)}/files" aria-label="Files">${I.files}<span>Files</span></a>` : ''}${usagePop(usage, { pushRight: false })}
   </div>
   <div class="title-row"><h1 title="${esc(t.title)}">${esc(t.title)}</h1>${t.status === 'working' || t.status === 'review' ? '' : pill(t.status)}</div>
   ${peopleRow(t, people)}
@@ -1211,7 +1220,7 @@ function audioCard(d) {
     d.tstatus === 'done' ? (d.transcript ? `<span class="ftext">${esc(d.transcript)}</span>` : '<span class="ftext none">No words were heard in it.</span>')
     : d.tstatus === 'pending' ? '<span class="ftext none">Typing it up…</span>'
     : d.tstatus === 'failed' ? `<span class="ftext none">It couldn’t be typed up. ${esc(names.assistant)} has the recording to listen to.</span>`
-    : d.tstatus === 'off' ? '<span class="ftext none">Not typed up: voice notes are typed up once an admin connects Voice notes typed up (Admin settings, Connections).</span>'
+    : d.tstatus === 'off' ? `<span class="ftext none">Not typed up: no speech-to-text is connected, so ${esc(names.assistant)} has the recording to listen to. <a class="admin-only" href="/admin/connections#c-transcribe">Set up voice notes typed up</a></span>`
     : '';
   const len = d.duration ? ` · ${Math.floor(d.duration / 60)}:${String(Math.floor(d.duration % 60)).padStart(2, '0')}` : '';
   // A voice note: a small header line, then the player and its words across the whole card (an
@@ -2035,14 +2044,23 @@ export function adminShell(active, body, { error = '', ok = '' } = {}) {
 }
 
 const ago = (ms) => (ms ? clock(ms) : '');
-const connField = (f, prefix = '') => {
+const connField = (f, prefix = '', all = null) => {
   const id = `${prefix}${f.name}`;
   const note = f.secret && f.saved ? '<span class="svc-saved">Saved (hidden). Leave blank to keep it, unless you change the address: then give it again.</span>' : f.help ? `<span class="set-note">${esc(f.help)}</span>` : '';
   const help = f.secret && f.saved && f.help ? `<span class="set-note">${esc(f.help)}</span>` : '';
-  const input = f.type === 'textarea'
+  // A field for some choices only (when: { provider: [...] }): hidden and left out of the form until
+  // that choice is picked (public/app.js swaps them as the choice changes).
+  const [whenName, whenValues] = f.when ? Object.entries(f.when)[0] : [];
+  const chosen = whenName ? all?.find((x) => x.name === whenName) : null;
+  const shown = !whenName || whenValues.includes(chosen?.value || chosen?.default || '');
+  const value = f.secret ? '' : f.value || (f.when ? f.default || '' : '');
+  const input = f.type === 'select'
+    ? `<select name="${esc(f.name)}" id="${esc(id)}" data-choice>${f.options.map(([k, l]) => `<option value="${esc(k)}"${(f.value || f.default) === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`
+    : f.type === 'textarea'
     ? `<textarea name="${esc(f.name)}" id="${esc(id)}" rows="2" maxlength="4000">${esc(f.value || '')}</textarea>`
-    : `<input name="${esc(f.name)}" id="${esc(id)}" ${f.secret ? 'type="password" autocomplete="new-password"' : 'autocomplete="off"'} value="${f.secret ? '' : esc(f.value || '')}" placeholder="${esc(f.secret && f.saved ? '••••••••' : f.placeholder || '')}"${f.required && !(f.secret && f.saved) ? ' required' : ''} spellcheck="false">`;
-  return `<label class="set-field" for="${esc(id)}">${esc(f.label)}${input}${note}${help}</label>`;
+    : `<input name="${esc(f.name)}" id="${esc(id)}" ${f.secret ? 'type="password" autocomplete="new-password"' : 'autocomplete="off"'} value="${esc(value)}" placeholder="${esc(f.secret && f.saved ? '••••••••' : f.placeholder || '')}"${f.required && !(f.secret && f.saved) && !f.when ? ' required' : ''}${shown ? '' : ' disabled'} spellcheck="false">`;
+  const when = whenName ? ` data-when="${esc(whenName)}" data-when-values="${esc(whenValues.join(' '))}"${shown ? '' : ' hidden'}` : '';
+  return `<label class="set-field" for="${esc(id)}"${when}>${esc(f.label)}${input}${note}${help}</label>`;
 };
 const connPill = (c) => (c.unreadable ? '<span class="pill h-bad"><i></i>Connect again</span>' : !c.on ? '<span class="pill h-none"><i></i>Off</span>' : c.test_ok === false ? '<span class="pill h-bad"><i></i>Test failed</span>' : c.test_ok == null ? '<span class="pill h-needs"><i></i>Not tested</span>' : '<span class="pill h-ok"><i></i>Connected</span>');
 const connLast = (c) => {
@@ -2054,19 +2072,23 @@ const connLast = (c) => {
 // One connection's card: what it turns on, its state, Test, Connect (or change) and Disconnect.
 export function connectionCard(c, { action, people = null }) {
   return `<section class="set-card svc" id="c-${esc(c.key)}"><div class="svc-head"><h2 class="sec-h">${esc(c.name)}</h2>${connPill(c)}</div>
-    <p class="svc-gives">${esc(c.gives)}</p>
+    <p class="svc-gives">${esc(c.gives)}${c.docs ? ` <a href="${esc(c.docs)}" target="_blank" rel="noopener">How to set it up</a>` : ''}</p>
+    ${c.host ? `<p class="set-note svc-host">${esc(c.host)}</p>` : ''}
     ${connLast(c)}
     ${c.on ? `<div class="svc-acts"><form method="post" action="${action}/test"><button class="btn secondary">Test now</button></form>${people == null ? `<details class="svc-off"><summary class="btn link danger">Disconnect</summary><form method="post" action="${action}/disconnect"><span class="set-note">${esc(c.name)} stops, and its key is deleted, until it is connected again.</span><button class="btn secondary danger">Disconnect ${esc(c.name)}</button></form></details>` : ''}</div>` : ''}
     <details class="svc-edit"${c.on ? '' : ' open'}><summary>${c.on ? 'Change settings' : 'Connect'}</summary>
-      <form method="post" action="${action}" class="svc-form">${c.fields.map((f) => connField(f, `${c.key}-`)).join('')}
+      <form method="post" action="${action}" class="svc-form">${c.fields.map((f) => connField(f, `${c.key}-`, c.fields)).join('')}
         <div class="set-acts"><button class="btn primary">${c.on ? 'Test and save' : 'Test and connect'}</button><span class="set-note">It is tested live first; nothing is saved unless it works.</span></div>
       </form></details>
     ${people || ''}
   </section>`;
 }
 
-export function connectionsPage({ list }) {
-  return `<p class="set-note admin-lead">Outside services the app's features use. Keys are kept encrypted and never shown again.</p>${list.map((c) => connectionCard(c, { action: `/admin/connections/${encodeURIComponent(c.key)}` })).join('')}`;
+// host: this server's CPU, memory and GPU in one line, and what fits it per feature (capability.js),
+// shown on the cards whose services run on your own server.
+export function connectionsPage({ list, host = '', fit = {} }) {
+  const card = (c) => ({ ...c, host: fit[c.key] ? `${host} ${fit[c.key]}`.trim() : '' });
+  return `<p class="set-note admin-lead">Outside services the app's features use. Keys are kept encrypted and never shown again.</p>${list.map((c) => connectionCard(card(c), { action: `/admin/connections/${encodeURIComponent(c.key)}` })).join('')}`;
 }
 
 // The agents work is done by, how each is connected, and who may use it.

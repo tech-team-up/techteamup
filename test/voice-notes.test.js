@@ -92,7 +92,7 @@ test('a note the service cannot read says so; a service that is down is tried ag
   assert.equal(row.transcript_error, 'the speech service is not running');
 });
 
-test('without a speech service a voice note is kept and sent as audio, with no words line', async (t) => {
+test('without a speech service a voice note is kept and sent as audio, and the assistant is told it was not typed up', async (t) => {
   const ctx = setup();
   t.after(() => ctx.tasks.stop());
   const transcriber = createTranscriber({ db: ctx.db, log: quiet, prepare: noPrep });
@@ -100,7 +100,7 @@ test('without a speech service a voice note is kept and sent as audio, with no w
   const f = await save(files);
   assert.equal(files.row(f.id).transcript_status, 'off');
   const att = await files.attachments([f.id], '');
-  assert.doesNotMatch(att.text, /Voice note/);
+  assert.match(att.text, /Voice note: not typed up, as no speech-to-text service is connected in this workspace\. Listen to it at the link above\./);
   // A photo is never sent for typing up.
   const svc = await fakeService(t, () => [200, { text: 'x' }]);
   const on = createTranscriber({ db: ctx.db, url: svc.url, token: 'tok', log: quiet, prepare: noPrep });
