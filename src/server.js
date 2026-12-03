@@ -2713,6 +2713,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (!a) return missing(res, 'No such agent.');
     if (isMainAgent(a)) return res.redirect(307, '/admin/agents/key');
     const key = issueAgentKey(db, a.id);
+    agentsHub?.keyIssued?.(a, key);
     log.log?.(`agent ${a.id}: a new key was issued in Admin settings; the old one no longer works`);
     res.set('Cache-Control', 'no-store');
     agentsPage(res, { ok: `A new key for ${a.name} is issued and the old one no longer works. Send it the instruction below now, in your usual chat with it.`, fresh: { kind: 'agent', id: a.id, join: agentJoin(key) } });
@@ -3241,6 +3242,15 @@ async function main() {
   // and its own connection; the pool sends each task's calls to the agent that works it
   // (agents/pool.js). With only the main agent, every call goes straight to it as before.
   const adapter = createAgentPool({ db, main: mainAdapter, mainId: mainAgent(db).id });
+  // Added agents that join the workspace themselves, by agent id (their adapter, once connected).
+  const joinable = new Map();
+  function joinItself(ad, token, why) {
+    if (!ad?.joinWorkspace || !token) return;
+    ad.joinWorkspace({ url: `${names.baseUrl}/mcp`, name: 'techteamup', token }).then(
+      () => console.log(`agent ${ad.name}: added the workspace's tools to it (${why})`),
+      (e) => console.error(`agent ${ad.name}: could not add the workspace's tools to it (${why}): ${e.message}`),
+    );
+  }
   const agentsHub = {
     // Its connection's fields and live test come from its kind of adapter, as the main agent's do.
     define(a) {
@@ -3250,19 +3260,34 @@ async function main() {
     // Its own adapter, with its own address and key; nothing of the main agent's host add-ons.
     attach(a) {
       const cfg = connections.config(agentKey(a.key));
-      adapter.setAgent(a.id, cfg ? createAgent({ ...agentEnv, AGENT: a.kind || kind, AGENT_URL: cfg.url, AGENT_KEY: cfg.key, LABEL_SSH_KEY: '', LABEL_SSH_HOST: '' }) : null);
+      const made = cfg ? createAgent({ ...agentEnv, AGENT: a.kind || kind, AGENT_URL: cfg.url, AGENT_KEY: cfg.key, LABEL_SSH_KEY: '', LABEL_SSH_HOST: '' }) : null;
+      adapter.setAgent(a.id, made);
+      return made;
+    },
+    // A new key for an added agent whose adapter joins the workspace itself: it is given straight to it.
+    keyIssued(a, key) {
+      const made = joinable.get(a.id);
+      if (made) joinItself(made, key, `${a.name}, new key`);
     },
     detach: (a) => adapter.setAgent(a.id, null),
   };
   for (const a of listAgents(db)) {
     if (isMainAgent(a)) continue;
     agentsHub.define(a);
-    agentsHub.attach(a);
+    const made = agentsHub.attach(a);
+    if (made?.joinWorkspace) joinable.set(a.id, made);
     console.log(`agent ${a.name}: ${adapter.hasAgent(a.id) ? 'connected' : 'not connected yet'}${a.paused_at ? ', paused' : ''}`);
   }
-  connections.onChange((key) => {
+  connections.onChange((key, cfg) => {
     const a = listAgents(db).find((x) => !isMainAgent(x) && agentKey(x.key) === key);
-    if (a) agentsHub.attach(a);
+    if (!a) return;
+    const made = agentsHub.attach(a);
+    // Connected (again): an agent that joins the workspace itself gets a fresh key of its own
+    // straight away, so nobody pastes its instruction. The key shown when it was added stops working.
+    if (made?.joinWorkspace && cfg) {
+      joinable.set(a.id, made);
+      joinItself(made, issueAgentKey(db, a.id), `${a.name}, connected`);
+    }
   });
   // Freshly worded steps: the page showing that session refreshes (task, worker or routine run).
   const labelled = (sid) => {
@@ -3387,6 +3412,21 @@ async function main() {
   const ask = createAsk({ db, adapter, baseUrl, tasks, attachments: (ids) => files.attachments(ids, names.baseUrl), claim: (ids, taskId, sentWith) => files.claim(ids, taskId, sentWith) });
   // The agents' keys: the MCP key and the helper key, either replaceable in Admin settings > Agents.
   const agentKeys = createAgentKeys({ dir: dataDir, db, mcp: secrets.mcpToken, urgent: env.URGENT_TOKEN || '', log: console });
+  // An agent whose adapter joins the workspace itself (OpenClaw adds the MCP server through its own
+  // config API): nothing for the owner to paste. Done on start, when its connection is saved and
+  // when its key is replaced.
+  if (mainAdapter.joinWorkspace) {
+    if (agentCfg) joinItself(mainAdapter, agentKeys.mcp(), 'start');
+    connections.onChange((key, cfg) => {
+      if (key === agentKey('main') && cfg) joinItself(mainAdapter, agentKeys.mcp(), 'connected');
+    });
+    const reissue = agentKeys.reissue;
+    agentKeys.reissue = (which) => {
+      const k = reissue(which);
+      if (which === 'mcp') joinItself(mainAdapter, agentKeys.mcp(), 'new key');
+      return k;
+    };
+  }
   // Changes must come from the app's public address when one is set (scheme included).
   const auth = createAuth({ db, bearer: agentKeys.mcp, agentBearer: (t) => !!agentOfKey(db, t), publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
   // Files from where the assistant runs: the Agent's files connection (over SSH, or folders on this

@@ -66,7 +66,7 @@ test('the Hermes adapter keeps to the contract and offers every capability', () 
   assert.deepEqual([...a.capabilities].sort(), Object.keys(CAPABILITIES).sort());
   for (const m of Object.keys(REQUIRED)) assert.equal(typeof a[m], 'function', m);
   assert.match(describeAgent(a), /^agent: Hermes \(hermes\); on: steer, fork, .*jobRuns$/);
-  assert.deepEqual(Object.keys(ADAPTERS), ['hermes']);
+  assert.deepEqual(Object.keys(ADAPTERS), ['hermes', 'openclaw']);
 });
 
 test('settings: AGENT picks the adapter; earlier installs\' HERMES_API_URL/KEY still work; a missing one says which', () => {
@@ -74,7 +74,7 @@ test('settings: AGENT picks the adapter; earlier installs\' HERMES_API_URL/KEY s
   assert.equal(createAgent({ AGENT: 'Hermes', AGENT_URL: 'http://h', AGENT_KEY: 'k' }).id, 'hermes');
   assert.throws(() => createAgent({ AGENT_KEY: 'k' }), /AGENT_URL \(the Hermes API server address/);
   assert.throws(() => createAgent({ AGENT_URL: 'http://h' }), /AGENT_KEY/);
-  assert.throws(() => createAgent({ AGENT: 'openclaw' }), /AGENT=openclaw: there is no adapter by that name \(known: hermes\)/);
+  assert.throws(() => createAgent({ AGENT: 'nope' }), /AGENT=nope: there is no adapter by that name \(known: hermes, openclaw\)/);
 });
 
 test('the Hermes adapter reads job runs with the job each ran for, and marks a deleted session gone', async () => {
