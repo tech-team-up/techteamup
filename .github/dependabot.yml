@@ -21,6 +21,11 @@ updates:
     groups:
       voice:
         update-types: [minor, patch]
+    ignore:
+      # The call voice runs on a GTX 1060 (see requirements.txt): onnxruntime-gpu 1.27 and later are
+      # built for CUDA 13, which no longer supports that card, so the voice would fall back to the CPU.
+      - dependency-name: onnxruntime-gpu
+        versions: [">=1.27"]
   - package-ecosystem: pip
     directory: /transcribe
     schedule:
