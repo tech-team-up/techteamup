@@ -241,7 +241,7 @@ test('over the web: a member reaches only their own work; the owner manages peop
   assert.equal(taskPeople(db, getTask(db, mine.ref)).watchers[0].id, rowe);
   assert.equal((await post(`/t/${mine.ref}/people`, { owner: 'Priya' })).status, 403, 'a watcher can\'t take ownership');
   // Every route a member is not meant to reach answers 403 or 404, never the page.
-  const allowed = /^(\/|\/inbox|\/live-list|\/events|\/api\/tab|\/t\/:ref(\/(pane|partial|live|files|:n|:n\/partial|message|approve|snooze|question|people|status|upload|queued\/:id\/:act))?|\/uploads\/:id|\/files\/.*|\/done\/read|\/search|\/api\/search|\/urgent|\/u\/:id\/answer|\/push\/.*|\/api\/errors|\/logout|\/login|\/settings(\/test-alert)?|\/ask.*|\/api\/version|\/healthz|\/manifest\.webmanifest|\/sw\.js|\/favicon\.ico|\/mcp|\/api\/slots\/.*|\/api\/urgent.*|\/api\/voice\/.*|\/tests\/view)$/;
+  const allowed = /^(\/|\/inbox|\/live-list|\/events|\/api\/tab|\/t\/:ref(\/(pane|partial|live|files|:n|:n\/partial|message|approve|snooze|question|people|status|upload|queued\/:id\/:act))?|\/uploads\/:id|\/files\/.*|\/done\/read|\/search|\/api\/search|\/urgent|\/u\/:id\/answer|\/push\/.*|\/api\/errors|\/logout|\/login|\/forgot|\/reset\/:token|\/settings(\/test-alert)?|\/ask.*|\/api\/version|\/healthz|\/manifest\.webmanifest|\/sw\.js|\/favicon\.ico|\/mcp|\/api\/slots\/.*|\/api\/urgent.*|\/api\/voice\/.*|\/tests\/view)$/;
   const bad = [];
   for (const r of routes) {
     if (allowed.test(r.path)) continue;

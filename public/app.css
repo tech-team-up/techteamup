@@ -933,6 +933,10 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 .login-form input { height: 44px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font: inherit; }
 .login-form .btn { width: 100%; min-height: 44px; }
 .login .warn { width: 100%; margin: 0; }
+/* Forgot password and set-a-password pages, and the line under Sign in. */
+.login-h { margin: 0; font-size: 20px; text-align: center; }
+.login-alt { margin: 0; font-size: 14px; color: var(--ink-2); text-align: center; line-height: 1.45; }
+.login-form .login-alt { text-align: left; font-weight: 400; }
 .menu-sep { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; display: flex; flex-direction: column; }
 
 .context.more { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
@@ -1710,6 +1714,10 @@ body.viewing .fbt-tab { display: none !important; }
 .call-off-in { display: flex; flex-direction: column; gap: 12px; padding: 20px; }
 [data-member] .admin-only { display: none; }
 .svc-host { margin: 0; }
+.svc-addons { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.svc-addons li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.svc-addon { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.svc-addon code { font-size: 12px; overflow-wrap: anywhere; }
 .callview { width: 100%; max-width: 480px; height: 100%; max-height: 100%; margin: auto; padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); border: 0; background: var(--surface); color: var(--ink); display: flex; flex-direction: column; align-items: stretch; gap: 16px; }
 .callview:not([open]) { display: none; }
 .callview::backdrop { background: var(--bg); }

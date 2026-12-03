@@ -700,4 +700,10 @@ test('voice models: every downloaded model file is pinned by its SHA-256 and che
   const readme = fs.readFileSync(path.resolve('voice/README.md'), 'utf8');
   assert.match(readme, /torch==2\.6\.0\+cu124/);
   assert.match(readme, /optional/i);
+  // The default manifest is the current PyTorch; 2.6 is only for a Pascal card, chosen by setup.sh.
+  const pocket = fs.readFileSync(path.resolve('voice/requirements-pocket.txt'), 'utf8');
+  assert.doesNotMatch(pocket, /2\.6\.0|cu124/);
+  assert.match(pocket, /^torch==2\.(1[0-9]|[2-9][0-9])\./m, 'at least 2.10, past CVE-2026-24747');
+  assert.match(fs.readFileSync(path.resolve('voice/pascal-gpu.pins'), 'utf8'), /^torch==2\.6\.0\+cu124$/m);
+  assert.match(fs.readFileSync(path.resolve('voice/setup.sh'), 'utf8'), /compute_cap[\s\S]*"\$\{CAP%%\.\*\}" = 6[\s\S]*-r pascal-gpu\.pins/);
 });
