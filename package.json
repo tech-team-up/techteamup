@@ -10,7 +10,7 @@
     "test": "scripts/test-lock.sh node --test --import ./test/setup.js 'test/*.test.js'",
     "lint": "eslint src test public scripts",
     "check": "npm run lint && npm test && npm run check:voice",
-    "check:voice": "if [ -x voice/.venv/bin/python ]; then voice/.venv/bin/python -m unittest discover -s test -p \"voice_*test.py\"; else echo \"voice tests skipped: run voice/setup.sh first\"; fi",
+    "check:voice": "if [ -x voice/.venv/bin/python ]; then cd voice && PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p \"*_test.py\"; else echo \"voice tests skipped: run voice/setup.sh first\"; fi",
     "set-owner": "node scripts/set-owner.js"
   },
   "engines": {

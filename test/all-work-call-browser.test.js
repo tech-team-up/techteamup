@@ -101,14 +101,14 @@ test('the Call about all your work is on every screen size and the phone top bar
   console.log(JSON.stringify({ proof: 'Call about all your work on every size, phone top bar inside the screen', results }));
 });
 
-// Several agents (SYS-1355): the sidebar carries a Call per agent, each with its own name, and the
+// Several agents: the sidebar carries a Call per agent, each with its own name, and the
 // phone top bar one button that asks which agent to call, whose dialog lists each agent's Call.
 test('several agents: a Call per agent in the sidebar, and the top bar asks which agent', async (t) => {
   setCalls(true);
   t.after(() => setCalls(false));
   // The page's own scripts are left out, as above (cut by position: the page is the app's own output).
   const strip = (h) => h.split('<script').map((part, n) => (n ? part.slice(part.indexOf('</script>') + 9) : part)).join('');
-  const two = { ...nav, calls: [{ name: 'Assistant', ref: 'CHAT-1' }, { name: 'Alfred', ref: 'ACHAT-2' }] };
+  const two = { ...nav, calls: [{ name: 'Assistant', ref: 'CHAT-1' }, { name: 'Robin', ref: 'ACHAT-2' }] };
   const pages = { '/': strip(layout({ title: 'Inbox', page: 'home', nav: two, list: '<p>Inbox</p>', chips: true, active: 'inbox' })) };
   const srv = serve(pages).listen(0, '127.0.0.1');
   await once(srv, 'listening');
@@ -128,8 +128,8 @@ test('several agents: a Call per agent in the sidebar, and the top bar asks whic
       assert.equal(m.docWidth, w, `${at}: the page never scrolls sideways`);
       if (w >= 1100) {
         assert.deepEqual(m.calls.map((c) => c.where), ['side', 'side'], `${at}: a Call per agent in the sidebar`);
-        assert.deepEqual(m.calls.map((c) => c.aria), ['Call Assistant about all your work', 'Call Alfred about all your work'], `${at}: each says which agent`);
-        if (side === 'open') assert.deepEqual(m.calls.map((c) => c.label), ['Call Assistant', 'Call Alfred']);
+        assert.deepEqual(m.calls.map((c) => c.aria), ['Call Assistant about all your work', 'Call Robin about all your work'], `${at}: each says which agent`);
+        if (side === 'open') assert.deepEqual(m.calls.map((c) => c.label), ['Call Assistant', 'Call Robin']);
         assert.ok(m.calls.every((c) => c.onTop), `${at}: nothing is drawn over either Call`);
       } else {
         assert.equal(m.calls.length, 0, `${at}: the phone top bar has no single-agent Call`);
@@ -145,7 +145,7 @@ test('several agents: a Call per agent in the sidebar, and the top bar asks whic
         // The dialog opens with each agent's Call (public/call.js), and closes again.
         await tab.evaluate(() => document.querySelector('[data-call-pick-dlg]').showModal());
         const inDlg = await tab.evaluate(() => [...document.querySelectorAll('[data-call-pick-dlg] [data-call]')].map((b) => ({ who: b.dataset.who, ref: b.dataset.ref, shown: b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= innerWidth })));
-        assert.deepEqual(inDlg, [{ who: 'Assistant', ref: 'CHAT-1', shown: true }, { who: 'Alfred', ref: 'ACHAT-2', shown: true }], `${at}: the dialog lists a Call per agent`);
+        assert.deepEqual(inDlg, [{ who: 'Assistant', ref: 'CHAT-1', shown: true }, { who: 'Robin', ref: 'ACHAT-2', shown: true }], `${at}: the dialog lists a Call per agent`);
       }
       await ctx.close();
     }

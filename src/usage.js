@@ -4,7 +4,7 @@
 // pick for the next turn (main chain, fallbacks, accounts at their limit skipped) and reads
 // that account's windows from the provider's own usage endpoint. No token ever reaches
 // this app: the host answers with labels, percentages and times only.
-import { spawn } from './spawner.js'; // never from the app itself (SYS-1346)
+import { spawn } from './spawner.js'; // never from the app itself
 import { describeEnd, endError, isStopped, runSsh } from './bridge.js';
 
 // How long one reading is reused here. Usage windows move in minutes, and the host keeps

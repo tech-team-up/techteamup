@@ -125,7 +125,7 @@ export async function taskFiles({ db, adapter, workers }, task, messages = null)
   for (const w of workers ? workers.list(task.id) : []) {
     if (w.kind === 'cron_job') continue;
     // One transcript at a time with the event loop turning in between: helpers' histories already
-    // held answer at once, and a task with many helpers otherwise ran as one stretch (SYS-1363).
+    // held answer at once, and a task with many helpers otherwise ran as one stretch.
     await new Promise((r) => setImmediate(r));
     const src = await workers.source(w).catch(() => null);
     if (!src) continue;
@@ -195,7 +195,7 @@ export function beforeRun(messages, startedAt) {
 }
 
 // One at a time per task: every view, live refresh, run end and helper change asks, and on a busy
-// task those asks came several at once, each reading every transcript again (SYS-1363). An ask while
+// task those asks came several at once, each reading every transcript again. An ask while
 // one is going is folded into a single further pass with the newest ask's history, run once it ends.
 const stripping = new Map();
 export function updateStrip(ctx, task, messages = null) {
@@ -318,7 +318,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (!/\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) return next();
     const send = res.send.bind(res);
     // Compressed on libuv's thread pool: gzipSync here took ~100 ms of the app's only thread for
-    // a long task page and was part of its 1-2 s freezes (SYS-1363).
+    // a long task page and was part of its 1-2 s freezes.
     let compressing = false;
     res.send = (body) => {
       if (compressing) return res;
@@ -505,7 +505,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     return ids.length ? listTasks(db, { tags: slugsOf(active), ids, limit: ids.length }) : [];
   };
   // going: the ids of tasks with a turn going, read once for a whole list (runningTaskIds) rather than
-  // once or twice per row (SYS-1363); without it, each task is looked up.
+  // once or twice per row; without it, each task is looked up.
   const nowOf = (t, going = null) => {
     if (t.global_held_since) return null;
     const run = going ? going.has(t.id) : !!tasks.activeRun(t.id);
@@ -730,7 +730,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   const agentName = (a) => (a && !isSelfAgent(a) ? displayAgent(a) : '');
   // What naming an owner needs from its task (title, ref, status, routine, project), read for every
   // owner in one go: a full task read each (tags, counts, cost, questions, standing approvals) was
-  // half of every task list render on a busy day (SYS-1346).
+  // half of every task list render on a busy day.
   function ownerHeads(owners) {
     const ids = [...new Set(owners.filter((o) => o.owner_kind === 'task').map((o) => o.owner_id))];
     if (!ids.length) return new Map();
@@ -780,7 +780,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const waitingJobs = new Set((tasks.slots?.queue() || []).filter(w => w.routine).map(w => w.routine.jobId));
     const live = new Map();
     // Tasks with a turn or a (non scheduled-check) worker going, read through the two small indexes of
-    // what is running, not one lookup per open task (two per task on every list render, SYS-1363).
+    // what is running, not one lookup per open task (two per task on every list render).
     const goingIds = db
       .prepare(`SELECT task_id FROM task_runs WHERE status = 'running'${workers ? " UNION SELECT task_id FROM workers WHERE status = 'running' AND kind != 'cron_job'" : ''}`)
       .all()
@@ -3100,7 +3100,7 @@ export function listen(app, port, host, onListening) {
 async function main() {
   const env = process.env;
   // Child processes are started by a small helper (spawner.js), started now while the app is small:
-  // a start from the app itself held its thread ~60 ms once its caches had grown (SYS-1346).
+  // a start from the app itself held its thread ~60 ms once its caches had grown.
   startSpawner();
   // The id the add-on bridges report this app's own agent under (default 'main').
   setSelfAgent(env.SELF_AGENT);
@@ -3129,7 +3129,7 @@ async function main() {
   if (markOlderInstallSetUp(db)) console.log('setup: marked as done (this install was in use before it existed)');
   // Older labels the add-on usage bridges recorded accounts under (runs.js).
   loadAccountAliases(db);
-  // Read again at most once a second: the process map asks for every link it draws (SYS-1363).
+  // Read again at most once a second: the process map asks for every link it draws.
   let agentNamesAt = 0;
   let agentNamesHeld = [];
   setAgentNames(() => {

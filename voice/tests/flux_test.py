@@ -2,7 +2,7 @@
 Deepgram Flux's turn events drive the turn (its words, no local typing up), Smart Turn's hold still
 stops a mid-thought pause ending his turn, the voice's own echo is never a turn, a Deepgram failure
 hands the turn to the local speech to text, and ElevenLabs failing lets the local voice say it.
-Run with the voice virtualenv: python -m unittest discover -s test -p voice_flux_test.py
+Run with the voice virtualenv: python -m unittest discover -s tests -p flux_test.py
 """
 import ast
 import asyncio
@@ -17,10 +17,10 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'voice'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import model_transport as model
 
-SOURCE = Path(__file__).resolve().parents[1] / 'voice/server.py'
+SOURCE = Path(__file__).resolve().parents[1] / 'server.py'
 TREE = ast.parse(SOURCE.read_text())
 
 
