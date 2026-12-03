@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn } from './spawner.js'; // never from the app itself (SYS-1346)
 import fs from 'node:fs';
 import path from 'node:path';
 import { transcribeProvider } from './connections.js';
