@@ -1,6 +1,9 @@
 // One lifecycle for the inbox and task streams. The browser retries a broken TCP stream,
 // but stops altogether after an HTTP error (e.g. a proxy's 502 during a release).
 const streams = new Set();
+// A page put out of sight for good while it stays loaded (the page under a voice call, public/call.js,
+// whose pages show in a frame above it): its streams stop and never come back.
+let parked = false;
 const GRACE = 3000; // Match the normal EventSource retry; hide brief reconnects.
 const STALE = 45000; // Two missed server heartbeats (20s each) plus scheduling slack.
 let pillTimer;
@@ -47,7 +50,7 @@ export function liveStream(url) {
   }
   function connect() {
     stop();
-    if (disposed || document.hidden || !navigator.onLine) { render(); return; }
+    if (disposed || parked || document.hidden || !navigator.onLine) { render(); return; }
     if (stream.downAt === null) stream.downAt = Date.now();
     last = Date.now();
     const source = es = new EventSource(url);
@@ -79,7 +82,7 @@ export function liveStream(url) {
     stream.downAt = null;
   }
   function resume() {
-    if (disposed) return;
+    if (disposed || parked) return;
     stream.downAt = Date.now(); // A new visible interval gets its own grace period.
     connect();
   }
@@ -93,6 +96,7 @@ export function liveStream(url) {
   return stream;
 }
 
+export function parkStreams() { parked = true; suspendAll(); }
 function suspendAll() { for (const s of streams) s.suspend(); render(); }
 function resumeAll() { if (!document.hidden) for (const s of streams) s.resume(); render(); }
 document.addEventListener('visibilitychange', () => document.hidden ? suspendAll() : resumeAll());

@@ -244,13 +244,39 @@ const ACTIONS = { approve: 'approve', snooze: 'snooze' };
 // seconds); every touch on it shows "Processing notification" and does nothing. That screen is only in front until
 // the app's window is, so nothing that waits on the network (a page load, a report) may come before the window is on
 // screen: the open app is brought forward at once and then moved to the task; with none open, a window opens there.
+// A page in a voice call's frame is not a window of its own (public/call.js): only top-level windows count.
+// The window is asked first whether it moves to the task itself: during a call it opens the task in the
+// call's frame, since loading a new page over the call would end it. A page that doesn't answer within
+// ASK_MS (not one of the app's pages) is moved the ordinary way.
+const ASK_MS = 400;
+function pageMoves(c, url) {
+  return new Promise((resolve) => {
+    const ch = new MessageChannel();
+    const t = setTimeout(() => resolve(false), ASK_MS);
+    ch.port1.onmessage = (e) => {
+      clearTimeout(t);
+      resolve(!!e.data?.handled);
+    };
+    try {
+      c.postMessage({ type: 'open-url', url }, [ch.port2]);
+    } catch {
+      clearTimeout(t);
+      resolve(false);
+    }
+  });
+}
 function openUrl(url) {
   const target = new URL(url, self.location.origin).href;
-  return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+  return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((all) => {
+    const list = all.filter((w) => w.frameType !== 'nested');
     const c = list.find((w) => w.url === target) || list.find((w) => w.focused) || list.find((w) => w.visibilityState === 'visible') || list[0];
     if (!c) return self.clients.openWindow(url);
     return c.focus().then(
-      (w) => ((w || c).url === target ? w || c : (w || c).navigate(url).catch(() => self.clients.openWindow(url))),
+      (w) => {
+        const win = w || c;
+        if (win.url === target) return win;
+        return pageMoves(win, url).then((moved) => (moved ? win : win.navigate(url).catch(() => self.clients.openWindow(url))));
+      },
       () => self.clients.openWindow(url),
     );
   });

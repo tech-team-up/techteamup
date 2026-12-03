@@ -305,7 +305,7 @@ test('page CSP: script-src self plus a fresh nonce on the one inline script; no 
     const csp = r.headers.get('content-security-policy') || '';
     const nonce = (csp.match(/script-src 'self' 'nonce-([^']+)'/) || [])[1];
     assert.ok(nonce, `${p}: script-src with a nonce`);
-    for (const d of ["object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'"]) assert.ok(csp.includes(d), `${p}: ${d}`);
+    for (const d of ["object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'"]) assert.ok(csp.includes(d), `${p}: ${d}`);
     assert.ok(!seen.has(nonce), 'a new nonce every response');
     seen.add(nonce);
     const html = await r.text();

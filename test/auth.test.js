@@ -128,15 +128,15 @@ test('set-owner on a script install sets the owner in the database the install r
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('every page refuses to be framed and is never sniffed; a login post that is not a form answers 400, not a server error (security, 17 Nov 2026)', async (t) => {
+test('no other site may frame a page (only the app itself, for the frame it shows pages in during a call) and nothing is sniffed; a login post that is not a form answers 400, not a server error (security, 17 Nov 2026)', async (t) => {
   const ctx = setup();
   t.after(() => ctx.tasks.stop());
   await setOwner(ctx.db, 'owner@example.test', PW);
   const { base } = await serve(t, ctx);
   for (const p of ['/login', '/t/SC-1', '/api/version']) {
     const r = await fetch(`${base}${p}`, { redirect: 'manual' });
-    assert.equal(r.headers.get('x-frame-options'), 'DENY', p);
-    assert.match(r.headers.get('content-security-policy') || '', /frame-ancestors 'none'/, p);
+    assert.equal(r.headers.get('x-frame-options'), 'SAMEORIGIN', p);
+    assert.match(r.headers.get('content-security-policy') || '', /frame-ancestors 'self'(;|$)/, p);
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff', p);
     assert.equal(r.headers.get('referrer-policy'), 'same-origin', p);
   }

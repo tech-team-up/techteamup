@@ -92,12 +92,12 @@ test('a long call: actions on tasks, the app and the voice service restart, the 
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${base}/`);
   await page.locator('header.top [data-call]').tap();
-  const view = page.locator('dialog.callview');
+  const view = page.locator('.callbar');
   await view.waitFor();
   await waitFor(async () => (await view.getAttribute('data-state')) === 'listening', 30000, 'the call connects');
   const callId = await view.getAttribute('data-call');
   assert.ok(callId, 'the page knows its call');
-  const said = async () => (await view.locator('.cv-lines').textContent({ timeout: 2000 }).catch(() => '')) || '';
+  const said = async () => (await view.locator('.cb-lines').textContent({ timeout: 2000 }).catch(() => '')) || '';
 
   // 1. Pause a task by voice: done by the app at once, and said.
   step('call connected');
@@ -115,7 +115,7 @@ test('a long call: actions on tasks, the app and the voice service restart, the 
   ctx.tasks.hub.emit(`task:${acme.id}`, { type: 'run_end' });
   await waitFor(async () => /27|friday/i.test(await said()), 40000, 'its answer is read out on the call');
   step('the answer was read out');
-  await waitFor(async () => /paus/i.test((await view.locator('.cv-assistant').last().textContent()) || ''), 20000, 'it says it paused it');
+  await waitFor(async () => /paus/i.test((await view.locator('.cb-assistant').last().textContent()) || ''), 20000, 'it says it paused it');
   if (shots) await page.screenshot({ path: path.join(shots, 'resume-1-paused-412.png') });
 
   // 3. The app restarts mid-call: every connection cut, then back on the same port.
@@ -143,14 +143,14 @@ test('a long call: actions on tasks, the app and the voice service restart, the 
     step('voice service back');
     await waitFor(async () => ((await said()).match(/line dropped/gi) || []).length > before, 90000, 'the call comes back after the service restart');
     assert.equal(await view.getAttribute('data-call'), callId, 'still the same call');
-    await waitFor(async () => /banner/i.test((await view.locator('.cv-assistant').last().textContent()) || ''), 60000, 'it still knows from earlier in the call which task it paused');
+    await waitFor(async () => /banner/i.test((await view.locator('.cb-assistant').last().textContent()) || ''), 60000, 'it still knows from earlier in the call which task it paused');
     if (shots) await page.screenshot({ path: path.join(shots, 'resume-4-after-service-restart-412.png') });
   }
   assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM calls').get().n, 1, 'one call throughout');
-  assert.match(await view.locator('.cv-cost').textContent(), /^\$0\.\d{2,3} so far$/, 'what the call has used, to the tenth of a cent');
+  assert.match(await view.locator('.cb-cost').textContent(), /^\$0\.\d{2,3} so far$/, 'what the call has used, to the tenth of a cent');
 
   // 5. Only hanging up ends it; the whole call is one transcript in the big picture chat.
-  await view.locator('.cv-end').tap();
+  await view.locator('.cb-end').tap();
   await waitFor(() => ctx.db.prepare('SELECT ended_at FROM calls WHERE id = ?').get(Number(callId))?.ended_at, 10000, 'hanging up ends the call');
   const lines = ctx.db.prepare('SELECT who, text FROM call_lines WHERE call_id = ? ORDER BY at, id').all(Number(callId));
   assert.ok(lines.some((l) => /pause/i.test(l.text) && l.who === 'owner'));
