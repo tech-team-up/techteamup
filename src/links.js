@@ -48,7 +48,7 @@ const UK_DAY = zoned({ day: 'numeric', month: 'short' }, 'en-GB');
 // --- Routines: /routines/<code>/<words>, its chat /routines/<code>/<words>/chat --------------
 
 // A routine called "Chat" must not read as its own chat page.
-// Kept per name: every list and process map links each routine, many times per render (SYS-1363).
+// Kept per name: every list and process map links each routine, many times per render.
 const wordsOf = new Map();
 const routineWords = (name) => {
   let w = wordsOf.get(name);

@@ -13,7 +13,7 @@ import { quiet, setup } from './helpers.js';
 
 const CHROME = '/usr/bin/google-chrome';
 
-// The call is a small bar that stays while the owner uses the app (SYS-1353). Before, the call was a
+// The call is a small bar that stays while the owner uses the app. Before, the call was a
 // full-screen dialog: nothing else could be used while talking, and any move to another page (Overview,
 // Projects, search, a task on a phone) loaded a new page and cut the call. Now the pages show in a
 // frame under the bar. Through real taps on an Android-sized phone and on a computer, against a

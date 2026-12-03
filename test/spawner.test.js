@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn as directSpawn } from 'node:child_process';
 import { spawn, execFile, startSpawner, spawnerStats } from '../src/spawner.js';
 
-// SYS-1346: the app froze 1-1.5 s around the top of the hour. A CPU profile of the live process
+// The app froze 1-1.5 s around the top of the hour. A CPU profile of the live process
 // showed ~2 process starts a second (ssh bridges, thumbnails), each holding the app's only
 // thread ~60 ms: starting a process copies the starter's whole memory map, and the app is >1 GB.
 // Processes are now started by a small helper process (spawner.js).

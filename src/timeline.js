@@ -633,7 +633,7 @@ export function transcriptFiles(messages) {
 // transcript (a helper's) and only listed in another (the task's) can be told apart.
 // Worked out once per transcript as it stands: a task's card strip asks on every view, live refresh,
 // run end and helper change, for the task and each of its helpers, and parsing a long history again
-// each time was 6-7% of the app's only thread and its 1-2 s freezes (SYS-1363). The history is read
+// each time was 6-7% of the app's only thread and its 1-2 s freezes. The history is read
 // fresh each time (new arrays), so it is known by its content: row count, first and last rows and the
 // total length of what they say (rows are only ever added, or the whole history rewritten). Callers
 // get their own copies of the file entries (unlookMade marks them).
@@ -651,7 +651,7 @@ export function transcriptKey(messages) {
 }
 // A transcript's entries (parseTranscript, default options) for readers that only look at them, worked
 // out once per transcript as it stands (transcriptKey). A voice call polls its task's replies every few
-// seconds and each poll parsed the whole history again, up to three times (SYS-1363, 1.5 s freezes).
+// seconds and each poll parsed the whole history again, up to three times (1.5 s freezes).
 // Shared: never change what it returns.
 const parsed = new Map();
 export function parsedTranscript(messages) {

@@ -1,4 +1,4 @@
-// SYS-1346: a task list render (every open page's GET /live-list) took ~275 ms of the app's only
+// A task list render (every open page's GET /live-list) took ~275 ms of the app's only
 // thread on the live data, half of it the Runs tab: what used what today named each owner with a
 // full task read (tags, counts, cost, questions, standing approvals), one per owner. Owners are now
 // named from one small read for all of them, so a render's cost doesn't grow with how many tasks

@@ -3,7 +3,7 @@
 // Starting a process copies the starting process's memory map, all of it, on its one thread: from the
 // app (well over a gigabyte with its caches) each start held the thread ~40-80 ms, and with the ssh
 // bridges, thumbnails and voice tidying starting about two a second, starts that landed together
-// added up to the second-long freezes at the top of the hour (SYS-1346). The helper holds
+// added up to the second-long freezes at the top of the hour. The helper holds
 // a few tens of megabytes, so a start there costs about a millisecond on its own thread, and the app
 // only passes messages.
 //
