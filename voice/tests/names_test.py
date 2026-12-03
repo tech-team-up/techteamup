@@ -1,13 +1,13 @@
 """Several agents (SYS-1355): a voice call speaks as the agent working its task. The app names that
 agent in each call's context, and two calls at once may be with different agents, so the name is the
 call's own, never a setting shared by every call in the service.
-Run with the voice virtualenv: python -m unittest discover -s test -p voice_names_test.py
+Run with the voice virtualenv: python -m unittest discover -s tests -p names_test.py
 """
 import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'voice'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server  # noqa: E402
 
 
@@ -30,7 +30,7 @@ class CallNames(unittest.TestCase):
         self.assertNotIn('Alfred', server.keyterms(cody))
 
     def test_no_shared_agent_name_left(self):
-        src = (Path(__file__).resolve().parents[1] / 'voice/server.py').read_text()
+        src = (Path(__file__).resolve().parents[1] / 'server.py').read_text()
         self.assertNotIn('global OWNER, ASSISTANT', src)
         self.assertNotIn('ASSISTANT = n.get', src)
 

@@ -1,7 +1,7 @@
 """The voice and transcription services' keys: both listen on loopback,
 which other accounts on the host can reach too, so each request's key is compared in constant time
 (hmac.compare_digest), never with == or !=, and an unset key refuses everything.
-Run with the voice virtualenv: python -m unittest discover -s test -p voice_key_test.py
+Run with the voice virtualenv: python -m unittest discover -s tests -p key_test.py
 """
 import ast
 import hmac
@@ -9,7 +9,7 @@ import unittest
 from http import HTTPStatus
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 VOICE = ROOT / 'voice/server.py'
 TRANSCRIBE = ROOT / 'transcribe/server.py'
 

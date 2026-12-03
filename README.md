@@ -104,7 +104,7 @@ Everything is at [techteamup.com/docs](https://techteamup.com/docs/).
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. Read the [vision](VISION.md) first, then [contributing](https://techteamup.com/docs/contributing/). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Report security problems privately ([SECURITY.md](SECURITY.md)).
+Bug reports, ideas and pull requests are welcome. Read the [vision](VISION.md) first, then [contributing](https://techteamup.com/docs/contributing/). Everyone taking part follows the [code of conduct](.github/CODE_OF_CONDUCT.md). Report security problems privately ([SECURITY.md](.github/SECURITY.md)).
 
 ## Licence
 

@@ -1,7 +1,7 @@
 """Turn taking on a call, on the REAL Call class without the speech models: the reply's
 work starts at a pause with its sound held; talking on drops it without a trace; the end of the
 turn lets it be heard; a look-up says something at once.
-Run with the voice virtualenv: python -m unittest discover -s test -p voice_turn_test.py
+Run with the voice virtualenv: python -m unittest discover -s tests -p turn_test.py
 """
 import ast
 import asyncio
@@ -16,10 +16,10 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'voice'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import model_transport as model
 
-SOURCE = Path(__file__).resolve().parents[1] / 'voice/server.py'
+SOURCE = Path(__file__).resolve().parents[1] / 'server.py'
 TREE = ast.parse(SOURCE.read_text())
 
 

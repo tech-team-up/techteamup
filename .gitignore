@@ -1,15 +1,9 @@
 node_modules
 data/
-_verify/
 *.db
 *.db-*
 .env
 
-# Internal notes for this deployment (not part of the open-source tree)
-STATE.md
-docs/SPEC.md
-docs/PRINCIPLES.md
-internal/
 __pycache__/
 transcribe/.venv/
 transcribe/models/
