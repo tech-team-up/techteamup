@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { findBrand, findTag, getMeta, getTask, getTaskById, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { findBrand, findTag, getMeta, getTask, getTaskById, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
@@ -2866,6 +2866,8 @@ async function main() {
   const secrets = installSecrets({ env, dir: dataDir });
   // The data folder, the database and the keys beside it: readable by this user only (filemodes.js).
   lockDown({ dir: dataDir, db: db.name });
+  // No access times on the data folder and database files, so a read never waits on the disk journal (db.js).
+  noAccessTimes(db.name);
   const address = baseUrlOf(db, env);
   setNames({ baseUrl: address.url });
   if (address.from === 'default') console.log(`no APP_BASE_URL set: links use ${address.url} until the address is saved in the setup`);
