@@ -1,4 +1,4 @@
-// The Hermes adapter (docs/agent-adapters.md): TechTeamUp's link to a Hermes Agent through Hermes' own API
+// The Hermes adapter (https://techteamup.com/docs/agent-adapters/): TechTeamUp's link to a Hermes Agent through Hermes' own API
 // server, nothing installed in Hermes. It offers every capability in ../contract.js.
 //
 // Settings: the API server's address and key are connected in Admin settings > Agents (kept
@@ -39,7 +39,7 @@ export const HERMES_CONNECTION = Object.freeze({
   ],
   env: { url: ['AGENT_URL', 'HERMES_API_URL'], key: ['AGENT_KEY', 'HERMES_API_KEY'] },
   // Hermes sets its MCP servers and their headers once in its config, so a run can't carry its own
-  // credential: a member run's key goes in the run's rules (docs/security.md, Member runs).
+  // credential: a member run's key goes in the run's rules (https://techteamup.com/docs/security/#member-runs).
   runCredential: false,
   // How a Hermes Agent adds the workspace's MCP server, for the join instruction (firstrun.js).
   joinHelp: ({ url, name, tokenVar }) => [

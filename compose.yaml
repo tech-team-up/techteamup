@@ -1,4 +1,4 @@
-# TechTeamUp with Docker Compose (docs/install.md):
+# TechTeamUp with Docker Compose (https://techteamup.com/docs/install/#docker):
 #   docker compose up -d
 #   docker compose exec techteamup cat /data/setup-code   (the one-time setup code)
 #   then open http://<this machine>:3140/setup?code=<the code>
@@ -9,7 +9,7 @@ services:
     restart: unless-stopped
     ports:
       - "3140:3140"
-      # Behind an HTTPS proxy on this machine (docs/install.md, HTTPS): only the proxy reaches it.
+      # Behind an HTTPS proxy on this machine (https://techteamup.com/docs/security/#https): only the proxy reaches it.
       # - "127.0.0.1:3140:3140"
     volumes:
       - techteamup-data:/data
@@ -17,7 +17,7 @@ services:
       # Its public address, if you know it already (otherwise it is set in the setup):
       # APP_BASE_URL: https://tasks.example.com
       # Behind a proxy in another container: its address or range, so failed logins lock per visitor
-      # (docs/install.md, HTTPS). The proxy must overwrite X-Forwarded-For.
+      # (https://techteamup.com/docs/security/#https). The proxy must overwrite X-Forwarded-For.
       # TRUST_PROXY: "loopback, 172.18.0.0/16"
       TZ: ${TZ:-UTC}
 

@@ -1,6 +1,6 @@
 # TechTeamUp
 
-A task workspace for an AI agent (an adapter for Hermes Agent ships; others plug in, docs/agent-adapters.md). If a deployment keeps internal notes, they are in `docs/SPEC.md`, `docs/PRINCIPLES.md` and `STATE.md` (git-ignored). Read the principles before building or reviewing anything: working first, simple always beats more, read jobs as written, and no extra options, toggles, badges, charts or help text.
+A task workspace for an AI agent (an adapter for Hermes Agent ships; others plug in, https://techteamup.com/docs/agent-adapters/). If a deployment keeps internal notes, they are in `docs/SPEC.md`, `docs/PRINCIPLES.md` and `STATE.md` (git-ignored). The user documentation lives on https://techteamup.com/docs/, not in this repo: a change in behaviour names the page to update in its pull request. How the code works, with file and test names, is in `docs/internals.md`. Read the principles before building or reviewing anything: working first, simple always beats more, read jobs as written, and no extra options, toggles, badges, charts or help text.
 
 - Stack: one Node 22 process (Express, better-sqlite3, server-rendered HTML, small browser modules for live task pages). No build step.
 - Code map:
@@ -12,7 +12,7 @@ A task workspace for an AI agent (an adapter for Hermes Agent ships; others plug
   - `src/timeline.js`: turns a transcript into steps.
   - `src/views.js`: HTML.
   - `src/auth.js`: login.
-  - `src/people.js` + `src/viewer.js`: people, access, each task's owner, worker and watchers, and who is looking in a request (docs/people-and-access.md).
+  - `src/people.js` + `src/viewer.js`: people, access, each task's owner, worker and watchers, and who is looking in a request (https://techteamup.com/docs/people-and-access/).
   - `src/notify.js`: alerts.
   - `src/names.js` + `src/clock.js`: the owner's and the agent's names (from the database) and the install's time zone, its short name and reply language (Admin settings > Time and language).
   - `src/errors.js` + `public/errors.js`: the app's own errors (server and browser), grouped in its database; shown at /errors, reviewed with the errors_list / errors_mark MCP tools.

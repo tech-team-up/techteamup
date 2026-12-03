@@ -82,7 +82,7 @@ export function silentWav(ms = 300, rate = 16000) {
 }
 
 // The outside services TechTeamUp can use today. A new one is one more entry here (and the feature
-// reads it with connections.config(key)); docs/settings-and-connections.md explains each part.
+// reads it with connections.config(key)); https://techteamup.com/docs/settings-and-connections/ explains each part.
 //   fields: what Connect asks for. secret = sealed and never shown again; blank keeps the saved one.
 //   env: env names an older install kept it under (read once at start-up).
 //   test(cfg, ctx): a live check of exactly what is saved; { ok, message }.

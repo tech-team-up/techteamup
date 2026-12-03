@@ -1829,7 +1829,7 @@ export function filesPage({ task, list, resolve }) {
 
 // Passwords typed on this page would cross the internet unencrypted (plainhttp.js): say so, and how
 // to fix it.
-export const plainHttpWarning = (plain) => (plain ? '<p class="warn" role="alert" data-plain-http>This page was opened over plain http from the internet, so a password typed here travels unencrypted and can be read on the way. Put HTTPS in front of the app first: <a href="https://github.com/tech-team-up/techteamup/blob/main/docs/install.md#https" target="_blank" rel="noopener">docs/install.md#https</a>.</p>' : '');
+export const plainHttpWarning = (plain) => (plain ? '<p class="warn" role="alert" data-plain-http>This page was opened over plain http from the internet, so a password typed here travels unencrypted and can be read on the way. Put HTTPS in front of the app first: <a href="https://techteamup.com/docs/security/#https" target="_blank" rel="noopener">techteamup.com/docs/security</a>.</p>' : '');
 
 export function loginPage({ error = '', next = '/', email = '', noOwner = false, plain = false }) {
   return `<!doctype html>
@@ -1902,9 +1902,9 @@ export function personMessageHtml(m, given = null, me = null) {
 
 // Under a member's tick for an agent whose adapter can't give one run its own credential (Hermes: its
 // MCP connection is set once in its config): that member's runs rest on the agent following its rules,
-// not on a key it lacks (docs/security.md, Member runs). Shown while the box is ticked (app.css).
-const SECURITY_DOC = 'https://github.com/tech-team-up/techteamup/blob/main/docs/security.md#member-runs';
-const agentLimit = (a) => (a.ruleLimited ? `<span class="agent-limit">Their runs are limited by ${esc(a.name)} following its rules (<a href="${SECURITY_DOC}" target="_blank" rel="noopener">docs/security.md</a>).</span>` : '');
+// not on a key it lacks (https://techteamup.com/docs/security/#member-runs). Shown while the box is ticked (app.css).
+const SECURITY_DOC = 'https://techteamup.com/docs/security/#member-runs';
+const agentLimit = (a) => (a.ruleLimited ? `<span class="agent-limit">Their runs are limited by ${esc(a.name)} following its rules (<a href="${SECURITY_DOC}" target="_blank" rel="noopener">techteamup.com/docs/security</a>).</span>` : '');
 
 // People and access (admins): who can sign in, what each person sees and which agents they may use,
 // and who each workspace's new tasks go to.

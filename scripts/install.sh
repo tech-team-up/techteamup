@@ -17,7 +17,7 @@
 #   --no-service     install only; print how to start it instead of making a service
 #
 # Linux with systemd runs it as a user service (systemctl --user). Elsewhere it is installed and you
-# are told how to start it; on macOS and Windows the container image is the easy route (docs/install.md).
+# are told how to start it; on macOS and Windows the container image is the easy route (https://techteamup.com/docs/install/#docker).
 set -euo pipefail
 
 # All of it in one function, called on the last line: piped into bash, the whole script is read
@@ -126,12 +126,12 @@ VERSION="$(git -C "$APP_DIR" rev-parse --short HEAD 2>/dev/null || echo "$REF")"
 missing_tools=""
 for t in ffmpeg pdftoppm; do command -v "$t" >/dev/null || missing_tools="$missing_tools $t"; done
 if [ -n "$missing_tools" ]; then
-  say "Recommended:$missing_tools not found. Install ffmpeg and poppler-utils with your package manager so PDFs open as pages and videos and voice notes get previews (docs/install.md)."
+  say "Recommended:$missing_tools not found. Install ffmpeg and poppler-utils with your package manager so PDFs open as pages and videos and voice notes get previews (https://techteamup.com/docs/install/)."
 fi
 say "Installing its packages (a minute or two the first time)"
 # Ready-built native modules, so no compiler is needed (scripts/check-native.js says why).
-(cd "$APP_DIR" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null) || die "npm could not install the packages (above). Run the script again; if it fails the same way, see docs/install.md"
-(cd "$APP_DIR" && "$NODE" scripts/check-native.js >/dev/null) || die "its packages don't run on this machine (above): see docs/install.md, or use the container image"
+(cd "$APP_DIR" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null) || die "npm could not install the packages (above). Run the script again; if it fails the same way, see https://techteamup.com/docs/install/"
+(cd "$APP_DIR" && "$NODE" scripts/check-native.js >/dev/null) || die "its packages don't run on this machine (above): see https://techteamup.com/docs/install/, or use the container image"
 
 # --- Settings ---------------------------------------------------------------------------------------
 # Only what the app needs to start. Its secrets are made on first start beside the database, and
@@ -219,7 +219,7 @@ else
   [ "$SERVICE" = 1 ] && note "No systemd user services here, so it is not set up as a service."
   say "Installed. Start it with:"
   note "$START_CMD"
-  note "(or run it in Docker instead: docs/install.md)"
+  note "(or run it in Docker instead: https://techteamup.com/docs/install/#docker)"
   exit 0
 fi
 
@@ -237,7 +237,7 @@ if [ -n "$CODE" ]; then
   echo "  Finish setting it up in your browser:"
   for a in "${at[@]}"; do echo "    $a/setup?code=$CODE"; done
   echo
-  note "The code works once, to create your admin login. Phone notifications need HTTPS in front of it (docs/install.md)."
+  note "The code works once, to create your admin login. Phone notifications need HTTPS in front of it (https://techteamup.com/docs/security/#https)."
 else
   note "Open it at ${URL:-http://localhost:$PORT}"
 fi
