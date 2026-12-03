@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { openDb } from '../src/db.js';
+import { openDb, noAccessTimes } from '../src/db.js';
 import { cacheBudget, warmDb, CACHE_MIN_BYTES, CACHE_MAX_BYTES } from '../src/dbcache.js';
 import { cachedReads } from '../src/cachedreads.js';
 
@@ -108,12 +108,16 @@ test('the data folder and its database files keep no access times', { skip: !has
     if (spawnSync('chattr', ['+A', probe]).status !== 0) return t.skip('this filesystem has no file attributes');
     fs.rmSync(probe);
     const db = openDb(path.join(dir, 'a.db'));
+    noAccessTimes(db.name); // as the app does when it starts
+    // files made after it (each fresh -wal and -shm) get the flag from the folder
     db.exec('CREATE TABLE IF NOT EXISTS x(a); INSERT INTO x VALUES (1)');
+    db.pragma('wal_checkpoint(TRUNCATE)');
     const attrs = (f) => spawnSync('lsattr', ['-d', f], { encoding: 'utf8' }).stdout.split(/\s/)[0];
     // A read after a write would otherwise update the file's access time, which takes a filesystem
     // journal entry: when the disk's journal is full the read waits for it (wait_transaction_locked).
     // The folder's flag is what new files (each fresh -wal and -shm) inherit.
-    for (const f of [dir, path.join(dir, 'a.db'), path.join(dir, 'a.db-wal'), path.join(dir, 'a.db-shm')]) assert.match(attrs(f), /A/, f);
+    fs.writeFileSync(path.join(dir, 'later'), ''); // made after: inherits it
+    for (const f of [dir, path.join(dir, 'a.db'), path.join(dir, 'a.db-wal'), path.join(dir, 'a.db-shm'), path.join(dir, 'later')]) assert.match(attrs(f), /A/, f);
     db.close();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

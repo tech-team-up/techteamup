@@ -43,8 +43,9 @@ test('three test runs started together run one after the other', { skip: !hasFlo
     // each run's start is followed directly by its own end: none started while another was going
     for (let i = 0; i < 6; i += 2) assert.deepEqual([rows[i][1], rows[i + 1][1], rows[i + 1][0]], ['start', 'end', rows[i][0]]);
     assert.equal(new Set(rows.map((r) => r[0])).size, 3);
-    // the ones that queued said so, so a run sitting still is not mistaken for a hang
-    assert.ok(errs.filter((e) => /Waiting for another test run/.test(e)).length >= 2, errs.join('|'));
+    // a run that had to queue said so, so a run sitting still is not mistaken for a hang (a run that
+    // checks in the instant between two others queues without the message)
+    assert.ok(errs.some((e) => /Waiting for another test run/.test(e)), errs.join('|'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

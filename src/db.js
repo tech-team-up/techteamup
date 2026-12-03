@@ -264,7 +264,9 @@ const now = () => Date.now();
 // entry in the filesystem's journal: when the host's disk is busy and its journal is full, a plain
 // read on the app's thread waited 1-1.5 s for it (pread64 in wait_transaction_locked). The folder's
 // flag is inherited by every file made in it, so each new -wal and -shm gets it too. Filesystems
-// without file attributes, or no chattr: nothing changes.
+// without file attributes, or no chattr: nothing changes. The app calls it once as it starts (server.js),
+// not from openDb: the tests open thousands of databases, and a chattr process each was load enough to
+// slow the suite's own timing checks.
 export function noAccessTimes(file) {
   if (process.platform !== 'linux') return;
   const targets = [path.dirname(file), file, `${file}-wal`, `${file}-shm`].filter((f) => fs.existsSync(f));
@@ -310,7 +312,6 @@ export function openDb(file) {
   // sorts) stay in memory. On disk each was a file created, written and deleted on the app's thread,
   // three filesystem journal entries every task update, each of which waits when the host's disk is busy.
   db.pragma('temp_store = MEMORY');
-  if (file !== ':memory:') noAccessTimes(file);
   db.exec(SCHEMA);
   db.exec(FEEDBACK_SCHEMA);
   db.exec(GRANTS_SCHEMA);
