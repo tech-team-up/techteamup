@@ -3,12 +3,22 @@
 </p>
 
 <p align="center">
-  The task workspace for your AI agent.<br>
+  The self-hosted task workspace for your AI agent.<br>
   <a href="https://techteamup.com/docs/install/">Install</a> ·
   <a href="https://techteamup.com/docs/how-it-works/">How it works</a> ·
   <a href="https://techteamup.com/docs/">Docs</a> ·
   <a href="VISION.md">Vision</a> ·
   <a href="https://techteamup.com/docs/contributing/">Contributing</a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/tech-team-up/techteamup" alt="MIT licence"></a>
+  <a href="https://github.com/tech-team-up/techteamup/releases"><img src="https://img.shields.io/github/v/release/tech-team-up/techteamup" alt="Latest release"></a>
+  <a href="https://github.com/tech-team-up/techteamup/discussions"><img src="https://img.shields.io/github/discussions/tech-team-up/techteamup" alt="Discussions"></a>
+</p>
+
+<p align="center">
+  <img src="docs/images/task-needs-you.webp" alt="A task waiting on its owner, with the agent's draft email ready to send" width="760">
 </p>
 
 # TechTeamUp
@@ -65,7 +75,7 @@ Everything is at [techteamup.com/docs](https://techteamup.com/docs/).
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. Read the [vision](VISION.md) first, then [contributing](https://techteamup.com/docs/contributing/). Report security problems privately ([SECURITY.md](SECURITY.md)).
+Bug reports, ideas and pull requests are welcome. Read the [vision](VISION.md) first, then [contributing](https://techteamup.com/docs/contributing/). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Report security problems privately ([SECURITY.md](SECURITY.md)).
 
 ## Licence
 
