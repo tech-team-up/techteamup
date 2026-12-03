@@ -212,7 +212,7 @@ class CallTests(unittest.IsolatedAsyncioTestCase):
         source=Path(__file__).resolve().parents[1]/'voice/server.py'
         tree=ast.parse(source.read_text())
         subset=ast.Module(body=[n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='Call'],type_ignores=[])
-        env={'re':re,'asyncio':asyncio,'time':time,'json':json,'np':np,'MODEL':'primary','OWNER':'Alex','ASSISTANT':'Max','Vad':lambda:None,'KEEP_MSGS':40,'OUT_RATE':24000,'RESUME_S':300,'REFRESH_S':300,'IN_RATE':16000,'call_tools':lambda:body()['tools'],'stream_reply':model.stream_reply,'claude_token':lambda **kw:'test','system_prompt':lambda *a:body()['system'],'for_voice':lambda x:x.strip(),'log':lambda *a:None,'PROMPT':None,'SILENCE_MS':550,'STT_ENGINE':'local','ELEVEN':False,'DG_DOWN':{'until':0.0}}
+        env={'re':re,'asyncio':asyncio,'time':time,'json':json,'np':np,'MODEL':'primary','OWNER':'Alex','ASSISTANT':'Max','Vad':lambda:None,'KEEP_MSGS':40,'OUT_RATE':24000,'RESUME_S':300,'REFRESH_S':300,'IN_RATE':16000,'call_tools':lambda:body()['tools'],'stream_reply':model.stream_reply,'model_paid_by_key': lambda m: False, 'claude_token':lambda **kw:'test','system_prompt':lambda *a:body()['system'],'for_voice':lambda x:x.strip(),'log':lambda *a:None,'PROMPT':None,'SILENCE_MS':550,'STT_ENGINE':'local','ELEVEN':False,'DG_DOWN':{'until':0.0}}
         exec(compile(subset,str(source),'exec'),env)
         class WS:
             async def send(self,value): pass
