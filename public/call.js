@@ -9,7 +9,7 @@
 // it: who, the state (Listening, Speaking...), the time, mute and hang up. A tap on the bar opens what
 // has been said; another tap folds it away. It sits as a strip along the top or the bottom of the
 // screen, or as a box in a corner: dragged anywhere, it settles on the nearest of those places, and
-// the next call starts there.
+// the next call starts there. A strip takes its own room, so it never covers the page; a box floats.
 //
 // The call has to outlive the page it started on. Opening a task in the pane changes the page in place,
 // but most moves (Overview, Projects, search, a task on a phone) load a new page, which would end the
@@ -297,13 +297,16 @@ function startCall(ref, who, title) {
   let ended = false;
   const call = { bar, get ended() { return ended; } };
 
-  // The strip takes its own room (the pages under it are made that much shorter), so it never covers
-  // the message box or the top bar; a corner box floats over the page and can be dragged clear.
+  // A strip takes its own room (the pages under it are made that much shorter), so it never covers the
+  // message box or the top bar, keyboard up or not. A corner box floats over the page, like a picture in
+  // picture, wherever the owner has put it out of the way.
   const room = () => {
     const d = bar.dataset.dock;
-    const h = bar.isConnected ? `${bar.getBoundingClientRect().height}px` : '';
-    rootStyle.setProperty('--call-top', d === 'top' && h ? h : '');
-    rootStyle.setProperty('--call-bottom', d === 'bottom' && h ? h : '');
+    const r = bar.isConnected ? bar.getBoundingClientRect() : null;
+    const top = r && d === 'top' ? r.height : 0;
+    const bottom = r && d === 'bottom' ? r.height : 0;
+    rootStyle.setProperty('--call-top', top ? `${top}px` : '');
+    rootStyle.setProperty('--call-bottom', bottom ? `${bottom}px` : '');
     if (!rootStyle.getPropertyValue('--call-top')) rootStyle.removeProperty('--call-top');
     if (!rootStyle.getPropertyValue('--call-bottom')) rootStyle.removeProperty('--call-bottom');
   };
@@ -322,8 +325,16 @@ function startCall(ref, who, title) {
   setDock(savedDock(), false);
   const sized = new ResizeObserver(room);
   sized.observe(bar);
+  window.addEventListener('resize', room);
   // The pages show in the frame from the start, so the first move to another page is like every other.
   openInFrame(location.href);
+
+  // Call buttons show the call is on, here and in the frame (a tap on one then opens what's been said).
+  const live = (on) => {
+    for (const root of [document.documentElement, frame?.contentDocument?.documentElement]) if (root) root.toggleAttribute('data-call-live', on);
+  };
+  live(true);
+  frame?.addEventListener('load', () => live(!ended));
 
   const toggle = (open = panel.hidden) => {
     panel.hidden = !open;
@@ -438,6 +449,8 @@ function startCall(ref, who, title) {
 
   const remove = () => {
     sized.disconnect();
+    window.removeEventListener('resize', room);
+    live(false);
     bar.remove();
     room();
     delete document.documentElement.dataset.callDock;
@@ -465,6 +478,7 @@ function startCall(ref, who, title) {
     channel?.close();
     ctx.close().catch(() => {});
     setState('ended', why || STATES.ended);
+    live(false);
     bar.querySelector('.cb-acts').innerHTML = '<button type="button" class="cb-close">Close</button>';
     bar.querySelector('.cb-close').addEventListener('click', remove);
     if (!why) setTimeout(remove, 1200);

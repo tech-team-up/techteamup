@@ -289,6 +289,7 @@ for (const [name, device] of Object.entries(devices)) {
     await page.waitForTimeout(1000);
     const t1 = Date.now();
 
+    assert.equal(await page.evaluate(() => document.querySelector('iframe.call-frame').contentDocument.documentElement.hasAttribute('data-call-live')), true, 'the page in the frame knows a call is on');
     // Through it all: one call socket, never reconnecting, the microphone never silent for more than
     // a moment, and the voice still playing.
     assert.equal(st.sockets, 1, 'one call socket from start to end');
@@ -313,14 +314,16 @@ for (const [name, device] of Object.entries(devices)) {
     await page.waitForTimeout(300);
     const box = await bar.boundingBox();
     assert.ok(box.x + box.width <= vp.width && box.y + box.height <= vp.height && box.width < vp.width, 'a box inside the corner');
-    const full = await frameEl.boundingBox();
-    assert.ok(full.height > vp.height - 2, 'a box takes no room: the page has the whole screen');
+    const fb = await frameEl.boundingBox();
+    assert.ok(fb.height > vp.height - 2, 'a box floats: the page has the whole screen, and the box can be dragged clear');
     await shot(page, '7-corner');
 
     // 7. Hang up: the bar goes, the page stays, the service was told.
     await tap(bar.locator('.cb-end'));
     await waitFor(async () => !(await bar.count()), 5000, 'the bar goes');
     assert.equal(st.hangups, 1, 'hanging up is said to the voice service');
+    const after = await frameEl.boundingBox();
+    assert.ok(after.height > vp.height - 2, 'the page has the whole screen again');
     assert.ok(/\/t\/SC-2|\/$|overview|search/.test(page.url()));
     await shot(page, '8-after');
 
