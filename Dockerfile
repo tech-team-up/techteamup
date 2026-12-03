@@ -1,4 +1,4 @@
-# TechTeamUp container image (docs/install.md). The data (database, its keys, backups) lives in /data:
+# TechTeamUp container image (https://techteamup.com/docs/install/#docker). The data (database, its keys, backups) lives in /data:
 # keep it on a volume. Build: docker build -t techteamup --build-arg TTU_VERSION=$(git rev-parse --short HEAD) .
 # The SQLite extension that keeps long values in the app's own cache (src/cachedreads.js) is compiled
 # in a stage with a compiler, so the image itself stays compiler-free.

@@ -1,4 +1,4 @@
-// The agent adapter contract (docs/agent-adapters.md): what every adapter must have, what each
+// The agent adapter contract (https://techteamup.com/docs/agent-adapters/): what every adapter must have, what each
 // capability turns on, the Hermes adapter keeping to it, and an agent with only the required
 // methods running a task end to end with every extra off.
 import { test } from 'node:test';

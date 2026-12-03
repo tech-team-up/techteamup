@@ -100,6 +100,34 @@ test('set-owner reads the password from stdin only', () => {
   assert.throws(() => execFileSync('node', ['scripts/set-owner.js', '--email', 'owner@example.test'], { input: 'short', env: { ...process.env, DB_PATH }, stdio: 'pipe' }), /at least 12/);
 });
 
+test('set-owner on a script install sets the owner in the database the install runs on, not a new one in app/data', () => {
+  // The install script keeps the code in <data home>/<name>/app and names the database in
+  // <config home>/<name>/app.env (DB_PATH). Without DB_PATH given, set-owner must use that database.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-script-install-'));
+  const home = path.join(root, 'share', 'ttu-test');
+  const app = path.join(home, 'app');
+  fs.mkdirSync(path.join(app, 'scripts'), { recursive: true });
+  const repo = path.resolve(import.meta.dirname, '..');
+  fs.copyFileSync(path.join(repo, 'scripts', 'set-owner.js'), path.join(app, 'scripts', 'set-owner.js'));
+  fs.copyFileSync(path.join(repo, 'package.json'), path.join(app, 'package.json'));
+  fs.symlinkSync(path.join(repo, 'src'), path.join(app, 'src'));
+  fs.symlinkSync(path.join(repo, 'node_modules'), path.join(app, 'node_modules'));
+  const dbFile = path.join(home, 'data', 'techteamup.db');
+  openDb(dbFile).close(); // the running install's database
+  const conf = path.join(root, 'config');
+  fs.mkdirSync(path.join(conf, 'ttu-test'), { recursive: true });
+  fs.writeFileSync(path.join(conf, 'ttu-test', 'app.env'), `# Made by the TechTeamUp install script.\nPORT=3999\nDB_PATH=${dbFile}\nBACKUP_DIR=${home}/backups\n`);
+  const env = { ...process.env, XDG_CONFIG_HOME: conf };
+  delete env.DB_PATH;
+  const out = execFileSync(process.execPath, [path.join(app, 'scripts', 'set-owner.js'), '--email', 'owner@example.test'], { input: `${PW}\n`, env, cwd: app }).toString();
+  assert.match(out, /Owner set: owner@example.test/);
+  assert.equal(fs.existsSync(path.join(app, 'data', 'techteamup.db')), false, 'no stray database made in app/data');
+  const db = openDb(dbFile);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM users').get().n, 1, 'the owner is in the install\'s own database');
+  db.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('every page refuses to be framed and is never sniffed; a login post that is not a form answers 400, not a server error (security, 17 Nov 2026)', async (t) => {
   const ctx = setup();
   t.after(() => ctx.tasks.stop());

@@ -1,6 +1,6 @@
 # The voice service
 
-`voice/` is TechTeamUp's own voice call service: it runs beside the app on loopback (`VOICE_HOST=127.0.0.1`, port 3142), takes calls the app passes through to it, and calls back on the app's `/api/voice/*` with its token. How it works and its settings are in the main [README](../README.md) (Voice calls) and [docs/security.md](../docs/security.md#voice).
+`voice/` is TechTeamUp's own voice call service: it runs beside the app on loopback (`VOICE_HOST=127.0.0.1`, port 3142), takes calls the app passes through to it, and calls back on the app's `/api/voice/*` with its token. How it works and its settings are in [docs/internals.md](../docs/internals.md#voice-calls) and on [techteamup.com/docs/security](https://techteamup.com/docs/security/#voice).
 
 - `setup.sh` makes two virtualenvs: `.venv` (speech to text, Kokoro, the server) from `requirements.txt`, and `.venv-pocket` (the Pocket voice) from `requirements-pocket.txt`, and downloads the models into `models/`.
 - `server.py` is the service; `tts_pocket.py` runs the Pocket voice as its child process; `smart_turn.py` hears whether you have finished your turn; `fake_caller.py` is a scripted caller for testing.

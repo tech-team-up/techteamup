@@ -2,7 +2,7 @@
 // line and urgent requests) and the helper key for urgent requests only (URGENT_TOKEN).
 //
 // Each key works for the whole account, because the agent works for the account
-// (docs/agent-adapters.md, "The agent's key"). If one leaks, an admin replaces it in Admin settings >
+// (https://techteamup.com/docs/agent-adapters/#key). If one leaks, an admin replaces it in Admin settings >
 // Agents: the new key is made here, kept where the app keeps its keys (mcp.token / urgent.token
 // beside the database, readable by the app's user only), and the old one stops working at once,
 // with no restart. A key replaced in the app also wins over the env file's at the next start.
