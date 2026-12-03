@@ -33,6 +33,28 @@ function writeKey(file, key) {
 
 export const newKey = () => crypto.randomBytes(32).toString('base64url');
 
+// Each agent added in Admin settings > Agents has its own key to the workspace's tools, so the app
+// knows which agent is calling (a task it files without naming a worker is its own) and one agent's
+// key can be replaced without the others'. Only its hash is kept (agents.key_hash): the key itself is
+// shown once, in the agent's join instruction. The main agent keeps the account key above.
+export const keyHash = (key) => crypto.createHash('sha256').update(String(key)).digest('hex');
+export function issueAgentKey(db, agentId) {
+  const key = newKey();
+  db.prepare('UPDATE agents SET key_hash = ? WHERE id = ?').run(keyHash(key), Number(agentId));
+  return key;
+}
+// The added agent a key belongs to (its id), or null.
+export function agentOfKey(db, token) {
+  const t = String(token || '').trim();
+  if (!t) return null;
+  const want = Buffer.from(keyHash(t), 'hex');
+  for (const r of db.prepare('SELECT id, key_hash FROM agents WHERE key_hash IS NOT NULL').all()) {
+    const got = Buffer.from(r.key_hash, 'hex');
+    if (got.length === want.length && crypto.timingSafeEqual(got, want)) return r.id;
+  }
+  return null;
+}
+
 // dir: where the database is (null keeps keys in memory only). mcp / urgent: the keys the app
 // started with (the env file's, else mcp.token's). db: notes when a key was replaced in the app.
 export function createAgentKeys({ dir = null, db = null, mcp = '', urgent = '', log = null } = {}) {

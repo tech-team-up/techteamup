@@ -184,7 +184,7 @@ export function runsHtml(d, { nowMs = Date.now() } = {}) {
     ? (() => {
         const a = s.allowance;
         const claude = a ? `Claude: ${a.free} of ${a.total} accounts free${a.pool != null ? `, pool week left ${Math.round(a.pool)}%` : ''}${a.free ? `${a.pool != null ? ' (' : ', '}${a.left}% left on the one in use${a.pool != null ? ')' : ''}` : ''}.` : '';
-        const waitRow = (w) => `<div class="row run-wait"><a class="row-body" href="${esc(w.href)}"><span class="row-title">${esc(noRefs(w.title))}</span><span class="row-meta"><span class="meta-t">${segs(`${nth(w.position)} in line`, w.kind === 'routine' && 'Routine run', `${esc(w.priorityLabel)} priority`, w.owner && 'your request', `waiting since ${when(w.since, nowMs)}`, w.cost >= 0.005 && `${money(w.cost)} used so far`, w.allHeld ? 'held: all work is on hold' : w.claudeOut ? 'held: waiting for a free Claude account' : w.routineCap && `held: routines already use ${w.routineCap} slots`)}</span></span></a>${lineMove(w.ref, { position: w.position, count: s.waiting.length }, w.line || (w.kind === "routine" && w.runNow ? w.runNow.replace(/\/run-now$/, "/line") : `/t/${w.ref}/line`))}<form class="slotctl" method="post" action="${esc(w.runNow || `/t/${w.ref}/run-now`)}"><button class="btn secondary" name="go" value="now">Run now</button></form></div>`;
+        const waitRow = (w) => `<div class="row run-wait"><a class="row-body" href="${esc(w.href)}"><span class="row-title">${esc(noRefs(w.title))}</span><span class="row-meta"><span class="meta-t">${segs(`${nth(w.position)} in line`, w.kind === 'routine' && 'Routine run', `${esc(w.priorityLabel)} priority`, w.owner && 'your request', `waiting since ${when(w.since, nowMs)}`, w.cost >= 0.005 && `${money(w.cost)} used so far`, w.allHeld ? `held: ${w.heldBy ? esc(w.heldBy) : 'all work is on hold'}` : w.claudeOut ? 'held: waiting for a free Claude account' : w.routineCap && `held: routines already use ${w.routineCap} slots`)}</span></span></a>${lineMove(w.ref, { position: w.position, count: s.waiting.length }, w.line || (w.kind === "routine" && w.runNow ? w.runNow.replace(/\/run-now$/, "/line") : `/t/${w.ref}/line`))}<form class="slotctl" method="post" action="${esc(w.runNow || `/t/${w.ref}/run-now`)}"><button class="btn secondary" name="go" value="now">Run now</button></form></div>`;
         return `<div class="slots"><form class="slotctl limit" method="post" action="/runs/limit"><span class="slots-l"><b>${s.used} of ${s.limit}</b> run slots in use</span><span class="segs"><button class="seg" name="limit" value="${Math.max(1, s.limit - 1)}" aria-label="One fewer"${s.limit <= 1 ? ' disabled' : ''}>−</button><span class="seg on" aria-label="Tasks at once">${s.limit} at once</span><button class="seg" name="limit" value="${Math.min(20, s.limit + 1)}" aria-label="One more"${s.limit >= 20 ? ' disabled' : ''}>+</button></span></form>${s.routineLimit ? `<form class="slotctl limit" method="post" action="/runs/routine-limit"><span class="slots-l"><b>${s.routinesUsed} of ${s.routineLimit}</b> used by routines</span><span class="segs"><button class="seg" name="limit" value="${Math.max(1, s.routineLimit - 1)}" aria-label="One fewer for routines"${s.routineLimit <= 1 ? ' disabled' : ''}>−</button><span class="seg on" aria-label="Slots kept for routines">${s.routineLimit} kept</span><button class="seg" name="limit" value="${Math.min(s.limit, s.routineLimit + 1)}" aria-label="One more for routines"${s.routineLimit >= s.limit ? ' disabled' : ''}>+</button></span></form>` : ''}${claude ? `<p class="u-note">${esc(claude)}</p>` : ''}${s.waiting.length ? `<h3 class="up-day">Waiting for a slot</h3><div class="rows">${s.waiting.map(waitRow).join('')}</div>` : ''}</div>`;
       })()
     : '';
@@ -586,7 +586,7 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
       <a href="/routines${q}" class="nav-item${active === 'routines' ? ' on' : ''}">${I.routines}<span class="nav-label">Routines</span></a>
       <a href="/processes${q}" class="nav-item${active === 'processes' ? ' on' : ''}">${I.flow}<span class="nav-label">Processes</span></a>
       <a href="/usage" class="nav-item${active === 'usage' ? ' on' : ''}">${I.usage}<span class="nav-label">Usage</span></a>
-      ${allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc(names.assistant)}</span>`)}`}
+      ${allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc((nav.calls || [])[0]?.name || names.assistant)}</span>`)}`}
     </nav>
     ${sideTags(nav, filter, active)}
     <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role)}</div>
@@ -599,10 +599,10 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
   ${body}
 </div>
 ${nav.signedIn ? holdDialog(nav.hold) : ''}
-${callsOn() ? '' : callOffDialog(nav.role)}
+${callsOn() ? '' : callOffDialog(nav.role)}${callPickDialog(nav)}
 <p class="conn" hidden>Reconnecting…</p>
 <script type="module" src="${asset('app.js')}"></script>
-${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="It goes straight to ${esc(names.assistant)} as a task, with the page you're on." data-accent="var(--primary, #06748a)"></script>` : ''}
+${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="${names.several ? "It goes straight in as a task, with the page you're on." : `It goes straight to ${esc(names.assistant)} as a task, with the page you're on.`}" data-accent="var(--primary, #06748a)"></script>` : ''}
 </body></html>`;
 }
 
@@ -643,7 +643,7 @@ const meta = (t, q = '') => `<span class="row-meta">${prioBadge(t)}<span class="
 
 // List row: used for Working / Waiting / Done, routines and search.
 // A task waiting in line for a run slot: where it stands, the next to run first.
-export const lineText = (place) => (place.allHeld ? 'On hold' : place.claudeOut ? 'Waiting for a free Claude account' : place.routineCap ? `Held: routines already use ${place.routineCap} slots` : place.position === 1 ? 'Next to run' : `${nth(place.position)} in line`);
+export const lineText = (place) => (place.allHeld ? (place.heldBy ? `Waiting: ${place.heldBy}` : 'On hold') : place.claudeOut ? 'Waiting for a free Claude account' : place.routineCap ? `Held: routines already use ${place.routineCap} slots` : place.position === 1 ? 'Next to run' : `${nth(place.position)} in line`);
 
 // Run now on a row waiting in line: starts it now, whatever the limit (the same Run now as the task
 // page and the Runs tab).
@@ -872,7 +872,7 @@ const TAB_LABELS = { ...STATUS_LABELS, review: 'Review', upcoming: 'Upcoming', r
 const EMPTY = {
   needs_you: 'Nothing needs you.',
   review: 'Nothing is ready for your review.',
-  working: () => `${esc(names.assistant)} isn't working on anything.`,
+  working: () => (names.several ? 'Nothing is being worked on.' : `${esc(names.assistant)} isn't working on anything.`),
   waiting: 'Nothing is waiting on anyone.',
   done: 'Nothing done yet.',
 };
@@ -1036,7 +1036,7 @@ export function askBox() {
     <div class="ask-to" hidden><span class="ask-to-l">Replying to <b></b></span><button type="button" class="ask-to-x" aria-label="Stop replying">×</button></div>
     <div class="attach-list" data-viewer-scope hidden></div>
     <label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/ask/upload"></label>
-    <textarea name="text" rows="1" placeholder="Ask ${esc(names.assistant)} anything…" aria-label="Ask ${esc(names.assistant)} anything" autocomplete="off"></textarea>
+    <textarea name="text" rows="1" placeholder="${names.several ? 'Ask anything…' : `Ask ${esc(names.assistant)} anything…`}" aria-label="${names.several ? 'Ask anything' : `Ask ${esc(names.assistant)} anything`}" autocomplete="off"></textarea>
     ${laterControl()}<button type="button" class="mic" aria-label="Record a voice note" title="Record a voice note">${I.mic}</button><button class="send" aria-label="Send">${I.send}</button>
   </form></div>`;
 }
@@ -1064,7 +1064,7 @@ export function slotRow(t, slot = null) {
   const p = PRIO.some(([k]) => k === t.priority) ? t.priority : 'normal';
   const action = `/t/${esc(t.ref)}`;
   const wait = slot
-    ? `<form class="slotctl slot-wait" method="post" action="${action}/run-now"><span class="slot-l"><i class="spin"></i><span>${slot.allHeld ? 'On hold with all work' : slot.claudeOut ? 'Waiting for a free Claude account' : `Waiting for a free slot, ${nth(slot.position)} in line`}</span></span><button class="btn link" name="go" value="now">Run now</button></form>`
+    ? `<form class="slotctl slot-wait" method="post" action="${action}/run-now"><span class="slot-l"><i class="spin"></i><span>${slot.allHeld ? (slot.heldBy ? `Waiting: ${esc(slot.heldBy)}` : 'On hold with all work') : slot.claudeOut ? 'Waiting for a free Claude account' : `Waiting for a free slot, ${nth(slot.position)} in line`}</span></span><button class="btn link" name="go" value="now">Run now</button></form>`
     : '';
   const prio = `<form class="slotctl prio" method="post" action="${action}/priority" aria-label="Priority"><span class="prio-l">Priority</span><span class="segs">${PRIO.map(([k, l]) => `<button class="seg p-${k}${k === p ? ' on' : ''}" name="priority" value="${k}" aria-pressed="${k === p}"><i class="p-dot" aria-hidden="true"></i>${l}</button>`).join('')}</span></form>`;
   return `<div class="slot-row">${wait}${prio}</div>`;
@@ -1079,15 +1079,31 @@ export const setCalls = (on) => (callsOn = typeof on === 'function' ? () => !!on
 const callAttrs = () => (callsOn() ? 'data-call' : 'data-call data-call-off');
 // The Call about all your work (rings the big picture chat). Phone/tablet: an icon in the top bar.
 // Desktop hides the top bar, so the sidebar carries the same button.
+// With several agents (nav.calls: each agent's name and the chat its call rings), the sidebar has a
+// Call button per agent, and the top bar's button asks which agent to call.
+function oneCall(cls, ref, name, label = '') {
+  const who = esc(name);
+  return `<button type="button" class="${cls}${callsOn() ? '' : ' call-off'}" ${callAttrs()} data-ref="${esc(ref)}" data-title="All your work" data-who="${who}" aria-label="Call ${who} about all your work${callsOn() ? '' : ' (not set up yet)'}" title="Call ${who} about all your work${callsOn() ? '' : ' (not set up yet)'}">${I.phone}${label}</button>`;
+}
 function allWorkCall(nav, cls, label = '') {
+  const calls = (nav.calls || []).filter((c) => c.ref);
+  if (calls.length > 1) {
+    if (label) return calls.map((c) => oneCall(cls, c.ref, c.name, `<span class="nav-label">Call ${esc(c.name)}</span>`)).join('');
+    return `<button type="button" class="${cls}${callsOn() ? '' : ' call-off'}" data-call-pick aria-label="Call an agent about all your work" title="Call an agent about all your work">${I.phone}</button>`;
+  }
   if (!nav.callRef) return '';
-  const who = esc(names.assistant);
-  return `<button type="button" class="${cls}${callsOn() ? '' : ' call-off'}" ${callAttrs()} data-ref="${esc(nav.callRef)}" data-title="All your work" data-who="${who}" aria-label="Call ${who} about all your work${callsOn() ? '' : ' (not set up yet)'}" title="Call ${who} about all your work${callsOn() ? '' : ' (not set up yet)'}">${I.phone}${label}</button>`;
+  return oneCall(cls, nav.callRef, calls[0]?.name || names.assistant, label);
+}
+// Which agent to call about all your work (several agents): one button each.
+function callPickDialog(nav) {
+  const calls = (nav.calls || []).filter((c) => c.ref);
+  if (calls.length < 2) return '';
+  return `<dialog class="hold-dlg call-pick-dlg" data-call-pick-dlg aria-labelledby="call-pick-h"><div class="call-off-in"><h2 id="call-pick-h">Who do you want to call?</h2><p>The call is about all your work, not one task.</p><div class="call-pick-list">${calls.map((c) => oneCall('btn secondary call-pick-one', c.ref, c.name, `<span>Call ${esc(c.name)}</span>`)).join('')}</div><div class="hold-acts"><button type="button" class="btn link" data-call-pick-close autofocus>Close</button></div></div></dialog>`;
 }
 // What a tap on a Call button says while calls aren't set up: admins get the way to set them up.
 function callOffDialog(role) {
   const admin = role !== 'member';
-  return `<dialog class="hold-dlg call-off-dlg" data-call-off-dlg aria-labelledby="call-off-h"><div class="call-off-in"><h2 id="call-off-h">Voice calls aren't set up yet</h2><p>Talk to ${esc(names.assistant)} on a call and it does the work while you talk. Calls need a voice service connected to this workspace${admin ? ', with your own speech and model keys or a server that can run the speech models.' : '. An admin can set it up in Admin settings, Connections.'}</p><div class="hold-acts"><button type="button" class="btn secondary" data-call-off-close${admin ? '' : ' autofocus'}>Close</button>${admin ? '<a class="btn primary" href="/admin/connections#c-voice" autofocus>Set up voice calls</a>' : ''}</div></div></dialog>`;
+  return `<dialog class="hold-dlg call-off-dlg" data-call-off-dlg aria-labelledby="call-off-h"><div class="call-off-in"><h2 id="call-off-h">Voice calls aren't set up yet</h2><p>Talk to ${esc(names.agents)} on a call and ${names.several ? 'they do' : 'it does'} the work while you talk. Calls need a voice service connected to this workspace${admin ? ', with your own speech and model keys or a server that can run the speech models.' : '. An admin can set it up in Admin settings, Connections.'}</p><div class="hold-acts"><button type="button" class="btn secondary" data-call-off-close${admin ? '' : ' autofocus'}>Close</button>${admin ? '<a class="btn primary" href="/admin/connections#c-voice" autofocus>Set up voice calls</a>' : ''}</div></div></dialog>`;
 }
 
 // One voice call in the task's conversation, at the time it started: its words, folded.
@@ -1499,7 +1515,7 @@ export function threadHtml(items, { request = '', requestThread = null, requestT
   if (request || reqFl) push(0, `<li class="t-owner"><div class="bubble"><div class="who">${earlier.length ? 'Your reply' : 'Your request'}</div>${request ? richText(request, ppl(resolve)) : ''}${reqFl}${timeTag(requestTs)}</div></li>`);
   const last = thread.at(-1);
   for (const it of thread) {
-    if (it.kind === 'work') push(it.start, workHtml(it, { open: openWork, actor, files: filesOf(it.files), going: !!going && it === last && (it.end || it.start || 0) >= going - 3000 }));
+    if (it.kind === 'work') push(it.start, workHtml(it, { open: openWork, actor: it.agent || actor, files: filesOf(it.files), going: !!going && it === last && (it.end || it.start || 0) >= going - 3000 }));
     else if (it.kind === 'note') push(it.ts, `<li class="t-sys t-note">${esc(it.label)}${sep(it.ts)}</li>`);
     else if (it.kind === 'system') push(it.ts, `<li class="t-sys"><details><summary>${esc(it.label)}${sep(it.ts)}${I.chevron}</summary><pre>${esc(it.text)}</pre></details></li>`);
     else if (it.kind === 'owner' && it.brief) push(it.ts, `<li class="t-sys"><details><summary>${userWho ? 'Brief it was given' : 'Task brief'}${sep(it.ts)}${I.chevron}</summary><div class="brief">${richText(it.text, ppl(resolve))}</div></details></li>`);
@@ -1511,7 +1527,7 @@ export function threadHtml(items, { request = '', requestThread = null, requestT
       const sent = it.sent ? `<div class="who sendstate sent-via">${it.sent.readAt ? I.check : I.send}<span>${esc(it.sent.text)}</span></div>` : '';
       push(it.ts, `<li class="t-owner${it.sent ? ' was-sent' : ''}"><div class="bubble">${who ? `<div class="who">${who}</div>` : ''}${sent}${it.text ? richText(it.text, ppl(resolve)) : ''}${fl}${it.sent?.readAt ? '' : timeTag(it.ts)}</div></li>`);
     } else if (it.silent) push(it.ts, `<li class="t-quiet">Finished quietly, nothing to report${sep(it.ts)}</li>`);
-    else push(it.ts, `<li class="t-assistant"><span class="avatar">${av}</span><div class="bwrap">${it.text ? `<div class="bubble">${richText(it.text, resolve)}</div>` : ''}${msgFiles(it.files, it.text)}${timeTag(it.ts)}</div></li>`);
+    else push(it.ts, `<li class="t-assistant"><span class="avatar"${it.agent ? ` title="${esc(it.agent)}"` : ''}>${it.agent ? esc(it.agent.slice(0, 1).toUpperCase()) : av}</span><div class="bwrap">${it.text ? `<div class="bubble">${richText(it.text, resolve)}</div>` : ''}${msgFiles(it.files, it.text)}${timeTag(it.ts)}</div></li>`);
   }
   // Worker cards and check entries go in at their own time.
   const extra = [...workers.map((w) => ({ ts: w.started_at, html: workerCard(ref, w) })), ...checks];
@@ -2012,7 +2028,7 @@ export function peoplePage({ people, agents, brands, processes, functions, me, e
   };
   return `${err}
   <section class="set-card"><h2 class="sec-h">Add a person</h2>
-    <form method="post" action="/people" class="ppl-line ppl-add"><label>Name<input name="name" maxlength="60" required></label><label>Email<input type="email" name="email" required autocomplete="off"></label>${mailOn ? '<label><span>Password <i>(optional)</i></span><input type="password" name="password" minlength="12" autocomplete="new-password" placeholder="Leave blank to email an invite"></label>' : '<label>Password<input type="password" name="password" minlength="12" required autocomplete="new-password"></label>'}<label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>${agents.length ? `<label class="set-check"><input type="checkbox" name="agent" value="${agents[0].id}"><span>May use ${esc(agents[0].name)}${agentLimit(agents[0])}</span></label>` : ''}<button class="btn primary">Add</button></form>
+    <form method="post" action="/people" class="ppl-line ppl-add"><label>Name<input name="name" maxlength="60" required></label><label>Email<input type="email" name="email" required autocomplete="off"></label>${mailOn ? '<label><span>Password <i>(optional)</i></span><input type="password" name="password" minlength="12" autocomplete="new-password" placeholder="Leave blank to email an invite"></label>' : '<label>Password<input type="password" name="password" minlength="12" required autocomplete="new-password"></label>'}<label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>${agents.map((a) => `<label class="set-check"><input type="checkbox" name="agent" value="${a.id}"><span>May use ${esc(a.name)}${agentLimit(a)}</span></label>`).join('')}<button class="btn primary">Add</button></form>
     <p class="set-note">${mailOn ? 'Leave the password blank and they get an email with a link to set their own (it works for a week). If you set one, share it with them yourself.' : 'Share the email and password with them yourself. Connect Email (Admin settings, Connections) to invite people by email instead.'} A member sees only what you tick on their card, and uses no agent until you allow one.</p>
   </section>
   ${people.map(personCard).join('')}
@@ -2101,10 +2117,10 @@ export function generalPage({ clock: c, zones, memberGb = '2' }) {
   const opts = zones.map((z) => `<option value="${esc(z)}"${z === c.zone ? ' selected' : ''}>${esc(z.replace(/_/g, ' '))}</option>`).join('');
   return `<form method="post" action="/admin/general" class="set-card">
     <h2 class="sec-h">Time and language</h2>
-    <p class="set-note">Every time in the app, in alerts and in what ${esc(names.assistant)} is told is in this time zone.</p>
+    <p class="set-note">Every time in the app, in alerts and in what ${esc(names.agents)} ${names.several ? 'are' : 'is'} told is in this time zone.</p>
     <label class="set-field">Time zone<select name="zone">${opts}</select></label>
     <label class="set-field">Short name<input name="label" value="${esc(c.label)}" maxlength="30" autocomplete="off"><span class="set-note">Shown after times, e.g. "Sends 09:00 (${esc(c.label)})".</span></label>
-    <label class="set-field">Replies in<input name="language" value="${esc(c.language)}" maxlength="40" required autocomplete="off"><span class="set-note">The language ${esc(names.assistant)} writes to people in, e.g. UK English.</span></label>
+    <label class="set-field">Replies in<input name="language" value="${esc(c.language)}" maxlength="40" required autocomplete="off"><span class="set-note">The language ${esc(names.agents)} ${names.several ? 'write' : 'writes'} to people in, e.g. UK English.</span></label>
     <div class="set-acts"><button class="btn primary">Save</button></div>
   </form>
   <form method="post" action="/admin/general/uploads" class="set-card">
@@ -2191,14 +2207,32 @@ export function connectionsPage({ list, host = '', fit = {}, addons = [] }) {
 // The agents work is done by, how each is connected, and who may use it.
 // keys: when the app can replace its agents' keys ({ urgent: whether a helper key is set up});
 // fresh: a key just replaced ({ kind: 'mcp' } shows the instruction open, { kind: 'urgent', key }).
-export function agentsPage({ agents, people, conns, join = '', keys = null, fresh = null }) {
+export function agentsPage({ agents, people, conns, join = '', keys = null, fresh = null, canAdd = false }) {
+  const several = agents.length > 1;
+  const mainA = agents.find((a) => a.main) || agents[0];
   const newKey = keys ? `<form method="post" action="/admin/agents/key" class="set-acts" data-confirm="Issue a new key? The one your agent has now stops working at once, until you send it the new instruction."><button class="btn secondary">Issue a new key</button><span class="set-note">If the key may have leaked: the old one stops working at once, and you send your agent the new instruction.</span></form>` : '';
   // The instruction that joins the agent to this workspace (it holds the MCP key, so it is folded away).
-  const joinCard = join ? `<section class="set-card" id="join"><h2 class="sec-h">Join your agent to this workspace</h2><p class="set-note">Send this to your agent once, in your usual chat with it: it tells the agent where the workspace's tools are. The key in it is a secret. <a href="/setup">Open the quick setup</a></p><details class="svc-edit"${fresh?.kind === 'mcp' ? ' open' : ''}><summary>Show the instruction</summary>${copyBox(join, 'Instruction for your agent')}</details>${newKey}</section>` : '';
+  const joinCard = join ? `<section class="set-card" id="join"><h2 class="sec-h">${several ? `Join ${esc(mainA?.name || 'your main agent')} to this workspace` : 'Join your agent to this workspace'}</h2><p class="set-note">Send this to your agent once, in your usual chat with it: it tells the agent where the workspace's tools are. The key in it is a secret. <a href="/setup">Open the quick setup</a></p><details class="svc-edit"${fresh?.kind === 'mcp' ? ' open' : ''}><summary>Show the instruction</summary>${copyBox(join, 'Instruction for your agent')}</details>${newKey}</section>` : '';
   // The helper key for urgent requests (URGENT_TOKEN), when one is set up.
   const helperCard = keys?.urgent ? `<section class="set-card" id="helper-key"><h2 class="sec-h">Helper key for urgent requests</h2><p class="set-note">Helpers (a second agent, a script) raise urgent requests with this key; it can do nothing else.</p>${fresh?.kind === 'urgent' ? copyBox(fresh.key, 'New helper key') : ''}<form method="post" action="/admin/agents/urgent-key" class="set-acts" data-confirm="Issue a new helper key? The one your helpers have now stops working at once."><button class="btn secondary">Issue a new helper key</button></form></section>` : '';
-  return joinCard + helperCard + agents.map((a) => {
+  // Add another agent: it gets its own key and card below, where it is connected.
+  const addCard = canAdd ? `<section class="set-card" id="add-agent"><h2 class="sec-h">Add an agent</h2><p class="set-note">Another agent to give work to: each is connected through its own API with its own address and key, and nothing is installed in it. Tasks, workspaces and calls can then go to it, and members use only the agents you tick for them.</p><form method="post" action="/admin/agents/new" class="set-acts agent-add"><label class="set-field">Name<input name="name" maxlength="40" required autocomplete="off" placeholder="e.g. Alfred"></label><button class="btn primary">Add the agent</button></form></section>` : '';
+  // A just-added agent's (or a new key's) instruction goes first, where it can't be missed: it is shown only now.
+  const freshA = fresh?.kind === 'agent' ? agents.find((a) => a.id === fresh.id) : null;
+  const freshCard = freshA ? `<section class="set-card" id="fresh-agent"><h2 class="sec-h">Send ${esc(freshA.name)} its instruction</h2><p class="set-note">Send this to ${esc(freshA.name)} once, in your usual chat with it. The key in it is a secret and is shown only now.${freshA.connected ? '' : ` Then connect ${esc(freshA.name)} on its card below with its API address and key, so work can go to it.`}</p>${copyBox(fresh.join, `Instruction for ${freshA.name}`)}</section>` : '';
+  return freshCard + joinCard + helperCard + agents.map((a) => {
     const c = conns[a.id];
+    // What it is doing now, and pause, a new key and remove (the main agent stays: it can be connected afresh).
+    const state = a.paused_at
+      ? `<p class="set-note agent-state">Paused: its tasks wait, and nothing new goes to it, until you carry it on.</p>`
+      : !a.connected
+        ? `<p class="set-note agent-state">Not connected yet: connect it above, then send it its instruction. Until then no work goes to it.</p>`
+        : several ? `<p class="set-note agent-state">${a.main ? 'The main agent: it works every task not given to another agent, and the chats. ' : ''}${a.open ? `Working ${a.open} open ${a.open === 1 ? 'task' : 'tasks'}.` : 'No open tasks.'}</p>` : '';
+    const pauseBtn = `<form method="post" action="/admin/agents/${a.id}/pause"><input type="hidden" name="on" value="${a.paused_at ? 0 : 1}"><button class="btn secondary">${a.paused_at ? 'Carry on' : 'Pause'}</button></form>`;
+    const keyBtn = a.main ? '' : `<form method="post" action="/admin/agents/${a.id}/key" data-confirm="Issue a new key for ${esc(a.name)}? The one it has now stops working at once, until you send it the new instruction."><button class="btn secondary">Issue a new key</button></form>`;
+    const removeBtn = a.main ? '' : `<details class="svc-off"><summary class="btn link danger">Remove</summary><form method="post" action="/admin/agents/${a.id}/remove"><span class="set-note">${a.open ? `Its ${a.open} open ${a.open === 1 ? 'task goes' : 'tasks go'} to ${esc(mainA?.name || 'the main agent')}, with ${a.open === 1 ? 'its conversation' : 'their conversations'}. ` : ''}Its key stops working and nobody can use it. Done tasks keep what it did, as long as ${esc(a.name)} still has it.</span><button class="btn secondary danger">Remove ${esc(a.name)}</button></form></details>`;
+    const controls = several || a.paused_at || !a.main ? `<div class="svc-acts agent-ctl">${pauseBtn}${keyBtn}${removeBtn}</div>` : '';
+    const extra = state + controls;
     const members = people.filter((p) => p.role !== 'admin');
     const who = `<form method="post" action="/admin/agents/${a.id}/people" class="agent-people"><fieldset class="set-group"><legend>Who may use ${esc(a.name)}</legend>
       <p class="set-note">Admins may use every agent.${members.length ? '' : ' There are no members yet: add people on the People tab.'}</p>
@@ -2210,9 +2244,9 @@ export function agentsPage({ agents, people, conns, join = '', keys = null, fres
       <label class="set-field">Rules for every run<textarea name="rules" rows="5" maxlength="8000">${esc(a.rules || '')}</textarea><span class="set-note">Given to ${esc(a.name)} with every task and chat, after the app's own rules: your house rules, tools only you have, anything it should always know.</span></label>
       <div class="set-acts"><button class="btn secondary">Save</button></div>
     </fieldset></form>`;
-    if (!c) return `<section class="set-card svc"><div class="svc-head"><h2 class="sec-h">${esc(a.name)}</h2><span class="pill h-none"><i></i>${esc(a.kind || 'agent')}</span></div><p class="set-note">Set up in the server file: its adapter has no connection settings here.</p>${about}${who}</section>`;
-    return connectionCard({ ...c, name: `${a.name}${a.kind ? ` (${a.kind})` : ''}`, gives: 'Does the work on every task and routine it is given, through its own API. Nothing is installed in it.' }, { action: `/admin/agents/${a.id}/connection`, people: about + who });
-  }).join('');
+    if (!c) return `<section class="set-card svc" id="agent-${a.id}"><div class="svc-head"><h2 class="sec-h">${esc(a.name)}</h2><span class="pill h-none"><i></i>${esc(a.kind || 'agent')}</span></div><p class="set-note">Set up in the server file: its adapter has no connection settings here.</p>${extra}${about}${who}</section>`;
+    return `<div id="agent-${a.id}" class="agent-card">${connectionCard({ ...c, name: `${a.name}${a.kind ? ` (${a.kind})` : ''}`, gives: a.main || !several ? 'Does the work on every task and routine it is given, through its own API. Nothing is installed in it.' : 'Does the work on the tasks and chats it is given, through its own API. Nothing is installed in it.' }, { action: `/admin/agents/${a.id}/connection`, people: extra + about + who })}</div>`;
+  }).join('') + addCard;
 }
 
 // Who each workspace's new tasks go to, and its default owner and worker (moved from People).
@@ -2222,7 +2256,7 @@ export function newTasksPage({ people, agents, brands, assign }) {
   const wsRow = (b) => `<form method="post" action="/people/workspaces/${b.id}" class="ppl-ws" id="w${b.id}"><b class="ppl-ws-n">${esc(b.name)}</b>
     <label>New tasks go to<select name="assign_to">${assign.map((a) => `<option value="${a}"${b.assign_to === a ? ' selected' : ''}>${ASSIGN_WORDS[a]}</option>`).join('')}</select></label>
     <label>Owner<select name="default_owner"><option value="">${esc(ownerP?.label || 'Account owner')}</option>${people.filter((p) => !p.is_owner).map((p) => personOption(p, b.default_owner_id)).join('')}</select></label>
-    <label>Worker${workerSelect('default_worker', b.default_worker, `${agents[0]?.name || 'Main agent'}`)}</label>
+    <label>Worker${workerSelect('default_worker', b.default_worker, `${(agents.find((a) => a.key === 'main') || agents[0])?.name || 'Main agent'}`)}</label>
     <button class="btn secondary">Save</button></form>`;
   return `<section class="set-card"><h2 class="sec-h">Who new tasks go to</h2><p class="set-note">For each workspace: whether its new tasks go to an agent, a person or either, and who owns and works them unless the task says otherwise.</p>${brands.map(wsRow).join('')}</section>`;
 }

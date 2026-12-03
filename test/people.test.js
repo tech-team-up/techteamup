@@ -129,7 +129,7 @@ test('handing a person\'s task to the agent starts it with what was said; handin
   await until(() => adapter.runs.length === 1);
   assert.match(JSON.stringify(adapter.runs[0].input), /Find three venues/);
   assert.match(JSON.stringify(adapter.runs[0].input), /Only ones near London/);
-  assert.match(JSON.stringify(adapter.runs[0].input), /handed this task to you \(Priya was working it\)/);
+  assert.match(JSON.stringify(adapter.runs[0].input), /handed this task to you, Assistant \(Priya was working it\)/);
   tasks.assign(ref, { worker: 'Kate' });
   assert.equal(taskPeople(db, getTask(db, ref)).worker.name, 'Kate');
   tasks.stop();

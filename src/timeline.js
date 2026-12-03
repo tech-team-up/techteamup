@@ -118,6 +118,31 @@ export const isInjected = (content) =>
   // and the agent's own preserved task list. Neither is the owner speaking.
   /^\s*\[(STILL IN PROGRESS|Your active task list was preserved across context compression|CONTEXT COMPACTION)\b/i.test(String(content || ''));
 
+// "<by> handed this task to you, <to> (<from> was working it). ..." or
+// "<by> handed this task to you, <to>, from <from>, another agent: ..." (tasks.js handOver), as one line.
+const HANDED = ' handed this task to you, ';
+export function handoverLabel(s) {
+  const at = s.indexOf(HANDED);
+  if (at < 1 || at > 80) return null;
+  const by = s.slice(0, at);
+  let rest = s.slice(at + HANDED.length, at + HANDED.length + 200);
+  const end = Math.min(...['.', ':', '\n'].map((c) => rest.indexOf(c)).filter((i) => i >= 0));
+  if (Number.isFinite(end)) rest = rest.slice(0, end);
+  let to = rest;
+  let from = '';
+  const working = ' was working it)';
+  const open = rest.indexOf(' (');
+  const other = rest.indexOf(', from ');
+  if (open > 0 && rest.endsWith(working)) {
+    to = rest.slice(0, open);
+    from = rest.slice(open + 2, -working.length);
+  } else if (other > 0 && rest.endsWith(', another agent')) {
+    to = rest.slice(0, other);
+    from = rest.slice(other + 7, -', another agent'.length);
+  }
+  return to ? `${by} handed it${from ? ` from ${from}` : ''} to ${to}` : null;
+}
+
 // Runs the app starts itself (safety nets) and harness hand-overs: one neutral line, never shown as the owner's words.
 export function appNudge(content) {
   const s = String(content || '').replace(/^\s*\[TechTeamUp\]\s*/, '');
@@ -135,6 +160,9 @@ export function appNudge(content) {
   if (stale) return `Nothing had happened for ${stale[1]} hours and nothing was running, so asked ${names.assistant} to check where it stands`;
   // A coding session picking up after its context was summarised.
   if (/^This session is being continued from a previous conversation/.test(s)) return 'Picked up after a long conversation';
+  // A handover: who handed it, from whom, to which agent (read by position, no backtracking).
+  const handed = handoverLabel(s);
+  if (handed) return handed;
   // Any other prompt the app wrote for the assistant: machine instructions, never the owner's words.
   if (/^\s*\[TechTeamUp\]/.test(String(content || ''))) return 'Automatic check';
   return null;
@@ -415,15 +443,15 @@ export function parseTranscript(messages, { cron = false, brief = false, lite = 
       if (answer && text) {
         answer = false;
         if (tcs.length) {
-          entries.push({ kind: 'assistant', text, silent: false, files: lite ? [] : extractFiles(text, { appBase: names.baseUrl }), ts });
+          entries.push({ kind: 'assistant', text, silent: false, files: lite ? [] : extractFiles(text, { appBase: names.baseUrl }), ts, ...(m.agent_name ? { agent: m.agent_name } : {}) });
           text = '';
         }
       }
       // MEDIA:/path lines are how the assistant attaches files; they show as previews instead.
-      if (text && !tcs.length) entries.push({ kind: 'assistant', text: text.replace(/^[ \t]*MEDIA:[^\n]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim(), silent: text === '[SILENT]', files: lite ? [] : extractFiles(text, { appBase: names.baseUrl }), ts });
+      if (text && !tcs.length) entries.push({ kind: 'assistant', text: text.replace(/^[ \t]*MEDIA:[^\n]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim(), silent: text === '[SILENT]', files: lite ? [] : extractFiles(text, { appBase: names.baseUrl }), ts, ...(m.agent_name ? { agent: m.agent_name } : {}) });
       tcs.forEach((call, i) => {
         const fn = call.function || {};
-        const c = { kind: 'call', id: call.id || call.call_id, ...unwrapCall(fn.name || call.name, parseArgs(fn.arguments)), result: null, error: false, note: i === 0 ? text : '', turnStart: i === 0, ts };
+        const c = { kind: 'call', id: call.id || call.call_id, ...unwrapCall(fn.name || call.name, parseArgs(fn.arguments)), result: null, error: false, note: i === 0 ? text : '', turnStart: i === 0, ts, ...(m.agent_name ? { agent: m.agent_name } : {}) };
         calls.set(c.id, c);
         entries.push(c);
       });
@@ -585,8 +613,8 @@ export function toThread(items) {
       continue;
     }
     let block = out[out.length - 1];
-    if (!block || block.kind !== 'work') {
-      block = { kind: 'work', steps: [], start: prevTs || it.calls[0]?.ts || null, end: null };
+    if (!block || block.kind !== 'work' || (block.agent || '') !== (it.calls[0]?.agent || block.agent || '')) {
+      block = { kind: 'work', steps: [], start: prevTs || it.calls[0]?.ts || null, end: null, ...(it.calls[0]?.agent ? { agent: it.calls[0].agent } : {}) };
       out.push(block);
     }
     block.steps.push(it);

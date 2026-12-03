@@ -141,6 +141,15 @@ export function createSlots({ db, holders, usage = () => null, cooling = () => f
     try { return !!holding(taskId, meta); } catch { return false; }
   };
   const heldAll = (w) => !w.forced && allHeld(w.taskId, w.meta);
+  // Held for a reason of its own rather than Hold all work (its agent is paused): that reason.
+  const heldWhy = (taskId, meta) => {
+    try {
+      const h = holding(taskId, meta);
+      return typeof h === 'string' ? h : null;
+    } catch {
+      return null;
+    }
+  };
   try {
     db.prepare('DELETE FROM routine_line WHERE at < ?').run(now() - 86_400_000);
   } catch {
@@ -270,7 +279,7 @@ export function createSlots({ db, holders, usage = () => null, cooling = () => f
       reserved.set(task.id, (reserved.get(task.id) || 0) + 1);
       return Promise.resolve(release(task.id));
     }
-    if (background) return Promise.reject(busyError(held ? 'all work is on hold' : holdsTask(meta, task.id) ? 'Claude rate-limit back-off' : overRoutines ? `routines hold ${routinesIn(used)} of ${routineLimit()}` : !fits ? `${used.size} of ${limit()} in use, ${keptForRoutines(used)} kept for routines` : 'others are waiting'));
+    if (background) return Promise.reject(busyError(held ? heldWhy(task.id, meta) || 'all work is on hold' : holdsTask(meta, task.id) ? 'Claude rate-limit back-off' : overRoutines ? `routines hold ${routinesIn(used)} of ${routineLimit()}` : !fits ? `${used.size} of ${limit()} in use, ${keptForRoutines(used)} kept for routines` : 'others are waiting'));
     return new Promise((resolve, reject) => {
       const w = { taskId: task.id, ref: task.ref, priority, owner, key, seq: seq++, since: now(), forced: keptRunNow, signal, resolve, reject, meta };
       w.onAbort = () => {
@@ -305,7 +314,7 @@ export function createSlots({ db, holders, usage = () => null, cooling = () => f
     for (const w of waiters) {
       if (seen.has(w.taskId)) continue;
       seen.add(w.taskId);
-      out.push({ taskId: w.taskId, ref: w.ref, priority: w.priority, owner: w.owner, key: w.key, since: w.since, held: blockedByUsage(w), claudeOut: !w.forced && holdsTask(w.meta, w.taskId), allHeld: heldAll(w), routineCap: capped(w, used) ? routineLimit() : 0, position: out.length + 1, routine: w.meta || null });
+      out.push({ taskId: w.taskId, ref: w.ref, priority: w.priority, owner: w.owner, key: w.key, since: w.since, held: blockedByUsage(w), claudeOut: !w.forced && holdsTask(w.meta, w.taskId), allHeld: heldAll(w), heldBy: heldAll(w) ? heldWhy(w.taskId, w.meta) : null, routineCap: capped(w, used) ? routineLimit() : 0, position: out.length + 1, routine: w.meta || null });
     }
     for (const q of out) q.count = out.length;
     return out;
