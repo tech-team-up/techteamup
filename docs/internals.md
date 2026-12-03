@@ -48,6 +48,8 @@ npm run check                  # lint + tests (+ the voice service's tests once 
 npm start                      # reads ~/.config/techteamup/app.env if there is one, listens on 127.0.0.1:$PORT
 ```
 
+`npm test` runs one test run per machine at a time: it waits on a lock in /tmp shared by every checkout and worktree (scripts/test-lock.sh) and says so while it waits. A full run starts dozens of headless browsers, and several worktrees running it side by side filled a host's memory and disk journal until a live install on the same disk froze on its database writes. `TTU_TEST_LOCK=off npm test` skips the lock on a machine that only ever runs one checkout's tests.
+
 `deploy/` has example systemd user units for a checkout in `~/projects/techteamup`. The app listens on `127.0.0.1` unless `HOST` says otherwise (the install script and the image use `0.0.0.0`). Every page needs a login; `/mcp` uses its own Bearer token. `/api/version` shows the running commit.
 
 A second install on the same host name works on its own port (e.g. `tailscale serve --bg --https=8443 3160` with `APP_BASE_URL=https://host:8443`; the install script's `--name`): give it its own env file, `PORT`, database and agent. Browsers keep cookies per host name rather than per port, so an install whose address has a port adds it to its cookie names (`ttu_session_8443`) and signing in to one never signs you out of the other.

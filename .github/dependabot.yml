@@ -1,5 +1,8 @@
 # Dependency update pull requests (GitHub Dependabot). Security alerts for the same packages are a
 # repository setting (https://techteamup.com/docs/security/#scanning).
+# Minor and patch bumps come as one pull request per ecosystem and folder, so a week's updates are
+# tested and released once rather than one test run each; a major version (which can break things)
+# still gets its own pull request.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -8,22 +11,31 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
-      dev-tools:
-        dependency-type: development
+      npm:
+        update-types: [minor, patch]
   - package-ecosystem: pip
     directory: /voice
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      voice:
+        update-types: [minor, patch]
   - package-ecosystem: pip
     directory: /transcribe
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      transcribe:
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
   - package-ecosystem: docker
     directory: /
     schedule:
