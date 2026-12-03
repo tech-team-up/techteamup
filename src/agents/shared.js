@@ -12,7 +12,8 @@ export function isUnreachable(e) {
   return e.name === 'TimeoutError' || e.name === 'AbortError' || (e.name === 'TypeError' && /fetch failed/i.test(e.message || ''));
 }
 
-// The agent no longer holds this session (deleted, e.g. a routine run's fork session pruned): a
+// The agent no longer holds this session (deleted, e.g. a routine run's fork session pruned, or a
+// finished task's chat archived out of the agent's history; a run started on it is refused): a
 // known, permanent state, not a fault. Callers say so or drop the work quietly. An
 // adapter says so by throwing with gone: true (or status 404 and the code session_not_found in its
 // message). Any other 404 (a missing route after an upgrade) is still a fault.
