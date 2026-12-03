@@ -330,6 +330,24 @@ Workers show on their task as sub-tasks (REF/n) from the moment they start until
 - A task's history from Hermes is reused while it can not have changed: between runs until the task changes, and during a run once fetched after that run started (the page takes only what came before the run from it). Refreshes and hover-fetches of a busy task do not download the whole history again.
 - On start only cards whose image strip may be out of date (tasks.strip_at missing or older than updated_at) are worked out again, not every task's whole history.
 
+### Keeping the database in memory
+
+Every page and agent call is answered on one thread, and SQLite reads on it are synchronous, so a read that has to wait on the disk stops everything. Three layers keep the database in memory:
+
+- **SQLite's own cache** holds the whole file (`dbcache.js`, sized to the file, warmed after start) and long values go through it too (`cachedreads.js`).
+- **That cache is empty after every restart, and SQLite drops all of it whenever another program commits to the file** (in WAL mode any change by another connection does). Pages then come from the host's file cache. The app logs `database: another program wrote to it` when that happens, so whatever writes the live file from outside can be found; nothing should.
+- **The host keeps the app's memory and the database file even when it runs short.** The installed service runs in a slice of its own (`<name>.slice`, no dashes) with `MemoryMin=` (3 GB, at most a quarter of the machine). On a shared host the file was otherwise the first thing dropped (3% of it was in the host's cache), and one dropped SQLite cache then meant thousands of page reads from a busy disk: a 75 s freeze in the lab. `MemoryLow=` is not enough (best effort: a fast allocation burst breached it and kept only 33% of the file); `MemoryMin=` kept 100% under a 26 GB burst, including the pages read by a service run that had since restarted, which is why it sits on the slice.
+
+A cgroup is protected only as far as every cgroup above it is, so the user's own slices need a floor too, once per machine, as root (user id from `id -u`):
+
+```
+sudo systemctl set-property user.slice MemoryMin=4G
+sudo systemctl set-property user-$(id -u).slice MemoryMin=4G
+sudo systemctl set-property user@$(id -u).service MemoryMin=4G
+```
+
+The start-up log says what is in force: `memory protection: 3.0 GB kept for the app and its database`, or how much is missing and which level stops it (`memprotect.js`).
+
 ### Filing a task
 
 Filing a task never waits on Hermes. Writing a new session can take from under a second to several seconds on a busy agent, and an intake that makes four model calls in a row (load the tool, list tags and projects, create, reply) takes most of a minute, so neither sits between the owner and the new task.
