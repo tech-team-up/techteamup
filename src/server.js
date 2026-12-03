@@ -3230,11 +3230,24 @@ async function main() {
   const agentCfg = connections.config(agentKey('main'));
   // The adapter's own add-ons (Hermes: step labels over ssh) default to the same agent machine.
   const agentEnv = { ...env, FILES_SSH_HOST: agentHost() || '' };
-  const mainAdapter = createAgent(agentCfg ? { ...agentEnv, AGENT_URL: agentCfg.url, AGENT_KEY: agentCfg.key } : agentEnv);
+  // What an adapter may use besides its address and key: the connection's other saved fields, the
+  // app's database (for its own small tables) and, for the main agent, the workspace's MCP endpoint
+  // and key, so an agent whose API takes MCP servers per conversation joins without a pasted step.
+  // The MCP key as it is now (a key replaced in Admin settings is used from the next conversation
+  // Codex loads); before the key store is made further down, the one the app started with.
+  const keyNow = () => {
+    try {
+      return agentKeys.mcp() || '';
+    } catch {
+      return secrets.mcpToken || '';
+    }
+  };
+  const agentOptions = (cfg, main) => ({ settings: cfg || null, db, ...(main ? { mcp: { url: () => `${String(names.baseUrl).replace(/\/+$/, '')}/mcp`, token: () => keyNow() } } : {}) });
+  const mainAdapter = createAgent(agentCfg ? { ...agentEnv, AGENT_URL: agentCfg.url, AGENT_KEY: agentCfg.key } : agentEnv, agentOptions(agentCfg, true));
   console.log(agentCfg || env.AGENT_URL || env.HERMES_API_URL ? describeAgent(mainAdapter) : `agent: ${mainAdapter.name} (${mainAdapter.id}), not connected yet: connect it in the setup or Admin settings > Agents`);
   // A new address or key saved in Admin settings > Agents is used from the next call on.
   connections.onChange((key, cfg) => {
-    if (key === agentKey('main') && cfg && mainAdapter.configure) mainAdapter.configure({ url: cfg.url, key: cfg.key });
+    if (key === agentKey('main') && cfg && mainAdapter.configure) mainAdapter.configure({ ...cfg, url: cfg.url, key: cfg.key });
   });
   setMainAgentKind(db, mainAdapter.id);
   // Several agents (Admin settings > Agents > Add an agent): every other agent through its own adapter
@@ -3250,7 +3263,7 @@ async function main() {
     // Its own adapter, with its own address and key; nothing of the main agent's host add-ons.
     attach(a) {
       const cfg = connections.config(agentKey(a.key));
-      adapter.setAgent(a.id, cfg ? createAgent({ ...agentEnv, AGENT: a.kind || kind, AGENT_URL: cfg.url, AGENT_KEY: cfg.key, LABEL_SSH_KEY: '', LABEL_SSH_HOST: '' }) : null);
+      adapter.setAgent(a.id, cfg ? createAgent({ ...agentEnv, AGENT: a.kind || kind, AGENT_URL: cfg.url, AGENT_KEY: cfg.key, LABEL_SSH_KEY: '', LABEL_SSH_HOST: '' }, agentOptions(cfg, false)) : null);
     },
     detach: (a) => adapter.setAgent(a.id, null),
   };
