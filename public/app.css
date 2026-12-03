@@ -2440,6 +2440,24 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .setup-page .copy-text { max-height: none; }
 .setup-choice > .set-acts, .setup-choice > form > .btn, .setup-choice .push-cta .btn { align-self: flex-start; width: auto; }
 .setup-choice > form { display: flex; flex-direction: column; }
+.kind-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.kind-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
+.kind-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.kind-name { font-size: 15.5px; font-weight: 700; color: var(--ink); }
+.kind-by { font-size: 13px; font-weight: 500; color: var(--ink-3, var(--ink-2)); }
+.kind-row form { margin: 0; flex: none; }
+.kind-row .btn { min-height: 40px; white-space: nowrap; }
+.setup-kinds .set-note { margin: 0; }
+.setup-kinds .svc-head { margin: 0; }
+.kind-other > summary { list-style: none; padding: 0; min-height: 36px; }
+.kind-other > summary::-webkit-details-marker { display: none; }
+.kind-other[open] > summary { margin-bottom: 8px; }
+.agent-kind { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.agent-kind select { min-height: 40px; }
+@media (max-width: 640px) {
+  .kind-row { flex-direction: column; align-items: stretch; }
+  .kind-row .btn { width: 100%; }
+}
 .setup-warn { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--amber-ink); }
 @media (max-width: 640px) {
   .setup-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }

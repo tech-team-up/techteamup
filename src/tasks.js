@@ -45,7 +45,7 @@ const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
 // foreground tool call 10). Sooner when the owner has a message waiting behind it.
 export const HUNG_MS = 2 * 60 * 60 * 1000;
 export const HUNG_QUEUED_MS = 45 * 60 * 1000;
-export const LOST_REASON = 'the turn was lost when Hermes restarted before it finished';
+export const LOST_REASON = 'the turn was lost when the agent restarted before it finished';
 // Hermes' own words when a restart or shutdown cuts a turn off (RESTART_/SHUTDOWN_INTERRUPT_NOTICE in
 // gateway/session_settlement_recovery.py), at the start of a line: it can follow an earlier line
 // such as 'Operation interrupted: waiting for model response'.
@@ -58,13 +58,14 @@ const NOTHING = /^\s*(nothing|none|no|n\/a)\b[\s.!]*$/i;
 const UK_DAY = zoned({ weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }, 'en-GB');
 const ukDay = (ms) => UK_DAY.format(new Date(ms)).replace(',', '');
 
-export const RESTART_REASON = 'the turn was cut off when Hermes restarted';
+export const RESTART_REASON = 'the turn was cut off when the agent restarted';
 // A carry-on turn that a restart cut off or lost goes again, since a restart is not the turn
 // failing. Up to this many in a row: the longest crash chain seen
 // was five restarts, so more than that in a row means the turn itself keeps bringing Hermes down
 // (e.g. it restarts the gateway) and the owner decides.
 export const RESTART_CARRY_MAX = 5;
-const BY_RESTART = new Set([RESTART_REASON, LOST_REASON]);
+// The older wording (before agents other than Hermes) still counts, for runs recorded with it.
+const BY_RESTART = new Set([RESTART_REASON, LOST_REASON, 'the turn was cut off when Hermes restarted', 'the turn was lost when Hermes restarted before it finished']);
 const STALL_NEEDS = 'Nothing is running on this. Carry on, or close it?';
 const now = () => Date.now();
 // A Browserbase live view link (the only kind of browser the task page will show).
@@ -231,7 +232,27 @@ export function installRules(task) {
   return r ? `Rules from this install for ${a.name}:\n${r}` : '';
 }
 
-export function runInstructions(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null } = {}) {
+// The run rules worded for the agent doing the run: caps is its adapter's capabilities (null = all,
+// as for Hermes). Lines about features its kind of agent doesn't have (helpers the app follows,
+// scheduled jobs, words reaching a running turn) are left out or said the general way.
+export function rulesForAgent(text, caps = null) {
+  if (!caps) return text;
+  const has = (c) => (typeof caps.has === 'function' ? caps.has(c) : false);
+  let t = text;
+  if (!has('subagents')) {
+    t = t.replace("Helpers you start with delegate_task in this session show in the task on their own (don't attach them), and when their results come back the task gets a new turn to act on them, so end your turn while they run. ", '');
+    t = t.replace('Any other worker you start for this task (a Claude Code session, a Codex or hermes -z run, another Hermes session, or a scheduled check that watches the work)', 'Any worker you start for this task that keeps going after your turn (a background process, another agent session, or a scheduled check that watches the work)');
+  }
+  if (!has('jobs')) t = t.replace('(a Hermes cron one-off, or a crontab line for a plain send)', '(a one-off job in your own scheduler if you have one, or a crontab line for a plain send)');
+  if (!has('steer')) t = t.replace(/When [^\n]*? sends you a message while you are working, it reaches you mid-turn as an OUT-OF-BAND USER MESSAGE\. Answer it first: your next text, before any further tool call, is your reply to them in plain words \(it shows to them as your reply, e\.g\. "[^"]*"\), then carry on or change course as they asked\. /, '');
+  return t;
+}
+
+export function runInstructions(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null, caps = null } = {}) {
+  return rulesForAgent(runInstructionsAll(task, baseUrl, { strategies, routine, process, hold, workspace, goal }), caps);
+}
+
+function runInstructionsAll(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null } = {}) {
   if (isChat(task)) return [chatInstructions(task, baseUrl, { strategies, routine, process, workspace }), installRules(task)].filter(Boolean).join('\n');
   // The task's own owner; the account owner's name when it is theirs.
   const owner = task.people?.owner?.label || names.owner;
@@ -356,6 +377,17 @@ export function tapAnswers(task) {
 const sameAnswer = (a, b) => String(a ?? '').replace(/\s+/g, ' ').trim().toLowerCase() === String(b ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null }) {
+  // The capabilities of the agent holding a conversation (several agents can be of different kinds),
+  // for wording its run rules. null when the adapter can't say: the rules go out in full.
+  const capsOf = (sessionId) => {
+    try {
+      const id = adapter.holderOf?.(sessionId);
+      const a = id != null && adapter.forAgent ? adapter.forAgent(id) : adapter;
+      return a?.capabilities instanceof Set ? a.capabilities : null;
+    } catch {
+      return null;
+    }
+  };
   const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl; // live: the setup can change it
   const hub = new EventEmitter();
   hub.setMaxListeners(100);
@@ -632,7 +664,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const member = memberOf(db, by) || memberOf(db, ownerIdOf(db, getTaskById(db, task.id) || task));
       runKey = member ? issueRunKey(db, member.id, { taskId: task.id }) : null;
       const memberRules = runKey ? `\n\n${memberRunRules(runKey.token, member.label, names.owner)}` : '';
-      const startOn = (sessionId, note = '', idem = key) => adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input, sessionId, instructions: runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { strategies: strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP }), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, (getTaskById(db, task.id) || task).goal_id ?? null), hold: workHold(db) }) + memberRules + note, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(author || appWritten(kind) ? { author: author || APP_AUTHOR } : {}) });
+      const startOn = (sessionId, note = '', idem = key) => adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input, sessionId, instructions: runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP }), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, (getTaskById(db, task.id) || task).goal_id ?? null), hold: workHold(db) }) + memberRules + note, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(author || appWritten(kind) ? { author: author || APP_AUTHOR } : {}) });
       try {
         runId = await startOn(getTaskById(db, task.id)?.session_id || task.session_id);
       } catch (e) {
@@ -1139,7 +1171,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         if (kind !== 'continue' || (restarts && restarts <= RESTART_CARRY_MAX)) {
           await startRun(task, 'continue', `[TechTeamUp] The previous run ended with ${why}; continue the task.`, { restartCut: status === 'interrupted' && BY_RESTART.has(error) && !isReview(kind) });
         } else if (restarts) {
-          update(task.ref, { status: 'needs_you', needs: `Hermes restarted during ${restarts} carry-on turns in a row, so ${agentName(task)} stopped carrying on by itself. Carry on, or close it?`, system: true });
+          update(task.ref, { status: 'needs_you', needs: `${agentName(task)} restarted during ${restarts} carry-on turns in a row, so ${agentName(task)} stopped carrying on by itself. Carry on, or close it?`, system: true });
         } else {
           update(task.ref, { status: 'needs_you', needs: `${agentName(task)}'s run failed: ${why}`, system: true });
         }
@@ -3553,9 +3585,9 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       if (!t.session_id) db.prepare('UPDATE tasks SET session_id = ?, session_pending = 1 WHERE id = ? AND session_id IS NULL').run(taskSessionId(), t.id);
       const name = db.prepare('SELECT name FROM task_types WHERE id = ?').get(t.task_type_id)?.name || t.title;
       const why = String(t.result || t.summary || '').replace(/\s+/g, ' ').slice(0, 300);
-      db.prepare("UPDATE tasks SET status = 'working', summary = ?, updated_at = ? WHERE id = ?").run('Carrying on: a Hermes restart cut this run off before it finished', nowMs, t.id);
+      db.prepare("UPDATE tasks SET status = 'working', summary = ?, updated_at = ? WHERE id = ?").run('Carrying on: a restart of the agent cut this run off before it finished', nowMs, t.id);
       try {
-        await startRun(getTaskById(db, t.id), 'continue', `[TechTeamUp] This run of the routine "${name}" was cut off by a Hermes restart before it finished (${why}). This session holds everything it did up to the cut. Carry on from where it stopped: re-check its last half-done step against the live system, never redo or resend finished work (no second email, listing or post), finish the rest of what this run was meant to do, and write the routine's usual report as your final message. Then send this task for review with task_update (result = what this run did in total), or needs_you if ${names.owner} must act.`);
+        await startRun(getTaskById(db, t.id), 'continue', `[TechTeamUp] This run of the routine "${name}" was cut off by a restart of the agent before it finished (${why}). This session holds everything it did up to the cut. Carry on from where it stopped: re-check its last half-done step against the live system, never redo or resend finished work (no second email, listing or post), finish the rest of what this run was meant to do, and write the routine's usual report as your final message. Then send this task for review with task_update (result = what this run did in total), or needs_you if ${names.owner} must act.`);
         n++;
       } catch (e) {
         if (stopping.signal.aborted || e.paused) continue;

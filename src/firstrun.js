@@ -164,13 +164,14 @@ export const finishSetup = (db) => setMeta(db, 'setup_done', new Date().toISOStr
 
 // Where the quick setup stands. Each step can be skipped and done later; done = the owner finished
 // or skipped the last step.
-export function setupState(db, { agentOn = false, alertsOn = false } = {}) {
+// selfJoin: the app gives its kind of agent the workspace's tools itself, so there is nothing to send it.
+export function setupState(db, { agentOn = false, alertsOn = false, selfJoin = false } = {}) {
   const joinedAt = getMeta(db, 'agent_joined_at') || '';
   const steps = {
     owner: !!accountOwnerId(db),
     agent: !!agentOn,
     alerts: !!alertsOn || !!getMeta(db, 'setup_alerts_chosen'),
-    join: !!joinedAt,
+    join: !!joinedAt || !!selfJoin,
   };
   return { steps, joinedAt, done: !!getMeta(db, 'setup_done'), left: Object.values(steps).filter((x) => !x).length };
 }

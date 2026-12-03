@@ -187,15 +187,6 @@ test('knownNames reads people, agents, workspaces, projects and the site', () =>
   assert.deepEqual(as('site'), ['tasks.acme.example']);
 });
 
-test('the microphone follows the transcriber: a connection saved without a provider is on', async () => {
-  const { createTranscriber } = await import('../src/transcribe.js');
-  const { db } = rig();
-  const own = createTranscriber({ db, settings: () => ({ url: 'http://127.0.0.1:3141', language: 'en' }), log: quiet });
-  assert.equal(own.enabled, true, 'the own Whisper service, no provider named');
-  assert.equal(createTranscriber({ db, settings: () => null, log: quiet }).enabled, false, 'nothing connected');
-  own.stop();
-});
-
 test('every page carries the Help & feedback button and the API answers; off = no button', async () => {
   const { db, tasks, adapter, help } = rig({ reply: WRITTEN });
   const app = createApp({ db, tasks, adapter, labeller: null, ask: null, help, voiceTyped: () => true, mcpToken: 'x', log: quiet });

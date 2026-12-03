@@ -57,7 +57,7 @@ test('an owner-answer run cut off by a restart is recorded interrupted and carri
   await until(() => adapter.runs.length === 3);
   assert.deepEqual(runRow(db, 'run_2'), { kind: 'message', status: 'interrupted', error: RESTART_REASON });
   assert.equal(adapter.runs[2].sessionId, adapter.runs[1].sessionId, 'same session, no duplicate lane');
-  assert.match(adapter.runs[2].input, /^\[TechTeamUp\] The previous run ended with the turn was cut off when Hermes restarted; continue the task\.$/);
+  assert.match(adapter.runs[2].input, /^\[TechTeamUp\] The previous run ended with the turn was cut off when the agent restarted; continue the task\.$/);
   assert.equal(db.prepare('SELECT status FROM tasks WHERE ref = ?').get(task.ref).status, 'working');
   await tick(80);
   assert.equal(adapter.runs.length, 3, 'one carry-on only');

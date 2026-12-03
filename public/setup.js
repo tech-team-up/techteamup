@@ -43,3 +43,26 @@ if (joined && !joined.dataset.joined) {
     }
   }, 4000);
 }
+
+// Switching agent: the app restarts on the new one. Wait until it answers as a new process, then
+// carry on to the page the switch came from.
+const sw = document.querySelector('[data-restart]');
+if (sw) {
+  const before = Number(sw.dataset.restart);
+  const t0 = Date.now();
+  const slow = sw.querySelector('.setup-switch-slow');
+  const tick = setInterval(async () => {
+    if (slow && Date.now() - t0 > 60_000) slow.hidden = false;
+    try {
+      const r = await timed('/api/version', { cache: 'no-store' });
+      if (!r.ok) return;
+      const v = await r.json();
+      if (v.started && Number(v.started) !== before) {
+        clearInterval(tick);
+        location.replace(sw.dataset.next || '/');
+      }
+    } catch {
+      // restarting: the next tick tries again
+    }
+  }, 1500);
+}
