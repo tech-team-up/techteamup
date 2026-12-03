@@ -167,12 +167,28 @@ if [ "$SERVICE" = 1 ] && command -v systemctl >/dev/null && systemctl --user sho
   if [ "$UPDATE" = 0 ] && health; then die "something already answers on port $PORT: pick another with --port"; fi
   say "Setting it up as a service: $NAME (systemctl --user)"
   mkdir -p "$UNIT_DIR"
+  # Its own slice keeps the app's memory, and its database file in the host's file cache, from being
+  # taken back when the host runs short (src/memprotect.js): a hard floor (MemoryMin), on the slice so
+  # it also covers what the service read before a restart. A quarter of the machine's memory at most.
+  # (A slice name has no dashes: a dash would put it inside another slice.)
+  SLICE="$(printf '%s' "$NAME" | tr -cd 'A-Za-z0-9_').slice"
+  MEM_KB=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
+  MIN_MB=3072
+  [ "${MEM_KB:-0}" -gt 0 ] && [ $((MEM_KB / 4096)) -lt $MIN_MB ] && MIN_MB=$((MEM_KB / 4096))
+  cat > "$UNIT_DIR/$SLICE" <<EOF
+[Unit]
+Description=TechTeamUp ($NAME): memory kept for the app and its database
+
+[Slice]
+MemoryMin=${MIN_MB}M
+EOF
   cat > "$UNIT_DIR/$NAME.service" <<EOF
 [Unit]
 Description=TechTeamUp ($NAME)
 After=network-online.target
 
 [Service]
+Slice=$SLICE
 WorkingDirectory=$APP_DIR
 EnvironmentFile=$ENV_FILE
 ExecStart=$NODE src/server.js

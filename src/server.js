@@ -58,6 +58,7 @@ import { nextReset } from './workhold.js';
 import { PRIORITIES, PRIORITY_LABELS, routineKey, writeLimit, writeRoutineLimit } from './slots.js';
 import { createTokenUse, sshLedgerReader } from './tokens.js';
 import { warmDb } from './dbcache.js';
+import { protection, protectionLine, protectionNeeded } from './memprotect.js';
 import { cachedReads } from './cachedreads.js';
 import { createUsageReporter } from './usagereport.js';
 import { createWalSync } from './walsync.js';
@@ -2984,7 +2985,29 @@ async function main() {
     warmDb(db, { isStopped: () => stoppingDb }).then((w) => {
       if (!w.skipped || w.skipped === 'cache full') console.log(`database warm: ${w.objects} tables and indexes, ${w.pages} pages; read from disk in ${w.diskMs} ms by a worker, ${w.warmMs} ms on this thread (largest ${w.slowest?.name} ${w.slowest?.ms} ms)${w.skipped ? ', cache full' : ''}`);
     });
+    // Whether the host keeps the app's memory and database file when it runs short (memprotect.js).
+    try {
+      const line = protectionLine({ have: protection(), need: protectionNeeded({ cacheKib: -db.pragma('cache_size', { simple: true }), fileBytes: fs.statSync(db.name).size }) });
+      if (line) console.log(line);
+    } catch {
+      // not worth stopping the start for
+    }
   }
+  // Another program committing to the database makes SQLite drop the whole of this connection's cache
+  // (WAL: any change by another connection), and every page is then read again. Said, so whatever
+  // writes the live file from outside the app can be found (at most once every 10 minutes).
+  let dataVersion = db.memory ? null : db.pragma('data_version', { simple: true });
+  let saidWrite = 0;
+  const outsideWrites = db.memory ? null : setInterval(() => {
+    if (!db.open) return;
+    const v = db.pragma('data_version', { simple: true });
+    if (v !== dataVersion && Date.now() - saidWrite > 600_000) {
+      saidWrite = Date.now();
+      console.log("database: another program wrote to it, so SQLite dropped this connection's cache of it; pages are read again as they are needed");
+    }
+    dataVersion = v;
+  }, 5000);
+  outsideWrites?.unref();
   let version = 'dev';
   try {
     version = execSync('git rev-parse --short HEAD', { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
