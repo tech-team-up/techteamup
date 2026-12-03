@@ -9,7 +9,7 @@
 export const RECOMMENDED = Object.freeze({
   email: {
     note: 'Any SMTP account works, including a mailbox you already have, such as Google Workspace or Microsoft 365.',
-    list: [{ name: 'Emailit', url: 'https://emailit.com/', why: 'The sending service we use for our own sites and apps. SMTP and an API, pay as you go.', ours: true, affiliate: false }],
+    list: [{ name: 'Emailit', url: 'https://dash.emailit.com/?ref=SAASPIC', why: 'The sending service we use for our own sites and apps. SMTP and an API, pay as you go.', ours: true, affiliate: true }],
   },
   transcribe: {
     note: 'Your own Whisper costs nothing to run. These are the hosted services we recommend.',
@@ -23,7 +23,7 @@ export const RECOMMENDED = Object.freeze({
     list: [
       { name: 'Claude', url: 'https://claude.com/', why: 'The model the call talks with, through a Claude login on the machine or an Anthropic API key.', ours: true, affiliate: false },
       { name: 'Deepgram', url: 'https://deepgram.com/', why: 'Hears the caller, typing up what they say as they speak.', ours: true, affiliate: false },
-      { name: 'ElevenLabs', url: 'https://elevenlabs.io/', why: 'The voice the agent speaks with.', ours: true, affiliate: false },
+      { name: 'ElevenLabs', url: 'https://try.elevenlabs.io/1eucvdb6n24c', why: 'The voice the agent speaks with.', ours: true, affiliate: true },
     ],
   },
 });
