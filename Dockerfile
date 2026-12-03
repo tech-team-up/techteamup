@@ -2,7 +2,7 @@
 # keep it on a volume. Build: docker build -t techteamup --build-arg TTU_VERSION=$(git rev-parse --short HEAD) .
 # The SQLite extension that keeps long values in the app's own cache (src/cachedreads.js) is compiled
 # in a stage with a compiler, so the image itself stays compiler-free.
-FROM node:22-bookworm AS native
+FROM node:23-bookworm AS native
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error
@@ -10,7 +10,7 @@ COPY native ./native
 RUN mkdir -p build \
  && cc -O2 -shared -fPIC -I node_modules/better-sqlite3/deps/sqlite3 -o build/cachedreads.so native/cachedreads.c
 
-FROM node:22-bookworm-slim
+FROM node:23-bookworm-slim
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
