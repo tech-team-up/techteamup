@@ -241,6 +241,7 @@ const I = {
   flow: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="15.5" width="7" height="5" rx="1.5"/><path d="M7 8.5V12a2.5 2.5 0 0 0 2.5 2.5H17v1"/><path d="M10.5 6h6A2.5 2.5 0 0 1 19 8.5V11"/></svg>',
   external: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>',
   clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.75"/><path d="M4.75 19.5a7.25 7.25 0 0 1 14.5 0"/></svg>',
   sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></svg>',
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>',
   music: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></svg>',
@@ -513,12 +514,18 @@ export function holdDialog(h, nowMs = Date.now()) {
 export const holdParts = (h, nowMs = Date.now()) => ({ side: holdSwitch(h, nowMs), menu: holdMenuItem(h), strip: holdStrip(h, nowMs), dlg: holdDialog(h, nowMs) });
 
 const brandMark = () => '<img class="mark" src="/static/brand/ttu-icon.svg" alt="" width="30" height="30">';
-// The account menu: theme, and log out when signed in.
-// role: an admin also gets People; a member has no account-wide Settings.
-const themeMenu = (signedIn, errors = false, hold = null, role = 'admin') =>
-  `<details class="theme-menu"><summary aria-label="Account and theme">${I.sun}<span class="theme-label">${signedIn ? 'Account' : 'Theme'}</span></summary><div class="menu" popover="manual" role="group" aria-label="Theme">${['light', 'dark', 'system']
-    .map((t) => `<button type="button" data-theme-set="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`)
-    .join('')}${hold ? holdMenuItem(hold) : ''}${signedIn ? `<a href="/settings" class="menu-sep menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${errors ? `<a href="/errors" class="${signedIn ? '' : 'menu-sep '}menu-link">Errors</a>` : ''}${signedIn ? `<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>` : ''}</div></details>`;
+// The account menu: My settings, Admin settings, Errors, the phone's Hold all work, Log out.
+// Nothing about looks: the app follows the device's light or dark mode unless a choice is saved
+// in My settings > Appearance (THEMES below, applied before first paint by themeBoot).
+// role: an admin also gets Admin settings; a member has no account-wide settings.
+const accountMenu = (signedIn, errors = false, hold = null, role = 'admin') => {
+  const items = `${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
+  if (!items) return '';
+  const label = signedIn ? 'Account' : 'Menu';
+  return `<details class="account-menu"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span></summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
+};
+// Light or dark, kept on each device (localStorage 'theme'); 'system' = match the device.
+export const THEMES = [['system', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']];
 
 // Sets the saved theme before first paint, so the page never flashes the wrong one. The page's one
 // inline script: it carries this response's nonce (csp.js), the only way an inline script runs.
@@ -582,11 +589,11 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
       ${allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc(names.assistant)}</span>`)}`}
     </nav>
     ${sideTags(nav, filter, active)}
-    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${themeMenu(nav.signedIn, nav.errors, null, nav.role)}</div>
+    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role)}</div>
   </aside>
   <div class="col-resize" data-resize="side" role="separator" aria-orientation="vertical" aria-label="Sidebar width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>
   ${wide ? '' : '<div class="col-resize" data-resize="list" role="separator" aria-orientation="vertical" aria-label="Task list width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>'}
-  <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.role === 'member' ? '' : topLinks(active, q)}${themeMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
+  <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.role === 'member' ? '' : topLinks(active, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
   ${nav.signedIn ? holdStrip(nav.hold) : ''}
   ${chipsHtml}
   ${body}
@@ -2052,6 +2059,10 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
       <label class="set-field">Your name<input name="name" value="${esc(me.name || me.label || '')}" maxlength="60" autocomplete="name"></label>
       <p class="set-note">Signed in as ${esc(me.email)}${me.role === 'admin' ? ' (admin)' : ''}.</p>
     </section>` : ''}
+    <section class="set-card" aria-labelledby="set-look-h"><h2 class="sec-h" id="set-look-h">Appearance</h2>
+      <fieldset class="set-group"><legend>Light or dark</legend><div class="set-radios">${THEMES.map(([k, l]) => `<label class="set-check"><input type="radio" name="theme" value="${k}" data-theme-set="${k}"${k === 'system' ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>
+      <p class="set-note">Changes straight away, just on this device.</p>
+    </section>
     <section class="set-card" aria-labelledby="set-alerts-h"><h2 class="sec-h" id="set-alerts-h">Alerts</h2>
       <fieldset class="set-group"><legend>Tell me when</legend><div class="set-radios">${Object.entries(kinds).map(([k, l]) => `<label class="set-check"><input type="checkbox" name="alert_${esc(k)}" value="1"${prefs.alerts[k] ? ' checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div></fieldset>
       <p class="set-note">Urgent requests (a code or a confirm-now) always reach you. ${deviceLine}</p>

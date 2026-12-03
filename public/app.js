@@ -628,22 +628,23 @@ document.addEventListener('visibilitychange', () => !document.hidden && refreshR
 // The "Now:" line moves with the assistant's steps; keep it current while anything is live.
 setInterval(() => document.querySelector('[data-live-list] .is-live') && refreshLive(), 15000);
 
-// Theme: Light, Dark or System (default), remembered on this device.
+// Theme: matches the device unless Light or Dark is picked in My settings > Appearance,
+// remembered on this device (the page applies it before first paint, views.js themeBoot).
 function applyTheme(t) {
   if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
   else delete document.documentElement.dataset.theme;
-  document.querySelectorAll('[data-theme-set]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeSet === (t || 'system'))));
+  document.querySelectorAll('input[data-theme-set]').forEach((r) => (r.checked = r.value === (t || 'system')));
 }
 applyTheme(localStorage.getItem('theme') || 'system');
+document.addEventListener('change', (e) => {
+  const r = e.target.closest?.('input[data-theme-set]');
+  if (!r || !r.checked) return;
+  if (r.value === 'light' || r.value === 'dark') localStorage.setItem('theme', r.value);
+  else localStorage.removeItem('theme');
+  applyTheme(r.value);
+});
 document.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-theme-set]');
-  if (b) {
-    localStorage.setItem('theme', b.dataset.themeSet);
-    applyTheme(b.dataset.themeSet);
-    b.closest('details').open = false;
-    return;
-  }
-  document.querySelectorAll('details.theme-menu[open]').forEach((d) => !d.contains(e.target) && (d.open = false));
+  document.querySelectorAll('details.account-menu[open]').forEach((d) => !d.contains(e.target) && (d.open = false));
 });
 
 // Desktop: the sidebar folds to a slim strip (logo, Inbox, Routines, account) and back,
@@ -1749,7 +1750,7 @@ document.addEventListener('click', (e) => {
   const open = e.target.closest('[data-hold-open]');
   if (open) {
     e.preventDefault();
-    document.querySelectorAll('details.theme-menu[open]').forEach((d) => (d.open = false));
+    document.querySelectorAll('details.account-menu[open]').forEach((d) => (d.open = false));
     const d = holdDlg();
     if (!d) return;
     d.querySelector('.hold-err')?.setAttribute('hidden', '');

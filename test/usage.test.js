@@ -148,9 +148,9 @@ test('the indicator sits just above Account in the sidebar and before Account in
   const nav = { tags: [], counts: { total: 0, byTag: {} }, signedIn: true, errors: false, usage: sanitise(HOST) };
   const html = layout({ title: 'Inbox', page: 'home', nav });
   const foot = html.match(/<div class="side-foot">([\s\S]*?)<\/div><\/details><\/div>/)[1];
-  assert.ok(foot.indexOf('class="usage') < foot.indexOf('class="theme-menu"'), 'usage comes before Account in the sidebar foot');
+  assert.ok(foot.indexOf('class="usage') < foot.indexOf('class="account-menu"'), 'usage comes before Account in the sidebar foot');
   const top = html.match(/<nav class="top-actions">([\s\S]*?)<\/nav><\/header>/)[1];
-  assert.ok(top.indexOf('class="usage') > -1 && top.indexOf('class="usage') < top.indexOf('class="theme-menu"'));
+  assert.ok(top.indexOf('class="usage') > -1 && top.indexOf('class="usage') < top.indexOf('class="account-menu"'));
   // Signed out (login page frame): no usage at all.
   assert.doesNotMatch(layout({ title: 'x', page: 'home', nav: { ...nav, signedIn: false } }), /class="usage/);
 });

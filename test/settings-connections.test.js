@@ -302,7 +302,7 @@ test('a member\'s My settings and an admin\'s Admin settings over the web; keys 
   // People keeps its old address; Account menu has both levels.
   assert.equal((await fetch(`${base}/people`, { redirect: 'manual', headers: { cookie: oc } })).headers.get('location'), '/admin/people');
   html = await page(oc, '/');
-  assert.match(html, /href="\/settings" class="menu-sep menu-link">My settings/);
+  assert.match(html, /href="\/settings" class="menu-link">My settings/);
   assert.match(html, /href="\/admin" class="menu-link">Admin settings/);
 });
 

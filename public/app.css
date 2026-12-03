@@ -207,16 +207,15 @@ button.icon-btn[data-call] svg { width: 20px; height: 20px; fill: none; stroke: 
 .text-btn { display: grid; place-items: center; height: 40px; padding: 0 10px; border-radius: 10px; color: var(--ink-2); font-weight: 600; font-size: 14.5px; }
 .text-btn:hover { background: var(--line-2); text-decoration: none; }
 
-/* Theme menu: one small control. */
-.theme-menu { position: relative; }
-.theme-menu > summary { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; border-radius: 10px; color: var(--ink-2); cursor: pointer; list-style: none; }
-.theme-menu > summary::-webkit-details-marker { display: none; }
-.theme-menu > summary:hover { background: var(--line-2); }
-.top .theme-label { display: none; }
+/* Account menu: one small control. */
+.account-menu { position: relative; }
+.account-menu > summary { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; border-radius: 10px; color: var(--ink-2); cursor: pointer; list-style: none; }
+.account-menu > summary::-webkit-details-marker { display: none; }
+.account-menu > summary:hover { background: var(--line-2); }
+.top .account-label { display: none; }
 .menu { position: absolute; right: 0; top: 44px; z-index: 20; display: flex; flex-direction: column; min-width: 140px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); box-shadow: var(--shadow); }
 .menu button { padding: 8px 10px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; color: var(--ink); }
 .menu button:hover { background: var(--line-2); }
-.menu button[aria-pressed='true'] { background: var(--select); color: var(--cyan-ink); font-weight: 600; }
 
 .chips { position: relative; background: var(--surface); border-bottom: 1px solid var(--line); }
 .chips-in { display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
@@ -793,11 +792,11 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
   :root[data-side='hidden'] .side { align-items: center; padding-left: 8px; padding-right: 8px; overflow: visible; }
   :root[data-side='hidden'] .side-top { flex-direction: column; gap: 6px; }
   :root[data-side='hidden'] .side .logo { padding: 0; }
-  :root[data-side='hidden'] .side .word, :root[data-side='hidden'] .side .nav-label, :root[data-side='hidden'] .side .theme-label,
+  :root[data-side='hidden'] .side .word, :root[data-side='hidden'] .side .nav-label, :root[data-side='hidden'] .side .account-label,
   :root[data-side='hidden'] .side > .side-h, :root[data-side='hidden'] .side > .side-nav:not(.main-nav), :root[data-side='hidden'] .side > .side-more { display: none; }
   :root[data-side='hidden'] .main-nav .nav-item { position: relative; justify-content: center; width: 44px; height: 40px; padding: 0; }
   :root[data-side='hidden'] .main-nav .count { position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 4px; font-size: 11px; line-height: 17px; }
-  :root[data-side='hidden'] .side-foot .theme-menu > summary { padding: 0 12px; }
+  :root[data-side='hidden'] .side-foot .account-menu > summary { padding: 0 12px; }
 }
 @media (min-width: 2200px) {
   .app { grid-template-columns: var(--side-w, 248px) var(--list-w, minmax(360px, 880px)) 1fr; }
@@ -834,7 +833,7 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
   .filters .clear { margin-left: 4px; color: var(--muted); }
 
   .side-foot { margin-top: auto; padding-top: 16px; }
-    .side-foot .theme-menu > summary { color: var(--muted); font-size: 14px; }
+    .side-foot .account-menu > summary { color: var(--muted); font-size: 14px; }
   .col-list { display: flex; flex-direction: column; padding: 20px 20px 0; border-right: 1px solid var(--line); overflow-y: auto; background: var(--bg); }
   .p-task .col-list { display: flex; }
   [data-live-list] > .search { display: block; }
@@ -1223,14 +1222,14 @@ body.viewing .fbt-tab { display: none !important; }
   .top .usage > summary { padding: 0 clamp(2px, 0.8vw, 8px); }
   .top .text-btn { padding: 0 clamp(4px, 1.5vw, 10px); font-size: clamp(13.5px, 3.6vw, 14.5px); }
   .top .icon-btn { width: clamp(36px, 9.6vw, 40px); }
-  .top .theme-menu > summary { padding: 0 clamp(6px, 2vw, 10px); }
+  .top .account-menu > summary { padding: 0 clamp(6px, 2vw, 10px); }
 }
 @media (max-width: 340px) {
   .top { padding-left: 6px; padding-right: 6px; }
   .top .usage > summary { padding: 0 1px; }
   .top .text-btn { padding: 0 3px; font-size: 12.5px; }
   .top .icon-btn { width: 32px; }
-  .top .theme-menu > summary { padding: 0 3px; }
+  .top .account-menu > summary { padding: 0 3px; }
 }
 @media (min-width: 1100px) {
   /* The foot (usage + Account) stays in view when the tag list is longer than the screen. */
