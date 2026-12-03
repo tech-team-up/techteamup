@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appClock } from './clock.js';
+import { appClock, localeString } from './clock.js';
 
 export const ERRORS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS error_groups (
@@ -95,7 +95,7 @@ export function fingerprint({ source, kind, message, stack, where }) {
 }
 
 const ukTime = (ms) =>
-  ms ? `${new Date(ms).toLocaleString('en-GB', { timeZone: appClock.zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).replace(',', '')} ${appClock.label}` : null;
+  ms ? `${localeString(ms, 'en-GB', { timeZone: appClock.zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).replace(',', '')} ${appClock.label}` : null;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 

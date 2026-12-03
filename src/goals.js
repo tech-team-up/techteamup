@@ -1,4 +1,4 @@
-import { appClock } from './clock.js';
+import { appClock, localeDate } from './clock.js';
 // Goals and the scorecard: each workspace's strategy, top down, the way Dr Tamer Shahin,
 // EOS and OKRs lay it out. Values, vision and the strategy itself (its few choices) are words on the
 // strategy row (src/strategy.js). The goals sit under them: 3 years, then 1 year, then this quarter,
@@ -190,7 +190,7 @@ export function scorecardSet(db, brandId, a) {
     unit: text(a, have, 'unit'),
     target: num(a.target, 'target') !== undefined ? num(a.target, 'target') : have?.target ?? null,
     current: num(a.current, 'current') !== undefined ? num(a.current, 'current') : have?.current ?? null,
-    as_of: day(a.as_of, 'as_of') !== undefined ? day(a.as_of, 'as_of') : a.current !== undefined ? new Date(at).toLocaleDateString('en-CA', { timeZone: appClock.zone }) : have?.as_of ?? null,
+    as_of: day(a.as_of, 'as_of') !== undefined ? day(a.as_of, 'as_of') : a.current !== undefined ? localeDate(at, 'en-CA', { timeZone: appClock.zone }) : have?.as_of ?? null,
     source: text(a, have, 'source'),
   };
   if (have) {

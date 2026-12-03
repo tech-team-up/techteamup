@@ -1,4 +1,4 @@
-import { appClock, zoned } from './clock.js';
+import { appClock, zoned, localeDate } from './clock.js';
 // Snooze: a task waiting on the owner (a question, or work ready for review) leaves Needs you
 // until the next morning, UK time, then comes back on its own and alerts again.
 export const WAKE_HOUR = 8;
@@ -42,6 +42,6 @@ export function snoozeLabel(until, nowMs = Date.now()) {
   const b = parts(until);
   const days = Math.round((Date.UTC(b.year, b.month - 1, b.day) - Date.UTC(a.year, a.month - 1, a.day)) / DAY);
   const time = `${b.hour % 12 || 12}${b.minute ? `:${String(b.minute).padStart(2, '0')}` : ''}${b.hour < 12 ? 'am' : 'pm'}`;
-  const day = days <= 0 ? 'today' : days === 1 ? 'tomorrow' : new Date(until).toLocaleDateString('en-GB', { timeZone: appClock.zone, weekday: 'long' });
+  const day = days <= 0 ? 'today' : days === 1 ? 'tomorrow' : localeDate(until, 'en-GB', { timeZone: appClock.zone, weekday: 'long' });
   return `Snoozed until ${time} ${day}`;
 }

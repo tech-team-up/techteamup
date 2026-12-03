@@ -12,7 +12,7 @@
 // kept with the owner's own words, so the history of the thinking survives.
 import { closestBrandsAndProjects, GROUP_WORDS, resolveBrandName } from './lookup.js';
 import { goalLine, goalsOf, HORIZON_LABELS, scorecardOf, setupGoals, UPKEEP_LABEL } from './goals.js';
-import { appClock } from './clock.js';
+import { appClock, formatter } from './clock.js';
 
 export const STRATEGY_MAX = 6000;
 // rules: the owner's working rules, word for word, each under the process step it governs (a step's own sop
@@ -186,7 +186,7 @@ export function strategiesFor(db, task, { all = false } = {}) {
   return [GROUP, ...brandsOf(db, task)].map((id) => getStrategy(db, id)).filter(Boolean);
 }
 
-const ukDate = (ms) => new Intl.DateTimeFormat('en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ms));
+const ukDate = (ms) => formatter('en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ms));
 
 // One strategy as run instructions: its parts in order, then its goals and scorecard.
 export function strategyText(s) {

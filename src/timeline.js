@@ -603,7 +603,48 @@ export function transcriptFiles(messages) {
 
 // A transcript's files (as transcriptFiles) and what its calls wrote (madeIn), so files made in one
 // transcript (a helper's) and only listed in another (the task's) can be told apart.
+// Worked out once per transcript as it stands: a task's card strip asks on every view, live refresh,
+// run end and helper change, for the task and each of its helpers, and parsing a long history again
+// each time was 6-7% of the app's only thread and its 1-2 s freezes (SYS-1363). The history is read
+// fresh each time (new arrays), so it is known by its content: row count, first and last rows and the
+// total length of what they say (rows are only ever added, or the whole history rewritten). Callers
+// get their own copies of the file entries (unlookMade marks them).
+const WORK_HELD = 300;
+const works = new Map();
+const sizeOf = (v) => (typeof v === 'string' ? v.length : Array.isArray(v) ? v.length : v ? 1 : 0);
+export function transcriptKey(messages) {
+  const n = messages.length;
+  if (!n) return '0';
+  let size = 0;
+  for (const m of messages) size += sizeOf(m?.content);
+  const a = messages[0] || {};
+  const z = messages[n - 1] || {};
+  return `${n}|${a.id ?? ''}|${a.timestamp ?? ''}|${sizeOf(a.content)}|${z.id ?? ''}|${z.timestamp ?? ''}|${z.role ?? ''}|${sizeOf(z.tool_calls)}|${size}`;
+}
+// A transcript's entries (parseTranscript, default options) for readers that only look at them, worked
+// out once per transcript as it stands (transcriptKey). A voice call polls its task's replies every few
+// seconds and each poll parsed the whole history again, up to three times (SYS-1363, 1.5 s freezes).
+// Shared: never change what it returns.
+const parsed = new Map();
+export function parsedTranscript(messages) {
+  const key = transcriptKey(messages || []);
+  let e = parsed.get(key);
+  if (e) parsed.delete(key);
+  else e = parseTranscript(messages || []);
+  parsed.set(key, e);
+  if (parsed.size > WORK_HELD) parsed.delete(parsed.keys().next().value);
+  return e;
+}
 export function transcriptWork(messages) {
+  const key = transcriptKey(messages);
+  let w = works.get(key);
+  if (w) works.delete(key);
+  else w = workOf(messages);
+  works.set(key, w);
+  if (works.size > WORK_HELD) works.delete(works.keys().next().value);
+  return { files: w.files.map((f) => ({ ...f })), made: w.made };
+}
+function workOf(messages) {
   const entries = parseTranscript(messages);
   const files = [];
   for (const e of entries) {

@@ -14,7 +14,7 @@ import { dayLabel, fullStamp, stamp, timeTag, until } from '../public/when.js';
 import { resultsHtml } from '../public/searchrows.js';
 import { isAgent, isMainAgent, isOwnerWho } from './processes.js';
 import { isSelfAgent } from './self.js';
-import { appClock, zoned } from './clock.js';
+import { appClock, zoned, localeDate, localeNumber, localeTime } from './clock.js';
 import { nonceAttr } from './csp.js';
 
 
@@ -370,11 +370,11 @@ export function resetText(iso, nowMs = Date.now()) {
   if (!iso) return '';
   // To the nearest minute: limits reset on the hour, reported as e.g. 19:59:59.
   const ms = Math.round(Date.parse(iso) / 60_000) * 60_000;
-  const t = new Date(ms).toLocaleTimeString('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' });
+  const t = localeTime(ms, 'en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' });
   const day = dayLabel(ms, nowMs);
   if (day === 'Today') return t;
   if (day === 'Tomorrow') return `tomorrow ${t}`;
-  return `${new Date(ms).toLocaleDateString('en-GB', { timeZone: appClock.zone, weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')} ${t}`;
+  return `${localeDate(ms, 'en-GB', { timeZone: appClock.zone, weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')} ${t}`;
 }
 // "claude-opus-5-5" -> "Opus 5.5", "gpt-6-astra" -> "GPT-6 Astra".
 export function usageModelName(m) {
@@ -391,9 +391,9 @@ export function resetShort(iso, nowMs = Date.now()) {
   if (!iso) return '';
   const ms = Math.round(Date.parse(iso) / 60_000) * 60_000;
   if (ms - nowMs > 6.5 * 86_400_000 || ms < nowMs - 86_400_000) return resetText(iso, nowMs);
-  const t = new Date(ms).toLocaleTimeString('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' });
+  const t = localeTime(ms, 'en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' });
   if (dayLabel(ms, nowMs) === 'Today') return `today ${t}`;
-  return `${new Date(ms).toLocaleDateString('en-GB', { timeZone: appClock.zone, weekday: 'short' })} ${t}`;
+  return `${localeDate(ms, 'en-GB', { timeZone: appClock.zone, weekday: 'short' })} ${t}`;
 }
 const pctLeft = (n) => `${Math.round(n)}%`;
 const lvl = (n) => (n == null ? '' : n <= 10 ? ' lvl-low' : n <= 25 ? ' lvl-mid' : '');
@@ -2271,25 +2271,25 @@ export function errorPage({ group: g, events }) {
 export function shortDay(ms, nowMs = Date.now()) {
   const d = dayLabel(ms, nowMs);
   if (d === 'Today' || d === 'Tomorrow') return d;
-  const y = (x) => new Date(x).toLocaleDateString('en-GB', { timeZone: appClock.zone, year: 'numeric' });
-  return new Date(ms).toLocaleDateString('en-GB', { timeZone: appClock.zone, weekday: 'short', day: 'numeric', month: 'short', ...(y(ms) === y(nowMs) ? {} : { year: 'numeric' }) }).replace(',', '');
+  const y = (x) => localeDate(x, 'en-GB', { timeZone: appClock.zone, year: 'numeric' });
+  return localeDate(ms, 'en-GB', { timeZone: appClock.zone, weekday: 'short', day: 'numeric', month: 'short', ...(y(ms) === y(nowMs) ? {} : { year: 'numeric' }) }).replace(',', '');
 }
 // A coming item's when: the day, and the time where there is one.
 const comingWhen = (it, nowMs) => `${shortDay(it.at, nowMs)}${it.kind === 'routine' || it.time ? ` ${hmOf(it.at)}` : ''}`;
 // The same in the Coming up date column: day and time as two parts (side by side on a computer, stacked on a phone).
 const comingWhenHtml = (it, nowMs) => `<span class="ov-d">${esc(shortDay(it.at, nowMs))}</span>${it.kind === 'routine' || it.time ? `<span class="ov-tm">${esc(hmOf(it.at))}</span>` : ''}`;
-const hmOf = (ms) => new Date(ms).toLocaleTimeString('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' });
+const hmOf = (ms) => localeTime(ms, 'en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' });
 const dayMonth = (date, nowMs) => {
   const ms = Date.parse(`${date}T12:00:00Z`);
-  const y = (x) => new Date(x).toLocaleDateString('en-GB', { timeZone: appClock.zone, year: 'numeric' });
-  return new Date(ms).toLocaleDateString('en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', ...(y(ms) === y(nowMs) ? {} : { year: 'numeric' }) });
+  const y = (x) => localeDate(x, 'en-GB', { timeZone: appClock.zone, year: 'numeric' });
+  return localeDate(ms, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', ...(y(ms) === y(nowMs) ? {} : { year: 'numeric' }) });
 };
 
 // "Ongoing", "Ends 5 Nov" (or "Ended …"), or nothing for a time-bound one with no date yet.
 export function projectKind(p, nowMs = Date.now()) {
   if (p.ongoing) return 'Ongoing';
   if (!p.ends_on) return '';
-  const past = p.ends_on < new Date(nowMs).toLocaleDateString('en-CA', { timeZone: appClock.zone });
+  const past = p.ends_on < localeDate(nowMs, 'en-CA', { timeZone: appClock.zone });
   return `${past ? 'Ended' : 'Ends'} ${dayMonth(p.ends_on, nowMs)}`;
 }
 
@@ -2362,7 +2362,7 @@ export function strategyBox(s, { label = 'Strategy', open = false } = {}) {
 }
 
 // --- Goals ---------------------------------------------------------------------------
-const gnum = (n, unit) => (n == null ? '' : `${Number(n).toLocaleString('en-GB', { maximumFractionDigits: 2 })}${unit ? (/^[£$€]$/.test(unit) ? '' : ` ${esc(unit)}`) : ''}`);
+const gnum = (n, unit) => (n == null ? '' : `${localeNumber(Number(n), 'en-GB', { maximumFractionDigits: 2 })}${unit ? (/^[£$€]$/.test(unit) ? '' : ` ${esc(unit)}`) : ''}`);
 const gmoney = (n, unit) => (/^[£$€]$/.test(unit || '') ? `${esc(unit)}${gnum(n)}` : gnum(n, unit));
 // "19 of 40 orders (from 12)": the figure now, the target and where it started, so the percentage
 // (measured from the start, not from zero) reads true.
@@ -2376,7 +2376,7 @@ const goalNow = (g) => {
   if (g.current == null) return ` <span class="g-now">Not measured yet · target ${full(g.target)}${g.baseline != null ? ` from ${bare(g.baseline)}` : ''}</span>`;
   return ` <span class="g-now">${pctU ? `${bare(g.current)} now, target ${full(g.target)}` : `${bare(g.current)} of ${full(g.target)}`}${g.baseline != null && g.baseline !== 0 && g.baseline !== g.current ? ` (from ${bare(g.baseline)})` : ''}</span>`;
 };
-const dueText = (g, nowMs) => (g.due_on ? `by ${new Date(`${g.due_on}T12:00:00Z`).toLocaleDateString('en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', ...(g.due_on.slice(0, 4) === new Date(nowMs).toLocaleDateString('en-CA', { timeZone: appClock.zone }).slice(0, 4) ? {} : { year: 'numeric' }) })}` : '');
+const dueText = (g, nowMs) => (g.due_on ? `by ${localeDate(`${g.due_on}T12:00:00Z`, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', ...(g.due_on.slice(0, 4) === localeDate(nowMs, 'en-CA', { timeZone: appClock.zone }).slice(0, 4) ? {} : { year: 'numeric' }) })}` : '');
 function goalRowHtml(g, nowMs) {
   const pct = g.progress == null ? (g.target != null ? 0 : null) : Math.round(g.progress * 100);
   const work = [g.open_tasks ? plural(g.open_tasks, 'open task', 'open tasks') : '', g.routines ? plural(g.routines, 'routine', 'routines') : ''].filter(Boolean).join(' · ');

@@ -4,7 +4,7 @@ import { esc, money } from './views.js';
 import { agentName, claudeAccountName } from './runs.js';
 import { CATEGORIES, CATEGORY_NOTES, RUN_KINDS, TTU_START_DAY } from './tokens.js';
 import { routineHref } from './links.js';
-import { appClock } from './clock.js';
+import { appClock, localeDate, localeTime } from './clock.js';
 
 export const PERIODS = [
   [1, 'Today'],
@@ -37,7 +37,7 @@ const num = (n) => Math.round(Number(n) || 0).toLocaleString('en-GB');
 const ctxPer = (r) => ((r.input || 0) + (r.cache_read || 0) + (r.cache_write || 0)) / Math.max(1, r.calls || 0);
 const dayLabel = (d, weekly) => {
   const dt = new Date(`${d}T12:00:00Z`);
-  const s = dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const s = localeDate(dt, 'en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   return weekly ? `w/c ${s}` : s;
 };
 export function modelLabel(k) {
@@ -238,7 +238,7 @@ export function tokenUsagePage(r, { syncedAt = null, ledgerStart = null, enabled
       })
     : '';
   const unpriced = (r.unpriced || []).filter((x) => x.tokens > 0);
-  const synced = syncedAt ? `Updated ${new Date(syncedAt).toLocaleTimeString('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' })}` : 'Not read yet';
+  const synced = syncedAt ? `Updated ${localeTime(syncedAt, 'en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' })}` : 'Not read yet';
   return `<div class="widepage tu">
 <h1 class="headline">Usage</h1>
 <p class="tu-lede">${esc(synced)}</p>
@@ -253,7 +253,7 @@ ${wasteCards(r)}
 <div class="tu-two">${work}${aux}</div>
 <div class="tu-two">${agents}${accounts}</div>
 <div class="tu-two">${models}${runs}</div>
-<section class="tu-card"><h2 class="sec-h">How to read this</h2><p class="tu-note"><b>Cost</b> is what the same use would cost at API list prices, each token type at its model’s own price (Claude at Anthropic’s, Codex models at OpenAI’s). The plans are subscriptions, so it is not a bill: it is the fairest single figure for comparing work across models and accounts.${unpriced.length ? ` Not counted (no list price): ${unpriced.map((x) => `${esc(modelLabel(x.k))} ${fmtTok(x.tokens)} tokens`).join(', ')}.` : ''} <b>Context</b> is the conversation sent with each step: long runs re-send all of it every step, mostly from cache.</p><p class="tu-note">Step-level ledger since ${ledgerStart ? esc(new Date(ledgerStart * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: appClock.zone })) : 'it starts'}; earlier days are apportioned from Hermes' per-session totals.</p></section>
+<section class="tu-card"><h2 class="sec-h">How to read this</h2><p class="tu-note"><b>Cost</b> is what the same use would cost at API list prices, each token type at its model’s own price (Claude at Anthropic’s, Codex models at OpenAI’s). The plans are subscriptions, so it is not a bill: it is the fairest single figure for comparing work across models and accounts.${unpriced.length ? ` Not counted (no list price): ${unpriced.map((x) => `${esc(modelLabel(x.k))} ${fmtTok(x.tokens)} tokens`).join(', ')}.` : ''} <b>Context</b> is the conversation sent with each step: long runs re-send all of it every step, mostly from cache.</p><p class="tu-note">Step-level ledger since ${ledgerStart ? esc(localeDate(ledgerStart * 1000, 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: appClock.zone })) : 'it starts'}; earlier days are apportioned from Hermes' per-session totals.</p></section>
 ${baselineHtml(r)}
 </div>`;
 }

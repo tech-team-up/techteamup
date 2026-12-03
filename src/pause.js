@@ -5,7 +5,7 @@
 // starts while it is held. Stored as an overlay on the task's status (paused_at, paused_until,
 // paused_note), like a snooze, so the status and any question stay as they were.
 import { WAKE_HOUR, ukParts, ukToMs } from './snooze.js';
-import { appClock } from './clock.js';
+import { appClock, localeDate } from './clock.js';
 
 const DAY = 86400_000;
 export const HOUR = 3600_000;
@@ -33,7 +33,7 @@ export function ukWhen(ms, nowMs = Date.now()) {
   const days = Math.round((Date.UTC(b.year, b.month - 1, b.day) - Date.UTC(a.year, a.month - 1, a.day)) / DAY);
   if (days === 0) return `today ${clock(ms)}`;
   if (days === 1) return `tomorrow ${clock(ms)}`;
-  const d = new Date(ms).toLocaleDateString('en-GB', { timeZone: appClock.zone, weekday: 'short', day: 'numeric', month: 'short' });
+  const d = localeDate(ms, 'en-GB', { timeZone: appClock.zone, weekday: 'short', day: 'numeric', month: 'short' });
   return `${d.replace(',', '')} ${clock(ms)}`;
 }
 
