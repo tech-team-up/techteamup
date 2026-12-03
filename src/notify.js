@@ -1,4 +1,4 @@
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { alertText, needsLine } from './telegram.js';
 import { plainText } from './views.js';
 import { isSnoozed } from './snooze.js';
