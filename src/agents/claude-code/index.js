@@ -38,8 +38,8 @@ export async function loadClaudeSdk() {
 }
 
 export const PERMISSION_CHOICES = [
-  ['edits', 'Read anything and edit files in its working folder'],
-  ['full', 'Anything, including running commands'],
+  ['edits', 'Edit files in its folder'],
+  ['full', 'Anything, commands too'],
 ];
 
 // Settings as the client takes them, from a saved connection ({ url, key, mode }).
@@ -53,11 +53,11 @@ const settingsOf = (cfg, env, dataDir) => ({
 // beside the database and the sign-in already on this machine. No env names are read into it, so
 // a new install is never connected before its owner says so.
 export const CLAUDE_CODE_CONNECTION = Object.freeze({
-  needs: 'Claude Code installed on this machine and signed in',
+  needs: 'Claude Code installed and signed in on the machine TechTeamUp runs on',
   fields: [
-    { name: 'url', label: 'Working folder', placeholder: 'Blank: a claude-code folder beside the database', help: "Where Claude Code works and keeps the files it makes. It is made if it isn't there. Leave it blank for a folder beside TechTeamUp's database." },
-    { name: 'key', label: 'Sign-in token', secret: true, help: 'Leave it blank to use the Claude Code sign-in already on this machine. Or run claude setup-token (it uses your Claude Pro or Max plan) and paste the token it gives, or paste an Anthropic API key.' },
-    { name: 'mode', label: 'Without asking, Claude Code may', type: 'select', default: 'edits', options: PERMISSION_CHOICES, help: "Nobody is there to say yes while it works, so anything else is refused and Claude says so in the task. Commands you have allowed in your own Claude Code settings still run. Full access can't be used when the app runs as root." },
+    { name: 'url', label: 'Working folder', placeholder: 'Blank: beside the database', help: "Where Claude Code works and keeps the files it makes, on the machine TechTeamUp runs on. It is made if it isn't there. Leave it blank for a claude-code folder beside TechTeamUp's database." },
+    { name: 'key', label: 'Sign-in token or API key', secret: true, help: 'Leave it blank to use the Claude Code sign-in already on the machine TechTeamUp runs on. Or run claude setup-token on any computer and paste the token it gives (it uses your Claude plan), or paste an Anthropic API key (paid per use).' },
+    { name: 'mode', label: 'Without asking, Claude Code may', type: 'select', default: 'edits', options: PERMISSION_CHOICES, help: "It works unattended, so nobody can say yes while it works. Edit files in its folder: it reads files and edits those in its working folder (Claude Code's acceptEdits mode). Anything: it also runs any command (bypassPermissions; not when the app runs as root). Whatever isn't allowed is refused and the task says so. Commands you allow in your own Claude Code settings still run." },
   ],
   // The SDK takes MCP servers and their headers per run: a member run's key goes as that run's bearer.
   runCredential: true,
