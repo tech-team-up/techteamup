@@ -7,7 +7,7 @@ import { hasControl, voiceTokenProblem } from './connections.js';
 import { names } from './names.js';
 import { itemAt, itemsOf, openSet } from './questions.js';
 import { callMoney } from './views.js';
-import { parseTranscript } from './timeline.js';
+import { parsedTranscript } from './timeline.js';
 import { getProcess, processIdOfChat } from './processes.js';
 import { appClock } from './clock.js';
 
@@ -82,7 +82,7 @@ export function migrateCalls(db) {
 // What the voice is told about the task: where it stands and the latest of its conversation.
 export function conversation(messages, { limit = RECENT } = {}) {
   const out = [];
-  for (const e of parseTranscript(messages || [])) {
+  for (const e of parsedTranscript(messages || [])) {
     if (e.kind === 'owner' && e.text) out.push({ who: e.via ? `${names.owner} (relayed from ${e.via})` : names.owner, text: clip(e.text.trim()) });
     else if (e.kind === 'assistant' && !e.silent && e.text) out.push({ who: names.assistant, text: clip(e.text.trim()) });
   }
@@ -91,7 +91,7 @@ export function conversation(messages, { limit = RECENT } = {}) {
 
 // The assistant's replies in the task after a time (ms): what the call reads out.
 export function repliesSince(messages, since) {
-  return parseTranscript(messages || [])
+  return parsedTranscript(messages || [])
     .filter((e) => e.kind === 'assistant' && !e.silent && e.text && (e.ts || 0) > since)
     .map((e) => ({ text: e.text.trim(), ts: e.ts }));
 }

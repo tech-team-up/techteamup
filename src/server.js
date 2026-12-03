@@ -123,6 +123,9 @@ export async function taskFiles({ db, adapter, workers }, task, messages = null)
   };
   for (const w of workers ? workers.list(task.id) : []) {
     if (w.kind === 'cron_job') continue;
+    // One transcript at a time with the event loop turning in between: helpers' histories already
+    // held answer at once, and a task with many helpers otherwise ran as one stretch (SYS-1363).
+    await new Promise((r) => setImmediate(r));
     const src = await workers.source(w).catch(() => null);
     if (!src) continue;
     if (ref === undefined) ref = db.prepare('SELECT ref FROM tasks WHERE id = ?').get(task.id)?.ref || null;
@@ -190,13 +193,30 @@ export function beforeRun(messages, startedAt) {
   return messages.filter((m) => !m.timestamp || m.timestamp * 1000 < startedAt);
 }
 
-export async function updateStrip({ db, adapter, files, workers, changed = null }, task, messages = null) {
-  if (!files?.enabled || !task) return;
+// One at a time per task: every view, live refresh, run end and helper change asks, and on a busy
+// task those asks came several at once, each reading every transcript again (SYS-1363). An ask while
+// one is going is folded into a single further pass with the newest ask's history, run once it ends.
+const stripping = new Map();
+export function updateStrip(ctx, task, messages = null) {
+  if (!ctx?.files?.enabled || !task) return Promise.resolve();
+  const going = stripping.get(task.id);
+  if (going) {
+    going.next = { ctx, task, messages };
+    return (going.after ||= going.done.catch(() => {}).then(() => updateStrip(going.next.ctx, going.next.task, going.next.messages)));
+  }
+  const s = { done: null, next: null, after: null };
+  s.done = stripOnce(ctx, task, messages).finally(() => stripping.get(task.id) === s && stripping.delete(task.id));
+  stripping.set(task.id, s);
+  return s.done;
+}
+async function stripOnce({ db, adapter, files, workers, changed = null }, task, messages) {
   const ids = await files.latestImages(await taskFiles({ db, adapter, workers }, task, messages), task.id, task.ref);
   const json = ids.length ? JSON.stringify(ids) : null;
   // When the strip was last worked out, so a restart only looks again at tasks changed since.
   db.prepare('UPDATE tasks SET strip_at = ? WHERE id = ?').run(Date.now(), task.id);
-  if (json === (task.recent_files || null)) return;
+  // Compared with what is stored now: an earlier pass may have changed it since this task was read.
+  const stored = db.prepare('SELECT recent_files FROM tasks WHERE id = ?').get(task.id);
+  if (json === ((stored ? stored.recent_files : task.recent_files) || null)) return;
   db.prepare('UPDATE tasks SET recent_files = ? WHERE id = ?').run(json, task.id);
   // New thumbnails on the card: open lists refresh.
   changed?.(task.id);
@@ -296,12 +316,22 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.use((req, res, next) => {
     if (!/\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) return next();
     const send = res.send.bind(res);
+    // Compressed on libuv's thread pool: gzipSync here took ~100 ms of the app's only thread for
+    // a long task page and was part of its 1-2 s freezes (SYS-1363).
+    let compressing = false;
     res.send = (body) => {
+      if (compressing) return res;
       if (typeof body !== 'string' || body.length < 2048 || res.getHeader('Content-Encoding')) return send(body);
       if (!res.getHeader('Content-Type')) res.type('html');
-      res.setHeader('Content-Encoding', 'gzip');
-      res.vary('Accept-Encoding');
-      return send(zlib.gzipSync(body, { level: 6 }));
+      compressing = true;
+      zlib.gzip(body, { level: 6 }, (err, gz) => {
+        if (res.headersSent || res.writableEnded) return;
+        if (err) return send(body);
+        res.setHeader('Content-Encoding', 'gzip');
+        res.vary('Accept-Encoding');
+        send(gz);
+      });
+      return res;
     };
     next();
   });
@@ -453,7 +483,14 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const ids = (tasks.slots?.queue() || []).filter((w) => !w.routine).map((w) => w.taskId).filter(Number.isFinite);
     return ids.length ? listTasks(db, { tags: slugsOf(active), ids, limit: ids.length }) : [];
   };
-  const nowOf = (t) => (t.global_held_since ? null : t.status === 'working' || tasks.activeRun(t.id) ? tasks.currentStep(t.id) || (tasks.activeRun(t.id) ? 'getting started' : null) : null);
+  // going: the ids of tasks with a turn going, read once for a whole list (runningTaskIds) rather than
+  // once or twice per row (SYS-1363); without it, each task is looked up.
+  const nowOf = (t, going = null) => {
+    if (t.global_held_since) return null;
+    const run = going ? going.has(t.id) : !!tasks.activeRun(t.id);
+    return t.status === 'working' || run ? tasks.currentStep(t.id) || (run ? 'getting started' : null) : null;
+  };
+  const runningTaskIds = () => new Set(db.prepare("SELECT task_id FROM task_runs WHERE status = 'running'").all().map((r) => r.task_id));
 
   // Voice calls: the voice service's own API (its key, loopback).
   voice?.routes(app);
@@ -630,18 +667,23 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       counts.review = mineCounts.review;
     }
     const placeOf = linePlaces();
+    const going = runningTaskIds();
+    const rowNow = (t) => nowOf(t, going);
+    // Only a task with one of our scheduled checks attached can be parked on one (parkedOn): the rest
+    // skip its half-dozen lookups each.
+    const scheduled = new Set(db.prepare("SELECT DISTINCT task_id FROM workers WHERE kind = 'cron_job' AND status IN ('scheduled', 'running')").all().map((r) => r.task_id));
     // Parked on our own scheduled job: out of Working, into Upcoming at the time it picks up.
     const parked = [];
     groups.working = (groups.working || []).filter((t) => {
-      const p = t.global_held_since || tasks.activeRun(t.id) || placeOf(t) ? null : parkedOn(db, t.id);
+      const p = t.global_held_since || going.has(t.id) || !scheduled.has(t.id) || placeOf(t) ? null : parkedOn(db, t.id);
       if (p) parked.push({ ...t, parked: p });
       return !p;
     });
     counts.working = Math.max(0, (counts.working || 0) - parked.length);
     // A member's inbox: their tasks only, none of the account's routines or runs.
-    if (member()) return v.inboxHtml({ tabsShown: v.TABS, urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf, placeOf, lineRoutines: [], lineTasks: lineTasks(active), selected, active, routines: 0, upcoming: [], parked, runs: null });
+    if (member()) return v.inboxHtml({ tabsShown: v.TABS, urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf: rowNow, placeOf, lineRoutines: [], lineTasks: lineTasks(active), selected, active, routines: 0, upcoming: [], parked, runs: null });
     const routines = active.length ? routineRows(active).length : 0;
-    return v.inboxHtml({ urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf, placeOf, lineRoutines: lineRoutines(active), lineTasks: lineTasks(active), selected, active, routines, upcoming: upcomingRoutines(active), parked, runs: runsData(period, active) });
+    return v.inboxHtml({ urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf: rowNow, placeOf, lineRoutines: lineRoutines(active), lineTasks: lineTasks(active), selected, active, routines, upcoming: upcomingRoutines(active), parked, runs: runsData(period, active) });
   }
   // The Runs tab's period (Today / 7 days), remembered like the tab so live refreshes keep it.
   const periodOf = (p) => (p === '7d' ? '7d' : 'today');
@@ -703,9 +745,15 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     // the scheduler has running and other sessions active in the last few minutes, one row per owner.
     const waitingJobs = new Set((tasks.slots?.queue() || []).filter(w => w.routine).map(w => w.routine.jobId));
     const live = new Map();
-    for (const t of db.prepare("SELECT id FROM tasks WHERE status != 'done'").all()) {
-      const going = !!tasks.activeRun(t.id) || (workers ? workers.running(t.id).some(w => w.kind !== 'cron_job') : false);
-      if (!going || !ok(`task:${t.id}`)) continue;
+    // Tasks with a turn or a (non scheduled-check) worker going, read through the two small indexes of
+    // what is running, not one lookup per open task (two per task on every list render, SYS-1363).
+    const goingIds = db
+      .prepare(`SELECT task_id FROM task_runs WHERE status = 'running'${workers ? " UNION SELECT task_id FROM workers WHERE status = 'running' AND kind != 'cron_job'" : ''}`)
+      .all()
+      .map((r) => r.task_id);
+    const openGoing = goingIds.length ? db.prepare(`SELECT id FROM tasks WHERE status != 'done' AND id IN (${goingIds.map(() => '?').join(',')}) ORDER BY id`).all(...goingIds) : [];
+    for (const t of openGoing) {
+      if (!ok(`task:${t.id}`)) continue;
       live.set(`task:${t.id}`, { owner_kind: 'task', owner_id: t.id, owner_key: `task:${t.id}`, n: 0, started: null, cost: 0 });
     }
     for (const r of liveRuns(db, nowSec)) {

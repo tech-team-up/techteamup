@@ -14,7 +14,7 @@ import { findProject } from './projects.js';
 import { closestNames, lookupProject } from './lookup.js';
 import { routineHref } from './links.js';
 import { names } from './names.js';
-import { appClock } from './clock.js';
+import { appClock, formatter } from './clock.js';
 import { selfAgent } from './self.js';
 
 const now = () => Date.now();
@@ -217,7 +217,7 @@ const pad = (n) => String(n).padStart(2, '0');
 // Minutes the UK clock is ahead of UTC at a moment (0 in winter, 60 in summer).
 export function ukOffset(ms) {
   const d = new Date(ms);
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d);
+  const parts = formatter('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d);
   const h = Number(parts.find((p) => p.type === 'hour').value);
   const m = Number(parts.find((p) => p.type === 'minute').value);
   let diff = h * 60 + m - (d.getUTCHours() * 60 + d.getUTCMinutes());
@@ -233,8 +233,8 @@ const ukClock = (h, m, off) => {
 };
 const ukHour = (h, off) => pad((((h * 60 + off) % 1440) + 1440) % 1440 / 60 | 0);
 const listWords = (a) => (a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
-const ukDay = (ms) => new Intl.DateTimeFormat('en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ms));
-const ukTime = (ms) => new Intl.DateTimeFormat('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
+const ukDay = (ms) => formatter('en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ms));
+const ukTime = (ms) => formatter('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
 
 function dayWords(dom, mon, dow) {
   const months = mon === '*' ? null : nums(mon);
@@ -261,7 +261,7 @@ function dayWords(dom, mon, dow) {
 }
 
 const ukMinuteOfDay = (ms) => {
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms));
+  const parts = formatter('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms));
   return Number(parts.find((p) => p.type === 'hour').value) * 60 + Number(parts.find((p) => p.type === 'minute').value);
 };
 // Whether a cron field (*, n, a-b, lists, any of them /step) takes the value v.

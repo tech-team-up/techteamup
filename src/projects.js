@@ -7,7 +7,7 @@ import { notTest } from './testview.js';
 import { brandTag, cleanTagName, findBrand, findTag, getMeta, setMeta, slugify } from './db.js';
 import { GROUP, listStrategies, unknownBrand } from './strategy.js';
 import { isGroupWord } from './lookup.js';
-import { appClock } from './clock.js';
+import { appClock, formatter, localeDate } from './clock.js';
 
 export const PROJECT_STATUSES = ['open', 'review', 'finished'];
 export const OTHER = 'Other'; // each brand's catch-all for one-off tasks
@@ -184,14 +184,14 @@ export function fileType(db, typeId, projectName) {
 }
 
 // --- Dates --------------------------------------------------------------------------------------
-export const ukToday = (ms = now()) => new Date(ms).toLocaleDateString('en-CA', { timeZone: appClock.zone });
+export const ukToday = (ms = now()) => localeDate(ms, 'en-CA', { timeZone: appClock.zone });
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !Number.isNaN(Date.parse(`${s}T12:00:00Z`));
 const isTime = (s) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(s || ''));
 
 // UK wall time to epoch ms (handles BST/GMT).
 export function ukMs(date, time = '00:00') {
   const guess = Date.parse(`${date}T${time}:00Z`);
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: appClock.zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(guess).map((p) => [p.type, p.value]));
+  const parts = Object.fromEntries(formatter('en-GB', { timeZone: appClock.zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(guess).map((p) => [p.type, p.value]));
   const shown = Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:00Z`);
   return guess - (shown - guess);
 }

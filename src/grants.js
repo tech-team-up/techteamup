@@ -1,4 +1,4 @@
-import { appClock } from './clock.js';
+import { appClock, formatter } from './clock.js';
 // Standing approvals (idea from Meta Muse's scoped approvals). When the assistant
 // expects to ask the same thing again on a task (follow-up emails, posting each listing), it can
 // offer the owner a wider yes: "for all of this task" or "for today". After that tap, a later ask for
@@ -31,13 +31,13 @@ export const normAction = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().toL
 
 // The end of the owner's day: next midnight in UK time.
 export function endOfUkDay(at = Date.now()) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: appClock.zone, hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  const parts = Object.fromEntries(formatter('en-GB', { timeZone: appClock.zone, hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
     .formatToParts(new Date(at)).filter((p) => p.type !== 'literal').map((p) => [p.type, Number(p.value)]));
   const sinceMidnight = (((parts.hour % 24) * 60 + parts.minute) * 60 + parts.second) * 1000 + (at % 1000);
   let end = at - sinceMidnight + 24 * 3600 * 1000;
   // A clock change that day moves midnight by an hour: step to the real one.
   for (const d of [0, -3600e3, 3600e3]) {
-    const p = new Intl.DateTimeFormat('en-GB', { timeZone: appClock.zone, hour12: false, hour: '2-digit', minute: '2-digit' }).format(new Date(end + d));
+    const p = formatter('en-GB', { timeZone: appClock.zone, hour12: false, hour: '2-digit', minute: '2-digit' }).format(new Date(end + d));
     if (p === '00:00') return end + d;
   }
   return end;

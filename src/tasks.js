@@ -33,7 +33,7 @@ import { accountOwnerId, addTaskMessage, findPerson, mayUseAgent, newTaskRoles, 
 import { viewer } from './viewer.js';
 import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantTap, SCOPES, useGrant } from './grants.js';
 import { isSelfAgent } from './self.js';
-import { appClock, zoned } from './clock.js';
+import { appClock, zoned, localeString, localeTime } from './clock.js';
 import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunRules, scopeOfRun } from './runscope.js';
 
 // Clock difference allowed between this app and Hermes when matching a pushed message to its row.
@@ -1995,7 +1995,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       recordAnswer(db, task.id, `Go ahead: ${act}`, { via: 'standing approval' });
       if (summary != null) db.prepare('UPDATE tasks SET summary = ?, updated_at = ? WHERE id = ?').run(summary, now(), task.id);
       emit(task.id, { type: 'task' });
-      const since = new Date(covered.created_at).toLocaleString('en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      const since = localeString(covered.created_at, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
       return { ...publicTask(getTask(db, ref)), approved_by_standing_approval: `${names.owner} approved "${covered.action}" ${SCOPES[covered.scope]} on ${since} ${appClock.label}, so this is approved: do it now, exactly as you described it, then report it in summary. Nothing was put to ${names.owner}.` };
     }
     if (next !== 'needs_you') {
@@ -2016,7 +2016,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
         // shared token). So the review is accepted and held on the check, not refused: the task stays
         // Working while the run goes on, and the app applies this same review the moment the run ends
         // (applyHeldReview, from workers.js pending). Any later status change drops it.
-        const at = new Date(w.cron.run.started_at * 1000).toLocaleTimeString('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' });
+        const at = localeTime(w.cron.run.started_at * 1000, 'en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' });
         const held = { status: 'review', summary, result, purpose, notify, add_tags, remove_tags, project };
         db.prepare('UPDATE workers SET review_held_at = NULL, review_held_args = NULL WHERE task_id = ?').run(task.id);
         db.prepare('UPDATE workers SET review_held_at = ?, review_held_args = ? WHERE id = ?').run(now(), JSON.stringify(held), w.id);
@@ -2028,7 +2028,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
         };
       }
       if (w?.cron) {
-        const at = new Date(w.cron.run.started_at * 1000).toLocaleTimeString('en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' });
+        const at = localeTime(w.cron.run.started_at * 1000, 'en-GB', { timeZone: appClock.zone, hour: '2-digit', minute: '2-digit' });
         db.prepare('UPDATE workers SET review_held_at = ? WHERE id = ?').run(now(), w.id);
         throw new Error(`Can't mark ${task.ref} done yet: its scheduled check ${task.ref}/${w.n} ("${w.title}") is running a check right now (started ${at} ${appClock.label}). ${task.ref} gets a turn as soon as that run ends.`);
       }

@@ -13,7 +13,7 @@ import { needsCounts, statusCounts } from './db.js';
 import { GROUP, getStrategy } from './strategy.js';
 import { CUT_RUN, processGaps } from './processes.js';
 import { unlinkedWork } from './goals.js';
-import { appClock } from './clock.js';
+import { appClock, localeDate } from './clock.js';
 
 export const GROUP_SLUG = 'group';
 export const GROUP_KEY = 'GROUP';
@@ -45,13 +45,13 @@ const openOf = (c) => c.needs_you + c.review + c.working + c.waiting;
 // The routines whose last run failed today (UK day), newest first. A run a gateway restart cut short
 // is not a failing routine (the Processes map's rule): it runs again next time.
 export function failedToday(db, nowMs = Date.now()) {
-  const day = new Date(nowMs).toLocaleDateString('en-CA', { timeZone: appClock.zone });
+  const day = localeDate(nowMs, 'en-CA', { timeZone: appClock.zone });
   return db
     .prepare("SELECT id, name, link_code, last_run_at, last_error FROM task_types WHERE enabled = 1 AND last_status = 'error' AND COALESCE(last_status, '') != 'removed' AND last_run_at IS NOT NULL ORDER BY last_run_at DESC")
     .all()
     .filter((t) => {
       const at = Date.parse(t.last_run_at);
-      return at && new Date(at).toLocaleDateString('en-CA', { timeZone: appClock.zone }) === day && !CUT_RUN.test(String(t.last_error || '').trim());
+      return at && localeDate(at, 'en-CA', { timeZone: appClock.zone }) === day && !CUT_RUN.test(String(t.last_error || '').trim());
     });
 }
 

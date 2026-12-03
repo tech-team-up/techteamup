@@ -76,3 +76,45 @@ export function loadClock(db) {
   setClock(saved);
   return { ...appClock };
 }
+
+// Formatters made once and kept (SYS-1363). Building an Intl.DateTimeFormat or NumberFormat, which
+// every toLocale*String call with options does, costs far more than using one: the process map built
+// thousands per page (ukOffset alone was two thirds of /processes and /overview, 0.5-0.9 s of the
+// app's only thread each). Everything in src/ formats dates and numbers through these
+// (test/cpu-freezes.test.js fails on a new one made per call).
+const made = new Map();
+const keyOf = (kind, lang, opts) => `${kind}|${lang}|${JSON.stringify(opts || {})}`;
+// The same Intl.DateTimeFormat as new Intl.DateTimeFormat(lang, opts), made once per lang and options.
+export function formatter(lang = 'en-GB', opts = {}) {
+  const k = keyOf('d', lang, opts);
+  let f = made.get(k);
+  if (!f) made.set(k, (f = new Intl.DateTimeFormat(lang, opts)));
+  return f;
+}
+export function numberFormatter(lang = 'en-GB', opts = {}) {
+  const k = keyOf('n', lang, opts);
+  let f = made.get(k);
+  if (!f) made.set(k, (f = new Intl.NumberFormat(lang, opts)));
+  return f;
+}
+// What Date's toLocaleDateString / toLocaleTimeString / toLocaleString add when no date or time part
+// is asked for (ECMA-402 ToDateTimeOptions), so these give exactly the same text as those calls.
+const DATE_PARTS = ['weekday', 'year', 'month', 'day'];
+const TIME_PARTS = ['dayPeriod', 'hour', 'minute', 'second', 'fractionalSecondDigits'];
+function withDefaults(opts = {}, required, defaults) {
+  let need = true;
+  if ((required === 'date' || required === 'any') && DATE_PARTS.some((p) => opts[p] !== undefined)) need = false;
+  if ((required === 'time' || required === 'any') && TIME_PARTS.some((p) => opts[p] !== undefined)) need = false;
+  if (opts.dateStyle !== undefined || opts.timeStyle !== undefined) need = false;
+  if (!need) return opts;
+  const o = { ...opts };
+  if (defaults === 'date' || defaults === 'all') Object.assign(o, { year: 'numeric', month: 'numeric', day: 'numeric' });
+  if (defaults === 'time' || defaults === 'all') Object.assign(o, { hour: 'numeric', minute: 'numeric', second: 'numeric' });
+  return o;
+}
+const asDate = (d) => (d instanceof Date ? d : new Date(d));
+// localeDate(d, lang, opts) === new Date(d).toLocaleDateString(lang, opts), and so on.
+export const localeDate = (d, lang = 'en-GB', opts = {}) => formatter(lang, withDefaults(opts, 'date', 'date')).format(asDate(d));
+export const localeTime = (d, lang = 'en-GB', opts = {}) => formatter(lang, withDefaults(opts, 'time', 'time')).format(asDate(d));
+export const localeString = (d, lang = 'en-GB', opts = {}) => formatter(lang, withDefaults(opts, 'any', 'all')).format(asDate(d));
+export const localeNumber = (n, lang = 'en-GB', opts = {}) => numberFormatter(lang, opts).format(n);
