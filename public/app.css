@@ -1714,6 +1714,14 @@ body.viewing .fbt-tab { display: none !important; }
 .call-off-in { display: flex; flex-direction: column; gap: 12px; padding: 20px; }
 [data-member] .admin-only { display: none; }
 .svc-host { margin: 0; }
+.svc-recs { margin: 0 0 4px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.svc-recs > summary { cursor: pointer; color: var(--primary); font-weight: 600; font-size: 14px; }
+.svc-recs ul { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.svc-recs li { display: flex; flex-direction: column; gap: 2px; }
+.svc-rec-name { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.svc-rec-name a { font-weight: 600; }
+.svc-recs > p { margin: 8px 0 0; }
+.svc-ours { font-size: 12px; line-height: 1.4; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--ink-2); font-weight: 400; }
 .svc-addons { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .svc-addons li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 .svc-addon { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
