@@ -1,5 +1,5 @@
 [Unit]
-Description=TechTeamUp (task workspace for a Hermes Agent)
+Description=TechTeamUp (task workspace for people and their AI agents)
 After=network-online.target
 
 [Service]

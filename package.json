@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Project and task management for people working with AI agents (Hermes and others, through an adapter). Every task is a chat plus a step-by-step timeline of what the agent did.",
+  "description": "Project and task management for people working with AI agents (Claude Code, Codex, OpenClaw, OpenCode, Hermes Agent and others, through an adapter). Every task is a chat plus a step-by-step timeline of what the agent did.",
   "license": "MIT",
   "scripts": {
     "start": "node --env-file=$HOME/.config/techteamup/app.env src/server.js",
