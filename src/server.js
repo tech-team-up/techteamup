@@ -3230,11 +3230,17 @@ async function main() {
   const agentCfg = connections.config(agentKey('main'));
   // The adapter's own add-ons (Hermes: step labels over ssh) default to the same agent machine.
   const agentEnv = { ...env, FILES_SSH_HOST: agentHost() || '' };
-  const mainAdapter = createAgent(agentCfg ? { ...agentEnv, AGENT_URL: agentCfg.url, AGENT_KEY: agentCfg.key } : agentEnv);
+  // The app's own MCP address, for an agent whose adapter gives it the workspace's tools on every
+  // run (Claude Code): this machine, on the port the app listens on.
+  const listenHost = String(env.HOST || '127.0.0.1').trim();
+  const localHost = ['', '0.0.0.0', '::'].includes(listenHost) ? '127.0.0.1' : listenHost.includes(':') ? `[${listenHost}]` : listenHost;
+  const mcpUrl = `http://${localHost}:${Number(env.PORT || 3140)}/mcp`;
+  let mainMcpKey = () => ''; // the MCP key, once agentKeys is made below
+  const mainAdapter = createAgent(agentCfg ? { ...agentEnv, AGENT_URL: agentCfg.url, AGENT_KEY: agentCfg.key } : agentEnv, { connection: agentCfg, dataDir, mcp: () => ({ url: mcpUrl, token: mainMcpKey() }) });
   console.log(agentCfg || env.AGENT_URL || env.HERMES_API_URL ? describeAgent(mainAdapter) : `agent: ${mainAdapter.name} (${mainAdapter.id}), not connected yet: connect it in the setup or Admin settings > Agents`);
   // A new address or key saved in Admin settings > Agents is used from the next call on.
   connections.onChange((key, cfg) => {
-    if (key === agentKey('main') && cfg && mainAdapter.configure) mainAdapter.configure({ url: cfg.url, key: cfg.key });
+    if (key === agentKey('main') && cfg && mainAdapter.configure) mainAdapter.configure({ ...cfg, url: cfg.url, key: cfg.key });
   });
   setMainAgentKind(db, mainAdapter.id);
   // Several agents (Admin settings > Agents > Add an agent): every other agent through its own adapter
@@ -3250,7 +3256,11 @@ async function main() {
     // Its own adapter, with its own address and key; nothing of the main agent's host add-ons.
     attach(a) {
       const cfg = connections.config(agentKey(a.key));
-      adapter.setAgent(a.id, cfg ? createAgent({ ...agentEnv, AGENT: a.kind || kind, AGENT_URL: cfg.url, AGENT_KEY: cfg.key, LABEL_SSH_KEY: '', LABEL_SSH_HOST: '' }) : null);
+      const k = a.kind || kind;
+      // An agent whose adapter attaches the MCP server itself gets its own key here (only its hash is
+      // kept, so a new one each start); others use the key from their join instruction.
+      const own = cfg && AGENT_CONNECTIONS[k]?.joinsItself ? issueAgentKey(db, a.id) : '';
+      adapter.setAgent(a.id, cfg ? createAgent({ ...agentEnv, AGENT: k, AGENT_URL: cfg.url, AGENT_KEY: cfg.key, LABEL_SSH_KEY: '', LABEL_SSH_HOST: '' }, { connection: cfg, dataDir, mcp: () => ({ url: mcpUrl, token: own }) }) : null);
     },
     detach: (a) => adapter.setAgent(a.id, null),
   };
@@ -3387,6 +3397,7 @@ async function main() {
   const ask = createAsk({ db, adapter, baseUrl, tasks, attachments: (ids) => files.attachments(ids, names.baseUrl), claim: (ids, taskId, sentWith) => files.claim(ids, taskId, sentWith) });
   // The agents' keys: the MCP key and the helper key, either replaceable in Admin settings > Agents.
   const agentKeys = createAgentKeys({ dir: dataDir, db, mcp: secrets.mcpToken, urgent: env.URGENT_TOKEN || '', log: console });
+  mainMcpKey = () => agentKeys.mcp();
   // Changes must come from the app's public address when one is set (scheme included).
   const auth = createAuth({ db, bearer: agentKeys.mcp, agentBearer: (t) => !!agentOfKey(db, t), publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
   // Files from where the assistant runs: the Agent's files connection (over SSH, or folders on this
