@@ -61,7 +61,7 @@ class FluxTurnTests(unittest.IsolatedAsyncioTestCase):
             self.typed.append(len(audio))
             return 'Typed up locally.'
         env = {'re': re, 'asyncio': asyncio, 'time': time, 'json': json, 'np': np, 'MODEL': 'primary', 'OWNER': 'Alex', 'ASSISTANT': 'Max',
-               'Vad': lambda: None, 'KEEP_MSGS': 40, 'OUT_RATE': 24000, 'RESUME_S': 300, 'REFRESH_S': 300, 'IN_RATE': 16000, 'call_tools': lambda: [],
+               'Vad': lambda: None, 'KEEP_MSGS': 40, 'OUT_RATE': 24000, 'RESUME_S': 300, 'REFRESH_S': 300, 'IN_RATE': 16000, 'call_tools': lambda *a: [],
                'stream_reply': model.stream_reply, 'model_paid_by_key': lambda m: False, 'claude_token': lambda **kw: 'test', 'system_prompt': lambda *a: [{'type': 'text', 'text': 'Be brief.'}],
                'for_voice': lambda x: x.strip(), 'log': lambda *a: None, 'PROMPT': None, 'SILENCE_MS': 550, 'MAX_TURN_S': 60, 'START_WINS': 3,
                'BARGE_WINS': 7, 'PRE_WINS': 16, 'WIN_S': 512 / 16000, 'stt_pool': ThreadPoolExecutor(1), 'vad_pool': ThreadPoolExecutor(1),
@@ -277,7 +277,7 @@ class ElevenLabsVoiceTests(unittest.IsolatedAsyncioTestCase):
 class KeytermTests(unittest.TestCase):
     def test_keyterms_are_names_vocabulary_and_short_titles(self):
         env = {'re': re, 'OWNER': 'Alex', 'ASSISTANT': 'Max', 'WORDS': 'Sample Co, Harbour Coffee; TechTeamUp'}
-        exec(compile(take('keyterms'), str(SOURCE), 'exec'), env)
+        exec(compile(take('keyterms', 'call_name'), str(SOURCE), 'exec'), env)
         k = env['keyterms']({'title': 'Banner reprint', 'overview': {'needs_you': [{'title': 'A very long title that is really a whole sentence about something'}]}})
         self.assertEqual(k[:5], ['Alex', 'Max', 'Sample Co', 'Harbour Coffee', 'TechTeamUp'])
         self.assertIn('Banner reprint', k)

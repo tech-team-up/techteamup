@@ -32,6 +32,7 @@ import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPasswor
 import * as sv from './setupviews.js';
 import { isSessionGone, isUnreachable } from './agents/shared.js';
 import { AGENT_CONNECTIONS, agentKind, createAgent, describeAgent, limitedByRules } from './agents/index.js';
+import { createAgentPool } from './agents/pool.js';
 import { createTelegram } from './telegram.js';
 import { createTaskService } from './tasks.js';
 import { createCronSync, cronRunState } from './cronsync.js';
@@ -66,17 +67,17 @@ import { PERIODS, tokenUsagePage } from './tokenviews.js';
 import { appStopping, markStopping } from './bridge.js';
 import { createLabeller } from './labeller.js';
 import * as v from './views.js';
-import { names, readNamesFrom, refsToTitles, setNames } from './names.js';
+import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
-import { ASSIGN, accountOwnerId, canSee, cleanName, scopeFor, isAdmin, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, person, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, taskMessages, taskPeople, visibleWorkspaces, workerOf } from './people.js';
+import { ASSIGN, accountOwnerId, addAgent, agentById, agentConnected, agentReady, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf } from './people.js';
 import { captureConsole, createErrorLog } from './errors.js';
 import { createStallWatch, createWaitSampler } from './stall.js';
 import Database from 'better-sqlite3';
 import inspector from 'node:inspector';
 import { isSelfAgent, selfAgent, setSelfAgent } from './self.js';
 import { appClock, loadClock, saveClock, zoneList } from './clock.js';
-import { createAgentKeys } from './agentkeys.js';
+import { agentOfKey, createAgentKeys, issueAgentKey } from './agentkeys.js';
 import { plainHttpFromOutside } from './plainhttp.js';
 import { cspMiddleware, OPENER_POLICY, PERMISSIONS_POLICY } from './csp.js';
 import { lockDown } from './filemodes.js';
@@ -407,7 +408,23 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   const mcpKey = agentKeys ? agentKeys.mcp : typeof mcpToken === 'function' ? mcpToken : () => mcpToken || '';
   const urgentKey = agentKeys ? agentKeys.urgent : typeof urgentToken === 'function' ? urgentToken : () => urgentToken || '';
   const joinText = () => (mcpKey() ? joinInstruction({ baseUrl: names.baseUrl, token: mcpKey(), joinHelp: setupCfg.joinHelp }) : '');
-  const nav = () => ({ hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
+  // Several agents: a Call about all your work per agent (the main agent's rings the Group chat,
+  // another's its own all-work chat, made once calls are on).
+  const agentCallRef = new Map();
+  const agentCallAsked = new Set();
+  const callsNow = () => {
+    if (member() || !severalAgents(db)) return null;
+    return listAgents(db).filter((a) => isMainAgent(a) || agentReady(db, a)).map((a) => {
+      if (isMainAgent(a)) return { name: a.name, ref: callRefNow() };
+      if (!voice?.on) return { name: a.name, ref: `ACHAT-${a.id}` };
+      if (!agentCallRef.has(a.id) && !agentCallAsked.has(a.id)) {
+        agentCallAsked.add(a.id);
+        Promise.resolve(tasks.ensureAgentChat?.(a)).then((c) => c?.ref && agentCallRef.set(a.id, c.ref), () => agentCallAsked.delete(a.id));
+      }
+      return { name: a.name, ref: agentCallRef.get(a.id) || null };
+    });
+  };
+  const nav = () => ({ hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -444,7 +461,11 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   ];
   const memberMay = (method, p) => MEMBER_ROUTES.some(([m, re]) => m === method && re.test(p));
   // The agents for Admin settings, each with whether a member's runs with it rest on its rules.
-  const agentsShown = () => listAgents(db).map((a) => ({ ...a, ruleLimited: limitedByRules(a.kind) }));
+  // How many open tasks each agent works (the main agent: every task with no worker set, too).
+  const OPEN = "status IN ('needs_you', 'review', 'working', 'waiting')";
+  const openWorkedBy = (a) => db.prepare(`SELECT COUNT(*) AS n FROM tasks WHERE worker = ? AND ${OPEN}`).get(`agent:${a.id}`).n + (isMainAgent(a) ? db.prepare(`SELECT COUNT(*) AS n FROM tasks WHERE ${OPEN} AND worker IS NULL`).get().n : 0);
+  const agentsShown = () => listAgents(db).map((a) => ({ ...a, ruleLimited: limitedByRules(a.kind), main: isMainAgent(a), connected: agentConnected(db, a), open: openWorkedBy(a) }));
+  const agentsHub = setup?.agentsHub || null;
   const wantsJsonOf = (req) => req.is('json') || req.accepts(['html', 'json']) === 'json';
   function refuse(req, res, why, status = 403) {
     if (req.method === 'GET' && !wantsJsonOf(req)) return res.status(status).type('html').send(v.layout({ nav: nav(), title: 'Not for you', page: 'wide', wide: v.notFound(why) }));
@@ -493,6 +514,13 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   const runningTaskIds = () => new Set(db.prepare("SELECT task_id FROM task_runs WHERE status = 'running'").all().map((r) => r.task_id));
 
   // Voice calls: the voice service's own API (its key, loopback).
+  // A request about one task names the agent that works it (names.assistant): the Message box, the
+  // Call button, the thread, and the voice service's call about it.
+  app.param('ref', (req, res, next, ref) => {
+    const t = names.several ? getTask(db, ref) : null;
+    const w = t ? workerOf(db, t) : null;
+    return w?.type === 'agent' ? withAgentName(w.name, next) : next();
+  });
   voice?.routes(app);
 
   // Test tasks show only to a browser that opted in (an automated check's own login).
@@ -504,6 +532,12 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     app.use(auth.middleware);
     // Who is looking, for every list, count and badge in this request (viewer.js).
     app.use((req, res, next) => withViewer(req.user || null, next));
+    // A member who may use one agent of several: the app names that agent for them (the Ask box goes to it).
+    app.use((req, res, next) => {
+      if (req.user?.role !== 'member' || !severalAgents(db)) return next();
+      const mine = readyAgents(db, req.user);
+      return mine.length === 1 ? withAgentName(mine[0].name, next, { only: true }) : next();
+    });
     // A member reaches only their tasks and what working on them needs; the rest is an admin's.
     app.use((req, res, next) => {
       if (req.user?.role !== 'member') return next();
@@ -613,7 +647,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, adapter, token: mcpKey, errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
 
   app.get('/api/version', (req, res) => res.json({ version }));
   // Model usage left on the account the assistant runs on now (signed in only; no tokens).
@@ -1335,7 +1369,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (task.status === 'chat') return null;
     const p = taskPeople(db, task);
     const all = listPeople(db);
-    if (all.length < 2 && !p.watchers.length) return null;
+    if (all.length < 2 && !p.watchers.length && !severalAgents(db)) return null;
     const me = viewer();
     const myId = me?.id ?? accountOwnerId(db);
     return {
@@ -1346,7 +1380,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       isOwner: p.owner?.id === myId,
       isWorker: p.worker.type === 'person' && p.worker.id === myId,
       people: all,
-      agents: listAgents(db).filter((a) => !me || mayUseAgent(db, me, a.id)),
+      // Who may be given it: ready agents the person may use, and whoever works it now.
+      agents: listAgents(db).filter((a) => (agentReady(db, a) && (!me || mayUseAgent(db, me, a.id))) || `agent:${a.id}` === p.worker.key),
     };
   }
 
@@ -1427,7 +1462,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       const p = getProcess(db, processIdOfChat(task));
       return res.redirect(302, p ? processHref(p, { chat: true }) : '/processes');
     }
-    if (task.status === 'chat') return res.redirect(302, task.task_type_id ? routineHref({ id: task.task_type_id, link_code: task.type_code, name: task.type_name }, { chat: true }) : task.project ? `/projects/${task.project.slug}` : `/w/${workspaceById(db, workspaceIdOfChat(task) ?? 0)?.slug || 'group'}/chat`);
+    if (task.status === 'chat' && !/^ACHAT-\d+$/.test(task.ref)) return res.redirect(302, task.task_type_id ? routineHref({ id: task.task_type_id, link_code: task.type_code, name: task.type_name }, { chat: true }) : task.project ? `/projects/${task.project.slug}` : `/w/${workspaceById(db, workspaceIdOfChat(task) ?? 0)?.slug || 'group'}/chat`);
     if (task.ref !== req.params.ref) return res.redirect(301, `/t/${task.ref}${v.tagQuery(slugsOf(active))}`);
     tasks.markSeen(task.id);
     page(res, { title: task.title, page: 'task', active: 'inbox', filter: { active, base: '/' }, list: inboxColumn(task.ref, active), detail: v.taskDetail(await taskView(task, active)) });
@@ -1757,9 +1792,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // line, and the plugin asks again until admitted; /beat while it runs; /release when it ends.
   // Run slots switched off (RUN_SLOTS=off) admit every run at once.
   const bearerOk = (req) => {
-    const got = Buffer.from(String(req.get('authorization') || '').replace(/^Bearer\s+/i, ''));
+    const token = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    const got = Buffer.from(token);
     const want = Buffer.from(String(mcpKey() || ''));
-    return want.length > 0 && got.length === want.length && crypto.timingSafeEqual(got, want);
+    return (want.length > 0 && got.length === want.length && crypto.timingSafeEqual(got, want)) || !!agentOfKey(db, token);
   };
   // A run's session id: the job comes with the ask, or the agent can tell it from the session id
   // (Hermes' older cron_<job>_<date>_<time>; its newer local-<hash> ids carry none).
@@ -2093,8 +2129,9 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
 
   app.post('/ask', express.urlencoded({ extended: false }), express.json(), (req, res) => {
     if (!ask) return res.status(503).json({ error: 'Ask is not available' });
-    // The Ask box is the main agent: a member needs it allowed, and what it files is theirs.
-    if (req.user && !mayUseAgent(db, req.user, mainAgent(db).id)) return res.status(403).json({ error: `You can't use ${mainAgent(db).name}: an admin can allow it on the People page.` });
+    // The Ask box goes to the main agent, or for a member who may not use it to an agent they may use
+    // (ask.js askAgent); a member allowed none can't use it. What it files is theirs.
+    if (req.user && !mayUseAgent(db, req.user, mainAgent(db).id) && !readyAgents(db, req.user).length) return res.status(403).json({ error: `You can't use ${mainAgent(db).name}: an admin can allow it on the People page.` });
     try {
       const ids = ownUploads(req, Array.isArray(req.body.files) ? req.body.files.filter((x) => typeof x === 'string').slice(0, 20) : []);
       const replyTo = typeof req.body.reply_to === 'string' && req.body.reply_to ? req.body.reply_to : null;
@@ -2649,7 +2686,74 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     }
     return out;
   };
-  const agentsPage = (res, { error = '', ok = '', fresh = null } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', v.agentsPage({ agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh }), { error, ok }) });
+  const agentsPage = (res, { error = '', ok = '', fresh = null } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', v.agentsPage({ agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub }), { error, ok }) });
+  // An added agent's own join instruction, with its own key (shown the one time it is issued).
+  const agentJoin = (key) => joinInstruction({ baseUrl: names.baseUrl, token: key, joinHelp: setupCfg.joinHelp });
+  // Add an agent: its name (and kind, when the app has adapters for more than one). It gets its own
+  // key at once; its address and key are connected on its card below.
+  app.post('/admin/agents/new', express.urlencoded({ extended: false }), (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!agentsHub || !sameSite(req)) return refuse(req, res, 'Forbidden');
+    try {
+      const a = addAgent(db, { name: req.body?.name, kind: setup?.kind || mainAgent(db)?.kind || '' });
+      agentsHub.define(a);
+      const key = issueAgentKey(db, a.id);
+      log.log?.(`agent ${a.id} added: ${a.name}`);
+      res.set('Cache-Control', 'no-store');
+      agentsPage(res, { ok: `${a.name} is added. Connect it below with its address and key, then send it its instruction in your usual chat with it: the key in it is shown only this once.`, fresh: { kind: 'agent', id: a.id, join: agentJoin(key) } });
+    } catch (e) {
+      agentsPage(res.status(e.status || 400), { error: e.message });
+    }
+  });
+  // A new key for an added agent: the old one stops working at once.
+  app.post('/admin/agents/:id/key', (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    const a = agentById(db, req.params.id);
+    if (!a) return missing(res, 'No such agent.');
+    if (isMainAgent(a)) return res.redirect(307, '/admin/agents/key');
+    const key = issueAgentKey(db, a.id);
+    log.log?.(`agent ${a.id}: a new key was issued in Admin settings; the old one no longer works`);
+    res.set('Cache-Control', 'no-store');
+    agentsPage(res, { ok: `A new key for ${a.name} is issued and the old one no longer works. Send it the instruction below now, in your usual chat with it.`, fresh: { kind: 'agent', id: a.id, join: agentJoin(key) } });
+  });
+  // Pause: no new turns start on it (its tasks wait, a turn going now finishes); Carry on undoes it.
+  app.post('/admin/agents/:id/pause', express.urlencoded({ extended: false }), (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      const on = String(req.body?.on ?? '1') !== '0';
+      const a = pauseAgent(db, req.params.id, on);
+      if (!on) tasks.slots?.pump();
+      tasks.broadcast?.('task');
+      res.redirect(303, `/admin/agents?ok=${encodeURIComponent(on ? `${a.name} is paused: its tasks wait until you carry it on.` : `${a.name} carries on with its tasks.`)}#agent-${a.id}`);
+    } catch (e) {
+      agentsPage(res.status(e.status || 400), { error: e.message });
+    }
+  });
+  // Remove an added agent: its open tasks go to the main agent first, each with its conversation.
+  app.post('/admin/agents/:id/remove', async (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    try {
+      const a = agentById(db, req.params.id);
+      if (!a) throw Object.assign(new Error('No such agent.'), { status: 404 });
+      if (isMainAgent(a)) throw Object.assign(new Error('The main agent cannot be removed: connect a different one in its place instead.'), { status: 400 });
+      const main = mainAgent(db);
+      let moved = 0;
+      for (const t of tasksWorkedBy(db, a.id).filter((x) => x.status !== 'done')) {
+        tasks.assign(t.ref, { worker: `agent:${main.id}` }, { by: req.user || null });
+        moved++;
+      }
+      // Give a handover a moment to read the conversation before the agent's connection goes.
+      await new Promise((r) => setTimeout(r, 1500));
+      removeAgent(db, a.id);
+      agentsHub?.detach(a);
+      log.log?.(`agent ${a.id} removed: ${a.name}${moved ? ` (${moved} open tasks handed to ${main.name})` : ''}`);
+      res.redirect(303, `/admin/agents?ok=${encodeURIComponent(`${a.name} is removed.${moved ? ` Its ${moved} open ${moved === 1 ? 'task went' : 'tasks went'} to ${main.name}, with ${moved === 1 ? 'its conversation' : 'their conversations'}.` : ''}`)}`);
+    } catch (e) {
+      agentsPage(res.status(e.status || 400), { error: e.message });
+    }
+  });
   app.get('/admin/agents', (req, res) => adminOnly(req, res) || agentsPage(res, { ok: String(req.query.ok || '').slice(0, 300) }));
   // Issue a new key (the agent's, or the helper key for urgent requests): the old one stops working at
   // once. The page answers with the new key shown, the one time it is shown open, to send to the agent.
@@ -2878,7 +2982,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     // sent with a made-up Host must not email a link to someone else's site.
     const url = `${names.baseUrl}/reset/${token}`;
     const body = kind === 'invite'
-      ? mailBody({ heading: `You're invited to ${ownerName(db) ? `${ownerName(db)}'s` : 'a'} TechTeamUp workspace`, lines: [`You've been added to work there with ${names.assistant || 'the team'}. Set your password to sign in.`, 'The link works for a week.'], button: { label: 'Set my password', url }, footer: `Sent to ${user.email} because an admin added you to their TechTeamUp workspace.` })
+      ? mailBody({ heading: `You're invited to ${ownerName(db) ? `${ownerName(db)}'s` : 'a'} TechTeamUp workspace`, lines: [`You've been added to work there with ${names.several ? 'the team' : names.assistant || 'the team'}. Set your password to sign in.`, 'The link works for a week.'], button: { label: 'Set my password', url }, footer: `Sent to ${user.email} because an admin added you to their TechTeamUp workspace.` })
       : mailBody({ heading: 'Set a new password', lines: ['Someone asked to reset the password for your TechTeamUp login. If it was you, set a new one with the button below. If not, ignore this email: nothing changes.', 'The link works for an hour.'], button: { label: 'Set a new password', url }, footer: `Sent to ${user.email}.` });
     const ok = await mailer.send({ to: user.email, subject: kind === 'invite' ? 'Your TechTeamUp login' : 'Reset your TechTeamUp password', ...body });
     log.log(`${kind} link ${ok ? 'emailed' : 'NOT emailed'} to person ${user.id}`);
@@ -3018,7 +3122,7 @@ async function main() {
   // The owner's and the agent's names live in the database (My settings, Admin settings > Agents).
   const movedNames = migrateNames(db, env);
   if (movedNames.length) console.log(`names moved from the env file into the database (${movedNames.join(', ')} can now go)`);
-  readNamesFrom({ owner: () => ownerName(db), assistant: () => mainAgent(db)?.name || '' });
+  readNamesFrom({ owner: () => ownerName(db), assistant: () => mainAgent(db)?.name || '', several: () => severalAgents(db) });
   // The install's clock and reply language (Admin settings > Time and language).
   loadClock(db);
   // An install in use before the quick setup existed is already set up.
@@ -3117,13 +3221,40 @@ async function main() {
   const agentCfg = connections.config(agentKey('main'));
   // The adapter's own add-ons (Hermes: step labels over ssh) default to the same agent machine.
   const agentEnv = { ...env, FILES_SSH_HOST: agentHost() || '' };
-  const adapter = createAgent(agentCfg ? { ...agentEnv, AGENT_URL: agentCfg.url, AGENT_KEY: agentCfg.key } : agentEnv);
-  console.log(agentCfg || env.AGENT_URL || env.HERMES_API_URL ? describeAgent(adapter) : `agent: ${adapter.name} (${adapter.id}), not connected yet: connect it in the setup or Admin settings > Agents`);
+  const mainAdapter = createAgent(agentCfg ? { ...agentEnv, AGENT_URL: agentCfg.url, AGENT_KEY: agentCfg.key } : agentEnv);
+  console.log(agentCfg || env.AGENT_URL || env.HERMES_API_URL ? describeAgent(mainAdapter) : `agent: ${mainAdapter.name} (${mainAdapter.id}), not connected yet: connect it in the setup or Admin settings > Agents`);
   // A new address or key saved in Admin settings > Agents is used from the next call on.
   connections.onChange((key, cfg) => {
-    if (key === agentKey('main') && cfg && adapter.configure) adapter.configure({ url: cfg.url, key: cfg.key });
+    if (key === agentKey('main') && cfg && mainAdapter.configure) mainAdapter.configure({ url: cfg.url, key: cfg.key });
   });
-  setMainAgentKind(db, adapter.id);
+  setMainAgentKind(db, mainAdapter.id);
+  // Several agents (Admin settings > Agents > Add an agent): every other agent through its own adapter
+  // and its own connection; the pool sends each task's calls to the agent that works it
+  // (agents/pool.js). With only the main agent, every call goes straight to it as before.
+  const adapter = createAgentPool({ db, main: mainAdapter, mainId: mainAgent(db).id });
+  const agentsHub = {
+    // Its connection's fields and live test come from its kind of adapter, as the main agent's do.
+    define(a) {
+      const k = a.kind || kind;
+      if (AGENT_CONNECTIONS[k]) connections.define({ key: agentKey(a.key), name: a.name, gives: '', ...AGENT_CONNECTIONS[k] });
+    },
+    // Its own adapter, with its own address and key; nothing of the main agent's host add-ons.
+    attach(a) {
+      const cfg = connections.config(agentKey(a.key));
+      adapter.setAgent(a.id, cfg ? createAgent({ ...agentEnv, AGENT: a.kind || kind, AGENT_URL: cfg.url, AGENT_KEY: cfg.key, LABEL_SSH_KEY: '', LABEL_SSH_HOST: '' }) : null);
+    },
+    detach: (a) => adapter.setAgent(a.id, null),
+  };
+  for (const a of listAgents(db)) {
+    if (isMainAgent(a)) continue;
+    agentsHub.define(a);
+    agentsHub.attach(a);
+    console.log(`agent ${a.name}: ${adapter.hasAgent(a.id) ? 'connected' : 'not connected yet'}${a.paused_at ? ', paused' : ''}`);
+  }
+  connections.onChange((key) => {
+    const a = listAgents(db).find((x) => !isMainAgent(x) && agentKey(x.key) === key);
+    if (a) agentsHub.attach(a);
+  });
   // Freshly worded steps: the page showing that session refreshes (task, worker or routine run).
   const labelled = (sid) => {
     const t = db.prepare('SELECT id FROM tasks WHERE session_id = ?').get(sid);
@@ -3248,7 +3379,7 @@ async function main() {
   // The agents' keys: the MCP key and the helper key, either replaceable in Admin settings > Agents.
   const agentKeys = createAgentKeys({ dir: dataDir, db, mcp: secrets.mcpToken, urgent: env.URGENT_TOKEN || '', log: console });
   // Changes must come from the app's public address when one is set (scheme included).
-  const auth = createAuth({ db, bearer: agentKeys.mcp, publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
+  const auth = createAuth({ db, bearer: agentKeys.mcp, agentBearer: (t) => !!agentOfKey(db, t), publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
   // Files from where the assistant runs: the Agent's files connection (over SSH, or folders on this
   // machine when the app runs where the agent does).
   // The Agent's files connection, read at each use (it can change while the app runs); one fetcher
@@ -3354,7 +3485,7 @@ async function main() {
     ['Google file names', 'DOCNAMES_SSH_KEY', 'The real names on Google Docs and Sheets links in tasks.', !!(docNamesHost && env.DOCNAMES_SSH_KEY)],
     ['Lean step labels', 'LABEL_SSH_KEY', 'Steps worded through a lighter call, using fewer tokens.', !!(agentEnv.LABEL_SSH_HOST || agentEnv.FILES_SSH_HOST) && !!env.LABEL_SSH_KEY],
   ].map(([name, key, what, on]) => ({ name, key, what, on }));
-  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, mailer, addons, version, stalls, connections, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null } });
+  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, mailer, addons, version, stalls, connections, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.

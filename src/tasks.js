@@ -23,7 +23,7 @@ import { listFeedback, markReviewed, openDecision, recordAnswer, recordAsked, re
 import { VOICE_PENDING } from './files.js';
 import { routineHref } from './links.js';
 import { getProcess, processBrandId, processChatRef, processHref, processIdOfChat } from './processes.js';
-import { workspaceById, workspaceChatRef, workspaceIdOfChat } from './dashboard.js';
+import { agentChatRef, workspaceById, workspaceChatRef, workspaceIdOfChat } from './dashboard.js';
 import { goalLabel } from './goals.js';
 import { GROUP } from './strategy.js';
 import { answersText, cancelOpen, cleanQuestions, createSet, finishSet, itemAt, itemsOf, latestSet, moveTo, nextPos, openSet, recordItemAnswer, setForAgent, skipItem } from './questions.js';
@@ -309,15 +309,34 @@ const PAUSE_RUN_WAIT_MS = 60_000;
 // Hermes session titles must be unique. A create that timed out here may still have made its session
 // (Hermes finished it after we gave up), so retrying the same task would fail on "already in use" for
 // ever; a title in use gets " (2)", " (3)"... instead, as the Ask box does.
-export async function newSession(adapter, title, id = null) {
+// agent: with several agents, the one that makes it (the agent that works the task); else the main agent.
+export async function newSession(adapter, title, id = null, agent = null) {
   for (let n = 1; ; n++) {
     const suffix = n === 1 ? '' : ` (${n})`;
+    const opts = { ...(id ? { id } : {}), ...(agent != null && adapter.holderOf ? { agent } : {}) };
     try {
-      return await adapter.createSession(clip(title, 100 - suffix.length) + suffix, id ? { id } : undefined);
+      return await adapter.createSession(clip(title, 100 - suffix.length) + suffix, Object.keys(opts).length ? opts : undefined);
     } catch (e) {
       if (n >= 20 || !/already in use/i.test(e.message)) throw e;
     }
   }
+}
+
+// What was said on a task's conversation, as plain lines for the agent it is handed to (it has none of
+// it): the owner's words and the agent's replies, oldest first, the newest kept when it is long.
+export const HANDOVER_CHARS = 24_000;
+export function conversationText(messages, { owner = 'Owner', agent = 'Agent', max = HANDOVER_CHARS } = {}) {
+  const text = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x?.type === 'text').map((x) => x.text).join('\n') : '');
+  const lines = [];
+  for (const m of messages || []) {
+    if (m?.role !== 'user' && m?.role !== 'assistant') continue;
+    const t = text(m.content).trim();
+    if (!t || (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length && !t)) continue;
+    lines.push(`${m.role === 'user' ? owner : agent}: ${t.length > 4000 ? `${t.slice(0, 4000)} …` : t}`);
+  }
+  let out = lines.join('\n\n');
+  if (out.length > max) out = `(earlier part left out)\n\n${out.slice(out.length - max)}`;
+  return out;
 }
 
 // Told to the agent when a task's earlier chat is no longer in its history (startRun).
@@ -386,7 +405,20 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // owner talking) and a routine run they let through themselves are never held.
   migrateUsageHold(db);
   const exempt = (id) => holdExempt(getTaskById(db, id), workHold(db));
+  // The agent working a task (for words naming it), and whether that agent is paused.
+  const workingAgent = (t) => {
+    const w = t ? workerOf(db, t) : null;
+    return w?.type === 'agent' ? w.agent : null;
+  };
+  const agentName = (t) => workingAgent(t)?.name || names.assistant;
+  // The agent a task's conversation is made on (null = the main agent, for a one-adapter install).
+  const agentIdOf = (t) => (adapter.holderOf ? workingAgent(t)?.id ?? null : null);
   function holding(id, meta = null) {
+    // A paused agent's tasks wait, like a hold: their turns go once an admin carries the agent on.
+    if (!meta && !isRoutineKey(id)) {
+      const t = getTaskById(db, id);
+      if (t && workingAgent(t)?.paused_at) return `${workingAgent(t).name} is paused`;
+    }
     const h = workHold(db);
     if (!h) return false;
     if (meta || isRoutineKey(id)) return !h.routines.includes(String(meta?.sessionId || String(id).slice('routine:'.length)));
@@ -476,6 +508,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // starts fresh). False when there is nothing to fork or Hermes refused it (a fresh session then).
   async function forkRun(t) {
     if (!t.run_session || !isSelfAgent(t.run_agent) || t.run_kind === 'running' || !adapter.forkSession) return false;
+    // Routine runs are the main agent's: a task another agent works starts its own conversation.
+    if (agentIdOf(t) != null && agentIdOf(t) !== adapter.mainId) return false;
     try {
       await adapter.forkSession(t.run_session, { id: t.session_id, title: clip(`${t.ref} ${t.title}`, 100) });
       return true;
@@ -488,13 +522,17 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   }
   function ensureSession(task) {
     const t = getTaskById(db, task.id);
-    if (!t?.session_pending) return Promise.resolve();
+    // Handed to another agent: the same conversation is made on that agent, and it holds it from now.
+    const agent = t ? agentIdOf(t) : null;
+    const moved = !!t?.session_id && !t.session_pending && agent != null && adapter.holderOf(t.session_id) !== agent;
+    if (!t?.session_pending && !moved) return Promise.resolve();
     if (makingSession.has(t.id)) return makingSession.get(t.id);
+    if (moved) adapter.keepHistory?.(t.session_id);
     const p = (async () => {
       for (let wait = 1000; ; wait = Math.min(30_000, wait * 2)) {
         try {
-          if (await forkRun(t)) break;
-          await newSession(adapter, `${t.ref} ${t.title}`, t.session_id);
+          if (!moved && (await forkRun(t))) break;
+          await newSession(adapter, `${t.ref} ${t.title}`, t.session_id, agent);
           break;
         } catch (e) {
           if (!isUnreachable(e) || stopping.signal.aborted) throw e;
@@ -602,7 +640,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         // The agent no longer holds this task's chat (e.g. archived out of its history once the task
         // had long been Done) and will not take a run on that id again: the task carries on in a
         // fresh chat, and the agent reads the task record first.
-        log.log?.(`${task.ref}: its chat is no longer in ${names.assistant}'s history; starting a fresh one`);
+        log.log?.(`${task.ref}: its chat is no longer in ${agentName(task)}'s history; starting a fresh one`);
         db.prepare('UPDATE tasks SET session_id = ?, session_pending = 1 WHERE id = ?').run(taskSessionId(), task.id);
         await ensureSession(task);
         runId = await startOn(getTaskById(db, task.id).session_id, `\n\n${ARCHIVED_CHAT_NOTE}`, key ? crypto.randomUUID() : null);
@@ -640,7 +678,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     if (isReview(kind)) db.prepare('UPDATE task_runs SET review_before = ? WHERE run_id = ?').run(JSON.stringify({ status: task.status, summary: task.summary, needs: task.needs }), runId);
     // Which agent process took it, so a restart that cuts it is known without its notice (the
     // restarts capability).
-    adapter.instanceId?.().then((pid) => pid != null && db.prepare('UPDATE task_runs SET gateway_pid = ? WHERE run_id = ?').run(pid, runId), () => {});
+    adapter.instanceId?.(runId).then((pid) => pid != null && db.prepare('UPDATE task_runs SET gateway_pid = ? WHERE run_id = ?').run(pid, runId), () => {});
     watch(runId, task.id, kind);
     return runId;
   }
@@ -927,7 +965,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     const noticed = !!notice && !(notice.timestamp && Number(notice.timestamp) * 1000 < run.created_at);
     let restarted = false;
     if (!noticed && run.gateway_pid != null && adapter.instanceId) {
-      const pid = (await reachable(() => adapter.instanceId()))?.value;
+      const pid = (await reachable(() => adapter.instanceId(runId)))?.value;
       restarted = pid != null && pid !== run.gateway_pid;
     }
     // Meanwhile the owner may have paused it or sent words that started a new run: those win.
@@ -1058,7 +1096,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       } catch (e) {
         if (stopping.signal.aborted) return;
         log.error(`resume ${task.ref}: ${e.message}`);
-        return void update(task.ref, { status: 'needs_you', needs: `${names.assistant} could not carry on after the pause: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+        return void update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not carry on after the pause: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
       }
     }
     // The stop-only run of a pause that has since been lifted by a message: the message goes next.
@@ -1101,9 +1139,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         if (kind !== 'continue' || (restarts && restarts <= RESTART_CARRY_MAX)) {
           await startRun(task, 'continue', `[TechTeamUp] The previous run ended with ${why}; continue the task.`, { restartCut: status === 'interrupted' && BY_RESTART.has(error) && !isReview(kind) });
         } else if (restarts) {
-          update(task.ref, { status: 'needs_you', needs: `Hermes restarted during ${restarts} carry-on turns in a row, so ${names.assistant} stopped carrying on by itself. Carry on, or close it?`, system: true });
+          update(task.ref, { status: 'needs_you', needs: `Hermes restarted during ${restarts} carry-on turns in a row, so ${agentName(task)} stopped carrying on by itself. Carry on, or close it?`, system: true });
         } else {
-          update(task.ref, { status: 'needs_you', needs: `${names.assistant}'s run failed: ${why}`, system: true });
+          update(task.ref, { status: 'needs_you', needs: `${agentName(task)}'s run failed: ${why}`, system: true });
         }
         return;
       }
@@ -1111,7 +1149,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       // means it didn't, so the owner decides.
       if (status === 'completed' && task.status === 'working' && isReview(kind)) {
         if (!(await workerGoing(taskId)) && !scheduledContinuation(taskId)) {
-          stall(task, `${names.assistant} reviewed the live state and left it Working with nothing running.`);
+          stall(task, `${agentName(task)} reviewed the live state and left it Working with nothing running.`);
         }
         return;
       }
@@ -1125,7 +1163,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       // a genuine refusal: that one is the owner's to see.
       if (stopping.signal.aborted || e.paused) return;
       log.error(`afterRun start failed for ${task.ref}: ${e.message}`);
-      update(task.ref, { status: 'needs_you', needs: `${names.assistant}'s run failed: ${e.message}`, system: true });
+      update(task.ref, { status: 'needs_you', needs: `${agentName(task)}'s run failed: ${e.message}`, system: true });
     }
   }
 
@@ -1332,14 +1370,14 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // Answers as soon as the task is saved: its Hermes session (id chosen here) and first run start
   // in the background, written down first (session_pending, start_pending) so a restart finishes
   // them (resume). ask = the Ask box ask whose intake is filing this: the ask shows the task at once.
-  async function create({ brand, tags, project, title, brief, task_type, request, notify = true, start = true, ask = null, priority = 'normal', test = false, owner = null, worker = null, watchers = null, by = null }) {
+  async function create({ brand, tags, project, title, brief, task_type, request, notify = true, start = true, ask = null, priority = 'normal', test = false, owner = null, worker = null, watchers = null, by = null, caller = null }) {
     // Check everything before a ref is allocated, so a failed create never uses one up.
     const b = findBrand(db, brand);
     if (!b) throw unknownBrand(db, brand);
     // Who owns, works and watches it: as given, else the workspace's defaults.
     const ownerP = owner != null && owner !== '' ? findPerson(db, owner) : null;
     if (owner != null && owner !== '' && !ownerP) throw new Error(`No person called "${owner}".`);
-    const roles = newTaskRoles(db, b.id, { owner: ownerP?.id ?? null, worker: worker != null && worker !== '' ? resolveWorker(db, worker) : null, by });
+    const roles = newTaskRoles(db, b.id, { owner: ownerP?.id ?? null, worker: worker != null && worker !== '' ? resolveWorker(db, worker) : null, by, caller });
     const watchList = [].concat(watchers || []).filter((w) => String(w).trim()).map((w) => {
       const p = findPerson(db, w);
       if (!p) throw new Error(`No person called "${w}" to watch it.`);
@@ -1480,7 +1518,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (stopping.signal.aborted || e.paused) return; // the app is stopping (start-up starts it), or it was paused (resuming starts it)
     db.prepare('UPDATE tasks SET start_pending = 0 WHERE id = ?').run(task.id);
     log.error(`start failed for ${task.ref}: ${e.message}`);
-    update(task.ref, { status: 'needs_you', needs: `${names.assistant} could not start this task: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+    update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start this task: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
   }
 
   // The chat for a project (or, with no project, the big picture chat): made on first use, with its
@@ -1500,6 +1538,28 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       const brandId = project ? project.brand_id : db.prepare("SELECT id FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").get()?.id || db.prepare('SELECT id FROM brands ORDER BY sort LIMIT 1').get().id;
       const id = db.prepare('INSERT INTO tasks (ref, brand_id, title, brief, status, session_id, notify, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)').run(ref, brandId, title, '', CHAT, sessionId, now(), now()).lastInsertRowid;
       if (project) db.prepare('INSERT INTO task_projects (task_id, project_id) VALUES (?, ?)').run(id, project.id);
+    })();
+    adapter.renameSession?.(sessionId, clip(`${ref} ${title}`, 100)).catch(() => {});
+    return getTask(db, ref);
+  }
+
+  // A Call about all your work with another agent (the main agent's rings the Group chat) goes to that
+  // agent's own all-work chat: made on first use, worked by it, given every workspace's strategy like
+  // the Group chat. Its ref is ACHAT-<agent id>.
+  async function ensureAgentChat(agent) {
+    if (!agent || !adapter.holderOf || agent.id === adapter.mainId) return ensureChat(null);
+    const ref = agentChatRef(agent.id);
+    const title = `All work with ${agent.name}`;
+    const have = getTask(db, ref);
+    if (have) {
+      if (have.title !== title) db.prepare('UPDATE tasks SET title = ? WHERE id = ?').run(title, have.id);
+      return getTask(db, ref);
+    }
+    const sessionId = await newSession(adapter, title, null, agent.id);
+    db.transaction(() => {
+      if (getTask(db, ref)) return; // made meanwhile
+      const brandId = db.prepare("SELECT id FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").get()?.id || db.prepare('SELECT id FROM brands ORDER BY sort LIMIT 1').get().id;
+      db.prepare('INSERT INTO tasks (ref, brand_id, title, brief, status, session_id, notify, worker, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)').run(ref, brandId, title, '', CHAT, sessionId, `agent:${agent.id}`, now(), now());
     })();
     adapter.renameSession?.(sessionId, clip(`${ref} ${title}`, 100)).catch(() => {});
     return getTask(db, ref);
@@ -2199,11 +2259,26 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     // To an agent: everything people said on it goes with the handover, and its brief if it never ran.
     const said = taskMessages(db, task.id).map((m) => `${m.author || 'Someone'}: ${m.text}`).join('\n\n');
     const ran = !!db.prepare('SELECT 1 FROM task_runs WHERE task_id = ? LIMIT 1').get(task.id);
-    const text = [
-      !ran ? task.brief : '',
-      `[TechTeamUp] ${byName || 'Someone'} handed this task to you${before.type === 'person' ? ` (${before.name} was working it)` : ''}.${said ? ` What was said on it, oldest first:\n\n${said}` : ''}`,
-    ].filter(Boolean).join('\n\n');
-    void enqueue(task, text, null, { author: by?.id ?? null }).catch((e) => log.error(`handover ${task.ref}: ${e.message}`));
+    // From another agent: its turn going now ends, and the conversation it had goes with the task
+    // (the new agent has none of it).
+    const fromAgent = before.type === 'agent' && before.id !== after.id;
+    const going = fromAgent ? activeRun(task.id) : null;
+    if (going && going.kind !== 'pause') setTimeout(() => cutShort(going.run_id, `the task was handed to ${after.name}`), 0).unref?.();
+    void (async () => {
+      let talk = '';
+      if (fromAgent && ran && task.session_id) {
+        try {
+          talk = conversationText(await adapter.messages(task.session_id), { owner: names.owner, agent: before.name });
+        } catch (e) {
+          log.error(`handover ${task.ref}: the conversation with ${before.name} could not be read (${e.message})`);
+        }
+      }
+      const text = [
+        !ran ? task.brief : '',
+        `[TechTeamUp] ${byName || 'Someone'} handed this task to you, ${after.name}${before.type === 'person' ? ` (${before.name} was working it)` : fromAgent ? `, from ${before.name}, another agent: you have none of its conversation, so read the task with task_get first` : ''}.${said ? ` What was said on it, oldest first:\n\n${said}` : ''}${talk ? `\n\nThe task's brief, then its conversation with ${before.name} so far, oldest first:\n\n${task.brief}\n\n${talk}` : ''}`,
+      ].filter(Boolean).join('\n\n');
+      await enqueue(task, text, null, { author: by?.id ?? null });
+    })().catch((e) => log.error(`handover ${task.ref}: ${e.message}`));
   }
 
   // Something said on a task a person works: kept on the task (no agent), and its people told.
@@ -2463,7 +2538,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     }).catch((e) => {
       if (stopping.signal.aborted || e.paused) return;
       log.error(`resume ${task.ref}: ${e.message}`);
-      update(task.ref, { status: 'needs_you', needs: `${names.assistant} could not carry on after the pause: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+      update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not carry on after the pause: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
     });
   }
 
@@ -2885,7 +2960,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       } catch (e) {
         if (stopping.signal.aborted || e.paused) return; // stopped while waiting for a slot (the message stays queued for start-up), or paused
         log.error(`start failed for ${task.ref}: ${e.message}`);
-        update(task.ref, { status: 'needs_you', needs: `${names.assistant} could not start on your message: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+        update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start on your message: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
       }
     });
     // Answer as soon as the run has started (normally well under a second); if the assistant
@@ -2994,7 +3069,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     }).catch((e) => {
       if (stopping.signal.aborted || e.paused) return;
       log.error(`start failed for ${task.ref}: ${e.message}`);
-      update(task.ref, { status: 'needs_you', needs: `${names.assistant} could not start on your message: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+      update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start on your message: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
     });
   }
 
@@ -3153,7 +3228,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       priority: taskPriority(t),
       ...(() => {
         const place = slots?.placeOf(t.id);
-        return place ? { waiting_for_slot: { position: place.position, since: new Date(place.since).toISOString(), held_for_usage: place.held && !place.allHeld, on_hold: !!place.allHeld } } : {};
+        return place ? { waiting_for_slot: { position: place.position, since: new Date(place.since).toISOString(), held_for_usage: place.held && !place.allHeld, on_hold: !!place.allHeld && !place.heldBy, ...(place.heldBy ? { held_because: place.heldBy } : {}) } } : {};
       })(),
     };
   }
@@ -3161,7 +3236,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // Waiting for a run slot, in the owner's words.
   function slotLine(place) {
     const nth = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
-    if (place.allHeld) return 'On hold with all work';
+    if (place.allHeld) return place.heldBy ? `Waiting: ${place.heldBy}` : 'On hold with all work';
     if (place.claudeOut) return CLAUDE_WAIT_LINE;
     return `Waiting for a free slot (${nth(place.position)} in line)`;
   }
@@ -3218,7 +3293,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     out.held_tasks = paused.filter((t) => pauseNote(t).hold === h.since).length;
     out.let_through = db.prepare("SELECT ref FROM tasks WHERE owner_resumed_at >= ? AND status NOT IN ('done', 'chat')").all(h.since).map((t) => t.ref);
     out.held_tasks += db.prepare("SELECT COUNT(*) n FROM tasks t WHERE t.status = 'working' AND t.paused_at IS NULL AND COALESCE(t.owner_resumed_at, 0) < ?").get(h.since).n;
-    out.waiting = (slots?.queue() || []).filter((w) => w.allHeld).length;
+    out.waiting = (slots?.queue() || []).filter((w) => w.allHeld && !w.heldBy).length;
     return out;
   }
 
@@ -3361,7 +3436,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
         } catch (e) {
           if (stopping.signal.aborted || e.paused) return;
           log.error(`start failed for ${t.ref}: ${e.message}`);
-          update(t.ref, { status: 'needs_you', needs: `${names.assistant}'s run failed: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+          update(t.ref, { status: 'needs_you', needs: `${agentName(t)}'s run failed: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
         }
       });
     }
@@ -3380,7 +3455,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
         } catch (e) {
           if (stopping.signal.aborted || e.paused) return;
           log.error(`start failed for ${task.ref}: ${e.message}`);
-          update(task.ref, { status: 'needs_you', needs: `${names.assistant} could not start on your message: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+          update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start on your message: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
         }
       });
     }
@@ -3491,5 +3566,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return n;
   }
 
-  return { onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

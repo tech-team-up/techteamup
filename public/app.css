@@ -1711,6 +1711,10 @@ body.viewing .fbt-tab { display: none !important; }
 .call-off { opacity: 0.5; }
 .call-off:hover { opacity: 0.8; }
 .call-off-in { display: flex; flex-direction: column; gap: 12px; padding: 20px; }
+/* Several agents: the top bar's Call asks which agent to call, one button each. */
+.call-pick-list { display: flex; flex-direction: column; gap: 8px; }
+.call-pick-one { display: inline-flex; align-items: center; justify-content: flex-start; gap: 8px; }
+.call-pick-one svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 [data-member] .admin-only { display: none; }
 .svc-host { margin: 0; }
 .svc-recs { margin: 0 0 4px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
@@ -2380,6 +2384,11 @@ html.pal-open { overflow: hidden; }
 .svc-needs { color: var(--ink-2); }
 .svc-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .svc-acts form { margin: 0; }
+/* Admin settings > Agents: what each agent is doing, its controls, and adding another. */
+.agent-state { margin: 0; }
+.agent-add { align-items: flex-end; }
+.agent-add .set-field { flex: 1 1 220px; margin: 0; }
+.agent-join { display: flex; flex-direction: column; gap: 6px; }
 .svc-edit > summary, .svc-off > summary { cursor: pointer; display: inline-flex; align-items: center; min-height: 40px; font-size: 14px; font-weight: 600; color: var(--link, var(--primary)); padding: 0; list-style: none; }
 .svc-meta .svc-test { display: block; margin-top: 2px; }
 .svc-edit > summary::-webkit-details-marker, .svc-off > summary::-webkit-details-marker { display: none; }

@@ -115,8 +115,11 @@ export function workspaceData(db, w, { ov, nowMs = Date.now() }) {
 // the old big picture chat, CHAT-0 (its history kept). The workspace id of a chat, or null.
 export function workspaceIdOfChat(t) {
   const ref = String(t?.ref || '');
-  if (/^CHAT-0$/i.test(ref)) return GROUP;
+  // The Group chat, and each other agent's all-work chat (it sees the whole group the same way).
+  if (/^CHAT-0$/i.test(ref) || /^ACHAT-\d+$/i.test(ref)) return GROUP;
   const m = ref.match(/^WCHAT-(\d+)$/i);
   return m ? Number(m[1]) : null;
 }
 export const workspaceChatRef = (id) => `WCHAT-${id}`;
+// An agent's all-work chat (a Call about all your work with an agent other than the main one).
+export const agentChatRef = (id) => `ACHAT-${id}`;

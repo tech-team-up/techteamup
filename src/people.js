@@ -111,6 +111,10 @@ export function setupPeople(db) {
   if (!db.prepare('SELECT 1 FROM agents LIMIT 1').get()) db.prepare('INSERT INTO agents (key, name, kind, created_at) VALUES (?, ?, ?, ?)').run(MAIN_AGENT, DEFAULT_AGENT_NAME, '', now());
   // Rules this install gives the agent with every run, as well as the app's own (Admin settings > Agents).
   addColumn(db, 'agents', 'rules', "TEXT NOT NULL DEFAULT ''");
+  // Several agents (Admin settings > Agents): paused ones take no new turns; each added agent has
+  // its own key to the workspace's tools (only its hash is kept; the main agent keeps the account key).
+  addColumn(db, 'agents', 'paused_at', 'INTEGER');
+  addColumn(db, 'agents', 'key_hash', 'TEXT');
 }
 
 export const DEFAULT_AGENT_NAME = 'Assistant';
@@ -174,6 +178,58 @@ export function migrateNames(db, env = process.env) {
 }
 export const mainAgent = (db) => db.prepare('SELECT * FROM agents WHERE key = ?').get(MAIN_AGENT);
 export const listAgents = (db) => db.prepare('SELECT * FROM agents ORDER BY id').all();
+export const agentById = (db, id) => (id == null ? null : db.prepare('SELECT * FROM agents WHERE id = ?').get(Number(id)) || null);
+export const isMainAgent = (a) => a?.key === MAIN_AGENT;
+// An added agent counts as connected once its address and key are saved (Admin settings > Agents);
+// the main agent may also be connected in the server file.
+export const agentConnected = (db, a) => !!a && (isMainAgent(a) || !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'connections'").get() && !!db.prepare('SELECT 1 FROM connections WHERE key = ?').get(`agent:${a.key}`));
+// Whether new work may go to it now: connected and not paused.
+export const agentReady = (db, a) => !!a && !a.paused_at && agentConnected(db, a);
+// Agents work may be handed to now (an admin: all; a member: those they may use).
+export const readyAgents = (db, user = null) => listAgents(db).filter((a) => agentReady(db, a) && mayUseAgent(db, user, a.id));
+// More than one agent in the workspace: words that named the one agent name the right one, or say "agent".
+export const severalAgents = (db) => (db.prepare('SELECT COUNT(*) AS n FROM agents').get()?.n || 0) > 1;
+
+// A new agent: its name and kind of adapter. It works nothing until it is connected. Its key in the
+// agents table is its own ('a<id>'), so its connection is kept under 'agent:a<id>'.
+export function addAgent(db, { name, kind = '' } = {}) {
+  const n = String(name ?? '').replace(/\s+/g, ' ').trim();
+  if (!n) throw Object.assign(new Error('Give the agent a name.'), { status: 400 });
+  if (n.length > AGENT_NAME_MAX) throw Object.assign(new Error(`An agent's name is ${AGENT_NAME_MAX} characters at most.`), { status: 400 });
+  if (db.prepare('SELECT 1 FROM agents WHERE lower(name) = lower(?)').get(n)) throw Object.assign(new Error(`Another agent is already called ${n}.`), { status: 400 });
+  return db.transaction(() => {
+    const id = Number(db.prepare('INSERT INTO agents (key, name, kind, created_at) VALUES (?, ?, ?, ?)').run(`new-${now()}-${Math.random().toString(36).slice(2)}`, n, String(kind || ''), now()).lastInsertRowid);
+    db.prepare('UPDATE agents SET key = ? WHERE id = ?').run(`a${id}`, id);
+    return agentById(db, id);
+  })();
+}
+
+// Pause (no new turns start on it; a turn already going finishes) or carry on.
+export function pauseAgent(db, id, on = true) {
+  const a = agentById(db, id);
+  if (!a) throw Object.assign(new Error('No such agent.'), { status: 404 });
+  db.prepare('UPDATE agents SET paused_at = ? WHERE id = ?').run(on ? now() : null, a.id);
+  return agentById(db, a.id);
+}
+
+// The tasks an agent works, open ones first (handed over before it is removed).
+export const tasksWorkedBy = (db, id) => db.prepare("SELECT * FROM tasks WHERE worker = ? ORDER BY CASE WHEN status = 'done' THEN 1 ELSE 0 END, id").all(`agent:${Number(id)}`);
+
+// Removing an added agent (never the main one): workspaces that sent it new work send it to the main
+// agent, and nobody may use it any more. The caller hands its open tasks over first (tasks.assign),
+// so each carries on with its conversation; any left (done ones) read as the main agent's.
+export function removeAgent(db, id) {
+  const a = agentById(db, id);
+  if (!a) throw Object.assign(new Error('No such agent.'), { status: 404 });
+  if (isMainAgent(a)) throw Object.assign(new Error('The main agent cannot be removed: connect a different one in its place instead.'), { status: 400 });
+  db.transaction(() => {
+    db.prepare("UPDATE brands SET default_worker = '' WHERE default_worker = ?").run(`agent:${a.id}`);
+    db.prepare('UPDATE tasks SET worker = NULL WHERE worker = ?').run(`agent:${a.id}`);
+    db.prepare('DELETE FROM connections WHERE key = ?').run(`agent:${a.key}`);
+    db.prepare('DELETE FROM agents WHERE id = ?').run(a.id); // user_agents go with it
+  })();
+  return a;
+}
 
 // --- People ---------------------------------------------------------------------------------------
 const cleanEmail = (e) => String(e || '').trim().toLowerCase();
@@ -310,7 +366,7 @@ export function visibleWorkspaces(db, user) {
 }
 
 export function mayUseAgent(db, user, agentId) {
-  if (isAdmin(user)) return true;
+  if (isAdmin(user)) return !!agentById(db, agentId);
   return !!db.prepare('SELECT 1 FROM user_agents WHERE user_id = ? AND agent_id = ?').get(user.id, agentId);
 }
 
@@ -400,12 +456,17 @@ export function checkWorkerFits(db, brandId, worker) {
 
 // The owner and worker a new task in a workspace starts with. by = the person who asked for it
 // (the Ask box), who then owns it.
-export function newTaskRoles(db, brandId, { owner = null, worker = null, by = null } = {}) {
+// caller: the agent filing it with its own key: with no worker named and no workspace default, it works it.
+export function newTaskRoles(db, brandId, { owner = null, worker = null, by = null, caller = null } = {}) {
   const b = workspaceRule(db, brandId);
   const ownerId = owner != null ? owner : by?.id ?? b?.default_owner_id ?? null;
-  let w = worker || b?.default_worker || null;
+  const callerAgent = caller != null ? agentById(db, caller) : null;
+  let w = worker || b?.default_worker || (callerAgent && !isMainAgent(callerAgent) && b?.assign_to !== 'person' ? `agent:${callerAgent.id}` : null);
   if (!w && b?.assign_to === 'person') w = `user:${ownerId ?? accountOwnerId(db)}`;
   if (w) checkWorkerFits(db, brandId, w);
+  // A named agent must be ready; a workspace default that was paused since gives way to the main agent.
+  if (w && worker) checkAgentReady(db, w);
+  else if (w && parseWorker(w)?.type === 'agent' && !agentReady(db, agentById(db, parseWorker(w).id))) w = null;
   // Stored only when it differs from the defaults (account owner, main agent).
   const main = mainAgent(db);
   return {
@@ -423,9 +484,19 @@ export function setTaskOwner(db, task, who) {
   return p;
 }
 
+// Work goes to an agent only while it is connected and not paused.
+export function checkAgentReady(db, worker) {
+  const w = parseWorker(worker);
+  if (w?.type !== 'agent') return;
+  const a = agentById(db, w.id);
+  if (!agentConnected(db, a)) throw Object.assign(new Error(`${a?.name || 'That agent'} isn't connected yet: an admin connects it in Admin settings, Agents.`), { status: 400 });
+  if (a.paused_at) throw Object.assign(new Error(`${a.name} is paused: an admin can carry it on in Admin settings, Agents.`), { status: 400 });
+}
+
 export function setTaskWorker(db, task, who) {
   const w = resolveWorker(db, who);
   checkWorkerFits(db, task.brand_id, w);
+  if (w !== workerOf(db, task).key) checkAgentReady(db, w);
   const main = mainAgent(db);
   db.prepare('UPDATE tasks SET worker = ? WHERE id = ?').run(w === `agent:${main.id}` ? null : w, task.id);
   return workerOf(db, { ...task, worker: w });
@@ -450,6 +521,7 @@ export function saveWorkspaceRule(db, brandId, { assign_to, default_owner, defau
   const owner = default_owner === '' || default_owner == null ? null : findPerson(db, default_owner)?.id;
   if (default_owner && owner == null) throw new Error(`No person called "${default_owner}".`);
   const worker = default_worker ? resolveWorker(db, default_worker) : '';
+  if (worker && worker !== b.default_worker) checkAgentReady(db, worker);
   db.transaction(() => {
     db.prepare('UPDATE brands SET assign_to = ?, default_owner_id = ?, default_worker = ? WHERE id = ?').run(assign, owner, worker, brandId);
     if (worker) checkWorkerFits(db, brandId, worker);
