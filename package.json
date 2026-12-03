@@ -7,7 +7,7 @@
   "license": "MIT",
   "scripts": {
     "start": "node --env-file=$HOME/.config/techteamup/app.env src/server.js",
-    "test": "node --test --import ./test/setup.js 'test/*.test.js'",
+    "test": "scripts/test-lock.sh node --test --import ./test/setup.js 'test/*.test.js'",
     "lint": "eslint src test public scripts",
     "check": "npm run lint && npm test && npm run check:voice",
     "check:voice": "if [ -x voice/.venv/bin/python ]; then voice/.venv/bin/python -m unittest discover -s test -p \"voice_*test.py\"; else echo \"voice tests skipped: run voice/setup.sh first\"; fi",

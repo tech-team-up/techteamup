@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { openDb } from '../src/db.js';
 import { cacheBudget, warmDb, CACHE_MIN_BYTES, CACHE_MAX_BYTES } from '../src/dbcache.js';
 import { cachedReads } from '../src/cachedreads.js';
@@ -92,6 +93,28 @@ test('warm-up stops when the cache is full, when the app stops, and skips a data
     const mem = openDb(':memory:');
     assert.equal((await warmDb(mem)).skipped, 'in memory');
     mem.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+const hasChattr = linux && spawnSync('sh', ['-c', 'command -v lsattr && command -v chattr']).status === 0;
+test('the data folder and its database files keep no access times', { skip: !hasChattr && 'no chattr here' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-noatime-'));
+  try {
+    const probe = path.join(dir, 'probe');
+    fs.writeFileSync(probe, '');
+    if (spawnSync('chattr', ['+A', probe]).status !== 0) return t.skip('this filesystem has no file attributes');
+    fs.rmSync(probe);
+    const db = openDb(path.join(dir, 'a.db'));
+    db.exec('CREATE TABLE IF NOT EXISTS x(a); INSERT INTO x VALUES (1)');
+    const attrs = (f) => spawnSync('lsattr', ['-d', f], { encoding: 'utf8' }).stdout.split(/\s/)[0];
+    // A read after a write would otherwise update the file's access time, which takes a filesystem
+    // journal entry: when the disk's journal is full the read waits for it (wait_transaction_locked).
+    // The folder's flag is what new files (each fresh -wal and -shm) inherit.
+    for (const f of [dir, path.join(dir, 'a.db'), path.join(dir, 'a.db-wal'), path.join(dir, 'a.db-shm')]) assert.match(attrs(f), /A/, f);
+    db.close();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

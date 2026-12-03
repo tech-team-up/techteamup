@@ -15,6 +15,7 @@ import Database from 'better-sqlite3';
 import { sizeCache } from './dbcache.js';
 import { useCachedReads } from './cachedreads.js';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { FEEDBACK_SCHEMA } from './feedback.js';
 import { GRANTS_SCHEMA, activeGrants } from './grants.js';
@@ -258,6 +259,18 @@ export const KIND_LABELS = { brand: 'Workspaces', work: 'Work', ref: 'References
 const KIND_ORDER = "CASE tg.kind WHEN 'brand' THEN 0 WHEN 'work' THEN 1 ELSE 2 END";
 const now = () => Date.now();
 
+// The data folder and the database files keep no access times (Linux file attribute A, chattr +A).
+// With relatime, the first read after each write updates a file's access time, and that takes an
+// entry in the filesystem's journal: when the host's disk is busy and its journal is full, a plain
+// read on the app's thread waited 1-1.5 s for it (pread64 in wait_transaction_locked). The folder's
+// flag is inherited by every file made in it, so each new -wal and -shm gets it too. Filesystems
+// without file attributes, or no chattr: nothing changes.
+export function noAccessTimes(file) {
+  if (process.platform !== 'linux') return;
+  const targets = [path.dirname(file), file, `${file}-wal`, `${file}-shm`].filter((f) => fs.existsSync(f));
+  spawnSync('chattr', ['+A', ...targets], { stdio: 'ignore', timeout: 5000 });
+}
+
 export function openDb(file) {
   if (file !== ':memory:') {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -297,6 +310,7 @@ export function openDb(file) {
   // sorts) stay in memory. On disk each was a file created, written and deleted on the app's thread,
   // three filesystem journal entries every task update, each of which waits when the host's disk is busy.
   db.pragma('temp_store = MEMORY');
+  if (file !== ':memory:') noAccessTimes(file);
   db.exec(SCHEMA);
   db.exec(FEEDBACK_SCHEMA);
   db.exec(GRANTS_SCHEMA);
