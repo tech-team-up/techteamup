@@ -127,6 +127,10 @@ The Email connection (src/connections.js `email`, src/mail.js) is any SMTP accou
 
 The Agent's files connection (`files`): `local` (folders, one per line or colon-separated as FILES_ROOTS was) or `ssh` (login + key file path). The test reads the folders, or asks the host's file script about a path that can't exist (`missing`/`denied` = the script answered). The whole disk and any folder holding the app, its data or its config (`protect` in createConnections) are refused, since a folder here is readable through the app. `files.js filesFetcherOf(cfg)` builds the fetcher; createFiles takes a function so the connection can change while the app runs (`files.enabled` is a getter). An older env file's FILES_SSH_HOST/FILES_SSH_KEY or FILES_ROOTS are read in once (`FILES_PROVIDER` is derived at start). The add-on bridges below default their host to the connection's SSH login, else FILES_SSH_HOST, and the Connections page lists them (on or off) at its foot.
 
+### Recommended services
+
+Where only certain services work (voice notes typed up, voice calls), and for Email, the card in Connections has a Recommended services fold. The list is `RECOMMENDED` in src/recommended.js: per connection key, a note and the services, each with its name, link, why we recommend it, whether we use it ourselves (`ours`) and `affiliate`. Set `affiliate: true` only for a link that really is an affiliate link. The card then tags it "our link", gives it `rel="sponsored"` and shows the one `AFFILIATE_NOTE` line saying a sign-up through it earns a small commission that helps keep TechTeamUp free. A service is listed on its merits, never because it pays. The same list is on [techteamup.com/docs/settings-and-connections](https://techteamup.com/docs/settings-and-connections/#recommended), so a change here names that page in its pull request. Tests: test/recommended.test.js.
+
 ## Optional add-on bridges on the agent's host
 
 A few views read the agent's host directly: what each run used, how much model allowance is left, the state of background processes. The app never reads an agent's private files or installs anything into it, so these readers are not part of this repo. They are an optional add-on: a small read-only program on the agent's host, run as an ssh forced command with its own key. The app keeps the hooks, and each feature stays off until its settings are in the env file (the host defaults to `FILES_SSH_HOST`):
@@ -348,6 +352,8 @@ Workers show on their task as sub-tasks (REF/n) from the moment they start until
 - Pages and JSON are sent gzipped when the browser accepts it; live streams and files are not.
 - A task's history from Hermes is reused while it can not have changed: between runs until the task changes, and during a run once fetched after that run started (the page takes only what came before the run from it). Refreshes and hover-fetches of a busy task do not download the whole history again.
 - On start only cards whose image strip may be out of date (tasks.strip_at missing or older than updated_at) are worked out again, not every task's whole history.
+- Child processes (the ssh bridges, image thumbnails, voice tidying) are started by a small helper process forked at start-up (`src/spawner.js`, a drop-in `spawn` and `execFile`), never by the app itself. Starting a process copies the starting process's memory map on its one thread: from the app, well over a gigabyte with its caches, each start held the thread 40 to 80 ms, and starts landing together added up to second-long freezes. In the helper a start costs about a millisecond. If the helper can't be started, the direct call is used. A guard test keeps app modules off `node:child_process`, apart from the helper and calls made once at start-up (test/spawner.test.js).
+- The Runs tab reads the owners of today's usage in one query, not a task read each (test/runs-tab-owners.test.js).
 
 ### Keeping the database in memory
 
