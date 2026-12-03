@@ -403,6 +403,16 @@ The owner's own messages on a task, and a task's first run, get the same treatme
 
 The app's own turns for a task (carry on after a failed run, the nudge when a turn ends still Working, helpers' results, workers ending, a resume) wait out an outage too, including Hermes draining before a restart (503 `gateway_draining`): they wait in the same run queue, behind the owner's words, and are never turned into a "run failed" Needs you. The waiting turn is written down (`tasks.turn_pending`: kind, input and Idempotency-Key), so an app restart starts it again with the same key and Hermes never runs it twice. An owner message sent meanwhile takes its place (the session already holds what the turn was for), and a pause ends it. Only a genuine refusal (a 4xx) still goes to the owner. Background starts (reviews, labels) keep their short budget: the review sweep tries again. Coverage: `test/work-outage.test.js`.
 
+## Help & feedback: reports to the project
+
+The button above Account (the first item of the Account menu on phones) lets anyone signed in tell the TechTeamUp project about a problem, an idea or a question without a GitHub account. public/help.js is the panel; src/help.js does the rest, one row per report in `help_reports`:
+
+1. Typed words, or a voice note recorded in the panel (uploaded like any file and typed up by the connected speech-to-text service; the recording is deleted once its words are in).
+2. The agent writes it up through the adapter's one-off completion (`complete`, the labels capability) in the sections of the project's GitHub forms: what you did and what happened for a problem, the job and the idea for an idea, the question. An agent without `complete`, or two unusable replies, means their own words are sent as they are.
+3. src/scrub.js takes out email addresses, links, phone numbers, IP addresses, keys, task refs and every name the install knows (people, agents, workspaces, projects, its own host). The screen goes as a pattern (`/t/<task>`), the device as browser and system. No screenshot is ever sent.
+4. It is posted to the relay (`HELP_RELAY_URL`, default https://feedback.techteamup.com; `off` = no button). The relay (relay/, a Cloudflare Pages function) cleans it again and posts it with the project's GitHub App: a problem as an issue labelled `bug` and `from-app`, an idea in Discussions > Ideas, a question in Discussions > Q&A. No install holds a GitHub token.
+5. The panel follows the report (typing, writing, posting) and shows the link; the person's earlier reports are listed under it. A relay or GitHub outage is retried by itself for about an hour; a refusal shows its reason with Try again. A report mid-way when the app stops carries on at start. Ten reports an hour per install; the relay allows six an hour per address and forty an hour across every install.
+
 ## Hold all work: design record
 
 One switch for all the assistant's work, in the app's sidebar (phone: the account menu, and a strip while on).
