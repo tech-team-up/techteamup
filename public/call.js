@@ -155,9 +155,12 @@ function openInFrame(url) {
   document.body.append(frame);
 }
 
-// Back past the first page shown in the frame would leave this page, and the call with it (on a phone,
-// starting a call on a task and pressing Back straight away). So while a call is on, one step of history
-// is kept in hand: Back onto it shows the page before in the frame, and the step is taken again.
+// Back past the page the call started on would leave this page, and the call with it (on a phone,
+// starting a call on a task and pressing Back). So when the call starts, a step of history is added
+// (on the owner's tap, so the phone's Back button counts it). Back steps through every page opened in
+// the frame as usual; Back from the page the call started on comes onto this step, which is put back
+// at once, with a word on the bar: Back stops there until the call is over. Nothing is loaded or
+// rewritten from a Back (a page loaded then would not be a step of history of its own).
 function holdBack() {
   if (held) return;
   history.pushState({ ...(history.state || {}), callHold: 1 }, '', location.href);
@@ -165,18 +168,13 @@ function holdBack() {
 }
 function backPast() {
   if (history.state?.callHold) return;
-  held = false;
   if (current && !current.ended) {
-    let back = '/';
-    try {
-      const r = new URL(document.referrer);
-      if (r.origin === location.origin && r.href !== location.href) back = r.href;
-    } catch {
-      // no page before, or not ours
-    }
-    openInFrame(back);
-    holdBack();
-  } else if (frame) history.back(); // the call is over: Back goes on to the page before
+    history.forward();
+    current.note?.('Hang up to go back further');
+    return;
+  }
+  held = false;
+  if (frame) history.back(); // the call is over: Back goes on to the page before
 }
 
 // While a call is on (or the app is in the call's frame), nothing loads a new page over this one:
@@ -423,9 +421,20 @@ function startCall(ref, who, title) {
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   ctx.resume();
 
+  let noted = null; // a word on the bar for a moment (call.note), in place of the state
   const setState = (s, text) => {
     bar.dataset.state = s;
-    stateEl.textContent = text || STATES[s] || s;
+    if (!noted) stateEl.textContent = text || STATES[s] || s;
+  };
+  call.note = (text) => {
+    clearTimeout(noted);
+    stateEl.textContent = text;
+    bar.classList.add('noted');
+    noted = setTimeout(() => {
+      noted = null;
+      bar.classList.remove('noted');
+      if (!ended) stateEl.textContent = STATES[bar.dataset.state] || bar.dataset.state;
+    }, 3000);
   };
   const addLine = (whoKey, text, cut) => {
     const li = document.createElement('li');
