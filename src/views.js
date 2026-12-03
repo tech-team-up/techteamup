@@ -138,6 +138,13 @@ export function money(c) {
   if (v < 1000) return `$${Math.round(v)}`;
   return `$${(v / 1000).toFixed(v < 10000 ? 1 : 0)}k`;
 }
+// What a voice call cost: real money, often fractions of a cent, so shown to the tenth of a cent
+// below one cent rather than as $0.
+export function callMoney(c) {
+  const v = Number(c) || 0;
+  if (v <= 0) return '$0';
+  return v < 0.01 ? `$${Math.max(v, 0.001).toFixed(3)}` : money(v);
+}
 export function tokens(t) {
   const v = Number(t) || 0;
   if (v < 1000) return `${Math.round(v)} tokens`;
@@ -1093,15 +1100,18 @@ export function callLogHtml(c) {
 const kTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n)));
 // What a call used: the headline is the whole call, the parts under it.
 function callUseHtml(u) {
-  if (!u || (!u.voice && !u.work.calls)) return '';
-  const v = u.voice;
+  const v = u?.voice;
+  if (!v) return '';
   const tot = (x) => x.input + x.output + x.cache_read + x.cache_write;
   const parts = [];
-  if (v) parts.push(`<li>Voice: ${v.turns} ${v.turns === 1 ? 'reply' : 'replies'}, ${kTok(tot(v))} tokens (${kTok(v.input + v.cache_read + v.cache_write)} in, ${kTok(v.output)} out) on ${esc(modelName(v.model) || v.model)}, ${money(v.cost)}. Speech on this server's GPU: ${Math.round(v.stt_s)}s typing up ${Math.round(v.heard_s)}s of you, ${Math.round(v.tts_s)}s making ${Math.round(v.spoken_s)}s of voice.</li>`);
-  const inTasks = u.work.tasks > 1 ? ` in ${u.work.tasks} tasks` : '';
-  if (u.work.calls) parts.push(`<li>${esc(names.assistant)}'s work it started${inTasks}: ${u.work.runs} ${u.work.runs === 1 ? 'run' : 'runs'}, ${u.work.calls} model calls, ${kTok(tot(u.work))} tokens, ${money(u.work.cost)}.</li>`);
-  return `<div class="call-use"><p><b>Used: ${money(u.cost)}</b> at API list prices (covered by the subscriptions)</p><ul>${parts.join('')}</ul></div>`;
+  if (v.stt_paid_s) parts.push(`<li>Hearing you: ${minsOf(v.stt_paid_s)} sent to speech-to-text, ${callMoney(v.listening)}</li>`);
+  if (v.tts_chars) parts.push(`<li>Speaking: ${v.tts_chars.toLocaleString('en-GB')} characters of voice, ${callMoney(v.speaking)}</li>`);
+  if (v.turns) parts.push(`<li>Voice model: ${v.turns} ${v.turns === 1 ? 'reply' : 'replies'}, ${kTok(tot(v))} tokens on ${esc(modelName(v.model) || v.model)}, ${v.on_plan ? 'on your plan (no charge per call)' : callMoney(v.model_cost)}</li>`);
+  if (!v.stt_paid_s && v.heard_s) parts.push(`<li>Speech typed up on this server: no charge</li>`);
+  if (!v.tts_chars && v.spoken_s) parts.push(`<li>Voice made on this server: no charge</li>`);
+  return `<div class="call-use"><p><b>This call cost ${callMoney(v.cost)}</b></p><ul>${parts.join('')}</ul></div>`;
 }
+const minsOf = (s) => (s < 60 ? `${Math.round(s)}s` : `${(s / 60).toFixed(1)} min`);
 
 export function taskTop(t, { running, options, hasFiles = false, back = '/', usage = null, slot = null, workers = [], resolve = null, people = null }) {
   const dFiles = decisionFiles(t, resolve);

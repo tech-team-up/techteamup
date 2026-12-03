@@ -1371,6 +1371,8 @@ class Call:
                 if u:
                     by_model = self.usage.setdefault("models", {})
                     bucket = by_model.setdefault(self.usage["model"], {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0})
+                    if model_paid_by_key(self.usage["model"]):  # an API key pays per token; a login is a plan
+                        bucket["api"] = True
                     amounts = {"input": u.get("input_tokens") or 0, "cache_read": u.get("cache_read_input_tokens") or 0,
                                "cache_write": u.get("cache_creation_input_tokens") or 0,
                                "output": (u.get("output_tokens") or 0) if t == "message_delta" else 0}
@@ -1771,6 +1773,12 @@ def hearing():
 
 def voice_label():
     return f"elevenlabs {EL_MODEL} {EL_VOICE}" if ELEVEN else TTS_DEVICE
+
+
+def model_paid_by_key(model):
+    """Whether this model's tokens are paid per token: a Claude model reached with ANTHROPIC_API_KEY
+    (no Claude login here). The Codex fallback always goes through a login."""
+    return str(model).startswith("claude") and bool(ANTHROPIC_KEY) and not os.path.exists(CREDS)
 
 
 def model_access():
