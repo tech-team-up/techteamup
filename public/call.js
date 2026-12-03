@@ -54,6 +54,7 @@ const host = () => {
 
 let current = null; // the call going on (this page only: a page in the frame asks the page above it)
 let frame = null; // the frame the app's pages show in while a call is on
+let held = false; // a step of history kept in hand while a call is on (holdBack)
 
 // Every Call button: a task's (rings about that task) or the top bar's (rings about all the work,
 // through the big picture chat). One listener for the page, so buttons in parts of the page that
@@ -154,6 +155,30 @@ function openInFrame(url) {
   document.body.append(frame);
 }
 
+// Back past the first page shown in the frame would leave this page, and the call with it (on a phone,
+// starting a call on a task and pressing Back straight away). So while a call is on, one step of history
+// is kept in hand: Back onto it shows the page before in the frame, and the step is taken again.
+function holdBack() {
+  if (held) return;
+  history.pushState({ ...(history.state || {}), callHold: 1 }, '', location.href);
+  held = true;
+}
+function backPast() {
+  if (history.state?.callHold) return;
+  held = false;
+  if (current && !current.ended) {
+    let back = '/';
+    try {
+      const r = new URL(document.referrer);
+      if (r.origin === location.origin && r.href !== location.href) back = r.href;
+    } catch {
+      // no page before, or not ours
+    }
+    openInFrame(back);
+    holdBack();
+  } else if (frame) history.back(); // the call is over: Back goes on to the page before
+}
+
 // While a call is on (or the app is in the call's frame), nothing loads a new page over this one:
 // a move this page itself makes goes into the frame, the service worker's "open this task" (a
 // notification tapped) is done in the frame, and leaving the page outright asks first.
@@ -192,6 +217,7 @@ function keepCallOnThisPage() {
     openInFrame(new URL(e.data.url, location.href).href);
     port?.postMessage({ handled: true });
   });
+  window.addEventListener('popstate', backPast);
   window.addEventListener('beforeunload', (e) => {
     if (!live()) return;
     e.preventDefault();
@@ -328,6 +354,7 @@ function startCall(ref, who, title) {
   window.addEventListener('resize', room);
   // The pages show in the frame from the start, so the first move to another page is like every other.
   openInFrame(location.href);
+  holdBack();
 
   // Call buttons show the call is on, here and in the frame (a tap on one then opens what's been said).
   const live = (on) => {

@@ -185,6 +185,8 @@ document.addEventListener('click', async (e) => {
 });
 
 window.addEventListener('popstate', () => {
+  // Under a voice call the pages show in the call's frame and Back is the call's to handle (call.js).
+  if (document.documentElement.classList.contains('call-framed')) return;
   if (closeOnPop()) return; // Back with a file open closes the file, and only that
   if (searchClosesOnPop()) return; // Back with search open on a phone closes the search
   const m = location.pathname.match(/^\/t\/([^/]+)$/);
