@@ -10,6 +10,10 @@
 // Installs from before this kept these keys in the server's env file. At start-up any connection not
 // yet in the database is filled from the env names below, once, so nothing stops working; after that
 // the database is what counts and the env lines can go.
+import { SMTP_SECURITY, fromOf, mailBody, transportOf } from './mail.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { boundedFetch } from './outbound.js';
 import { keyStrengthBits } from './secretbox.js';
@@ -80,6 +84,14 @@ export function silentWav(ms = 300, rate = 16000) {
   b.writeUInt32LE(n * 2, 40);
   return b;
 }
+
+// The Agent's files connection's folders: one per line (or colon-separated, as FILES_ROOTS was).
+export const rootsOf = (s) =>
+  String(s || '')
+    .split(/[\n:]/)
+    .map((r) => r.trim())
+    .filter(Boolean);
+export const expandHome = (p) => String(p || '').replace(/^~(?=\/|$)/, os.homedir());
 
 // The ways voice notes can be typed up: how each is asked and how its answer reads. request() resolves
 // { ok, status, text, error }; where() names it for messages; by() is what the agent is told typed it up.
@@ -190,6 +202,97 @@ export const SERVICES = [
     },
   },
   {
+    key: 'email',
+    name: 'Email',
+    docs: 'https://techteamup.com/docs/settings-and-connections/#email',
+    gives: "Email from the app: alerts by email for anyone who wants them, Forgot password on the sign-in page, and invites that let new people set their own password. Without it nothing is emailed: people get alerts in the app and by Telegram, and an admin sets passwords.",
+    needs: "an email account's SMTP settings (your mail provider's, or a sending service such as Amazon SES, Postmark or Brevo)",
+    fields: [
+      { name: 'host', label: 'Mail server address', where: true, required: true, placeholder: 'smtp.example.com', help: "Your provider's SMTP server, e.g. smtp.gmail.com, smtp.office365.com or email-smtp.eu-west-1.amazonaws.com." },
+      { name: 'port', label: 'Port', default: '587', placeholder: '587', help: '587 for STARTTLS, 465 for TLS from the start.' },
+      { name: 'security', label: 'Encryption', type: 'select', default: 'starttls', options: SMTP_SECURITY },
+      { name: 'username', label: 'Username', placeholder: 'you@example.com', help: "Often the mailbox's own address. Leave blank for a relay that needs no sign-in." },
+      { name: 'password', label: 'Password', secret: true, help: 'The SMTP password or app password (Gmail and Microsoft 365 need an app password when two-step sign-in is on).' },
+      { name: 'from', label: 'Send from', required: true, placeholder: 'tasks@example.com', help: 'The address emails come from. Your provider must allow sending from it.', check: (v) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim()) ? '' : 'Send from must be an email address.') },
+      { name: 'from_name', label: 'Sender name', default: 'TechTeamUp', placeholder: 'TechTeamUp' },
+    ],
+    env: { host: ['SMTP_HOST'], port: ['SMTP_PORT'], security: ['SMTP_SECURITY'], username: ['SMTP_USER'], password: ['SMTP_PASS'], from: ['SMTP_FROM'], from_name: ['SMTP_FROM_NAME'] },
+    // Signs in to the mail server, then (with the admin's own address) sends them a test email.
+    async test(cfg, { smtp, to = '' } = {}) {
+      const t = transportOf(cfg, smtp);
+      try {
+        await t.verify();
+      } catch (e) {
+        const m = String(e.message || e);
+        if (e.code === 'EAUTH' || /auth|535|534|credentials/i.test(m)) return { ok: false, message: `${cfg.host} did not accept that username and password (${m.slice(0, 120)}).` };
+        if (/ENOTFOUND|EAI_AGAIN|EDNS/.test(`${e.code} ${m}`)) return { ok: false, message: `Could not find a mail server called ${cfg.host}.` };
+        if (/ECONNREFUSED|ETIMEDOUT|ESOCKET|ECONNECTION|timeout/i.test(`${e.code} ${m}`)) return { ok: false, message: `Could not reach ${cfg.host} on port ${Number(cfg.port) || 587} (${m.slice(0, 120)}). Check the port and encryption.` };
+        return { ok: false, message: `${cfg.host} refused the connection (${m.slice(0, 160)}).` };
+      } finally {
+        t.close?.();
+      }
+      if (!to) return { ok: true, message: `Signed in to ${cfg.host}.` };
+      const t2 = transportOf(cfg, smtp);
+      try {
+        const body = mailBody({ heading: 'Email from TechTeamUp works', lines: ['This is the test from Admin settings, Connections. Alerts, password resets and invites will come from this address.'] });
+        await t2.sendMail({ from: fromOf(cfg), to, subject: 'TechTeamUp test email', ...body });
+        return { ok: true, message: `Signed in to ${cfg.host} and sent a test email to ${to}.` };
+      } catch (e) {
+        return { ok: false, message: `Signed in to ${cfg.host}, but it would not send from ${cfg.from} (${String(e.message || e).slice(0, 160)}).` };
+      } finally {
+        t2.close?.();
+      }
+    },
+  },
+  {
+    key: 'files',
+    name: "Agent's files",
+    docs: 'https://techteamup.com/docs/settings-and-connections/#agents-files',
+    gives: 'Pictures, videos and documents your agent makes or names on its machine show in its tasks, with previews and the picture strip at the top of a task. Without it, a file the agent names shows as its path, and files people upload work as usual.',
+    needs: 'the folders your agent writes files in, on this machine or on its own machine over SSH',
+    fields: [
+      { name: 'provider', label: 'Where the agent runs', type: 'select', default: 'local', options: [['local', 'On this machine'], ['ssh', 'On another machine, over SSH']] },
+      { name: 'roots', label: 'Folders', when: { provider: ['local'] }, required: true, type: 'textarea', placeholder: '/home/agent/work', help: 'The folders the agent writes files in, one per line. Only pictures, videos and documents under them are shown, never hidden files.' },
+      { name: 'host', label: 'SSH login', when: { provider: ['ssh'] }, required: true, placeholder: 'agent@agent-host', help: "The user and machine the agent runs as and on." },
+      { name: 'key', label: 'Key file', when: { provider: ['ssh'] }, required: true, placeholder: '~/.ssh/techteamup_files', help: "A key on this server whose public half is allowed on the agent's machine only to run scripts/files-forced-command.py (the docs show the line)." },
+    ],
+    env: { provider: ['FILES_PROVIDER'], roots: ['FILES_ROOTS'], host: ['FILES_SSH_HOST'], key: ['FILES_SSH_KEY'] },
+    async test(cfg, { protect = [] } = {}) {
+      const { filesFetcherOf } = await import('./files.js');
+      if (cfg.provider !== 'ssh') {
+        const roots = rootsOf(cfg.roots);
+        // Never the whole disk, nor a folder holding the app itself, its database or its keys: a
+        // folder given here is readable through the app by anyone who can see the agent's tasks.
+        const real = (x) => {
+          try {
+            return fs.realpathSync(path.resolve(expandHome(x)));
+          } catch {
+            return path.resolve(expandHome(x));
+          }
+        };
+        const holds = roots.find((r) => real(r) === '/' || protect.some((x) => x && (real(x) + path.sep).startsWith(real(r) + path.sep)));
+        if (holds) return { ok: false, message: `${holds} holds ${real(holds) === '/' ? 'everything on this server' : "the app's own files (its database or keys)"}: give the folders the agent writes its files in.` };
+        const bad = roots.filter((r) => {
+          try {
+            return !fs.statSync(r).isDirectory() || (fs.accessSync(r, fs.constants.R_OK), false);
+          } catch {
+            return true;
+          }
+        });
+        if (bad.length) return { ok: false, message: `This server can't read ${bad.join(', ')}: give folders that exist on the machine the app runs on.` };
+        return { ok: true, message: `Reading files under ${roots.join(', ')}.` };
+      }
+      const keyPath = expandHome(cfg.key);
+      if (!fs.existsSync(keyPath)) return { ok: false, message: `There is no key file at ${cfg.key} on this server.` };
+      // A file that can't be there: the forced command answering 'not there' or 'not allowed' proves
+      // the login, the key and the script all work.
+      const st = await filesFetcherOf(cfg).stat('/techteamup-connection-test/missing.png');
+      if (st.error === 'missing' || st.error === 'denied') return { ok: true, message: `Signed in to ${cfg.host} and its file script answered.` };
+      if (st.error === 'usage') return { ok: false, message: `Signed in to ${cfg.host}, but the key doesn't run files-forced-command.py (it answered as something else). Check the authorized_keys line.` };
+      return { ok: false, message: `Could not reach ${cfg.host} with that key (${st.detail || st.error || 'no answer'}).` };
+    },
+  },
+  {
     key: 'voice',
     name: 'Voice calls',
     docs: 'https://techteamup.com/docs/settings-and-connections/#voice-calls',
@@ -279,7 +382,7 @@ export function applies(def, f, input) {
 
 // fetchImpl: every test's outbound calls; by default bounded (outbound.js: no redirects followed,
 // time-limited, answers read up to 1 MB).
-export function createConnections({ db, box, services = SERVICES, log = console, fetchImpl = (url, opts) => boundedFetch(url, opts), now = Date.now }) {
+export function createConnections({ db, box, services = SERVICES, log = console, fetchImpl = (url, opts) => boundedFetch(url, opts), smtp = undefined, protect = [], now = Date.now }) {
   db.exec(CONNECTIONS_SCHEMA);
   const defs = new Map(services.map((s) => [s.key, s]));
   const cache = new Map();
@@ -325,7 +428,8 @@ export function createConnections({ db, box, services = SERVICES, log = console,
   // Split what was entered into settings (shown) and secrets (sealed). A blank secret keeps the one
   // saved, but only while the address stays the same: a saved key is never sent to a new address
   // (the test would hand it to whatever answers there), so a changed address needs it given again.
-  const isAddress = (f) => !f.secret && /address$/i.test(f.label);
+  // where: a field naming where keys go that isn't a web address (a mail server's host name).
+  const isAddress = (f) => !f.secret && (f.where || /address$/i.test(f.label));
   function shape(def, input, before) {
     const settings = {};
     const secrets = {};
@@ -348,7 +452,7 @@ export function createConnections({ db, box, services = SERVICES, log = console,
       if (!v && f.default) v = f.default;
       if (f.required && !v) throw bad(`${f.label} is needed.`);
       if (f.type === 'select' && !f.options.some(([k]) => k === v)) throw bad(`${f.label}: choose one of the options.`);
-      if (v && /address$/i.test(f.label)) {
+      if (v && /address$/i.test(f.label) && !f.where) {
         v = trimSlash(v);
         if (!validUrl(v)) throw bad(`${f.label} should be a web address starting http:// or https://.`);
       }
@@ -389,7 +493,7 @@ export function createConnections({ db, box, services = SERVICES, log = console,
 
   async function runTest(def, cfg, ctx) {
     try {
-      const r = await Promise.race([def.test(cfg, { fetchImpl, ...ctx }), sleep(90_000, null, { ref: false }).then(() => ({ ok: false, message: 'The test took longer than 90 seconds.' }))]);
+      const r = await Promise.race([def.test(cfg, { fetchImpl, smtp, protect, ...ctx }), sleep(90_000, null, { ref: false }).then(() => ({ ok: false, message: 'The test took longer than 90 seconds.' }))]);
       return { ok: !!r?.ok, message: String(r?.message || (r?.ok ? 'Working.' : 'Not working.')).slice(0, 500) };
     } catch (e) {
       return { ok: false, message: `The test failed: ${e.message}`.slice(0, 500) };

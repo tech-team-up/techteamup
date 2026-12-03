@@ -24,9 +24,10 @@ import { saveQuiet, isQuiet } from './quiet.js';
 import { ALERT_KINDS, FOLLOW, TELEGRAM_WHEN, migrateTelegramChat, readPrefs, savePrefs } from './prefs.js';
 import { agentKey, createConnections } from './connections.js';
 import { describeHost, fits, hostCapability } from './capability.js';
+import { createMailer, mailBody } from './mail.js';
 import { createSecretBox, loadMasterKey } from './secretbox.js';
 import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
-import { addPerson, createAuth, safeNext, setOwner, setPassword } from './auth.js';
+import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
 import * as sv from './setupviews.js';
 import { isSessionGone, isUnreachable } from './agents/shared.js';
 import { AGENT_CONNECTIONS, agentKind, createAgent, describeAgent, limitedByRules } from './agents/index.js';
@@ -43,7 +44,7 @@ import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
 import { mcpHandler } from './mcp.js';
 import { groupSteps, isInjected, parseTranscript, refsIn, steerText, transcriptWork, unlookMade } from './timeline.js';
-import { createFiles, sshFetcher, localFetcher, PDF_PAGES, unavailable, extractFiles, ownFolder, fileKey, otherFolderTask, uploadCapBytes, DEFAULT_MEMBER_UPLOAD_GB } from './files.js';
+import { createFiles, filesFetcherOf, PDF_PAGES, unavailable, extractFiles, ownFolder, fileKey, otherFolderTask, uploadCapBytes, DEFAULT_MEMBER_UPLOAD_GB } from './files.js';
 import { Transform } from 'node:stream';
 import { createTranscriber } from './transcribe.js';
 import { createVoiceSends } from './voicesend.js';
@@ -237,7 +238,7 @@ export function trustProxyOf(raw) {
 // send checks only the file's own name: a hidden file is still never served.
 export const sendFrom = (res, file, opts = {}) => res.sendFile(path.basename(file), { ...opts, root: path.dirname(file) });
 
-export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null }) {
+export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -484,17 +485,43 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     });
     app.get('/login', (req, res) => {
       if (auth.session(req)) return res.redirect(303, safeNext(req.query.next));
-      res.type('html').send(v.loginPage({ next: safeNext(req.query.next), noOwner: !auth.hasOwner(), plain: plainHttpFromOutside(req) }));
+      res.type('html').send(v.loginPage({ next: safeNext(req.query.next), noOwner: !auth.hasOwner(), plain: plainHttpFromOutside(req), mailOn: !!mailer?.on }));
     });
     app.post('/login', express.urlencoded({ extended: false }), async (req, res) => {
       if (typeof req.body?.email !== 'string' || typeof req.body?.password !== 'string') return res.status(400).type('text').send('Email and password are required.');
       const r = await auth.login(req, res, req.body.email, req.body.password);
       if (r.ok) return res.redirect(303, safeNext(req.body.next));
-      res.status(r.status).type('html').send(v.loginPage({ error: r.error, next: safeNext(req.body.next), email: req.body.email, noOwner: !auth.hasOwner(), plain: plainHttpFromOutside(req) }));
+      res.status(r.status).type('html').send(v.loginPage({ error: r.error, next: safeNext(req.body.next), email: req.body.email, noOwner: !auth.hasOwner(), plain: plainHttpFromOutside(req), mailOn: !!mailer?.on }));
     });
     app.post('/logout', (req, res) => {
       auth.logout(req, res);
       res.redirect(303, '/login');
+    });
+    // Forgot password and links that set a password (invites): only with Email connected. The answer
+    // to a Forgot password never says whether the email has a login.
+    const mailOn = () => !!mailer?.on;
+    app.get('/forgot', (req, res) => {
+      res.type('html').send(v.forgotPage({ mailOn: mailOn(), plain: plainHttpFromOutside(req) }));
+    });
+    app.post('/forgot', express.urlencoded({ extended: false }), async (req, res) => {
+      if (!mailOn()) return res.status(400).type('html').send(v.forgotPage({ mailOn: false }));
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      if (!email || !auth.forgotAllowed(req, email)) return res.status(email ? 429 : 400).type('html').send(v.forgotPage({ mailOn: true, email, error: email ? 'Too many requests. Try again in 15 minutes.' : 'Give the email you sign in with.' }));
+      const user = db.prepare('SELECT id, email FROM users WHERE email = ?').get(email);
+      // Sent after the answer, so how long it takes doesn't say whether the email has a login.
+      if (user) setImmediate(() => sendLinkTo(user.id, 'reset').catch((e) => log.error(`reset link: ${e.message}`)));
+      res.type('html').send(v.forgotPage({ mailOn: true, sent: email }));
+    });
+    app.get('/reset/:token', (req, res) => {
+      const link = linkOf(db, req.params.token);
+      res.status(link ? 200 : 400).type('html').send(v.resetPage({ token: req.params.token, email: link?.email || '', invite: link?.kind === 'invite', expired: !link }));
+    });
+    app.post('/reset/:token', express.urlencoded({ extended: false }), async (req, res) => {
+      const link = linkOf(db, req.params.token);
+      if (String(req.body?.password || '') !== String(req.body?.again || '')) return res.status(400).type('html').send(v.resetPage({ token: req.params.token, email: link?.email || '', invite: link?.kind === 'invite', expired: !link, error: 'The two passwords are not the same.' }));
+      const r = await auth.useLink(req, res, req.params.token, req.body?.password);
+      if (r.ok) return res.redirect(303, '/');
+      res.status(r.status).type('html').send(v.resetPage({ token: req.params.token, email: link?.email || '', invite: link?.kind === 'invite', expired: !linkOf(db, req.params.token), error: r.error }));
     });
   }
 
@@ -2259,12 +2286,13 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const prefs = opts.prefs || readPrefs(db, meId());
     const mine = (s) => (s.user_id ?? accountOwnerId(db)) === (meId() ?? accountOwnerId(db));
     const devices = db.prepare('SELECT device, user_id FROM push_subs').all().filter(mine);
-    return v.settingsPage({ me, prefs, quietNow: isQuiet(prefs.quiet), telegramOn: !!connections.config('telegram'), kinds: ALERT_KINDS, whens: TELEGRAM_WHEN, follows: FOLLOW, devices, admin: !viewer() || isAdmin(viewer()), ...opts });
+    return v.settingsPage({ me, prefs, quietNow: isQuiet(prefs.quiet), telegramOn: !!connections.config('telegram'), emailOn: !!connections.config('email'), kinds: ALERT_KINDS, whens: TELEGRAM_WHEN, follows: FOLLOW, devices, admin: !viewer() || isAdmin(viewer()), ...opts });
   };
   const settingsFrom = (b = {}) => ({
     quiet: { on: b.on === '1', days: [].concat(b.days ?? []).map(Number), start: String(b.start || ''), end: String(b.end || ''), summary: b.summary === '1' },
     alerts: Object.fromEntries(Object.keys(ALERT_KINDS).map((k) => [k, b[`alert_${k}`] === '1'])),
     telegram: { chat: String(b.tg_chat ?? ''), when: String(b.tg_when || '') },
+    email: { when: String(b.email_when || '') },
     follow: String(b.follow || ''),
   });
   const saveMySettings = (b) => {
@@ -2286,7 +2314,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       res.redirect(303, '/settings?saved=1');
     } catch (e) {
       const typed = settingsFrom(req.body || {});
-      const prefs = { ...readPrefs(db, meId()), ...typed, telegram: { ...typed.telegram, when: TELEGRAM_WHEN[typed.telegram.when] ? typed.telegram.when : 'backup' }, follow: FOLLOW[typed.follow] ? typed.follow : 'status' };
+      const prefs = { ...readPrefs(db, meId()), ...typed, telegram: { ...typed.telegram, when: TELEGRAM_WHEN[typed.telegram.when] ? typed.telegram.when : 'backup' }, email: { when: TELEGRAM_WHEN[typed.email.when] ? typed.email.when : 'backup' }, follow: FOLLOW[typed.follow] ? typed.follow : 'status' };
       res.status(e.status || 400);
       page(res, { title: 'My settings', page: 'wide', active: 'settings', wide: settingsHtml({ prefs, error: e.message }) });
     }
@@ -2296,7 +2324,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     try {
       saveMySettings(req.body || {});
       const r = notifier ? await notifier.testAlert(meId()) : { push: 0, telegram: null };
-      const bits = [r.push ? `sent to ${r.push} device${r.push > 1 ? 's' : ''}` : 'no device has app notifications on', r.telegram === true ? 'and to Telegram' : r.telegram === false ? 'Telegram did not take it (check your chat ID and that you messaged the bot)' : ''].filter(Boolean);
+      const bits = [r.push ? `sent to ${r.push} device${r.push > 1 ? 's' : ''}` : 'no device has app notifications on', r.telegram === true ? 'and to Telegram' : r.telegram === false ? 'Telegram did not take it (check your chat ID and that you messaged the bot)' : '', r.email === true ? 'and by email' : r.email === false ? 'the email did not go (an admin can test Email in Admin settings, Connections)' : ''].filter(Boolean);
       res.redirect(303, `/settings?tested=${encodeURIComponent(`Saved. Test alert ${bits.join(', ')}.`)}`);
     } catch (e) {
       res.status(e.status || 400);
@@ -2430,10 +2458,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
 
   // People and access (admins): who can sign in, what each person sees, which agents they may use,
   // and who each workspace's new tasks go to.
-  const peoplePage = (res, { error = '', added = null } = {}) => {
+  const peoplePage = (res, { error = '', added = null, sent = null } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
     const processes = db.prepare('SELECT id, name, function FROM processes WHERE parent_id IS NULL ORDER BY function, pos, name').all();
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, added })) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, added, mailOn: !!mailer?.on, sent })) });
   };
   const newTasksPage = (res, { error = '' } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
@@ -2443,7 +2471,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.get('/people', (req, res) => adminOnly(req, res) || res.redirect(302, '/admin/people'));
   // Admin settings: one place with tabs. People keeps its old address as a redirect.
   app.get('/admin', (req, res) => adminOnly(req, res) || res.redirect(302, '/admin/people'));
-  app.get('/admin/people', (req, res) => adminOnly(req, res) || peoplePage(res));
+  app.get('/admin/people', (req, res) => adminOnly(req, res) || peoplePage(res, { sent: Number(req.query.sent) || null }));
   app.get('/admin/new-tasks', (req, res) => adminOnly(req, res) || newTasksPage(res));
   const generalPage = (res, { error = '', ok = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('general', v.generalPage({ clock: appClock, zones: zoneList(), memberGb: getMeta(db, 'upload_cap_member_gb') ?? String(DEFAULT_MEMBER_UPLOAD_GB) }), { error, ok }) });
   app.get('/admin/general', (req, res) => adminOnly(req, res) || generalPage(res, { ok: req.query.saved ? 'Saved.' : '' }));
@@ -2472,7 +2500,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (adminOnly(req, res)) return;
     try {
       const b = req.body || {};
-      const id = await addPerson(db, { email: b.email, name: b.name, role: b.role === 'admin' ? 'admin' : 'member', password: b.password });
+      // With Email connected and no password given, the new person sets their own from an emailed link.
+      const invite = !!mailer?.on && !String(b.password || '');
+      const id = await addPerson(db, { email: b.email, name: b.name, role: b.role === 'admin' ? 'admin' : 'member', password: b.password, invite });
+      if (invite && !(await sendLinkTo(id, 'invite'))) throw Object.assign(new Error('Added, but the invite email did not go: test Email in Admin settings, Connections, then use Email a link on their row.'), { added: id });
       // A new member uses no agent until an admin ticks one: using an agent reaches the account
       // through it (with their access only, but still an admin's choice). Admins use every agent.
       savePerson(db, id, { agents: [].concat(b.agent ?? []).map(Number).filter(Number.isInteger) });
@@ -2499,6 +2530,18 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     try {
       await setPassword(db, Number(req.params.id), req.body?.password);
       res.redirect(303, `/admin/people#p${Number(req.params.id)}`);
+    } catch (e) {
+      res.status(400);
+      peoplePage(res, { error: e.message });
+    }
+  });
+  // An admin emails a person a link to set a new password (Email connected).
+  app.post('/people/:id/reset-link', async (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      if (!mailer?.on) throw new Error('Connect Email in Admin settings, Connections, to email links.');
+      if (!(await sendLinkTo(Number(req.params.id), 'reset'))) throw new Error('The email did not go: test Email in Admin settings, Connections.');
+      res.redirect(303, `/admin/people?sent=${Number(req.params.id)}#p${Number(req.params.id)}`);
     } catch (e) {
       res.status(400);
       peoplePage(res, { error: e.message });
@@ -2761,12 +2804,29 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
 
   // Connections: outside services the features use. Connect = tested live, then kept
   // encrypted; Test now; Disconnect.
+  // A link that lets a person set their own password, emailed to them (Email connected): 'invite' for
+  // someone just added, 'reset' for Forgot password or an admin's Email a reset link. True when sent.
+  const sendLinkTo = async (userId, kind) => {
+    const user = person(db, userId);
+    if (!user || !mailer?.on) return false;
+    const token = makeLink(db, user.id, kind);
+    // Always the app's own saved address, never the address a request came in on: a Forgot password
+    // sent with a made-up Host must not email a link to someone else's site.
+    const url = `${names.baseUrl}/reset/${token}`;
+    const body = kind === 'invite'
+      ? mailBody({ heading: `You're invited to ${ownerName(db) ? `${ownerName(db)}'s` : 'a'} TechTeamUp workspace`, lines: [`You've been added to work there with ${names.assistant || 'the team'}. Set your password to sign in.`, 'The link works for a week.'], button: { label: 'Set my password', url }, footer: `Sent to ${user.email} because an admin added you to their TechTeamUp workspace.` })
+      : mailBody({ heading: 'Set a new password', lines: ['Someone asked to reset the password for your TechTeamUp login. If it was you, set a new one with the button below. If not, ignore this email: nothing changes.', 'The link works for an hour.'], button: { label: 'Set a new password', url }, footer: `Sent to ${user.email}.` });
+    const ok = await mailer.send({ to: user.email, subject: kind === 'invite' ? 'Your TechTeamUp login' : 'Reset your TechTeamUp password', ...body });
+    log.log(`${kind} link ${ok ? 'emailed' : 'NOT emailed'} to person ${user.id}`);
+    return ok;
+  };
   // With this server's CPU, memory and GPU, and what fits it, on the cards of services run on it.
   const connectionsPage = async (res, { error = '', ok = '' } = {}) => {
     const cap = await hostCapability().catch(() => null);
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list(), host: describeHost(cap), fit: fits(cap) }), { error, ok }) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list(), host: describeHost(cap), fit: fits(cap), addons }), { error, ok }) });
   };
-  const testCtx = () => ({ chat: readPrefs(db, meId()).telegram.chat });
+  // Telegram's test messages the admin's own chat; Email's, the admin's own address.
+  const testCtx = () => ({ chat: readPrefs(db, meId()).telegram.chat, to: person(db, meId() ?? accountOwnerId(db))?.email || '' });
   const serviceKey = (k) => {
     if (!connections.SERVICES.some((x) => x.key === k)) throw Object.assign(new Error('No such connection.'), { status: 404 });
     return k;
@@ -2953,14 +3013,22 @@ async function main() {
     console.error(`not starting: ${e.message}`);
     process.exit(1);
   }
-  const connections = createConnections({ db, box: createSecretBox(master.key) });
+  // Folders the Agent's files connection may never be given: the app, its data and its config.
+  const connections = createConnections({ db, box: createSecretBox(master.key), protect: [ROOT, dataDir, env.CONFIG_DIR || ''] });
   const kind = agentKind(env);
   if (AGENT_CONNECTIONS[kind]) connections.define({ key: agentKey('main'), name: 'Agent', gives: '', ...AGENT_CONNECTIONS[kind] });
   if (migrateTelegramChat(db, env)) console.log("Telegram chat moved from the env file into the account owner's My settings (TELEGRAM_ALERT_CHAT_ID can now go)");
   // Each one moved is tested at once in the background, so the Connections page shows whether it works.
-  for (const k of connections.importEnv(env)) connections.test(k).catch((e) => console.error(`connection ${k} test: ${e.message}`));
+  // FILES_SSH_HOST + FILES_SSH_KEY (or FILES_ROOTS) in an older env file: which way files came.
+  const filesWay = env.FILES_SSH_HOST && env.FILES_SSH_KEY ? 'ssh' : env.FILES_ROOTS ? 'local' : '';
+  for (const k of connections.importEnv({ ...env, FILES_PROVIDER: filesWay })) connections.test(k).catch((e) => console.error(`connection ${k} test: ${e.message}`));
+  // The agent's machine for the add-on readers below (each has its own key in the env file): their
+  // own *_SSH_HOST, else the Agent's files connection's SSH login, else FILES_SSH_HOST.
+  const agentHost = () => (connections.config('files')?.provider === 'ssh' ? connections.config('files').host : env.FILES_SSH_HOST);
   const agentCfg = connections.config(agentKey('main'));
-  const adapter = createAgent(agentCfg ? { ...env, AGENT_URL: agentCfg.url, AGENT_KEY: agentCfg.key } : env);
+  // The adapter's own add-ons (Hermes: step labels over ssh) default to the same agent machine.
+  const agentEnv = { ...env, FILES_SSH_HOST: agentHost() || '' };
+  const adapter = createAgent(agentCfg ? { ...agentEnv, AGENT_URL: agentCfg.url, AGENT_KEY: agentCfg.key } : agentEnv);
   console.log(agentCfg || env.AGENT_URL || env.HERMES_API_URL ? describeAgent(adapter) : `agent: ${adapter.name} (${adapter.id}), not connected yet: connect it in the setup or Admin settings > Agents`);
   // A new address or key saved in Admin settings > Agents is used from the next call on.
   connections.onChange((key, cfg) => {
@@ -2992,7 +3060,9 @@ async function main() {
     updateStrip({ db, adapter, files, workers, changed: tasks.changed }, t).catch((e) => console.error(`strip ${t?.ref}: ${e.message}`));
   };
   let workers = null;
-  const notifier = createNotifier({ db, telegram, baseUrl, vapid: { ...secrets.vapid, subject: env.VAPID_SUBJECT } });
+  // Email: the 'Email' connection (alerts by email, Forgot password, invites).
+  const mailer = createMailer({ settings: () => connections.config('email') });
+  const notifier = createNotifier({ db, telegram, mailer, baseUrl, vapid: { ...secrets.vapid, subject: env.VAPID_SUBJECT } });
   // A run that ends while helpers it just started are going is not "nothing running": look for them first.
   const workersRunning = async (taskId) => {
     if (!workers) return false;
@@ -3007,7 +3077,7 @@ async function main() {
   const stripAt = new Map(); // a worker's new activity refreshes its task's strip, at most once a minute
   // Background process workers (by PID on the agent's host) are read through the host's read-only
   // process bridge (ttu_proc_serve.py) with its own key (PROCS_SSH_KEY; host defaults to FILES_SSH_HOST).
-  const procsHost = env.PROCS_SSH_HOST || env.FILES_SSH_HOST;
+  const procsHost = env.PROCS_SSH_HOST || agentHost();
   workers = createWorkers({
     db,
     adapter,
@@ -3036,7 +3106,7 @@ async function main() {
   if (background && adapter.jobs) cron.start();
   // Every run on every agent with what it used, and other agents' routines: read from
   // the agents' host over ssh with its own read-only key (RUNS_SSH_KEY; host defaults to FILES_SSH_HOST).
-  const runsHost = env.RUNS_SSH_HOST || env.FILES_SSH_HOST;
+  const runsHost = env.RUNS_SSH_HOST || agentHost();
   let liveSig = '';
   const runSync = runsHost && env.RUNS_SSH_KEY
     ? createRunSync({
@@ -3090,13 +3160,17 @@ async function main() {
   const agentKeys = createAgentKeys({ dir: dataDir, db, mcp: secrets.mcpToken, urgent: env.URGENT_TOKEN || '', log: console });
   // Changes must come from the app's public address when one is set (scheme included).
   const auth = createAuth({ db, bearer: agentKeys.mcp, publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
-  // Files from where the assistant runs: over SSH (FILES_SSH_HOST + FILES_SSH_KEY), or the
-  // local disk under FILES_ROOTS when the app runs on the same host.
-  const fetcher = env.FILES_SSH_HOST && env.FILES_SSH_KEY
-    ? sshFetcher({ host: env.FILES_SSH_HOST, key: env.FILES_SSH_KEY.replace(/^~/, os.homedir()) })
-    : env.FILES_ROOTS
-      ? localFetcher({ roots: env.FILES_ROOTS.split(':').filter(Boolean) })
-      : null;
+  // Files from where the assistant runs: the Agent's files connection (over SSH, or folders on this
+  // machine when the app runs where the agent does).
+  // The Agent's files connection, read at each use (it can change while the app runs); one fetcher
+  // per setting, so the ssh connection it shares is kept between reads.
+  let filesNow = { key: null, fetcher: null };
+  const fetcher = () => {
+    const cfg = connections.config('files');
+    const key = JSON.stringify(cfg || null);
+    if (key !== filesNow.key) filesNow = { key, fetcher: filesFetcherOf(cfg) };
+    return filesNow.fetcher;
+  };
   // Voice notes typed up: the 'Voice notes typed up' connection.
   const transcriber = createTranscriber({ db, settings: () => connections.config('transcribe') });
   // Files: FILES_DIR, else the checkout's data/files where an install already keeps them, else beside
@@ -3119,7 +3193,7 @@ async function main() {
   // Linked Google files show their own names: asked of the agent's host over ssh with
   // its own read-only key (DOCNAMES_SSH_KEY; host defaults to FILES_SSH_HOST); YouTube titles
   // from YouTube itself. A task that showed a name not known yet refreshes when it lands.
-  const docNamesHost = env.DOCNAMES_SSH_HOST || env.FILES_SSH_HOST;
+  const docNamesHost = env.DOCNAMES_SSH_HOST || agentHost();
   const linkNames = createLinkNames({
     db,
     drive: docNamesHost && env.DOCNAMES_SSH_KEY ? sshDriveNames({ host: docNamesHost, key: env.DOCNAMES_SSH_KEY.replace(/^~/, os.homedir()) }) : null,
@@ -3156,11 +3230,11 @@ async function main() {
   }
   // Model usage for the indicator above Account: read from the agent's host over ssh with its
   // own read-only key (USAGE_SSH_KEY; host defaults to FILES_SSH_HOST).
-  const usageHost = env.USAGE_SSH_HOST || env.FILES_SSH_HOST;
+  const usageHost = env.USAGE_SSH_HOST || agentHost();
   const usage = createUsage({ read: usageHost && env.USAGE_SSH_KEY ? sshUsageReader({ host: usageHost, key: env.USAGE_SSH_KEY.replace(/^~/, os.homedir()) }) : null });
   // Token usage per call from the host's usage ledger, with its own read-only key (LEDGER_SSH_KEY;
   // host defaults to FILES_SSH_HOST): the Usage page.
-  const ledgerHost = env.LEDGER_SSH_HOST || env.FILES_SSH_HOST;
+  const ledgerHost = env.LEDGER_SSH_HOST || agentHost();
   const tokens = createTokenUse({ db, read: ledgerHost && env.LEDGER_SSH_KEY ? sshLedgerReader({ host: ledgerHost, key: env.LEDGER_SSH_KEY.replace(/^~/, os.homedir()) }) : null });
   if (background) tokens.start();
   // Feedback tab: filed under FEEDBACK_BRAND (and FEEDBACK_PROJECT); unset = no tab.
@@ -3181,7 +3255,17 @@ async function main() {
   // The call socket is listened for only while voice calls are set up (voice.js refresh).
   connections.onChange((key) => key === 'voice' && voice.refresh());
   v.setCalls(() => voice.on);
-  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, version, stalls, connections, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null } });
+  // Add-ons that read the agent's own machine over ssh, each with its own key in the env file: shown
+  // (on or off) at the foot of Admin settings > Connections, so an admin can see they exist.
+  const addons = [
+    ['Model usage left', 'USAGE_SSH_KEY', 'The usage figure above Account.', !!usage?.enabled],
+    ['Every run on the agent\'s machine', 'RUNS_SSH_KEY', 'The Runs tab, with runs that belong to no task.', !!runSync],
+    ['Usage ledger', 'LEDGER_SSH_KEY', 'The Usage page: tokens and cost per call.', !!(ledgerHost && env.LEDGER_SSH_KEY)],
+    ['Background processes', 'PROCS_SSH_KEY', 'Whether a long command attached to a task is still running.', !!(procsHost && env.PROCS_SSH_KEY)],
+    ['Google file names', 'DOCNAMES_SSH_KEY', 'The real names on Google Docs and Sheets links in tasks.', !!(docNamesHost && env.DOCNAMES_SSH_KEY)],
+    ['Lean step labels', 'LABEL_SSH_KEY', 'Steps worded through a lighter call, using fewer tokens.', !!(agentEnv.LABEL_SSH_HOST || agentEnv.FILES_SSH_HOST) && !!env.LABEL_SSH_KEY],
+  ].map(([name, key, what, on]) => ({ name, key, what, on }));
+  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, mailer, addons, version, stalls, connections, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.

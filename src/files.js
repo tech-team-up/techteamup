@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { runSsh } from './bridge.js';
 
@@ -453,7 +454,18 @@ export function uploadCapBytes(db, user) {
   return Number.isFinite(gb) && gb > 0 ? Math.floor(gb * 1024 ** 3) : Infinity;
 }
 
-export function createFiles({ db, dir, fetcher = null, transcriber = null, log = console }) {
+// The fetcher for the Agent's files connection's settings (connections.js), or null.
+export function filesFetcherOf(cfg) {
+  if (!cfg) return null;
+  if (cfg.provider === 'ssh') return sshFetcher({ host: cfg.host, key: String(cfg.key || '').replace(/^~(?=\/|$)/, os.homedir()) });
+  const roots = String(cfg.roots || '').split(/[\n:]/).map((r) => r.trim()).filter(Boolean);
+  return roots.length ? localFetcher({ roots }) : null;
+}
+
+// fetcher: how files on the agent's side are reached (sshFetcher or localFetcher), or a function
+// returning the current one (the Agent's files connection, which can change while the app runs).
+export function createFiles({ db, dir, fetcher: given = null, transcriber = null, log = console }) {
+  const fetcherNow = () => (typeof given === 'function' ? given() : given);
   fs.mkdirSync(path.join(dir, 'cache'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'uploads'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'thumbs'), { recursive: true });
@@ -529,6 +541,7 @@ export function createFiles({ db, dir, fetcher = null, transcriber = null, log =
   // Checks the file is there and allowed. Refusals are logged once and then remembered.
   async function check(f) {
     if (f.status !== 'unknown') return f;
+    const fetcher = fetcherNow();
     if (!fetcher) {
       db.prepare("UPDATE files SET status = 'missing' WHERE id = ?").run(f.id);
       return row(f.id);
@@ -560,7 +573,7 @@ export function createFiles({ db, dir, fetcher = null, transcriber = null, log =
     if (fetching.has(f.id)) return fetching.get(f.id);
     const p = (async () => {
       const dest = path.join(dir, 'cache', `${crypto.createHash('sha1').update(`${f.path}:${f.size}`).digest('hex')}.${extOf(f.name) || 'bin'}`);
-      if (!fs.existsSync(dest) && !(await fetcher.get(f.path, dest))) {
+      if (!fs.existsSync(dest) && !(fetcherNow() && (await fetcherNow().get(f.path, dest)))) {
         db.prepare("UPDATE files SET status = 'unknown' WHERE id = ?").run(f.id); // checked again next time
         return null;
       }
@@ -732,7 +745,7 @@ export function createFiles({ db, dir, fetcher = null, transcriber = null, log =
       // A path in people's words is shown only once it is this task's (the agent named it): it never
       // makes a file the app would fetch.
       const said = f.type === 'path' && f.from === 'owner';
-      let r = f.type === 'upload' ? row(f.id) : f.type === 'path' && fetcher ? (said ? (taskId != null && pathRow(f.path)?.task_id === taskId ? pathRow(f.path) : null) : forPath(f.path, theirs ? null : taskId)) : null;
+      let r = f.type === 'upload' ? row(f.id) : f.type === 'path' && fetcherNow() ? (said ? (taskId != null && pathRow(f.path)?.task_id === taskId ? pathRow(f.path) : null) : forPath(f.path, theirs ? null : taskId)) : null;
       if (!r || r.kind !== 'image' || ids.includes(r.id)) continue;
       // The app's own link to another task's file, seen only in what a tool printed (a check that
       // listed the inbox's thumbnails, a database query): the tool was looking at the app, not
@@ -826,5 +839,9 @@ export function createFiles({ db, dir, fetcher = null, transcriber = null, log =
     return n;
   }
 
-  return { latestImages, forPath, pathRow, saveUpload, uploadsUsed, sweepUnsent, row, check, local, thumb, pdfPages, pdfPage, attachments, lineFor, claim, requestFiles, discard, transcriber, enabled: !!fetcher };
+  return { latestImages, forPath, pathRow, saveUpload, uploadsUsed, sweepUnsent, row, check, local, thumb, pdfPages, pdfPage, attachments, lineFor, claim, requestFiles, discard, transcriber,
+    get enabled() {
+      return !!fetcherNow();
+    },
+  };
 }

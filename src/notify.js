@@ -1,5 +1,6 @@
 import * as webpush from 'web-push';
 import { alertText, needsLine } from './telegram.js';
+import { mailBody } from './mail.js';
 import { plainText } from './views.js';
 import { isSnoozed } from './snooze.js';
 import { isPaused } from './pause.js';
@@ -25,7 +26,8 @@ const summaryPeople = (db) => db.prepare("SELECT key FROM meta WHERE key = 'quie
 // which alerts, and how. App notifications go to every device they turned them on.
 // Telegram (when connected and they gave a chat) goes as well ('always'), or only when push has not
 // reached any of their devices in the last 7 days ('backup', the default; push is tried too, so a
-// new device starts working), or never ('off'). Every delivery is logged.
+// new device starts working), or never ('off'). Email (when connected) follows the same choice, made
+// separately, to the person's sign-in address. Every delivery is logged.
 const RECENT_MS = 7 * 86400_000;
 // Watchers follow a task as closely as they chose: every update, status changes, or only when it is
 // finished. event: 'update' (new summary or a message), 'status', 'done'.
@@ -150,7 +152,7 @@ export function pushEndpointOk(endpoint) {
   return u.protocol === 'https:' && !u.username && !u.password && (u.port === '' || u.port === '443') && PUSH_HOSTS.some((re) => re.test(u.hostname));
 }
 
-export function createNotifier({ db, telegram, baseUrl, vapid = {}, log = console, sender = webpush, sweepDelayMs = 500, retryDelaysMs = [1000, 3000], quietEveryMs = 60_000, now = Date.now }) {
+export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {}, log = console, sender = webpush, sweepDelayMs = 500, retryDelaysMs = [1000, 3000], quietEveryMs = 60_000, now = Date.now }) {
   const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl; // live: the setup can change it
   let enabled = !!(vapid.publicKey && vapid.privateKey);
   if (enabled) {
@@ -298,6 +300,32 @@ export function createNotifier({ db, telegram, baseUrl, vapid = {}, log = consol
     if (chat === false) return false;
     return prefs.telegram.when === 'always' || !pushWorksFor(idOf(id)) ? chat : false;
   }
+
+  // Email: connected, and this person uses it ('always', or 'backup' with push not reaching them
+  // lately). Their sign-in address, or false.
+  const mailOn = () => !!mailer && mailer.on !== false;
+  function emailOf(id) {
+    return person(db, idOf(id) ?? accountOwnerId(db))?.email || '';
+  }
+  function emailFor(id, prefs = readPrefs(db, idOf(id)), { pushed = null } = {}) {
+    if (!mailOn() || prefs.email.when === 'off') return false;
+    const to = emailOf(id);
+    if (!to) return false;
+    return prefs.email.when === 'always' || pushed === 0 || !pushWorksFor(idOf(id)) ? to : false;
+  }
+  // One email: a heading, the line, and a button to the page.
+  async function email(to, { subject, heading, line, url, label = 'Open in TechTeamUp' }, what) {
+    const body = mailBody({ heading, lines: [line], button: { label, url: `${baseOf()}${url}` }, footer: 'You get these because email alerts are on in your TechTeamUp settings (My settings, Alerts).' });
+    const ok = await mailer.send({ to, subject: String(subject).slice(0, 180), ...body });
+    if (ok) log.log(`email alert sent: ${what}`);
+    return ok;
+  }
+  const taskMail = (task) => {
+    const t = plainText(task.title);
+    if (task.status === 'needs_you') return { subject: `Needs you: ${t}`, heading: `${t} needs you`, line: plainText(needsLine(task)), url: `/t/${task.ref}`, label: 'Open the task' };
+    if (task.status === 'review') return { subject: `Ready for review: ${t}`, heading: `${t} is ready for your review`, line: plainText(task.summary || task.result || ''), url: `/t/${task.ref}`, label: 'Review it' };
+    return { subject: `Done: ${t}`, heading: `${t} is done`, line: plainText(task.summary || ''), url: `/t/${task.ref}`, label: 'Open the task' };
+  };
 
   // to: which devices. A task's alert goes to whoever is named (its owner), on their own devices.
   async function pushAll(task, to = () => true, ids = [ownerIdOf(db, task)]) {
@@ -468,6 +496,8 @@ export function createNotifier({ db, telegram, baseUrl, vapid = {}, log = consol
         if (enabled) sent += await pushBody(body, tag, (s) => mine(s) && !(quiet && isPhone(s.device)));
         const chat = quiet ? false : telegramFor(id, prefs);
         if (chat !== false && (await telegram.send(`${plainText(task.title)}: ${plainText(line)}\n${baseOf()}/t/${task.ref}`.slice(0, 600), chat))) log.log(`telegram note sent: ${task.ref} -> person ${id ?? 'owner'}`);
+        const to = quiet ? false : emailFor(id, prefs);
+        if (to) await email(to, { subject: plainText(task.title), heading: plainText(task.title), line: plainText(line), url: `/t/${task.ref}`, label: 'Open the task' }, `${task.ref} note -> person ${id ?? 'owner'}`);
       }
       return sent;
     },
@@ -531,12 +561,17 @@ export function createNotifier({ db, telegram, baseUrl, vapid = {}, log = consol
       const prefs = readPrefs(db, idOf(whose));
       const base = chatOf(whose, prefs);
       const chat = base === false ? false : !ok || prefs.telegram.when === 'always' || !pushWorksFor(idOf(whose)) ? base : false;
+      const to = emailFor(whose, prefs, { pushed: ok });
+      if (to) {
+        const p = urgentPayload(u);
+        await email(to, { subject: `Urgent: ${p.title}`, heading: p.title, line: p.body, url: p.url, label: 'Answer it' }, urgentTag(u.id));
+      }
       if (chat !== false) {
         const p = urgentPayload(u);
         if (await telegram.send(`${p.title}\n${p.body}\n${baseOf()}${p.url}`, chat)) log.log(`telegram alert sent: ${urgentTag(u.id)}`);
         return 'telegram';
       }
-      return 'push';
+      return to ? 'email' : 'push';
     },
     sweep,
     sweepSoon,
@@ -563,10 +598,12 @@ export function createNotifier({ db, telegram, baseUrl, vapid = {}, log = consol
         log.log(`quiet hours: ${task.ref} held from phones${n ? `, sent to ${n} other device${n > 1 ? 's' : ''}` : ''}`);
         return 'held';
       }
+      const to = emailFor(id, prefs);
+      if (to) await email(to, taskMail(task), `${task.ref} -> person ${id ?? 'owner'}`);
       const chat = telegramFor(id, prefs);
       if (chat === false) {
         await pushAll(task, () => true, [id]);
-        return 'push';
+        return to ? 'email' : 'push';
       }
       if (await telegram.send(alertText(task, baseOf()), chat)) log.log(`telegram alert sent: ${task.ref}`);
       await pushAll(task, () => true, [id]);
@@ -578,6 +615,8 @@ export function createNotifier({ db, telegram, baseUrl, vapid = {}, log = consol
       const prefs = readPrefs(db, idOf(null));
       const text = `Project ready for your review: ${p.name}\n${p.result || ''}\n${baseOf()}/projects/${p.slug}`.replace(/\n{2,}/g, '\n');
       if (!prefs.alerts.review) return 'off';
+      const to = quietFor(null) ? false : emailFor(null, prefs);
+      if (to) await email(to, { subject: `Project ready for your review: ${p.name}`, heading: `${p.name} is ready for your review`, line: plainText(p.result || ''), url: `/projects/${p.slug}`, label: 'Review it' }, `project ${p.slug}`);
       const chat = chatOf(null, prefs);
       if (chat !== false && !quietFor(null)) {
         if (await telegram.send(text, chat)) return 'telegram';
@@ -592,7 +631,7 @@ export function createNotifier({ db, telegram, baseUrl, vapid = {}, log = consol
     async testAlert(userId) {
       const id = idOf(userId);
       const prefs = readPrefs(db, id);
-      const out = { push: 0, telegram: null };
+      const out = { push: 0, telegram: null, email: null };
       if (enabled) {
         const body = JSON.stringify({ title: 'Test alert', body: 'Your alerts from TechTeamUp reach this device.', url: '/settings', tag: `msg-test-${Date.now().toString(36)}`, actions: [], open: openTagsNow() });
         const mine = deviceOf(id);
@@ -600,9 +639,11 @@ export function createNotifier({ db, telegram, baseUrl, vapid = {}, log = consol
       }
       const chat = chatOf(id, prefs);
       if (chat !== false && prefs.telegram.chat) out.telegram = await telegram.send('TechTeamUp test alert: your alerts reach Telegram.', chat);
+      if (mailOn() && prefs.email.when !== 'off' && emailOf(id)) out.email = await email(emailOf(id), { subject: 'TechTeamUp test alert', heading: 'Your alerts reach your email', line: 'This is the test you asked for from My settings.', url: '/settings', label: 'Open My settings' }, `test -> person ${id ?? 'owner'}`);
       return out;
     },
-    // Is Telegram there to use (connected)?
+    // Is Telegram there to use (connected)? Email?
     telegramOn,
+    mailOn,
   };
 }
