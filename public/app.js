@@ -1712,6 +1712,19 @@ if (wide()) markSelected((location.pathname.match(/^\/t\/([^/]+)$/) || [])[1]);
 // Voice calls: every Call button on the page, including the top bar one.
 initCall();
 
+// Connections: a field that belongs to one choice (e.g. the Deepgram key under Speech-to-text) shows,
+// and goes with the form, only while that choice is picked.
+function showChoice(sel) {
+  const form = sel.closest('form');
+  for (const l of form?.querySelectorAll(`[data-when="${sel.name}"]`) || []) {
+    const on = l.dataset.whenValues.split(' ').includes(sel.value);
+    l.hidden = !on;
+    for (const i of l.querySelectorAll('input, textarea, select')) i.disabled = !on;
+  }
+}
+document.addEventListener('change', (e) => e.target.matches?.('select[data-choice]') && showChoice(e.target));
+for (const sel of document.querySelectorAll('select[data-choice]')) showChoice(sel);
+
 
 // Hold all work: the sidebar switch (a menu item and a strip on a phone) opens the one
 // dialog, which asks first; the parts redraw from /api/hold whenever the hold changes anywhere.

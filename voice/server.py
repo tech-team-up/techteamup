@@ -23,7 +23,8 @@ The local stack runs on this machine and costs nothing per minute:
     streamed as it is made, in its own process (tts_pocket.py, own
     virtualenv); Kokoro (bm_george) when VOICE_ENGINE=kokoro or if Pocket can't start, 24 kHz;
   - the words: a fast Claude model over the owner's Claude subscription (the token Claude Code
-    keeps in ~/.claude/.credentials.json), with Codex subscription fallback, no paid API.
+    keeps in ~/.claude/.credentials.json), or an Anthropic API key (ANTHROPIC_API_KEY) on an install
+    with no Claude login, with Codex subscription fallback; never an OpenAI API key.
 The fast model is only the voice front. It answers from the task it was given; anything that needs
 checking, doing or deciding goes to the task as the owner's message (relayed from the call), the
 full assistant works on it there, and its reply is read back while the call is still on.
@@ -50,6 +51,7 @@ about 0.4 s, measured), VOICE_STT_MODEL
 (small.en), VOICE_ENGINE (elevenlabs when its key is set, else pocket | kokoro), VOICE_LOCAL_ENGINE (pocket |
 kokoro: the local voice, and the fallback), VOICE_POCKET_VOICE (peter_yearsley), VOICE_TTS_VOICE (bm_george, Kokoro), VOICE_SILENCE_MS (550), TRANSCRIBE_WORDS (names the
 typist should know), OWNER_NAME, ASSISTANT_NAME, CLAUDE_CREDENTIALS (~/.claude/.credentials.json),
+ANTHROPIC_API_KEY (used only when there is no Claude login),
 DEEPGRAM_API_KEY, DEEPGRAM_URL (wss://api.eu.deepgram.com/v2/listen), VOICE_STT (deepgram | local),
 VOICE_EOT_THRESHOLD (0.7), VOICE_EAGER_EOT_THRESHOLD (0.3), VOICE_EOT_TIMEOUT_MS (1500), VOICE_TURN_VETO (1),
 ELEVENLABS_API_KEY, VOICE_ELEVEN_VOICE (Hugh, 2UMI2FME0FFUFMlUoRER), VOICE_ELEVEN_MODEL (eleven_flash_v2_5),
@@ -71,7 +73,7 @@ from http import HTTPStatus
 import httpx
 import numpy as np
 import websockets
-from model_transport import CODEX_MODEL, stream_reply
+from model_transport import CODEX_CREDS, CODEX_MODEL, stream_reply
 from websockets.asyncio.server import serve
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -93,6 +95,7 @@ ZONE = "UTC"
 ZONE_LABEL = "UTC"
 LANGUAGE = "English"
 CREDS = os.path.expanduser(os.environ.get("CLAUDE_CREDENTIALS", "~/.claude/.credentials.json"))
+ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 MODEL_DIR = os.path.join(HERE, "models")
 
 # --- paid providers ---
@@ -499,6 +502,9 @@ _creds = {"mtime": 0, "token": ""}
 
 
 def claude_token(force=False):
+    # No Claude login on this machine but an Anthropic API key: the model is reached with the key.
+    if ANTHROPIC_KEY and not os.path.exists(CREDS):
+        return {"api_key": ANTHROPIC_KEY}
     m = os.path.getmtime(CREDS)
     if force or m != _creds["mtime"]:
         _creds["token"] = json.load(open(CREDS))["claudeAiOauth"]["accessToken"]
@@ -1767,9 +1773,20 @@ def voice_label():
     return f"elevenlabs {EL_MODEL} {EL_VOICE}" if ELEVEN else TTS_DEVICE
 
 
+def model_access():
+    """How the call's model is reached, for /health and the app's Connect test: none = no call can answer."""
+    if os.path.exists(CREDS):
+        return "a Claude login"
+    if ANTHROPIC_KEY:
+        return "an Anthropic API key"
+    if os.path.exists(CODEX_CREDS):
+        return "a Codex login"
+    return "none"
+
+
 def check(conn, request):
     if request.path == "/health":
-        return conn.respond(HTTPStatus.OK, json.dumps({"ok": True, "hearing": hearing(), "voice": voice_label(), "stt": STT_MODEL, "stt_device": STT_DEVICE, "voice_device": TTS_DEVICE, "local_fallback": {"stt": f"{STT_MODEL} on {STT_DEVICE}", "voice": TTS_DEVICE}, "model": MODEL, "fallback_model": CODEX_MODEL}) + "\n")
+        return conn.respond(HTTPStatus.OK, json.dumps({"ok": True, "hearing": hearing(), "voice": voice_label(), "stt": STT_MODEL, "stt_device": STT_DEVICE, "voice_device": TTS_DEVICE, "local_fallback": {"stt": f"{STT_MODEL} on {STT_DEVICE}", "voice": TTS_DEVICE}, "model": MODEL, "fallback_model": CODEX_MODEL, "model_access": model_access()}) + "\n")
     # Constant time: other accounts on this host can reach loopback too.
     if not TOKEN or not hmac.compare_digest(str(request.headers.get("X-Voice-Token") or "").encode(), TOKEN.encode()):
         return conn.respond(HTTPStatus.UNAUTHORIZED, "unauthorised\n")
@@ -1816,7 +1833,7 @@ async def main():
     turn = f"by Smart Turn (work starts after {SPEC_WINS * WIN_S * 1000:.0f} ms quiet)" if ENDPOINT is not None else f"after {END_WINS * WIN_S * 1000:.0f} ms quiet"
     if STT_ENGINE == "deepgram":
         turn = f"by Flux (eot {EOT}, eager {EAGER}, timeout {EOT_TIMEOUT_MS} ms)" + (" with Smart Turn's hold" if TURN_VETO and ENDPOINT is not None else "")
-    log(f"voice on {HOST}:{PORT}: hearing {hearing()}, voice {voice_label()}, model {MODEL}, end of turn {turn}; local fallback stt {STT_MODEL} on {STT_DEVICE}, voice {TTS_DEVICE}")
+    log(f"voice on {HOST}:{PORT}: hearing {hearing()}, voice {voice_label()}, model {MODEL} through {model_access()}, end of turn {turn}; local fallback stt {STT_MODEL} on {STT_DEVICE}, voice {TTS_DEVICE}")
     async with serve(handler, HOST, PORT, process_request=check, max_size=2**20, ping_interval=20, ping_timeout=20):
         await asyncio.Future()
 

@@ -1,18 +1,21 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
+import { transcribeProvider } from './connections.js';
 
 // Voice notes typed up. Every audio file the owner sends (a voice note recorded in a
-// message box, or an audio file attached) is typed up by the app's own speech service: Whisper,
-// running beside the app (transcribe/server.py, unit techteamup-transcribe).
-// Nothing goes to an outside speech company or a paid API.
+// message box, or an audio file attached) is typed up by the speech-to-text service connected in
+// Admin settings > Connections > Voice notes typed up: the Whisper service that comes with the app
+// (transcribe/server.py, run on your own server, no GPU needed), or a hosted one with your own key
+// (an OpenAI-style transcription API, or Deepgram). connections.js TRANSCRIBE_PROVIDERS speaks each.
 //   - Typing up starts the moment the recording uploads, so it overlaps with the owner adding words.
-//   - The words are kept with the file (files.transcript), shown under the note's player in the
-//     thread, and given to the assistant with the note when the message goes (files.attachments
-//     waits for them, up to WAIT_MS).
+//   - The words are kept with the file (files.transcript, and files.transcript_by: which service),
+//     shown under the note's player in the thread, and given to the assistant with the note when the
+//     message goes (files.attachments waits for them, up to WAIT_MS).
 //   - One recording at a time; a passing failure (service restarting) is tried again for up to ten
 //     minutes, then shown with the reason (the message still goes, with the recording to listen to). A note "being typed up" when the app stopped is picked up again at start.
-// Settings: TRANSCRIBE_URL + TRANSCRIBE_TOKEN (off without them), TRANSCRIBE_LANGUAGE (default en),
-// TRANSCRIBE_WORDS (names and terms the typist should know, comma separated).
+//   - Nothing connected: the note is kept as audio (status 'off') and still goes to the assistant,
+//     who is told it was not typed up.
 
 // How long a message waits for its notes' words: two minutes, or longer for a long note (typing up
 // runs at about a third of the note's length on the app's host, plus a few seconds), at most 20.
@@ -45,19 +48,19 @@ async function tidy(f) {
   return Number.isFinite(dur) && dur > 0 ? dur : null;
 }
 
-// url, token, language and words may be values or a settings() function read at each use (the
-// 'Voice notes typed up' connection can be connected, changed or removed while the app runs).
+// settings: the 'Voice notes typed up' connection, read at each use (it can be connected, changed
+// or removed while the app runs). url/token/language/words are for tests and older callers: the own
+// Whisper service at that address.
 export function createTranscriber({ db, url = '', token = '', language = 'en', words = '', settings = null, fetchImpl = fetch, log = console, retryMs = 5000, retryForMs = RETRY_FOR_MS, prepare = tidy }) {
   const cfg = () => {
-    const s = settings ? settings() : null;
-    return s ? { url: s.url || '', token: s.token || '', language: s.language || language, words: s.words ?? words } : settings ? { url: '', token: '', language, words } : { url, token, language, words };
+    if (!settings) return url && token ? { provider: 'local', url, token, language, words } : null;
+    const s = settings();
+    return s ? { ...s, language: s.language || language, words: s.words ?? words } : null;
   };
-  const isOn = () => {
-    const c = cfg();
-    return !!(c.url && c.token);
-  };
+  const isOn = () => !!cfg();
   const row = (id) => db.prepare('SELECT * FROM files WHERE id = ?').get(id) || null;
   const set = db.prepare('UPDATE files SET transcript_status = ?, transcript = ?, transcript_error = ? WHERE id = ?');
+  const setBy = db.prepare('UPDATE files SET transcript_by = ? WHERE id = ?');
   const queue = [];
   const waiters = new Map(); // file id -> [resolve]
   let busy = false;
@@ -72,15 +75,12 @@ export function createTranscriber({ db, url = '', token = '', language = 'en', w
   };
 
   async function once(f) {
-    const { url, token, language, words } = cfg();
-    const u = new URL('/transcribe', url);
-    if (language) u.searchParams.set('language', language);
-    if (words) u.searchParams.set('prompt', words.slice(0, 800));
-    const body = fs.readFileSync(f.path);
-    const r = await fetchImpl(u, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': f.mime || 'application/octet-stream' }, body, signal: AbortSignal.timeout(30 * 60_000) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(j.error || `the speech service answered ${r.status}`), { permanent: [400, 401, 413, 422].includes(r.status) });
-    return String(j.text || '').replace(/\s+/g, ' ').trim();
+    const c = cfg();
+    if (!c) throw Object.assign(new Error('speech-to-text was disconnected'), { permanent: true });
+    const p = transcribeProvider(c);
+    const r = await p.request(c, { body: fs.readFileSync(f.path), mime: f.mime, name: path.basename(f.path) }, { fetchImpl, timeoutMs: 30 * 60_000 });
+    if (!r.ok) throw Object.assign(new Error(r.error || `${p.where(c)} answered ${r.status}`), { permanent: [400, 401, 403, 404, 413, 415, 422].includes(r.status) });
+    return { text: r.text, by: p.by(c) };
   }
 
   async function work(id) {
@@ -93,8 +93,9 @@ export function createTranscriber({ db, url = '', token = '', language = 'en', w
     const until = Date.now() + retryForMs;
     for (let n = 1; ; n++) {
       try {
-        const text = await once(f);
+        const { text, by } = await once(f);
         set.run('done', text, null, id);
+        setBy.run(by, id);
         log.log(`voice note ${id} typed up (${text.split(' ').filter(Boolean).length} words)`);
         return;
       } catch (e) {
@@ -164,13 +165,16 @@ export function createTranscriber({ db, url = '', token = '', language = 'en', w
     return ids.length;
   }
 
-  // Health for the status line: is the service up, and which model.
+  // Health for the status line: is the service up, and which model (hosted: is the key accepted).
   async function health() {
-    if (!isOn()) return { ok: false, detail: 'not set up' };
+    const c = cfg();
+    if (!c) return { ok: false, detail: 'not set up' };
+    const p = transcribeProvider(c);
     try {
-      const r = await fetchImpl(new URL('/health', cfg().url), { signal: AbortSignal.timeout(5000) });
+      const h = p.health(c);
+      const r = await fetchImpl(h.url, { headers: h.headers || {}, signal: AbortSignal.timeout(5000) });
       const j = await r.json().catch(() => ({}));
-      return r.ok ? { ok: true, detail: j.model || 'ok' } : { ok: false, detail: `answered ${r.status}` };
+      return r.ok ? { ok: true, detail: p.key === 'local' ? j.model || 'ok' : p.where(c) } : { ok: false, detail: `answered ${r.status}` };
     } catch (e) {
       return { ok: false, detail: e.cause?.code || e.message };
     }

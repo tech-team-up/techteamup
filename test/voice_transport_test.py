@@ -71,6 +71,23 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(usage['input_tokens'],10)
                 self.assertEqual(usage['cache_read_input_tokens'],4)
 
+    async def test_an_api_key_goes_as_x_api_key_without_the_login_line(self):
+        # An install with no Claude login, given ANTHROPIC_API_KEY: the key goes as x-api-key (no
+        # OAuth bearer or beta), and the login's identity line is left out of the instructions.
+        seen=[]
+        def handler(r):
+            seen.append((r.url.host, dict(r.headers), json.loads(r.content)))
+            return httpx.Response(200, text=answer())
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            out=[d async for d in model.stream_reply(http, body(), lambda **kw: {'api_key': 'sk-ant-api-test'}, log=lambda *a: None)]
+        host, headers, sent = seen[0]
+        self.assertEqual(host, 'api.anthropic.com')
+        self.assertEqual(headers['x-api-key'], 'sk-ant-api-test')
+        self.assertNotIn('authorization', headers)
+        self.assertNotIn('anthropic-beta', headers)
+        self.assertEqual([b['text'] for b in sent['system']], ['Interview Alex using the real questions.'])
+        self.assertEqual(out[0]['provider'], 'anthropic')
+
     async def test_primary_401_rereads_token_once(self):
         seen=[]; tokens=[]
         def handler(r):

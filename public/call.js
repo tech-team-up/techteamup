@@ -26,8 +26,11 @@ export function initCall() {
   if (document.documentElement.dataset.callReady) return;
   document.documentElement.dataset.callReady = '1';
   document.addEventListener('click', (e) => {
+    if (e.target.closest?.('[data-call-off-close]')) return void document.querySelector('[data-call-off-dlg]')?.close();
     const btn = e.target.closest?.('[data-call]');
     if (!btn || current) return;
+    // Calls not set up yet: say how, instead of ringing.
+    if (btn.hasAttribute('data-call-off')) return void document.querySelector('[data-call-off-dlg]')?.showModal();
     const root = btn.closest('[data-task-root]');
     const ref = btn.dataset.ref || root?.dataset.ref;
     if (!ref) return;
