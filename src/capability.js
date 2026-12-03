@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile } from './spawner.js'; // never from the app itself (SYS-1346)
 import os from 'node:os';
 
 // What the server the app runs on can do, for the Connections page: CPU threads, memory and an

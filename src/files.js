@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn } from './spawner.js'; // never from the app itself (SYS-1346)
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';

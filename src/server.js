@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
+import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
 import { findBrand, findTag, getMeta, getTask, getTaskById, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
@@ -648,9 +649,20 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // With a tag filter, only the tasks and routines with those tags (runs tied to neither drop out).
   const typeName = db.prepare('SELECT id, name, agent, link_code FROM task_types WHERE id = ?');
   const agentName = (a) => (a && !isSelfAgent(a) ? displayAgent(a) : '');
-  function ownerInfo(o) {
+  // What naming an owner needs from its task (title, ref, status, routine, project), read for every
+  // owner in one go: a full task read each (tags, counts, cost, questions, standing approvals) was
+  // half of every task list render on a busy day (SYS-1346).
+  function ownerHeads(owners) {
+    const ids = [...new Set(owners.filter((o) => o.owner_kind === 'task').map((o) => o.owner_id))];
+    if (!ids.length) return new Map();
+    const rows = db.prepare(`SELECT t.id, t.ref, t.title, t.status, t.task_type_id, tt.name AS type_name, tt.link_code AS type_code, pj.name AS project_name, pj.slug AS project_slug
+      FROM tasks t LEFT JOIN task_types tt ON tt.id = t.task_type_id LEFT JOIN task_projects tpj ON tpj.task_id = t.id LEFT JOIN projects pj ON pj.id = tpj.project_id
+      WHERE t.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids));
+    return new Map(rows.map((r) => [r.id, r]));
+  }
+  function ownerInfo(o, heads = ownerHeads([o])) {
     if (o.owner_kind === 'task') {
-      const t = getTaskById(db, o.owner_id);
+      const t = heads.get(o.owner_id);
       if (t?.status === 'chat' && processIdOfChat(t)) {
         const p = getProcess(db, processIdOfChat(t));
         return { title: p ? p.name : t.title, href: p ? processHref(p, { chat: true }) : '/processes', kind: 'Process chat' };
@@ -705,9 +717,11 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       o.cost += r.cost || 0;
       live.set(r.owner_key, o);
     }
+    const usedOwners = usageByOwner(db, period).filter((o) => ok(o.owner_key));
+    const heads = ownerHeads([...live.values(), ...usedOwners]);
     const liveRows = [...live.values()]
       .map((o) => {
-        const info = ownerInfo(o);
+        const info = ownerInfo(o, heads);
         if (!info) return null;
         const firstWorker = o.owner_kind === 'task' ? db.prepare("SELECT MIN(started_at) AS s FROM workers WHERE task_id = ? AND status = 'running'").get(o.owner_id)?.s : null;
         const started = o.started ?? (o.owner_kind === 'task' ? (tasks.activeRun(o.owner_id)?.created_at || firstWorker || Date.now()) / 1000 : nowSec);
@@ -716,10 +730,9 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       })
       .filter(Boolean)
       .sort((a, b) => b.started - a.started);
-    const used = usageByOwner(db, period)
-      .filter((o) => ok(o.owner_key))
+    const used = usedOwners
       .map((o) => {
-        const info = ownerInfo(o);
+        const info = ownerInfo(o, heads);
         return info ? { ...info, runs: o.runs, tokens: o.tokens, cost: o.cost } : null;
       })
       .filter(Boolean);
@@ -2931,6 +2944,9 @@ export function listen(app, port, host, onListening) {
 
 async function main() {
   const env = process.env;
+  // Child processes are started by a small helper (spawner.js), started now while the app is small:
+  // a start from the app itself held its thread ~60 ms once its caches had grown (SYS-1346).
+  startSpawner();
   // The id the add-on bridges report this app's own agent under (default 'main').
   setSelfAgent(env.SELF_AGENT);
   // BACKGROUND=0 (a scratch copy for checking pages): no run watchers, cron sync or worker polling.
