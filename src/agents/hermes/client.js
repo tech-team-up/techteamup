@@ -120,6 +120,8 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-5', label
       const err = new Error(`Hermes ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
       err.status = res.status;
       if (res.status === 404 && /session_not_found/.test(text)) err.gone = true;
+      // Hermes keeps a deleted session's id retired: a run on it is refused 409 not_found.
+      if (res.status === 409 && path === '/v1/runs' && /"code":\s*"not_found"/.test(text)) err.gone = true;
       if (UNREACHABLE_STATUS.includes(res.status)) {
         err.unreachable = true;
         outage.down(err, started);

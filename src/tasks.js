@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { HOLD_VIA, endHold, holdExempt, holdInstructions, holdUntil, migrateUsageHold, saveHold, workHold } from './workhold.js';
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleepFor } from 'node:timers/promises';
-import { isUnreachable } from './agents/shared.js';
+import { isSessionGone, isUnreachable } from './agents/shared.js';
 import { addTags, askThread, threadText, brandTag, cleanTagName, findBrand, findTag, genericName, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, STATUS_LABELS, taskOptions } from './db.js';
 import { isSnoozed, snoozeEnd, SNOOZABLE } from './snooze.js';
 import { HOLD_KEEP, HOLD_OPTIONS, asksToPause, holdAsked, holdCheckAt, isPaused, parseUntil, pauseLabel, pauseNote, ukWhen } from './pause.js';
@@ -320,6 +320,9 @@ export async function newSession(adapter, title, id = null) {
   }
 }
 
+// Told to the agent when a task's earlier chat is no longer in its history (startRun).
+const ARCHIVED_CHAT_NOTE = "This task's earlier chat is no longer in your history (it was archived), so this conversation starts fresh: before acting, read the task with task_get (its brief, summary, result and notes) and carry on from there.";
+
 // A task's Hermes session id, chosen by the app when the task is filed (asks use ttu-ask-<id>).
 const taskSessionId = () => `ttu-task-${crypto.randomUUID()}`;
 
@@ -591,7 +594,19 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const member = memberOf(db, by) || memberOf(db, ownerIdOf(db, getTaskById(db, task.id) || task));
       runKey = member ? issueRunKey(db, member.id, { taskId: task.id }) : null;
       const memberRules = runKey ? `\n\n${memberRunRules(runKey.token, member.label, names.owner)}` : '';
-      runId = await adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input, sessionId: task.session_id, instructions: runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { strategies: strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP }), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, (getTaskById(db, task.id) || task).goal_id ?? null), hold: workHold(db) }) + memberRules, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(key ? { idempotencyKey: key } : {}), ...(author || appWritten(kind) ? { author: author || APP_AUTHOR } : {}) });
+      const startOn = (sessionId, note = '', idem = key) => adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input, sessionId, instructions: runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { strategies: strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP }), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, (getTaskById(db, task.id) || task).goal_id ?? null), hold: workHold(db) }) + memberRules + note, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(author || appWritten(kind) ? { author: author || APP_AUTHOR } : {}) });
+      try {
+        runId = await startOn(getTaskById(db, task.id)?.session_id || task.session_id);
+      } catch (e) {
+        if (!isSessionGone(e)) throw e;
+        // The agent no longer holds this task's chat (e.g. archived out of its history once the task
+        // had long been Done) and will not take a run on that id again: the task carries on in a
+        // fresh chat, and the agent reads the task record first.
+        log.log?.(`${task.ref}: its chat is no longer in ${names.assistant}'s history; starting a fresh one`);
+        db.prepare('UPDATE tasks SET session_id = ?, session_pending = 1 WHERE id = ?').run(taskSessionId(), task.id);
+        await ensureSession(task);
+        runId = await startOn(getTaskById(db, task.id).session_id, `\n\n${ARCHIVED_CHAT_NOTE}`, key ? crypto.randomUUID() : null);
+      }
     } catch (e) {
       freeSlot?.();
       endRunKey(runKey?.token);
