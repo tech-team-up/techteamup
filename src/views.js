@@ -1,4 +1,5 @@
 import { workspaceIcon } from './workspaces.js';
+import { AFFILIATE_NOTE, RECOMMENDED } from './recommended.js';
 import { grantLabel, grantValue, SCOPES } from './grants.js';
 import { KIND_LABELS, STATUS_LABELS } from './db.js';
 import { isSnoozed, snoozeLabel, ukParts } from './snooze.js';
@@ -2126,10 +2127,23 @@ const connLast = (c) => {
   return `<p class="set-note svc-meta">${how} ${ago(c.connected_at)}. ${test}</p>`;
 };
 // One connection's card: what it turns on, its state, Test, Connect (or change) and Disconnect.
+// The services we recommend for a connection (recommended.js), with "our link" on affiliate links
+// and the one line saying what that means.
+export function recommendedBlock(r) {
+  if (!r?.list?.length) return '';
+  const paid = r.list.some((x) => x.affiliate);
+  return `<details class="svc-recs"><summary>Recommended services</summary>
+    ${r.note ? `<p class="set-note">${esc(r.note)}</p>` : ''}
+    <ul>${r.list.map((x) => `<li><span class="svc-rec-name"><a href="${esc(x.url)}" target="_blank" rel="${x.affiliate ? 'sponsored noopener' : 'noopener'}">${esc(x.name)}</a>${x.affiliate ? ' <span class="svc-ours">our link</span>' : ''}</span><span class="set-note">${esc(x.why)}</span></li>`).join('')}</ul>
+    ${paid ? `<p class="set-note">${esc(AFFILIATE_NOTE)}</p>` : ''}
+  </details>`;
+}
+
 export function connectionCard(c, { action, people = null }) {
   return `<section class="set-card svc" id="c-${esc(c.key)}"><div class="svc-head"><h2 class="sec-h">${esc(c.name)}</h2>${connPill(c)}</div>
     <p class="svc-gives">${esc(c.gives)}${c.docs ? ` <a href="${esc(c.docs)}" target="_blank" rel="noopener">How to set it up</a>` : ''}</p>
     ${c.host ? `<p class="set-note svc-host">${esc(c.host)}</p>` : ''}
+    ${recommendedBlock(RECOMMENDED[c.key])}
     ${connLast(c)}
     ${c.on ? `<div class="svc-acts"><form method="post" action="${action}/test"><button class="btn secondary">Test now</button></form>${people == null ? `<details class="svc-off"><summary class="btn link danger">Disconnect</summary><form method="post" action="${action}/disconnect"><span class="set-note">${esc(c.name)} stops, and its key is deleted, until it is connected again.</span><button class="btn secondary danger">Disconnect ${esc(c.name)}</button></form></details>` : ''}</div>` : ''}
     <details class="svc-edit"${c.on ? '' : ' open'}><summary>${c.on ? 'Change settings' : 'Connect'}</summary>
