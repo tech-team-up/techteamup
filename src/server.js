@@ -64,6 +64,7 @@ import { protection, protectionLine, protectionNeeded } from './memprotect.js';
 import { cachedReads } from './cachedreads.js';
 import { createUsageReporter } from './usagereport.js';
 import { createWalSync } from './walsync.js';
+import { prepareRamDb, leaveRamDb } from './ramdb.js';
 import { PERIODS, tokenUsagePage } from './tokenviews.js';
 import { appStopping, markStopping } from './bridge.js';
 import { createLabeller } from './labeller.js';
@@ -3186,7 +3187,12 @@ async function main() {
   setSelfAgent(env.SELF_AGENT);
   // BACKGROUND=0 (a scratch copy for checking pages): no run watchers, cron sync or worker polling.
   const background = env.BACKGROUND !== '0';
-  const db = openDb(env.DB_PATH || path.join(ROOT, 'data', 'techteamup.db'));
+  const dbPath = env.DB_PATH || path.join(ROOT, 'data', 'techteamup.db');
+  // DB_RAM_DIR: the live database in memory, a durable copy on disk kept by the WAL worker (ramdb.js),
+  // so a busy disk never holds the app's thread on a write.
+  const ram = env.DB_RAM_DIR ? prepareRamDb({ dbPath, ramDir: env.DB_RAM_DIR }) : (leaveRamDb({ dbPath }), null);
+  const db = openDb(dbPath);
+  if (ram) console.log(`database in memory at ${ram.live}; durable copy ${ram.durable}`);
   // A new install needs nothing written by hand first (firstrun.js): the MCP token and push keys
   // are made beside the database unless the env file gives them, and the app's address is
   // APP_BASE_URL, else the one saved in the setup, else this host on its port.
@@ -3220,7 +3226,7 @@ async function main() {
     return agentNamesHeld;
   });
   // Commits are made durable and checkpointed by a worker thread, not this one.
-  const walSync = createWalSync({ db });
+  const walSync = createWalSync({ db, durable: ram?.durable });
   // The database into the app's own cache, long values included (cachedreads.js), in the background
   // from the start, so the first reads after a restart don't wait on a busy disk.
   let stoppingDb = false;
