@@ -4,8 +4,8 @@ import { openDb, importSeed, getTask } from '../src/db.js';
 import { createTaskService, NEEDS_MAX } from '../src/tasks.js';
 import { fakeAgent, seed, settling, until } from './helpers.js';
 
-// Hermes' standard failure text when a turn breaks (about 290 characters with the prefix the app adds).
-const HERMES_FAILURE = "⚠️ Something went wrong and I couldn't finish this reply. Use /retry to try again. If this keeps happening, check the gateway logs. Tools may have run before the failure: emails, posts or file changes from this turn may already have happened, so verify their effects before resending.";
+// Hermes' standard failure text when a turn breaks, word for word (about 300 characters with the prefix the app adds).
+const HERMES_FAILURE = "⚠️ Something went wrong and I couldn't finish this reply. Use /retry to try again, or /new to start a fresh conversation. Technical details are in the gateway log (`hermes logs`). This turn did not complete. Some actions may already have run; verify their effects before resending.";
 
 function setupLogged() {
   const db = openDb(':memory:');

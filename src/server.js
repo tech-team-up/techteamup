@@ -2788,7 +2788,9 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       if (isMainAgent(a)) throw Object.assign(new Error('The main agent cannot be removed: connect a different one in its place instead.'), { status: 400 });
       const main = mainAgent(db);
       let moved = 0;
-      for (const t of tasksWorkedBy(db, a.id).filter((x) => x.status !== 'done')) {
+      // Its own all-work chat (ACHAT-<id>, made when a page first lists its Call) is not work to
+      // hand over: a chat has no worker to change, and trying refused every removal.
+      for (const t of tasksWorkedBy(db, a.id).filter((x) => x.status !== 'done' && x.status !== 'chat')) {
         tasks.assign(t.ref, { worker: `agent:${main.id}` }, { by: req.user || null });
         moved++;
       }

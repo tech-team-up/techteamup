@@ -275,6 +275,8 @@ test('several agents: Worker list, a Call button per agent, the right name per t
   assert.match(await get(cookie, '/admin/agents'), /Paused: its tasks wait/);
   await post(cookie, `/admin/agents/${robin.id}/pause`, { on: '0' });
   assert.equal(agentById(db, robin.id).paused_at, null);
+  // Its all-work chat exists once any page has listed its Call: removing it still works.
+  db.prepare("INSERT INTO tasks (ref, brand_id, title, brief, status, session_id, notify, worker, created_at, updated_at) VALUES (?, (SELECT id FROM brands ORDER BY sort LIMIT 1), ?, '', 'chat', ?, 0, ?, ?, ?)").run(`ACHAT-${otto.id}`, 'All work with Otto', 'otto-chat', `agent:${otto.id}`, Date.now(), Date.now());
   const r = await post(cookie, `/admin/agents/${otto.id}/remove`, {});
   assert.equal(r.status, 303);
   assert.equal(agentById(db, otto.id), null);
