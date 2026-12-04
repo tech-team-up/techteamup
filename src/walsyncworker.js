@@ -189,6 +189,7 @@ function rebuild() {
   if (!same) {
     const tmp = `${durable}.tmp`;
     fs.copyFileSync(file, tmp);
+    fs.chmodSync(tmp, 0o600);
     fsyncPath(tmp);
     for (const s of ['-wal', '-shm']) fs.rmSync(durable + s, { force: true });
     fs.renameSync(tmp, durable);
@@ -209,7 +210,8 @@ function copyFrames() {
     // The live WAL started again: everything in the old one is in the durable WAL; fold it in first.
     if (gen.salt && !settleDurable()) return false;
     closeDurableWal();
-    dfd = fs.openSync(durableWal, 'w');
+    dfd = fs.openSync(durableWal, 'w', 0o600); // readable by this user only, like the database (filemodes.js)
+    fs.fchmodSync(dfd, 0o600);
     gen = { salt: h.salt, frames: 0 };
     stats.generations++;
   }
