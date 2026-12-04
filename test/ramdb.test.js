@@ -108,6 +108,8 @@ test('the app thread writes the database only in memory; a worker keeps the dura
     assert.ok(main.has(`${r.live}-wal`), 'the commits went to the WAL in memory');
     assert.ok(workerFiles.has(`${r.durable}-wal`), `the worker wrote the durable WAL (wrote ${[...workerFiles].join(', ')})`);
     assert.ok(r.stats.frames > 0 && r.stats.generations >= 1 && r.stats.checkpoints >= 1, JSON.stringify(r.stats));
+    // The durable copy is readable by this user only.
+    for (const f of [r.durable, `${r.durable}-wal`]) assert.equal(fs.statSync(f).mode & 0o077, 0, `${f} mode`);
   } finally {
     t.done();
   }
