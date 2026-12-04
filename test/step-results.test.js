@@ -113,3 +113,15 @@ test('a going turn: a result never saved leaves the step as it was, and the fill
   await until(() => s.tasks.liveEvents(s.t.id).events.find((e) => e.event === 'tool.completed')?.filling === false, 3000);
   assert.ok(!s.seen.some((e) => e.event === 'tool.result'));
 });
+
+test("a going turn replayed from its start (after an app restart): steps further back still get their results", async (t) => {
+  const s = await liveRun();
+  t.after(() => s.tasks.stop());
+  const old = { role: "tool", tool_call_id: "toolu_old", tool_name: "terminal", content: "{\"output\": \"from the start of the turn\", \"exit_code\": 0}", timestamp: now() - 600 };
+  const later = Array.from({ length: 60 }, (_, i) => ({ role: "assistant", content: `Step ${i}`, timestamp: now() - 500 + i }));
+  s.adapter.messagesBySession[s.t.session_id] = [old, ...later];
+  s.push({ event: "tool.started", tool: "terminal", preview: "echo", tool_call_id: "toolu_old", seq: 1, timestamp: now() - 601 });
+  s.push({ event: "tool.completed", tool: "terminal", preview: "", tool_call_id: "toolu_old", seq: 2, timestamp: now() - 600 });
+  await until(() => s.seen.some((e) => e.event === "tool.result"), 3000);
+  assert.equal(s.seen.find((e) => e.event === "tool.result").result, "from the start of the turn");
+});

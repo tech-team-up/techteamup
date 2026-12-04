@@ -820,7 +820,10 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         await sleepFor(fillFirstMs, null, { signal: state.ac.signal }).catch(() => {});
         for (let i = 0; i < fillTries && state.fill.size && !state.ac.signal.aborted; i++) {
           const sid = getTaskById(db, taskId)?.session_id;
-          const recent = sid ? await adapter.recentMessages(sid, 40).catch(() => null) : null;
+          // Mostly the step just saved, so the newest messages; on the second try the whole session, for
+          // steps further back (a run whose events were replayed from its start after an app restart).
+          const whole = i === 1 && adapter.messages;
+          const recent = !sid ? null : whole ? await adapter.messages(sid).catch(() => null) : await adapter.recentMessages(sid, 40).catch(() => null);
           for (const m of recent || []) {
             const ev = m.role === 'tool' && state.fill.get(m.tool_call_id);
             if (!ev) continue;
