@@ -308,6 +308,20 @@ export function needsProblem(needs) {
   return parts.join(' ');
 }
 
+// A needs the app writes itself (a run failed, a start was refused) carries text it did not choose,
+// such as the agent's own error message, which can be any length. It must never trip the owner-facing
+// limit, or the card is refused and the task is never put to the owner: it becomes one line of
+// NEEDS_MAX characters at most, and when it had to be cut, the whole of it opens the context.
+export function fitSystemNeeds(needs, context) {
+  const line = String(needs).replace(/\s+/g, ' ').trim();
+  if (line.length <= NEEDS_MAX) return { needs: line, context };
+  const cut = line.slice(0, NEEDS_MAX - 1);
+  const space = cut.lastIndexOf(' ');
+  const short = `${(space > NEEDS_MAX * 0.6 ? cut.slice(0, space) : cut).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…`;
+  const rest = context == null || String(context).trim() === '' ? '' : `\n\n${context}`;
+  return { needs: short, context: `${line}${rest}` };
+}
+
 export const tagNames = (task) => (task.tags || []).map((t) => t.name);
 
 // Tag names from a call: a list, or one comma-separated string.
@@ -1139,7 +1153,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       } catch (e) {
         if (stopping.signal.aborted) return;
         log.error(`resume ${task.ref}: ${e.message}`);
-        return void update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not carry on after the pause: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+        return void update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not carry on after the pause: ${e.message}`, system: true });
       }
     }
     // The stop-only run of a pause that has since been lifted by a message: the message goes next.
@@ -1216,7 +1230,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   function giveUpCard(task, { reviewed = true } = {}) {
     const who = task.waiting_on || 'someone outside';
     const since = task.waiting_since ? ` since ${ukDay(task.waiting_since)}` : '';
-    const needs = `The wait on ${who} passed its give-up date (${ukDay(task.give_up_at)} ${appClock.label}). Chase another way, drop it, or wait until a new date?`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX);
+    const needs = `The wait on ${who} passed its give-up date (${ukDay(task.give_up_at)} ${appClock.label}). Chase another way, drop it, or wait until a new date?`;
     const context = [`Waiting on: ${who}${since}`, task.done_except ? `Done except: ${task.done_except}` : '', `Give-up date: ${ukDay(task.give_up_at)} ${appClock.label}`, `Last update: ${task.summary || '(none)'}`, '', reviewed ? `The check at the give-up date did not settle it, so the wait is now yours to decide.` : `Every run slot was busy at the give-up date, so no fresh check could run; this is from the last check. The wait is now yours to decide.`].filter((l, i) => l || i > 3).join('\n');
     db.prepare('INSERT INTO waiting_log (task_id, at, what, reason, by) VALUES (?, ?, ?, ?, ?)').run(task.id, now(), 'Give-up date passed: put to the owner', '', 'app');
     return update(task.ref, { status: 'needs_you', needs, context, options: ['Chase another way', 'Drop it', 'Wait until a new date'], system: true });
@@ -1561,7 +1575,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (stopping.signal.aborted || e.paused) return; // the app is stopping (start-up starts it), or it was paused (resuming starts it)
     db.prepare('UPDATE tasks SET start_pending = 0 WHERE id = ?').run(task.id);
     log.error(`start failed for ${task.ref}: ${e.message}`);
-    update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start this task: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+    update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start this task: ${e.message}`, system: true });
   }
 
   // The chat for a project (or, with no project, the big picture chat): made on first use, with its
@@ -2026,6 +2040,8 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   }
 
   function updateCore(ref, { status, summary, needs, result, purpose, options, notify, context, action, grant, browser, check_at, waiting_on, waiting_since, give_up_at, give_up_reason, done_except, owner_action, our_action, question_settled, add_tags, remove_tags, project, system = false } = {}) {
+    // The app's own cards always fit (fitSystemNeeds): only an assistant's needs is refused for length.
+    if (system && needs != null) ({ needs, context } = fitSystemNeeds(needs, context));
     let task = getTask(db, ref);
     if (!task) throw new Error(`No task ${ref}.`);
     // Only tags or the project changed: the task keeps its place in the lists and nobody is alerted.
@@ -2581,7 +2597,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     }).catch((e) => {
       if (stopping.signal.aborted || e.paused) return;
       log.error(`resume ${task.ref}: ${e.message}`);
-      update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not carry on after the pause: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+      update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not carry on after the pause: ${e.message}`, system: true });
     });
   }
 
@@ -3003,7 +3019,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       } catch (e) {
         if (stopping.signal.aborted || e.paused) return; // stopped while waiting for a slot (the message stays queued for start-up), or paused
         log.error(`start failed for ${task.ref}: ${e.message}`);
-        update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start on your message: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+        update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start on your message: ${e.message}`, system: true });
       }
     });
     // Answer as soon as the run has started (normally well under a second); if the assistant
@@ -3112,7 +3128,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     }).catch((e) => {
       if (stopping.signal.aborted || e.paused) return;
       log.error(`start failed for ${task.ref}: ${e.message}`);
-      update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start on your message: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+      update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start on your message: ${e.message}`, system: true });
     });
   }
 
@@ -3479,7 +3495,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
         } catch (e) {
           if (stopping.signal.aborted || e.paused) return;
           log.error(`start failed for ${t.ref}: ${e.message}`);
-          update(t.ref, { status: 'needs_you', needs: `${agentName(t)}'s run failed: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+          update(t.ref, { status: 'needs_you', needs: `${agentName(t)}'s run failed: ${e.message}`, system: true });
         }
       });
     }
@@ -3498,7 +3514,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
         } catch (e) {
           if (stopping.signal.aborted || e.paused) return;
           log.error(`start failed for ${task.ref}: ${e.message}`);
-          update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start on your message: ${e.message}`.replace(/\s+/g, ' ').slice(0, NEEDS_MAX), system: true });
+          update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start on your message: ${e.message}`, system: true });
         }
       });
     }
