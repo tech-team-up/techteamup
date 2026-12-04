@@ -20,7 +20,11 @@
 // After a completed checkpoint the app's next write starts the WAL again and, with journal_size_limit 0
 // (db.js), cuts it back, so writes append to fresh space and never wait on a disk read.
 // If the worker can't run (or stops), the app's connection goes back to checkpointing itself.
-// A database in memory (tests) has nothing to sync and is left alone.
+//
+// With the database in memory (DB_RAM_DIR, ramdb.js) the worker also keeps the durable copy on disk:
+// see walsyncworker.js. Then a worker that stops is started again instead.
+// An in-process ':memory:' database (tests) has nothing to sync and is left alone.
+import fs from 'node:fs';
 import os from 'node:os';
 import { Worker } from 'node:worker_threads';
 
@@ -37,17 +41,37 @@ export function walBacklog(buf, little = os.endianness() === 'LE') {
   return mx > done ? mx - done : 0;
 }
 
-export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointPages = CHECKPOINT_PAGES }) {
+export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointPages = CHECKPOINT_PAGES, durable = null }) {
   const noop = { stop: async () => {}, stats: async () => null, active: false };
   if (db.memory) return noop;
   if (String(db.pragma('journal_mode', { simple: true })).toLowerCase() !== 'wal') return noop;
+  // The real file: with the database in memory (ramdb.js) the path the app opened is a link to it, and
+  // SQLite keeps the -wal and -shm beside the real file.
+  const file = fs.realpathSync(db.name);
   let worker = null;
   let stopping = false;
   let fellBack = false;
+  let restarts = 0;
   let seq = 0;
   const waiting = new Map();
-  const fallback = (why) => {
+  const answerAll = () => {
+    for (const w of waiting.values()) w(null);
+    waiting.clear();
+  };
+  const ended = (why) => {
     if (stopping || fellBack) return;
+    answerAll();
+    if (durable) {
+      // Database in memory: commits are durable only through the worker, so it is started again (it
+      // makes the durable copy afresh). The app's connection must never checkpoint here: a WAL started
+      // again past frames not yet copied would lose them from the durable copy.
+      const wait = Math.min(60000, 1000 * 2 ** Math.min(restarts, 6));
+      restarts++;
+      log.error?.(`wal sync worker stopped (${why}): started again in ${wait / 1000} s; commits since are not on disk until then`);
+      worker = null;
+      setTimeout(() => !stopping && start(), wait).unref?.();
+      return;
+    }
     fellBack = true;
     // The worker is gone: the app's own connection checkpoints again (as SQLite does by default).
     try {
@@ -56,48 +80,62 @@ export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointP
       // database already closed
     }
     log.error?.(`wal sync worker stopped (${why}): the app's thread checkpoints the database again`);
-    for (const w of waiting.values()) w(null);
-    waiting.clear();
   };
-  worker = new Worker(new URL('./walsyncworker.js', import.meta.url), { workerData: { file: db.name, syncMs, checkpointPages }, resourceLimits: { maxOldGenerationSizeMb: 32 } });
-  worker.on('message', (m) => {
-    if (m.type === 'error') log.error?.(`wal sync: ${m.message}`);
-    if (m.type === 'stats') {
-      const w = waiting.get(m.id);
-      waiting.delete(m.id);
-      w?.(m.stats);
-    }
-  });
-  worker.on('error', (e) => fallback(e.message));
-  worker.on('exit', (code) => fallback(`exit ${code}`));
+  const start = () => {
+    const w = new Worker(new URL('./walsyncworker.js', import.meta.url), { workerData: { file, syncMs, checkpointPages, durable }, resourceLimits: { maxOldGenerationSizeMb: 32 } });
+    let gone = false;
+    const end = (why) => {
+      if (gone) return;
+      gone = true;
+      if (worker === w) ended(why);
+    };
+    w.on('message', (m) => {
+      if (m.type === 'error') log.error?.(`wal sync: ${m.message}`);
+      if (m.type === 'stats') {
+        const cb = waiting.get(m.id);
+        waiting.delete(m.id);
+        cb?.(m.stats);
+      }
+    });
+    w.on('error', (e) => end(e.message));
+    w.on('exit', (code) => end(`exit ${code}`));
+    if (!waiting.size) w.unref();
+    worker = w;
+  };
+  start();
   // Only once the worker is running does the app's connection stop syncing and checkpointing itself.
   db.pragma('synchronous = NORMAL');
   db.pragma('wal_autocheckpoint = 0');
-  worker.unref();
   return {
     active: true,
-    // What the worker has done: syncs, checkpoints, the WAL change it last made durable.
+    // The running worker thread, or null (tests and diagnostics).
+    worker: () => worker,
+    // What the worker has done: syncs, checkpoints, the WAL change it last made durable (and with the
+    // database in memory, how far the durable copy goes). Null while no worker is running.
     stats: () => new Promise((resolve) => {
-      if (stopping || fellBack) return resolve(null);
+      if (stopping || fellBack || !worker) return resolve(null);
       const id = ++seq;
+      const w = worker;
       // Held open while a caller waits for the answer (the worker is otherwise unref'd).
-      worker.ref();
+      w.ref();
       waiting.set(id, (s) => {
-        if (!waiting.size) worker.unref();
+        if (!waiting.size) w.unref();
         resolve(s);
       });
-      worker.postMessage({ type: 'stats', id });
+      w.postMessage({ type: 'stats', id });
     }),
     // Before the app's connection closes (that close checkpoints and removes the WAL as the last one).
     stop: () => new Promise((resolve) => {
       if (stopping) return resolve();
       stopping = true;
-      const t = setTimeout(() => worker.terminate().then(resolve, resolve), 2000);
-      worker.once('exit', () => {
+      const w = worker;
+      if (!w) return resolve();
+      const t = setTimeout(() => w.terminate().then(resolve, resolve), 5000);
+      w.once('exit', () => {
         clearTimeout(t);
         resolve();
       });
-      worker.postMessage({ type: 'stop' });
+      w.postMessage({ type: 'stop' });
     }),
   };
 }
