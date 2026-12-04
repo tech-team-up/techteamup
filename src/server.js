@@ -1511,7 +1511,13 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const steer = (ev) => (ev?.event === 'owner.steer' ? { ...ev, html: body(ev.text), sent: note(ev.text, ev.at, true) } : ev);
     // A member's live steps name other tasks only by the titles they may see.
     const scope = req.user && !isAdmin(req.user) ? scopeFor(db, req.user) : null;
-    const scoped = (ev) => (ev && ev.rawPreview != null ? { ...ev, preview: scope ? refsToTitles(ev.rawPreview, (ref) => taskTitleByRef(db, ref, scope)) : ev.preview, rawPreview: undefined } : ev);
+    const scoped = (ev) => {
+      if (!ev || typeof ev !== 'object') return ev;
+      let out = ev;
+      if (ev.rawPreview != null) out = { ...out, preview: scope ? refsToTitles(ev.rawPreview, (ref) => taskTitleByRef(db, ref, scope)) : ev.preview, rawPreview: undefined };
+      if (ev.rawResult != null) out = { ...out, result: scope ? refsToTitles(ev.rawResult, (ref) => taskTitleByRef(db, ref, scope)) : ev.result, rawResult: undefined };
+      return out;
+    };
     const withHtml = (msg) => {
       let out = msg;
       if (Array.isArray(out.events)) out = { ...out, events: out.events.map(scoped) };

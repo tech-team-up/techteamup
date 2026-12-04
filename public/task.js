@@ -272,6 +272,18 @@ export function initTask(root) {
     return step;
   }
 
+  const LONG = 1200;
+  function showResult(c, text, filling) {
+    for (const el of c.querySelectorAll(':scope > .lbl, :scope > pre, :scope > details.more')) el.remove();
+    const r = String(text || '');
+    c.insertAdjacentHTML(
+      'beforeend',
+      r.length > LONG
+        ? `<div class="lbl">Result</div><pre>${esc(r.slice(0, 400))}…</pre><details class="more"><summary>Full result (${r.length.toLocaleString('en-GB')} characters)</summary><pre>${esc(r)}</pre></details>`
+        : `<div class="lbl">Result</div><pre>${esc(r || (filling ? 'Getting the result…' : 'No result to show yet: it appears here once this turn ends'))}</pre>`,
+    );
+  }
+
   // A step ended in failure when its last action failed, as in the stored history; why shows under it.
   function finishStep(s) {
     s.li.classList.remove('running');
@@ -326,18 +338,31 @@ export function initTask(root) {
       const c = document.createElement('div');
       c.className = 'call';
       c.innerHTML = `<div class="call-h"><b>${esc(toolName(ev.tool))}</b> ${esc(ev.preview || '')}</div><div class="lbl">Result</div><pre>Not finished yet</pre>`;
+      if (ev.tool_call_id) c.dataset.call = ev.tool_call_id;
       step.detail.appendChild(c);
       step.open++;
       (calls[ev.tool] = calls[ev.tool] || []).push({ c, s: step });
     } else if (name === 'tool.completed') {
       const hit = (calls[ev.tool] || []).shift();
       if (!hit) return;
-      hit.c.querySelector('pre').textContent = ev.preview || '(empty)';
-      const out = ev.error ? callOutcome(ev.preview, true) : { error: false, reason: '' };
+      if (ev.tool_call_id && !hit.c.dataset.call) hit.c.dataset.call = ev.tool_call_id;
+      showResult(hit.c, ev.result || (ev.filling ? '' : ev.preview), ev.filling);
+      const out = ev.failed != null ? { error: !!ev.failed, reason: ev.reason || '' } : ev.error ? callOutcome(ev.rawPreview ?? ev.preview, true) : { error: false, reason: '' };
       if (out.error) hit.c.querySelector('.call-h').insertAdjacentHTML('beforeend', ' <span class="bad">error</span>');
       hit.s.error = out.error;
       hit.s.reason = out.reason;
       if (--hit.s.open <= 0) finishStep(hit.s);
+    } else if (name === 'tool.result') {
+      // The whole result of a step that finished earlier, read from the stored conversation.
+      const c = ev.tool_call_id && live.querySelector(`.call[data-call="${CSS.escape(ev.tool_call_id)}"]`);
+      if (!c) return;
+      showResult(c, ev.result, false);
+      const li = c.closest('li.st');
+      // A step's failure follows its last call, as in the stored history.
+      if (li && !li.classList.contains('running') && c === li.querySelector('.st-detail .call:last-of-type')) {
+        finishStep({ li, error: !!ev.failed, reason: ev.reason || '' });
+        if (ev.failed && !c.querySelector('.call-h .bad')) c.querySelector('.call-h').insertAdjacentHTML('beforeend', ' <span class="bad">error</span>');
+      }
     } else if (name === 'message.delta' || (name === 'message.interim' && !ev.already_streamed)) {
       if (!bubble) {
         bubbleAt = ev.at;

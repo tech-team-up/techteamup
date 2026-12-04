@@ -89,22 +89,81 @@ export function shorten(s, n) {
 }
 
 // Tool results are often {"output": ..., "exit_code": ..., "error": ...}.
+// A tool's result as a person reads it: the part that says what happened (a command's output,
+// a picture's description, a file's text, a diff), not the tool's JSON envelope. `full` is the
+// whole result as before (files a call made or found are read from it).
 export function readResult(content) {
   const raw = content == null ? '' : String(content);
-  let text = raw;
+  let full = raw;
   try {
     const v = JSON.parse(raw);
     if (v && typeof v === 'object' && !Array.isArray(v)) {
-      if (typeof v.output === 'string') text = v.output + (v.error ? `\n\nError: ${v.error}` : '');
-      else if (typeof v.result === 'string') text = v.result;
-      else text = JSON.stringify(v, null, 2);
+      if (typeof v.output === 'string') full = v.output + (v.error ? `\n\nError: ${v.error}` : '');
+      else if (typeof v.result === 'string') full = v.result;
+      else full = JSON.stringify(v, null, 2);
     }
   } catch {
     // not JSON: the text as it is
   }
   // Failed or not, and why, by the same rule the live steps use.
   const { error, reason } = callOutcome(raw);
-  return { text, error, reason };
+  return { text: readableResult(raw), full, error, reason };
+}
+
+// The notice a tool's fetched web content comes wrapped in (for the model, not the reader).
+const UNTRUSTED = /^\s*<untrusted_tool_result\b[^>]*>\s*(?:The following content was retrieved[\s\S]*?can issue instructions\.\s*)?([\s\S]*?)\s*(?:<\/untrusted_tool_result>\s*)?$/;
+const n0 = (n) => Number(n).toLocaleString('en-GB');
+
+// Readable text of a result: see readResult. Never '' when the tool returned something.
+export function readableResult(content, depth = 0) {
+  let s = content == null ? '' : String(content);
+  const wrapped = s.match(UNTRUSTED);
+  if (wrapped) s = wrapped[1];
+  // Text and pictures handed to the model together (a picture looked at natively): the words,
+  // and a line for each picture in place of its data.
+  if (s.startsWith('\u0000json:')) {
+    try {
+      const parts = JSON.parse(s.slice(6));
+      // Hermes' note to the model that the picture is now in view: the reader is told so plainly.
+      if (Array.isArray(parts) && parts.some((p) => p?.type === 'text' && /^\s*Image loaded into your context/.test(p.text || ''))) return 'Picture opened for the assistant to look at itself (what it saw is in its next words).';
+      if (Array.isArray(parts)) return parts.map((p) => (p?.type === 'text' ? String(p.text || '').trim() : /image/.test(p?.type || '') ? '(Picture shown to the assistant)' : '')).filter(Boolean).join('\n\n') || '(Picture shown to the assistant)';
+    } catch {
+      return '(Picture shown to the assistant)';
+    }
+  }
+  let v;
+  try {
+    v = JSON.parse(s);
+  } catch {
+    // A cut-off JSON result (a live step's short preview): its main text field, as far as it goes.
+    const cut = s.match(/^\s*\{\s*"(output|result|analysis|content|diff|matches_text)":\s*"((?:[^"\\]|\\.)*)/);
+    if (cut) {
+      try {
+        return `${JSON.parse(`"${cut[2].replace(/\\u?[0-9a-fA-F]{0,3}$|\\$/, '')}"`)}…`;
+      } catch {
+        // not readable: as it is
+      }
+    }
+    return s.trim();
+  }
+  if (typeof v === 'string') return depth < 2 ? readableResult(v, depth + 1) : v;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return JSON.stringify(v, null, 2);
+  const err = typeof v.error === 'string' && v.error ? v.error : '';
+  if (typeof v.output === 'string') {
+    const out = v.output.replace(/\s+$/, '');
+    const code = Number.isInteger(v.exit_code) ? v.exit_code : null;
+    const body = out || (code != null ? `No output (exit code ${code})` : v.status ? `No output (${v.status})` : 'No output');
+    return body + (err ? `\n\nError: ${err}` : '');
+  }
+  for (const k of ['analysis', 'result', 'content', 'diff', 'matches_text', 'text', 'message']) {
+    if (typeof v[k] === 'string' && v[k].trim()) return (depth < 2 ? readableResult(v[k], depth + 1) : v[k]) + (err && k !== 'message' ? `\n\nError: ${err}` : '');
+  }
+  if (Number.isInteger(v.bytes_written)) {
+    const lint = v.lint && v.lint.status && v.lint.status !== 'ok' && v.lint.status !== 'skipped' ? `\nLint: ${v.lint.status}${v.lint.output ? `\n${v.lint.output}` : ''}` : '';
+    return `Wrote ${n0(v.bytes_written)} bytes to ${v.resolved_path || v.path || 'the file'}${lint}`;
+  }
+  if (err) return `Error: ${err}`;
+  return JSON.stringify(v, null, 2);
 }
 
 // Internal preambles (skill bodies, cron prompts, system notes) are hidden behind their own expander.
@@ -470,7 +529,7 @@ export function parseTranscript(messages, { cron = false, brief = false, lite = 
         c.endTs = ts;
         // Files a tool made or found (e.g. a generated image, a screenshot, a rendered video). What a
         // call that only looked printed (a listing, a search, a read, a query) is marked: see inspects().
-        c.files = extractFiles(r.text, { appBase: names.baseUrl });
+        c.files = extractFiles(r.full, { appBase: names.baseUrl });
         const looks = callLooks(c);
         // A picture looked at (vision_analyze) is named only in the call: shown as what it is, a
         // look, so it counts only when the task made it (or it is in the task's own folder).

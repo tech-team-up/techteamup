@@ -12,7 +12,7 @@ import { argsFromPreview, describeCall, groupKey } from '../public/describe.js';
 import { liveSocket } from '../public/livetype.js';
 import { alertText } from './telegram.js';
 import { names, refsToTitles } from './names.js';
-import { queuedParts, runInput, steerText } from './timeline.js';
+import { queuedParts, readableResult, readResult, runInput, steerText } from './timeline.js';
 
 import { attentionOf, cronJobState, isCutOff, MISSED, missedOneShot, span, workerLine } from './workers.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, NOT_PROCESSED, PART_RAN, runFailure } from './ratelimit.js';
@@ -401,7 +401,7 @@ export function tapAnswers(task) {
 }
 const sameAnswer = (a, b) => String(a ?? '').replace(/\s+/g, ' ').trim().toLowerCase() === String(b ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null }) {
+export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null }) {
   // The capabilities of the agent holding a conversation (several agents can be of different kinds),
   // for wording its run rules. null when the adapter can't say: the rules go out in full.
   const capsOf = (sessionId) => {
@@ -744,6 +744,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // not an error, and the owner's message (or nothing, while paused) is what comes next.
   const stopped = new Set();
 
+  // How long a live step's result is kept on its event (the stored conversation has it all).
+  const RESULT_MAX = 20_000;
+
   function watch(runId, taskId, kind) {
     // Nothing new is watched once the service is stopping (a run whose start was already on its way
     // left a poll timer running after stop, and the process never ended).
@@ -806,6 +809,39 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     // the last one had. Words and steps go to open pages as they come, unless the page is showing
     // the run from its stored transcript (partial, below).
     state.seq = -1;
+    // A finished step's result: Hermes' event carries at most a short raw preview (and some Hermes
+    // versions none at all), so the whole result is read from the session as soon as it is saved
+    // there, and open pages get it as a 'tool.result' event. Replays carry it on the step itself.
+    state.fill = new Map();
+    const fillResults = async () => {
+      if (state.filling) return;
+      state.filling = true;
+      try {
+        await sleepFor(fillFirstMs, null, { signal: state.ac.signal }).catch(() => {});
+        for (let i = 0; i < fillTries && state.fill.size && !state.ac.signal.aborted; i++) {
+          const sid = getTaskById(db, taskId)?.session_id;
+          const recent = sid ? await adapter.recentMessages(sid, 40).catch(() => null) : null;
+          for (const m of recent || []) {
+            const ev = m.role === 'tool' && state.fill.get(m.tool_call_id);
+            if (!ev) continue;
+            state.fill.delete(m.tool_call_id);
+            const r = readResult(m.content);
+            const text = r.text.length > RESULT_MAX ? `${r.text.slice(0, RESULT_MAX)}…` : r.text;
+            Object.assign(ev, { result: refsToTitles(text, (ref) => getTask(db, ref)?.title), rawResult: text, filling: false, failed: r.error, reason: r.reason });
+            const upd = { event: 'tool.result', tool_call_id: m.tool_call_id, tool: ev.tool, result: ev.result, rawResult: text, failed: r.error, reason: r.reason, at: ev.at };
+            if (state.held) state.held.push(upd);
+            else if (!state.partial && !state.done) emit(taskId, { type: 'event', runId, ev: upd });
+          }
+          if (state.fill.size) await sleepFor(i < 8 ? fillEveryMs : fillEveryMs * 4, null, { signal: state.ac.signal }).catch(() => {});
+        }
+      } finally {
+        state.filling = false;
+      }
+      // Not in the session yet after all those tries: the step keeps its preview, and the stored
+      // conversation shows the whole result once the turn ends.
+      for (const ev of state.fill.values()) ev.filling = false;
+      state.fill.clear();
+    };
     const onEvent = (ev) => {
       if (Number.isInteger(ev.seq)) {
         if (ev.seq <= state.seq) return;
@@ -820,6 +856,17 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       // rawPreview: as the agent wrote it, so the live page can give each person only the titles they
       // may see (server.js /t/:ref/live).
       if (ev.preview) ev = { ...ev, rawPreview: ev.preview, preview: refsToTitles(ev.preview, (ref) => getTask(db, ref)?.title) };
+      // A finished step shows its result readably at once (from the preview, when there is one), and
+      // in full once the session has it (fillResults).
+      if (ev.event === 'tool.completed') {
+        const seen = ev.rawPreview ? readableResult(ev.rawPreview) : '';
+        ev = { ...ev, result: seen ? refsToTitles(seen, (ref) => getTask(db, ref)?.title) : '', rawResult: seen };
+        if (ev.tool_call_id && adapter.recentMessages) {
+          ev.filling = true;
+          state.fill.set(ev.tool_call_id, ev);
+          fillResults().catch((e) => log.error(`step results ${runId}: ${e.message}`));
+        }
+      }
       state.events.push(ev);
       const name = String(ev.event || '');
       if (name === 'tool.started') state.open = (state.open || 0) + 1;
