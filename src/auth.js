@@ -50,9 +50,11 @@ export function setOwner(db, email, password) {
         if (other && other.id !== owner) throw new Error(`${e} is already another person's login.`);
         db.prepare("UPDATE users SET email = ?, pass_hash = ?, role = 'admin' WHERE id = ?").run(e, hash, owner);
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(owner);
+        db.prepare('DELETE FROM password_links WHERE user_id = ?').run(owner);
       } else if (other) {
         db.prepare("UPDATE users SET pass_hash = ?, role = 'admin' WHERE id = ?").run(hash, other.id);
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(other.id);
+        db.prepare('DELETE FROM password_links WHERE user_id = ?').run(other.id);
         db.prepare('UPDATE accounts SET owner_user_id = ? WHERE id = 1').run(other.id);
       } else {
         const id = insertPerson(db, { email: e, role: 'admin', passHash: hash });
@@ -89,7 +91,8 @@ export function linkOf(db, token, at = Date.now()) {
   return r && r.expires_at > at ? r : null;
 }
 
-// A person's new password (an admin resets it): signs out their devices.
+// A person's new password (an admin resets it): signs out their devices and ends any reset or invite
+// link sent to them before.
 export async function setPassword(db, id, password) {
   checkPassword(password);
   if (!person(db, id)) throw new Error('No such person.');
@@ -97,6 +100,8 @@ export async function setPassword(db, id, password) {
   db.transaction(() => {
     db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(hash, id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    // A reset or invite link sent before would let whoever holds it choose the password again.
+    db.prepare('DELETE FROM password_links WHERE user_id = ?').run(id);
   })();
 }
 
