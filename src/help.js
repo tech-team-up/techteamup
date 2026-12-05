@@ -251,9 +251,15 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     }
   }
 
+  // A member's words never go through the agent's one-off call: with some agents (Hermes without its
+  // label bridge, OpenClaw) that call is a full turn on the account key with the agent's tools, so it
+  // would reach more than the member's own access (member runs are scoped; this call is not). Their
+  // report goes as their own words, cleaned like every report. Admins' reports are written up.
+  const byMember = (r) => r.user_id != null && db.prepare('SELECT role FROM users WHERE id = ?').get(r.user_id)?.role === 'member';
+
   async function writeUp(r, words) {
     const ctx = { kind: r.kind, words, page: r.page, version, device: r.device };
-    if (adapter?.complete) {
+    if (adapter?.complete && !byMember(r)) {
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           const w = parseWriteUp(await adapter.complete(SYSTEM, writeUpPrompt(ctx)), r.kind);
