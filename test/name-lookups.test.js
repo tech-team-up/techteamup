@@ -130,3 +130,30 @@ test('tags sent as a JSON array in text are names, never a project called ["SEO"
   assert.equal(tl.isError, false, tl.data);
   assert.ok(JSON.stringify(tl.data).includes(r.ref));
 });
+
+test("a site's public name or address reads the project it shares its words with, spaces aside", async (t) => {
+  const c = await serve(t);
+  await projects(c.tasks, c.db);
+  for (const [brand, project] of [["HC", "Handwash station micro shop"], ["LL", "Coffee station"]]) {
+    await c.tasks.create({ brand, project, title: "Work", brief: "b", start: false });
+  }
+  // "Hand Wash" is "Handwash"; a glued address splits on the project's own words.
+  for (const s of ["Portable Hand Wash Station", "portablehandwashstation.co.uk", "Hand Wash Station"]) {
+    const got = strategyScope(c.db, s);
+    assert.equal(got.name, "Harbour Coffee", s);
+    assert.equal(got.project, "Handwash station micro shop", s);
+  }
+  const before = errorRows(c.db);
+  const got = await callTool(c.base, "strategy_get", { brand: "Portable Hand Wash Station" });
+  assert.equal(got.isError, false, got.data);
+  assert.equal(got.data.brand, "Harbour Coffee");
+  assert.equal(errorRows(c.db), before);
+  // One shared word is not enough to read by, but the refusal still names the closest project.
+  assert.throws(() => strategyScope(c.db, "Portable Station"), /No brand called "Portable Station".*Closest names: .*(Handwash station micro shop|Coffee station)/);
+  // Two projects whose words the name holds equally: refused naming both, never a guess.
+  await c.tasks.create({ brand: "LL", project: "Hand Wash Station", title: "Work", brief: "b", start: false });
+  assert.throws(() => strategyScope(c.db, "portablehandwashstation.co.uk"), /could be any of: .*(Handwash station micro shop \(Harbour Coffee\).*Hand Wash Station \(Lumen Lighting\)|Hand Wash Station \(Lumen Lighting\).*Handwash station micro shop \(Harbour Coffee\))/);
+  // A name holding only some of a project's words is not read as it ("Hand Wash Station Hire" would need "hire").
+  await c.tasks.create({ brand: "SC", project: "Wash station hire", title: "Work", brief: "b", start: false });
+  assert.throws(() => strategyScope(c.db, "Portable Hand Wash Station Kit"), (e) => /could be any of/.test(e.message) && !/could be any of: [^;]*Wash station hire/.test(e.message));
+});

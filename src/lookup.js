@@ -61,6 +61,24 @@ function wordPrefix(a, b, bIsSite) {
   return short.every((w, i) => long[i] === w);
 }
 
+// Words that say what kind of thing a name is rather than which one (\"micro shop\", \"Ltd\",
+// \"website\"), left out when names are compared by their distinctive words.
+const GENERIC_WORDS = new Set(['ltd', 'limited', 'inc', 'plc', 'llp', 'llc', 'group', 'company', 'the', 'business', 'brand', 'workspace', 'shop', 'store', 'site', 'website', 'online', 'micro', 'project', 'service', 'services', 'page']);
+const distinctWords = (name) => [...new Set(coreWords(name))].filter((w) => w.length >= 4 && !GENERIC_WORDS.has(w));
+
+// How many distinctive words two names share with spaces aside, so \"Hand Wash Station\",
+// \"Handwash station\" and \"handwashstation.co.uk\" share theirs: each name's words are looked
+// for in the other written without spaces. { count, cover }: cover is the share of that name's
+// distinctive words found, from whichever side finds more.
+function sharedWords(a, b) {
+  const [ka, kb] = [coreWords(a).join(''), coreWords(b).join('')];
+  const sides = [[distinctWords(b), ka], [distinctWords(a), kb]].map(([ws, key]) => {
+    const count = ws.filter((w) => key.includes(w)).length;
+    return { count, cover: ws.length ? count / ws.length : 0 };
+  });
+  return sides[0].count > sides[1].count || (sides[0].count === sides[1].count && sides[0].cover >= sides[1].cover) ? sides[0] : sides[1];
+}
+
 const allProjects = (db) => db.prepare('SELECT p.*, b.name AS brand FROM projects p JOIN brands b ON b.id = p.brand_id ORDER BY b.sort, p.id').all();
 const preferOpen = (rows) => (rows.length > 1 && rows.some((r) => r.status !== 'finished') ? rows.filter((r) => r.status !== 'finished') : rows);
 
@@ -84,6 +102,18 @@ export function projectMatches(db, s, { brandId = null } = {}) {
   if (same.length) return { matches: preferOpen(same), how: 'same name' };
   const near = rows.filter((r) => wordPrefix(q, r.name, isDomain(r.name)));
   if (near.length) return { matches: preferOpen(near), how: 'longer or shorter name' };
+  // A site's public name or address for a project named differently (\"Portable Hand Wash
+  // Station\" or portablehandwashstation.co.uk for \"Handwash station micro shop\"): the name holds
+  // every distinctive word of the project, two or more, spaces aside. A shortened name never
+  // qualifies (\"Harbour Tech\" is not harbourtechnews.com). The projects with the most such words
+  // win; several equally close are all returned, so the caller names them rather than guessing.
+  const qKey = coreWords(q).join('');
+  const scored = rows.map((r) => ({ r, ws: distinctWords(r.name) })).filter(({ ws }) => ws.length >= 2 && ws.every((w) => qKey.includes(w)));
+  // Closeness is how much of the name those words cover, so \"Hand Wash\" and \"Handwash\" tie.
+  const size = (ws) => ws.reduce((n, w) => n + w.length, 0);
+  const top = Math.max(0, ...scored.map((x) => size(x.ws)));
+  const best = scored.filter((x) => size(x.ws) === top).map((x) => x.r);
+  if (best.length) return { matches: preferOpen(best), how: 'all its words' };
   return { matches: [], how: null };
 }
 
@@ -134,7 +164,9 @@ export function resolveBrandName(db, s) {
 function likeness(a, b) {
   const [wa, wb] = [new Set(coreWords(a)), new Set(coreWords(b))];
   const shared = [...wa].filter((w) => wb.has(w) && w.length > 2).length;
-  const byWords = shared / Math.max(1, Math.min(wa.size, wb.size));
+  // Distinctive words shared spaces aside (\"Hand Wash\" and \"Handwash\") count as shared too.
+  const glued = sharedWords(a, b);
+  const byWords = Math.max(shared / Math.max(1, Math.min(wa.size, wb.size)), glued.count >= 1 ? glued.cover : 0);
   const [x, y] = [nameKey(dropDomain(dropBrackets(a))), nameKey(dropDomain(dropBrackets(b)))];
   if (!x || !y) return byWords;
   const d = editDistance(x, y);
