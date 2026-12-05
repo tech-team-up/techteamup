@@ -3,7 +3,7 @@
 // relay that posts the reports (relay/functions/api/report.js) both run the same rules, so a report
 // is cleaned on the install before it leaves and again by the relay before it is posted.
 //
-// What goes: email addresses, web links, phone numbers, IP addresses, keys and tokens, task refs
+// What goes: email addresses, GitHub @mentions, web links, phone numbers, IP addresses, keys and tokens, task refs
 // (ABC-12), and every name the install knows (its people, agents, workspaces, projects, its own web
 // address). Each becomes a short placeholder in square brackets, so the report still reads.
 
@@ -24,6 +24,8 @@ const IP = /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b
 // 7 or more digits, maybe with a leading + and spaces, dots, dashes or brackets between them.
 const PHONE = /(?<![\w.])\+?\(?\d[\d\s().-]{6,}\d(?![\w.])/g;
 const REF = /\b[A-Z]{2,5}-\d+(?:\/\d+)?\b/g;
+// A GitHub @mention (a person, or an org's team): posted by the project's app it would notify them.
+const MENTION = /(?<![\w@.])@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9_.-]+)?/g;
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -53,6 +55,7 @@ function nameRules(names) {
 export function scrub(text, { names = [] } = {}) {
   let s = String(text ?? '');
   s = s.replace(EMAIL, '[email]');
+  s = s.replace(MENTION, '[mention]');
   s = s.replace(LINK, '[link]');
   for (const re of SECRET) s = s.replace(re, '[secret]');
   s = s.replace(IP, '[address]');
@@ -66,6 +69,6 @@ export function scrub(text, { names = [] } = {}) {
 // What was taken out, for the record on the install (never the values themselves).
 export function scrubbedKinds(before, after) {
   const kinds = new Set();
-  for (const m of String(after).matchAll(/\[(email|link|secret|address|phone|task|name|workspace|project|agent|site)\]/g)) if (!String(before).includes(m[0])) kinds.add(m[1]);
+  for (const m of String(after).matchAll(/\[(email|mention|link|secret|address|phone|task|name|workspace|project|agent|site)\]/g)) if (!String(before).includes(m[0])) kinds.add(m[1]);
   return [...kinds];
 }
