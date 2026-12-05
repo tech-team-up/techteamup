@@ -18,6 +18,7 @@ import path from 'node:path';
 import * as webpush from 'web-push';
 import { getMeta, setMeta } from './db.js';
 import { accountOwnerId } from './people.js';
+import { dropEndSlashes } from './slashes.js';
 
 const SECRET_MODE = 0o600;
 const writeSecret = (file, text) => {
@@ -76,7 +77,7 @@ export function seedPathOf({ env = process.env, home = os.homedir(), root = '.',
 
 export function baseUrlOf(db, env = process.env) {
   const fromEnv = String(env.APP_BASE_URL || '').trim();
-  if (fromEnv) return { url: fromEnv.replace(/\/+$/, ''), from: 'env' };
+  if (fromEnv) return { url: dropEndSlashes(fromEnv), from: 'env' };
   const saved = getMeta(db, 'base_url');
   if (saved) return { url: saved, from: 'setup' };
   return { url: `http://localhost:${Number(env.PORT || 3140)}`, from: 'default' };
@@ -118,7 +119,7 @@ export function setupCode(db, { dir = '.' } = {}) {
 }
 
 // The service log's line on each start while there is no owner: the address and the code's file.
-export const setupLogLine = ({ baseUrl, file }) => `first-run setup: open ${String(baseUrl).replace(/\/+$/, '')}/setup with the link the install printed; its one-time code is in ${file}`;
+export const setupLogLine = ({ baseUrl, file }) => `first-run setup: open ${dropEndSlashes(String(baseUrl))}/setup with the link the install printed; its one-time code is in ${file}`;
 
 // Proof that this browser opened the setup link with the right code, for the setup cookie: when it
 // runs out and an HMAC keyed with the code itself, so it is worth nothing once the code is used up.
@@ -180,7 +181,7 @@ export function setupState(db, { agentOn = false, alertsOn = false, selfJoin = f
 // (its MCP endpoint and token) and how to check it worked. Written for any agent that can take
 // MCP servers; the agent's adapter can add how its own kind of agent does it (connection.joinHelp).
 export function joinInstruction({ baseUrl, token, appName = 'TechTeamUp', joinHelp = null }) {
-  const url = `${String(baseUrl).replace(/\/+$/, '')}/mcp`;
+  const url = `${dropEndSlashes(String(baseUrl))}/mcp`;
   const own = typeof joinHelp === 'function' ? joinHelp({ url, name: 'techteamup', tokenVar: 'TECHTEAMUP_MCP_TOKEN' }) : [];
   return [
     `Please join my ${appName} workspace, where we'll keep our work as tasks. It is an MCP server:`,

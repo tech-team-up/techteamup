@@ -17,6 +17,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { boundedFetch } from './outbound.js';
 import { keyStrengthBits } from './secretbox.js';
+import { trimSlashes } from './slashes.js';
 
 // The voice token opens the voice API (every task's conversation, sending and approving), so it
 // must be at least 32 random characters (128 bits or more by keyStrengthBits' cautious count), and
@@ -53,14 +54,7 @@ CREATE TABLE IF NOT EXISTS connections (
 `;
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
-// Drops the slashes an address ends in. A loop, not /\/+$/: that pattern takes seconds on a
-// long run of slashes followed by something else.
-const trimSlash = (u) => {
-  const s = String(u || '').trim();
-  let end = s.length;
-  while (end > 0 && s[end - 1] === '/') end--;
-  return s.slice(0, end);
-};
+const trimSlash = trimSlashes; // slashes.js: linear, not /\/+$/
 const validUrl = (u) => {
   try {
     const x = new URL(u);

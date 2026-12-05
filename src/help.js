@@ -13,6 +13,7 @@
 //     sees their earlier ones and a report that could not be posted can be sent again.
 // HELP_RELAY_URL=off turns it off (no button). Screenshots are never sent: they would show private work.
 import { scrub, scrubbedKinds } from './scrub.js';
+import { dropEndSlashes } from './slashes.js';
 
 export const HELP_SCHEMA = `
 CREATE TABLE IF NOT EXISTS help_reports (
@@ -189,7 +190,7 @@ export function knownNames(db, { owner = '', assistant = '', baseUrl = '' } = {}
 export async function postToRelay(relay, report, { fetchImpl = fetch, timeoutMs = 30_000 } = {}) {
   let r;
   try {
-    r = await fetchImpl(`${relay.replace(/\/+$/, '')}/api/report`, {
+    r = await fetchImpl(`${dropEndSlashes(relay)}/api/report`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': `TechTeamUp/${report.version || 'dev'}` },
       body: JSON.stringify(report),

@@ -6,6 +6,7 @@
 import { callOutcome, describeCall, groupKey, toolName } from '../public/describe.js';
 import { extractFiles, ownerFiles, stripAttachmentLines } from './files.js';
 import { names } from './names.js';
+import { dropEndSlashes } from './slashes.js';
 
 export { toolName };
 
@@ -336,7 +337,7 @@ export function inspects(rawTool, args = {}) {
 const callLooks = (c) => (Array.isArray(c.args?.calls) && c.args.calls.length > 1 ? inspects('tool_call', c.args) : inspects(c.rawTool, c.inner));
 
 // Paths compared the same however they were written: ~/x and /home/<user>/x are one place.
-export const normPath = (p) => String(p || '').replace(/^\/home\/[^/]+(?=\/|$)/, '~').replace(/^\/root(?=\/|$)/, '~').replace(/\/+$/, '');
+export const normPath = (p) => dropEndSlashes(String(p || '').replace(/^\/home\/[^/]+(?=\/|$)/, '~').replace(/^\/root(?=\/|$)/, '~'));
 
 // Folders everyone writes into: a file there says nothing about who made the others.
 const SHARED_DIRS = new Set(['', '/', '~', '/tmp', '/var/tmp', '~/tmp', '~/.hermes', '~/.hermes/tmp', '~/.hermes/cache', '~/.hermes/cache/scratch', '~/.hermes/cache/screenshots', '~/.hermes/cache/images', '~/.hermes/cache/browser-use', '~/.hermes/cache/browser-use/workspace', '~/.config/browser-harness/tmp', '/srv', '/srv/storage', '/srv/storage/hermes-archive', '/srv/storage/hermes-backups', '/srv/storage/hermes-home', '/srv/storage/hermes-home/tom', '/srv/storage/hermes-home/tom/tmp', '~/projects', '~/Downloads', '~/Desktop']);

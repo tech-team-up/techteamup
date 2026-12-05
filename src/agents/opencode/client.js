@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { readCapped } from '../../outbound.js';
 import { RETRY_MAX_MS, UNREACHABLE_STATUS, abortableSleep, causeOf, createOutage, createRunGate, isUnreachable } from '../shared.js';
+import { dropEndSlashes } from '../../slashes.js';
 
 // The OpenCode server's client (`opencode serve`, https://opencode.ai/docs/server/): what the
 // OpenCode adapter (./index.js) is made from. Everything that knows OpenCode's routes, its session
@@ -115,7 +116,7 @@ export function runState(span, busy, { startedAt = 0, now = Date.now() } = {}) {
 // `opencode` unless user is given); mcp(): where TechTeamUp's MCP server is and its key ({ url, token }),
 // added to OpenCode through its API so the user never pastes a join instruction.
 export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch, log = console, outageGraceMs = 60_000, retryBaseMs = 2000, busyBaseMs = retryBaseMs, busyMaxMs = 15_000, busyTickMs = 250, maxAnswerBytes = 64 * 1024 * 1024, maxLineBytes = 8 * 1024 * 1024, idleCheckMs = 1000, now = Date.now }) {
-  let base = String(url || '').replace(/\/+$/, '');
+  let base = dropEndSlashes(String(url || ''));
   const authOf = (k) => (k ? { Authorization: `Basic ${Buffer.from(`${user}:${k}`).toString('base64')}` } : {});
   let headers = authOf(key);
   const outage = createOutage({ name: 'OpenCode', log, graceMs: outageGraceMs });
@@ -297,7 +298,7 @@ export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch,
     // New address and key from Admin settings > Agents: every later call uses them, and TechTeamUp's
     // tools are added to the newly connected OpenCode.
     configure({ url: u, key: k }) {
-      if (u) base = String(u).replace(/\/+$/, '');
+      if (u) base = dropEndSlashes(String(u));
       if (k !== undefined) headers = authOf(k);
       mcpAttached = '';
       if (mcpGetter) ensureMcp().catch((e) => log.error(`OpenCode: adding TechTeamUp's tools: ${e.message}`));

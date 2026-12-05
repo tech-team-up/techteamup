@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { createOutage, createRunGate, isUnreachable } from '../shared.js';
+import { trimSlashes } from '../../slashes.js';
 
 // The OpenClaw Gateway's client: what the OpenClaw adapter (./index.js) is made from. It speaks the
 // Gateway's own WebSocket protocol (https://docs.openclaw.ai/gateway/protocol), the documented way
@@ -125,7 +126,7 @@ export function createOpenClaw({ url, key, agentId = null, WebSocketImpl = globa
   let token = '';
   let identity = null;
   const setAddress = (u) => {
-    base = String(u || '').trim().replace(/\/+$/, '').replace(/^http(s?):\/\//i, 'ws$1://');
+    base = trimSlashes(u || '').replace(/^http(s?):\/\//i, 'ws$1://');
   };
   const setKey = (k) => {
     token = String(k || '').trim();

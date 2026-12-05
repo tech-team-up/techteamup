@@ -84,6 +84,7 @@ import { plainHttpFromOutside } from './plainhttp.js';
 import { cspMiddleware, OPENER_POLICY, PERMISSIONS_POLICY } from './csp.js';
 import { lockDown } from './filemodes.js';
 import { baseUrlOf, chooseAlerts, cleanBaseUrl, codeOk, finishSetup, installSecrets, joinInstruction, markJoined, markOlderInstallSetUp, proofOk, saveBaseUrl, seedPathOf, setupCode, setupLogLine, setupProof, setupState, SETUP_PROOF_MS } from './firstrun.js';
+import { dropEndSlashes } from './slashes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TAB_COOKIE = 'inbox_tab';
@@ -3332,7 +3333,7 @@ async function main() {
   const listenHost = String(env.HOST || '127.0.0.1').trim();
   const localHost = ['', '0.0.0.0', '::'].includes(listenHost) ? '127.0.0.1' : listenHost.includes(':') ? `[${listenHost}]` : listenHost;
   const localMcp = `http://${localHost}:${Number(env.PORT || 3140)}/mcp`;
-  const publicMcp = () => `${String(names.baseUrl).replace(/\/+$/, '')}/mcp`;
+  const publicMcp = () => `${dropEndSlashes(String(names.baseUrl))}/mcp`;
   // The MCP key as it is now (a key replaced in Admin settings > Agents is used from then on); before
   // the key store is made further down, the one the app started with.
   const mcpKeyNow = () => {
