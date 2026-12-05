@@ -152,19 +152,19 @@ test('a retried send (same device id) never makes a second report; limits hold',
 });
 
 test('a voice note is typed up first, then written up; the recording is dropped', async () => {
-  const rows = new Map([['f1', { id: 'f1', transcript_status: 'pending' }]]);
+  const rows = new Map([['f1', { id: 'f1', source: 'upload', task_id: null, uploaded_by: 1, transcript_status: 'pending' }]]);
   const dropped = [];
   const files = { row: (id) => rows.get(id) || null, discard: (id) => dropped.push(id) };
   let asked = '';
   const { help } = rig({ reply: (s, u) => ((asked = u), WRITTEN), files });
   const r = help.submit({ kind: 'problem', message: '', voice: 'f1' }, { userId: 1 });
   assert.equal(r.status, 'typing');
-  rows.set('f1', { id: 'f1', transcript_status: 'done', transcript: 'When I press send nothing happens' });
+  rows.set('f1', { id: 'f1', source: 'upload', task_id: null, uploaded_by: 1, transcript_status: 'done', transcript: 'When I press send nothing happens' });
   await until(() => help.one(r.id).status === 'posted');
   assert.match(asked, /When I press send nothing happens/);
   assert.deepEqual(dropped, ['f1']);
   // a note that can't be typed up says so, in words they can act on
-  rows.set('f2', { id: 'f2', transcript_status: 'off' });
+  rows.set('f2', { id: 'f2', source: 'upload', task_id: null, uploaded_by: null, transcript_status: 'off' });
   const r2 = help.submit({ message: '', voice: 'f2' });
   await until(() => help.one(r2.id).status === 'failed');
   assert.match(help.one(r2.id).error, /aren't typed up on this install/);

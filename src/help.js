@@ -324,7 +324,12 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     const voice = b.voice ? String(b.voice).slice(0, 64) : null;
     if (!voice && words.length < 3) throw new HelpError(422, 'Tell us a little more first.');
     if (words.length > MAX_WORDS) throw new HelpError(422, "That's very long. Keep it under 5,000 characters.");
-    if (voice && files && !files.row(voice)) throw new HelpError(422, 'The voice note was not found. Record it again.');
+    // The note must be the sender's own recording, not yet on any task: an upload id from anyone else
+    // would have its words posted in public and the recording deleted (work() discards it).
+    if (voice && files) {
+      const f = files.row(voice);
+      if (!f || f.source !== 'upload' || f.task_id != null || (userId != null && f.uploaded_by !== userId)) throw new HelpError(422, 'The voice note was not found. Record it again.');
+    }
     const cid = UUID.test(String(b.client_id || '')) ? String(b.client_id).toLowerCase() : null;
     const dup = cid && db.prepare('SELECT * FROM help_reports WHERE client_id = ?').get(cid);
     if (dup) return shown(dup);
