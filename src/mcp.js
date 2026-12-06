@@ -728,7 +728,7 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
     description: `Say which routine, task or system (an app automation, a Hub job, a site plugin) does a step of a process for a project (or for every project the process runs on, all_projects, e.g. one routine that updates every WordPress site). A project must already run the process (process_run); linking work never puts one on. The step's state on that project is then read live from it (running, failing, off, needs you, in progress, done). Every scheduled routine should do some step; processes_list lists the ones that don't. remove = undo a link.`,
     inputSchema: {
       process: z.string().describe('The process (name or slug)'),
-      step: z.string().describe('The step: its key, title or number'),
+      step: z.string().describe('The step: its key, title or number. A step of a sub-process can be given by its key or title under the parent process (e.g. a Link building step under SEO) or under the sub-process itself'),
       project: z.string().optional().describe('The project it does the step for (projects_list)'),
       all_projects: z.boolean().optional().describe('true = it does the step for every project the process runs on'),
       routine: z.string().optional().describe('The routine: its scheduled job id (or exact name)'),

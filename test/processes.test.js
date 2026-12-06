@@ -162,6 +162,36 @@ test('process_set keeps a step\'s links while its key stays, and refuses what it
   assert.throws(() => processLink(db, { process: 'SEO', step: 'content-publishing', project: 'Shop site', routine: '000000000001' }), /is a sub-process: link to one of its own steps/);
 });
 
+test('process_link finds a sub-process step given under its parent, and a refusal names the steps by title', () => {
+  const { db, tasks } = setup();
+  tasks.stop();
+  group(db);
+  // A step of the Link building sub-process, given by its title under SEO, links to that step.
+  const r = processLink(db, { process: 'SEO', step: 'Send free link asks', project: 'Shop site', routine: '000000000002' });
+  assert.equal(r.linked, true);
+  assert.equal(r.process, 'Link building');
+  assert.equal(r.step, 'Send free link asks');
+  const n = db.prepare("SELECT COUNT(*) AS n FROM step_links l JOIN process_steps s ON s.id = l.step_id JOIN processes p ON p.id = s.process_id WHERE p.name = 'Link building' AND s.key = 'send-free-link-asks'").get().n;
+  assert.equal(n, 1);
+  // ...and by its key, and removing it the same way undoes exactly that link.
+  assert.equal(processLink(db, { process: 'SEO', step: 'send-free-link-asks', project: 'Shop site', routine: '000000000002', remove: true }).removed, true);
+  // A title two sub-processes share is refused, naming each.
+  processSet(db, { name: 'Link building', steps: [{ title: 'Send free link asks' }, { title: 'Rank paid options', requirement: 'decision', question: 'Paid links allowed?' }, { title: 'Owner approves each paid deal', who: 'tom' }, { title: 'Check indexing' }] });
+  assert.throws(() => processLink(db, { process: 'SEO', step: 'Check indexing', project: 'Shop site', routine: '000000000001' }),
+    /"Check indexing" is a step of more than one sub-process of SEO: Content publishing > Check indexing, Link building > Check indexing\. Nothing was linked: send it again with the sub-process as process\./);
+  // An unknown step lists each step with its title, and the sub-processes' own steps under their names.
+  assert.throws(() => processLink(db, { process: 'SEO', step: 'Handle replies', project: 'Shop site', routine: '000000000001' }), (e) => {
+    assert.match(e.message, /^No step "Handle replies" in SEO\. Its steps are /);
+    assert.match(e.message, /weekly-report \("Weekly report"\)/);
+    assert.match(e.message, /Link building: send-free-link-asks \("Send free link asks"\)/);
+    assert.match(e.message, /Nothing was linked: send it again with one of these steps\.$/);
+    return true;
+  });
+  // A sub-process given as the step names its own steps.
+  assert.throws(() => processLink(db, { process: 'SEO', step: 'Content publishing', project: 'Shop site', routine: '000000000001' }),
+    /"Content publishing" is a sub-process: link to one of its own steps instead \(plan-topics \("Plan topics"\); publish \("Publish"\); check-indexing \("Check indexing"\)\)\. Nothing was linked/);
+});
+
 test('the systems map lays processes under Tamer Shahin\'s pillars and functions, with the work in no process', async (t) => {
   const { db, base } = await serve(t);
   group(db);

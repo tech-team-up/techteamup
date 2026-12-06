@@ -923,19 +923,41 @@ export function processSet(db, a) {
   return listProcesses(db, { name: processRow(db, row.id).name });
 }
 
+// A process's steps as `key ("Title")`, with a sub-process's own steps under its name, for refusals.
+function stepsWords(db, processId, depth = 0) {
+  return db.prepare('SELECT s.key, s.title, s.sub_id, q.name AS sub_name FROM process_steps s LEFT JOIN processes q ON q.id = s.sub_id WHERE s.process_id = ? ORDER BY s.pos').all(processId)
+    .map((x) => (x.sub_id && x.sub_name && depth < 4 ? `${x.sub_name}: ${stepsWords(db, x.sub_id, depth + 1)}` : `${x.key} ("${x.title}")`))
+    .join('; ');
+}
+
+// The step a caller means. A process's own step by key, title or number; failing that, a step of
+// one of its sub-processes by key or title (agents read a sub-process step's title under its
+// parent, e.g. a Link building step under SEO), as long as only one sub-process has it.
 function stepOf(db, process, step) {
   const p = findProcess(db, process);
   if (!p) throw new Error(`No process called "${process}".`);
   const k = cleanText(step, 80);
   const s = db.prepare('SELECT * FROM process_steps WHERE process_id = ? AND (key = ? OR title = ? COLLATE NOCASE OR pos = ?)').get(p.id, slugify(k), k, Number(k) || -1);
-  if (!s) throw new Error(`No step "${step}" in ${p.name}: its steps are ${db.prepare('SELECT key FROM process_steps WHERE process_id = ? ORDER BY pos').all(p.id).map((x) => x.key).join(', ')}.`);
-  return { p, s };
+  if (s) return { p, s };
+  const found = [];
+  const walk = (pid, trail, depth) => {
+    for (const sub of db.prepare('SELECT q.id, q.name FROM process_steps s JOIN processes q ON q.id = s.sub_id WHERE s.process_id = ? ORDER BY s.pos').all(pid)) {
+      const path = [...trail, sub.name];
+      const hit = db.prepare('SELECT * FROM process_steps WHERE process_id = ? AND (key = ? OR title = ? COLLATE NOCASE)').get(sub.id, slugify(k), k);
+      if (hit) found.push({ p: processRow(db, sub.id), s: hit, path });
+      if (depth < 4) walk(sub.id, path, depth + 1);
+    }
+  };
+  walk(p.id, [], 0);
+  if (found.length === 1) return found[0];
+  if (found.length > 1) throw new Error(`"${step}" is a step of more than one sub-process of ${p.name}: ${found.map((f) => `${f.path.join(' > ')} > ${f.s.title}`).join(', ')}. Nothing was linked: send it again with the sub-process as process.`);
+  throw new Error(`No step "${step}" in ${p.name}. Its steps are ${stepsWords(db, p.id)}. Nothing was linked: send it again with one of these steps.`);
 }
 
 // process_link: a routine or task does a step for a project (or for every project, all_projects).
 export function processLink(db, a) {
   const { p, s } = stepOf(db, a.process, a.step);
-  if (s.sub_id) throw new Error(`"${s.title}" is a sub-process: link to one of its own steps instead.`);
+  if (s.sub_id) throw new Error(`"${s.title}" is a sub-process: link to one of its own steps instead (${stepsWords(db, s.sub_id)}). Nothing was linked: send it again with one of those steps.`);
   let projectId = null;
   if (!a.all_projects) {
     const pj = a.project ? findProject(db, a.project) : null;
