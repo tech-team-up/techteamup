@@ -119,6 +119,7 @@ export const HELPER_LEASE_MS = 180_000;
 // delegate call's other helpers): its place goes after this long.
 export const HELPER_UNSEEN_MS = 15 * 60_000;
 
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const intIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 export function readHelperLimit(db) {
   const v = Number(db.prepare('SELECT value FROM meta WHERE key = ?').get(HELPER_LIMIT_KEY)?.value);
@@ -163,7 +164,7 @@ const abortError = (signal) => signal?.reason instanceof Error ? signal.reason :
 // holders(): ids of tasks holding a slot now (a running turn or a running worker), from the app's
 // own records. usage(): the latest usage reading or null. onChange(taskId): a task's place in line
 // changed (its page and the lists refresh).
-export function createSlots({ db, holders, helpers = () => 0, usage = () => null, cooling = () => false, holding = () => false, onChange = () => {}, now = Date.now, tickMs = 5000, log = console }) {
+export function createSlots({ db, holders, helpers = () => 0, helperTasks = () => [], usage = () => null, cooling = () => false, holding = () => false, onChange = () => {}, now = Date.now, tickMs = 5000, log = console }) {
   const waiters = [];
   // Let through but not yet recorded as running (the start request is on its way to Hermes).
   const reserved = new Map(); // taskId -> count
@@ -552,8 +553,8 @@ export function createSlots({ db, holders, helpers = () => 0, usage = () => null
     const answer = { used, limit: total, perTask, taskUsed, free: Math.max(0, total - used), taskFree: taskId == null ? null : Math.max(0, perTask - taskUsed) };
     let why = null;
     if (taskId != null && allHeld(taskId, null)) why = heldWhy(taskId, null) || 'all work is on hold';
-    else if (used + want > total) why = `${used} of ${total} helpers are running`;
-    else if (taskId != null && taskUsed + want > perTask) why = `this task already has ${taskUsed} of ${perTask} helpers`;
+    else if (used + want > total) why = `${plural(want, 'helper', 'helpers')} asked for with ${used} of ${total} already running`;
+    else if (taskId != null && taskUsed + want > perTask) why = `${plural(want, 'helper', 'helpers')} asked for with this task already running ${taskUsed} of its ${perTask}`;
     if (why) return { ...answer, granted: false, why };
     const id = `g${++grantSeq}`;
     helperGrants.set(id, { taskId, parent, source, n: want, at: now() });
@@ -599,11 +600,22 @@ export function createSlots({ db, holders, helpers = () => 0, usage = () => null
     return !!had;
   }
   // The most helpers any one task has running or on their way now (the Runs tab's per-task line).
+  // Like the total, the higher of the helpers the agent reported and those attached to the task as
+  // workers, task by task (an agent without the add-on reports none).
   function busiestTask() {
     const by = new Map();
     for (const h of helperHolds.values()) if (h.taskId != null) by.set(h.taskId, (by.get(h.taskId) || 0) + 1);
     for (const g of helperGrants.values()) if (g.taskId != null) by.set(g.taskId, (by.get(g.taskId) || 0) + g.n);
-    return Math.max(0, ...by.values());
+    let workers;
+    try {
+      workers = helperTasks() || [];
+    } catch {
+      workers = [];
+    }
+    let top = 0;
+    for (const n of by.values()) top = Math.max(top, n);
+    for (const w of workers) top = Math.max(top, Number(w.n) || 0);
+    return top;
   }
   // The helpers going now, for the Runs tab: one entry per helper the agent told us about.
   const helperList = () => [...helperHolds.entries()].map(([sid, h]) => ({ sessionId: sid, taskId: h.taskId, since: h.since }));
