@@ -312,31 +312,56 @@ export function createSlots({ db, holders, helpers = () => 0, usage = () => null
   // The line as shown: one entry per task (its best-placed wait), in order. Each wait's hold is
   // asked once (holding() reads the task) and the routine number once for the whole line: the line
   // is built for every page and list, so per-entry reads add up.
+  const lineNow = () => {
+    const used = inUse();
+    return { used, cap: routineLimit(), routinesUsed: routinesIn(used) };
+  };
+  // One task's entry in the line, at its place (position counts tasks, not waits).
+  function entryOf(w, position, { used, cap, routinesUsed }) {
+    const claudeOut = !w.forced && holdsTask(w.meta, w.taskId);
+    let hold = false;
+    if (!w.forced) {
+      try {
+        hold = holding(w.taskId, w.meta);
+      } catch {
+        hold = false;
+      }
+    }
+    // capped(w, used), with the routine number read once for the line.
+    const isCapped = !!w.meta && !w.forced && !used.has(w.taskId) && routinesUsed >= cap;
+    return { taskId: w.taskId, ref: w.ref, priority: w.priority, owner: w.owner, key: w.key, since: w.since, held: claudeOut || !!hold, claudeOut, allHeld: !!hold, heldBy: typeof hold === 'string' ? hold : null, routineCap: isCapped ? cap : 0, position, routine: w.meta || null };
+  }
   function queue() {
     waiters.sort(before);
-    const used = inUse();
+    const now = lineNow();
     const seen = new Set();
     const out = [];
-    const cap = routineLimit();
-    const routinesUsed = routinesIn(used);
     for (const w of waiters) {
       if (seen.has(w.taskId)) continue;
       seen.add(w.taskId);
-      const claudeOut = !w.forced && holdsTask(w.meta, w.taskId);
-      let hold = false;
-      if (!w.forced) {
-        try {
-          hold = holding(w.taskId, w.meta);
-        } catch {
-          hold = false;
-        }
-      }
-      // capped(w, used), with the routine number read once for the line.
-      const isCapped = !!w.meta && !w.forced && !used.has(w.taskId) && routinesUsed >= cap;
-      out.push({ taskId: w.taskId, ref: w.ref, priority: w.priority, owner: w.owner, key: w.key, since: w.since, held: claudeOut || !!hold, claudeOut, allHeld: !!hold, heldBy: typeof hold === 'string' ? hold : null, routineCap: isCapped ? cap : 0, position: out.length + 1, routine: w.meta || null });
+      out.push(entryOf(w, out.length + 1, now));
     }
     for (const q of out) q.count = out.length;
     return out;
+  }
+
+  // One task's place in the line: the entry queue() gives it, asking only its own hold. Lists ask
+  // this for every row (the Inbox's Now line, task_list), so building the whole line here asked every
+  // wait's hold once per row: 50 working rows x 17 waits = 850 task reads, a 1 s freeze per Inbox
+  // refresh.
+  function placeOf(taskId) {
+    waiters.sort(before);
+    const seen = new Set();
+    let found = null;
+    for (const w of waiters) {
+      if (seen.has(w.taskId)) continue;
+      seen.add(w.taskId);
+      if (!found && w.taskId === taskId) found = { w, position: seen.size };
+    }
+    if (!found) return null;
+    const place = entryOf(found.w, found.position, lineNow());
+    place.count = seen.size;
+    return place;
   }
 
   // Whether a run of this routine is waiting in line. The workers' poll asks it for every scheduled
@@ -386,8 +411,6 @@ export function createSlots({ db, holders, helpers = () => 0, usage = () => null
     for (const id of keys.keys()) onChange(id);
     return placeOf(taskId) || { taskId, position: 0, priority: y.priority };
   }
-
-  const placeOf = (taskId) => queue().find((q) => q.taskId === taskId) || null;
 
   // Keep a slot for a task whose turn just ended (a turn a Hermes restart cut off), so a
   // waiting task does not take it before the task's own carry-on asks. Returns release().
