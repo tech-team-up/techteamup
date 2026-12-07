@@ -1978,7 +1978,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     return a ? `agent:${a.id}` : 'main';
   };
   // The task a delegate call belongs to: the task's own session, a helper of it (helpers start
-  // helpers), or a worker attached to the task (a hermes -z lane). null: a chat or a routine run.
+  // helpers), a worker attached to the task (a hermes -z lane), or a later session of the task's
+  // conversation. null: a chat or a routine run.
   const taskOfAgentSession = (sid) => {
     if (!sid) return null;
     const t = db.prepare('SELECT id FROM tasks WHERE session_id = ?').get(sid);
@@ -1986,7 +1987,16 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const h = tasks.slots?.helperList().find((x) => x.sessionId === sid);
     if (h?.taskId != null) return h.taskId;
     const w = db.prepare("SELECT task_id FROM workers WHERE (source_id = ? AND kind IN ('hermes_session','hermes_subagent')) OR run_session = ? ORDER BY id DESC LIMIT 1").get(sid, sid);
-    return w?.task_id ?? null;
+    if (w) return w.task_id;
+    // A long task's turn goes on in a new session once Hermes compresses it: the runs sync already
+    // tied that session to its task (read every minute).
+    try {
+      const r = db.prepare('SELECT owner_kind, owner_id FROM runs WHERE session_id = ?').get(sid);
+      if (r?.owner_kind === 'task') return r.owner_id;
+    } catch {
+      // no runs read yet
+    }
+    return null;
   };
   const SID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{3,199}$/;
   const sidOf = (v, name) => {

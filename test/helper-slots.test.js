@@ -187,6 +187,11 @@ test('POST /api/slots/helpers: bearer only; places by task, from the task\'s ses
   assert.match(over.why, /already has 2 of 2/);
   assert.equal((await (await post('/api/slots/helpers', { session_id: 'api_task_b_0002', n: 2 })).json()).granted, true, 'another task has its own share');
 
+  // A later session of task b's conversation (Hermes compressed it), tied to the task by the runs sync.
+  db.prepare("INSERT INTO runs (session_id, agent, source, owner_kind, owner_id) VALUES ('api_task_b_0002_cont', 'jeeves', 'api_server', 'task', ?)").run(db.prepare("SELECT id FROM tasks WHERE ref = 'SYS-902'").get().id);
+  const cont = await (await post('/api/slots/helpers', { session_id: 'api_task_b_0002_cont', n: 1 })).json();
+  assert.deepEqual([cont.granted, cont.task_used], [false, 2], "the compressed session's call counts in task b's share");
+
   await post('/api/slots/helpers/start', { parent_session_id: 'api_task_a_0001', child_session_id: 'sub_a_child_1' });
   // A helper of the helper belongs to the same task.
   const nested = await (await post('/api/slots/helpers', { session_id: 'sub_a_child_1', n: 1 })).json();
