@@ -95,7 +95,7 @@ export function writeRoutineLimit(db, n) {
   return v;
 }
 
-// Helper agents (SYS-1459): how many may run at once in all, and how many for one task. The owner
+// Helper agents: how many may run at once in all, and how many for one task. The owner
 // sets both on the Runs tab. A helper asks for its place before it starts: the agent's run-slots
 // plugin asks /api/slots/helpers from delegate_task's pre-tool hook, so a helper that has to wait
 // never holds up other tasks' helper starts (Hermes builds every helper under one lock). Helpers

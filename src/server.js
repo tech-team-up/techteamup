@@ -1966,7 +1966,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.post('/api/slots/routine/beat', express.json(), routineApi((b) => (tasks.slots ? tasks.slots.routineBeat(routineMeta(b)) : { admitted: true, off: true })));
   app.post('/api/slots/routine/release', express.json(), routineApi((b) => ({ released: tasks.slots ? tasks.slots.routineEnd(routineMeta(b).sessionId) : false })));
 
-  // Helper agents (SYS-1459). The agent's run-slots plugin asks here from delegate_task's pre-tool
+  // Helper agents. The agent's run-slots plugin asks here from delegate_task's pre-tool
   // hook before any helper starts: POST /api/slots/helpers {session_id (the agent session making the
   // call), n (helpers in the call), wait_s} answers within wait_s (at most 20 s, under Hermes' 30 s
   // hook limit) with granted true and a grant id, or granted false and why. Then /start as each

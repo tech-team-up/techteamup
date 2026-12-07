@@ -165,7 +165,7 @@ export function usagePop(u, { pushRight = false } = {}) {
   return `<details class="task-use${pushRight ? ' push' : ''}" data-usage-pop><summary title="What this task has used">${I.gauge}<span>${money(u.cost)}</span></summary><div class="task-use-card" popover="manual"><p class="u-head"><b>${money(u.cost)}</b> used so far · ${tokens(u.tokens)} · ${plural(u.runs, 'session', 'sessions')}</p>${accts ? `<ul class="u-accts">${accts}</ul>` : ''}${checks}<p class="u-note">${USAGE_NOTE}</p></div></details>`;
 }
 
-// --- Runs tab: live usage and limits (SYS-1459) ---------------------------------
+// --- Runs tab: live usage and limits ---------------------------------
 // What the agents' host is doing right now, read every minute: agents running against the limits,
 // the server's load and memory, local browsers, and whether the agent is keeping up with saving its
 // progress (from its own log: short waits are normal, saves held 5 s+ or given up on are not).

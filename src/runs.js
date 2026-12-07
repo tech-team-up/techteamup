@@ -663,7 +663,7 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
       running = false;
     }
   }
-  // The agents' host right now (SYS-1459): load, memory, local browsers, how the agent is saving its
+  // The agents' host right now: load, memory, local browsers, how the agent is saving its
   // progress, and the most agents that have run at once there without trouble (the Runs tab's live
   // usage and suggested limits). Read on its own every minute, so a slow runs read never holds it up.
   let health = null;

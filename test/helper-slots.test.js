@@ -20,7 +20,7 @@ import {
 import { runsHtml, savingVerdict, suggestedLimits } from '../src/views.js';
 import { fakeAgent, quiet, seed, settling, tick } from './helpers.js';
 
-// Helper agents' places and the owner's helper limits (SYS-1459).
+// Helper agents' places and the owner's helper limits.
 
 function line({ limit = 4, helpers = null, perTask = null, held = [] } = {}) {
   const db = openDb(':memory:');
@@ -170,8 +170,8 @@ async function serve(t, { limit = 6 } = {}) {
 test('POST /api/slots/helpers: bearer only; places by task, from the task\'s session; start, beat and release; the status read', async (t) => {
   const { db, tasks, post, get } = await serve(t, { limit: 6 });
   const add = (ref, sid) => db.prepare("INSERT INTO tasks (ref, brand_id, title, brief, status, session_id, created_at, updated_at) VALUES (?, (SELECT id FROM brands ORDER BY sort LIMIT 1), ?, '', 'working', ?, ?, ?)").run(ref, `Task ${ref}`, sid, Date.now(), Date.now());
-  add('SYS-901', 'api_task_a_0001');
-  add('SYS-902', 'api_task_b_0002');
+  add('T-901', 'api_task_a_0001');
+  add('T-902', 'api_task_b_0002');
   writeHelperLimit(db, 4);
   writeHelpersPerTask(db, 2);
   assert.equal((await post('/api/slots/helpers', { session_id: 'api_task_a_0001' }, null)).status, 401);
@@ -188,7 +188,7 @@ test('POST /api/slots/helpers: bearer only; places by task, from the task\'s ses
   assert.equal((await (await post('/api/slots/helpers', { session_id: 'api_task_b_0002', n: 2 })).json()).granted, true, 'another task has its own share');
 
   // A later session of task b's conversation (Hermes compressed it), tied to the task by the runs sync.
-  db.prepare("INSERT INTO runs (session_id, agent, source, owner_kind, owner_id) VALUES ('api_task_b_0002_cont', 'jeeves', 'api_server', 'task', ?)").run(db.prepare("SELECT id FROM tasks WHERE ref = 'SYS-902'").get().id);
+  db.prepare("INSERT INTO runs (session_id, agent, source, owner_kind, owner_id) VALUES ('api_task_b_0002_cont', 'main', 'api_server', 'task', ?)").run(db.prepare("SELECT id FROM tasks WHERE ref = 'T-902'").get().id);
   const cont = await (await post('/api/slots/helpers', { session_id: 'api_task_b_0002_cont', n: 1 })).json();
   assert.deepEqual([cont.granted, cont.task_used], [false, 2], "the compressed session's call counts in task b's share");
 
