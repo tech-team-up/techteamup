@@ -578,11 +578,24 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     return { taskId: helperHolds.get(child).taskId };
   }
   // The agent's list of helpers it has running now. A helper it listed before and no longer lists
-  // has ended; one it has never listed keeps its place for HELPER_UNSEEN_MS (still queued).
-  function helperBeat({ source = 'main', live = [] } = {}) {
+  // has ended; one it has never listed keeps its place for HELPER_UNSEEN_MS (still queued). A listed
+  // helper the app does not know (the app restarted while it ran) takes its place back, under the
+  // task its parent session belongs to (parents: child -> parent, taskOf: parent -> task id).
+  function helperBeat({ source = 'main', live = [], parents = {}, taskOf = () => null } = {}) {
     const t = now();
     const on = new Set(live.map(String));
     let freed = false;
+    for (const sid of on) {
+      if (helperHolds.has(sid)) continue;
+      const parent = parents[sid] ? String(parents[sid]) : null;
+      let taskId;
+      try {
+        taskId = parent ? taskOf(parent) ?? null : null;
+      } catch {
+        taskId = null;
+      }
+      helperHolds.set(sid, { taskId, parent, source, since: t, beat: t, seen: true });
+    }
     for (const [sid, h] of helperHolds) {
       if (h.source !== source) continue;
       if (on.has(sid)) Object.assign(h, { beat: t, seen: true });
