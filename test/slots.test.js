@@ -361,3 +361,34 @@ test("each running helper agent takes a slot of its own, so a task with helpers 
   assert.equal(went, true, "it goes once helpers finish");
   release();
 });
+
+// The Inbox asks each working row's place in line (its Now line), and task_list asks it per
+// task. Building the whole line for each ask read every wait's hold (a full task read each) once per
+// row: 50 rows x 17 waits froze the app for a second on every Inbox refresh.
+test('a task\'s place in line asks only its own hold, and matches its entry in the whole line', async () => {
+  const db = openDb(':memory:');
+  writeLimit(db, 1);
+  const asked = [];
+  const holding = (id) => {
+    asked.push(id);
+    return id === 4 ? 'Ana is paused' : id === 6;
+  };
+  const slots = createSlots({ db, holders: () => [99], holding, log: quiet });
+  const waits = [];
+  for (let id = 1; id <= 12; id++) waits.push(slots.acquire(task(id, id === 9 ? 'high' : 'normal')).catch(() => {}));
+  await tick(10);
+  const line = slots.queue();
+  assert.equal(line.length, 12);
+  for (const q of line) {
+    asked.length = 0;
+    assert.deepEqual(slots.placeOf(q.taskId), q);
+    assert.deepEqual(asked, [q.taskId], `placeOf(${q.taskId}) asks only its own hold`);
+  }
+  asked.length = 0;
+  assert.equal(slots.placeOf(1234), null);
+  assert.deepEqual(asked, []);
+  assert.equal(slots.placeOf(9).position, 1);
+  assert.equal(slots.placeOf(4).heldBy, 'Ana is paused');
+  assert.equal(slots.placeOf(6).allHeld, true);
+  assert.equal(slots.placeOf(12).count, 12);
+});
