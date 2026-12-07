@@ -12,14 +12,15 @@
 // 4. Each list render looked up every open task one by one (a running turn? a running worker? parked?).
 // 5. A long transcript gaining one row was parsed again from the top: the card strip, a finished
 //    run's step labels and an open task's refreshes each held the thread for half a second on the
-//    longest histories, each time a row came in. A history that only grew is parsed by its new rows.
+//    longest histories, each time a row came in. A history that only grew is parsed by its new rows,
+//    and the strip and the labeller take a first parse of a long one in slices.
 // Each is pinned here by what it does, never by timing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { createApp, taskFiles, updateStrip } from '../src/server.js';
-import { grownTranscript, parseTranscript, transcriptWork } from '../src/timeline.js';
+import { grownTranscript, grownTranscriptSoon, parseTranscript, transcriptWork, transcriptWorkSoon } from '../src/timeline.js';
 import { conversation, repliesSince } from '../src/voice.js';
 import { scheduleWords, ukOffset } from '../src/processes.js';
 import { appClock, setClock } from '../src/clock.js';
@@ -339,4 +340,47 @@ test("a long transcript gaining a row is not parsed again from the top, and what
   // A history rewritten (compaction) is parsed afresh, as a whole.
   const rewritten = [more[0], { id: 9999, role: 'assistant', content: 'Summary so far', timestamp: 1_790_100_000 }];
   assert.deepEqual(grownTranscript(rewritten), parseTranscript(rewritten));
+});
+
+test("a long history's first parse for the strip and the labeller lets the event loop turn", async () => {
+  // Which turn of the event loop each tool row was read in.
+  let turns = 0;
+  let going = true;
+  const tick = () => {
+    turns++;
+    if (going) setImmediate(tick);
+  };
+  setImmediate(tick);
+  try {
+    const seen = [];
+    const reading = (rows) =>
+      rows.map((r) => {
+        if (r.role !== 'tool') return { ...r };
+        const c = { ...r };
+        const id = c.tool_call_id;
+        delete c.tool_call_id;
+        Object.defineProperty(c, 'tool_call_id', { enumerable: true, get: () => (seen.push(turns), id) });
+        return c;
+      });
+    const rows = transcript(600, 'slices');
+    const work = await transcriptWorkSoon(reading(rows));
+    assert.ok(seen.length >= 600);
+    assert.ok(seen[seen.length - 1] - seen[0] >= 4, `a 1,201-row history was parsed within ${seen[seen.length - 1] - seen[0]} turns of the event loop`);
+    // The same files a whole parse finds.
+    const whole = parseTranscript(rows).flatMap((e) => (e.files || []).map((f) => ({ ...f, ts: e.endTs || e.ts || 0, from: e.kind })));
+    assert.deepEqual(work.files, whole);
+    // Two asks at once for the same history, one with a row more: each as a whole parse gives it.
+    const other = transcript(300, 'twice');
+    const [x, y] = await Promise.all([grownTranscriptSoon(reading(other.slice(0, 500)), { cron: true }), grownTranscriptSoon(reading(other), { cron: true })]);
+    assert.deepEqual(x, parseTranscript(other.slice(0, 500), { cron: true }));
+    assert.deepEqual(y, parseTranscript(other, { cron: true }));
+    // And afterwards one more row is read alone.
+    seen.length = 0;
+    const longer = transcript(301, 'twice');
+    assert.deepEqual(await grownTranscriptSoon(reading(longer), { cron: true }), parseTranscript(longer, { cron: true }));
+    assert.equal(seen.length, 1, `read ${seen.length} tool rows for one new one`);
+  } finally {
+    // Never left ticking: a failed check would otherwise keep the test process alive.
+    going = false;
+  }
 });

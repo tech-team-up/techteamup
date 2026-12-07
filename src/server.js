@@ -46,7 +46,7 @@ import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenP
 import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
 import { mcpHandler } from './mcp.js';
-import { groupSteps, grownTranscript, isInjected, refsIn, steerText, transcriptWork, unlookMade } from './timeline.js';
+import { groupSteps, grownTranscript, isInjected, refsIn, steerText, transcriptWorkSoon, unlookMade } from './timeline.js';
 import { createFiles, filesFetcherOf, PDF_PAGES, unavailable, extractFiles, ownFolder, fileKey, otherFolderTask, uploadCapBytes, DEFAULT_MEMBER_UPLOAD_GB } from './files.js';
 import { Transform } from 'node:stream';
 import { createTranscriber } from './transcribe.js';
@@ -115,7 +115,7 @@ export async function taskFiles({ db, adapter, workers }, task, messages = null)
     work.made.touched.forEach((d) => made.touched.add(d));
   };
   if (task.session_id) {
-    const work = transcriptWork(messages || (await adapter.messages(task.session_id).catch(() => [])));
+    const work = await transcriptWorkSoon(messages || (await adapter.messages(task.session_id).catch(() => [])));
     add(work);
     list.push(...work.files);
   }
@@ -134,7 +134,7 @@ export async function taskFiles({ db, adapter, workers }, task, messages = null)
     if (!src) continue;
     if (ref === undefined) ref = db.prepare('SELECT ref FROM tasks WHERE id = ?').get(task.id)?.ref || null;
     const own = String(ref || '').toUpperCase();
-    const work = transcriptWork(src.msgs);
+    const work = await transcriptWorkSoon(src.msgs);
     add(work);
     // A file a helper made for another task: a task can start helpers to build reports for two
     // other tasks; they work in those tasks' tmp folders and put the PDFs on those tasks' approval

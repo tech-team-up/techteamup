@@ -480,6 +480,7 @@ function transcriptParser({ cron = false, brief = false, lite = false } = {}) {
   // shown as a reply, not as the label of its next step.
   let answer = false;
   const feed = (messages) => {
+    const from = entries.length;
     for (const m of messages) {
       const ts = m.timestamp ? Math.round(m.timestamp * 1000) : null;
       if (m.role === 'user') {
@@ -556,6 +557,9 @@ function transcriptParser({ cron = false, brief = false, lite = false } = {}) {
         }
       }
     }
+    // What each new call wrote (madeIn), worked out as its rows come in rather than for the whole
+    // history at once; a call that fails later is left out when the entries are handed out.
+    if (!lite) for (let i = from; i < entries.length; i++) if (entries[i].kind === 'call') madeIn([entries[i]]);
   };
   // The entries as they stand, the parser's own left as they are: each is a copy (and so are the
   // files it names), since unlookMade marks files, a later tool row fills in its call and pages may
@@ -589,42 +593,76 @@ const ROWS_HELD = 15000;
 const PER_TRANSCRIPT = 3;
 const parsers = new Map();
 let rowsHeld = 0;
-const rowsOf = (list) => list.reduce((n, h) => n + h.sigs.length, 0);
 const rowSig = (m) => `${m?.id ?? ''}|${m?.timestamp ?? ''}|${m?.role ?? ''}|${sizeOf(m?.content)}|${sizeOf(m?.tool_calls)}`;
-export function grownTranscript(messages, opts = {}) {
-  const rows = messages || [];
-  if (!rows.length) return [];
+// The parser that has taken the most of these rows and nothing else (a new one when none has), taken
+// out of its transcript's list while it takes the rest: one that fails part way is never kept half fed.
+function pickParser(rows, opts) {
   const key = `${opts.cron ? 'c' : ''}${opts.brief ? 'b' : ''}${opts.lite ? 'l' : ''}|${rowSig(rows[0])}`;
   const sigs = rows.map(rowSig);
   const list = parsers.get(key) || [];
+  // Newest use last.
   parsers.delete(key);
-  rowsHeld -= rowsOf(list);
-  // The parser that has taken the most of these rows, and nothing else.
+  parsers.set(key, list);
   let held = null;
   for (const h of list) if (h.sigs.length <= sigs.length && (!held || h.sigs.length > held.sigs.length) && h.sigs.every((s, i) => s === sigs[i])) held = h;
-  // Out of the list while it takes rows: one that fails part way is never kept half fed.
-  if (held) list.splice(list.indexOf(held), 1);
-  else held = { parser: transcriptParser(opts), sigs: [] };
-  try {
-    if (sigs.length > held.sigs.length) {
-      held.parser.feed(held.sigs.length ? rows.slice(held.sigs.length) : rows);
-      held.sigs = sigs;
-    }
-    // Newest use last, for both the list and the map.
-    list.push(held);
-    if (list.length > PER_TRANSCRIPT) list.shift();
-  } finally {
-    if (list.length) {
-      parsers.set(key, list);
-      rowsHeld += rowsOf(list);
-    }
-    while (rowsHeld > ROWS_HELD && parsers.size > 1) {
-      const [oldest, gone] = parsers.entries().next().value;
-      parsers.delete(oldest);
-      rowsHeld -= rowsOf(gone);
-    }
+  if (held) {
+    list.splice(list.indexOf(held), 1);
+    rowsHeld -= held.sigs.length;
+  } else held = { parser: transcriptParser(opts), sigs: [] };
+  return { key, sigs, list, held };
+}
+// Back in its list once it has taken every row, then the least recently used let go past the limit.
+// The list may have been let go meanwhile (a parse in slices waits between them): it starts a new one.
+function keepParser({ key, list, held }) {
+  let to = parsers.get(key);
+  if (!to) parsers.set(key, (to = []));
+  else if (to !== list) {
+    parsers.delete(key);
+    parsers.set(key, to);
   }
-  return held.parser.finish();
+  to.push(held);
+  rowsHeld += held.sigs.length;
+  if (to.length > PER_TRANSCRIPT) rowsHeld -= to.shift().sigs.length;
+  while (rowsHeld > ROWS_HELD && parsers.size > 1) {
+    const [oldest, gone] = parsers.entries().next().value;
+    parsers.delete(oldest);
+    for (const h of gone) rowsHeld -= h.sigs.length;
+  }
+}
+export function grownTranscript(messages, opts = {}) {
+  const rows = messages || [];
+  if (!rows.length) return [];
+  const p = pickParser(rows, opts);
+  if (p.sigs.length > p.held.sigs.length) {
+    p.held.parser.feed(p.held.sigs.length ? rows.slice(p.held.sigs.length) : rows);
+    p.held.sigs = p.sigs;
+  }
+  keepParser(p);
+  return p.held.parser.finish();
+}
+// grownTranscript for callers that can wait: rows not taken yet are parsed a slice at a time with the
+// event loop turning in between. A history parsed for the first time (after a restart, the strip of
+// every task changed since, or one let go from memory) is otherwise one unbroken stretch as long as
+// the history: 0.2-0.5 s for the longest live ones (about 3,000 rows), and longer ones keep coming.
+// A slice ends at 200 rows or 200,000 characters of what they say, whichever comes first (a few long
+// tool outputs cost as much as hundreds of short rows): tens of milliseconds of the live thread.
+const SLICE_ROWS = 200;
+const SLICE_CHARS = 200_000;
+const turn = () => new Promise((r) => setImmediate(r));
+export async function grownTranscriptSoon(messages, opts = {}) {
+  const rows = messages || [];
+  if (!rows.length) return [];
+  const p = pickParser(rows, opts);
+  for (let at = p.held.sigs.length; at < rows.length; ) {
+    if (at > p.held.sigs.length) await turn();
+    let end = at;
+    for (let chars = 0; end < rows.length && end - at < SLICE_ROWS && (end === at || chars < SLICE_CHARS); end++) chars += sizeOf(rows[end]?.content);
+    p.held.parser.feed(rows.slice(at, end));
+    at = end;
+  }
+  p.held.sigs = p.sigs;
+  keepParser(p);
+  return p.held.parser.finish();
 }
 
 // What a transcript's calls wrote (writes()), for madeHere().
@@ -808,8 +846,21 @@ export function transcriptWork(messages) {
   if (works.size > WORK_HELD) works.delete(works.keys().next().value);
   return { files: w.files.map((f) => ({ ...f })), made: w.made };
 }
+// transcriptWork for callers that can wait: a first parse of a long history goes in slices
+// (grownTranscriptSoon). The card strip asks this way, for the task and each of its helpers.
+export async function transcriptWorkSoon(messages) {
+  const key = transcriptKey(messages);
+  let w = works.get(key);
+  if (w) works.delete(key);
+  else w = workFrom(await grownTranscriptSoon(messages));
+  works.set(key, w);
+  if (works.size > WORK_HELD) works.delete(works.keys().next().value);
+  return { files: w.files.map((f) => ({ ...f })), made: w.made };
+}
 function workOf(messages) {
-  const entries = grownTranscript(messages);
+  return workFrom(grownTranscript(messages));
+}
+function workFrom(entries) {
   const files = [];
   for (const e of entries) {
     const ts = e.endTs || e.ts || 0;

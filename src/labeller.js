@@ -1,4 +1,4 @@
-import { grownTranscript, groupSteps, shorten } from './timeline.js';
+import { grownTranscriptSoon, groupSteps, shorten } from './timeline.js';
 import { isSessionGone, isUnreachable } from './agents/shared.js';
 
 // The label model couldn't answer at all (as opposed to answering badly): the provider refused or
@@ -116,7 +116,7 @@ export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_0
   const stored = (sessionId) => db.prepare('SELECT first_call_id, last_call_id, label FROM step_labels WHERE session_id = ? ORDER BY id').all(sessionId);
 
   async function label(sessionId, context, opts, loader) {
-    const entries = grownTranscript(loader ? await loader() : await adapter.messages(sessionId), opts);
+    const entries = await grownTranscriptSoon(loader ? await loader() : await adapter.messages(sessionId), opts);
     const ins = db.prepare('INSERT INTO step_labels (session_id, first_call_id, last_call_id, label, created_at) VALUES (?, ?, ?, ?, ?)');
     let total = 0;
     // Long runs go in batches; only finished calls (a running step is labelled once done).
