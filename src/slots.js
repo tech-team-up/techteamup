@@ -116,7 +116,7 @@ const abortError = (signal) => signal?.reason instanceof Error ? signal.reason :
 // holders(): ids of tasks holding a slot now (a running turn or a running worker), from the app's
 // own records. usage(): the latest usage reading or null. onChange(taskId): a task's place in line
 // changed (its page and the lists refresh).
-export function createSlots({ db, holders, usage = () => null, cooling = () => false, holding = () => false, onChange = () => {}, now = Date.now, tickMs = 5000, log = console }) {
+export function createSlots({ db, holders, helpers = () => 0, usage = () => null, cooling = () => false, holding = () => false, onChange = () => {}, now = Date.now, tickMs = 5000, log = console }) {
   const waiters = [];
   // Let through but not yet recorded as running (the start request is on its way to Hermes).
   const reserved = new Map(); // taskId -> count
@@ -163,7 +163,11 @@ export function createSlots({ db, holders, usage = () => null, cooling = () => f
     return ids;
   }
   const routinesIn = (used) => [...used].filter(isRoutineKey).length;
-  const tasksIn = (used) => used.size - routinesIn(used);
+  // Every helper agent a task is running takes a slot too: a task counted once however many helpers
+  // it ran, so a handful of busy tasks could run far more agents than the limit and overload the
+  // agent host. The limit is agents at once, not tasks at once.
+  const helpersNow = () => { try { return Math.max(0, Number(helpers()) || 0); } catch { return 0; } };
+  const tasksIn = (used) => used.size - routinesIn(used) + helpersNow();
   // Routine slots tasks may not take now: the routine runs going, or the whole routine
   // number while a routine run is waiting for one.
   const keptForRoutines = (used) =>
@@ -412,7 +416,7 @@ export function createSlots({ db, holders, usage = () => null, cooling = () => f
     expireRoutines();
     const u = allowance(usage());
     const used = inUse();
-    return { limit: limit(), used: used.size, routineLimit: routineLimit(), routinesUsed: routinesIn(used), waiting: queue(), allowance: u, routines: [...routineHolds.values()] };
+    return { limit: limit(), used: used.size + helpersNow(), helpers: helpersNow(), routineLimit: routineLimit(), routinesUsed: routinesIn(used), waiting: queue(), allowance: u, routines: [...routineHolds.values()] };
   }
 
   // --- Routine runs ---

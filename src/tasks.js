@@ -453,6 +453,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // background process holds one only while it carries a Hermes run (a hermes -z run, or one a script
   // started). A plain script (a release, a log follower, a timed sender, a sleep-loop watcher) uses no
   // agent, so it holds none: otherwise a timer can hold a slot for days while owner work queues.
+  // Running helper agents of tasks not done: each takes a run slot of its own.
+  const runningHelpers = () => db.prepare("SELECT COUNT(*) AS n FROM workers w JOIN tasks t ON t.id = w.task_id WHERE w.status = 'running' AND w.kind = 'hermes_subagent' AND t.status != 'done'").get().n;
   const holders = () => db.prepare(`SELECT r.task_id FROM task_runs r WHERE r.status = 'running' UNION SELECT w.task_id FROM workers w JOIN tasks t ON t.id = w.task_id WHERE w.status = 'running' AND w.kind != 'cron_job' AND t.status != 'done'
     AND (w.kind != 'process' OR w.run_session IS NOT NULL OR COALESCE(w.run_sessions, '[]') NOT IN ('[]', ''))`).all().map((r) => r.task_id);
   // Back off only after a real failed provider request. Claude usage alone never holds admission;
@@ -481,7 +483,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     if (routine) return !h.routines.includes(String(meta?.sessionId || String(id).slice('routine:'.length)));
     return !!t && !isChat(t) && !holdExempt(t, h);
   }
-  const slots = slotsOn ? createSlots({ db, holders, holding, cooling: (id) => claude.cooling() && !exempt(id), usage: () => { try { return usage(); } catch { return null; } }, onChange: (id) => (isRoutineKey(id) ? hub.emit('any', { type: 'slots' }) : emit(id, { type: 'task' })), log }) : null;
+  const slots = slotsOn ? createSlots({ db, holders, helpers: runningHelpers, holding, cooling: (id) => claude.cooling() && !exempt(id), usage: () => { try { return usage(); } catch { return null; } }, onChange: (id) => (isRoutineKey(id) ? hub.emit('any', { type: 'slots' }) : emit(id, { type: 'task' })), log }) : null;
   if (slots) db.prepare('UPDATE tasks SET slot_wait_since = NULL WHERE slot_wait_since IS NOT NULL').run();
   // The answers still waiting on a voice note, for voiceSweep at start: an index of just those, not
   // every answer ever given (megabytes of them). The query repeats the index's condition word for word

@@ -343,3 +343,21 @@ test('work filed but never started waits in the line for a slot instead of being
   adapter.runs.forEach((x) => (adapter.status[x.id] = { status: 'completed' }));
   await until(() => adapter.runs.some((x) => x.input === 'hide the reviewer jobs'), 5000);
 });
+
+test("each running helper agent takes a slot of its own, so a task with helpers fills the line", async () => {
+  const db = openDb(":memory:");
+  writeLimit(db, 4);
+  const holding = new Set([1]);
+  let helpers = 3; // task 1 runs its turn plus three helpers: four agents
+  const slots = createSlots({ db, holders: () => [...holding], helpers: () => helpers, log: quiet });
+  assert.equal(slots.status().used, 4);
+  let went = false;
+  const p = slots.acquire(task(2)).then((release) => { went = true; return release; });
+  await tick(10);
+  assert.equal(went, false, "a new task waits while helpers fill the limit");
+  helpers = 1;
+  slots.pump();
+  const release = await p;
+  assert.equal(went, true, "it goes once helpers finish");
+  release();
+});
