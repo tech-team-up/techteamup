@@ -139,7 +139,7 @@ test('live usage and limits on the Runs tab: what each limit is, its suggestion 
   assert.match(html, /<b>0 of 3<\/b> helpers in the busiest task/);
   assert.match(html, /Suggested up to 3: half the helpers at once/);
   assert.match(html, /<b>1 of 3<\/b> used by routines/);
-  assert.match(html, /No suggestion yet: scheduled jobs are only now being counted/);
+  assert.match(html, /No suggestion yet: not enough readings of scheduled jobs/);
   assert.equal(savingVerdict({ refused10: 2 }).bad, true);
   assert.match(savingVerdict({ slowhold10: 3 }).text, /^slow: 3 saves held/);
   assert.deepEqual(suggestedLimits(slots, null), {});
@@ -208,4 +208,17 @@ test('POST /api/slots/helpers: bearer only; places by task, from the task\'s ses
   assert.deepEqual([st.helper_limit, st.helpers_per_task, st.limit], [4, 2, 6]);
   assert.equal((await get('/api/slots/status', null)).status, 401);
   assert.deepEqual(await (await post('/api/slots/helpers/release', { grant: one.grant })).json(), { released: true });
+});
+
+test('the busiest task counts helpers attached to it as workers too, so the per-task line is right before the agent reports any', () => {
+  const db = openDb(':memory:');
+  writeLimit(db, 10);
+  const slots = createSlots({ db, holders: () => [], helpers: () => 4, helperTasks: () => [{ taskId: 7, n: 3 }, { taskId: 8, n: 1 }], log: quiet });
+  assert.equal(slots.status().helpersTopTask, 3);
+  slots.helperAsk({ parent: 's', taskId: 8, n: 2 });
+  slots.helperStart({ parent: 's', child: 'c1' });
+  slots.helperStart({ parent: 's', child: 'c2' });
+  slots.helperStart({ parent: 'other', child: 'c3', taskId: 8 });
+  slots.helperStart({ parent: 'other', child: 'c4', taskId: 8 });
+  assert.equal(slots.status().helpersTopTask, 4, 'task 8 has four reported by the agent');
 });
