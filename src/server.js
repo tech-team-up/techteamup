@@ -46,7 +46,7 @@ import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenP
 import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
 import { mcpHandler } from './mcp.js';
-import { groupSteps, grownTranscript, isInjected, refsIn, steerText, transcriptWorkSoon, unlookMade } from './timeline.js';
+import { groupSteps, grownTranscriptSoon, isInjected, refsIn, steerText, transcriptWorkSoon, unlookMade } from './timeline.js';
 import { createFiles, filesFetcherOf, PDF_PAGES, unavailable, extractFiles, ownFolder, fileKey, otherFolderTask, uploadCapBytes, DEFAULT_MEMBER_UPLOAD_GB } from './files.js';
 import { Transform } from 'node:stream';
 import { createTranscriber } from './transcribe.js';
@@ -1263,9 +1263,11 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   };
 
   // Steps with the best labels so far; asks the assistant to word any steps that have none yet.
-  function steps(sessionId, messages, opts, context, canLabel, loader) {
+  // The history's first parse (a long task opened after a restart) goes in slices (grownTranscriptSoon).
+  async function steps(sessionId, messages, opts, context, canLabel, loader) {
+    const entries = await grownTranscriptSoon(messages, opts);
     const labels = labeller ? labeller.stored(sessionId) : [];
-    const { items, pending } = groupSteps(grownTranscript(messages, opts), { labels });
+    const { items, pending } = groupSteps(entries, { labels });
     const todo = pending.some((c) => c.result != null);
     const labelling = !!(labeller && canLabel && todo && labeller.request(sessionId, context, opts, loader));
     return { items, labelling };
@@ -1426,14 +1428,14 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
         if (!runOnly) updateStrip({ db, adapter, files, workers, changed: tasks.changed }, task, messages).catch(() => {});
         // A chat has no brief: its first message is the owner's, shown as theirs. A run's first
         // message is its job's instructions.
-        ({ items, labelling } = steps(view.session_id, messages, opts, task.status === 'chat' ? `Chat "${task.title}"` : task.run_key ? `Scheduled job "${task.type_name || task.title}"` : `Task "${task.title}": ${task.brief}`, !running));
+        ({ items, labelling } = await steps(view.session_id, messages, opts, task.status === 'chat' ? `Chat "${task.title}"` : task.run_key ? `Scheduled job "${task.type_name || task.title}"` : `Task "${task.title}": ${task.brief}`, !running));
       } catch (e) {
         // A routine run's task carried on in a fork of the run's session: if that fork is gone
         // from Hermes, the run's own steps are still there, so show those rather than an error.
         const fallback = e.status === 404 && task.run_key && task.run_session && view.session_id !== task.run_session;
         if (fallback) {
           try {
-            ({ items, labelling } = steps(task.run_session, await adapter.messages(task.run_session), { ...opts, cron: true }, `Scheduled job "${task.type_name || task.title}"`, true));
+            ({ items, labelling } = await steps(task.run_session, await adapter.messages(task.run_session), { ...opts, cron: true }, `Scheduled job "${task.type_name || task.title}"`, true));
           } catch (e2) {
             ({ error, retry } = stepsFailure(e2, 'Task', { ref: task.ref, where: 'task view' }));
           }
@@ -1562,7 +1564,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
         const src = await workers.source(w);
         // Steps are labelled per Hermes session (a hermes -z process's own run session included).
         const key = w.kind.startsWith('hermes') ? w.source_id : w.kind === 'process' && w.run_session ? w.run_session : `${w.kind}:${w.source_id}`;
-        ({ items, labelling } = steps(key, src.msgs, { brief: true }, `Worker for task "${task.title}": ${w.title}`, w.status !== 'running', async () => (await workers.source(w)).msgs));
+        ({ items, labelling } = await steps(key, src.msgs, { brief: true }, `Worker for task "${task.title}": ${w.title}`, w.status !== 'running', async () => (await workers.source(w)).msgs));
         if (src.meta.missing) error = 'Could not find this worker\'s log on this server.';
       } catch (e) {
         error = `Could not load this worker's steps just now (${e.message.slice(0, 120)}). Reload to try again.`;
@@ -1600,7 +1602,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
           // The host says whether the run's own process is still going; older records can't, so
           // then it is done once it has ended or gone quiet for 30 minutes.
           const done = r.alive === false || run.ended_at != null || (r.alive == null && last && Date.now() - last > 30 * 60_000);
-          const { items } = steps(r.session_id, msgs, { brief: true }, `Run started by "${w.title}" for task "${task.title}"`, done);
+          const { items } = await steps(r.session_id, msgs, { brief: true }, `Run started by "${w.title}" for task "${task.title}"`, done);
           return { run: { ...run, running: !done }, items };
         } catch (e) {
           return { run, items: null, error: e.status === 404 ? 'Starting…' : null };
@@ -2303,7 +2305,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
             run.ended_at = Number.isFinite(t) ? (t > 1e12 ? t / 1000 : t) : run.last_active || run.started_at;
           }
         }
-        ({ items, labelling } = steps(run.session_id, msgs, { cron: true }, context, true));
+        ({ items, labelling } = await steps(run.session_id, msgs, { cron: true }, context, true));
       } catch (e) {
         ({ error, retry } = stepsFailure(e, 'Run', { where: 'run view' }));
       }

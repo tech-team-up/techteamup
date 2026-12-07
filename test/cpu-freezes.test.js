@@ -384,3 +384,13 @@ test("a long history's first parse for the strip and the labeller lets the event
     going = false;
   }
 });
+
+test('task pages, card strips and step labels parse histories only in slices', () => {
+  // A whole history parsed in one go there is one stretch as long as the history (a long task's page
+  // opened after a restart held the thread for 0.7 s). They use the ...Soon forms.
+  for (const file of ['src/server.js', 'src/labeller.js']) {
+    const src = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    const whole = src.match(/\b(parseTranscript|grownTranscript|transcriptWork|buildTimeline)\(/g) || [];
+    assert.deepEqual(whole, [], `${file} parses a history in one go`);
+  }
+});
