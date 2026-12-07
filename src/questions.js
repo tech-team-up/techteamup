@@ -32,6 +32,21 @@ CREATE TABLE IF NOT EXISTS questions (
 `;
 
 export const MAX_QUESTIONS = 30;
+export const OPTIONS_MAX = 4;
+
+// The answer-button rule, said once for every describe and refusal that mentions options.
+// Agents asking for an approval inside a set reached for ONE button ("Send it", "Use this
+// wording"), which the app refuses, so the rule says what to give instead.
+export const optionsRule = (owner = 'the owner') => `2 to ${OPTIONS_MAX} short answers ${owner} can tap, or none (${owner} then types the answer); exactly one is never allowed. For a yes/no or an approval, give two answers, e.g. ["Send it", "Change it"]`;
+
+// The refusal for a wrong number of options, or null when the count is fine.
+// where = 'question 2' or 'options'; fix = the other way out for that place.
+export function optionsRefusal(options, where, owner = 'the owner', fix = 'or leave options out and they type the answer') {
+  const n = options.length;
+  if (n !== 1 && n <= OPTIONS_MAX) return null;
+  const shown = options.map((o) => `"${o}"`).join(', ');
+  return `Nothing in this update was applied: ${where} has ${n} option${n === 1 ? '' : 's'} (${shown}); options needs 2 to ${OPTIONS_MAX} answers, or none (${owner} then types the answer). For a yes/no or an approval, give two answers, e.g. ["Send it", "Change it"], ${fix}. Send it again changed, not the same text.`;
+}
 const QUESTION_MAX = 300;
 
 const parse = (s) => {
@@ -55,7 +70,8 @@ export function cleanQuestions(list, owner = 'the owner') {
     if (!question) throw new Error(`Question ${n} has no question text.`);
     if (question.length > QUESTION_MAX) throw new Error(`Question ${n} is too long: keep the question to one short line and put the detail ${owner} needs in its context.`);
     const options = (Array.isArray(item.options) ? item.options : []).map((o) => String(o).replace(/\s+/g, ' ').trim()).filter(Boolean);
-    if (options.length === 1 || options.length > 4) throw new Error(`Question ${n}: options needs 2 to 4 answers, or none (${owner} then types the answer).`);
+    const wrong = optionsRefusal(options, `question ${n}`, owner);
+    if (wrong) throw new Error(wrong);
     if (options.some((o) => o.length > 80)) throw new Error(`Question ${n}: options are short button labels (80 characters at most).`);
     let recommended = String(item.recommended ?? '').trim();
     if (/^\d+$/.test(recommended) && options[Number(recommended) - 1] && !options.some((o) => norm(o) === norm(recommended))) recommended = options[Number(recommended) - 1];

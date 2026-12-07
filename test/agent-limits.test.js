@@ -148,3 +148,42 @@ test('worker_attach describes attaching only once the process runs', async (t) =
   const w = list.tools.find((x) => x.name === 'worker_attach');
   assert.match(w.inputSchema.properties.id.description, /once it is running/);
 });
+
+// A question in a set with ONE option kept coming back on different tasks: agents reach for a
+// single "Send it" / "Use this wording" button to ask for an approval inside a set. The
+// describe says plainly one is never allowed and what to give instead, and the refusal says so too.
+test('a question with one option: describe warns, refusal says 1 vs 2 to 4 and how to fix', async (t) => {
+  const { base, tasks } = await serve(t);
+  await tasks.create({ brand: 'SC', title: 'One option', brief: 'b', start: false });
+  const list = await rpc(base, 'tools/list', {});
+  const tu = list.tools.find((x) => x.name === 'task_update');
+  const qopts = tu.inputSchema.properties.questions.items.properties.options.description;
+  assert.match(qopts, /exactly one is never allowed/i);
+  assert.match(qopts, /two answers/i);
+  assert.match(qopts, /\["Send it", "Change it"\]/);
+  assert.match(tu.inputSchema.properties.options.description, /exactly one is never allowed/i);
+  const r = await callTool(base, 'task_update', {
+    ref: 'SC-1', status: 'needs_you', summary: 's', needs: '1 decision',
+    questions: [{ question: 'Send this email to Tony?', options: ['Send it'] }],
+  });
+  assert.equal(r.isError, true);
+  assert.match(r.data, /^Nothing in this update was applied:/);
+  assert.match(r.data, /question 1 has 1 option \("Send it"\)/);
+  assert.match(r.data, /2 to 4/);
+  assert.match(r.data, /\["Send it", "Change it"\]/);
+  assert.match(r.data, /Send it again changed, not the same text\.$/);
+  // Five options is refused the same clear way (the schema's own max would only say "too big").
+  const five = await callTool(base, 'task_update', {
+    ref: 'SC-1', status: 'needs_you', summary: 's', needs: '1 decision',
+    questions: [{ question: 'Which?', options: ['a', 'b', 'c', 'd', 'e'] }],
+  });
+  assert.equal(five.isError, true);
+  assert.match(five.data, /^Nothing in this update was applied: question 1 has 5 options/);
+  // Two answers and no answers both go through.
+  const ok = await callTool(base, 'task_update', {
+    ref: 'SC-1', status: 'needs_you', summary: 's', needs: '2 decisions',
+    questions: [{ question: 'Send this email to Tony?', options: ['Send it', 'Change it'] }, { question: 'What subject line?' }],
+  });
+  assert.equal(ok.isError, false);
+  assert.equal(ok.data.status, 'needs_you');
+});
