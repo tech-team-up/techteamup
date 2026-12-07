@@ -213,7 +213,8 @@ export async function taskFiles({ db, adapter, workers }, task, messages = null)
   }
   // A picture the task (or one of its helpers) made and later only listed is still its own.
   unlookMade(list, made, { skip: (f) => !!f.elsewhere });
-  for (const u of db.prepare("SELECT id FROM files WHERE source = 'upload' AND task_id = ?").all(task.id)) list.push({ type: 'upload', id: u.id, ts: 0 });
+  // An upload no message names (sent with the request, or kept by the app) is dated by when it came in.
+  for (const u of db.prepare("SELECT id, created_at FROM files WHERE source = 'upload' AND task_id = ?").all(task.id)) list.push({ type: 'upload', id: u.id, ts: u.created_at || 0 });
   return list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 

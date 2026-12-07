@@ -290,7 +290,7 @@ test("Files leave out what a helper made for another task, other tasks' files a 
   assert.equal((page.match(new RegExp(`href="https://drive\\.google\\.com/file/d/${GY}[^"]*"`, 'g')) || []).length, 1, 'the Harbour Coffee report shows once');
   assert.ok(!/1GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG\/view\\/.test(page), 'no link carries the escaped newline');
   // Only the task's own two files are listed: no empty card for a file left out.
-  assert.equal((page.slice(page.indexOf('files-page')).match(/class="fcard"/g) || []).length, 1, 'one file card: no empty card for a file left out');
+  assert.equal((page.slice(page.indexOf('files-page')).match(/class="fcard[ "]/g) || []).length, 1, 'one file card: no empty card for a file left out');
 });
 
 test("a task's own pictures stay when its agent only listed or looked at them afterwards", async (t) => {
