@@ -463,22 +463,23 @@ export const madeHere = (made, p, { viewed = false } = {}) => {
 // lite: only what a reader of the conversation needs (who said what, which tools were called), without
 // reading tool results or finding files; the feedback review parses hundreds of sessions.
 export function parseTranscript(messages, { cron = false, brief = false, lite = false } = {}) {
-  const p = transcriptParser({ cron, brief, lite });
+  const p = transcriptParser({ cron, lite });
   p.feed(messages);
-  return p.finish();
+  return p.finish({ brief });
 }
 
 // parseTranscript, resumable: feed() takes rows in order, any number at a time, and gives the same
 // entries as one pass over them all (a later tool row still fills in the call an earlier feed made).
 // finish() returns what parseTranscript does, as copies, so the parser can go on taking rows: a
 // transcript that only grew is parsed by its new rows alone (grownTranscript).
-function transcriptParser({ cron = false, brief = false, lite = false } = {}) {
+function transcriptParser({ cron = false, lite = false } = {}) {
   const entries = [];
   const calls = new Map();
   let first = true;
   // The owner spoke into a going turn (Send now): what the assistant says next is its answer to them,
   // shown as a reply, not as the label of its next step.
   let answer = false;
+  let briefAt = -1;
   const feed = (messages) => {
     const from = entries.length;
     for (const m of messages) {
@@ -506,7 +507,9 @@ function transcriptParser({ cron = false, brief = false, lite = false } = {}) {
         } else {
           const relayed = content.match(RELAYED);
           const text = stripAttachmentLines(relayed ? content.replace(RELAYED, '') : content);
-          entries.push({ kind: 'owner', text, via: relayed ? relayed[1] : null, brief: brief && first, files: lite ? [] : saidFiles(content), ts });
+          // brief: whether this, the first thing said, is shown as the brief (finish() sets it).
+          if (first) briefAt = entries.length;
+          entries.push({ kind: 'owner', text, via: relayed ? relayed[1] : null, brief: false, files: lite ? [] : saidFiles(content), ts });
         }
         first = false;
       } else if (m.role === 'assistant') {
@@ -564,7 +567,7 @@ function transcriptParser({ cron = false, brief = false, lite = false } = {}) {
   // The entries as they stand, the parser's own left as they are: each is a copy (and so are the
   // files it names), since unlookMade marks files, a later tool row fills in its call and pages may
   // add to what they are given.
-  const finish = () => {
+  const finish = ({ brief = false } = {}) => {
     // What the calls wrote, read off the parser's own entries first, so each call's writes() is worked
     // out once and the copies carry it.
     const made = lite ? null : madeIn(entries);
@@ -574,6 +577,7 @@ function transcriptParser({ cron = false, brief = false, lite = false } = {}) {
     // Never for a file in a folder named after a task: the task's own is already shown (ownFolder),
     // and another task's folder is that task's work, whoever listed it.
     if (!lite) unlookMade(out.filter((e) => e.kind === 'call').flatMap((e) => e.files || []), made);
+    if (brief && briefAt >= 0) out[briefAt].brief = true;
     return out;
   };
   return { feed, finish, entries };
@@ -587,9 +591,10 @@ function transcriptParser({ cron = false, brief = false, lite = false } = {}) {
 // the history it is given starts with exactly those; anything else is parsed afresh. A few are kept
 // per transcript: an open task's page reads its history up to the run going now while the card strip
 // reads all of it, and one parser for both would start again on every other ask. They are held up to
-// a number of rows in all (about 4 KB of memory a row), the least recently used let go first: a short
-// history is quick to parse again, and the longest live ones are around 3,000 rows.
-const ROWS_HELD = 15000;
+// a number of rows in all (about 4 KB of memory a row, so 100 MB at most), the least recently used let
+// go first: a short history is quick to parse again, and the longest live ones are around 3,000 rows.
+// Live, the card strips, open pages and step labels in use at once filled 15,000.
+const ROWS_HELD = 25000;
 const PER_TRANSCRIPT = 3;
 const parsers = new Map();
 let rowsHeld = 0;
@@ -597,7 +602,8 @@ const rowSig = (m) => `${m?.id ?? ''}|${m?.timestamp ?? ''}|${m?.role ?? ''}|${s
 // The parser that has taken the most of these rows and nothing else (a new one when none has), taken
 // out of its transcript's list while it takes the rest: one that fails part way is never kept half fed.
 function pickParser(rows, opts) {
-  const key = `${opts.cron ? 'c' : ''}${opts.brief ? 'b' : ''}${opts.lite ? 'l' : ''}|${rowSig(rows[0])}`;
+  // brief only marks the first thing said, so pages (brief) and card strips share one parser.
+  const key = `${opts.cron ? 'c' : ''}${opts.lite ? 'l' : ''}|${rowSig(rows[0])}`;
   const sigs = rows.map(rowSig);
   const list = parsers.get(key) || [];
   // Newest use last.
@@ -638,7 +644,7 @@ export function grownTranscript(messages, opts = {}) {
     p.held.sigs = p.sigs;
   }
   keepParser(p);
-  return p.held.parser.finish();
+  return p.held.parser.finish(opts);
 }
 // grownTranscript for callers that can wait: rows not taken yet are parsed a slice at a time with the
 // event loop turning in between. A history parsed for the first time (after a restart, the strip of
@@ -662,7 +668,7 @@ export async function grownTranscriptSoon(messages, opts = {}) {
   }
   p.held.sigs = p.sigs;
   keepParser(p);
-  return p.held.parser.finish();
+  return p.held.parser.finish(opts);
 }
 
 // What a transcript's calls wrote (writes()), for madeHere().

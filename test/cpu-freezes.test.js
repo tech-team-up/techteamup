@@ -379,6 +379,9 @@ test("a long history's first parse for the strip and the labeller lets the event
     const longer = transcript(301, 'twice');
     assert.deepEqual(await grownTranscriptSoon(reading(longer), { cron: true }), parseTranscript(longer, { cron: true }));
     assert.equal(seen.length, 1, `read ${seen.length} tool rows for one new one`);
+    // A task page (its brief marked) reads the same history from the same parser.
+    assert.deepEqual(await grownTranscriptSoon(reading(longer), { cron: true, brief: true }), parseTranscript(longer, { cron: true, brief: true }));
+    assert.equal(seen.length, 1, 'the brief parsed the history again');
   } finally {
     // Never left ticking: a failed check would otherwise keep the test process alive.
     going = false;
