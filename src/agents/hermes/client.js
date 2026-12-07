@@ -49,6 +49,15 @@ export function modelFailure(d) {
   return '';
 }
 
+// Safety net for the 7 Dec 2026 slowdown: the card strip re-read every finished helper's history (and
+// asked again each pass about sessions Hermes had pruned), 140-620 whole re-reads of sessions already
+// read in the last hour per 10 minutes, against 3-48 when healthy. Hermes builds each answer on its
+// own thread, so the flood slowed page opens, the Ask box and routine starts for everyone. Two windows
+// in a row over the line log one error (the error log and its review pick it up), naming the
+// sessions asked for most, so the next caller doing this is found from the log, not from the slowness.
+export const REREAD_ALERT = 100;
+export const REREAD_WINDOW_MS = 10 * 60_000;
+
 // Thin client for the Hermes API server (the assistant).
 // retryBaseMs: first wait before retrying a start after a server error (doubles; 5 retries,
 // capped at 30s apart). An owner or work start waits out Hermes being unreachable in the run gate.
@@ -56,7 +65,7 @@ export function modelFailure(d) {
 // maxAnswerBytes / maxHistoryPages / maxLineBytes: how much of Hermes' answers is read (one answer, a
 // session's history in pages, one line of a run's event stream), so an address that answers without
 // end can't fill the app's memory. Redirects are refused: the key goes only to the address given.
-export function createHermes({ url, key, labelModel = 'claude-sonnet-5-5', labelProvider = 'anthropic', labelComplete = null, fetchImpl = fetch, log = console, outageGraceMs = 60_000, retryBaseMs = 2000, busyBaseMs = retryBaseMs, busyMaxMs = 15_000, busyTickMs = 250, maxAnswerBytes = 64 * 1024 * 1024, maxHistoryPages = 400, maxLineBytes = 8 * 1024 * 1024 }) {
+export function createHermes({ url, key, labelModel = 'claude-sonnet-5-5', labelProvider = 'anthropic', labelComplete = null, fetchImpl = fetch, log = console, outageGraceMs = 60_000, retryBaseMs = 2000, busyBaseMs = retryBaseMs, busyMaxMs = 15_000, busyTickMs = 250, maxAnswerBytes = 64 * 1024 * 1024, maxHistoryPages = 400, maxLineBytes = 8 * 1024 * 1024, rereadAlert = REREAD_ALERT, rereadWindowMs = REREAD_WINDOW_MS, now = Date.now }) {
   // Address and key can change while the app runs (Admin settings > Agents): configure().
   let base = String(url || '').replace(/\/$/, '');
   const outage = createOutage({ name: 'Hermes', log, graceMs: outageGraceMs });
@@ -66,6 +75,34 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-5', label
   const HISTORY_HELD = 150;
   const PAGE = 500;
   const page = (sessionId, offset) => call('GET', `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false&order=oldest&limit=${PAGE}&offset=${offset}&include_compacted=true`);
+  // Whole reads of a session already read whole within the hour (see REREAD_ALERT).
+  const wholeAt = new Map();
+  const reread = { start: now(), count: 0, gone: 0, by: new Map(), over: 0 };
+  function noteWholeRead(sessionId) {
+    const t = now();
+    if (t - reread.start >= rereadWindowMs) {
+      if (reread.count >= rereadAlert) {
+        if (++reread.over >= 2) {
+          const top = [...reread.by].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) => `${id} x${n}`).join(', ');
+          log.error(`Hermes history re-read flood: ${reread.count} whole re-reads of sessions already read in the last hour within ${Math.round(rereadWindowMs / 60_000)} min (${reread.gone} of them sessions Hermes no longer has); something is asking again for history that has not changed. Most asked: ${top}`);
+          reread.over = 0;
+        }
+      } else reread.over = 0;
+      reread.start = t;
+      reread.count = 0;
+      reread.gone = 0;
+      reread.by.clear();
+      for (const [id, at] of wholeAt) if (t - at > 3_600_000) wholeAt.delete(id);
+    }
+    const before = wholeAt.get(sessionId);
+    wholeAt.set(sessionId, t);
+    if (before != null && t - before <= 3_600_000) {
+      reread.count++;
+      reread.by.set(sessionId, (reread.by.get(sessionId) || 0) + 1);
+      return true;
+    }
+    return false;
+  }
   async function readHistory(sessionId, raw) {
     let all = [];
     let offset = 0;
@@ -79,7 +116,21 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-5', label
         offset = from + d.data.length;
       }
     }
-    if (!all.length) offset = 0;
+    if (!all.length) {
+      offset = 0;
+      const again = noteWholeRead(sessionId);
+      if (again) {
+        try {
+          return await readPages(sessionId, all, offset);
+        } catch (e) {
+          if (e.status === 404) reread.gone++;
+          throw e;
+        }
+      }
+    }
+    return readPages(sessionId, all, offset);
+  }
+  async function readPages(sessionId, all, offset) {
     for (let pages = 0; ; offset += PAGE) {
       if (++pages > maxHistoryPages) throw new Error(`Hermes session ${sessionId} history is too long to read (over ${maxHistoryPages * PAGE} rows).`);
       const d = await page(sessionId, offset);
