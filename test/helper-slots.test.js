@@ -125,8 +125,7 @@ test('live usage and limits on the Runs tab: what each limit is, its suggestion 
   };
   const slots = { limit: 16, used: 12, tasksUsed: 7, helpers: 4, helperLimit: 8, helpersPerTask: 3, routineLimit: 3, routinesUsed: 1, waiting: [], allowance: null };
   const html = runsHtml({ period: 'today', slots, host, live: [], used: [], accounts: [], total: { cost: 0, tokens: 0 } });
-  const text = html.replace(/<[^>]+>/g, '');
-  assert.match(text, /Agents running12 · 7 tasks · 4 helpers · 1 scheduled job/);
+  assert.match(html, /Agents running<\/span><span class="hu-v"><b>12<\/b> · <span class="m-seg"><span>7 tasks<\/span><\/span><span class="m-seg"><span class="m-dot"> · <\/span><span>4 helpers<\/span><\/span><span class="m-seg"><span class="m-dot"> · <\/span><span>1 scheduled job<\/span>/);
   assert.match(html, /load 4\.2 on 8 cores · 22\.6 of 31\.3 GB memory free/);
   assert.match(html, /3 open</);
   assert.match(html, /Saving progress<\/span><span class="hu-v">keeping up \(9 short waits in the last 10 minutes\)/);
