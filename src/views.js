@@ -1905,11 +1905,87 @@ ${json ? `<script type="application/json" id="share-data">${json}</script>` : ''
 </div>`;
 }
 
-// Everything in a task (and its workers), newest first, with the same viewer.
-export function filesPage({ task, list, resolve }) {
-  // As on the card and under steps: another task's file that only a tool printed isn't this task's.
-  // A file one of its helpers made for another task (elsewhere) is left out whoever names it.
-  const html = filesHtml((list || []).filter((f) => !f.elsewhere && !(f.from === 'call' && resolve?.(f)?.other)), resolve);
+// Everything in a task (and its workers), sorted by why it is there, newest first in each part,
+// every file with its name and when it was last named, so the latest is plain to see:
+//  - On the card: what the task's current question or review is about (what to look at now).
+//  - In the conversation: what the owner sent and what the assistant sent them.
+//  - Made while working: files the work made (screenshots, drafts, exports) but never sent.
+//  - Found while working: what tools came across (research pages, search results, links in a
+//    page that was read), folded away, as it is reference, not something made for the owner.
+// A file named in several places shows once, in the first of these it belongs to.
+const LIB = [
+  ['card', 'On the card'],
+  ['chat', 'In the conversation'],
+  ['made', 'Made while working'],
+  ['seen', 'Found while working'],
+];
+const LIB_RANK = Object.fromEntries(LIB.map(([k], i) => [k, i]));
+const libKey = (d) => d && (d.id || (d.fileId ? `g:${d.kind}:${d.fileId}` : d.url));
+export function fileLibrary(task, list, resolve) {
+  const byKey = new Map();
+  const put = (d, group, ts, who) => {
+    const key = libKey(d);
+    if (!key) return;
+    const was = byKey.get(key);
+    if (!was) return byKey.set(key, { d, group, ts, who, newest: ts });
+    was.newest = Math.max(was.newest || 0, ts || 0);
+    if (LIB_RANK[group] < LIB_RANK[was.group]) Object.assign(was, { group, ts, who });
+    else if (group === was.group && (ts || 0) > (was.ts || 0)) Object.assign(was, { ts, who });
+  };
+  for (const f of list || []) {
+    // As on the card and under steps: another task's file that only a tool printed isn't this task's.
+    // A file one of its helpers made for another task (elsewhere) is left out whoever names it.
+    if (f.elsewhere) continue;
+    const d = resolve(f);
+    if (!d || (d.other && f.from === 'call')) continue;
+    if (f.from === 'owner') put(d, 'chat', f.ts || 0, 'From you');
+    else if (f.from === 'assistant') put(d, 'chat', f.ts || 0, `From ${names.assistant}`);
+    // A tool's output: a file on disk or in the app is something the work made; a link is
+    // something it came across (a page read, a search result).
+    else put(d, f.type === 'link' ? 'seen' : 'made', f.ts || 0, '');
+  }
+  const text = [task?.needs, task?.context, task?.result, task?.purpose].filter(Boolean).join('\n');
+  if (text) {
+    for (const f of extractFiles(text, { appBase: names.baseUrl })) {
+      const d = resolve(f);
+      if (!d || d.other) continue;
+      const was = byKey.get(libKey(d));
+      put(d, 'card', was?.newest || 0, '');
+    }
+  }
+  const parts = Object.fromEntries(LIB.map(([k]) => [k, []]));
+  for (const it of byKey.values()) parts[it.group].push(it);
+  for (const k of Object.keys(parts)) parts[k].sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  return parts;
+}
+
+// One file as a row of the library: a preview (picture, first page, or its type), its name, and
+// what it is, when, and who sent it. Opens in the app's viewer like everywhere else.
+function libraryRow({ d, ts, who }, nowMs) {
+  const when = ts ? timeTag(ts, { cls: 'fwhen', nowMs }) : '';
+  const meta = (what) => [what, when, who ? esc(who) : ''].filter(Boolean).join(' · ');
+  if (d.kind === 'audio') return audioCard(d);
+  if (d.kind === 'image') return `<a class="fcard frow k-image" href="/files/${d.id}" data-viewer data-fid="${d.id}" data-name="${esc(d.name)}"><img class="fthumb" src="/files/${d.id}/thumb" alt="" loading="lazy"><span class="fbody"><span class="fname" title="${esc(d.name)}">${esc(d.name)}</span><span class="fmeta">${meta('Picture')}</span></span></a>`;
+  if (d.kind === 'video') return `<button type="button" class="fcard frow k-video" data-video="/files/${d.id}" data-fid="${d.id}" aria-label="Play ${esc(d.name)}"><img class="fthumb" src="/files/${d.id}/thumb" alt="" loading="lazy"><span class="fbody"><span class="fname" title="${esc(d.name)}">${esc(d.name)}</span><span class="fmeta">${meta('Video')}</span></span></button>`;
+  if (d.kind === 'pdf') return `<a class="fcard frow" href="/files/${d.id}" data-viewer data-kind="pdf" data-name="${esc(d.name)}" data-fid="${d.id}"><img class="fthumb" src="/files/${d.id}/thumb" alt="" loading="lazy"><span class="fbody"><span class="fname" title="${esc(d.name)}">${esc(d.name)}</span><span class="fmeta">${meta('PDF')}</span></span></a>`;
+  if (d.kind === 'doc') return `<a class="fcard frow" href="/files/${d.id}?download=1" data-fid="${d.id}"><span class="ficon ftype">${esc(EXT_LABEL(d.name))}</span><span class="fbody"><span class="fname" title="${esc(d.name)}">${esc(d.name)}</span><span class="fmeta">${meta('Download')}</span></span></a>`;
+  if (d.kind === 'youtube') return `<a class="fcard frow" href="${esc(d.url)}" target="_blank" rel="noopener"><img class="fthumb" src="https://i.ytimg.com/vi/${encodeURIComponent(d.id)}/mqdefault.jpg" alt="" loading="lazy" referrerpolicy="no-referrer"><span class="fbody"><span class="fname" title="${esc(d.title)}">${esc(d.title)}</span><span class="fmeta">${meta('YouTube')}</span></span></a>`;
+  const [icon, label] = LINK_META[d.kind] || ['Link', 'Link'];
+  return `<a class="fcard frow" href="${esc(d.url)}" target="_blank" rel="noopener" title="${esc(linkHover(d))}"><span class="ficon ftype g-${esc(d.kind)}">${icon}</span><span class="fbody"><span class="fname">${esc(d.title)}</span><span class="fmeta">${meta(d.unreadable && !d.given ? `${label} · name not readable` : label)}</span></span></a>`;
+}
+
+export function filesPage({ task, list, resolve, nowMs = Date.now() }) {
+  const parts = resolve ? fileLibrary(task, list, resolve) : {};
+  const section = ([k, title]) => {
+    const rows = parts[k] || [];
+    if (!rows.length) return '';
+    const body = `<div class="files flib">${rows.map((it) => libraryRow(it, nowMs)).join('')}</div>`;
+    const head = `${esc(title)} <span class="flib-n">${rows.length}</span>`;
+    // Found while working is reference, not made for the owner: folded unless it is all there is.
+    if (k === 'seen' && LIB.some(([o]) => o !== 'seen' && parts[o]?.length)) return `<details class="flib-part" data-part="${k}"><summary><h2>${head}</h2></summary>${body}</details>`;
+    return `<section class="flib-part" data-part="${k}"><h2>${head}</h2>${body}</section>`;
+  };
+  const html = LIB.map(section).join('');
   return `<div class="task runview">
   <header class="task-top"><div class="task-head"><a class="back" href="/t/${esc(task.ref)}" aria-label="Back to the task">${I.back}</a><nav class="crumb"><a href="/t/${esc(task.ref)}">${esc(task.title)}</a><span>/</span><span>Files</span></nav></div>
   <div class="title-row"><h1>Files</h1></div></header>

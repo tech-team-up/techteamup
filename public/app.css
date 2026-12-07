@@ -989,6 +989,18 @@ a.fcard[data-kind='pdf'] .fthumb { object-position: top; background: #fff; borde
 .files-link { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 6px 10px; border-radius: 8px; color: var(--ink-2); font-size: 14px; font-weight: 600; }
 .files-link:hover { background: var(--line-2); text-decoration: none; }
 .files-page .fgrid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+/* The Files page: parts by why a file is there, each a list of rows, newest first. */
+.flib-part { margin: 0 0 22px; }
+.flib-part h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 15px; font-weight: 700; color: var(--ink-2); }
+.flib-n { font-size: 13px; font-weight: 600; color: var(--muted); }
+details.flib-part > summary { list-style: none; cursor: pointer; }
+details.flib-part > summary::-webkit-details-marker { display: none; }
+details.flib-part > summary h2::before { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); margin: 0 4px 0 2px; transition: transform 0.15s; }
+details.flib-part[open] > summary h2::before { transform: rotate(45deg); }
+.flib { margin-top: 0; gap: 6px; }
+.flib .fcard { max-width: none; width: 100%; text-align: left; font: inherit; cursor: pointer; }
+.flib .fmeta time { color: inherit; }
+.flib .ficon { width: 52px; height: 52px; }
 
 /* Attach in the composer */
 .composer { flex-wrap: wrap; }
