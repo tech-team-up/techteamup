@@ -383,7 +383,7 @@ export async function resolveOwnersSoon(db, opts = {}) {
   return changed;
 }
 
-export function createRunSync({ db, read, log = console, onChange = () => {} }) {
+export function createRunSync({ db, read, log = console, onChange = () => {}, onHealth = () => {} }) {
   const upRun = db.prepare(`INSERT INTO runs (session_id, agent, source, title, parent_id, root_id, job_id, started_at, ended_at, last_active, msgs, tokens, cost, usage_json, state, ref_hint)
     VALUES (@id, @agent, @source, @title, @parent, @root, @job, @started, @ended, @active, @msgs, @tokens, @cost, @usage, @state, @ref)
     ON CONFLICT(session_id) DO UPDATE SET agent = excluded.agent, source = excluded.source, title = excluded.title, parent_id = excluded.parent_id,
@@ -663,15 +663,37 @@ export function createRunSync({ db, read, log = console, onChange = () => {} }) 
       running = false;
     }
   }
+  // The agents' host right now (SYS-1459): load, memory, local browsers, how the agent is saving its
+  // progress, and the most agents that have run at once there without trouble (the Runs tab's live
+  // usage and suggested limits). Read on its own every minute, so a slow runs read never holds it up.
+  let health = null;
+  let healthErr = '';
+  async function syncHealth() {
+    try {
+      const h = await read('health');
+      if (!h || h.error) throw new Error(h?.error || 'no answer');
+      health = { ...h, readAt: Date.now() };
+      healthErr = '';
+      onHealth(health);
+      return health;
+    } catch (e) {
+      if (isStopped(e)) return null;
+      if (e.message !== healthErr) log.error(`host health: ${e.message}`);
+      healthErr = e.message;
+      return null;
+    }
+  }
   const timers = [];
   function start({ everyMs = 60_000 } = {}) {
     syncAll();
+    syncHealth();
     timers.push(setInterval(() => syncAll(), everyMs));
+    timers.push(setInterval(() => syncHealth(), everyMs));
   }
   function stop() {
     timers.splice(0).forEach(clearInterval);
   }
-  return { syncAll, syncRuns, syncAgentJobs, syncPrices, syncOutcomes, start, stop, status: () => ({ ...state }) };
+  return { syncAll, syncRuns, syncAgentJobs, syncPrices, syncOutcomes, syncHealth, health: () => health, start, stop, status: () => ({ ...state }) };
 }
 
 // --- Reading -----------------------------------------------------------------

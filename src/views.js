@@ -165,6 +165,73 @@ export function usagePop(u, { pushRight = false } = {}) {
   return `<details class="task-use${pushRight ? ' push' : ''}" data-usage-pop><summary title="What this task has used">${I.gauge}<span>${money(u.cost)}</span></summary><div class="task-use-card" popover="manual"><p class="u-head"><b>${money(u.cost)}</b> used so far · ${tokens(u.tokens)} · ${plural(u.runs, 'session', 'sessions')}</p>${accts ? `<ul class="u-accts">${accts}</ul>` : ''}${checks}<p class="u-note">${USAGE_NOTE}</p></div></details>`;
 }
 
+// --- Runs tab: live usage and limits (SYS-1459) ---------------------------------
+// What the agents' host is doing right now, read every minute: agents running against the limits,
+// the server's load and memory, local browsers, and whether the agent is keeping up with saving its
+// progress (from its own log: short waits are normal, saves held 5 s+ or given up on are not).
+export function savingVerdict(h) {
+  if (!h) return null;
+  if ((h.refused10 || 0) > 0) return { bad: true, text: `failing: ${plural(h.refused10, 'save', 'saves')} gave up in the last 10 minutes` };
+  if ((h.loop_stall10 || 0) >= 2) return { bad: true, text: `slow: the agent froze for 10 s or more ${plural(h.loop_stall10, 'time', 'times')} in the last 10 minutes` };
+  if ((h.slowhold10 || 0) >= 2) return { bad: true, text: `slow: ${plural(h.slowhold10, 'save', 'saves')} held the others up 5 s or more in the last 10 minutes` };
+  return { bad: false, text: `keeping up${h.mutex10 ? ` (${plural(h.mutex10, 'short wait', 'short waits')} in the last 10 minutes)` : ''}` };
+}
+export function hostUseHtml(s, h, nowMs = Date.now()) {
+  const tasksNow = Math.max(0, s.tasksUsed ?? s.used - s.helpers - s.routinesUsed);
+  const items = [`<li><span class="hu-k">Agents running</span><span class="hu-v"><b>${s.used}</b> · ${segs(plural(tasksNow, 'task', 'tasks'), plural(s.helpers, 'helper', 'helpers'), plural(s.routinesUsed, 'scheduled job', 'scheduled jobs'))}</span></li>`];
+  if (h) {
+    const fmt = (x) => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toString() : '?');
+    const loadBad = h.cores && h.load5 > h.cores * 1.5;
+    const memBad = Number.isFinite(h.mem_avail_gb) && h.mem_avail_gb < 2;
+    items.push(`<li${loadBad || memBad ? ' class="hu-bad"' : ''}><span class="hu-k">Server</span><span class="hu-v">load ${fmt(h.load5)}${h.cores ? ` on ${h.cores} cores` : ''} · ${fmt(h.mem_avail_gb)}${h.mem_total_gb ? ` of ${fmt(h.mem_total_gb)}` : ''} GB memory free</span></li>`);
+    if (Number.isFinite(h.browsers) && h.browsers >= 0) items.push(`<li><span class="hu-k">Local browsers</span><span class="hu-v">${h.browsers} open${h.browsers_max ? `, ${h.browsers_max} may start at once` : ''}</span></li>`);
+    const v = savingVerdict(h);
+    if (v) items.push(`<li${v.bad ? ' class="hu-bad"' : ''}><span class="hu-k">Saving progress</span><span class="hu-v">${esc(v.text)}</span></li>`);
+  }
+  const read = h?.readAt ? `<p class="u-note">Host read ${when(h.readAt, nowMs)}, every minute.</p>` : '<p class="u-note">The host has not been read yet.</p>';
+  return `<section class="hostuse" data-hostuse><h3 class="up-day">Live usage</h3><ul class="hu">${items.join('')}</ul>${read}</section>`;
+}
+
+// Suggested maximums, from the host's capacity readings (every 10 minutes, last few days): the
+// most agents, helpers and scheduled jobs that have run at once without the host struggling, kept
+// below the fewest agents at which it did struggle. Each comes with its reason.
+export function suggestedLimits(s, h) {
+  const c = h?.capacity;
+  if (!c) return {};
+  const days = plural(c.window_days || 3, 'day', 'days');
+  const out = {};
+  if (Number.isFinite(c.agents_clean_max) && c.agents_clean_max > 0) {
+    out.agents = { n: c.agents_clean_max, why: `the most that have run at once in the last ${days} without the host struggling${Number.isFinite(c.agents_trouble_min) ? `; it struggled at ${c.agents_trouble_min}` : ''}` };
+  }
+  if (Number.isFinite(c.helpers_clean_max) && c.helpers_clean_max > 0) {
+    const n = Math.min(c.helpers_clean_max, out.agents?.n ?? Infinity);
+    out.helpers = { n, why: `the most helpers that have run at once in the last ${days} without the host struggling` };
+    out.perTask = { n: Math.max(1, Math.floor(n / 2)), why: 'half the helpers at once, so two tasks can use helpers at the same time' };
+  }
+  if (Number.isFinite(c.routines_clean_max) && c.routines_clean_max > 0) {
+    out.routines = { n: Math.min(c.routines_clean_max, out.agents?.n ?? Infinity), why: `the most that have run at once in the last ${days} without the host struggling` };
+  }
+  return out;
+}
+export function limitsHtml(s, sug = {}) {
+  const ctl = ({ label, value, min, max, aria }) =>
+    `<span class="segs"><button class="seg" name="limit" value="${Math.max(min, value - 1)}" aria-label="One fewer ${aria}"${value <= min ? ' disabled' : ''}>−</button><span class="seg on" aria-label="${esc(aria)}">${esc(label)}</span><button class="seg" name="limit" value="${Math.min(max, value + 1)}" aria-label="One more ${aria}"${value >= max ? ' disabled' : ''}>+</button></span>`;
+  const sugLine = (x, value, noneWhy) =>
+    x ? `<p class="lim-sug${value > x.n ? ' over' : ''}">Suggested up to ${x.n}: ${esc(x.why)}.${value > x.n ? ' Set above it now.' : ''}</p>` : noneWhy ? `<p class="lim-sug">${esc(noneWhy)}</p>` : '';
+  const row = ({ action, head, value, min, max, aria, label, why, x, noneWhy }) =>
+    `<div class="lim"><form class="slotctl limit" method="post" action="${action}">${head}${ctl({ label, value, min, max, aria })}</form><p class="lim-why">${esc(why)}</p>${sugLine(x, value, noneWhy)}</div>`;
+  const hl = s.helperLimit ?? s.limit;
+  const hpt = s.helpersPerTask ?? 3;
+  return [
+    row({ action: '/runs/limit', head: `<span class="slots-l"><b>${s.used} of ${s.limit}</b> run slots in use</span>`, value: s.limit, min: 1, max: 20, aria: 'agents at once', label: `${s.limit} at once`, why: 'Agents at once: task turns, their helpers and scheduled jobs together. Tasks get whatever helpers and scheduled jobs are not using; the rest wait in line.', x: sug.agents, noneWhy: 'No suggestion yet: not enough readings of the host.' }),
+    row({ action: '/runs/helper-limit', head: `<span class="slots-l"><b>${s.helpers} of ${hl}</b> helpers running</span>`, value: hl, min: 1, max: s.limit, aria: 'helpers at once', label: `${hl} at once`, why: 'Helpers at once: helper agents tasks start to work in parallel, all tasks together. A helper waits for a place before it starts.', x: sug.helpers }),
+    row({ action: '/runs/helpers-per-task', head: '<span class="slots-l">Helpers per task</span>', value: hpt, min: 1, max: Math.min(10, hl), aria: 'helpers per task', label: `${hpt} per task`, why: 'The most helpers one task can run at once. The agent is set to the same number.', x: sug.perTask }),
+    s.routineLimit
+      ? row({ action: '/runs/routine-limit', head: `<span class="slots-l"><b>${s.routinesUsed} of ${s.routineLimit}</b> used by routines</span>`, value: s.routineLimit, min: 1, max: s.limit, aria: 'scheduled jobs at once', label: `${s.routineLimit} kept`, why: 'Scheduled jobs at once: routine runs. Their places are kept for them while one is waiting, so tasks never crowd them out.', x: sug.routines, noneWhy: 'No suggestion yet: scheduled jobs are only now being counted in the host readings.' })
+      : '',
+  ].join('');
+}
+
 // --- Runs tab ------------------------------------------------------------------
 // Everything that runs, in one place: what is running right now (tasks, routine runs, helpers,
 // one-off runs, chats, other agents), then what used what today or over 7 days, biggest first,
@@ -185,7 +252,7 @@ export function runsHtml(d, { nowMs = Date.now() } = {}) {
         const a = s.allowance;
         const claude = a ? `Claude: ${a.free} of ${a.total} accounts free${a.pool != null ? `, pool week left ${Math.round(a.pool)}%` : ''}${a.free ? `${a.pool != null ? ' (' : ', '}${a.left}% left on the one in use${a.pool != null ? ')' : ''}` : ''}.` : '';
         const waitRow = (w) => `<div class="row run-wait"><a class="row-body" href="${esc(w.href)}"><span class="row-title">${esc(noRefs(w.title))}</span><span class="row-meta"><span class="meta-t">${segs(`${nth(w.position)} in line`, w.kind === 'routine' && 'Routine run', `${esc(w.priorityLabel)} priority`, w.owner && 'your request', `waiting since ${when(w.since, nowMs)}`, w.cost >= 0.005 && `${money(w.cost)} used so far`, w.allHeld ? `held: ${w.heldBy ? esc(w.heldBy) : 'all work is on hold'}` : w.claudeOut ? 'held: waiting for a free Claude account' : w.routineCap && `held: routines already use ${w.routineCap} slots`)}</span></span></a>${lineMove(w.ref, { position: w.position, count: s.waiting.length }, w.line || (w.kind === "routine" && w.runNow ? w.runNow.replace(/\/run-now$/, "/line") : `/t/${w.ref}/line`))}<form class="slotctl" method="post" action="${esc(w.runNow || `/t/${w.ref}/run-now`)}"><button class="btn secondary" name="go" value="now">Run now</button></form></div>`;
-        return `<div class="slots"><form class="slotctl limit" method="post" action="/runs/limit"><span class="slots-l"><b>${s.used} of ${s.limit}</b> run slots in use</span><span class="segs"><button class="seg" name="limit" value="${Math.max(1, s.limit - 1)}" aria-label="One fewer"${s.limit <= 1 ? ' disabled' : ''}>−</button><span class="seg on" aria-label="Tasks at once">${s.limit} at once</span><button class="seg" name="limit" value="${Math.min(20, s.limit + 1)}" aria-label="One more"${s.limit >= 20 ? ' disabled' : ''}>+</button></span></form>${s.routineLimit ? `<form class="slotctl limit" method="post" action="/runs/routine-limit"><span class="slots-l"><b>${s.routinesUsed} of ${s.routineLimit}</b> used by routines</span><span class="segs"><button class="seg" name="limit" value="${Math.max(1, s.routineLimit - 1)}" aria-label="One fewer for routines"${s.routineLimit <= 1 ? ' disabled' : ''}>−</button><span class="seg on" aria-label="Slots kept for routines">${s.routineLimit} kept</span><button class="seg" name="limit" value="${Math.min(s.limit, s.routineLimit + 1)}" aria-label="One more for routines"${s.routineLimit >= s.limit ? ' disabled' : ''}>+</button></span></form>` : ''}${claude ? `<p class="u-note">${esc(claude)}</p>` : ''}${s.waiting.length ? `<h3 class="up-day">Waiting for a slot</h3><div class="rows">${s.waiting.map(waitRow).join('')}</div>` : ''}</div>`;
+        return `${hostUseHtml(s, d.host, nowMs)}<div class="slots"><h3 class="up-day">Limits</h3>${limitsHtml(s, suggestedLimits(s, d.host))}${claude ? `<p class="u-note">${esc(claude)}</p>` : ''}${s.waiting.length ? `<h3 class="up-day">Waiting for a slot</h3><div class="rows">${s.waiting.map(waitRow).join('')}</div>` : ''}</div>`;
       })()
     : '';
   return `${stale}${agents}${slotsHtml}<h3 class="up-day">Running now</h3>${live}
