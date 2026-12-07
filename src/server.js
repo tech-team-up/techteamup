@@ -46,7 +46,7 @@ import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenP
 import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
 import { mcpHandler } from './mcp.js';
-import { groupSteps, isInjected, parseTranscript, refsIn, steerText, transcriptWork, unlookMade } from './timeline.js';
+import { groupSteps, grownTranscript, isInjected, refsIn, steerText, transcriptWork, unlookMade } from './timeline.js';
 import { createFiles, filesFetcherOf, PDF_PAGES, unavailable, extractFiles, ownFolder, fileKey, otherFolderTask, uploadCapBytes, DEFAULT_MEMBER_UPLOAD_GB } from './files.js';
 import { Transform } from 'node:stream';
 import { createTranscriber } from './transcribe.js';
@@ -1265,7 +1265,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // Steps with the best labels so far; asks the assistant to word any steps that have none yet.
   function steps(sessionId, messages, opts, context, canLabel, loader) {
     const labels = labeller ? labeller.stored(sessionId) : [];
-    const { items, pending } = groupSteps(parseTranscript(messages, opts), { labels });
+    const { items, pending } = groupSteps(grownTranscript(messages, opts), { labels });
     const todo = pending.some((c) => c.result != null);
     const labelling = !!(labeller && canLabel && todo && labeller.request(sessionId, context, opts, loader));
     return { items, labelling };

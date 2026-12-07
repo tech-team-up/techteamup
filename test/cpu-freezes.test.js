@@ -10,13 +10,16 @@
 // 3. Pages were gzipped with zlib.gzipSync on the request thread.
 //    A voice call's reply polls did the same to the task it was on.
 // 4. Each list render looked up every open task one by one (a running turn? a running worker? parked?).
+// 5. A long transcript gaining one row was parsed again from the top: the card strip, a finished
+//    run's step labels and an open task's refreshes each held the thread for half a second on the
+//    longest histories, each time a row came in. A history that only grew is parsed by its new rows.
 // Each is pinned here by what it does, never by timing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { createApp, taskFiles, updateStrip } from '../src/server.js';
-import { transcriptWork } from '../src/timeline.js';
+import { grownTranscript, parseTranscript, transcriptWork } from '../src/timeline.js';
 import { conversation, repliesSince } from '../src/voice.js';
 import { scheduleWords, ukOffset } from '../src/processes.js';
 import { appClock, setClock } from '../src/clock.js';
@@ -235,4 +238,105 @@ test('the UK offset kept per quarter hour is right on both sides of each clock c
     for (let ms = at - 3_600_000; ms <= at + 3_600_000; ms += 60_000 * 7 + 13_000) assert.equal(ukOffset(ms), real(ms), new Date(ms).toISOString());
   }
   setClock(was);
+});
+const grown = () => {
+  const rows = [{ id: 1, role: 'user', content: 'Task "x": brief', timestamp: 1_790_000_000 }];
+  const add = (r) => rows.push({ id: rows.length + 1, timestamp: 1_790_000_000 + rows.length, ...r });
+  const call = (id, name, args, text = '') => add({ role: 'assistant', content: text, tool_calls: [{ id, function: { name, arguments: JSON.stringify(args) } }] });
+  const result = (id, out, code = 0) => add({ role: 'tool', tool_call_id: id, content: JSON.stringify({ output: out, exit_code: code }) });
+  // A folder listed before the task made the file in it, then the file made: the listing is the task's.
+  call('l1', 'terminal', { command: 'ls /home/alex/work/charts' }, 'Looking at the charts folder');
+  result('l1', '/home/alex/work/charts/a.png');
+  call('w1', 'write_file', { path: '/home/alex/work/charts/a.png', content: 'x' });
+  result('w1', 'Wrote 1 bytes');
+  // The owner speaking into the turn: the next words are the answer to them.
+  add({ role: 'user', content: '[OUT-OF-BAND USER MESSAGE — from the owner]\nhow far along?\n[/OUT-OF-BAND USER MESSAGE]' });
+  call('t2', 'terminal', { command: 'python3 plot.py > /home/alex/work/charts/b.png' }, 'Nearly done, plotting the last one');
+  // A result that comes a row after its call, and a call that fails.
+  result('t2', 'saved /home/alex/work/charts/b.png');
+  call('t3', 'terminal', { command: 'python3 bad.py > /home/alex/work/charts/c.png' });
+  result('t3', 'Traceback', 1);
+  add({ role: 'assistant', content: 'Here it is: /home/alex/work/charts/b.png' });
+  for (let i = 0; i < 30; i++) {
+    call(`m${i}`, 'terminal', { command: `python3 plot.py > /home/alex/work/charts/m${i}.png` });
+    result(`m${i}`, `saved /home/alex/work/charts/m${i}.png`);
+  }
+  return rows;
+};
+// A fresh copy of the rows, as the Hermes client hands out, counting reads of what only a parse
+// reads (which call a tool row answers).
+const copyReads = (rows, counter) =>
+  rows.map((r) => {
+    if (r.role !== 'tool') return { ...r };
+    const c = { ...r };
+    const id = c.tool_call_id;
+    delete c.tool_call_id;
+    Object.defineProperty(c, 'tool_call_id', { enumerable: true, get: () => (counter.n++, id) });
+    return c;
+  });
+
+test('a transcript that gains rows is parsed by its new rows only, with the same result as a whole parse', () => {
+  const rows = grown();
+  const counter = { n: 0 };
+  // Every length in turn, as rows arrive: each answer equals a parse of that whole history.
+  for (let n = 1; n <= rows.length; n++) {
+    const part = rows.slice(0, n);
+    assert.deepEqual(grownTranscript(copyReads(part, counter)), parseTranscript(part), `entries differ at ${n} rows`);
+    const whole = parseTranscript(part).flatMap((e) => (e.files || []).map((f) => ({ ...f, ts: e.endTs || e.ts || 0, from: e.kind })));
+    assert.deepEqual(transcriptWork(copyReads(part, counter)).files, whole, `files differ at ${n} rows`);
+  }
+  // Each tool row was read once, however many times the history was asked for as it grew.
+  const tools = rows.filter((r) => r.role === 'tool').length;
+  assert.equal(counter.n, tools, `tool rows read ${counter.n} times for ${tools} rows`);
+  // The listing the task later made the file of counts as its own, and the failed call's file doesn't.
+  const files = transcriptWork(rows).files;
+  assert.equal(files.find((f) => f.path === '/home/alex/work/charts/a.png' && f.from === 'call')?.made, true);
+  // The answer to the owner's words, across feeds, is a reply.
+  assert.ok(grownTranscript(rows).some((e) => e.kind === 'assistant' && /Nearly done/.test(e.text)));
+});
+
+test("a long transcript gaining a row is not parsed again from the top, and what callers change stays theirs", () => {
+  const rows = transcript(200, 'grow');
+  const counter = { n: 0 };
+  transcriptWork(copyReads(rows, counter));
+  const first = counter.n;
+  assert.equal(first, 200);
+  // Two more rows: the strip, the page up to the run going now and the step labels all ask, in turn.
+  const more = transcript(201, 'grow');
+  counter.n = 0;
+  transcriptWork(copyReads(more, counter));
+  const before = more.slice(0, 380);
+  grownTranscript(copyReads(before, counter));
+  grownTranscript(copyReads(more, counter));
+  grownTranscript(copyReads(before, counter));
+  // The page's shorter history was parsed once (its own parser); the rest read only the new row.
+  assert.equal(counter.n, 1 + 189, `read ${counter.n} tool rows for one new one and a 189-call page`);
+  counter.n = 0;
+  transcriptWork(copyReads(transcript(202, 'grow'), counter));
+  grownTranscript(copyReads(before, counter));
+  assert.equal(counter.n, 1, `read ${counter.n} tool rows for one new one`);
+  // A caller marking what it was given never reaches the next caller.
+  const a = grownTranscript(more);
+  a[1].note = 'changed';
+  a[1].files.push({ type: 'path', path: '/x.png' });
+  const b = grownTranscript(more);
+  assert.notEqual(b[1].note, 'changed');
+  assert.equal(b[1].files.some((f) => f.path === '/x.png'), false);
+  // A row that fails to parse part way leaves no half-fed parser behind: asked again, the same entries.
+  const failing = transcript(203, 'grow').map((r) => ({ ...r }));
+  const last = failing[failing.length - 1];
+  let fail = true;
+  Object.defineProperty(last, 'tool_call_id', {
+    enumerable: true,
+    get: () => {
+      if (fail) throw new Error('bad row');
+      return 'c202';
+    },
+  });
+  assert.throws(() => grownTranscript(failing), /bad row/);
+  fail = false;
+  assert.deepEqual(grownTranscript(failing), parseTranscript(failing));
+  // A history rewritten (compaction) is parsed afresh, as a whole.
+  const rewritten = [more[0], { id: 9999, role: 'assistant', content: 'Summary so far', timestamp: 1_790_100_000 }];
+  assert.deepEqual(grownTranscript(rewritten), parseTranscript(rewritten));
 });

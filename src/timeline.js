@@ -463,92 +463,168 @@ export const madeHere = (made, p, { viewed = false } = {}) => {
 // lite: only what a reader of the conversation needs (who said what, which tools were called), without
 // reading tool results or finding files; the feedback review parses hundreds of sessions.
 export function parseTranscript(messages, { cron = false, brief = false, lite = false } = {}) {
+  const p = transcriptParser({ cron, brief, lite });
+  p.feed(messages);
+  return p.finish();
+}
+
+// parseTranscript, resumable: feed() takes rows in order, any number at a time, and gives the same
+// entries as one pass over them all (a later tool row still fills in the call an earlier feed made).
+// finish() returns what parseTranscript does, as copies, so the parser can go on taking rows: a
+// transcript that only grew is parsed by its new rows alone (grownTranscript).
+function transcriptParser({ cron = false, brief = false, lite = false } = {}) {
   const entries = [];
   const calls = new Map();
   let first = true;
   // The owner spoke into a going turn (Send now): what the assistant says next is its answer to them,
   // shown as a reply, not as the label of its next step.
   let answer = false;
-  for (const m of messages) {
-    const ts = m.timestamp ? Math.round(m.timestamp * 1000) : null;
-    if (m.role === 'user') {
-      const content = String(m.content || '');
-      // The owner's words sent into a going turn: shown as theirs, without Hermes' marker.
-      const steered = steerText(content);
-      if (steered !== null) {
-        const relayed = steered.match(RELAYED);
-        entries.push({ kind: 'owner', text: stripAttachmentLines(relayed ? steered.replace(RELAYED, '') : steered), via: relayed ? relayed[1] : null, brief: false, steer: true, files: lite ? [] : saidFiles(steered), ts });
+  const feed = (messages) => {
+    for (const m of messages) {
+      const ts = m.timestamp ? Math.round(m.timestamp * 1000) : null;
+      if (m.role === 'user') {
+        const content = String(m.content || '');
+        // The owner's words sent into a going turn: shown as theirs, without Hermes' marker.
+        const steered = steerText(content);
+        if (steered !== null) {
+          const relayed = steered.match(RELAYED);
+          entries.push({ kind: 'owner', text: stripAttachmentLines(relayed ? steered.replace(RELAYED, '') : steered), via: relayed ? relayed[1] : null, brief: false, steer: true, files: lite ? [] : saidFiles(steered), ts });
+          first = false;
+          answer = true;
+          continue;
+        }
+        if (isInjected(content)) continue;
+        const nudge = appNudge(content);
+        if (nudge) {
+          entries.push({ kind: 'note', label: nudge, ts });
+          continue;
+        }
+        const label = systemLabel(content, cron);
+        if (label) {
+          entries.push({ kind: 'system', label, text: content, ts });
+        } else {
+          const relayed = content.match(RELAYED);
+          const text = stripAttachmentLines(relayed ? content.replace(RELAYED, '') : content);
+          entries.push({ kind: 'owner', text, via: relayed ? relayed[1] : null, brief: brief && first, files: lite ? [] : saidFiles(content), ts });
+        }
         first = false;
-        answer = true;
-        continue;
-      }
-      if (isInjected(content)) continue;
-      const nudge = appNudge(content);
-      if (nudge) {
-        entries.push({ kind: 'note', label: nudge, ts });
-        continue;
-      }
-      const label = systemLabel(content, cron);
-      if (label) {
-        entries.push({ kind: 'system', label, text: content, ts });
-      } else {
-        const relayed = content.match(RELAYED);
-        const text = stripAttachmentLines(relayed ? content.replace(RELAYED, '') : content);
-        entries.push({ kind: 'owner', text, via: relayed ? relayed[1] : null, brief: brief && first, files: lite ? [] : saidFiles(content), ts });
-      }
-      first = false;
-    } else if (m.role === 'assistant') {
-      let text = String(m.content || '').trim();
-      const tcs = parseToolCalls(m.tool_calls);
-      if (answer && text) {
-        answer = false;
-        if (tcs.length) {
-          entries.push({ kind: 'assistant', text, silent: false, files: lite ? [] : extractFiles(text, { appBase: names.baseUrl }), ts, ...(m.agent_name ? { agent: m.agent_name } : {}) });
-          text = '';
+      } else if (m.role === 'assistant') {
+        let text = String(m.content || '').trim();
+        const tcs = parseToolCalls(m.tool_calls);
+        if (answer && text) {
+          answer = false;
+          if (tcs.length) {
+            entries.push({ kind: 'assistant', text, silent: false, files: lite ? [] : extractFiles(text, { appBase: names.baseUrl }), ts, ...(m.agent_name ? { agent: m.agent_name } : {}) });
+            text = '';
+          }
+        }
+        // MEDIA:/path lines are how the assistant attaches files; they show as previews instead.
+        if (text && !tcs.length) entries.push({ kind: 'assistant', text: text.replace(/^[ \t]*MEDIA:[^\n]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim(), silent: text === '[SILENT]', files: lite ? [] : extractFiles(text, { appBase: names.baseUrl }), ts, ...(m.agent_name ? { agent: m.agent_name } : {}) });
+        tcs.forEach((call, i) => {
+          const fn = call.function || {};
+          const c = { kind: 'call', id: call.id || call.call_id, ...unwrapCall(fn.name || call.name, parseArgs(fn.arguments)), result: null, error: false, note: i === 0 ? text : '', turnStart: i === 0, ts, ...(m.agent_name ? { agent: m.agent_name } : {}) };
+          calls.set(c.id, c);
+          entries.push(c);
+        });
+      } else if (m.role === 'tool') {
+        const c = calls.get(m.tool_call_id);
+        if (lite) {
+          if (c) c.endTs = ts;
+          else entries.push({ kind: 'call', id: m.tool_call_id, tool: toolName(m.tool_name), rawTool: m.tool_name, args: {}, inner: {}, preview: '', result: null, error: false, note: '', ts });
+          continue;
+        }
+        const r = readResult(m.content);
+        if (c) {
+          c.result = r.text;
+          c.error = r.error;
+          c.reason = r.reason;
+          c.endTs = ts;
+          // Files a tool made or found (e.g. a generated image, a screenshot, a rendered video). What a
+          // call that only looked printed (a listing, a search, a read, a query) is marked: see inspects().
+          c.files = extractFiles(r.full, { appBase: names.baseUrl });
+          const looks = callLooks(c);
+          // A picture looked at (vision_analyze) is named only in the call: shown as what it is, a
+          // look, so it counts only when the task made it (or it is in the task's own folder).
+          for (const k of ['image_url', 'image']) if (looks && typeof c.inner?.[k] === 'string' && c.inner[k].startsWith('/')) c.files.push(...extractFiles(c.inner[k], { appBase: names.baseUrl }).filter((f) => f.type === 'path' && !c.files.some((x) => x.path === f.path)));
+          if (looks) c.files = c.files.map((f) => ({ ...f, looked: true, ...(VIEW_TOOLS.has(toolName(c.rawTool).toLowerCase()) ? { viewed: true } : {}) }));
+          // Where the call worked and who it handed its files to (see tmpRefs(), handoff()).
+          const at = tmpRefs(c.rawTool, c.args);
+          const to = handoff(c.rawTool, c.args);
+          if (at.length || to) c.files = c.files.map((f) => ({ ...f, ...(at.length ? { at } : {}), ...(to ? { to } : {}) }));
+        } else {
+          entries.push({ kind: 'call', id: m.tool_call_id, tool: toolName(m.tool_name), rawTool: m.tool_name, args: {}, inner: {}, preview: '', result: r.text, error: r.error, reason: r.reason, note: '', ts });
         }
       }
-      // MEDIA:/path lines are how the assistant attaches files; they show as previews instead.
-      if (text && !tcs.length) entries.push({ kind: 'assistant', text: text.replace(/^[ \t]*MEDIA:[^\n]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim(), silent: text === '[SILENT]', files: lite ? [] : extractFiles(text, { appBase: names.baseUrl }), ts, ...(m.agent_name ? { agent: m.agent_name } : {}) });
-      tcs.forEach((call, i) => {
-        const fn = call.function || {};
-        const c = { kind: 'call', id: call.id || call.call_id, ...unwrapCall(fn.name || call.name, parseArgs(fn.arguments)), result: null, error: false, note: i === 0 ? text : '', turnStart: i === 0, ts, ...(m.agent_name ? { agent: m.agent_name } : {}) };
-        calls.set(c.id, c);
-        entries.push(c);
-      });
-    } else if (m.role === 'tool') {
-      const c = calls.get(m.tool_call_id);
-      if (lite) {
-        if (c) c.endTs = ts;
-        else entries.push({ kind: 'call', id: m.tool_call_id, tool: toolName(m.tool_name), rawTool: m.tool_name, args: {}, inner: {}, preview: '', result: null, error: false, note: '', ts });
-        continue;
-      }
-      const r = readResult(m.content);
-      if (c) {
-        c.result = r.text;
-        c.error = r.error;
-        c.reason = r.reason;
-        c.endTs = ts;
-        // Files a tool made or found (e.g. a generated image, a screenshot, a rendered video). What a
-        // call that only looked printed (a listing, a search, a read, a query) is marked: see inspects().
-        c.files = extractFiles(r.full, { appBase: names.baseUrl });
-        const looks = callLooks(c);
-        // A picture looked at (vision_analyze) is named only in the call: shown as what it is, a
-        // look, so it counts only when the task made it (or it is in the task's own folder).
-        for (const k of ['image_url', 'image']) if (looks && typeof c.inner?.[k] === 'string' && c.inner[k].startsWith('/')) c.files.push(...extractFiles(c.inner[k], { appBase: names.baseUrl }).filter((f) => f.type === 'path' && !c.files.some((x) => x.path === f.path)));
-        if (looks) c.files = c.files.map((f) => ({ ...f, looked: true, ...(VIEW_TOOLS.has(toolName(c.rawTool).toLowerCase()) ? { viewed: true } : {}) }));
-        // Where the call worked and who it handed its files to (see tmpRefs(), handoff()).
-        const at = tmpRefs(c.rawTool, c.args);
-        const to = handoff(c.rawTool, c.args);
-        if (at.length || to) c.files = c.files.map((f) => ({ ...f, ...(at.length ? { at } : {}), ...(to ? { to } : {}) }));
-      } else {
-        entries.push({ kind: 'call', id: m.tool_call_id, tool: toolName(m.tool_name), rawTool: m.tool_name, args: {}, inner: {}, preview: '', result: r.text, error: r.error, reason: r.reason, note: '', ts });
-      }
+    }
+  };
+  // The entries as they stand, the parser's own left as they are: each is a copy (and so are the
+  // files it names), since unlookMade marks files, a later tool row fills in its call and pages may
+  // add to what they are given.
+  const finish = () => {
+    // What the calls wrote, read off the parser's own entries first, so each call's writes() is worked
+    // out once and the copies carry it.
+    const made = lite ? null : madeIn(entries);
+    // Each as a whole parse gives it: what a call wrote comes last, and a call that failed after it was
+    // worked out has none.
+    const out = entries.map(({ writes, ...e }) => ({ ...e, ...(e.files ? { files: e.files.map((f) => ({ ...f })) } : {}), ...(writes && !e.error ? { writes } : {}) }));
+    // Never for a file in a folder named after a task: the task's own is already shown (ownFolder),
+    // and another task's folder is that task's work, whoever listed it.
+    if (!lite) unlookMade(out.filter((e) => e.kind === 'call').flatMap((e) => e.files || []), made);
+    return out;
+  };
+  return { feed, finish, entries };
+}
+
+// A transcript is the rows Hermes stores, only ever added to (or the whole history rewritten), and it
+// is read fresh (new arrays and rows) on every view, refresh, run end and helper change. Parsing a
+// long one from the top each time it gained a row held the app's only thread for half a second
+// (the card strip, a finished run's step labels, a voice call's polls, an open task's refreshes).
+// Each parser is kept with what it has taken, row by row (rowSig), and takes only the new rows when
+// the history it is given starts with exactly those; anything else is parsed afresh. A few are kept
+// per transcript: an open task's page reads its history up to the run going now while the card strip
+// reads all of it, and one parser for both would start again on every other ask. They are held up to
+// a number of rows in all (about 4 KB of memory a row), the least recently used let go first: a short
+// history is quick to parse again, and the longest live ones are around 3,000 rows.
+const ROWS_HELD = 15000;
+const PER_TRANSCRIPT = 3;
+const parsers = new Map();
+let rowsHeld = 0;
+const rowsOf = (list) => list.reduce((n, h) => n + h.sigs.length, 0);
+const rowSig = (m) => `${m?.id ?? ''}|${m?.timestamp ?? ''}|${m?.role ?? ''}|${sizeOf(m?.content)}|${sizeOf(m?.tool_calls)}`;
+export function grownTranscript(messages, opts = {}) {
+  const rows = messages || [];
+  if (!rows.length) return [];
+  const key = `${opts.cron ? 'c' : ''}${opts.brief ? 'b' : ''}${opts.lite ? 'l' : ''}|${rowSig(rows[0])}`;
+  const sigs = rows.map(rowSig);
+  const list = parsers.get(key) || [];
+  parsers.delete(key);
+  rowsHeld -= rowsOf(list);
+  // The parser that has taken the most of these rows, and nothing else.
+  let held = null;
+  for (const h of list) if (h.sigs.length <= sigs.length && (!held || h.sigs.length > held.sigs.length) && h.sigs.every((s, i) => s === sigs[i])) held = h;
+  // Out of the list while it takes rows: one that fails part way is never kept half fed.
+  if (held) list.splice(list.indexOf(held), 1);
+  else held = { parser: transcriptParser(opts), sigs: [] };
+  try {
+    if (sigs.length > held.sigs.length) {
+      held.parser.feed(held.sigs.length ? rows.slice(held.sigs.length) : rows);
+      held.sigs = sigs;
+    }
+    // Newest use last, for both the list and the map.
+    list.push(held);
+    if (list.length > PER_TRANSCRIPT) list.shift();
+  } finally {
+    if (list.length) {
+      parsers.set(key, list);
+      rowsHeld += rowsOf(list);
+    }
+    while (rowsHeld > ROWS_HELD && parsers.size > 1) {
+      const [oldest, gone] = parsers.entries().next().value;
+      parsers.delete(oldest);
+      rowsHeld -= rowsOf(gone);
     }
   }
-  // Never for a file in a folder named after a task: the task's own is already shown (ownFolder),
-  // and another task's folder is that task's work, whoever listed it.
-  if (!lite) unlookMade(entries.filter((e) => e.kind === 'call').flatMap((e) => e.files || []), madeIn(entries));
-  return entries;
+  return held.parser.finish();
 }
 
 // What a transcript's calls wrote (writes()), for madeHere().
@@ -718,7 +794,7 @@ export function parsedTranscript(messages) {
   const key = transcriptKey(messages || []);
   let e = parsed.get(key);
   if (e) parsed.delete(key);
-  else e = parseTranscript(messages || []);
+  else e = grownTranscript(messages || []);
   parsed.set(key, e);
   if (parsed.size > WORK_HELD) parsed.delete(parsed.keys().next().value);
   return e;
@@ -733,7 +809,7 @@ export function transcriptWork(messages) {
   return { files: w.files.map((f) => ({ ...f })), made: w.made };
 }
 function workOf(messages) {
-  const entries = parseTranscript(messages);
+  const entries = grownTranscript(messages);
   const files = [];
   for (const e of entries) {
     const ts = e.endTs || e.ts || 0;
