@@ -136,7 +136,12 @@ test('live usage and limits on the Runs tab: what each limit is, its suggestion 
   assert.match(html, /Suggested up to 7: the most helpers/);
   assert.match(html, /<p class="lim-sug over">Suggested up to 7[^<]*It is set to 8 now, above that\./, 'a limit set above its suggestion says so');
   assert.match(html, /3 per task/);
-  assert.match(html, /<b>0 of 3<\/b> helpers in the busiest task/);
+  assert.match(html, /<b>0 of 3<\/b> in the busiest task/);
+  assert.doesNotMatch(html, /over this limit/, 'within every limit: no over-limit line');
+  const over = runsHtml({ period: 'today', slots: { ...slots, used: 19, helpers: 10 }, host, live: [], used: [], accounts: [], total: { cost: 0, tokens: 0 } });
+  assert.match(over, /<div class="lim over">.*?3 agents over this limit right now\. New tasks wait until it drops back; your own messages still go at once\./s);
+  assert.match(over, /2 helpers over this limit right now\. New helpers wait until it drops back\./);
+  assert.match(html, /aria-label="One more helpers per task">/, 'a + that can still go up has no reason on it');
   assert.match(html, /Suggested up to 3: half the helpers at once/);
   assert.match(html, /<b>1 of 3<\/b> used by routines/);
   assert.match(html, /No suggestion yet: not enough readings of scheduled jobs/);
