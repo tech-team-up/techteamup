@@ -655,6 +655,9 @@ function refreshRoutinePage() {
   }, 800);
 }
 document.addEventListener('visibilitychange', () => !document.hidden && refreshRoutinePage());
+// The Runs tab's live usage (the agents' host is read every minute): while the tab is open and the
+// page is in view, it refreshes every minute too. Nothing is sent to other pages for it.
+setInterval(() => !document.hidden && document.querySelector('[data-panel="runs"]:not([hidden]) [data-hostuse]') && refreshInbox(), 60_000);
 // The "Now:" line moves with the assistant's steps; keep it current while anything is live.
 setInterval(() => document.querySelector('[data-live-list] .is-live') && refreshLive(), 15000);
 

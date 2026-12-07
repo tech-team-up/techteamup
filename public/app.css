@@ -1654,7 +1654,21 @@ body.viewing .fbt-tab { display: none !important; }
   .run-wait > .slotctl:last-child { margin-left: auto; }
 }
 /* Both run-slot steppers line up: the middle figure has one width. */
-.slots .limit span.seg.on { min-width: 6.5em; text-align: center; }
+.slots .limit span.seg.on { min-width: 8.5em; text-align: center; }
+/* Runs tab: live usage of the agents' host, then each limit with what it is and its suggested
+   maximum. */
+.hostuse { margin: 4px 0 10px; }
+.hostuse .hu { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.hostuse .hu li { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+.hostuse .hu-k { min-width: 9.5em; color: var(--muted); font-size: 0.92em; }
+.hostuse .hu-v { color: var(--ink-2); }
+.hostuse .hu-bad .hu-v { color: var(--amber-ink); font-weight: 600; }
+.slots .lim { padding: 8px 0 10px; border-top: 1px solid var(--line); }
+.slots .lim:first-of-type { border-top: 0; }
+.slots .lim .limit { margin-bottom: 2px; }
+.lim-why, .lim-sug { margin: 2px 0 0; max-width: 72ch; color: var(--muted); font-size: 0.9em; line-height: 1.4; }
+.lim-sug { margin-top: 4px; }
+.lim-sug.over { color: var(--amber-ink); }
 
 /* Voice notes: the microphone stands in for Send while the box is empty, as in a phone's
    messaging apps; recording turns the box into a bar with the time, a bin and Stop, and Send stays

@@ -95,6 +95,53 @@ export function writeRoutineLimit(db, n) {
   return v;
 }
 
+// Helper agents: how many may run at once in all, and how many for one task. The owner
+// sets both on the Runs tab. A helper asks for its place before it starts: the agent's run-slots
+// plugin asks /api/slots/helpers from delegate_task's pre-tool hook, so a helper that has to wait
+// never holds up other tasks' helper starts (Hermes builds every helper under one lock). Helpers
+// wait only on other helpers, never on the task line: the task asking already holds its own slot,
+// so making it wait for tasks could leave every running task waiting on helpers that can never
+// start. Running helpers still count against the run limit for tasks that have not started yet.
+// The helper number defaults to the run limit (no limit of its own until the owner sets one); the
+// per-task number defaults to 3, the number of helpers Hermes runs at once for one delegate call
+// (delegation.max_concurrent_children), which the plugin keeps equal to it.
+const HELPER_LIMIT_KEY = 'helper_limit';
+const HELPERS_PER_TASK_KEY = 'helpers_per_task';
+export const DEFAULT_HELPERS_PER_TASK = 3;
+export const MAX_HELPERS_PER_TASK = 10;
+// A place given to a delegate_task call is kept this long for its helpers to start (Hermes builds
+// them within seconds; a call that never starts them gives the place back by itself).
+export const HELPER_GRANT_MS = 120_000;
+// The agent beats every 30 s with the helpers it has running: none for this long and its helpers
+// are taken as ended (the agent stopped or restarted).
+export const HELPER_LEASE_MS = 180_000;
+// A helper that started but never showed in the agent's running list (queued behind its own
+// delegate call's other helpers): its place goes after this long.
+export const HELPER_UNSEEN_MS = 15 * 60_000;
+
+const intIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+export function readHelperLimit(db) {
+  const v = Number(db.prepare('SELECT value FROM meta WHERE key = ?').get(HELPER_LIMIT_KEY)?.value);
+  const limit = readLimit(db);
+  return Math.min(intIn(v, MIN_LIMIT, MAX_LIMIT) ? v : limit, limit);
+}
+export function writeHelperLimit(db, n) {
+  const v = Number(n);
+  if (!intIn(v, MIN_LIMIT, MAX_LIMIT)) throw new Error(`The helper limit must be a whole number from ${MIN_LIMIT} to ${MAX_LIMIT}.`);
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(HELPER_LIMIT_KEY, String(v));
+  return v;
+}
+export function readHelpersPerTask(db) {
+  const v = Number(db.prepare('SELECT value FROM meta WHERE key = ?').get(HELPERS_PER_TASK_KEY)?.value);
+  return Math.min(intIn(v, 1, MAX_HELPERS_PER_TASK) ? v : DEFAULT_HELPERS_PER_TASK, readHelperLimit(db));
+}
+export function writeHelpersPerTask(db, n) {
+  const v = Number(n);
+  if (!intIn(v, 1, MAX_HELPERS_PER_TASK)) throw new Error(`Helpers per task must be a whole number from 1 to ${MAX_HELPERS_PER_TASK}.`);
+  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(HELPERS_PER_TASK_KEY, String(v));
+  return v;
+}
+
 // The Claude allowance shown on the Runs tab, from the usage host's reading (usage.js); it is a
 // reading only and never holds a task start. Low: no Claude account is free, or only one is left and it has under a fifth
 // of its tightest window remaining (the week; Claude has no 5-hour session,
@@ -166,7 +213,10 @@ export function createSlots({ db, holders, helpers = () => 0, usage = () => null
   // Every helper agent a task is running takes a slot too: a task counted once however many helpers
   // it ran, so a handful of busy tasks could run far more agents than the limit and overload the
   // agent host. The limit is agents at once, not tasks at once.
-  const helpersNow = () => { try { return Math.max(0, Number(helpers()) || 0); } catch { return 0; } };
+  // Helpers the agent has told us about (started or given a place) and helpers attached to tasks as
+  // workers are mostly the same helpers seen two ways, so the higher of the two counts.
+  const workerHelpers = () => { try { return Math.max(0, Number(helpers()) || 0); } catch { return 0; } };
+  const helpersNow = () => Math.max(workerHelpers(), helpersHeld());
   const tasksIn = (used) => used.size - routinesIn(used) + helpersNow();
   // Routine slots tasks may not take now: the routine runs going, or the whole routine
   // number while a routine run is waiting for one.
@@ -437,10 +487,126 @@ export function createSlots({ db, holders, helpers = () => 0, usage = () => null
 
   function status() {
     expireRoutines();
+    expireHelpers();
     const u = allowance(usage());
     const used = inUse();
-    return { limit: limit(), used: used.size + helpersNow(), helpers: helpersNow(), routineLimit: routineLimit(), routinesUsed: routinesIn(used), waiting: queue(), allowance: u, routines: [...routineHolds.values()] };
+    const routinesUsed = routinesIn(used);
+    return {
+      limit: limit(),
+      used: used.size + helpersNow(),
+      tasksUsed: used.size - routinesUsed,
+      helpers: helpersNow(),
+      helperLimit: readHelperLimit(db),
+      helpersPerTask: readHelpersPerTask(db),
+      helpersTopTask: busiestTask(),
+      routineLimit: routineLimit(),
+      routinesUsed,
+      waiting: queue(),
+      allowance: u,
+      routines: [...routineHolds.values()],
+    };
   }
+
+  // --- Helper places ---
+  // child session -> { taskId, parent, source, since, beat, seen } for each helper started;
+  // grant id -> { taskId, parent, source, n, at } for places given to a delegate call whose helpers
+  // have not started yet.
+  const helperHolds = new Map();
+  const helperGrants = new Map();
+  let grantSeq = 0;
+  function helpersHeld(taskId) {
+    let n = 0;
+    for (const h of helperHolds.values()) if (taskId === undefined || h.taskId === taskId) n++;
+    for (const g of helperGrants.values()) if (taskId === undefined || g.taskId === taskId) n += g.n;
+    return n;
+  }
+  function expireHelpers() {
+    const t = now();
+    let freed = false;
+    for (const [id, g] of helperGrants) {
+      if (t - g.at > HELPER_GRANT_MS) {
+        helperGrants.delete(id);
+        freed = true;
+      }
+    }
+    for (const [sid, h] of helperHolds) {
+      if (t - h.beat > HELPER_LEASE_MS) {
+        helperHolds.delete(sid);
+        log.log?.(`slots: helper ${sid} was not reported for ${Math.round((t - h.beat) / 1000)} s; its place is free`);
+        freed = true;
+      }
+    }
+    if (freed) pump();
+    return freed;
+  }
+  // Places for n helpers of a delegate call made in parent (the agent session), for taskId (null:
+  // not a task's, e.g. a chat or a routine run, which counts in the total only). All or nothing:
+  // the call starts every helper it was given.
+  function helperAsk({ parent = null, taskId = null, source = 'main', n = 1 } = {}) {
+    expireHelpers();
+    const want = Math.max(1, Math.floor(Number(n) || 1));
+    const total = readHelperLimit(db);
+    const perTask = readHelpersPerTask(db);
+    const used = helpersHeld();
+    const taskUsed = taskId == null ? 0 : helpersHeld(taskId);
+    const answer = { used, limit: total, perTask, taskUsed, free: Math.max(0, total - used), taskFree: taskId == null ? null : Math.max(0, perTask - taskUsed) };
+    let why = null;
+    if (taskId != null && allHeld(taskId, null)) why = heldWhy(taskId, null) || 'all work is on hold';
+    else if (used + want > total) why = `${used} of ${total} helpers are running`;
+    else if (taskId != null && taskUsed + want > perTask) why = `this task already has ${taskUsed} of ${perTask} helpers`;
+    if (why) return { ...answer, granted: false, why };
+    const id = `g${++grantSeq}`;
+    helperGrants.set(id, { taskId, parent, source, n: want, at: now() });
+    pump();
+    return { ...answer, granted: true, grant: id, used: used + want, taskUsed: taskUsed + want };
+  }
+  // A helper started: it takes one place given to its parent's delegate call (or, with none, one of
+  // its own: a helper Hermes started without asking, e.g. one an agent resumed, still counts).
+  function helperStart({ parent = null, child, source = 'main', taskId = null } = {}) {
+    if (!child) return null;
+    let task = taskId;
+    for (const [id, g] of helperGrants) {
+      if (g.source !== source || g.parent !== parent) continue;
+      task = g.taskId;
+      if (--g.n <= 0) helperGrants.delete(id);
+      break;
+    }
+    const t = now();
+    const had = helperHolds.get(child);
+    helperHolds.set(child, { taskId: had?.taskId ?? task ?? null, parent, source, since: had?.since ?? t, beat: t, seen: had?.seen ?? false });
+    return { taskId: helperHolds.get(child).taskId };
+  }
+  // The agent's list of helpers it has running now. A helper it listed before and no longer lists
+  // has ended; one it has never listed keeps its place for HELPER_UNSEEN_MS (still queued).
+  function helperBeat({ source = 'main', live = [] } = {}) {
+    const t = now();
+    const on = new Set(live.map(String));
+    let freed = false;
+    for (const [sid, h] of helperHolds) {
+      if (h.source !== source) continue;
+      if (on.has(sid)) Object.assign(h, { beat: t, seen: true });
+      else if (h.seen || t - h.since > HELPER_UNSEEN_MS) {
+        helperHolds.delete(sid);
+        freed = true;
+      } else h.beat = t;
+    }
+    if (freed) pump();
+    return { helpers: helpersHeld() };
+  }
+  function helperEnd({ child = null, grant = null } = {}) {
+    const had = (child && helperHolds.delete(child)) || (grant && helperGrants.delete(grant));
+    if (had) pump();
+    return !!had;
+  }
+  // The most helpers any one task has running or on their way now (the Runs tab's per-task line).
+  function busiestTask() {
+    const by = new Map();
+    for (const h of helperHolds.values()) if (h.taskId != null) by.set(h.taskId, (by.get(h.taskId) || 0) + 1);
+    for (const g of helperGrants.values()) if (g.taskId != null) by.set(g.taskId, (by.get(g.taskId) || 0) + g.n);
+    return Math.max(0, ...by.values());
+  }
+  // The helpers going now, for the Runs tab: one entry per helper the agent told us about.
+  const helperList = () => [...helperHolds.entries()].map(([sid, h]) => ({ sessionId: sid, taskId: h.taskId, since: h.since }));
 
   // --- Routine runs ---
   // meta: { sessionId, jobId, typeId, title, href }. Returns { key, admitted, wait }: wait settles
@@ -563,6 +729,13 @@ export function createSlots({ db, holders, helpers = () => 0, usage = () => null
     reprioritise,
     moveInLine,
     status,
+    helperAsk,
+    helperStart,
+    helperBeat,
+    helperEnd,
+    helperList,
+    helpersHeld,
+    expireHelpers,
     routineAsk,
     routineBeat,
     routineEnd,
@@ -579,6 +752,7 @@ export function createSlots({ db, holders, helpers = () => 0, usage = () => null
       if (!timer) timer = setInterval(() => {
         try {
           expireRoutines();
+          expireHelpers();
           pump();
         } catch (e) {
           log.error?.(`slots: ${e.message}`);

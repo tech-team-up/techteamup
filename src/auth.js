@@ -27,7 +27,7 @@ export const hashPassword = (pw) => argon2.hash(pw, { type: argon2.argon2id });
 // Paths that work without a login: the MCP endpoint and routine runs asking for a run slot
 // (each checks its own Bearer token), the
 // version check, and what the login page and installed app need to load.
-const PUBLIC = [/^\/login$/, /^\/forgot$/, /^\/reset\/[A-Za-z0-9_-]{20,100}$/, /^\/mcp$/, /^\/api\/slots\/routine(\/beat|\/release)?$/, /^\/api\/urgent(\/\d+(\/(cancel|report))?)?$/, /^\/api\/version$/, /^\/api\/voice\//, /^\/healthz$/, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/, /^\/static\//, /^\/fonts\//];
+const PUBLIC = [/^\/login$/, /^\/forgot$/, /^\/reset\/[A-Za-z0-9_-]{20,100}$/, /^\/mcp$/, /^\/api\/slots\/routine(\/beat|\/release)?$/, /^\/api\/slots\/helpers(\/start|\/beat|\/release)?$/, /^\/api\/slots\/status$/, /^\/api\/urgent(\/\d+(\/(cancel|report))?)?$/, /^\/api\/version$/, /^\/api\/voice\//, /^\/healthz$/, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/, /^\/static\//, /^\/fonts\//];
 // Requests from page scripts get a 401 instead of a redirect to the login page.
 const API = [/^\/api\/errors$/, /^\/api\/usage$/, /^\/api\/hold$/, /^\/files\//, /^\/live-list$/, /^\/events$/, /^\/inbox$/, /^\/ask(\/|$)/, /^\/later(\/|$)/, /^\/push\//, /^\/urgent$/, /^\/u\/\d+\/answer$/, /\/(partial|pane|live|message)$/];
 

@@ -274,11 +274,11 @@ test('Runs tab: slots in use of the limit, the Claude line and who is waiting', 
   });
   assert.match(html, /<b>6 of 6<\/b> run slots in use/);
   assert.match(html, /6 at once/);
-  assert.match(html, /Claude: 1 of 4 accounts free, 69% left on the one in use\./);
+  assert.match(html, /<span class="hu-k">Claude<\/span><span class="hu-v">1 of 4 accounts free, 69% left on the one in use<\/span>/, 'the Claude reading sits in the live usage list');
   assert.match(html, /Waiting for a slot/);
   // A low reading is shown, never described as holding anything (usage never holds a start).
   const low = runsHtml({ period: 'today', live: [], used: [], accounts: [], total: { cost: 0, tokens: 0 }, slots: { limit: 6, used: 6, allowance: { total: 4, free: 0, left: 0, low: true, out: true }, waiting: [{ ref: 'SC-9', title: 'Wait here', href: '/t/SC-9', position: 1, priorityLabel: 'Low', since: Date.now(), cost: 0, held: false }] } });
-  assert.match(low, /Claude: 0 of 4 accounts free\./);
+  assert.match(low, /<span class="hu-k">Claude<\/span><span class="hu-v">0 of 4 accounts free<\/span>/);
   assert.doesNotMatch(low, /held|Held|allowance low/);
   assert.match(html.replace(/<[^>]+>/g, ''), /1st in line · High priority · your request/);
   assert.match(html, /action="\/t\/SC-9\/run-now"/);

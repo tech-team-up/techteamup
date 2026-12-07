@@ -57,7 +57,7 @@ import { Readable } from 'node:stream';
 import { openSet } from './questions.js';
 import { createUsage, sshUsageReader } from './usage.js';
 import { nextReset } from './workhold.js';
-import { PRIORITIES, PRIORITY_LABELS, routineKey, writeLimit, writeRoutineLimit } from './slots.js';
+import { PRIORITIES, PRIORITY_LABELS, routineKey, writeHelperLimit, writeHelpersPerTask, writeLimit, writeRoutineLimit } from './slots.js';
 import { createTokenUse, sshLedgerReader } from './tokens.js';
 import { warmDb } from './dbcache.js';
 import { protection, protectionLine, protectionNeeded } from './memprotect.js';
@@ -902,7 +902,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
         })
         .filter(Boolean),
     };
-    return { period, slots, live: liveRows, used, accounts, total, stale: !!st?.failing, syncedAt: st?.at || null, agentErrors: st?.agentErrors || [] };
+    return { period, slots, host: runSync?.health?.() || null, live: liveRows, used, accounts, total, stale: !!st?.failing, syncedAt: st?.at || null, agentErrors: st?.agentErrors || [] };
   }
 
   app.get('/', (req, res) => {
@@ -1965,6 +1965,109 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   }));
   app.post('/api/slots/routine/beat', express.json(), routineApi((b) => (tasks.slots ? tasks.slots.routineBeat(routineMeta(b)) : { admitted: true, off: true })));
   app.post('/api/slots/routine/release', express.json(), routineApi((b) => ({ released: tasks.slots ? tasks.slots.routineEnd(routineMeta(b).sessionId) : false })));
+
+  // Helper agents. The agent's run-slots plugin asks here from delegate_task's pre-tool
+  // hook before any helper starts: POST /api/slots/helpers {session_id (the agent session making the
+  // call), n (helpers in the call), wait_s} answers within wait_s (at most 20 s, under Hermes' 30 s
+  // hook limit) with granted true and a grant id, or granted false and why. Then /start as each
+  // helper starts (its own session), /beat every 30 s with the helpers it has running, /release as
+  // one ends. Bearer = the MCP token or an agent key; each agent's helpers are kept apart.
+  const helperSource = (req) => {
+    const token = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    const a = agentOfKey(db, token);
+    return a ? `agent:${a.id}` : 'main';
+  };
+  // The task a delegate call belongs to: the task's own session, a helper of it (helpers start
+  // helpers), a worker attached to the task (a hermes -z lane), or a later session of the task's
+  // conversation. null: a chat or a routine run.
+  const taskOfAgentSession = (sid) => {
+    if (!sid) return null;
+    const t = db.prepare('SELECT id FROM tasks WHERE session_id = ?').get(sid);
+    if (t) return t.id;
+    const h = tasks.slots?.helperList().find((x) => x.sessionId === sid);
+    if (h?.taskId != null) return h.taskId;
+    const w = db.prepare("SELECT task_id FROM workers WHERE (source_id = ? AND kind IN ('hermes_session','hermes_subagent')) OR run_session = ? ORDER BY id DESC LIMIT 1").get(sid, sid);
+    if (w) return w.task_id;
+    // A long task's turn goes on in a new session once Hermes compresses it: the runs sync already
+    // tied that session to its task (read every minute).
+    try {
+      const r = db.prepare('SELECT owner_kind, owner_id FROM runs WHERE session_id = ?').get(sid);
+      if (r?.owner_kind === 'task') return r.owner_id;
+    } catch {
+      // no runs read yet
+    }
+    return null;
+  };
+  const SID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{3,199}$/;
+  const sidOf = (v, name) => {
+    const s = String(v || '');
+    if (!SID_RE.test(s)) throw Object.assign(new Error(`${name} must be an agent session id.`), { status: 400 });
+    return s;
+  };
+  app.post('/api/slots/helpers', express.json(), routineApi(async (b, req) => {
+    const slots = tasks.slots;
+    if (!slots) return { granted: true, off: true };
+    const parent = sidOf(b.session_id, 'session_id');
+    const source = helperSource(req);
+    const taskId = taskOfAgentSession(parent);
+    const n = Math.min(Math.max(Math.floor(Number(b.n) || 1), 1), 50);
+    const until = Date.now() + Math.min(Math.max(Number(b.wait_s) || 0, 0), 20) * 1000;
+    let r = slots.helperAsk({ parent, taskId, source, n });
+    while (!r.granted && Date.now() < until && !/on hold|paused/.test(r.why || '')) {
+      await new Promise((ok) => setTimeout(ok, 500));
+      r = slots.helperAsk({ parent, taskId, source, n });
+    }
+    if (r.granted) tasks.hub.emit('any', { type: 'slots' });
+    const t = taskId != null ? getTaskById(db, taskId) : null;
+    return { granted: r.granted, grant: r.grant || null, why: r.why || null, n, used: r.used, limit: r.limit, per_task: r.perTask, task_used: taskId != null ? r.taskUsed : null, task: t ? t.title : null };
+  }));
+  app.post('/api/slots/helpers/start', express.json(), routineApi((b, req) => {
+    const slots = tasks.slots;
+    if (!slots) return { off: true };
+    const source = helperSource(req);
+    const parent = b.parent_session_id ? sidOf(b.parent_session_id, 'parent_session_id') : null;
+    const child = sidOf(b.child_session_id, 'child_session_id');
+    const r = slots.helperStart({ parent, child, source, taskId: taskOfAgentSession(parent) });
+    tasks.hub.emit('any', { type: 'slots' });
+    return { started: !!r, per_task: tasks.slots.status().helpersPerTask };
+  }));
+  app.post('/api/slots/helpers/beat', express.json(), routineApi((b, req) => {
+    const slots = tasks.slots;
+    if (!slots) return { off: true };
+    const live = (Array.isArray(b.live) ? b.live : []).slice(0, 500).map(String).filter((s) => SID_RE.test(s));
+    const before = slots.helpersHeld();
+    const r = slots.helperBeat({ source: helperSource(req), live });
+    if (r.helpers !== before) tasks.hub.emit('any', { type: 'slots' });
+    const st = slots.status();
+    return { helpers: r.helpers, helper_limit: st.helperLimit, per_task: st.helpersPerTask };
+  }));
+  app.post('/api/slots/helpers/release', express.json(), routineApi((b) => {
+    const slots = tasks.slots;
+    if (!slots) return { off: true };
+    const released = slots.helperEnd({ child: b.child_session_id ? String(b.child_session_id) : null, grant: b.grant ? String(b.grant) : null });
+    if (released) tasks.hub.emit('any', { type: 'slots' });
+    return { released };
+  }));
+  // What is running against the limits now, for the agent host's capacity monitor (numbers only).
+  app.get('/api/slots/status', (req, res) => {
+    if (!bearerOk(req)) return res.status(401).json({ error: 'Not signed in.' });
+    const st = tasks.slots?.status();
+    if (!st) return res.json({ off: true });
+    res.set('Cache-Control', 'no-store').json({ limit: st.limit, used: st.used, tasks: st.tasksUsed, helpers: st.helpers, helper_limit: st.helperLimit, helpers_per_task: st.helpersPerTask, routines: st.routinesUsed, routine_limit: st.routineLimit, waiting: st.waiting.length });
+  });
+
+  // How many helpers may run at once in all, and for one task.
+  app.post('/runs/helper-limit', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => {
+    const helperLimit = writeHelperLimit(db, req.body?.limit);
+    tasks.slots?.pump();
+    tasks.hub.emit('any', { type: 'slots' });
+    return { helperLimit };
+  }));
+  app.post('/runs/helpers-per-task', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => {
+    const helpersPerTask = writeHelpersPerTask(db, req.body?.limit);
+    tasks.hub.emit('any', { type: 'slots' });
+    return { helpersPerTask };
+  }));
 
   app.post('/runs/limit', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => {
     const limit = writeLimit(db, req.body?.limit);
