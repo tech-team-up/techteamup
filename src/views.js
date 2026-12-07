@@ -215,18 +215,21 @@ export function suggestedLimits(s, h) {
   return out;
 }
 export function limitsHtml(s, sug = {}) {
-  const ctl = ({ label, value, min, max, aria }) =>
-    `<span class="segs"><button class="seg" name="limit" value="${Math.max(min, value - 1)}" aria-label="One fewer ${aria}"${value <= min ? ' disabled' : ''}>−</button><span class="seg on" aria-label="${esc(aria)}">${esc(label)}</span><button class="seg" name="limit" value="${Math.min(max, value + 1)}" aria-label="One more ${aria}"${value >= max ? ' disabled' : ''}>+</button></span>`;
+  const ctl = ({ label, value, min, max, aria, maxWhy }) =>
+    `<span class="segs"><button class="seg" name="limit" value="${Math.max(min, value - 1)}" aria-label="One fewer ${aria}"${value <= min ? ' disabled' : ''}>−</button><span class="seg on" aria-label="${esc(aria)}">${esc(label)}</span><button class="seg" name="limit" value="${Math.min(max, value + 1)}" aria-label="One more ${aria}"${value >= max ? ` disabled${maxWhy ? ` title="${esc(maxWhy)}"` : ''}` : ''}>+</button></span>`;
   const sugLine = (x, value, noneWhy) =>
     x ? `<p class="lim-sug${value > x.n ? ' over' : ''}">Suggested up to ${x.n}: ${esc(x.why)}.${value > x.n ? ` It is set to ${value} now, above that.` : ''}</p>` : noneWhy ? `<p class="lim-sug">${esc(noneWhy)}</p>` : '';
-  const row = ({ action, head, value, min, max, aria, label, why, x, noneWhy }) =>
-    `<div class="lim"><form class="slotctl limit" method="post" action="${action}">${head}${ctl({ label, value, min, max, aria })}</form><p class="lim-why">${esc(why)}</p>${sugLine(x, value, noneWhy)}</div>`;
+  const row = ({ action, head, value, min, max, aria, label, why, x, noneWhy, maxWhy, over }) =>
+    `<div class="lim${over ? ' over' : ''}"><form class="slotctl limit" method="post" action="${action}">${head}${ctl({ label, value, min, max, aria, maxWhy })}</form><p class="lim-why">${esc(why)}</p>${over ? `<p class="lim-sug over">${esc(over)}</p>` : ''}${sugLine(x, value, noneWhy)}</div>`;
+  // Running more than a limit allows (helpers started before they asked, the owner's own messages
+  // going past it): said plainly, so a calm grey line never hides it.
+  const overBy = (used, lim, one, many, after) => (used > lim ? `${plural(used - lim, one, many)} over this limit right now. ${after}` : '');
   const hl = s.helperLimit ?? s.limit;
   const hpt = s.helpersPerTask ?? 3;
   return [
-    row({ action: '/runs/limit', head: `<span class="slots-l"><b>${s.used} of ${s.limit}</b> run slots in use</span>`, value: s.limit, min: 1, max: 20, aria: 'agents at once', label: `${s.limit} at once`, why: 'Agents at once: task turns, their helpers and scheduled jobs together. Tasks get whatever helpers and scheduled jobs are not using; the rest wait in line.', x: sug.agents, noneWhy: 'No suggestion yet: not enough readings of the host.' }),
-    row({ action: '/runs/helper-limit', head: `<span class="slots-l"><b>${s.helpers} of ${hl}</b> helpers running</span>`, value: hl, min: 1, max: s.limit, aria: 'helpers at once', label: `${hl} at once`, why: 'Helpers at once: helper agents that tasks start to work in parallel, all tasks together. A helper waits for a place before it starts.', x: sug.helpers }),
-    row({ action: '/runs/helpers-per-task', head: `<span class="slots-l"><b>${s.helpersTopTask ?? 0} of ${hpt}</b> helpers in the busiest task</span>`, value: hpt, min: 1, max: Math.min(10, hl), aria: 'helpers per task', label: `${hpt} per task`, why: 'The most helpers one task can run at once. The agent is set to the same number.', x: sug.perTask }),
+    row({ action: '/runs/limit', head: `<span class="slots-l"><b>${s.used} of ${s.limit}</b> run slots in use</span>`, value: s.limit, min: 1, max: 20, aria: 'agents at once', label: `${s.limit} at once`, over: overBy(s.used, s.limit, 'agent', 'agents', 'New tasks wait until it drops back; your own messages still go at once.'), why: 'Agents at once: task turns, their helpers and scheduled jobs together. Tasks get whatever helpers and scheduled jobs are not using; the rest wait in line.', x: sug.agents, noneWhy: 'No suggestion yet: not enough readings of the host.' }),
+    row({ action: '/runs/helper-limit', head: `<span class="slots-l"><b>${s.helpers} of ${hl}</b> helpers running</span>`, value: hl, min: 1, max: s.limit, aria: 'helpers at once', label: `${hl} at once`, maxWhy: 'Helpers at once cannot be more than agents at once.', over: overBy(s.helpers, hl, 'helper', 'helpers', 'New helpers wait until it drops back.'), why: 'Helpers at once: helper agents that tasks start to work in parallel, all tasks together. A helper waits for a place before it starts.', x: sug.helpers }),
+    row({ action: '/runs/helpers-per-task', head: `<span class="slots-l"><b>${s.helpersTopTask ?? 0} of ${hpt}</b> in the busiest task</span>`, value: hpt, min: 1, max: Math.min(10, hl), maxWhy: hl < 10 ? 'Helpers per task cannot be more than helpers at once.' : 'Ten per task is the most.', aria: 'helpers per task', label: `${hpt} per task`, why: 'The most helpers one task can run at once. The agent is set to the same number.', x: sug.perTask }),
     s.routineLimit
       ? row({ action: '/runs/routine-limit', head: `<span class="slots-l"><b>${s.routinesUsed} of ${s.routineLimit}</b> used by routines</span>`, value: s.routineLimit, min: 1, max: s.limit, aria: 'scheduled jobs at once', label: `${s.routineLimit} kept`, why: 'Scheduled jobs at once: routine runs. Their places are kept for them while one is waiting, so tasks never crowd them out.', x: sug.routines, noneWhy: 'No suggestion yet: not enough readings of scheduled jobs on the host.' })
       : '',

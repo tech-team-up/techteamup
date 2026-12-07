@@ -1668,6 +1668,9 @@ body.viewing .fbt-tab { display: none !important; }
 .slots .lim .limit { margin-bottom: 2px; }
 .lim-why, .lim-sug { margin: 2px 0 0; max-width: 72ch; color: var(--muted); font-size: 0.9em; line-height: 1.4; }
 .lim-sug { margin-top: 4px; }
+.lim.over .slots-l b { color: var(--amber-ink); }
+/* Phones: each live usage reading sits under its label, the same for every row. */
+@media (max-width: 480px) { .hostuse .hu li { flex-direction: column; gap: 0; } }
 .lim-sug.over { color: var(--amber-ink); }
 
 /* Voice notes: the microphone stands in for Send while the box is empty, as in a phone's
