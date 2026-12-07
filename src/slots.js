@@ -305,20 +305,39 @@ export function createSlots({ db, holders, usage = () => null, cooling = () => f
     });
   }
 
-  // The line as shown: one entry per task (its best-placed wait), in order.
+  // The line as shown: one entry per task (its best-placed wait), in order. Each wait's hold is
+  // asked once (holding() reads the task) and the routine number once for the whole line: the line
+  // is built for every page and list, so per-entry reads add up.
   function queue() {
     waiters.sort(before);
     const used = inUse();
     const seen = new Set();
     const out = [];
+    const cap = routineLimit();
+    const routinesUsed = routinesIn(used);
     for (const w of waiters) {
       if (seen.has(w.taskId)) continue;
       seen.add(w.taskId);
-      out.push({ taskId: w.taskId, ref: w.ref, priority: w.priority, owner: w.owner, key: w.key, since: w.since, held: blockedByUsage(w), claudeOut: !w.forced && holdsTask(w.meta, w.taskId), allHeld: heldAll(w), heldBy: heldAll(w) ? heldWhy(w.taskId, w.meta) : null, routineCap: capped(w, used) ? routineLimit() : 0, position: out.length + 1, routine: w.meta || null });
+      const claudeOut = !w.forced && holdsTask(w.meta, w.taskId);
+      let hold = false;
+      if (!w.forced) {
+        try {
+          hold = holding(w.taskId, w.meta);
+        } catch {
+          hold = false;
+        }
+      }
+      // capped(w, used), with the routine number read once for the line.
+      const isCapped = !!w.meta && !w.forced && !used.has(w.taskId) && routinesUsed >= cap;
+      out.push({ taskId: w.taskId, ref: w.ref, priority: w.priority, owner: w.owner, key: w.key, since: w.since, held: claudeOut || !!hold, claudeOut, allHeld: !!hold, heldBy: typeof hold === 'string' ? hold : null, routineCap: isCapped ? cap : 0, position: out.length + 1, routine: w.meta || null });
     }
     for (const q of out) q.count = out.length;
     return out;
   }
+
+  // Whether a run of this routine is waiting in line. The workers' poll asks it for every scheduled
+  // check it follows (hundreds), so it looks at the waits alone and never builds the line.
+  const routineWaiting = (jobId) => waiters.some((w) => w.meta?.jobId === jobId);
 
   // The owner moved a waiting task one place up or down the line. It swaps with its
   // neighbour; past a task of another priority it takes on that priority (the line is ordered by
@@ -521,6 +540,7 @@ export function createSlots({ db, holders, usage = () => null, cooling = () => f
     routineBeat,
     routineEnd,
     routineHeld,
+    routineWaiting,
     routineReprioritise,
     expireRoutines,
     limit,

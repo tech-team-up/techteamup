@@ -3467,7 +3467,7 @@ async function main() {
   workers = createWorkers({
     db,
     adapter,
-    cronWaiting: (jobId) => (tasks.slots?.queue() || []).some(w => w.routine?.jobId === jobId),
+    cronWaiting: (jobId) => !!tasks.slots?.routineWaiting(jobId),
     procs: procsHost && env.PROCS_SSH_KEY ? sshProcsReader({ host: procsHost, key: env.PROCS_SSH_KEY.replace(/^~/, os.homedir()) }) : null,
     procShow: procsHost && env.PROCS_SSH_KEY ? sshProcShow({ host: procsHost, key: env.PROCS_SSH_KEY.replace(/^~/, os.homedir()) }) : null,
     procUnit: procsHost && env.PROCS_SSH_KEY ? sshUnitReader({ host: procsHost, key: env.PROCS_SSH_KEY.replace(/^~/, os.homedir()) }) : null,

@@ -1374,7 +1374,12 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
       const ok = [await part('worker discovery', discover), await part('worker reopen', reopen)];
       // The tasks with a worker to poll (POLLED), from three small indexes: as one OR it read every worker.
       const polled = db.prepare("SELECT task_id FROM workers WHERE status = 'running' UNION SELECT task_id FROM workers WHERE kind = 'cron_job' UNION SELECT task_id FROM workers WHERE settled_at IS NULL").all();
-      for (const r of polled) ok.push(await part(`worker refresh ${r.task_id}`, () => refresh(r.task_id)));
+      // One task at a time with the thread given back in between: a scheduled check's refresh does
+      // no I/O, so hundreds of them ran as one unbroken stretch.
+      for (const r of polled) {
+        ok.push(await part(`worker refresh ${r.task_id}`, () => refresh(r.task_id)));
+        await new Promise((res) => setImmediate(res));
+      }
       ok.push(await part('worker settle', settle));
       if (ok.every(Boolean)) setMeta(db, PASS_OK_KEY, Date.now());
     } catch (e) {

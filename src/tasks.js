@@ -471,15 +471,14 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // The agent a task's conversation is made on (null = the main agent, for a one-adapter install).
   const agentIdOf = (t) => (adapter.holderOf ? workingAgent(t)?.id ?? null : null);
   function holding(id, meta = null) {
+    const routine = !!meta || isRoutineKey(id);
     // A paused agent's tasks wait, like a hold: their turns go once an admin carries the agent on.
-    if (!meta && !isRoutineKey(id)) {
-      const t = getTaskById(db, id);
-      if (t && workingAgent(t)?.paused_at) return `${workingAgent(t).name} is paused`;
-    }
+    const t = routine ? null : getTaskById(db, id);
+    const agent = t ? workingAgent(t) : null;
+    if (agent?.paused_at) return `${agent.name} is paused`;
     const h = workHold(db);
     if (!h) return false;
-    if (meta || isRoutineKey(id)) return !h.routines.includes(String(meta?.sessionId || String(id).slice('routine:'.length)));
-    const t = getTaskById(db, id);
+    if (routine) return !h.routines.includes(String(meta?.sessionId || String(id).slice('routine:'.length)));
     return !!t && !isChat(t) && !holdExempt(t, h);
   }
   const slots = slotsOn ? createSlots({ db, holders, holding, cooling: (id) => claude.cooling() && !exempt(id), usage: () => { try { return usage(); } catch { return null; } }, onChange: (id) => (isRoutineKey(id) ? hub.emit('any', { type: 'slots' }) : emit(id, { type: 'task' })), log }) : null;
