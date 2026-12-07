@@ -119,6 +119,7 @@ export const HELPER_LEASE_MS = 180_000;
 // delegate call's other helpers): its place goes after this long.
 export const HELPER_UNSEEN_MS = 15 * 60_000;
 
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const intIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 export function readHelperLimit(db) {
   const v = Number(db.prepare('SELECT value FROM meta WHERE key = ?').get(HELPER_LIMIT_KEY)?.value);
@@ -552,8 +553,8 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     const answer = { used, limit: total, perTask, taskUsed, free: Math.max(0, total - used), taskFree: taskId == null ? null : Math.max(0, perTask - taskUsed) };
     let why = null;
     if (taskId != null && allHeld(taskId, null)) why = heldWhy(taskId, null) || 'all work is on hold';
-    else if (used + want > total) why = `${used} of ${total} helpers are running`;
-    else if (taskId != null && taskUsed + want > perTask) why = `this task already has ${taskUsed} of ${perTask} helpers`;
+    else if (used + want > total) why = `${plural(want, 'helper', 'helpers')} asked for with ${used} of ${total} already running`;
+    else if (taskId != null && taskUsed + want > perTask) why = `${plural(want, 'helper', 'helpers')} asked for with this task already running ${taskUsed} of its ${perTask}`;
     if (why) return { ...answer, granted: false, why };
     const id = `g${++grantSeq}`;
     helperGrants.set(id, { taskId, parent, source, n: want, at: now() });

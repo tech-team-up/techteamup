@@ -53,10 +53,10 @@ test('helper places: all or nothing, within the total and within each task', () 
   assert.equal(a.granted, true);
   const more = slots.helperAsk({ parent: 'sA', taskId: 1, n: 1 });
   assert.equal(more.granted, false);
-  assert.match(more.why, /already has 3 of 3/);
+  assert.match(more.why, /^1 helper asked for with this task already running 3 of its 3$/);
   const b = slots.helperAsk({ parent: 'sB', taskId: 2, n: 3 });
   assert.equal(b.granted, false, 'three more would make 6 of 5');
-  assert.match(b.why, /3 of 5 helpers are running/);
+  assert.match(b.why, /^3 helpers asked for with 3 of 5 already running$/);
   assert.equal(slots.helperAsk({ parent: 'sB', taskId: 2, n: 2 }).granted, true);
   assert.equal(slots.helperAsk({ parent: 'chat', taskId: null, n: 1 }).granted, false, 'a chat helper counts in the total');
   assert.equal(slots.helpersHeld(), 5);
@@ -185,7 +185,7 @@ test('POST /api/slots/helpers: bearer only; places by task, from the task\'s ses
   const over = await (await post('/api/slots/helpers', { session_id: 'api_task_a_0001', n: 1, wait_s: 0.3 })).json();
   assert.ok(Date.now() - t0 >= 250, 'it waits up to wait_s for a place');
   assert.equal(over.granted, false);
-  assert.match(over.why, /already has 2 of 2/);
+  assert.match(over.why, /this task already running 2 of its 2/);
   assert.equal((await (await post('/api/slots/helpers', { session_id: 'api_task_b_0002', n: 2 })).json()).granted, true, 'another task has its own share');
 
   // A later session of task b's conversation (Hermes compressed it), tied to the task by the runs sync.
