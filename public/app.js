@@ -153,6 +153,36 @@ async function openPane(ref, { push = true, reply = false, notdone = false } = {
   return true;
 }
 
+// A long step, or a call's long input or result: the page has it folded empty (or only its start),
+// and the whole of it is read when its box is first opened (views.js stepHtml, longPart). A failed
+// read says so and is tried again on the next open.
+document.addEventListener(
+  'toggle',
+  (e) => {
+    const box = e.target;
+    if (!(box instanceof HTMLDetailsElement) || !box.open || !box.dataset.call) return;
+    const into = box.querySelector(':scope > [data-keep]');
+    if (!into || into.dataset.for === box.dataset.call) return;
+    const src = box.dataset.call;
+    into.dataset.for = src;
+    into.textContent = 'Loading…';
+    timed(src, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+      .then(async (r) => {
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || (typeof j.text !== 'string' && typeof j.html !== 'string')) throw new Error(j.error || 'Could not read it just now. Close it and open it again to retry.');
+        if (into.dataset.for !== src) return;
+        if (typeof j.html === 'string') into.innerHTML = j.html;
+        else into.textContent = j.text;
+      })
+      .catch((err) => {
+        if (into.dataset.for !== src) return;
+        into.textContent = err.message;
+        delete into.dataset.for;
+      });
+  },
+  true,
+);
+
 document.addEventListener('click', async (e) => {
   const copy = e.target.closest('[data-copy]');
   if (copy) return copyText(copy);

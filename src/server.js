@@ -502,7 +502,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // (the overview, routines, processes, usage, runs, settings, people) is an admin's.
   const MEMBER_ROUTES = [
     ['GET', /^\/$/], ['GET', /^\/inbox$/], ['GET', /^\/live-list$/], ['GET', /^\/events$/], ['GET', /^\/api\/tab$/],
-    ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial))?$/],
+    ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial|calls\/[^/]+|\d+\/calls\/[^/]+))?$/],
     ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
     ['PUT', /^\/t\/[^/]+\/upload$/], ['DELETE', /^\/uploads\/[^/]+$/],
     ['GET', /^\/files\/(meta|[^/]+(\/(thumb|pages|page\/\d+))?)$/],
@@ -1239,6 +1239,11 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     for (const text of [task.request, task.needs, task.summary, task.context, task.result, task.purpose]) if (text) out.push(...extractFiles(text).filter((f) => f.type === 'link'));
     return out;
   };
+  // Lets the event loop turn: a long task's page is built in a few stretches (its list, its history,
+  // its html), each short, rather than one that held every other request and live update. A timer,
+  // not setImmediate: from a request's callback an immediate runs in the same pass of the loop, so
+  // timers (the freeze watchdog's among them) and other requests waited for the whole page anyway.
+  const turn = () => new Promise((r) => setTimeout(r, 0));
   // Turns a detected file reference into what the page shows (or nothing when it isn't available).
   const resolver = (taskId) => {
     const ref = taskId != null ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(taskId)?.ref : null;
@@ -1444,9 +1449,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     };
   }
 
-  async function taskView(task, active = []) {
+  // A task's steps as its page shows them (taskView), and what kept them from showing. strip: also
+  // bring its card strip up to date from the history read (the page does; a step read does not).
+  async function taskItems(task, { strip = false } = {}) {
     const running = !!tasks.activeRun(task.id);
-    const queued = tasks.queuedFor(task.id);
     let items = [];
     let labelling = false;
     let error = null;
@@ -1469,7 +1475,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
         const live = running && tasks.liveEvents(task.id);
         if (live?.partial) going = live.startedAt || 0;
         else if (live?.startedAt) messages = beforeRun(messages, live.startedAt);
-        if (!runOnly) updateStrip({ db, adapter, files, workers, changed: tasks.changed }, task, messages).catch(() => {});
+        if (strip && !runOnly) updateStrip({ db, adapter, files, workers, changed: tasks.changed }, task, messages).catch(() => {});
         // A chat has no brief: its first message is the owner's, shown as theirs. A run's first
         // message is its job's instructions.
         ({ items, labelling } = await steps(view.session_id, messages, opts, task.status === 'chat' ? `Chat "${task.title}"` : task.run_key ? `Scheduled job "${task.type_name || task.title}"` : `Task "${task.title}": ${task.brief}`, !running));
@@ -1486,8 +1492,17 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
         } else ({ error, retry } = stepsFailure(e, 'Task', { ref: task.ref, where: 'task view' }));
       }
     }
+    return { running, items, labelling, error, retry, going, personOnly };
+  }
+
+  async function taskView(task, active = []) {
+    const queued = tasks.queuedFor(task.id);
+    const { running, items, labelling, error, retry, going, personOnly } = await taskItems(task, { strip: true });
+    await turn();
     // How each owner message got here: sent into the going run, started a new run, or scheduled.
     labelSends(items, sendsFor(db, task.id));
+    // Where the page reads a step's long input or result when it is opened (see /t/:ref/calls).
+    const callsAt = items.length ? `/t/${encodeURIComponent(task.ref)}/calls` : '';
     const ws = workers ? workers.list(task.id) : [];
     const cron = ws.filter((w) => w.kind === 'cron_job');
     // Each attached check's newest runs, and a pointer to its own page for earlier ones.
@@ -1510,7 +1525,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const said = taskMessages(db, task.id).map((m) => ({ ts: m.created_at, html: v.personMessageHtml(m, resolve, viewerId()) }));
     kept.push(...said);
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
-    return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, usage: taskUsage(db, task.id), back: `/${v.tagQuery(slugsOf(active))}` };
+    return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), back: `/${v.tagQuery(slugsOf(active))}` };
   }
 
   app.get('/t/:ref', async (req, res) => {
@@ -1524,7 +1539,16 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (task.status === 'chat' && !/^ACHAT-\d+$/.test(task.ref)) return res.redirect(302, task.task_type_id ? routineHref({ id: task.task_type_id, link_code: task.type_code, name: task.type_name }, { chat: true }) : task.project ? `/projects/${task.project.slug}` : `/w/${workspaceById(db, workspaceIdOfChat(task) ?? 0)?.slug || 'group'}/chat`);
     if (task.ref !== req.params.ref) return res.redirect(301, `/t/${task.ref}${v.tagQuery(slugsOf(active))}`);
     tasks.markSeen(task.id);
-    page(res, { title: task.title, page: 'task', active: 'inbox', filter: { active, base: '/' }, list: inboxColumn(task.ref, active), detail: v.taskDetail(await taskView(task, active)) });
+    // The list beside it is the one /live-list keeps for this page (same key), on the person's own
+    // tab: built fresh only when something changed, and the page's first list refresh then finds it.
+    const tags = String(req.query.tags || '');
+    const tab = tabOf(req);
+    const period = periodFrom(req);
+    const list = sharedList(JSON.stringify([`/t/${task.ref}`, tags, tab, period, showTests(), viewerId()]), () => inboxColumn(task.ref, activeTags(tags), tab, period)).list;
+    await turn();
+    const view = await taskView(task, active);
+    await turn();
+    page(res, { title: task.title, page: 'task', active: 'inbox', filter: { active, base: '/' }, list, detail: v.taskDetail(view) });
   });
 
   // The open task alone, for the desktop pane.
@@ -1533,7 +1557,9 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (!task) return res.status(404).json({ error: 'not found' });
     // ?peek=1 is the page fetching a task ahead (pointer resting on its row): not yet seen.
     if (!req.query.peek) tasks.markSeen(task.id);
-    res.json({ title: `${task.title} · TechTeamUp`, html: v.taskDetail(await taskView(task)) });
+    const view = await taskView(task);
+    await turn();
+    res.json({ title: `${task.title} · TechTeamUp`, html: v.taskDetail(view) });
   });
 
   // Fresh top card + thread after a run ends or the task changes.
@@ -1542,8 +1568,42 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (!task) return res.status(404).json({ error: 'not found' });
     tasks.markSeen(task.id);
     const view = await taskView(task);
-    res.json({ top: task.status === 'chat' ? chatTop(task) : v.taskTop(task, view), thread: v.threadHtml(view.items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles: view.requestFiles, ref: task.ref, workers: view.workers, checks: view.checks, resolve: view.resolve, going: view.going }), queue: v.queueHtml(view.queued, { running: view.running, resolve: view.resolve, held: view.held, mayChange: view.mayChange }), later: v.laterHtml(view.later), running: view.running, runId: view.runId, labelling: view.labelling, error: view.error, retry: view.retry });
+    await turn();
+    res.json({ top: task.status === 'chat' ? chatTop(task) : v.taskTop(task, view), thread: v.threadHtml(view.items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles: view.requestFiles, ref: task.ref, workers: view.workers, checks: view.checks, resolve: view.resolve, going: view.going, calls: view.calls }), queue: v.queueHtml(view.queued, { running: view.running, resolve: view.resolve, held: view.held, mayChange: view.mayChange }), later: v.laterHtml(view.later), running: view.running, runId: view.runId, labelling: view.labelling, error: view.error, retry: view.retry });
   });
+
+  // A step's folded detail, or one call's whole input or result, read when its box is opened on
+  // the page (views.js stepHtml, longPart): a long task's page carries only the start of each.
+  // Found by its call's id in the steps the page itself is built from.
+  const partOf = (req) => (['input', 'step'].includes(req.query.part) ? req.query.part : 'result');
+  const findCall = (items, id) => {
+    for (const it of items) {
+      const c = it.kind === 'step' ? it.calls.find((x) => x.id === id) : null;
+      if (c) return { step: it, call: c };
+    }
+    return null;
+  };
+  async function sendCall(req, res, calls, read) {
+    try {
+      const { items = [], error = null } = (await read()) || {};
+      const found = findCall(items, req.params.id);
+      if (!found) return res.status(error ? 502 : 404).json({ error: error || 'This step is no longer in the history. Reload the page.' });
+      const part = partOf(req);
+      res.set('Cache-Control', 'private, no-store');
+      if (part === 'step') return res.json({ html: v.stepDetail(found.step, calls) });
+      if (part === 'input') return res.json({ text: JSON.stringify(found.call.args || {}, null, 2) });
+      return res.json({ text: found.call.result == null ? '' : String(found.call.result) });
+    } catch (e) {
+      res.status(502).json({ error: `Could not read it just now (${String(e.message).slice(0, 120)}). Close it and open it again to retry.` });
+    }
+  }
+  app.get('/t/:ref/calls/:id', (req, res) => {
+    const task = getTask(db, req.params.ref);
+    if (!task) return res.status(404).json({ error: 'not found' });
+    return sendCall(req, res, `/t/${encodeURIComponent(task.ref)}/calls`, () => taskItems(task));
+  });
+  app.get('/t/:ref/:n/calls/:id', (req, res) => sendCall(req, res, `/t/${encodeURIComponent(req.params.ref)}/${req.params.n}/calls`, () => workerView(req.params.ref, req.params.n, { detail: false })));
+  app.get('/run/:sid/calls/:id', (req, res) => sendCall(req, res, `/run/${encodeURIComponent(req.params.sid)}/calls`, () => runView(req.params.sid)));
 
   app.get('/t/:ref/live', (req, res) => {
     const task = getTask(db, req.params.ref);
@@ -1590,7 +1650,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   });
 
   // A worker's page (sub-task REF/n) and its live refresh.
-  async function workerView(ref, n) {
+  // detail: a background process's own output and the runs it started (not needed to find a step).
+  async function workerView(ref, n, { detail = true } = {}) {
     if (!workers || !/^\d+$/.test(n)) return null;
     const task = getTask(db, ref);
     const w = task && workers.get(task.ref, n);
@@ -1616,7 +1677,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       }
       // A background process: what it is, its output, what it is running now and the Hermes runs it
       // started (each with its own steps), from the agent's host.
-      if (w.kind === 'process') {
+      if (w.kind === 'process' && detail) {
         ({ proc, started } = await processDetail(task, w));
         started = (started || []).map((x) => (x?.run?.session_id ? { ...x, href: runPathFor(db, x.run.session_id) } : x));
       }
@@ -2392,7 +2453,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.get('/run/:sid/partial', async (req, res) => {
     const view = await runView(req.params.sid);
     if (!view) return res.status(404).json({ error: 'not found' });
-    res.json({ thread: v.threadHtml(view.items, { openWork: true, resolve: view.resolve }), top: v.runTop(view), live: cronRunState(view.run) === 'running', labelling: view.labelling, error: view.error, retry: view.retry });
+    res.json({ thread: v.threadHtml(view.items, { openWork: true, resolve: view.resolve, calls: `/run/${encodeURIComponent(req.params.sid)}/calls` }), top: v.runTop(view), live: cronRunState(view.run) === 'running', labelling: view.labelling, error: view.error, retry: view.retry });
   });
 
   // Help & feedback: a report for the TechTeamUp project on GitHub, written up by the agent (src/help.js).

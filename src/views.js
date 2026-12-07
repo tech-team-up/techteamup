@@ -1193,33 +1193,74 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
 }
 
 const LONG = 1200;
+const HEAD = 400;
 
-function callHtml(c) {
-  const args = Object.keys(c.args || {}).length ? `<div class="lbl">Input</div><pre>${esc(JSON.stringify(c.args, null, 2))}</pre>` : '';
+// A call's input or result longer than LONG shows its start; the whole of it is read from the
+// server only when its box is opened (calls: where this thread's calls are read, e.g.
+// /t/<ref>/calls). A long task's page used to carry every call's whole output, megabytes nobody
+// opened, and building and sending that page froze the app. The box is keyed (id) and its text
+// is the page's own (data-keep), so a live update keeps what was read. With no calls (or a call
+// with no id) the whole text is in the page.
+function longPart(label, part, text, c, calls) {
+  const size = `Full ${part} (${text.length.toLocaleString('en-GB')} characters)`;
+  const whole =
+    calls && c.id
+      ? `<details class="more" id="${esc(`call-${part}-${c.id}`)}" data-call="${esc(`${calls}/${encodeURIComponent(c.id)}?part=${part}`)}"><summary>${size}</summary><pre data-keep></pre></details>`
+      : `<details class="more"><summary>${size}</summary><pre>${esc(text)}</pre></details>`;
+  return `<div class="lbl">${label}</div><pre>${esc(text.slice(0, HEAD))}…</pre>${whole}`;
+}
+
+function callHtml(c, calls = '') {
+  let args = '';
+  if (Object.keys(c.args || {}).length) {
+    const a = JSON.stringify(c.args, null, 2);
+    args = a.length > LONG && calls && c.id ? longPart('Input', 'input', a, c, calls) : `<div class="lbl">Input</div><pre>${esc(a)}</pre>`;
+  }
   let res = '<div class="lbl">No result recorded</div>';
   if (c.result != null) {
     const r = String(c.result);
-    res =
-      r.length > LONG
-        ? `<div class="lbl">Result</div><pre>${esc(r.slice(0, 400))}…</pre><details class="more"><summary>Full result (${r.length.toLocaleString('en-GB')} characters)</summary><pre>${esc(r)}</pre></details>`
-        : `<div class="lbl">Result</div><pre>${esc(r || '(empty)')}</pre>`;
+    res = r.length > LONG ? longPart('Result', 'result', r, c, calls) : `<div class="lbl">Result</div><pre>${esc(r || '(empty)')}</pre>`;
   }
   return `<div class="call"><div class="call-h"><b>${esc(c.tool)}</b> ${esc(noRefs(c.preview))}${c.error ? ' <span class="bad">error</span>' : ''}</div>${args}${res}</div>`;
 }
 
-export function stepHtml(s) {
-  return `<li class="st${s.error ? ' err' : ''}"><details><summary><span class="st-ic">${s.error ? I.cross : I.check}</span><span class="st-label">${esc(noRefs(s.label))}${s.error && s.reason ? `<span class="st-why">${esc(s.reason)}</span>` : ''}</span>${timeTag(s.calls[0]?.ts, { cls: 'st-t', short: true })}</summary><div class="st-detail">${
-    s.note ? `<p class="note">${richText(s.note)}</p>` : ''
-  }${s.calls.map(callHtml).join('')}</div></details></li>`;
+// What a step shows when it is opened: the words before its calls, then each call.
+export function stepDetail(s, calls = '') {
+  return `${s.note ? `<p class="note">${richText(s.note)}</p>` : ''}${s.calls.map((c) => callHtml(c, calls)).join('')}`;
 }
 
-export function workHtml(block, { open = false, actor = names.assistant, files = '', going = false } = {}) {
+// A step whose detail is bigger than this is folded empty and read when it is opened (calls): a
+// long task's steps carried megabytes of tool input and output, all of it folded away.
+const STEP_INLINE = 2000;
+// About how much a step's detail holds (its words, inputs and results), kept per step (steps are
+// shared between renders of the same history).
+const weights = new WeakMap();
+function stepWeight(s) {
+  let n = weights.get(s);
+  if (n == null) {
+    n = String(s.note || '').length;
+    for (const c of s.calls) n += (c.result == null ? 0 : String(c.result).length) + (Object.keys(c.args || {}).length ? JSON.stringify(c.args).length : 0);
+    weights.set(s, n);
+  }
+  return n;
+}
+
+export function stepHtml(s, calls = '') {
+  const id = s.calls[0]?.id;
+  const later = calls && id && stepWeight(s) > STEP_INLINE;
+  const box = later ? `<details id="${esc(`step-${id}`)}" data-call="${esc(`${calls}/${encodeURIComponent(id)}?part=step`)}">` : '<details>';
+  return `<li class="st${s.error ? ' err' : ''}">${box}<summary><span class="st-ic">${s.error ? I.cross : I.check}</span><span class="st-label">${esc(noRefs(s.label))}${s.error && s.reason ? `<span class="st-why">${esc(s.reason)}</span>` : ''}</span>${timeTag(s.calls[0]?.ts, { cls: 'st-t', short: true })}</summary>${
+    later ? '<div class="st-detail" data-keep></div>' : `<div class="st-detail">${stepDetail(s, calls)}</div>`
+  }</details></li>`;
+}
+
+export function workHtml(block, { open = false, actor = names.assistant, files = '', going = false, calls = '' } = {}) {
   const n = block.steps.length;
   const took = going ? '' : block.start && block.end ? ` for ${duration(block.end - block.start)}` : '';
   const more = !open && n > 3 ? `<button type="button" class="more-steps" data-more="${n}"><span>Show all ${n} steps</span>${I.chevron}</button>` : '';
   return `<li class="t-work"><div class="work${open || n <= 3 ? ' all' : ''}${going ? ' going' : ''}"><div class="work-h"><span class="work-ic">${I.spark}</span><span class="work-t"><b>${esc(actor)} ${going ? 'is working' : `worked${took}`}</b> · ${plural(n, 'step', 'steps')}</span>${
     timeTag(block.end || block.start)
-  }</div><ol class="steps">${block.steps.map(stepHtml).join('')}</ol>${more}${files}</div></li>`;
+  }</div><ol class="steps">${block.steps.map((st) => stepHtml(st, calls)).join('')}</ol>${more}${files}</div></li>`;
 }
 
 // ---- Files: shown where they appeared; images and videos as a grid ------------------
@@ -1485,7 +1526,7 @@ function parseThread(t) {
 
 // going: when the run still going started, if its steps are shown here from its transcript (its
 // live events are gone): its latest block of work reads as going, not finished.
-export function threadHtml(items, { request = '', requestThread = null, requestTs = 0, requestFiles = [], openWork = false, ref = '', workers = [], checks = [], userWho = '', avatar = '', actor = names.assistant, resolve = null, going = 0 } = {}) {
+export function threadHtml(items, { request = '', requestThread = null, requestTs = 0, requestFiles = [], openWork = false, ref = '', workers = [], checks = [], userWho = '', avatar = '', actor = names.assistant, resolve = null, going = 0, calls = '' } = {}) {
   // Every message shows the files it names, in that message, even when a step showed them first
   // (a reply's picture used to sit only in the folded work above it). Work blocks show
   // each file once, and leave out any a message shows.
@@ -1521,7 +1562,7 @@ export function threadHtml(items, { request = '', requestThread = null, requestT
   if (request || reqFl) push(0, `<li class="t-owner"><div class="bubble"><div class="who">${earlier.length ? 'Your reply' : 'Your request'}</div>${request ? richText(request, ppl(resolve)) : ''}${reqFl}${timeTag(requestTs)}</div></li>`);
   const last = thread.at(-1);
   for (const it of thread) {
-    if (it.kind === 'work') push(it.start, workHtml(it, { open: openWork, actor: it.agent || actor, files: filesOf(it.files), going: !!going && it === last && (it.end || it.start || 0) >= going - 3000 }));
+    if (it.kind === 'work') push(it.start, workHtml(it, { open: openWork, calls, actor: it.agent || actor, files: filesOf(it.files), going: !!going && it === last && (it.end || it.start || 0) >= going - 3000 }));
     else if (it.kind === 'note') push(it.ts, `<li class="t-sys t-note">${esc(it.label)}${sep(it.ts)}</li>`);
     else if (it.kind === 'system') push(it.ts, `<li class="t-sys"><details><summary>${esc(it.label)}${sep(it.ts)}${I.chevron}</summary><pre>${esc(it.text)}</pre></details></li>`);
     else if (it.kind === 'owner' && it.brief) push(it.ts, `<li class="t-sys"><details><summary>${userWho ? 'Brief it was given' : 'Task brief'}${sep(it.ts)}${I.chevron}</summary><div class="brief">${richText(it.text, ppl(resolve))}</div></details></li>`);
@@ -1581,7 +1622,7 @@ export function queueHtml(queued, { running = false, resolve = null, held = [], 
 
 // The task fills the screen: pinned header, a thread that opens at its latest
 // message (bottom-anchored scroll), and the composer.
-export function taskDetail({ task, running, going = 0, options, queued, mayChange = null, held = [], later = [], items, labelling, error, retry = false, workers = [], checks = [], resolve = null, requestFiles = [], hasFiles = false, back = '/', top = null, chat = false, usage = null, slot = null, people = null }) {
+export function taskDetail({ task, running, going = 0, options, queued, mayChange = null, held = [], later = [], items, labelling, error, retry = false, workers = [], checks = [], resolve = null, requestFiles = [], hasFiles = false, back = '/', top = null, chat = false, usage = null, slot = null, people = null, calls = '' }) {
   // A task a person works: its box writes on the task, not to the agent.
   const toWho = people?.worker?.type === 'person' ? (people.isWorker ? `Write to ${people.owner?.label || 'the owner'}` : `Write to ${people.worker.name}`) : `Message ${names.assistant}`;
   return `<div class="task${isDecision(task) ? ' has-decision' : ''}${chat ? ' chatview' : ''}" data-task-root data-ref="${esc(task.ref)}">
@@ -1589,7 +1630,7 @@ export function taskDetail({ task, running, going = 0, options, queued, mayChang
   <div class="qrun" data-qrun hidden><span class="qrun-n" data-qrun-n></span><button type="button" class="btn link" data-skip>Skip for now ${I.chevron}</button><button type="button" class="btn link" data-next hidden>Next ${I.chevron}</button></div>
   <div class="task-scroll" data-scroll><div class="task-flow">
     <p class="warn" data-part="err"${error ? '' : ' hidden'}${error && retry ? ' data-retry' : ''}>${esc(error || '')}</p>
-    <ol class="thread" data-part="thread"${labelling ? ' data-labelling' : ''}>${threadHtml(items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles, ref: task.ref, workers, checks, resolve, going })}</ol>
+    <ol class="thread" data-part="thread"${labelling ? ' data-labelling' : ''}>${threadHtml(items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles, ref: task.ref, workers, checks, resolve, going, calls })}</ol>
     <ol class="thread" data-part="live"></ol>
     <ol class="thread" data-part="queue">${queueHtml(queued, { running, resolve, held, mayChange })}</ol>
     <ol class="thread" data-part="outbox"></ol>
@@ -1747,7 +1788,7 @@ export function runPage(view) {
   ${runTop(view)}
   <div class="task-scroll" data-scroll><div class="task-flow">
     ${error ? `<p class="warn" data-run-err${retry ? ' data-retry' : ''}>${esc(error)}</p>` : ''}
-    <ol class="thread" data-run-thread data-sid="${esc(run.session_id)}"${labelling ? ' data-labelling' : ''}${error && retry ? ' data-retry' : ''}${st === 'running' ? ' data-live' : ''}>${threadHtml(items, { openWork: true, resolve })}</ol>
+    <ol class="thread" data-run-thread data-sid="${esc(run.session_id)}"${labelling ? ' data-labelling' : ''}${error && retry ? ' data-retry' : ''}${st === 'running' ? ' data-live' : ''}>${threadHtml(items, { openWork: true, resolve, calls: `/run/${encodeURIComponent(run.session_id)}/calls` })}</ol>
   </div></div>
 </div>`;
 }
@@ -1789,7 +1830,7 @@ export function workerPage({ task, w, items, runs = [], labelling, error, proc =
             })
             .join('')}</div>`
         : '<p class="empty">No runs since it was attached.</p>'
-      : `<ol class="thread" data-worker-thread data-src="/t/${esc(task.ref)}/${w.n}/partial"${w.status === 'running' || labelling ? ' data-live' : ''}>${brief}${threadHtml(items, { openWork: true, userWho: 'Sent to it', avatar, actor: whoLabel(w.kind), resolve })}${
+      : `<ol class="thread" data-worker-thread data-src="/t/${esc(task.ref)}/${w.n}/partial"${w.status === 'running' || labelling ? ' data-live' : ''}>${brief}${threadHtml(items, { openWork: true, userWho: 'Sent to it', avatar, actor: whoLabel(w.kind), resolve, calls: `/t/${encodeURIComponent(task.ref)}/${w.n}/calls` })}${
           w.note ? `<li class="t-quiet">Note: ${esc(w.note)}</li>` : ''
         }${procHtml}</ol>`;
   return `<div class="task runview">
