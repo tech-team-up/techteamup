@@ -482,6 +482,9 @@ export function openDb(file) {
   addColumn('cron_runs', 'files_json', 'TEXT');
   // When a worker's final state and times were recorded; settled workers are not polled again.
   addColumn('workers', 'settled_at', 'INTEGER');
+  // A settled helper's files for the card strip, worked out once from its finished transcript
+  // (JSON: k = parser + settled time it was read for, files, made). Kept so the strip never reads it again.
+  addColumn('workers', 'strip_work', 'TEXT');
   // Background process workers: when the process started (ms; tells it from a later one given the
   // same PID) and, for a hermes -z run, the Hermes session it writes (its steps and its end).
   addColumn('workers', 'proc_start', 'INTEGER');

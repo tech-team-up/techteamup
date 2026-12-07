@@ -105,6 +105,51 @@ const cookieOf = (req, name) => {
   return '';
 };
 
+// A settled helper's transcript never changes, so what it holds for the card strip is worked out
+// once and kept on its row. Without this every strip pass asked Hermes for every helper the task
+// ever had (141 on one task), re-read whole transcripts once the held copies were pushed out, and
+// asked again each pass about helpers whose sessions Hermes had pruned: Hermes builds each answer
+// on its own thread, so that flood slowed page opens, the Ask box and routine starts (7 Dec 2026).
+// The kept result is tied to the time the helper settled (a resumed helper settles again later)
+// and to the transcript parser's source, so a parser change reads it again once.
+const STRIP_PARSER = (() => {
+  const h = crypto.createHash('sha1');
+  for (const f of ['src/timeline.js', 'src/files.js', 'src/slashes.js', 'src/names.js', 'public/describe.js']) {
+    try {
+      h.update(fs.readFileSync(path.join(ROOT, f)));
+    } catch {
+      h.update(f);
+    }
+  }
+  return h.digest('hex').slice(0, 12);
+})();
+const keptWork = (w) => (w.settled_at && w.status !== 'running' ? `${STRIP_PARSER}:${w.settled_at}` : null);
+async function helperWork(db, workers, w) {
+  const key = keptWork(w);
+  if (key) {
+    const row = db.prepare('SELECT strip_work FROM workers WHERE id = ?').get(w.id);
+    let kept;
+    try {
+      kept = row?.strip_work ? JSON.parse(row.strip_work) : null;
+    } catch {
+      kept = null; // unreadable: worked out again below
+    }
+    if (kept?.k === key) return { files: kept.files.map((f) => ({ ...f })), made: { paths: new Set(kept.made.paths), dirs: new Set(kept.made.dirs), touched: new Set(kept.made.touched) } };
+  }
+  let gone = false;
+  const src = await workers.source(w).catch((e) => {
+    gone = isSessionGone(e);
+    return null;
+  });
+  // Pruned from Hermes: nothing to read now or later. Any other failure (an outage) is tried again.
+  const work = src ? await transcriptWorkSoon(src.msgs) : gone ? { files: [], made: { paths: new Set(), dirs: new Set(), touched: new Set() } } : null;
+  if (key && work) {
+    const made = { paths: [...work.made.paths], dirs: [...work.made.dirs], touched: [...work.made.touched] };
+    db.prepare('UPDATE workers SET strip_work = ? WHERE id = ? AND settled_at = ?').run(JSON.stringify({ k: key, files: work.files, made }), w.id, w.settled_at);
+  }
+  return src ? work : null;
+}
+
 // Every file in a task, newest first: its own session, its workers' logs, and the owner's uploads.
 export async function taskFiles({ db, adapter, workers }, task, messages = null) {
   const list = [];
@@ -130,11 +175,10 @@ export async function taskFiles({ db, adapter, workers }, task, messages = null)
     // One transcript at a time with the event loop turning in between: helpers' histories already
     // held answer at once, and a task with many helpers otherwise ran as one stretch.
     await new Promise((r) => setImmediate(r));
-    const src = await workers.source(w).catch(() => null);
-    if (!src) continue;
+    const work = await helperWork(db, workers, w);
+    if (!work) continue;
     if (ref === undefined) ref = db.prepare('SELECT ref FROM tasks WHERE id = ?').get(task.id)?.ref || null;
     const own = String(ref || '').toUpperCase();
-    const work = await transcriptWorkSoon(src.msgs);
     add(work);
     // A file a helper made for another task: a task can start helpers to build reports for two
     // other tasks; they work in those tasks' tmp folders and put the PDFs on those tasks' approval

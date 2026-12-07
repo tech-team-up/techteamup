@@ -90,6 +90,8 @@ const DAY = 24 * 60 * 60_000;
 // in eight minutes can happen); anything beyond that is not a restart.
 export const CUT_MAX = 6;
 
+// How many times a 500 from Hermes is tried again while an ask starts (see startup).
+export const BUSY_RETRIES = 6;
 export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = async () => null, claim = () => {}, log = console, pollMs = 2000, keepMs = 7 * DAY, retryMs = 2000, cancelWaitMs = 20_000 }) {
   const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl; // live: the setup can change it
   let stopped = false;
@@ -144,14 +146,20 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
 
   // Retry only an unavailable transport, never an invalid request or a failed agent run.
   // The persisted ask is the queue; neither age nor the number of attempts can discard it.
+  // A busy Hermes answers 500 for a moment too: its database writer held past its patience refuses
+  // the session create (7 Dec 2026: the owner's ask failed at once). Both steps are safe to send
+  // again (the session's id is chosen here, the run start carries its idempotency key), so a 500 is
+  // tried again a few times (about a minute and a half) before the ask fails.
   async function startup(ask, fn) {
     let wait = retryMs;
+    let busy = 0;
     for (;;) {
       if (stopped || ask.cancelled) throw Object.assign(new Error('ask stopped'), { name: 'AbortError' });
       try {
         return await fn();
       } catch (e) {
-        if (stopped || ask.cancelled || !isUnreachable(e)) throw e;
+        const busyHermes = e?.status === 500 && ++busy <= BUSY_RETRIES;
+        if (stopped || ask.cancelled || !(isUnreachable(e) || busyHermes)) throw e;
         await delay(wait, undefined, { signal: ask.abort.signal });
         wait = Math.min(30_000, wait * 2);
       }

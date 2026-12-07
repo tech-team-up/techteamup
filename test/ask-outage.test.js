@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAsk } from '../src/ask.js';
+import { BUSY_RETRIES, createAsk } from '../src/ask.js';
 import { createHermes } from '../src/agents/hermes/client.js';
 import { setup, quiet, until, tick } from './helpers.js';
 
@@ -150,4 +150,29 @@ test('session conflict on a deleted identity is not accepted as a successful cre
   const adapter = createHermes({ url: 'http://stub.test', key: 'test', log: quiet, fetchImpl: async (url, opts) =>
     Response.json({ error: 'deleted' }, { status: opts.method === 'POST' ? 409 : 404 }) });
   await assert.rejects(adapter.createSession('gone', { id: 'gone' }), { status: 404 });
+});
+
+test('a busy Hermes refusing the session create with a 500 is tried again, not failed at once', async (t) => {
+  const c = fixture(t); const { adapter } = c;
+  const create = adapter.createSession; let refusals = 2; let attempts = 0;
+  adapter.createSession = async (...a) => {
+    attempts++;
+    if (refusals-- > 0) throw Object.assign(new Error('Hermes POST /api/sessions -> 500: Server got itself in trouble'), { status: 500 });
+    return create(...a);
+  };
+  const ask = c.make(); const id = ask.start('asked while Hermes was busy');
+  await until(() => adapter.runs.length === 1);
+  assert.equal(attempts, 3);
+  assert.equal(adapter.runs[0].input, 'asked while Hermes was busy');
+  assert.notEqual(ask.get(id).status, 'failed');
+  adapter.status[adapter.runs[0].id] = { status: 'completed', output: 'ok' };
+});
+
+test('a session create that keeps answering 500 still fails the ask in the end', async (t) => {
+  const c = fixture(t); const { adapter } = c; let attempts = 0;
+  adapter.createSession = async () => { attempts++; throw Object.assign(new Error('Hermes POST /api/sessions -> 500: broken'), { status: 500 }); };
+  const ask = c.make(); const id = ask.start('never works');
+  await until(() => ask.get(id).status === 'failed', 5000);
+  assert.equal(attempts, BUSY_RETRIES + 1);
+  assert.equal(adapter.runs.length, 0);
 });
