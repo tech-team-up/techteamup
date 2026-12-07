@@ -102,12 +102,13 @@ test('a member reaches none of another member\'s tasks, files or reports, on any
   }
 });
 
-// The run line (/api/slots/routine) is every agent's: each runs routines (agentkeys.js, by design).
+// The run line (/api/slots/routine, /api/slots/helpers and its counts) is every agent's: each runs
+// routines and helpers (agentkeys.js, by design).
 test('an added agent\'s own key reaches only the MCP endpoint, the run line and file downloads', async (t) => {
   const r = await rig(t);
   const bad = [];
   for (const route of r.routes) {
-    if (OPEN.some((x) => x.test(route.path)) || /^\/(mcp|api\/voice\/|api\/slots\/routine)/.test(route.path) || (route.method === 'GET' && /^\/files\//.test(route.path))) continue;
+    if (OPEN.some((x) => x.test(route.path)) || /^\/(mcp|api\/voice\/|api\/slots\/(routine|helpers|status))/.test(route.path) || (route.method === 'GET' && /^\/files\//.test(route.path))) continue;
     const p = route.path.replace(/:ref/g, r.theirs.ref).replace(/:(\w+)/g, '1');
     const res = await fetch(r.base + p, { method: route.method, redirect: 'manual', headers: { Authorization: `Bearer ${r.agentKey}`, Origin: r.base, 'Content-Type': 'application/json', Accept: 'application/json' }, body: route.method === 'GET' ? undefined : '{}' });
     if (![401, 403, 303, 429].includes(res.status)) bad.push(`${route.method} ${p} -> ${res.status}`);

@@ -19,7 +19,7 @@ const VOICE = 'voice-key-for-tests';
 // key of their own instead of the login.
 const OPEN = [/^\/login$/, /^\/forgot$/, /^\/reset\//, /^\/api\/version$/, /^\/healthz$/, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/];
 const KEYED = {
-  mcp: [/^\/mcp$/, /^\/api\/slots\/routine/, /^\/api\/urgent/, /^\/files\//],
+  mcp: [/^\/mcp$/, /^\/api\/slots\/(routine|helpers|status)/, /^\/api\/urgent/, /^\/files\//],
   urgent: [/^\/api\/urgent/],
   voice: [/^\/api\/voice\//],
 };
@@ -157,7 +157,7 @@ test('the voice API takes only the voice key: not the owner\'s login, the MCP ke
   }
   assert.deepEqual(bad, []);
   // And the voice key is not a key anywhere else.
-  for (const p of ['/mcp', '/api/urgent', '/api/slots/routine']) {
+  for (const p of ['/mcp', '/api/urgent', '/api/slots/routine', '/api/slots/helpers']) {
     const res = await fetch(a.base + p, { method: 'POST', headers: { Authorization: `Bearer ${VOICE}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: '{}' });
     assert.equal(res.status, 401, p);
   }
