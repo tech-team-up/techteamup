@@ -60,6 +60,7 @@ test('helper places: all or nothing, within the total and within each task', () 
   assert.equal(slots.helperAsk({ parent: 'sB', taskId: 2, n: 2 }).granted, true);
   assert.equal(slots.helperAsk({ parent: 'chat', taskId: null, n: 1 }).granted, false, 'a chat helper counts in the total');
   assert.equal(slots.helpersHeld(), 5);
+  assert.equal(slots.status().helpersTopTask, 3, 'the busiest task has 3');
 });
 
 test('a helper start takes its call\'s place; an unused place and a helper the agent stops reporting free themselves', () => {
@@ -136,6 +137,7 @@ test('live usage and limits on the Runs tab: what each limit is, its suggestion 
   assert.match(html, /Suggested up to 7: the most helpers/);
   assert.match(html, /<p class="lim-sug over">Suggested up to 7[^<]*It is set to 8 now, above that\./, 'a limit set above its suggestion says so');
   assert.match(html, /3 per task/);
+  assert.match(html, /<b>0 of 3<\/b> helpers in the busiest task/);
   assert.match(html, /Suggested up to 3: half the helpers at once/);
   assert.match(html, /<b>1 of 3<\/b> used by routines/);
   assert.match(html, /No suggestion yet: scheduled jobs are only now being counted/);

@@ -498,6 +498,7 @@ export function createSlots({ db, holders, helpers = () => 0, usage = () => null
       helpers: helpersNow(),
       helperLimit: readHelperLimit(db),
       helpersPerTask: readHelpersPerTask(db),
+      helpersTopTask: busiestTask(),
       routineLimit: routineLimit(),
       routinesUsed,
       waiting: queue(),
@@ -596,6 +597,13 @@ export function createSlots({ db, holders, helpers = () => 0, usage = () => null
     const had = (child && helperHolds.delete(child)) || (grant && helperGrants.delete(grant));
     if (had) pump();
     return !!had;
+  }
+  // The most helpers any one task has running or on their way now (the Runs tab's per-task line).
+  function busiestTask() {
+    const by = new Map();
+    for (const h of helperHolds.values()) if (h.taskId != null) by.set(h.taskId, (by.get(h.taskId) || 0) + 1);
+    for (const g of helperGrants.values()) if (g.taskId != null) by.set(g.taskId, (by.get(g.taskId) || 0) + g.n);
+    return Math.max(0, ...by.values());
   }
   // The helpers going now, for the Runs tab: one entry per helper the agent told us about.
   const helperList = () => [...helperHolds.entries()].map(([sid, h]) => ({ sessionId: sid, taskId: h.taskId, since: h.since }));
