@@ -2035,8 +2035,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const slots = tasks.slots;
     if (!slots) return { off: true };
     const live = (Array.isArray(b.live) ? b.live : []).slice(0, 500).map(String).filter((s) => SID_RE.test(s));
+    const parents = {};
+    if (b.parents && typeof b.parents === 'object') for (const s of live) if (SID_RE.test(String(b.parents[s] || ''))) parents[s] = String(b.parents[s]);
     const before = slots.helpersHeld();
-    const r = slots.helperBeat({ source: helperSource(req), live });
+    const r = slots.helperBeat({ source: helperSource(req), live, parents, taskOf: taskOfAgentSession });
     if (r.helpers !== before) tasks.hub.emit('any', { type: 'slots' });
     const st = slots.status();
     return { helpers: r.helpers, helper_limit: st.helperLimit, per_task: st.helpersPerTask };

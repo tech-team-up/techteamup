@@ -227,3 +227,13 @@ test('the busiest task counts helpers attached to it as workers too, so the per-
   slots.helperStart({ parent: 'other', child: 'c4', taskId: 8 });
   assert.equal(slots.status().helpersTopTask, 4, 'task 8 has four reported by the agent');
 });
+
+test('after an app restart a helper the agent still lists takes its place back, under its parent\'s task', () => {
+  const { slots } = line({ limit: 10, helpers: 5, perTask: 2 });
+  slots.helperBeat({ live: ['c1', 'c2'], parents: { c1: 'task-session', c2: 'chat-session' }, taskOf: (p) => (p === 'task-session' ? 7 : null) });
+  assert.equal(slots.helpersHeld(), 2);
+  assert.deepEqual(slots.helperList().map((x) => [x.sessionId, x.taskId]), [['c1', 7], ['c2', null]]);
+  assert.match(slots.helperAsk({ parent: 'task-session', taskId: 7, n: 2 }).why, /already running 1 of its 2/);
+  slots.helperBeat({ live: ['c2'] });
+  assert.equal(slots.helpersHeld(), 1, 'listed before and gone now: ended');
+});
