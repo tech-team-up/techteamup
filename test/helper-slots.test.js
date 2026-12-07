@@ -127,14 +127,14 @@ test('live usage and limits on the Runs tab: what each limit is, its suggestion 
   const text = html.replace(/<[^>]+>/g, '');
   assert.match(text, /Agents running12 · 7 tasks · 4 helpers · 1 scheduled job/);
   assert.match(html, /load 4\.2 on 8 cores · 22\.6 of 31\.3 GB memory free/);
-  assert.match(html, /3 open, 5 may start at once/);
+  assert.match(html, /3 open</);
   assert.match(html, /Saving progress<\/span><span class="hu-v">keeping up \(9 short waits in the last 10 minutes\)/);
   assert.match(html, /<b>12 of 16<\/b> run slots in use/, 'the read-back text of the run limit is unchanged');
   assert.match(html, /Suggested up to 16: the most that have run at once in the last 3 days without the host struggling; it struggled at 18\./);
   assert.match(html, /<b>4 of 8<\/b> helpers running/);
   assert.match(html, /action="\/runs\/helper-limit"/);
   assert.match(html, /Suggested up to 7: the most helpers/);
-  assert.match(html, /<p class="lim-sug over">Suggested up to 7[^<]*Set above it now\./, 'a limit set above its suggestion says so');
+  assert.match(html, /<p class="lim-sug over">Suggested up to 7[^<]*It is set to 8 now, above that\./, 'a limit set above its suggestion says so');
   assert.match(html, /3 per task/);
   assert.match(html, /Suggested up to 3: half the helpers at once/);
   assert.match(html, /<b>1 of 3<\/b> used by routines/);
