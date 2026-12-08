@@ -2043,10 +2043,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const st = slots.status();
     return { helpers: r.helpers, helper_limit: st.helperLimit, per_task: st.helpersPerTask };
   }));
-  app.post('/api/slots/helpers/release', express.json(), routineApi((b) => {
+  app.post('/api/slots/helpers/release', express.json(), routineApi((b, req) => {
     const slots = tasks.slots;
     if (!slots) return { off: true };
-    const released = slots.helperEnd({ child: b.child_session_id ? String(b.child_session_id) : null, grant: b.grant ? String(b.grant) : null });
+    const released = slots.helperEnd({ child: b.child_session_id ? String(b.child_session_id) : null, grant: b.grant ? String(b.grant) : null, source: helperSource(req) });
     if (released) tasks.hub.emit('any', { type: 'slots' });
     return { released };
   }));

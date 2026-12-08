@@ -574,6 +574,8 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     }
     const t = now();
     const had = helperHolds.get(child);
+    // another agent's helper keeps its place under that agent
+    if (had && had.source !== source) return null;
     helperHolds.set(child, { taskId: had?.taskId ?? task ?? null, parent, source, since: had?.since ?? t, beat: t, seen: had?.seen ?? false });
     return { taskId: helperHolds.get(child).taskId };
   }
@@ -607,8 +609,11 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     if (freed) pump();
     return { helpers: helpersHeld() };
   }
-  function helperEnd({ child = null, grant = null } = {}) {
-    const had = (child && helperHolds.delete(child)) || (grant && helperGrants.delete(grant));
+  // source: the agent asking (server.js helperSource). Each agent's helpers are kept apart, so one
+  // agent's key never releases another's place. null = the app itself.
+  function helperEnd({ child = null, grant = null, source = null } = {}) {
+    const mine = (h) => !!h && (source == null || h.source === source);
+    const had = (child && mine(helperHolds.get(child)) && helperHolds.delete(child)) || (grant && mine(helperGrants.get(grant)) && helperGrants.delete(grant));
     if (had) pump();
     return !!had;
   }
