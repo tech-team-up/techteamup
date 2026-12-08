@@ -305,3 +305,68 @@ test("a carry-on that genuinely fails still asks the owner, in a task and in a c
   await tick(80);
   assert.equal(adapter.runs.length, 4, "a failed chat carry-on gets no third go");
 });
+
+// A turn that calls a helper and waits for it (a synchronous delegate_task) writes nothing to its
+// own session until the helper returns, which can be hours. The helper working is the turn working:
+// stopping it as hung threw away hours of a helper's work.
+const OLD = () => ({ role: "assistant", timestamp: (Date.now() - 3_600_000) / 1000 });
+const NOW = () => ({ role: "tool", timestamp: Date.now() / 1000 });
+async function silentTurn(opts) {
+  const s = setupWith({ hungMs: 80, hungQueuedMs: 40, ...opts });
+  await s.tasks.create({ brand: "SC", project: "Content", title: "X", brief: "b", start: true });
+  await until(() => s.adapter.runs.length === 1);
+  return { ...s, sid: s.adapter.runs[0].sessionId };
+}
+
+test("a turn waiting on a helper that is still working is not taken as hung", async (t) => {
+  const { adapter, tasks, sid } = await silentTurn();
+  t.after(() => tasks.stop());
+  adapter.children = async () => [{ id: "helper_1", parent_session_id: sid }, { id: "other_helper", parent_session_id: "api_elsewhere" }];
+  adapter.lastMessage = async (id) => (id === "helper_1" ? NOW() : OLD());
+  await tick(400);
+  assert.deepEqual(adapter.stopped, [], "the helper is moving, so the turn is not hung");
+  assert.equal(adapter.runs.length, 1);
+});
+
+test("a turn whose helper has gone silent too is stopped", async (t) => {
+  const { db, adapter, tasks, sid } = await silentTurn();
+  t.after(() => tasks.stop());
+  adapter.children = async () => [{ id: "helper_1", parent_session_id: sid }, { id: "other_helper", parent_session_id: "api_elsewhere" }];
+  adapter.lastMessage = async (id) => (id === "other_helper" ? NOW() : OLD());
+  await until(() => adapter.runs.length === 2, 2000);
+  assert.deepEqual(adapter.stopped, ["run_1"], "another task's busy helper does not keep this turn going");
+  assert.match(db.prepare("SELECT error FROM task_runs WHERE run_id = 'run_1'").get().error, /no progress for \d+ minutes/);
+});
+
+test("a helper's own helper still working keeps the turn going", async (t) => {
+  const { adapter, tasks, sid } = await silentTurn();
+  t.after(() => tasks.stop());
+  adapter.children = async () => [{ id: "helper_1", parent_session_id: sid }, { id: "helper_1a", parent_session_id: "helper_1" }];
+  adapter.lastMessage = async (id) => (id === "helper_1a" ? NOW() : OLD());
+  await tick(400);
+  assert.deepEqual(adapter.stopped, []);
+});
+
+test("a running helper the task tracks counts even when the agent no longer lists it", async (t) => {
+  const { db, adapter, tasks } = await silentTurn();
+  t.after(() => tasks.stop());
+  const taskId = db.prepare("SELECT id FROM tasks ORDER BY id DESC LIMIT 1").get().id;
+  db.prepare("INSERT INTO workers (task_id, n, kind, source_id, title, status, started_at, created_at) VALUES (?, 1, 'hermes_subagent', 'helper_9', 'Capture', 'running', ?, ?)").run(taskId, Date.now(), Date.now());
+  adapter.children = async () => [];
+  adapter.lastMessage = async (id) => (id === "helper_9" ? NOW() : OLD());
+  await tick(400);
+  assert.deepEqual(adapter.stopped, []);
+});
+
+test("notes the run was handed do not shorten the hung limit; owner words it has not read yet do", async (t) => {
+  const { db, adapter, tasks } = await silentTurn({ hungMs: 5_000, hungQueuedMs: 60 });
+  t.after(() => tasks.stop());
+  const taskId = db.prepare("SELECT id FROM tasks ORDER BY id DESC LIMIT 1").get().id;
+  adapter.lastMessage = async () => OLD();
+  db.prepare("INSERT INTO queued (task_id, text, created_at, note, steered_run) VALUES (?, ?, ?, 1, 'run_1')").run(taskId, "[Relayed from capture helper (a note, not the owner)] 33 of 96 done", Date.now());
+  await tick(400);
+  assert.deepEqual(adapter.stopped, [], "a routine's note is no one waiting for a reply");
+  db.prepare("INSERT INTO queued (task_id, text, created_at, note, steered_run) VALUES (?, ?, ?, 0, 'run_1')").run(taskId, "Is this stuck?", Date.now());
+  await until(() => adapter.stopped.length === 1, 2000);
+  assert.deepEqual(adapter.stopped, ["run_1"], "the owner's Send now words not read yet: the shorter limit");
+});
