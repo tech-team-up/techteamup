@@ -7,6 +7,11 @@
 # flock holds it until the command exits, however it ends; the command and its children never get
 # the lock's descriptor (-o), so a browser left running after a test can't keep it.
 #
+# Each run also gets its own scratch folder as TMPDIR (so os.tmpdir() inside every test), removed
+# when the run ends, however it ends. Tests make folders with mkdtemp and many never remove them:
+# by Dec 2026 they had left ~45,000 folders (2.6 GB) in the machine's /tmp, on the root disk,
+# where nothing ever ages them.
+#
 #   TTU_TEST_LOCK=/path   use another lock file (the lock's own tests do)
 #   TTU_TEST_LOCK=off     no lock (a machine that only ever runs one checkout's tests)
 #
@@ -21,4 +26,18 @@ export TTU_TEST_LOCK_HELD=1
 if ! flock -n -o "$lock" true; then
   echo "Waiting for another test run on this machine to finish (lock $lock)..." >&2
 fi
-exec flock -o "$lock" "$@"
+run_tmp=$(mktemp -d "${TMPDIR:-/tmp}/ttu-testrun.XXXXXX") || exec flock -o "$lock" "$@"
+trap 'rm -rf "$run_tmp"' EXIT
+# The run goes in the background so a signal to this script reaches it at once (a shell waiting on
+# a foreground command defers its traps until that command ends): INT or TERM is passed on as TERM,
+# as `timeout` or a stopped release would deliver it, and the scratch folder still goes.
+TMPDIR="$run_tmp" flock -o "$lock" "$@" &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null' INT TERM
+wait "$child"
+status=$?
+while kill -0 "$child" 2>/dev/null; do
+  wait "$child"
+  status=$?
+done
+exit "$status"

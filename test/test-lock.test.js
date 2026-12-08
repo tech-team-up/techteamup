@@ -71,3 +71,42 @@ test('the run keeps the exit code of what it ran', { skip: !hasFlock && 'no floc
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('each run gets its own scratch folder as TMPDIR, removed when the run ends', { skip: !hasFlock && 'no flock on this machine' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-testlock-'));
+  try {
+    const env = { ...ownLock(dir), TMPDIR: dir };
+    // what the tests leave behind (a mkdtemp folder never removed) goes with the run's folder
+    const r = spawnSync(wrapper, ['sh', '-c', 'mkdir "$TMPDIR/left-behind" && echo "$TMPDIR"'], { env, encoding: 'utf8', timeout: 10_000 });
+    assert.equal(r.status, 0, r.stderr);
+    const runTmp = r.stdout.trim();
+    assert.equal(path.dirname(runTmp), dir);
+    assert.match(path.basename(runTmp), /^ttu-testrun\./);
+    assert.equal(fs.existsSync(runTmp), false, 'the run folder is removed');
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('ttu-testrun')), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a run stopped with TERM ends at once and still removes its scratch folder', { skip: !hasFlock && 'no flock on this machine' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-testlock-'));
+  try {
+    const env = { ...ownLock(dir), TMPDIR: dir };
+    const p = spawn(wrapper, ['sh', '-c', 'echo "$TMPDIR" > where; exec sleep 30'], { cwd: dir, env, stdio: 'ignore' });
+    const where = path.join(dir, 'where');
+    for (let i = 0; i < 100 && !(fs.existsSync(where) && fs.readFileSync(where, 'utf8').trim()); i++) await new Promise((r) => setTimeout(r, 50));
+    const runTmp = fs.readFileSync(where, 'utf8').trim();
+    assert.ok(fs.existsSync(runTmp));
+    const started = Date.now();
+    const code = await new Promise((resolve) => {
+      p.on('exit', (c, sig) => resolve(c ?? sig));
+      p.kill('SIGTERM');
+    });
+    assert.ok(Date.now() - started < 5000, 'ended without waiting for the command');
+    assert.notEqual(code, 0);
+    assert.equal(fs.existsSync(runTmp), false, 'the run folder is removed');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
