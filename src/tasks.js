@@ -401,6 +401,41 @@ export function tapAnswers(task) {
 }
 const sameAnswer = (a, b) => String(a ?? '').replace(/\s+/g, ' ').trim().toLowerCase() === String(b ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
+// When the helpers going under a task's session last did anything (ms; 0 = none going,
+// undefined = none could be read): the agent's live child sessions of the session, their own
+// helpers in turn, and the task's helper workers still running (one the agent's recent list has
+// dropped is still followed). A turn waiting on a helper (a synchronous delegate_task) writes
+// nothing to its own session until the helper returns, so the hung check counts this as the
+// turn's own progress.
+export const HELPER_DEPTH = 4;
+export const HELPERS_READ = 25;
+export async function helpersActiveAt({ db, adapter, taskId, sid }) {
+  const ids = new Set(db.prepare("SELECT source_id FROM workers WHERE task_id = ? AND kind = 'hermes_subagent' AND status = 'running'").all(taskId).map((w) => w.source_id));
+  if (adapter.children) {
+    const live = (await adapter.children().catch(() => [])).filter((s) => s?.id && !s.ended_at);
+    let parents = new Set([sid, ...ids]);
+    for (let depth = 0; depth < HELPER_DEPTH && parents.size; depth++) {
+      const next = new Set();
+      for (const s of live) {
+        if (!parents.has(s.parent_session_id) || ids.has(s.id)) continue;
+        ids.add(s.id);
+        next.add(s.id);
+      }
+      parents = next;
+    }
+  }
+  if (!ids.size || !adapter.lastMessage) return 0;
+  let newest = 0;
+  let unread = false;
+  for (const id of [...ids].slice(0, HELPERS_READ)) {
+    const m = await adapter.lastMessage(id).catch((e) => (e?.status === 404 ? null : undefined));
+    if (m === undefined) unread = true;
+    const at = m?.timestamp ? Math.round(Number(m.timestamp) * 1000) : 0;
+    if (at > newest) newest = at;
+  }
+  return unread && !newest ? undefined : newest;
+}
+
 export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null }) {
   // The capabilities of the agent holding a conversation (several agents can be of different kinds),
   // for wording its run rules. null when the adapter can't say: the rules go out in full.
@@ -1001,7 +1036,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const at = last?.timestamp ? Math.round(Number(last.timestamp) * 1000) : 0;
       if (at > state.active) state.active = at;
       if (now() - state.active < limit) return;
-      const helper = sid ? await helpersActiveAt(taskId, sid) : 0;
+      const helper = sid ? await helpersActiveAt({ db, adapter, taskId, sid }) : 0;
       if (helper === undefined) return; // cannot read its helpers now: no verdict
       if (helper > state.active) state.active = helper;
       if (now() - state.active < limit) return;
@@ -3104,39 +3139,6 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // The owner has words the assistant has not read yet: queued, or sent into the going run and not
   // yet taken (those leave the queue once the session shows them). Notes are not the owner's words.
   const ownerWaiting = (taskId) => !!db.prepare('SELECT 1 FROM queued WHERE task_id = ? AND note = 0').get(taskId);
-  // When the helpers going under a task's session last did anything (ms; 0 = none going,
-  // undefined = none could be read): the agent's live child sessions of the session, their own
-  // helpers in turn, and the task's helper workers still running (one the agent's recent list has
-  // dropped is still followed). The hung check counts this as the turn's own progress.
-  const HELPER_DEPTH = 4;
-  const HELPERS_READ = 25;
-  async function helpersActiveAt(taskId, sid) {
-    const ids = new Set(db.prepare("SELECT source_id FROM workers WHERE task_id = ? AND kind = 'hermes_subagent' AND status = 'running'").all(taskId).map((w) => w.source_id));
-    if (adapter.children) {
-      const live = (await adapter.children().catch(() => [])).filter((s) => s?.id && !s.ended_at);
-      let parents = new Set([sid, ...ids]);
-      for (let depth = 0; depth < HELPER_DEPTH && parents.size; depth++) {
-        const next = new Set();
-        for (const s of live) {
-          if (!parents.has(s.parent_session_id) || ids.has(s.id)) continue;
-          ids.add(s.id);
-          next.add(s.id);
-        }
-        parents = next;
-      }
-    }
-    if (!ids.size || !adapter.lastMessage) return 0;
-    let newest = 0;
-    let unread = false;
-    for (const id of [...ids].slice(0, HELPERS_READ)) {
-      const m = await adapter.lastMessage(id).catch((e) => (e?.status === 404 ? null : undefined));
-      if (m === undefined) unread = true;
-      const at = m?.timestamp ? Math.round(Number(m.timestamp) * 1000) : 0;
-      if (at > newest) newest = at;
-    }
-    return unread && !newest ? undefined : newest;
-  }
-
   const alreadySent = () => Object.assign(new Error(`${names.assistant} already has this message, so it can't be changed now.`), { status: 409, sent: true });
 
   // A queued message the owner wants to change, withdraw or push into the going run. Refused once
