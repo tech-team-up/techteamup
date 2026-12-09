@@ -38,7 +38,7 @@ test('MCP rejects a wrong token and lists the tools', async (t) => {
   const { base } = await serve(t);
   assert.equal((await mcp(base, 'tools/list', {}, 'nope')).status, 401);
   const r = await mcp(base, 'tools/list', {});
-  assert.deepEqual(r.body.result.tools.map((x) => x.name).sort(), ['feedback_list', 'feedback_mark_reviewed', 'goal_set', 'process_link', 'process_run', 'process_set', 'processes_list', 'project_date', 'project_set', 'projects_list', 'scorecard_set', 'strategy_get', 'strategy_set', 'tag_set', 'tags_list', 'task_create', 'task_get', 'task_list', 'task_message', 'task_note', 'task_pause', 'task_resume', 'task_review_open', 'task_type_set', 'task_update', 'urgent_ask', 'urgent_cancel', 'urgent_wait', 'work_hold']);
+  assert.deepEqual(r.body.result.tools.map((x) => x.name).sort(), ['feedback_list', 'feedback_mark_reviewed', 'goal_set', 'process_link', 'process_run', 'process_set', 'processes_list', 'project_date', 'project_set', 'projects_list', 'rule_set', 'scorecard_set', 'strategy_get', 'strategy_set', 'tag_set', 'tags_list', 'task_create', 'task_get', 'task_list', 'task_message', 'task_note', 'task_pause', 'task_resume', 'task_review_open', 'task_type_set', 'task_update', 'urgent_ask', 'urgent_cancel', 'urgent_wait', 'work_hold']);
   const create = r.body.result.tools.find((x) => x.name === 'task_create');
   assert.match(create.description, /1-2 types of work/);
   assert.deepEqual(create.inputSchema.required.sort(), ['brand', 'brief', 'title']);

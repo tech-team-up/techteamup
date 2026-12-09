@@ -12,7 +12,7 @@ import { fileType, findProject, listProjects, projectDate, projectOf, projectSet
 import { addJob } from './cronsync.js';
 import { FUNCTIONS, listProcesses, mainWho, processLink, processRun, processSet, whoChoices } from './processes.js';
 import { closestNames, isGroupWord, lookupProject, nameList } from './lookup.js';
-import { brandNames, getStrategy, listStrategies, PART_MAX, PROJECT_NOT_BRAND, setStrategy, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand } from './strategy.js';
+import { brandNames, getStrategy, listStrategies, PART_MAX, PROJECT_NOT_BRAND, RULE_MAX, setRule, setStrategy, STEP_MAX, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand } from './strategy.js';
 import { goalLabel, goalSet, GOAL_STATUSES, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
 import { appClock } from './clock.js';
 import { canSee, findPerson, isAdmin, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
@@ -136,7 +136,7 @@ const typeTags = (db, typeId) => parseTags(db.prepare(`SELECT ${TYPE_TAGS_SQL} A
 
 // --- Member runs (runscope.js) --------------------------------------------------------------------
 // Tools a member's run never uses: they act on the whole account (an admin's in the app).
-export const ACCOUNT_TOOLS = new Set(['tag_set', 'work_hold', 'task_review_open', 'feedback_list', 'feedback_mark_reviewed', 'errors_list', 'errors_mark', 'task_type_set', 'projects_list', 'project_set', 'project_date', 'strategy_get', 'strategy_set', 'goal_set', 'scorecard_set', 'processes_list', 'process_set', 'process_link', 'process_run']);
+export const ACCOUNT_TOOLS = new Set(['tag_set', 'work_hold', 'task_review_open', 'feedback_list', 'feedback_mark_reviewed', 'errors_list', 'errors_mark', 'task_type_set', 'projects_list', 'project_set', 'project_date', 'strategy_get', 'strategy_set', 'rule_set', 'goal_set', 'scorecard_set', 'processes_list', 'process_set', 'process_link', 'process_run']);
 // Tools on one task (ref): only one the member can see.
 const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask']);
 const RUN_ARG = z.string().optional().describe('The run key, when this run\'s rules give one: pass it on every call of that run.');
@@ -596,13 +596,17 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
   }));
 
   server.registerTool('strategy_get', {
-    description: `Read ${names.owner}'s standing strategy for a business or the whole group, top down: values (what it always does and never does), vision (where it ends up), strategy (the few choices that get it there), goals (3 years, this year, this quarter; each with id, target, current figure, due date, the goal it is part of and how much work is linked to it), the scorecard (numbers checked weekly) and text (older standing notes not yet sorted into those parts). Shown on that workspace's page (the Group's page for the whole group) and given to every run in that business. No brand = every strategy. history = its last changes with ${names.owner}'s own words. Each strategy gives its length, the limit (${STRATEGY_MAX.toLocaleString('en-GB')} characters) and room_left: a merged change must fit in room_left, so tighten older points in the same write when it doesn't.`,
+    description: `Read ${names.owner}'s standing strategy for a business or the whole group, top down: values (what it always does and never does), vision (where it ends up), strategy (the few choices that get it there), goals (3 years, this year, this quarter; each with id, target, current figure, due date, the goal it is part of and how much work is linked to it), the scorecard (numbers checked weekly), rules (the working rules as one text, under the process step each governs) with rule_list (each rule with its id, for rule_set) and text (older standing notes not yet sorted into those parts). Shown on that workspace's page (the Group's page for the whole group) and given to every run in that business. No brand = every strategy. history = its last changes with ${names.owner}'s own words. Each strategy gives the length of its notes (text), their limit (${STRATEGY_MAX.toLocaleString('en-GB')} characters) and room_left. Working rules have no overall limit. With no brand, rule_list is left out (ask for one brand to get the rule ids).`,
     inputSchema: {
       brand: z.string().optional().describe(`One of the brands ${brandNames(db).join(', ')} (name or key), or "group" for every business. Left out: all of them. ${PROJECT_NOT_BRAND} Given a project's name, you get its brand's strategy.`),
       history: z.boolean().optional().describe('Also return the last changes with the words that led to each'),
     },
   }, wrap('strategy_get', (a) => {
-    if (!a.brand) return { strategies: listStrategies(db) };
+    if (!a.brand) {
+      const all = listStrategies(db);
+      for (const s of all) delete s.rule_list;
+      return { strategies: all };
+    }
     const scope = strategyScope(db, a.brand);
     return {
       brand: scope.name,
@@ -613,11 +617,11 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
   }));
 
   server.registerTool('strategy_set', {
-    description: `Record ${names.owner}'s standing strategy for a business or the whole group: the direction they state, meant to guide future work rather than one job. Put each point where it belongs: values, vision or strategy here (each given part replaces that part, parts left out stay); measurable aims as goals (goal_set); the numbers checked weekly in the scorecard (scorecard_set); a rule about how one job is done in rules, under the heading of the process step it governs. It is the one home for it: shown on that workspace's page (the Group's page for the whole group, a line on the Overview's card) and every project page of that business, and given to every task, chat and Ask run in that business. Memory and rulebooks point here instead of keeping a copy. text = the WHOLE standing strategy after the change: read strategy_get first and merge, keeping ${names.owner}'s meaning and key words, short plain points, at most ${STRATEGY_MAX.toLocaleString('en-GB')} characters. Empty text clears it (only when they say so).`,
+    description: `Record ${names.owner}'s standing strategy for a business or the whole group: the direction they state, meant to guide future work rather than one job. Put each point where it belongs: values, vision or strategy here (each given part replaces that part, parts left out stay); measurable aims as goals (goal_set); the numbers checked weekly in the scorecard (scorecard_set); a rule about how one job is done with rule_set (one rule at a time, under the process step it governs). It is the one home for it: shown on that workspace's page (the Group's page for the whole group, a line on the Overview's card) and every project page of that business, and given to every task, chat and Ask run in that business. Memory and rulebooks point here instead of keeping a copy. text = the WHOLE standing strategy after the change: read strategy_get first and merge, keeping ${names.owner}'s meaning and key words, short plain points, at most ${STRATEGY_MAX.toLocaleString('en-GB')} characters. Empty text clears it (only when they say so).`,
     inputSchema: {
       brand: z.string().describe(`One of the brands ${brandNames(db).join(', ')} (name or key), or "group" for every business. ${PROJECT_NOT_BRAND} A project's name is refused here: write its brand's strategy.`),
       values: z.string().optional().describe(`Its values: what this business always does and never does, plain do/don't points that apply to all its work and "hurt" (cost us business if needed). The whole part after the change, at most ${PART_MAX.values.toLocaleString('en-GB')} characters. Rules about how one job is done belong in rules, not here.`),
-      rules: z.string().optional().describe(`Its working rules: ${names.owner}'s rulings on how particular jobs are done, word for word with their dates, each under a heading naming the process step it governs (e.g. "SEO > Link building"). The whole part after the change, at most ${PART_MAX.rules.toLocaleString('en-GB')} characters; read strategy_get first and merge.`),
+      rules: z.string().optional().describe(`All its working rules at once, replacing every rule: a heading line naming each process step (e.g. "SEO > Link building"), its rules under it one per line starting "- ". For adding, changing or removing one rule use rule_set instead, which leaves the others untouched. No overall limit; one rule at most ${RULE_MAX.toLocaleString('en-GB')} characters.`),
       vision: z.string().optional().describe(`Its vision: where the business ends up long term, 1-3 plain sentences, at most ${PART_MAX.vision} characters. Rarely changes.`),
       strategy: z.string().optional().describe(`Its strategy: the few deliberate choices that get it there (who it serves, how it wins), short points, at most ${PART_MAX.strategy.toLocaleString('en-GB')} characters. Not goals: those are goal_set.`),
       text: z.string().optional().describe(`Standing notes not yet sorted into the parts above (the older free text): the whole notes after the change, at most ${STRATEGY_MAX.toLocaleString('en-GB')} characters; "" clears them once every point has been sorted. Left out: unchanged.`),
@@ -628,6 +632,23 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
     const r = setStrategy(db, a);
     tasks.broadcast?.('projects');
     return { ...r, shown_at: `/w/${r.strategy?.slug || 'group'}` };
+  }));
+
+  server.registerTool('rule_set', {
+    description: `Add, change or remove ONE working rule of a business or the whole group: ${names.owner}'s ruling on how a particular job is done, word for word with its date, under the process step it governs. Every other rule stays exactly as it is. Add: step + text. Change: id + the new text and/or step. Remove: id + remove. strategy_get(brand) lists the rules with their ids in rule_list. Shown on that workspace's page with its strategy and given to every run in that business. Working rules have no overall limit.`,
+    inputSchema: {
+      brand: z.string().describe(`One of the brands ${brandNames(db).join(', ')} (name or key), or "group" for every business.`),
+      step: z.string().optional().describe(`The process step the rule governs, as a heading "Function > Step" (e.g. "Link building > Send free link asks and follow-ups"); an existing heading is matched ignoring case and spacing. At most ${STEP_MAX} characters. Required to add.`),
+      text: z.string().optional().describe(`The rule itself, one ruling on one line: ${names.owner}'s words kept, with its date. At most ${RULE_MAX.toLocaleString('en-GB')} characters. Required to add.`),
+      id: z.number().optional().describe('The rule to change or remove (from rule_list); left out = a new rule'),
+      remove: z.boolean().optional().describe('Remove the rule given by id'),
+      owner_words: z.string().optional().describe(`${names.owner}'s words that led to this change, verbatim (kept in its history)`),
+      via: z.string().optional().describe('Where they said it, e.g. "Ask box", "task SC-12"'),
+    },
+  }, wrap('rule_set', (a) => {
+    const r = setRule(db, a);
+    tasks.broadcast?.('projects');
+    return { ...r, shown_at: `/w/${getStrategy(db, strategyScope(db, a.brand).brand_id)?.slug || 'group'}` };
   }));
 
   const goalWorkspace = (brand) => strategyScope(db, brand, { write: true });
