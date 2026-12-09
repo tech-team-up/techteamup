@@ -73,6 +73,7 @@ function fakeOpenCode() {
       res.write(`data: ${JSON.stringify({ type: 'server.connected', properties: {} })}\n\n`);
       st.clients.add(res);
       req.on('close', () => st.clients.delete(res));
+      st.onConnect?.();
       return;
     }
     if (p === '/mcp' && req.method === 'GET') return json(200, st.mcp);
@@ -251,6 +252,34 @@ test("a run: the rules go as OpenCode's system prompt, never as the owner's word
   await a.streamRun(runId, (e) => late.push(e), new AbortController().signal, events.at(-1).seq);
   assert.equal(late[0].event, 'run.completed');
   assert.ok(late[0].seq > events.at(-1).seq);
+});
+
+test('a run that ends the moment the stream connects still gives its steps and words before its end', async (t) => {
+  const oc = await fakeOpenCode();
+  t.after(oc.close);
+  const a = make(oc.url);
+  const id = 'ttu-task-race';
+  await a.createSession('T', { id });
+  oc.st.hold = true;
+  const runId = await a.startRun({ input: 'Please check prices', sessionId: id, instructions: '' });
+  // The run ends just after the stream is connected and before its first check reads the session:
+  // its events are on the stream, and the session already reads completed.
+  oc.st.onConnect = () => {
+    oc.st.onConnect = null;
+    oc.release(oc.st.prompts[0].sid);
+  };
+  const events = [];
+  await a.streamRun(runId, (e) => events.push(e), new AbortController().signal);
+  assert.deepEqual(events.map((e) => e.event), ['tool.started', 'tool.completed', 'message.delta', 'run.completed']);
+  assert.equal(events[0].tool, 'bash');
+  assert.equal(events[0].preview, '{"command":"echo hi"}');
+  assert.equal(events[2].delta, 'Done: Please check prices');
+  assert.equal(events[3].output, 'Done: Please check prices');
+  assert.ok(events.every((e, i) => Number.isInteger(e.seq) && (i === 0 || e.seq > events[i - 1].seq) && e.timestamp > 1e9));
+  // Reopened after all of them were had: only the end.
+  const after = [];
+  await a.streamRun(runId, (e) => after.push(e), new AbortController().signal, events.at(-1).seq);
+  assert.deepEqual(after.map((e) => e.event), ['run.completed']);
 });
 
 test('Stop ends the running turn as cancelled; Send now reaches a busy turn and is refused once it has ended', async (t) => {
