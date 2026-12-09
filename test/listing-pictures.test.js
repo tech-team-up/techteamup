@@ -184,8 +184,9 @@ test("a helper's brief naming another task's picture does not put it on the card
 // And a task's own pictures must survive being listed later: a file its own calls wrote, or one in a
 // folder it made, counts even when only a listing or a look names it.
 
-async function world2(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-pics-x9')); // never reads as a task's folder (see refsIn)
+async function world2(t, { under = '' } = {}) {
+  const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-pics-x9')), under); // never reads as a task's folder (see refsIn)
+  fs.mkdirSync(root, { recursive: true });
   const shot = async (rel, background) => {
     const p = path.join(root, rel);
     fs.mkdirSync(path.dirname(p), { recursive: true });
@@ -377,6 +378,35 @@ test("a task's own pictures stay when its agent only listed or looked at them af
     out('c4', 'terminal', listed, 8),
   ]);
   assert.deepEqual(strip(ctx, files, t4.ref), ['f-toast2.png']);
+});
+
+test("a task's own pictures stay when a random folder name above them reads like a task's ref", async (t) => {
+  // A scratch folder made with a random name (a name like ttu-testrun.ab1234, Python's tmpxy_ab123)
+  // can hold a word shaped like a ref (AB-1234) that is no task at all. A task listing the pictures it
+  // made there lost them from its card, as though they were that 'task's': only a task that exists
+  // owns a folder.
+  const { root, shot, ctx } = await world2(t, { under: 'tmp/ttu-testrun.ab1234' });
+  const task = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: 'Affiliate screenshots', brief: 'b', start: false });
+  const other = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: 'Client report', brief: 'b', start: false });
+  const taskRow = getTaskRow(ctx.db, task.ref);
+  const run = path.join(root, 'affiliates', 'run');
+  await shot('affiliates/run/s001.png', '#1d4ed8');
+  await shot('affiliates/run/sc1.png', '#15803d');
+  // What it made in a real task's scratch folder (the other task's) is that task's, listed or not.
+  const theirsDir = path.join(path.dirname(path.dirname(root)), 'tmp', other.ref.toLowerCase().replace('-', ''), 'out');
+  fs.mkdirSync(theirsDir, { recursive: true });
+  const theirs = path.join(theirsDir, 'p01.png');
+  await sharp({ create: { width: 40, height: 30, channels: 3, background: '#0f766e' } }).png().toFile(theirs);
+  const f2 = createFiles({ db: ctx.db, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-pics-s-')), fetcher: localFetcher({ roots: [path.dirname(path.dirname(root))] }), log: quiet });
+  const messages = [
+    { role: 'user', content: 'Screenshot the affiliate dashboards', timestamp: ts(0) },
+    call('c1', 'terminal', { command: `mkdir -p ${run} ${theirsDir} && node shoot.mjs ${run} ${theirsDir} 2>&1 | tail -1` }, 1),
+    out('c1', 'terminal', 'done: 3 pages', 2),
+    call('c2', 'terminal', { command: `ls -la ${run}/* ${theirsDir}/*` }, 3),
+    out('c2', 'terminal', [path.join(run, 's001.png'), path.join(run, 'sc1.png'), theirs].join('\n'), 4),
+  ];
+  await updateStrip({ db: ctx.db, adapter: ctx.adapter, files: f2 }, taskRow, messages);
+  assert.deepEqual(strip(ctx, f2, task.ref).sort(), ['s001.png', 'sc1.png'], "its own pictures under the random name stay; the other task's folder stays that task's");
 });
 
 test("a file in another task's scratch folder that a tool printed is that task's, and is never taken", async (t) => {

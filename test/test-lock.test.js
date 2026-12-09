@@ -24,28 +24,46 @@ test('npm test goes through the machine-wide test lock', () => {
   assert.match(pkg.scripts.test, /^scripts\/test-lock\.sh node --test /);
 });
 
-test('three test runs started together run one after the other', { skip: !hasFlock && 'no flock on this machine' }, async () => {
+test('test runs started while one is going wait their turn, say so, and run one after the other', { skip: !hasFlock && 'no flock on this machine' }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-testlock-'));
+  // Polls until cond() holds; a run that never gets there fails the test rather than hanging it.
+  const until = async (cond, what) => {
+    for (const end = Date.now() + 20_000; !cond(); ) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  const log = () => (fs.existsSync(path.join(dir, 'log')) ? fs.readFileSync(path.join(dir, 'log'), 'utf8') : '');
   try {
     const env = ownLock(dir);
-    const run = (name) =>
+    const err = {};
+    const run = (name, script) =>
       new Promise((resolve, reject) => {
-        const script = `echo "${name} start" >> log; sleep 0.5; echo "${name} end" >> log`;
         const p = spawn(wrapper, ['sh', '-c', script], { cwd: dir, env, stdio: ['ignore', 'ignore', 'pipe'] });
-        let err = '';
-        p.stderr.on('data', (d) => (err += d));
+        err[name] = '';
+        p.stderr.on('data', (d) => (err[name] += d));
         p.on('error', reject);
-        p.on('exit', (code) => (code === 0 ? resolve(err) : reject(new Error(`${name} exit ${code}: ${err}`))));
+        p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${name} exit ${code}: ${err[name]}`))));
       });
-    const errs = await Promise.all([run('a'), run('b'), run('c')]);
-    const rows = fs.readFileSync(path.join(dir, 'log'), 'utf8').trim().split('\n').map((l) => l.split(' '));
+    const step = (name) => `echo "${name} start" >> log; sleep 0.2; echo "${name} end" >> log`;
+    // The first run holds the lock until the test lets it go, so the two started after it are sure to
+    // find the lock taken however fast or slow the machine is (no race on who checks in first).
+    const a = run('a', `echo "a start" >> log; while [ ! -e go ]; do sleep 0.02; done; echo "a end" >> log`);
+    await until(() => log().includes('a start'), 'the first run to start');
+    const rest = [run('b', step('b')), run('c', step('c'))];
+    await until(() => /Waiting for another test run/.test(err.b) && /Waiting for another test run/.test(err.c), 'both later runs to say they are waiting');
+    assert.equal(log(), 'a start\n', 'neither later run started while the first was going');
+    fs.writeFileSync(path.join(dir, 'go'), '');
+    await Promise.all([a, ...rest]);
+    const rows = log().trim().split('\n').map((l) => l.split(' '));
     assert.equal(rows.length, 6);
     // each run's start is followed directly by its own end: none started while another was going
     for (let i = 0; i < 6; i += 2) assert.deepEqual([rows[i][1], rows[i + 1][1], rows[i + 1][0]], ['start', 'end', rows[i][0]]);
+    assert.deepEqual(rows.map((r) => r[0]).filter((_, i) => i % 2 === 0).slice(0, 1), ['a']);
     assert.equal(new Set(rows.map((r) => r[0])).size, 3);
-    // a run that had to queue said so, so a run sitting still is not mistaken for a hang (a run that
-    // checks in the instant between two others queues without the message)
-    assert.ok(errs.some((e) => /Waiting for another test run/.test(e)), errs.join('|'));
+    // a run that had to queue said so, so a run sitting still is not mistaken for a hang; one that
+    // got the lock straight away said nothing
+    assert.doesNotMatch(err.a, /Waiting for another test run/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -81,7 +99,8 @@ test('each run gets its own scratch folder as TMPDIR, removed when the run ends'
     assert.equal(r.status, 0, r.stderr);
     const runTmp = r.stdout.trim();
     assert.equal(path.dirname(runTmp), dir);
-    assert.match(path.basename(runTmp), /^ttu-testrun\./);
+    // one word with the random part glued on, so it can never read as a task's folder (refsIn)
+    assert.match(path.basename(runTmp), /^ttu-testrun[A-Za-z0-9]{6}$/);
     assert.equal(fs.existsSync(runTmp), false, 'the run folder is removed');
     assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('ttu-testrun')), []);
   } finally {

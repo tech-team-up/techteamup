@@ -574,8 +574,8 @@ function transcriptParser({ cron = false, lite = false } = {}) {
     // Each as a whole parse gives it: what a call wrote comes last, and a call that failed after it was
     // worked out has none.
     const out = entries.map(({ writes, ...e }) => ({ ...e, ...(e.files ? { files: e.files.map((f) => ({ ...f })) } : {}), ...(writes && !e.error ? { writes } : {}) }));
-    // Never for a file in a folder named after a task: the task's own is already shown (ownFolder),
-    // and another task's folder is that task's work, whoever listed it.
+    // A file in another task's folder is that task's work, whoever listed it: what shows or records
+    // a file leaves those out (otherFolderTask), as only the database knows which folders are tasks'.
     if (!lite) unlookMade(out.filter((e) => e.kind === 'call').flatMap((e) => e.files || []), made);
     if (brief && briefAt >= 0) out[briefAt].brief = true;
     return out;
@@ -686,12 +686,16 @@ export function madeIn(entries) {
 
 // A file a call only looked at is the task's after all when the task made it (a card
 // must never lose the task's own pictures because its agent only listed them afterwards).
+// A ref-shaped word in its path is no reason to keep it out: a random folder name (mktemp's
+// ttu-testrun.ab1234) reads as AB-1234, a task that doesn't exist. Whether a folder really is
+// another task's needs the database, and the places that record or show a file check that
+// (otherFolderTask), so a file made in another task's folder still goes to that task.
 // Changes the entries in place; returns how many it took back.
 export function unlookMade(files, made, { skip = () => false } = {}) {
   let n = 0;
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
-    if (f.looked && f.type === 'path' && !skip(f) && !refsIn(f.path).length && madeHere(made, f.path, { viewed: !!f.viewed })) {
+    if (f.looked && f.type === 'path' && !skip(f) && madeHere(made, f.path, { viewed: !!f.viewed })) {
       delete f.looked;
       f.made = true;
       n++;

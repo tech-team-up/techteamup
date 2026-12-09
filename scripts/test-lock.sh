@@ -26,7 +26,10 @@ export TTU_TEST_LOCK_HELD=1
 if ! flock -n -o "$lock" true; then
   echo "Waiting for another test run on this machine to finish (lock $lock)..." >&2
 fi
-run_tmp=$(mktemp -d "${TMPDIR:-/tmp}/ttu-testrun.XXXXXX") || exec flock -o "$lock" "$@"
+# The random part is glued to the name (no dot or dash before it), so the folder can never read as a
+# task's scratch folder named after its ref (ttu-testrun.ab1234 read as task AB-1234, src/timeline.js
+# refsIn) and change what the tests under it see.
+run_tmp=$(mktemp -d "${TMPDIR:-/tmp}/ttu-testrunXXXXXX") || exec flock -o "$lock" "$@"
 trap 'rm -rf "$run_tmp"' EXIT
 # The run goes in the background so a signal to this script reaches it at once (a shell waiting on
 # a foreground command defers its traps until that command ends): INT or TERM is passed on as TERM,
