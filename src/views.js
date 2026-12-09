@@ -866,6 +866,68 @@ const isDecision = (t) => (t.status === 'needs_you' && !!(t.context || t.action 
 
 // Ready for review: what the request was for and how that is achieved, then what was delivered.
 const reviewText = (t) => [t.purpose ? `**What it was for**\n${t.purpose}` : '', t.result ? `**Result**\n${t.result}` : ''].filter(Boolean).join('\n\n');
+
+// The note on a Working or Waiting task's card: the context the assistant sent with that status,
+// shown until a newer one replaces it (then it goes into the conversation, below).
+const noteLabel = (shown) => `Latest note${shown?.noteAt ? ` · ${timeTag(shown.noteAt, { cls: 'tm' })}` : ''}`;
+const noteCard = (t, shown, resolve) =>
+  t.context && ['working', 'waiting'].includes(t.status) ? `<section class="know k-note note-card"><p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}</section>` : '';
+// Every earlier summary, newest first, folded under the one showing now.
+const summaryLog = (shown) => {
+  const rows = shown?.summaries || [];
+  if (!rows.length) return '';
+  return `<details class="sum-log"><summary><span>Earlier summaries (${rows.length})</span>${I.chevron}</summary><ol>${rows.map((r) => `<li>${timeTag(r.shown_at, { cls: 'tm' })} ${esc(r.text)}</li>`).join('')}</ol></details>`;
+};
+
+// What the page showed and later replaced, back in the conversation at the time it ended (taskView,
+// from decisions and shown.js): a card with how it ended, an earlier note, an earlier result. The
+// newest card that went unanswered and the newest earlier note show open, since the owner may have
+// been reading them when they went; the rest fold to their first line and open with a tap.
+const MOVED = { working: 'went back to Working', waiting: 'went to Waiting', review: 'was sent for review', done: 'was approved to Done', replaced: 'got a new card in its place', needs_you: 'got a new card in its place' };
+const movedOn = (st) => MOVED[st] || 'moved on';
+const oneLine = (s, n = 160) => {
+  const t = plainText(s || '');
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+function cardEnd(d) {
+  if (d.via === 'standing approval') return `Approved by a standing approval: ${d.answer || d.action}`;
+  if (d.outcome === 'accepted') return d.action ? `Approved: ${d.answer || d.action}` : `Answer: ${d.answer}`;
+  if (d.outcome === 'took_over') return 'Taken over: "I\'ll do it"';
+  if (d.outcome === 'replied') return `Reply: ${oneLine(d.reply)}`;
+  if (d.outcome === 'answered') return d.reply ? `Answer: ${oneLine(d.reply)}` : 'Answered in the conversation';
+  if (d.via === 'settled' || d.ended_status === 'settled') return `Settled: ${oneLine(d.reply)}`;
+  return `Not answered: the task ${movedOn(d.ended_status)}`;
+}
+const pastOptions = (d) => {
+  let opts;
+  try {
+    opts = JSON.parse(d.options || '[]');
+  } catch {
+    opts = [];
+  }
+  return d.action ? `Button: ${d.action}` : Array.isArray(opts) && opts.length ? `Answers offered: ${opts.join(' · ')}` : '';
+};
+const pastItem = (cls, open, head, line, end, body) =>
+  `<li class="t-sys t-past ${cls}"><details${open ? ' open' : ''}><summary><span class="past-head"><span class="past-what">${head}</span>${line ? `<span class="past-line">${esc(line)}</span>` : ''}<span class="past-end">${end}</span></span>${I.chevron}</summary><div class="past-body">${body}</div></details></li>`;
+export function pastEntries(cards = [], shown = null, resolve = null) {
+  const lastOpenCard = [...cards].reverse().find((d) => d.outcome === 'superseded');
+  const notes = shown?.notes || [];
+  const out = cards.map((d) => ({
+    ts: d.answered_at || d.asked_at,
+    html: pastItem('t-past-card', d === lastOpenCard && d === cards.at(-1), `Card from ${timeTag(d.asked_at, { cls: 'tm' })}`, oneLine(d.needs, 300), `${esc(cardEnd(d))}${sep(d.answered_at)}`,
+      `${d.context ? `<div class="past-ctx">${richText(d.context, resolve)}</div>` : ''}${pastOptions(d) ? `<p class="past-opts">${esc(pastOptions(d))}</p>` : ''}`),
+  }));
+  notes.forEach((r, i) => out.push({
+    ts: r.ended_at,
+    html: pastItem('t-past-note', i === notes.length - 1, `Note on the card from ${timeTag(r.shown_at, { cls: 'tm' })}`, '', `${r.ended_status === r.status ? 'Replaced by a newer note' : `Taken off when the task ${movedOn(r.ended_status)}`}${sep(r.ended_at)}`, `<div class="past-ctx">${richText(r.text, resolve)}</div>`),
+  }));
+  for (const r of shown?.results || []) out.push({
+    ts: r.ended_at,
+    html: pastItem('t-past-result', false, `Earlier result from ${timeTag(r.shown_at, { cls: 'tm' })}`, oneLine(r.text), `Replaced${sep(r.ended_at)}`, `<div class="past-ctx">${richText(r.text, resolve)}</div>`),
+  });
+  return out;
+}
+
 // The owner's two answers: Approve (the task is Done) or Not done (opens the message box with
 // "Not done: " to say what is missing; sending it puts the task back to Working).
 const reviewForm = (t) =>
@@ -1213,7 +1275,7 @@ function callUseHtml(u) {
 }
 const minsOf = (s) => (s < 60 ? `${Math.round(s)}s` : `${(s / 60).toFixed(1)} min`);
 
-export function taskTop(t, { running, options, hasFiles = false, back = '/', usage = null, slot = null, workers = [], resolve = null, people = null }) {
+export function taskTop(t, { running, options, hasFiles = false, back = '/', usage = null, slot = null, workers = [], resolve = null, people = null, shown = null }) {
   const dFiles = decisionFiles(t, resolve);
   const line = t.status === 'needs_you' ? t.needs : t.status === 'done' ? t.result || t.summary : doneExceptLine(t) || t.summary;
   const full = [
@@ -1222,6 +1284,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
     t.status === 'needs_you' && t.needs ? `<p class="call">${richText(t.needs)}</p>` : '',
     t.status === 'done' && t.result ? `<div class="result">${richText(t.result)}</div>` : t.status === 'done' && t.summary && !t.result ? `<p>${richText(t.summary)}</p>` : '',
     t.status === 'done' && t.purpose ? `<p class="purpose"><b>What it was for</b>\n${richText(t.purpose)}</p>` : '',
+    summaryLog(shown),
   ].join('');
   // Someone looking who isn't its owner (or an admin) sees what waits on the owner, without the owner's buttons.
   const otherOwner = people && !people.canChange && (t.status === 'needs_you' || t.status === 'review') ? people.owner?.label || names.owner : '';
@@ -1253,12 +1316,12 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${
     t.status === 'review'
       ? // Ready for review: the summary, what it was for and the result (first lines; Show all), then Approve / Not done.
-        `<div class="decide-box k-review"><section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}</section>${dFiles}${reviewForm(t)}${snoozeForm(t)}</div>`
+        `<div class="decide-box k-review"><section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${reviewForm(t)}${snoozeForm(t)}</div>`
       : isDecision(t)
       ? // A decision: what's needed, the summary, the context (long context shows its first lines), then the answers.
-        `<div class="decide-box k-needs_you">${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${richText(t.needs, resolve)}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}</section>${dFiles}${answerForm(t, options)}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
+        `<div class="decide-box k-needs_you">${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${richText(t.needs, resolve)}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${answerForm(t, options)}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
       : `${t.status === 'needs_you' && options.length ? '<div class="decide-box k-needs_you">' : ''}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
-  ${t.status === 'needs_you' && options.length ? `${dFiles}${answerForm(t, options)}${snoozeForm(t)}</div>` : ''}`
+  ${t.status === 'needs_you' && options.length ? `${dFiles}${answerForm(t, options)}${snoozeForm(t)}</div>` : ''}${noteCard(t, shown, resolve)}`
   }${t.status === 'needs_you' && !isDecision(t) && !options.length ? snoozeForm(t) : ''}
   ${liveBrowser(t)}`;
 }
@@ -1693,11 +1756,11 @@ export function queueHtml(queued, { running = false, resolve = null, held = [], 
 
 // The task fills the screen: pinned header, a thread that opens at its latest
 // message (bottom-anchored scroll), and the composer.
-export function taskDetail({ task, running, going = 0, options, queued, mayChange = null, held = [], later = [], items, labelling, error, retry = false, workers = [], checks = [], resolve = null, requestFiles = [], hasFiles = false, back = '/', top = null, chat = false, usage = null, slot = null, people = null, calls = '' }) {
+export function taskDetail({ task, running, going = 0, options, queued, mayChange = null, held = [], later = [], items, labelling, error, retry = false, workers = [], checks = [], resolve = null, requestFiles = [], hasFiles = false, back = '/', top = null, chat = false, usage = null, slot = null, people = null, calls = '', shown = null }) {
   // A task a person works: its box writes on the task, not to the agent.
   const toWho = people?.worker?.type === 'person' ? (people.isWorker ? `Write to ${people.owner?.label || 'the owner'}` : `Write to ${people.worker.name}`) : `Message ${names.assistant}`;
   return `<div class="task${isDecision(task) ? ' has-decision' : ''}${chat ? ' chatview' : ''}" data-task-root data-ref="${esc(task.ref)}">
-  <header class="task-top" data-part="top">${top ?? taskTop(task, { running, options, hasFiles, back, usage, slot, workers, resolve, people })}</header>
+  <header class="task-top" data-part="top">${top ?? taskTop(task, { running, options, hasFiles, back, usage, slot, workers, resolve, people, shown })}</header>
   <div class="qrun" data-qrun hidden><span class="qrun-n" data-qrun-n></span><button type="button" class="btn link" data-skip>Skip for now ${I.chevron}</button><button type="button" class="btn link" data-next hidden>Next ${I.chevron}</button></div>
   <div class="task-scroll" data-scroll><div class="task-flow">
     <p class="warn" data-part="err"${error ? '' : ' hidden'}${error && retry ? ' data-retry' : ''}>${esc(error || '')}</p>

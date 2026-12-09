@@ -76,12 +76,13 @@ test('the app\'s own moves (system) are not held to the declaration', async (t) 
   assert.equal(getTask(db, 'SC-1').status, 'waiting');
 });
 
-test("a context sent with Waiting is said to be dropped, so it isn't re-posted as a note", async (t) => {
-  const { tasks } = await fixture(t);
+test('a context sent with Waiting is kept as the latest note on the card', async (t) => {
+  const { db, tasks } = await fixture(t);
   const r = tasks.update('SC-1', wait({ ...WAIT(), waiting_on: 'Jordan at Acme Supplies', context: 'Full record of the two emails' }));
-  assert.match(r.context_not_kept, /context only goes with needs_you, so it was not saved/);
-  const r2 = tasks.update('SC-1', { status: 'waiting', summary: 'x', check_at: iso(H) });
-  assert.equal(r2.context_not_kept, undefined);
+  assert.equal(r.context, 'Full record of the two emails');
+  assert.equal(r.context_not_kept, undefined);
+  tasks.update('SC-1', { status: 'waiting', summary: 'x', check_at: iso(H) });
+  assert.equal(getTask(db, 'SC-1').context, 'Full record of the two emails', 'a later update without context leaves it');
 });
 
 test('a note on a Waiting task leaves it Waiting (it used to flip it to Working)', async (t) => {
