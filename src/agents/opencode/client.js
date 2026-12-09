@@ -432,10 +432,12 @@ export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch,
     },
     // The run's events from OpenCode's event stream, for its session only, ending with run.<status>.
     // OpenCode does not number its events, so seq is a clock-based number that only goes up: a
-    // reopened stream carries on after afterSeq, and what happened while it was closed is read from
-    // the stored conversation.
+    // reopened stream carries on after afterSeq. A run that has ended by the time the stream is
+    // connected gives its steps and words after afterSeq from the stored conversation, then its end:
+    // the stream's own events for it may already have gone by (it can end between the stream
+    // connecting and the first check), and the stored conversation holds every one of them.
     async streamRun(runId, onEvent, signal, afterSeq = -1) {
-      const { sid } = parseRun(runId);
+      const { sid, tag } = parseRun(runId);
       if (!base) throw Object.assign(new Error('No agent connected yet'), { unreachable: true });
       const res = await fetchImpl(`${base}/event`, { headers: { ...headers, Accept: 'text/event-stream' }, signal, redirect: 'error' });
       if (!res.ok || !res.body) throw Object.assign(new Error(`OpenCode events -> ${res.status}`), { status: res.status === 404 ? 500 : res.status });
@@ -452,11 +454,47 @@ export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch,
       const words = new Map(); // text part id -> { text, ended }
       const tools = new Map(); // callID -> status sent
       let ended = false;
-      const end = async () => {
+      // The ended run's steps and words after afterSeq, as the stream would have given them.
+      const replay = async () => {
+        const span = runSpan(await readSession(sid), tag) || [];
+        const since = Number(afterSeq);
+        const at = (ms, fallback) => (Number.isFinite(ms) ? ms : fallback);
+        for (const { info, parts = [] } of span) {
+          if (info.role !== 'assistant') continue;
+          const made = at(info.time?.created, 0);
+          const said = [];
+          for (const part of parts) {
+            if (part.type === 'tool') {
+              const s = part.state || {};
+              if (s.status !== 'running' && s.status !== 'completed' && s.status !== 'error') continue;
+              const start = at(s.time?.start, made);
+              if (start > since) {
+                const preview = s.input && Object.keys(s.input).length ? JSON.stringify(s.input) : s.title || '';
+                emit({ event: 'tool.started', tool: toolOf(part.tool), preview: String(preview).slice(0, 300) }, start);
+              }
+              const done = at(s.time?.end, start);
+              if ((s.status === 'completed' || s.status === 'error') && done > since) {
+                emit({ event: 'tool.completed', tool: toolOf(part.tool), ...(s.status === 'error' ? { error: String(s.error || '').slice(0, 300) } : {}) }, done);
+              }
+            } else if (part.type === 'text' && !part.synthetic && !part.ignored && part.text) {
+              const when = at(part.time?.end, at(part.time?.start, made));
+              if (when > since) {
+                emit({ event: 'message.delta', delta: part.text }, when);
+                said.push(part.text);
+              }
+            } else if (part.type === 'step-finish' && part.reason === 'tool-calls') {
+              // Words said before this step's tools: said between steps.
+              for (const text of said.splice(0)) emit({ event: 'message.interim', text, already_streamed: true });
+            }
+          }
+        }
+      };
+      const end = async ({ fromStore = false } = {}) => {
         if (ended) return true;
         const r = await getRun(runId).catch(() => null);
         if (!r || !['completed', 'failed', 'cancelled', 'interrupted'].includes(r.status)) return false;
         ended = true;
+        if (fromStore) await replay().catch((e) => log.error(`OpenCode replay ${runId}: ${e.message}`));
         emit({ event: `run.${r.status}`, ...(r.error ? { error: r.error } : {}), ...(r.output ? { output: r.output } : {}) });
         return true;
       };
@@ -545,10 +583,11 @@ export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch,
           } catch {
             continue;
           }
-          // Once connected, a run that already ended says so at once.
+          // Once connected, a run that already ended gives what it did from the stored conversation
+          // and says so at once.
           if (!checked) {
             checked = true;
-            if (await end()) return;
+            if (await end({ fromStore: true })) return;
           }
           if (await handle(e)) return;
         }
