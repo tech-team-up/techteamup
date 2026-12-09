@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
-import { getStrategy, GROUP, listStrategies, setStrategy, strategiesFor, strategyHistory, strategyScope, STRATEGY_MAX } from '../src/strategy.js';
+import { getStrategy, GROUP, listStrategies, RULE_MAX, setRule, setStrategy, setupStrategy, strategiesFor, strategyHistory, strategyScope, STRATEGY_MAX } from '../src/strategy.js';
 import { intakeInstructions, createAsk } from '../src/ask.js';
 import { runInstructions } from '../src/tasks.js';
 import { quiet, setup, until } from './helpers.js';
@@ -216,4 +216,85 @@ test("a site by its display name finds the brand of the project named by its add
   // A plain name with no address on either side still needs its exact project.
   assert.throws(() => strategyScope(db, "Harbour Tech"), /No brand called/);
   assert.throws(() => strategyScope(db, "Other"), /No brand called "Other"/);
+});
+
+// Working rules are held one per row: one change never rewrites the others, and there is no overall
+// limit (the group's rules filled an 8,000-character text and rulings had to wait for room).
+test('working rules: old text moves into rows word for word, once', async () => {
+  const { db, tasks } = setup();
+  tasks.stop();
+  const old = 'Link building > Send free link asks\n- Swaps OK: random (2 Dec)\n- Stay safe\n\nReports > Weekly\n- Headline first';
+  const brandId = db.prepare("SELECT id FROM brands WHERE key = 'SC'").get().id;
+  db.prepare("INSERT INTO strategies (brand_id, text, rules_text, via, updated_at) VALUES (?, '', ?, 'x', 1)").run(brandId, old);
+  setupStrategy(db);
+  const s = getStrategy(db, brandId);
+  assert.equal(s.rules, old);
+  assert.deepEqual(s.rule_list.map((r) => r.step), ['Link building > Send free link asks', 'Link building > Send free link asks', 'Reports > Weekly']);
+  assert.equal(db.prepare('SELECT rules_text FROM strategies WHERE brand_id = ?').get(brandId).rules_text, '');
+  setupStrategy(db);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM strategy_rules').get().n, 3);
+});
+
+test('rule_set adds, changes, moves and removes one rule and leaves the rest as they were', () => {
+  const { db, tasks } = setup();
+  tasks.stop();
+  setStrategy(db, { brand: 'group', values: '- Evidence-led.', rules: 'Reports > Weekly\n- Headline first\n\nLinks > Asks\n- Stay safe' });
+  const before = getStrategy(db, GROUP);
+  const [a, b] = before.rule_list;
+  const add = setRule(db, { brand: 'group', step: 'reports  >  weekly', text: '- No fluff (9 Dec)', owner_words: 'no fluff', via: 'task X-1' });
+  // An existing heading is matched ignoring case and spacing; the new rule sits with its step.
+  assert.equal(add.rule.step, 'Reports > Weekly');
+  assert.equal(getStrategy(db, GROUP).rules, 'Reports > Weekly\n- Headline first\n- No fluff (9 Dec)\n\nLinks > Asks\n- Stay safe');
+  assert.equal(getStrategy(db, GROUP).values, '- Evidence-led.');
+  assert.equal(strategyHistory(db, GROUP)[0].owner_words, 'no fluff');
+  assert.match(strategyHistory(db, GROUP)[0].rules, /No fluff/);
+  setRule(db, { brand: 'group', id: b.id, text: 'Stay safe, but aggressive' });
+  setRule(db, { brand: 'group', id: a.id, step: 'Links > Asks' });
+  assert.equal(getStrategy(db, GROUP).rules, 'Reports > Weekly\n- No fluff (9 Dec)\n\nLinks > Asks\n- Stay safe, but aggressive\n- Headline first');
+  setRule(db, { brand: 'group', id: a.id, remove: true });
+  const after = getStrategy(db, GROUP);
+  assert.deepEqual(after.rule_list.map((r) => r.id), [add.rule.id, b.id]);
+  // Refusals say what to do and save nothing.
+  assert.throws(() => setRule(db, { brand: 'group', id: 9999, text: 'x' }), /No rule 9999 .*rule_list.*Nothing was saved/);
+  assert.throws(() => setRule(db, { brand: 'group', step: 'Links > Asks', text: 'one\ntwo' }), /One rule per call/);
+  assert.throws(() => setRule(db, { brand: 'group', step: 'Links > Asks', text: 'Stay safe, but aggressive' }), /already there/);
+  assert.throws(() => setRule(db, { brand: 'group', step: 'Links > Asks', text: 'x'.repeat(RULE_MAX + 1) }), /at most 1,500/);
+  assert.throws(() => setRule(db, { brand: 'group', text: 'no step' }), /needs its step/);
+  assert.throws(() => setRule(db, { brand: 'Sample Co', id: b.id, remove: true }), /No rule .* in Sample Co/);
+  assert.equal(getStrategy(db, GROUP).rules, after.rules);
+});
+
+test('whole rules text has no overall limit and keeps the ids of unchanged rules', () => {
+  const { db, tasks } = setup();
+  tasks.stop();
+  const long = Array.from({ length: 40 }, (_, i) => `Step ${i} > Do it\n- ${'Rule words '.repeat(30)}${i}`).join('\n\n');
+  assert.ok(long.length > 12000);
+  setStrategy(db, { brand: 'SC', rules: long });
+  const s = getStrategy(db, db.prepare("SELECT id FROM brands WHERE key = 'SC'").get().id);
+  assert.equal(s.rules, long);
+  const first = s.rule_list[0].id;
+  setStrategy(db, { brand: 'SC', rules: `${long}\n\nNew > Step\n- Added` });
+  const s2 = getStrategy(db, s.brand_id);
+  assert.equal(s2.rule_list[0].id, first);
+  assert.equal(s2.rule_list.length, 41);
+  assert.throws(() => setStrategy(db, { brand: 'SC', rules: '- a rule with no heading' }), /no heading above it.*Nothing was saved/);
+  assert.equal(getStrategy(db, s.brand_id).rule_list.length, 41);
+});
+
+test('rule_set over MCP, rule ids from strategy_get, and every run still reads the rules', async (t) => {
+  const c = await serve(t);
+  const add = await callTool(c.base, 'rule_set', { brand: 'group', step: 'Links > Asks', text: 'One link per article (9 Dec)', owner_words: 'one link', via: 'task X-1' });
+  assert.equal(add.isError, false);
+  assert.equal(add.data.rule.text, 'One link per article (9 Dec)');
+  const got = await callTool(c.base, 'strategy_get', { brand: 'group' });
+  assert.deepEqual(got.data.strategy.rule_list, [{ id: add.data.rule.id, step: 'Links > Asks', text: 'One link per article (9 Dec)' }]);
+  const all = await callTool(c.base, 'strategy_get', {});
+  assert.equal(all.data.strategies[0].rule_list, undefined);
+  assert.match(all.data.strategies[0].rules, /One link per article/);
+  const bad = await callTool(c.base, 'rule_set', { brand: 'group', id: 12345, remove: true });
+  assert.equal(bad.isError, true);
+  const task = await c.tasks.create({ brand: 'SC', title: 'Links', brief: 'b', start: false });
+  assert.match(runInstructions(getTask(c.db, task.ref), 'http://x', { strategies: strategiesFor(c.db, getTask(c.db, task.ref)) }), /Working rules[^\n]*\nLinks > Asks\n- One link per article \(9 Dec\)/);
+  const group = await (await fetch(`${c.base}/w/group`)).text();
+  assert.match(group, /One link per article/);
 });

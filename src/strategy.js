@@ -16,8 +16,13 @@ import { appClock, formatter } from './clock.js';
 
 export const STRATEGY_MAX = 6000;
 // rules: the owner's working rules, word for word, each under the process step it governs (a step's own sop
-// is a short pointer, so the rules themselves live here, one home per workspace).
-export const PART_MAX = { values: 4000, vision: 800, strategy: 3000, rules: 8000 };
+// is a short pointer, so the rules themselves live here, one home per workspace). Each rule is its own
+// row (strategy_rules), added, changed or removed on its own with rule_set, so a workspace's rules have
+// no overall limit and one change never rewrites the others. Only a single rule and a step heading
+// have a length limit.
+export const PART_MAX = { values: 4000, vision: 800, strategy: 3000 };
+export const RULE_MAX = 1500;
+export const STEP_MAX = 200;
 export { GROUP_WORDS };
 export const GROUP = 0; // brand_id 0 = every business
 const now = () => Date.now();
@@ -38,6 +43,16 @@ CREATE TABLE IF NOT EXISTS strategy_history (
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS strategy_history_brand ON strategy_history(brand_id, at);
+CREATE TABLE IF NOT EXISTS strategy_rules (
+  id INTEGER PRIMARY KEY,
+  brand_id INTEGER NOT NULL,
+  step TEXT NOT NULL,
+  text TEXT NOT NULL,
+  pos INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS strategy_rules_brand ON strategy_rules(brand_id, pos);
 `;
 
 export function setupStrategy(db) {
@@ -46,7 +61,100 @@ export function setupStrategy(db) {
     const cols = db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
     for (const c of ['values_text', 'vision', 'choices', 'rules_text']) if (!cols.includes(c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
   }
+  moveRulesToRows(db);
   setupGoals(db);
+}
+
+// Rules written as one text before they were held one per row move into rows once, word for word
+// and in the same order; the text column is then emptied so the rows are their one home.
+function moveRulesToRows(db) {
+  const old = db.prepare("SELECT brand_id, rules_text, updated_at FROM strategies WHERE rules_text != ''").all();
+  if (!old.length) return;
+  db.transaction(() => {
+    for (const o of old) {
+      if (!db.prepare('SELECT 1 FROM strategy_rules WHERE brand_id = ? LIMIT 1').get(o.brand_id)) {
+        insertRules(db, o.brand_id, parseRules(o.rules_text, { lenient: true }), o.updated_at || now());
+      }
+      db.prepare('UPDATE strategies SET rules_text = ? WHERE brand_id = ?').run('', o.brand_id);
+    }
+  })();
+}
+
+// Rules as text: a heading naming the process step, then its rules one per line starting "- ".
+// lenient (moving old text only): a rule before any heading goes under "General" rather than refused.
+const oneLine = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+const ruleText = (v) => oneLine(v).replace(/^[-*\u2022]\s+/, '');
+export function parseRules(text, { lenient = false } = {}) {
+  const out = [];
+  let step = '';
+  for (const raw of clean(text).split('\n')) {
+    const l = raw.trim();
+    if (!l) continue;
+    if (/^[-*\u2022]\s/.test(l)) {
+      if (!step && !lenient) throw new Error(`The rule "${l.slice(0, 60)}" has no heading above it. Each rule goes under a heading naming the process step it governs (e.g. "Link building > Send free link asks and follow-ups"). Nothing was saved.`);
+      out.push({ step: step || 'General', text: ruleText(l) });
+    } else step = oneLine(l);
+  }
+  return out;
+}
+
+// The rules as one text, the way runs and pages read them: each step once, in the order its first
+// rule was added, its rules under it.
+export function composeRules(list) {
+  const steps = [];
+  const by = new Map();
+  for (const r of list) {
+    if (!by.has(r.step)) {
+      by.set(r.step, []);
+      steps.push(r.step);
+    }
+    by.get(r.step).push(r.text);
+  }
+  return steps.map((s) => `${s}\n${by.get(s).map((t) => `- ${t}`).join('\n')}`).join('\n\n');
+}
+
+export const rulesOf = (db, brandId) => db.prepare('SELECT id, step, text, pos FROM strategy_rules WHERE brand_id = ? ORDER BY pos, id').all(brandId);
+
+function insertRules(db, brandId, list, at) {
+  const ins = db.prepare('INSERT INTO strategy_rules (brand_id, step, text, pos, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+  list.forEach((r, i) => ins.run(brandId, r.step, r.text, i + 1, at, at));
+}
+
+// Renumber a workspace's rules in this order (steps kept together).
+function renumber(db, brandId, rows) {
+  const steps = [];
+  for (const r of rows) if (!steps.includes(r.step)) steps.push(r.step);
+  const up = db.prepare('UPDATE strategy_rules SET pos = ? WHERE id = ?');
+  let n = 0;
+  for (const s of steps) for (const r of rows.filter((x) => x.step === s)) up.run(++n, r.id);
+}
+
+function checkRule(step, text) {
+  if (!text) throw new Error('A rule needs its text (the ruling, word for word). Nothing was saved.');
+  if (text.length > RULE_MAX) throw new Error(`That rule is ${text.length.toLocaleString('en-GB')} characters; one rule is at most ${RULE_MAX.toLocaleString('en-GB')}. If it is really several rulings, add each with its own rule_set call. Nothing was saved.`);
+  if (!step) throw new Error('A rule needs its step: the heading naming the process step it governs (e.g. "Link building > Send free link asks and follow-ups"). Nothing was saved.');
+  if (step.length > STEP_MAX) throw new Error(`The step heading is ${step.length} characters; at most ${STEP_MAX}. Nothing was saved.`);
+}
+
+// Replace every rule of a workspace with this list (the whole-text route), keeping the id of each
+// rule whose step and words are unchanged.
+function replaceRules(db, brandId, list, at) {
+  for (const r of list) checkRule(r.step, r.text);
+  const have = rulesOf(db, brandId);
+  const used = new Set();
+  const keep = [];
+  for (const r of list) {
+    const same = have.find((h) => !used.has(h.id) && h.step === r.step && h.text === r.text);
+    if (same) {
+      used.add(same.id);
+      keep.push(same);
+    } else {
+      const id = db.prepare('INSERT INTO strategy_rules (brand_id, step, text, pos, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)').run(brandId, r.step, r.text, at, at).lastInsertRowid;
+      keep.push({ id, step: r.step, text: r.text });
+    }
+  }
+  for (const h of have) if (!used.has(h.id)) db.prepare('DELETE FROM strategy_rules WHERE id = ?').run(h.id);
+  renumber(db, brandId, keep);
 }
 
 // The brands a strategy can be for, read live (the descriptions and refusals list these).
@@ -92,7 +200,8 @@ const brandSlug = (db, brandId) => (brandId === GROUP ? 'group' : db.prepare('SE
 function row(db, r, brandId = r?.brand_id) {
   const goals = goalsOf(db, brandId);
   const scorecard = scorecardOf(db, brandId);
-  if (!r && !goals.length && !scorecard.length) return null;
+  const rules = rulesOf(db, brandId);
+  if (!r && !goals.length && !scorecard.length && !rules.length) return null;
   const text = r?.text || '';
   const updated = Math.max(r?.updated_at || 0, ...db.prepare('SELECT updated_at FROM goals WHERE brand_id = ? UNION ALL SELECT updated_at FROM scorecard WHERE brand_id = ?').all(brandId, brandId).map((x) => x.updated_at));
   // length and room_left let an agent merging a change see how much it may add before strategy_set
@@ -104,7 +213,8 @@ function row(db, r, brandId = r?.brand_id) {
     values: r?.values_text || '',
     vision: r?.vision || '',
     strategy: r?.choices || '',
-    rules: r?.rules_text || '',
+    rules: composeRules(rules),
+    rule_list: rules.map(({ id, step, text }) => ({ id, step, text })),
     goals,
     scorecard,
     text,
@@ -152,19 +262,91 @@ export function setStrategy(db, { brand, text, values, vision, strategy, rules, 
   const vt = values === undefined ? have?.values_text || '' : clean(values);
   const vi = vision === undefined ? have?.vision || '' : clean(vision);
   const ch = strategy === undefined ? have?.choices || '' : clean(strategy);
-  const ru = rules === undefined ? have?.rules_text || '' : clean(rules);
+  const ruleList = rules === undefined ? null : parseRules(rules);
+  if (ruleList) for (const r of ruleList) checkRule(r.step, r.text);
   if (t.length > STRATEGY_MAX) {
     throw new Error(`text is ${t.length.toLocaleString('en-GB')} characters; the limit is ${STRATEGY_MAX.toLocaleString('en-GB')}: cut at least ${(t.length - STRATEGY_MAX).toLocaleString('en-GB')} characters in one go (strategy_get shows room_left). Keep the standing goals and the standard work is judged by; detail and rules belong in tasks, project purposes or the rulebook. Send it again shortened, not the same text.`);
   }
   const at = now();
   const v = String(via || '').trim().slice(0, 80);
-  const any = t || vt || vi || ch || ru;
+  let any = false;
   db.transaction(() => {
-    if (any) db.prepare('INSERT INTO strategies (brand_id, text, values_text, vision, choices, rules_text, via, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(brand_id) DO UPDATE SET text = excluded.text, values_text = excluded.values_text, vision = excluded.vision, choices = excluded.choices, rules_text = excluded.rules_text, via = excluded.via, updated_at = excluded.updated_at').run(scope.brand_id, t, vt, vi, ch, ru, v, at);
+    if (ruleList) replaceRules(db, scope.brand_id, ruleList, at);
+    const ru = composeRules(rulesOf(db, scope.brand_id));
+    any = !!(t || vt || vi || ch || ru);
+    if (any) db.prepare("INSERT INTO strategies (brand_id, text, values_text, vision, choices, rules_text, via, updated_at) VALUES (?, ?, ?, ?, ?, '', ?, ?) ON CONFLICT(brand_id) DO UPDATE SET text = excluded.text, values_text = excluded.values_text, vision = excluded.vision, choices = excluded.choices, via = excluded.via, updated_at = excluded.updated_at").run(scope.brand_id, t, vt, vi, ch, v, at);
     else db.prepare('DELETE FROM strategies WHERE brand_id = ?').run(scope.brand_id);
-    db.prepare('INSERT INTO strategy_history (brand_id, text, values_text, vision, choices, rules_text, owner_words, via, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(scope.brand_id, t, vt, vi, ch, ru, String(owner_words || '').trim().slice(0, 6000), v, at);
+    history(db, scope.brand_id, { t, vt, vi, ch, ru }, owner_words, v, at);
   })();
   return { brand: scope.name, cleared: !any, strategy: getStrategy(db, scope.brand_id), changes: db.prepare('SELECT COUNT(*) AS n FROM strategy_history WHERE brand_id = ?').get(scope.brand_id).n };
+}
+
+// Each change is kept whole (every part as it stood after it), with the owner's words.
+function history(db, brandId, { t, vt, vi, ch, ru }, words, via, at) {
+  db.prepare('INSERT INTO strategy_history (brand_id, text, values_text, vision, choices, rules_text, owner_words, via, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(brandId, t, vt, vi, ch, ru, String(words || '').trim().slice(0, 6000), via, at);
+}
+
+// Add, change or remove ONE working rule, leaving every other rule as it is.
+// Add: step + text (a step heading that matches an existing one, ignoring case and spacing, uses that
+// heading). Change: id + the new text and/or step (a new step moves it to the end of that step).
+// Remove: id + remove.
+const stepKey = (s) => oneLine(s).toLowerCase();
+export function setRule(db, { brand, id, step, text, remove = false, owner_words = '', via = '' } = {}) {
+  const scope = strategyScope(db, brand, { write: true });
+  const b = scope.brand_id;
+  const have = rulesOf(db, b);
+  const at = now();
+  const v = String(via || '').trim().slice(0, 80);
+  const named = (s) => {
+    const k = stepKey(s);
+    return have.find((h) => stepKey(h.step) === k)?.step || oneLine(s);
+  };
+  let rule = null;
+  let removed = null;
+  const mine = (n) => {
+    const r = have.find((h) => h.id === Number(n));
+    if (!r) throw new Error(`No rule ${n} in ${scope.name}'s working rules. strategy_get(brand="${scope.name}") lists them with their ids in rule_list. Nothing was saved.`);
+    return r;
+  };
+  db.transaction(() => {
+    if (remove) {
+      if (id === undefined || id === null) throw new Error('To remove a rule give its id (strategy_get rule_list). Nothing was saved.');
+      removed = mine(id);
+      db.prepare('DELETE FROM strategy_rules WHERE id = ?').run(removed.id);
+    } else if (id !== undefined && id !== null) {
+      const r = mine(id);
+      const s = step === undefined ? r.step : named(step);
+      const t = text === undefined ? r.text : ruleText(text);
+      checkRule(s, t);
+      if (s === r.step && t === r.text) throw new Error(`Rule ${r.id} already reads that, under that step. Nothing was saved.`);
+      db.prepare('UPDATE strategy_rules SET step = ?, text = ?, updated_at = ? WHERE id = ?').run(s, t, at, r.id);
+      if (s !== r.step) renumber(db, b, [...have.filter((h) => h.id !== r.id), { ...r, step: s }]);
+      rule = { id: r.id, step: s, text: t };
+    } else {
+      const s = named(step);
+      const t = ruleText(text);
+      checkRule(s, t);
+      if (String(text).includes('\n')) throw new Error('One rule per call: that text has several lines. Add each rule with its own rule_set call. Nothing was saved.');
+      const dup = have.find((h) => h.step === s && h.text === t);
+      if (dup) throw new Error(`That rule is already there (rule ${dup.id}, under "${s}"). Nothing was saved.`);
+      const nid = db.prepare('INSERT INTO strategy_rules (brand_id, step, text, pos, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)').run(b, s, t, at, at).lastInsertRowid;
+      renumber(db, b, [...have, { id: nid, step: s }]);
+      rule = { id: Number(nid), step: s, text: t };
+    }
+    const cur = db.prepare('SELECT * FROM strategies WHERE brand_id = ?').get(b);
+    if (cur) db.prepare('UPDATE strategies SET via = ?, updated_at = ? WHERE brand_id = ?').run(v, at, b);
+    else db.prepare("INSERT INTO strategies (brand_id, text, values_text, vision, choices, rules_text, via, updated_at) VALUES (?, '', '', '', '', '', ?, ?)").run(b, v, at);
+    const after = db.prepare('SELECT * FROM strategies WHERE brand_id = ?').get(b);
+    history(db, b, { t: after.text, vt: after.values_text, vi: after.vision, ch: after.choices, ru: composeRules(rulesOf(db, b)) }, owner_words, v, at);
+  })();
+  const all = rulesOf(db, b);
+  const s = (rule || removed).step;
+  return {
+    brand: scope.name,
+    ...(rule ? { rule } : { removed: { id: removed.id, step: removed.step, text: removed.text } }),
+    step_rules: all.filter((r) => r.step === s).map(({ id: i, text: x }) => ({ id: i, text: x })),
+    rules_count: all.length,
+  };
 }
 
 // Whether any strategy changed since a moment (an Ask run that recorded big picture).
@@ -221,5 +403,5 @@ export const UPKEEP_NAME = UPKEEP_LABEL;
 
 // How any run recognises and records big picture direction. Used by tasks, chats and the Ask box.
 export function strategyRule(owner, baseUrl) {
-  return `When ${owner} states standing direction (what a business or kind of work is for, its goals, priorities or the standard its work is judged by, meant to guide future work rather than this one job; e.g. "I want you to remember this", "our bigger picture thinking", "moving forward"), it is big picture: record it in TechTeamUp with strategy_set(brand, or "group" for every business; text = the whole standing strategy for that brand after the change, merged with what strategy_get shows, keeping ${owner}'s meaning and key words, short points; owner_words = their words verbatim; via = where they said it). Do not keep it only in your own memory or a skill: those may point to TechTeamUp (that workspace's page, ${baseUrl}/w/<workspace>), never hold a second copy. Then tell them in one line it is now on that workspace's page as its strategy (the Group's page for the whole group), and make sure existing plans, open tasks and routines in that brand get checked against it (a task, unless this run is already doing that).`;
+  return `When ${owner} states standing direction (what a business or kind of work is for, its goals, priorities or the standard its work is judged by, meant to guide future work rather than this one job; e.g. "I want you to remember this", "our bigger picture thinking", "moving forward"), it is big picture: record it in TechTeamUp with strategy_set(brand, or "group" for every business; text = the whole standing strategy for that brand after the change, merged with what strategy_get shows, keeping ${owner}'s meaning and key words, short points; owner_words = their words verbatim; via = where they said it). A ruling on how one particular job is done is a working rule: add it with rule_set(brand, step = the process step it governs, text = the ruling with its date, the owner's words kept), one rule per call, never by rewriting the whole rules. Do not keep it only in your own memory or a skill: those may point to TechTeamUp (that workspace's page, ${baseUrl}/w/<workspace>), never hold a second copy. Then tell them in one line it is now on that workspace's page as its strategy (the Group's page for the whole group), and make sure existing plans, open tasks and routines in that brand get checked against it (a task, unless this run is already doing that).`;
 }
