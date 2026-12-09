@@ -2022,7 +2022,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (!set) throw new Error('No questions are open on this task.');
     if (move === 'back') {
       if (set.pos <= 1) throw new Error('This is the first question.');
-      recordSuperseded(db, task.id, { at: now() });
+      recordSuperseded(db, task.id, { at: now(), status: 'question' });
       showQuestion(task, set, set.pos - 1);
       emit(task.id, { type: 'task' });
       return { ref: task.ref, position: set.pos - 1 };
@@ -2032,14 +2032,14 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       const n = Number(move);
       if (!itemsOf(db, set.id).some((q) => q.n === n)) throw new Error(`There is no question ${n} in this set.`);
       if (n !== set.pos) {
-        recordSuperseded(db, task.id, { at: now() });
+        recordSuperseded(db, task.id, { at: now(), status: 'question' });
         showQuestion(task, set, n);
         emit(task.id, { type: 'task' });
       }
       return { ref: task.ref, position: n };
     }
     if (move !== 'skip') throw new Error('move is back, skip or a question number.');
-    recordSuperseded(db, task.id, { at: now() });
+    recordSuperseded(db, task.id, { at: now(), status: 'question' });
     skipItem(db, set);
     const next = nextPos(itemsOf(db, set.id), set.pos);
     if (next) {
@@ -2171,8 +2171,11 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const wait = next === 'waiting' ? waitingFields(task, { checkAt, waiting_on, waiting_since, give_up_at, give_up_reason, done_except, owner_action, our_action, question_settled, system }) : null;
     if (wait) checkAt = wait.checkAt;
 
-    // options, context and action belong to a Needs you question; they stay while it
-    // stays Needs you and clear when it moves on.
+    // options and action belong to a Needs you question; they stay while it stays Needs you and
+    // clear when it moves on. context is that question's detail, and with any other status the
+    // card's latest note, kept until a new one replaces it ("" clears it). Nothing shown is lost:
+    // an ended card is kept in decisions with how it ended, an earlier note, result or summary in
+    // shown_log (shown.js), and the task's conversation shows them.
     const keep = next === 'needs_you' && task.status === 'needs_you';
     const fields = {
       status: next,
@@ -2181,7 +2184,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       result: result ?? task.result,
       // A new action replaces earlier answer buttons and new options replace an earlier action.
       options: options ?? (keep && action == null ? taskOptions(task) : []),
-      context: context ?? (keep ? task.context : ''),
+      context: context ?? (keep || (next !== 'needs_you' && task.status !== 'needs_you') ? task.context : ''),
       action: action ?? (keep && options == null ? task.action : ''),
     };
     if (next === 'needs_you' && !String(fields.needs).trim()) throw new Error(`needs is required when status is needs_you: say exactly what ${names.owner} must do.`);
@@ -2218,7 +2221,6 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (next !== 'needs_you') {
       fields.needs = '';
       fields.options = [];
-      fields.context = '';
     }
     // A task can't go for review (or be Done) while one of its workers is still going. A scheduled
     // check is going only while one of its runs is (read live, not from the worker's last poll):
@@ -2257,7 +2259,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     // host can wait on its journal. Now one commit; alerts and live events go after it.
     const { created, fresh, snoozed } = db.transaction(() => {
       const created = retag(task, add_tags, remove_tags, project);
-      db.prepare('UPDATE tasks SET context = ?, action = ? WHERE id = ?').run(next === 'needs_you' ? String(fields.context || '') : '', next === 'needs_you' ? act : '', task.id);
+      db.prepare('UPDATE tasks SET action = ? WHERE id = ?').run(next === 'needs_you' ? act : '', task.id);
       // The wider approval offered with the action: kept while the same action stays asked.
       const offer = next === 'needs_you' && act ? (grant !== undefined ? String(grant || '') : (keep && act === task.action ? task.grant_offer || '' : '')) : '';
       db.prepare('UPDATE tasks SET grant_offer = ? WHERE id = ?').run(offer, task.id);
@@ -2265,8 +2267,9 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       // it comes off when the task goes for review, waits on someone outside or is done.
       const shown = live != null ? live : task.browser_url || '';
       db.prepare('UPDATE tasks SET browser_url = ? WHERE id = ?').run(['working', 'needs_you'].includes(next) ? shown : '', task.id);
-      db.prepare('UPDATE tasks SET status = ?, summary = ?, needs = ?, result = ?, options = ?, updated_at = ? WHERE id = ?')
-        .run(fields.status, fields.summary, fields.needs, fields.result, JSON.stringify(opts), now(), task.id);
+      // Status and context in one statement, so the history (shown.js) sees them change together.
+      db.prepare('UPDATE tasks SET status = ?, summary = ?, needs = ?, result = ?, options = ?, context = ?, updated_at = ? WHERE id = ?')
+        .run(fields.status, fields.summary, fields.needs, fields.result, JSON.stringify(opts), String(fields.context || ''), now(), task.id);
       // Leaving Working, or any other status set while a review was held, ends the hold.
       if (next !== 'working' || status != null) db.prepare('UPDATE workers SET review_held_at = NULL, review_held_args = NULL WHERE task_id = ? AND (review_held_at IS NOT NULL OR review_held_args IS NOT NULL)').run(task.id);
       if (purpose != null) db.prepare('UPDATE tasks SET purpose = ? WHERE id = ?').run(String(purpose), task.id);
@@ -2294,7 +2297,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       // Quietly note each question asked, and when one goes without an answer (feedback for learning).
       // The app's own "run failed" notices are not questions from the assistant.
       if (next === 'needs_you' && !system) recordAsked(db, fresh);
-      else if (task.status === 'needs_you') recordSuperseded(db, task.id);
+      else if (task.status === 'needs_you') recordSuperseded(db, task.id, { status: next === 'needs_you' ? 'replaced' : next });
       if (notify === true && task.notify === 0 && !task.test) db.prepare('UPDATE tasks SET notify = 1 WHERE id = ?').run(task.id);
       // A snooze lasts while the task stays as it was snoozed; a new status ends it (and alerts as usual).
       const snoozed = isSnoozed(task);
@@ -2309,13 +2312,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const followEvent = next === 'done' && task.status !== 'done' ? 'done' : next !== task.status ? 'status' : summary != null && String(summary) !== String(task.summary || '') ? 'update' : null;
     if (followEvent && notifier?.follow && !task.test) notifier.follow(fresh, followEvent, { by: viewer()?.id ?? null }).catch((e) => log.error(`follow ${task.ref}: ${e.message}`));
     emit(task.id, { type: 'task' });
-    // context is the detail of a Needs you question and is dropped with any other status. Said so,
-    // so it is not lost silently (otherwise a dropped context gets re-posted as a task_note,
-    // whose echo flips the task about).
-    const dropped = context != null && String(context).trim() && next !== 'needs_you'
-      ? { context_not_kept: `context only goes with needs_you, so it was not saved. Put what ${names.owner} needs to know in summary${next === 'review' ? ' and result' : ''}; never post it to this task as a task_note.` }
-      : {};
-    return { ...publicTask(fresh), ...(created.length ? { new_tags: created } : {}), ...dropped, ...(wait?.checkMoved ? { check_at_moved: wait.checkMoved } : {}), ...(wait?.sinceMoved ? { waiting_since_moved: wait.sinceMoved } : {}), ...(wait?.withdraw ? { question_withdrawn: `${wait.withdraw.what}, settled: ${wait.withdraw.reason}. Logged on the task.` } : {}), ...(moved ? { moved_to_working: moved } : {}) };
+    return { ...publicTask(fresh), ...(created.length ? { new_tags: created } : {}), ...(wait?.checkMoved ? { check_at_moved: wait.checkMoved } : {}), ...(wait?.sinceMoved ? { waiting_since_moved: wait.sinceMoved } : {}), ...(wait?.withdraw ? { question_withdrawn: `${wait.withdraw.what}, settled: ${wait.withdraw.reason}. Logged on the task.` } : {}), ...(moved ? { moved_to_working: moved } : {}) };
   }
 
   function alert(task) {
@@ -2500,7 +2497,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   function close(task) {
     const t = now();
     db.prepare("UPDATE tasks SET status = 'done', needs = '', options = '[]', context = '', action = '', browser_url = '', check_at = NULL, needs_at = NULL, snoozed_until = NULL, updated_at = ?, seen_at = ? WHERE id = ?").run(t, t + 1, task.id);
-    if (task.status === 'needs_you') recordSuperseded(db, task.id);
+    if (task.status === 'needs_you') recordSuperseded(db, task.id, { status: 'done' });
     cancelOpen(db, task.id);
     endTaskGrants(db, task.id, t);
     // A turn of the app's own still waiting in line (a nudge to set the status, a carry-on) is

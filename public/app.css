@@ -2559,3 +2559,28 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .help-dlg { width: 100vw; max-width: 100vw; max-height: 92dvh; margin: auto 0 0; border-radius: 14px 14px 0 0; }
   .help-in { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 }
+
+/* The latest note on a Working or Waiting task's card, earlier summaries, and what the page showed
+   earlier, back in the conversation (src/shown.js, views.js pastEntries). */
+.note-card { padding: 8px 12px 10px; }
+.note-head { margin: 10px 0 0; font-size: 13px; font-weight: 650; color: var(--muted); }
+.note-card > .note-head { margin-top: 0; }
+.note-card .context, .review-card .note-head + .context { border-color: var(--line); }
+.task-top .note-card .context:not(.all) .ctx-body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }
+.task-top .note-card .context.all { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+.task-top .note-card .context.all .ctx-body { max-height: 50vh; overflow-y: auto; overscroll-behavior: contain; }
+.sum-log { margin: 8px 0 0; }
+.sum-log > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; color: var(--muted); font-size: 13px; font-weight: 600; }
+.sum-log > summary::-webkit-details-marker { display: none; }
+.sum-log > summary .chev { width: 14px; height: 14px; transition: transform 0.15s; }
+.sum-log[open] > summary .chev { transform: rotate(180deg); }
+.sum-log ol { margin: 6px 0 0; padding: 0 0 0 18px; max-height: 240px; overflow-y: auto; color: var(--ink-2); font-size: 13.5px; }
+.sum-log li { margin: 3px 0; white-space: normal; }
+.t-past summary { align-items: flex-start; }
+.t-past-card details { border-color: var(--amber-line); }
+.past-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.past-what { font-size: 12.5px; font-weight: 550; color: var(--muted); }
+.past-line { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.past-end { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.past-body { padding: 0 12px 12px; white-space: pre-wrap; word-break: break-word; color: var(--ink); font-size: 14.5px; line-height: 1.5; }
+.past-opts { margin: 8px 0 0; color: var(--muted); font-size: 13px; }

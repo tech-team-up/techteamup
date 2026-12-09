@@ -21,6 +21,7 @@ import { FEEDBACK_SCHEMA } from './feedback.js';
 import { GRANTS_SCHEMA, activeGrants } from './grants.js';
 import { ERRORS_SCHEMA } from './errors.js';
 import { QUESTIONS_SCHEMA } from './questions.js';
+import { setupShown } from './shown.js';
 import { URGENT_SCHEMA, urgentCount } from './urgent.js';
 import { TOKEN_SCHEMA } from './tokens.js';
 
@@ -331,6 +332,7 @@ export function openDb(file) {
     if (!hasColumn(db, table, name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);
   };
   addColumn('task_runs', 'input', 'TEXT');
+  addColumn('decisions', 'ended_status', 'TEXT'); // how a card that went unanswered ended (feedback.js)
   addColumn('notes', 'act', 'INTEGER NOT NULL DEFAULT 0'); // the finding needs the session to act
   addColumn('notes', 'kept_at', 'INTEGER'); // kept on a Done / Ready for review task's page, no turn
   addColumn('urgent_asks', 'doing', "TEXT NOT NULL DEFAULT '{}'"); // armed requests
@@ -612,6 +614,8 @@ export function openDb(file) {
   // (usage detail included), 15 MB from disk for one busy routine's 8,200 runs on each refresh.
   db.exec('CREATE INDEX IF NOT EXISTS runs_job_usage ON runs(job_id, started_at, tokens, cost)');
   setupTaskText(db);
+  // What the page showed and later replaced: notes, results, summaries (shown.js).
+  setupShown(db, { getMeta, setMeta });
   return db;
 }
 

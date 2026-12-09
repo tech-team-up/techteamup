@@ -26,7 +26,7 @@ const SRC = new URL('../src/', import.meta.url);
 // Tables that grow with use (one or more rows per task, run, session, call or file).
 const GROWING = ['tasks', 'task_runs', 'workers', 'notes', 'questions', 'question_sets', 'asks', 'subagent_ids', 'files', 'runs', 'cron_runs',
   'step_labels', 'token_calls', 'token_sessions', 'token_daily', 'usage_days', 'routine_outcomes', 'decisions', 'error_events', 'waiting_log',
-  'queued', 'sent_now', 'grants', 'urgent_asks', 'task_tags', 'task_projects', 'later', 'calls', 'call_lines', 'voice_sends', 'help_reports'];
+  'queued', 'sent_now', 'grants', 'urgent_asks', 'task_tags', 'task_projects', 'later', 'calls', 'call_lines', 'voice_sends', 'help_reports', 'shown_log'];
 
 // Statements that knowingly read the whole table, each with why that is fine.
 const ALLOWED = new Map([

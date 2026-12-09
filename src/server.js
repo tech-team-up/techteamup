@@ -69,6 +69,7 @@ import { PERIODS, tokenUsagePage } from './tokenviews.js';
 import { appStopping, markStopping } from './bridge.js';
 import { createLabeller } from './labeller.js';
 import * as v from './views.js';
+import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
@@ -1525,8 +1526,12 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     // What people said on it while a person worked it, in time order with the rest.
     const said = taskMessages(db, task.id).map((m) => ({ ts: m.created_at, html: v.personMessageHtml(m, resolve, viewerId()) }));
     kept.push(...said);
+    // What the page showed and later replaced (cards with how each ended, earlier notes and results),
+    // each at the time it ended, next to what replaced it: nothing the owner read disappears.
+    const shown = shownHistory(db, task.id);
+    kept.push(...v.pastEntries(endedCards(db, task.id), shown, resolve));
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
-    return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), back: `/${v.tagQuery(slugsOf(active))}` };
+    return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, back: `/${v.tagQuery(slugsOf(active))}` };
   }
 
   app.get('/t/:ref', async (req, res) => {

@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS decisions (
   reply TEXT,
   via TEXT,
   answered_at INTEGER,
+  ended_status TEXT,
   reviewed_at INTEGER,
   review_note TEXT
 );
@@ -72,8 +73,10 @@ export function openDecision(db, taskId) {
 }
 
 function close(db, row, fields, at) {
-  db.prepare('UPDATE decisions SET outcome = ?, kind = ?, answer = ?, reply = ?, via = ?, answered_at = ? WHERE id = ?')
-    .run(fields.outcome, fields.kind, fields.answer ?? null, fields.reply ?? null, fields.via ?? null, at, row.id);
+  // ended_status: what the task did when the card went without an answer (the status it moved to,
+  // 'replaced' by a new card, 'settled', or 'question' for a move inside an open question set).
+  db.prepare('UPDATE decisions SET outcome = ?, kind = ?, answer = ?, reply = ?, via = ?, answered_at = ?, ended_status = ? WHERE id = ?')
+    .run(fields.outcome, fields.kind, fields.answer ?? null, fields.reply ?? null, fields.via ?? null, at, fields.ended_status ?? null, row.id);
 }
 
 // The task now asks this question (after task_update). A changed question replaces the open one.
@@ -81,22 +84,23 @@ export function recordAsked(db, task, { at = Date.now() } = {}) {
   const q = { needs: task.needs || '', context: task.context || '', action: task.action || '', options: task.options || '[]' };
   const open = openDecision(db, task.id);
   if (open && signature(open) === signature(q)) return open.id;
-  if (open) close(db, open, { outcome: 'superseded', kind: OUTCOME_KINDS.superseded }, at);
+  if (open) close(db, open, { outcome: 'superseded', kind: OUTCOME_KINDS.superseded, ended_status: 'replaced' }, at);
   return db.prepare('INSERT INTO decisions (task_id, asked_at, needs, context, action, options) VALUES (?, ?, ?, ?, ?, ?)')
     .run(task.id, at, q.needs, q.context, q.action, JSON.stringify(parseOptions(q.options))).lastInsertRowid;
 }
 
 // The task left Needs you without an answer from the owner.
-export function recordSuperseded(db, taskId, { at = Date.now() } = {}) {
+// status = what the task moved to (shown with the card in the task's history).
+export function recordSuperseded(db, taskId, { at = Date.now(), status = null } = {}) {
   const open = openDecision(db, taskId);
-  if (open) close(db, open, { outcome: 'superseded', kind: OUTCOME_KINDS.superseded }, at);
+  if (open) close(db, open, { outcome: 'superseded', kind: OUTCOME_KINDS.superseded, ended_status: status }, at);
 }
 
 // The assistant says the open question is no longer live and how it was settled: it went
 // without an answer here, so it counts as superseded, with the reason kept.
 export function recordSettled(db, taskId, reason, { at = Date.now() } = {}) {
   const open = openDecision(db, taskId);
-  if (open) close(db, open, { outcome: 'superseded', kind: OUTCOME_KINDS.superseded, reply: String(reason || ''), via: 'settled' }, at);
+  if (open) close(db, open, { outcome: 'superseded', kind: OUTCOME_KINDS.superseded, reply: String(reason || ''), via: 'settled', ended_status: 'settled' }, at);
 }
 
 // The owner's message answers the open question.
