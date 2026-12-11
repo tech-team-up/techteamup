@@ -54,3 +54,33 @@ test('the WAL is cut back when it starts again, so writes after a checkpoint rea
   // database pages the inserts touch (a few, the table's end) may be read.
   assert.ok(fetched < 256 * 1024, `the writes fetched ${fetched} bytes from disk`);
 });
+
+// In memory (a tmpfs folder, DB_RAM_DIR) the WAL is kept at its size: appending past its end takes a new
+// page of memory on the app's thread, and on a host short of memory that can mean waiting while other
+// programs' memory is written out to swap (pwrite64 in rq_qos_wait).
+test('in a tmpfs folder the WAL is kept at its size; on a disk it is cut back', async (t) => {
+  const { walSizeLimit } = await import('../src/db.js');
+  const TMPFS = 0x01021994;
+  const EXT4 = 0xef53;
+  assert.equal(walSizeLimit('/x/live.db', () => ({ type: TMPFS })), -1);
+  assert.equal(walSizeLimit('/x/live.db', () => ({ type: EXT4 })), 0);
+  assert.equal(walSizeLimit('/x/live.db', () => { throw new Error('no statfs'); }), 0);
+  assert.equal(walSizeLimit(':memory:'), 0);
+  // A link to a file in memory counts as memory (DB_PATH is a link to the live copy).
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-walsize-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const seen = [];
+  fs.writeFileSync(path.join(dir, 'real.db'), '');
+  fs.mkdirSync(path.join(dir, 'link'));
+  fs.symlinkSync(path.join(dir, 'real.db'), path.join(dir, 'link', 'live.db'));
+  walSizeLimit(path.join(dir, 'link', 'live.db'), (d) => (seen.push(d), { type: EXT4 }));
+  assert.deepEqual(seen, [dir]);
+  // The real thing, where the host has a tmpfs at /dev/shm.
+  if (LINUX && fs.existsSync('/dev/shm') && fs.statfsSync('/dev/shm').type === TMPFS) {
+    const shm = fs.mkdtempSync('/dev/shm/ttu-walsize-');
+    t.after(() => fs.rmSync(shm, { recursive: true, force: true }));
+    const db = openDb(path.join(shm, 'db.sqlite'));
+    t.after(() => db.close());
+    assert.equal(db.pragma('journal_size_limit', { simple: true }), -1);
+  }
+});

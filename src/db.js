@@ -281,6 +281,25 @@ export function noAccessTimes(file) {
   spawnSync('chattr', ['+A', ...targets], { stdio: 'ignore', timeout: 5000 });
 }
 
+// journal_size_limit for a database file: 0 (cut the WAL back when it starts again) on a disk
+// filesystem, -1 (keep it at its size) when the file really lives in memory (tmpfs). DB_PATH is a link to
+// the live copy when DB_RAM_DIR is set, so the folder of the file it points to is what counts.
+const TMPFS_MAGIC = 0x01021994;
+export function walSizeLimit(file, statfs = fs.statfsSync) {
+  if (file === ':memory:') return 0;
+  try {
+    let real = file;
+    try {
+      real = fs.realpathSync(file);
+    } catch {
+      // not made yet: its folder decides
+    }
+    return statfs(path.dirname(real)).type === TMPFS_MAGIC ? -1 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function openDb(file) {
   if (file !== ':memory:') {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -315,7 +334,13 @@ export function openDb(file) {
   // disk before the write could go ahead, on the app's thread (pwrite64 in __wait_on_buffer, 1-17 s on
   // a busy disk). Appending past the end needs no read. In a lab on a busy disk with the WAL dropped
   // from the cache every 3 s: 90-102 of ~140 writes over 50 ms (15 s frozen in 30 s) before, 1-3 now.
-  db.pragma('journal_size_limit = 0');
+  //
+  // Except in memory (a tmpfs folder, DB_RAM_DIR): there a write has no block to read, but appending
+  // past the end needs a new page of memory, taken on the app's thread. On a host short of memory that
+  // allocation makes the thread free memory itself (direct reclaim), and that can mean writing other
+  // programs' memory out to swap and waiting behind the disk: pwrite64 of the WAL in rq_qos_wait, 1-10 s
+  // in a lab under a 26 GB burst. A WAL kept at its size writes into pages it already has.
+  db.pragma(`journal_size_limit = ${walSizeLimit(file)}`);
   // Temporary files (a statement's own undo journal inside a transaction once it passes 64 KB, big
   // sorts) stay in memory. On disk each was a file created, written and deleted on the app's thread,
   // three filesystem journal entries every task update, each of which waits when the host's disk is busy.

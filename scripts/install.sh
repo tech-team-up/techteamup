@@ -170,6 +170,9 @@ if [ "$SERVICE" = 1 ] && command -v systemctl >/dev/null && systemctl --user sho
   # Its own slice keeps the app's memory, and its database file in the host's file cache, from being
   # taken back when the host runs short (src/memprotect.js): a hard floor (MemoryMin), on the slice so
   # it also covers what the service read before a restart. A quarter of the machine's memory at most.
+  # MemorySwapMax=0: nothing in the slice goes to swap. With the database in memory (DB_RAM_DIR) its
+  # pages are tmpfs pages, which swap like any program's memory once the slice holds more than
+  # MemoryMin; a read or write of a swapped-out page then waits on the disk on the app's thread.
   # (A slice name has no dashes: a dash would put it inside another slice.)
   SLICE="$(printf '%s' "$NAME" | tr -cd 'A-Za-z0-9_').slice"
   MEM_KB=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
@@ -181,6 +184,7 @@ Description=TechTeamUp ($NAME): memory kept for the app and its database
 
 [Slice]
 MemoryMin=${MIN_MB}M
+MemorySwapMax=0
 EOF
   cat > "$UNIT_DIR/$NAME.service" <<EOF
 [Unit]
