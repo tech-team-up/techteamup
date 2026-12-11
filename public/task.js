@@ -577,12 +577,18 @@ export function initTask(root) {
       tmp.innerHTML = html || '';
       const still = tmp.querySelector(`li[data-qid="${editing.id}"]:not(.steered)`);
       if (!still && !editing.sent) editorSent();
-      // Everything else in the queue is brought up to date around the open editor.
+      // Everything else in the queue is brought up to date around the open editor. The editor
+      // itself never leaves the page: taking it out, even to put it straight back, blurs its box,
+      // so the owner's typing stopped (and a phone's keyboard closed) at every live change.
+      const keep = editing.li;
       const items = [...tmp.children];
       const i = items.findIndex((li) => li.dataset.qid === editing.id);
-      if (i >= 0) items[i] = editing.li;
-      else items.push(editing.li);
-      queue.replaceChildren(...items);
+      const before = i >= 0 ? items.slice(0, i) : items;
+      const later = i >= 0 ? items.slice(i + 1) : [];
+      for (const x of [...queue.children]) if (x !== keep) x.remove();
+      if (keep.parentNode !== queue) queue.append(keep);
+      keep.before(...before);
+      keep.after(...later);
       return dropHeld();
     }
     morph(queue, html || '');

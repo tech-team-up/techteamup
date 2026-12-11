@@ -92,6 +92,28 @@ for (const [label, viewport] of [['computer', { width: 1280, height: 900 }], ['p
       await page.click('form.composer .send');
     };
     const queued = () => db.prepare('SELECT * FROM queued ORDER BY id').all();
+    // A change made by the assistant (a task_update), waited for until the page shows it.
+    let mcpId = 100;
+    const change = async (args, shows) => {
+      const refreshed = page.waitForResponse((r) => r.url().includes('/partial'), { timeout: 15000 });
+      await fetch(`http://127.0.0.1:${appPort}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: 'Bearer test' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: mcpId++, method: 'tools/call', params: { name: 'task_update', arguments: { ref, ...args } } }),
+      }).then((r) => r.json());
+      await refreshed;
+      if (shows) await page.waitForFunction((w) => (document.body.innerText || '').includes(w), shows, { timeout: 15000 });
+      await page.waitForTimeout(800);
+    };
+    // The box keeps focus, caret and words through live changes while the owner types in it.
+    const typingKept = async (sel, words, at, label) => {
+      await page.$eval(sel, (ta, a) => { ta.focus(); ta.setSelectionRange(a, a); }, at);
+      for (const [i, summary] of [`${label}: first change`, `${label}: second change`].entries()) {
+        await change({ summary }, label === 'Answer box' ? '' : summary);
+        const st = await page.$eval(sel, (ta) => ({ focused: document.activeElement === ta, at: ta.selectionStart, end: ta.selectionEnd, value: ta.value }));
+        assert.deepEqual(st, { focused: true, at, end: at, value: words }, `${label}, after live change ${i + 1}`);
+      }
+    };
     const bubbles = () => page.$$eval('[data-part="queue"] li', (els) => els.map((e) => ({ id: e.dataset.qid, cls: e.className, text: e.innerText })));
 
     // 1. Two messages queue while the run goes; each bubble has Edit, Cancel and Send now.
@@ -107,6 +129,9 @@ for (const [label, viewport] of [['computer', { width: 1280, height: 900 }], ['p
     await page.waitForSelector('[data-part="queue"] li.editing textarea');
     assert.equal(await page.inputValue('[data-part="queue"] li.editing textarea'), 'I meant the inbox');
     await page.fill('[data-part="queue"] li.editing textarea', 'I meant just in the contact@ inbox that Priya uses.');
+    // Live changes while the owner types keep the editor focused, its caret where it was and its words.
+    await page.waitForTimeout(1500);
+    await typingKept('[data-part="queue"] li.editing textarea', 'I meant just in the contact@ inbox that Priya uses.', 7, 'Queued edit');
     if (shots) await page.screenshot({ path: path.join(shots, '2-editing.png') });
     await page.click('[data-part="queue"] li.editing [data-qed="save"]');
     await until(() => queued()[0]?.text === 'I meant just in the contact@ inbox that Priya uses.', 5000);
@@ -125,6 +150,10 @@ for (const [label, viewport] of [['computer', { width: 1280, height: 900 }], ['p
     b = await bubbles();
     assert.equal(b.length, 1);
     assert.match(b[0].text, /contact@ inbox/);
+    // The message box does the same (nothing sent: it is emptied after).
+    await page.fill('form.composer textarea', 'Half a thought about the');
+    await typingKept('form.composer textarea', 'Half a thought about the', 12, 'Message box');
+    await page.fill('form.composer textarea', '');
 
     // 5. Send now: straight into the going run; shown as sent, without controls.
     await page.click('[data-part="queue"] li:nth-child(1) [data-qact="now"]');
@@ -188,6 +217,11 @@ for (const [label, viewport] of [['computer', { width: 1280, height: 900 }], ['p
     end(current());
     await until(() => sent('Use the Sample Co label too') === 1, 10000);
     assert.equal(sent('Use the label too'), 1, 'the original went once');
+    // 8. A question's answer box sits in the header, which every change patches: it keeps the owner's typing too.
+    await change({ status: 'needs_you', needs: 'Two quick questions', questions: [{ question: 'Which inbox?', context: 'The shared one or Priya\'s.', options: ['Shared', 'Priya'] }, { question: 'Label too?', context: 'The Sample Co label.', options: ['Yes', 'No'] }] }, 'Which inbox?');
+    await page.waitForSelector('form.qreply textarea');
+    await page.fill('form.qreply textarea', 'Priya, but only for the');
+    await typingKept('form.qreply textarea', 'Priya, but only for the', 9, 'Answer box');
     assert.deepEqual(pageErrors, []);
   });
 }
