@@ -72,9 +72,8 @@ test('a proper wait reads back on task_get; a check moves check_at but the give-
   assert.equal(log[0].reason, 'Jordan: "new build by Friday"');
   // Earlier is always fine.
   tasks.update('SC-1', { give_up_at: iso(2 * 24 * H) });
-  // Leaving Waiting ends the give-up date and the Done except line.
+  // Leaving Waiting ends the wait on the task; its give-up date is kept only for the same wait resuming.
   tasks.update('SC-1', { status: 'working', summary: 'Patching now' });
-  assert.equal(getTask(db, 'SC-1').give_up_at, null);
   assert.equal(view(db, tasks, 'SC-1').waiting, undefined);
 });
 
