@@ -47,6 +47,17 @@ const estimate = (t) => {
     return null;
   }
 };
+// The Working tab, soonest finish first: tasks with a finish time by that time (one already past
+// it is due now, so it leads), then those still going with no finish time (running longer than
+// similar work, or a routine too new to tell), then the rest; each group keeps its own order.
+export function byFinish(list, of = estimate) {
+  const keyed = list.map((t, i) => {
+    const e = of(t);
+    return { t, i, g: e?.end && !e.beyond ? 0 : e ? 1 : 2, end: e?.end && !e.beyond ? e.end : 0 };
+  });
+  keyed.sort((a, b) => a.g - b.g || a.end - b.end || a.i - b.i);
+  return keyed.map((k) => k.t);
+}
 // What an estimate rests on, in a short line (it sits under the bar, on a phone too).
 export function progressWhy(e) {
   if (!e) return '';
@@ -1153,7 +1164,7 @@ export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts,
   const rows = (s) => {
     if (s === 'runs') return runs ? runsHtml(runs, { nowMs }) : '<p class="empty tab-empty">Runs are being read.</p>';
     if (s === 'upcoming') return upcomingHtml(upcoming, { active, nowMs });
-    const list = groups[s] || [];
+    let list = groups[s] || [];
     if (s === 'needs_you' && (groups.review || []).length) {
       const qs = list.map((t) => (t.ref === selected ? `<div class="rows">${taskRow(t, { selected, q })}</div>` : needsCard(t, optionsOf(t), selected, q))).join('');
       const rv = groups.review.map((t) => (t.ref === selected ? `<div class="rows">${taskRow(t, { selected, q })}</div>` : reviewCard(t, selected, q))).join('');
@@ -1177,6 +1188,10 @@ export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts,
     // in the order they will start (the next to run at the top). Waiting rows in line say so too.
     const row = (t) => taskRow(t, { now: s === 'working' || s === 'done' ? nowOf(t) : null, selected, q, place: s === 'done' ? null : placeOf(t) });
     if (s === 'working') {
+      // One estimate per task for this render: the order and the rows read the same figures.
+      const seen = new Map();
+      const est = (t) => (seen.has(t.id) ? seen.get(t.id) : (seen.set(t.id, estimate(t)), seen.get(t.id)));
+      list = byFinish(list, est);
       const queued = [...list.filter((t) => placeOf(t)), ...lineExtra].sort((a, b) => placeOf(a).position - placeOf(b).position);
       // Routine runs waiting in the same line sit among the tasks at their own place.
       const inLine = [...queued.map((t) => ({ position: placeOf(t).position, html: row(t) })), ...lineRoutines.map((w) => ({ position: w.position, html: routineLineRow(w) }))].sort((a, b) => a.position - b.position);

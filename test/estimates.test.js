@@ -5,7 +5,7 @@ import { getTask } from '../src/db.js';
 import { createWorkers } from '../src/workers.js';
 import { createEstimates, fromHistory, BIAS_MIN } from '../src/estimates.js';
 import { progressOf } from '../public/progress.js';
-import { taskRow, setEstimateOf, progressWhy } from '../src/views.js';
+import { taskRow, setEstimateOf, progressWhy, byFinish, inboxHtml } from '../src/views.js';
 import { setup } from './helpers.js';
 
 // How far a Working task is and when it should be back with the owner: spells of Working kept by
@@ -240,4 +240,20 @@ test('the run rules ask for an estimate and the Estimates page draws', async (t)
   const html = await res.text();
   assert.match(html, /How long work usually takes/);
   assert.match(html, /Took vs estimate/);
+});
+
+test('the Working tab lists tasks soonest finish first, then those with no finish time, then the rest', () => {
+  const now = Date.now();
+  const at = (m) => ({ start: now - 10 * MIN, end: now + m * MIN, source: 'agent', factor: 1, measured: 0 });
+  const plan = { A: at(90), B: null, C: at(5), D: { start: now - 300 * MIN, beyond: true, share: 0.9, source: 'history', n: 50 }, E: at(-3), F: at(40) };
+  const tasks = Object.keys(plan).map((k, i) => ({ id: i + 1, ref: `ABC-${i + 1}`, title: `Task ${k}`, status: 'working', updated_at: now - i * 1000, tags: [], k }));
+  assert.deepEqual(byFinish(tasks, (t) => plan[t.k]).map((t) => t.k), ['E', 'C', 'F', 'A', 'D', 'B']);
+  setEstimateOf((t) => plan[t.k]);
+  try {
+    const html = inboxHtml({ groups: { working: tasks }, counts: { working: tasks.length }, tab: 'working', optionsOf: () => [], nowOf: () => null });
+    const order = [...html.matchAll(/Task ([A-F])</g)].map((m) => m[1]);
+    assert.deepEqual(order, ['E', 'C', 'F', 'A', 'D', 'B']);
+  } finally {
+    setEstimateOf(() => null);
+  }
 });
