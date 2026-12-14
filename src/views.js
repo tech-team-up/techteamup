@@ -11,6 +11,7 @@ import { names, refsToTitles } from './names.js';
 import { errorHref, routineHref } from './links.js';
 import { attentionOf, isCutOff, isMissed, itemText, progressParts, whoLabel } from './workers.js';
 import { dayLabel, fullStamp, stamp, timeTag, until } from '../public/when.js';
+import { progressBox, progressRow } from '../public/progress.js';
 import { resultsHtml } from '../public/searchrows.js';
 import { isAgent, isMainAgent, isOwnerWho } from './processes.js';
 import { isSelfAgent } from './self.js';
@@ -34,6 +35,31 @@ export const asset = (file) => `/static/v/${encodeURIComponent(buildId)}/${file}
 // Links to the app's own tasks read as the task's title (refs are not for people).
 let taskTitle = () => null;
 export const setTaskTitles = (fn) => (taskTitle = fn);
+// How far a Working task is and when it should be done (estimates.js view); set by the server.
+let estimateOf = () => null;
+export const setEstimateOf = (fn) => (estimateOf = fn);
+const estimate = (t) => {
+  try {
+    return t?.status === 'working' ? estimateOf(t) : null;
+  } catch {
+    return null;
+  }
+};
+// What an estimate rests on, in a short line (it sits under the bar, on a phone too).
+export function progressWhy(e) {
+  if (!e) return '';
+  const steps = e.steps ? `Step ${e.steps.done} of ${e.steps.total} · ` : '';
+  const who = `${names.assistant}'s estimate`;
+  if (e.source === 'agent') {
+    if (e.factor && Math.abs(e.factor - 1) >= 0.05) return `${steps}${who}, times ${String(Math.round(e.factor * 10) / 10)} because its last ${e.measured} ran ${e.factor > 1 ? 'long' : 'short'}.`;
+    return `${steps}${who}${e.measured < 10 ? ', not corrected yet (under 10 checked)' : ''}.`;
+  }
+  const none = `No estimate from ${names.assistant} yet.`;
+  if (e.basis === 'new-routine') return `${steps}Too few past runs of this routine to estimate.`;
+  const what = e.basis === 'routine' ? `this routine's last ${e.n} runs` : `${e.n} similar ${e.on ? `${e.on} ` : ''}tasks`.replace(/, (?=[^,]* tasks$)/, ' and ');
+  if (e.beyond) return `${steps}Running longer than ${Math.round((e.share || 0) * 100)}% of ${what}. ${none}`;
+  return `${steps}From ${what}. ${none}`;
+}
 // The server's file resolver per task (taskId => ref => shown file), for the inbox cards.
 let fileResolverOf = () => null;
 export const setFileResolver = (fn) => (fileResolverOf = fn);
@@ -732,7 +758,8 @@ export const routineMark = (t) =>
 const PRIO_LABEL = { high: 'High', normal: 'Normal', low: 'Low' };
 export const prioOf = (t) => (PRIO_LABEL[t?.priority] ? t.priority : 'normal');
 export const prioBadge = (t) => (!t || t.status === 'done' || t.status === 'chat' ? '' : `<span class="prio-b p-${prioOf(t)}" title="${PRIO_LABEL[prioOf(t)]} priority">${PRIO_LABEL[prioOf(t)]}</span>`);
-const meta = (t, q = '') => `<span class="row-meta">${wsMarks(t.tags, { hide: hideOf(q) })}${prioBadge(t)}<span class="meta-t">${segs(when(t.updated_at), workersNote(t).replace(/^ · /, ''), t.used_cost >= 0.005 && `<span class="used" title="Used so far, at API prices">${money(t.used_cost)}</span>`)}</span>${routineMark(t)}</span>`;
+// prog: how far a Working task is and when it should be done, in the slot the tags had.
+const meta = (t, q = '', prog = '') => `<span class="row-meta">${wsMarks(t.tags, { hide: hideOf(q) })}${prioBadge(t)}<span class="meta-t">${segs(when(t.updated_at), workersNote(t).replace(/^ · /, ''), t.used_cost >= 0.005 && `<span class="used" title="Used so far, at API prices">${money(t.used_cost)}</span>`)}</span>${routineMark(t)}${prog}</span>`;
 
 // List row: used for Working / Waiting / Done, routines and search.
 // A task waiting in line for a run slot: where it stands, the next to run first.
@@ -787,8 +814,10 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
         ? `<span class="row-line">${esc(plainText(t.summary))}</span>`
         : '';
   const pos = place ? `<span class="line-pos${place.held ? ' held' : ''}" title="${esc(lineText(place))}">${place.position}</span>` : '';
+  const est = place || t.global_held_since ? null : estimate(t);
+  const prog = est ? progressRow(est, progressWhy(est)) : '';
   const a = `<a class="row${selected === t.ref ? ' sel' : ''}${now && !place ? ' is-live' : ''}${place ? ' is-queued' : ''}${unseen(t) ? ' unseen' : ''}" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
-  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${thumbStrip(stripIds(t))}${meta(t, q)}</span>
+  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${thumbStrip(stripIds(t))}${meta(t, q, prog)}</span>
   ${pos || (pillShown ? (t.global_held_since ? '<span class="pill">On hold</span>' : pill(t.status)) : now ? '<span class="live-dot" title="Working now"></span>' : '')}
 </a>`;
   return place ? `<div class="lrow">${a}<div class="line-ctl">${lineGo(`/t/${t.ref}/run-now`)}${lineMove(t.ref, place)}</div></div>` : a;
@@ -1292,6 +1321,13 @@ function callUseHtml(u) {
 }
 const minsOf = (s) => (s < 60 ? `${Math.round(s)}s` : `${(s / 60).toFixed(1)} min`);
 
+// On a Working task's page: the bar, the time left, and what the estimate rests on, with the way to
+// how accurate past estimates have been.
+function progressPane(t) {
+  const e = t?.global_held_since ? null : estimate(t);
+  return e ? progressBox(e, `${esc(progressWhy(e))} <a href="/admin/estimates">How accurate these are</a>`) : '';
+}
+
 export function taskTop(t, { running, options, hasFiles = false, back = '/', usage = null, slot = null, workers = [], resolve = null, people = null, shown = null }) {
   const dFiles = decisionFiles(t, resolve);
   const line = t.status === 'needs_you' ? t.needs : t.status === 'done' ? t.result || t.summary : doneExceptLine(t) || t.summary;
@@ -1330,6 +1366,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${grantsRow(t)}
   ${slotRow(t, slot)}
   ${t.status === 'done' ? '' : workerStrip(t.ref, workers)}
+  ${progressPane(t)}
   ${
     t.status === 'review'
       ? // Ready for review: the summary, what it was for and the result (first lines; Show all), then Approve / Not done.
@@ -2384,6 +2421,7 @@ export const ADMIN_TABS = [
   ['new-tasks', 'New tasks', '/admin/new-tasks'],
   ['connections', 'Connections', '/admin/connections'],
   ['general', 'Time and language', '/admin/general'],
+  ['estimates', 'Estimates', '/admin/estimates'],
 ];
 
 // The install's clock and the language the agent replies in (clock.js).
@@ -3137,4 +3175,39 @@ export function processChatTop({ p }) {
   return `<div class="task-head"><a class="back" href="${esc(p.href)}" aria-label="Back to the process">${I.back}</a><nav class="crumb"><a href="/processes">Processes</a><span>/</span><a href="${esc(p.href)}">${esc(p.name)}</a></nav></div>
   <div class="title-row"><h1 title="${esc(p.name)}">Chat: ${esc(p.name)}</h1></div>
   <p class="sub r-chat-sub"><span>${sub}</span></p>`;
+}
+
+// Admin settings > Estimates: how well the finish times shown on Working tasks have matched what
+// happened, and how long work usually takes (the benchmarks the estimates are drawn from).
+export function estimatesPage(r) {
+  const pctTxt = (x) => (x == null ? '' : `${x}%`);
+  const ratio = (s) => (s?.n ? `${s.median_ratio}x` : '');
+  const line = (label, s, why) => `<tr><th scope="row">${esc(label)}<span class="est-why">${esc(why)}</span></th><td>${s?.n || 0}</td><td>${s?.n ? ratio(s) : '-'}</td><td>${s?.n ? pctTxt(s.within_25) : '-'}</td><td>${s?.n ? pctTxt(s.within_50) : '-'}</td><td>${s?.n ? `${s.median_miss_minutes} min` : '-'}</td></tr>`;
+  const c = r.correction;
+  const checked = (r.agent.raw?.n || 0) + (r.history?.n || 0) + (r.routine?.n || 0);
+  const corr = c.applied
+    ? `${names.assistant}'s estimates are shown at ${c.factor} times the time it gave, from its last ${c.from} checked against what happened.`
+    : `${names.assistant}'s estimates are shown as given until ${c.needs} have been checked against what happened (${c.from} so far).`;
+  const days = [7, 30, 90].map((d) => `<a class="tab" href="/admin/estimates?days=${d}"${d === r.days ? ' aria-selected="true" aria-current="page"' : ''}><span class="tab-l" data-l="${d} days">${d} days</span></a>`).join('');
+  const recent = r.recent.map((p) => {
+    const miss = p.ended_at - p.estimated_end;
+    const close = Math.abs(p.actual_minutes - p.shown_minutes) <= Math.max(2, 0.25 * p.shown_minutes);
+    return `<tr><td class="est-task">${esc(noRefs(p.title))}</td><td>${p.kind === 'agent' ? esc(names.assistant) : p.kind === 'routine' ? 'Routine history' : 'Past work'}</td><td>${esc(stamp(p.made_at, { time: true }))}</td><td>${esc(stamp(p.estimated_end, { time: true }))}</td><td>${esc(stamp(p.ended_at, { time: true }))}</td><td class="${close ? 'est-ok' : 'est-off'}">${miss >= 0 ? `${duration(miss)} later` : `${duration(-miss)} sooner`}</td></tr>`;
+  }).join('');
+  const bench = r.benchmarks.map((b) => `<tr><td>${b.kind === 'new' ? 'New task' : 'Reply to a message'}</td><td>${esc(b.work === 'All' ? 'All work' : b.work)}</td><td>${b.n}</td><td>${duration(b.median_minutes * 60_000)}</td><td>${duration(b.p25_minutes * 60_000)} to ${duration(b.p75_minutes * 60_000)}</td></tr>`).join('');
+  return `<section class="set-card est-page">
+    <h2 class="sec-h">Estimates</h2>
+    <p class="set-note">Each Working task shows how far along it is and when it should be back with you. This page checks those finish times against when the work really came back (a question, a review or a wait), so you can see how far to trust them.</p>
+    <nav class="tabs est-days" aria-label="Period">${days}</nav>
+    ${checked ? '' : `<p class="empty">No estimate has been checked against what happened in the last ${r.days} days yet. Each one is checked as soon as its task comes back to you.</p>`}<div class="est-scroll"${checked ? '' : ' hidden'}><table class="est-table">
+      <thead><tr><th scope="col">Estimate from</th><th scope="col" title="Stretches of work that ended in this period with an estimate of this kind">Checked</th><th scope="col" title="How many times the estimated time the work really took (the middle value): above 1x it took longer">Took vs estimate</th><th scope="col" title="Share that finished within a quarter of the estimated time either way">Within 25%</th><th scope="col" title="Share that finished within half the estimated time either way">Within 50%</th><th scope="col" title="How far the finish was from the estimate, either way: the middle value">Typical miss</th></tr></thead>
+      <tbody>${line(`${names.assistant}, corrected`, r.agent.shown, 'the time shown on the task')}${line(`${names.assistant}, as it said`, r.agent.raw, 'before the correction')}${line('Past work', r.history, `similar tasks, before ${names.assistant} gave a time`)}${line('Routine history', r.routine, "a routine run, from the routine's own runs")}</tbody>
+    </table></div>
+    <p class="set-note">${esc(corr)}</p>
+    <h3 class="sec-h">Latest finished</h3>
+    ${recent ? `<div class="est-scroll"><table class="est-table est-recent"><thead><tr><th scope="col">Task</th><th scope="col">From</th><th scope="col">Estimated at</th><th scope="col">Said it would be back</th><th scope="col">Came back</th><th scope="col">Miss</th></tr></thead><tbody>${recent}</tbody></table></div>` : '<p class="empty">Nothing finished with an estimate in this period yet.</p>'}
+    <h3 class="sec-h">How long work usually takes</h3>
+    <p class="set-note">How long a task stays Working before it comes back to you, over the last 60 days, whatever the period above. Half of them land in the middle range.</p>
+    ${bench ? `<div class="est-scroll"><table class="est-table"><thead><tr><th scope="col">Starting from</th><th scope="col">Type of work</th><th scope="col">Tasks</th><th scope="col">Usually</th><th scope="col">Middle half</th></tr></thead><tbody>${bench}</tbody></table></div>` : '<p class="empty">Not enough finished work yet.</p>'}
+  </section>`;
 }

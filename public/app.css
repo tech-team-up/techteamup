@@ -2401,7 +2401,7 @@ html.pal-open { overflow: hidden; }
 .ppl-ws-n { flex: 1 0 100%; font-size: 15px; color: var(--ink); }
 
 /* My settings and Admin settings */
-.admin-tabs { margin: 4px 0 16px; max-width: 760px; }
+.admin-tabs { margin: 4px 0 16px; max-width: 900px; }
 .admin-tabs .tab { flex: 1 0 auto; min-height: 42px; padding: 6px 8px; }
 @media (max-width: 420px) { .admin-tabs .tab { font-size: 13px; padding: 6px 6px; } }
 @media (min-width: 640px) { .admin-tabs .tab { flex: 1 1 0; } }
@@ -2537,7 +2537,7 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .help-kinds input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }
 .help-l { margin-bottom: -6px; color: var(--ink-2); font-size: 14px; font-weight: 600; }
 .help-box { position: relative; }
-.help-box textarea { display: block; width: 100%; min-height: 128px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; line-height: 1.45; resize: none; }
+.help-box textarea { display: block; width: 100%; min-height: 128px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; line-height: 1.45; resize: none; }
 .help-box textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; border-color: transparent; }
 .help-dlg:has(.help-mic) .help-box textarea { padding-right: 50px; }
 .help-mic { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 999px; background: var(--sunken); color: var(--ink-2); cursor: pointer; }
@@ -2595,3 +2595,37 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .past-end { font-size: 13px; font-weight: 500; color: var(--ink-2); }
 .past-body { padding: 0 12px 12px; white-space: pre-wrap; word-break: break-word; color: var(--ink); font-size: 14.5px; line-height: 1.5; }
 .past-opts { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+
+/* How far a Working task is and when it should be done (progress.js). Row: a small ring and one line;
+   task page: a bar with the time left and what it rests on. Over the estimate turns amber. */
+.row-prog { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.row-prog .rp-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pring { width: 17px; height: 17px; flex: none; }
+.pring circle { fill: none; stroke-width: 3.5; }
+.pring .pr-bg { stroke: var(--line-strong); }
+.pring.unknown .pr-fg { transform-origin: 10px 10px; animation: pring-turn 2.4s linear infinite; }
+@keyframes pring-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+@media (prefers-reduced-motion: reduce) { .pring.unknown .pr-fg { animation: none; } }
+.pring .pr-fg { stroke: var(--brand-cyan); stroke-linecap: round; }
+.pring.over .pr-fg { stroke: var(--brand-amber); }
+.prog-box { margin: 6px 0 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
+.prog-box .pb-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.prog-box .pb-pct { font-weight: 600; }
+.prog-box .pb-left { color: var(--muted); }
+.prog-box .pb-bar { margin-top: 7px; height: 6px; border-radius: 3px; background: var(--line-strong); overflow: hidden; }
+.prog-box .pb-bar > i { display: block; height: 100%; border-radius: 3px; background: var(--brand-cyan); transition: width .6s ease; }
+.prog-box .pb-bar.over > i { background: var(--brand-amber); }
+.prog-box .pb-bar.unknown > i { background: repeating-linear-gradient(90deg, var(--line-strong) 0 8px, transparent 8px 16px); }
+.prog-box .pb-basis { margin: 6px 0 0; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.prog-box .pb-basis a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.est-page .est-scroll { overflow-x: auto; margin: 8px 0 12px; }
+.est-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.est-table th, .est-table td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.est-table thead th { font-weight: 600; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.est-table thead th[title] { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.est-table tbody th { font-weight: 600; }
+.est-table .est-why { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+.est-table .est-task { max-width: 340px; }
+.est-table .est-ok { color: var(--green-ink); }
+.est-table .est-off { color: var(--amber-ink); }
+.est-days { margin: 4px 0 6px; }

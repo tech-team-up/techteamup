@@ -1,0 +1,243 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/server.js';
+import { getTask } from '../src/db.js';
+import { createWorkers } from '../src/workers.js';
+import { createEstimates, fromHistory, BIAS_MIN } from '../src/estimates.js';
+import { progressOf } from '../public/progress.js';
+import { taskRow, setEstimateOf, progressWhy } from '../src/views.js';
+import { setup } from './helpers.js';
+
+// How far a Working task is and when it should be back with the owner: spells of Working kept by
+// triggers, the agent's own estimate (corrected by how its past ones turned out) and history when it
+// has given none.
+
+const quiet = { log() {}, error() {} };
+const MIN = 60_000;
+const spells = (db, ref) => db.prepare('SELECT s.* FROM spells s JOIN tasks t ON t.id = s.task_id WHERE t.ref = ? ORDER BY s.id').all(ref);
+
+test('a spell opens when a task starts Working, closes when it leaves, and a reply opens the next', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Price list', brief: 'b', start: false });
+  let s = spells(db, 'SC-1');
+  assert.equal(s.length, 1);
+  assert.equal(s[0].kind, 'new');
+  assert.equal(s[0].ended_at, null);
+  tasks.update('SC-1', { status: 'needs_you', summary: 's', needs: 'Pick one', options: ['A', 'B'] });
+  s = spells(db, 'SC-1');
+  assert.equal(s[0].end_status, 'needs_you');
+  assert.ok(s[0].ended_at >= s[0].started_at);
+  db.prepare("UPDATE tasks SET status = 'working', updated_at = ? WHERE ref = 'SC-1'").run(Date.now());
+  s = spells(db, 'SC-1');
+  assert.equal(s.length, 2);
+  assert.equal(s[1].kind, 'reply');
+  assert.equal(s[1].ended_at, null);
+});
+
+test('a pause closes the spell (not counted) and resuming opens a fresh one', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Pause me', brief: 'b', start: false });
+  db.prepare("UPDATE tasks SET paused_at = ? WHERE ref = 'SC-1'").run(Date.now());
+  assert.equal(spells(db, 'SC-1')[0].end_status, 'paused');
+  db.prepare("UPDATE tasks SET paused_at = NULL WHERE ref = 'SC-1'").run();
+  const s = spells(db, 'SC-1');
+  assert.equal(s.length, 2);
+  assert.equal(s[1].ended_at, null);
+});
+
+test('the agent estimate drives the finish time; steps drive the percentage; bad values are refused whole', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Build it', brief: 'b', start: false });
+  const est = createEstimates(db);
+  const task = getTask(db, 'SC-1');
+  est.record(task, { minutes: 30 });
+  let v = est.view(task);
+  assert.equal(v.source, 'agent');
+  assert.ok(Math.abs(v.end - (Date.now() + 30 * MIN)) < 5000);
+  est.record(task, { steps_done: 2, steps_total: 8 });
+  v = est.view(task);
+  assert.equal(v.stepsPct, 25);
+  assert.ok(Math.abs(v.end - (Date.now() + 30 * MIN)) < 5000, 'steps alone keep the last time');
+  assert.throws(() => est.record(task, { minutes: -5 }), (e) => /^Nothing in this update was applied/.test(e.message));
+  assert.throws(() => est.record(task, { steps_done: 9, steps_total: 8 }), (e) => /steps_done and steps_total/.test(e.message));
+  tasks.update('SC-1', { status: 'needs_you', summary: 's', needs: 'Pick', options: ['A', 'B'] });
+  assert.equal(est.view(getTask(db, 'SC-1')), null, 'nothing shown once it is back with the owner');
+  assert.equal(est.record(getTask(db, 'SC-1'), { minutes: 10 }).recorded, false);
+});
+
+test('once enough of its estimates are checked, the agent estimate is shown corrected by how they ran', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Now', brief: 'b', start: false });
+  const now = Date.now();
+  // Past spells where the agent said 10 minutes and the work took 20.
+  const addSpell = db.prepare("INSERT INTO spells (task_id, kind, started_at, ended_at, end_status) VALUES (1, 'reply', ?, ?, 'review')");
+  const addEst = db.prepare("INSERT INTO estimates (spell_id, source, made_at, end_at) VALUES (?, 'agent', ?, ?)");
+  for (let i = 0; i < BIAS_MIN; i++) {
+    const start = now - (i + 2) * 3600_000;
+    const id = addSpell.run(start, start + 20 * MIN).lastInsertRowid;
+    addEst.run(id, start, start + 10 * MIN);
+  }
+  const est = createEstimates(db);
+  const task = getTask(db, 'SC-1');
+  est.record(task, { minutes: 15 });
+  const v = est.view(task);
+  assert.equal(v.factor, 2);
+  assert.ok(Math.abs(v.end - (Date.now() + 30 * MIN)) < 5000, '15 minutes shown as 30');
+  assert.match(progressWhy(v), /estimate, times 2 because its last 10 ran long\./);
+  const r = est.report({ days: 30 });
+  assert.equal(r.correction.applied, true);
+  assert.equal(r.agent.raw.n, BIAS_MIN);
+  assert.equal(r.agent.raw.median_ratio, 2);
+});
+
+test('with no agent estimate, history of the same kind of work gives one that moves on as time passes', () => {
+  const d = [5, 10, 20, 30, 40, 60, 90, 120, 240, 600].map((m) => m * MIN);
+  const fresh = fromHistory(d, 0);
+  assert.equal(fresh.total, 60 * MIN);
+  const later = fromHistory(d, 35 * MIN);
+  assert.equal(later.total, 120 * MIN, 'after 35 minutes, the middle of the ones that ran at least that long');
+  const beyond = fromHistory(d, 300 * MIN);
+  assert.equal(beyond.beyond, true);
+  const tail = fromHistory([...Array(40)].map((_, i) => (i < 32 ? 30 : 3000) * MIN), 60 * MIN);
+  assert.equal(tail.beyond, true, 'only the long tail is left: no finish time from it');
+  assert.equal(tail.share, 0.8);
+  assert.equal(fromHistory([], 0), null);
+});
+
+test('history estimates are drawn from finished spells and logged once, so they can be checked later', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Old', brief: 'b', start: false });
+  const now = Date.now();
+  const add = db.prepare("INSERT INTO spells (task_id, kind, started_at, ended_at, end_status) VALUES (1, 'new', ?, ?, 'review')");
+  for (let i = 0; i < 20; i++) add.run(now - 86400_000 - i * 1000, now - 86400_000 - i * 1000 + 40 * MIN);
+  await tasks.create({ brand: 'SC', title: 'Fresh', brief: 'b', start: false });
+  const est = createEstimates(db);
+  const task = getTask(db, 'SC-2');
+  assert.equal(est.view(task), null, 'nothing going on it: no finish to show');
+  db.prepare("INSERT INTO task_runs (run_id, task_id, kind, status, created_at) VALUES ('r2', ?, 'start', 'running', ?)").run(task.id, Date.now());
+  const v = est.view(task);
+  assert.equal(v.source, 'history');
+  assert.ok(Math.abs(v.end - (v.start + 40 * MIN)) < 2000);
+  est.view(task);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM estimates WHERE source = 'history'").get().n, 1);
+});
+
+test('a turn the owner starts on a Working task that had gone quiet starts a new spell; one during work does not', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Quiet', brief: 'b', start: false });
+  const est = createEstimates(db);
+  const task = getTask(db, 'SC-1');
+  const first = spells(db, 'SC-1')[0];
+  est.restartIfIdle(task, 'message', { busy: false });
+  assert.equal(spells(db, 'SC-1').length, 1, 'no turn has ended in this spell yet: the same stretch');
+  db.prepare("INSERT INTO task_runs (run_id, task_id, kind, status, created_at, ended_at) VALUES ('r1', ?, 'start', 'completed', ?, ?)").run(task.id, first.started_at + 1, first.started_at + 2);
+  est.restartIfIdle(task, 'message', { busy: true });
+  assert.equal(spells(db, 'SC-1').length, 1, 'work still going: joins the spell');
+  est.restartIfIdle(task, 'results', { busy: false });
+  assert.equal(spells(db, 'SC-1').length, 1, 'not an owner turn');
+  est.restartIfIdle(task, 'message', { busy: false });
+  const s = spells(db, 'SC-1');
+  assert.equal(s.length, 2);
+  assert.equal(s[0].end_status, 'restarted');
+  assert.equal(s[1].kind, 'reply');
+});
+
+test('the words: percent and finish time, over the estimate, and past all similar work', () => {
+  const start = Date.parse('2026-12-14T13:00:00Z');
+  const end = start + 60 * MIN;
+  const mid = progressOf({ start, end }, start + 15 * MIN);
+  assert.equal(mid.pct, 25);
+  assert.match(mid.short, /^25% · done about \d\d:\d\d$/);
+  assert.match(mid.long, /^About 45 min left · finish around \d\d:\d\d$/);
+  const over = progressOf({ start, end }, end + 12 * MIN);
+  assert.equal(over.pct, 99);
+  assert.ok(over.over > 0);
+  assert.match(over.short, /12 min over the estimate/);
+  const steps = progressOf({ start, end, stepsPct: 70 }, start + 10 * MIN);
+  assert.equal(steps.pct, 70);
+  const beyond = progressOf({ start, beyond: true, share: 0.96 }, start + 200 * MIN);
+  assert.equal(beyond.pct, null);
+  assert.match(beyond.long, /Running 3 h 20 min, longer than 96% of similar work/);
+});
+
+test('a Working row carries the ring and finish time; rows not Working carry none', () => {
+  const start = Date.now() - 10 * MIN;
+  setEstimateOf((t) => (t.status === 'working' ? { start, end: start + 40 * MIN, source: 'agent', factor: 1, measured: 0 } : null));
+  try {
+    const row = taskRow({ ref: 'ABC-12', title: 'Make the thing', status: 'working', updated_at: Date.now(), tags: [] }, { now: 'Building it' });
+    assert.match(row, /class="row-prog" data-prog data-start="\d+" data-end="\d+"/);
+    assert.match(row, /25% · done about/);
+    const done = taskRow({ ref: 'ABC-13', title: 'Made', status: 'review', updated_at: Date.now(), tags: [] });
+    assert.doesNotMatch(done, /row-prog/);
+  } finally {
+    setEstimateOf(() => null);
+  }
+});
+
+async function serve(t) {
+  const ctx = setup();
+  const workers = createWorkers({ db: ctx.db, adapter: ctx.adapter, log: quiet });
+  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, workers, mcpToken: 'secret', log: quiet });
+  const server = await new Promise((r) => {
+    const s = app.listen(0, '127.0.0.1', () => r(s));
+  });
+  t.after(() => {
+    ctx.tasks.stop();
+    server.closeAllConnections();
+    server.close();
+  });
+  return { ...ctx, base: `http://127.0.0.1:${server.address().port}` };
+}
+const callTool = async (base, name, args) => {
+  const res = await fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: 'Bearer secret' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+  });
+  const r = (await res.json()).result;
+  return { isError: !!r.isError, data: r.isError ? r.content[0].text : JSON.parse(r.content[0].text) };
+};
+
+test('task_update: an estimate-only update changes nothing else and comes back with the progress; a bad one is refused whole', async (t) => {
+  const { db, tasks, base, sent } = await serve(t);
+  await tasks.create({ brand: 'SC', title: 'Estimate me', brief: 'b', start: false });
+  const before = getTask(db, 'SC-1');
+  const r = await callTool(base, 'task_update', { ref: 'SC-1', estimate_minutes: 45, steps_done: 1, steps_total: 4 });
+  assert.equal(r.isError, false, r.data);
+  assert.equal(r.data.status, 'working');
+  assert.equal(r.data.progress.percent, 25);
+  assert.equal(r.data.progress.from, 'your estimate');
+  assert.ok(r.data.progress.expected_finish);
+  assert.equal(getTask(db, 'SC-1').summary, before.summary);
+  assert.equal(sent.length, 0, 'no alert');
+  const bad = await callTool(base, 'task_update', { ref: 'SC-1', summary: 'changed', estimate_minutes: 0 });
+  assert.equal(bad.isError, true);
+  assert.match(bad.data, /Nothing in this update was applied: estimate_minutes/);
+  assert.notEqual(getTask(db, 'SC-1').summary, 'changed', 'nothing applied');
+  const both = await callTool(base, 'task_update', { ref: 'SC-1', summary: 'Halfway', estimate_minutes: 20 });
+  assert.equal(both.data.summary, 'Halfway');
+  assert.ok(both.data.progress);
+  const rep = await callTool(base, 'estimates_report', { days: 7 });
+  assert.equal(rep.isError, false);
+  assert.equal(rep.data.days, 7);
+  assert.ok(Array.isArray(rep.data.benchmarks));
+});
+
+test('the run rules ask for an estimate and the Estimates page draws', async (t) => {
+  const { tasks, base, db } = await serve(t);
+  await tasks.create({ brand: 'SC', title: 'Rules', brief: 'b', start: false });
+  const { runInstructions } = await import('../src/tasks.js');
+  const text = runInstructions(getTask(db, 'SC-1'), 'https://app.test');
+  assert.match(text, /estimate_minutes with task_update/);
+  const res = await fetch(`${base}/admin/estimates?days=7`);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /How long work usually takes/);
+  assert.match(html, /Took vs estimate/);
+});

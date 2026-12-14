@@ -282,6 +282,37 @@ Tests: test/notes-kept.test.js, test/notes.test.js.
 
 Waiting means the next move is an outside party's and nobody else's. Going into Waiting, `task_update` also needs `owner_action` (what the owner must do or decide now) and `our_action` (work we can do now), each "nothing"; anything else is refused with where it belongs: something for the owner is Needs you, work for us is done first while the task stays Working. A Needs you task whose question the owner hasn't answered, or one with questions open, is never moved to Waiting. When that question is no longer live (the owner did the step outside the app, it was answered on another task, or it was moved to another task), the Waiting update carries `question_settled` (one line, how and where it was settled): the question is withdrawn (decision closed as superseded, via 'settled', the line kept as its reply) and the line is logged on the task's wait log. One rule (`openQuestionRule` in src/tasks.js) is said in the run instructions, the status description and both refusals. Tests: test/waiting-open-question.test.js. The app's own moves (`system`, e.g. putting a wait back after the owner's reply) are exempt. A routine's note (`task_note`, `queued.note = 1`) never changes the status, so a note can't flip a Waiting or Needs you task to Working and wipe its question. `context` sent with any status but Needs you is not stored, and the reply says so (`context_not_kept`), so it is not re-posted as a note. Paused, delayed and snoozed tasks are held, not waiting: they show under their own heading on the Waiting tab and count as `held`, not `waiting`. Tests: test/waiting-entry.test.js.
 
+## Progress and finish times
+
+A Working task shows how far along it is and when it should be back with the owner: a small ring and
+one line on its row (`25% · done about 14:35`), and a bar with the time left on its page, with what the
+estimate rests on under it. Past the estimate it turns amber and says by how much. Nothing shows on a
+task left Working with nothing going (no turn, no helper, no estimate from the agent), so a long
+campaign between its scheduled checks has no made-up finish.
+
+- `src/estimates.js` keeps spells: one stretch of Working, from the moment a task starts (or comes
+  back to Working after a question, a review or a wait) until it leaves Working. Triggers on the tasks
+  row open and close them, so every path that changes a status is covered; a pause closes one (not
+  counted) and resuming opens the next. A turn the owner starts on a Working task that had gone quiet
+  starts a fresh spell (`restartIfIdle`, called where turns are recorded). The first start reads the
+  history once (turns, cards and what each page showed) into spells, so estimates work from day one.
+- The agent gives its own estimate with `task_update` (`estimate_minutes`, and `steps_done` /
+  `steps_total` when the work has countable steps); the run rules ask for it as soon as the plan is
+  known and whenever it changes. Steps drive the percentage, the minutes drive the finish time.
+- Until it does, the estimate comes from history: a routine run from that routine's own last 40 runs,
+  anything else from finished spells of the same kind (new work or a reply) in the last 60 days,
+  narrowed to the same type of work when there are enough. Only spells that have already run as long
+  as this one count, so the estimate moves on as time passes. Once fewer than a quarter of similar
+  spells ran this long, the long tail gives no honest finish time and the line says how unusual the
+  wait is instead.
+- Every estimate is logged (`estimates`) against when its spell really ended. Once 10 of the agent's
+  spells in the last 30 days have ended, the time shown is the agent's multiplied by the median of
+  actual over estimated time (kept between 0.5 and 4), so estimates that run long are allowed for.
+- Admin settings > Estimates (and the `estimates_report` tool) compares estimated with actual for each
+  source, lists the latest finished spells and gives benchmarks of how long work usually takes by type
+  of work. `public/progress.js` draws the words, the ring and the bar for both the server and the live
+  page, which moves them on every half minute between refreshes.
+
 ## Run slots: how many tasks work at once
 
 Too many tasks working at once make the agent slow (the app's own pages stay quick; the load lands on the agent's gateway) and use the model allowance up fast, so the app limits how many agents work at the same time (task turns, their helper agents and routine runs) and keeps the rest in a visible line (src/slots.js).

@@ -421,6 +421,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   });
 
   v.setTaskTitles((ref) => taskTitleByRef(db, ref));
+  v.setEstimateOf((t) => tasks.estimates.view(t));
   v.setAssetVersion(version);
   // The big picture chat: the header's Call button rings about all the work through it.
   let bigChatRef = null;
@@ -2843,6 +2844,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.get('/admin', (req, res) => adminOnly(req, res) || res.redirect(302, '/admin/people'));
   app.get('/admin/people', (req, res) => adminOnly(req, res) || peoplePage(res, { sent: Number(req.query.sent) || null }));
   app.get('/admin/new-tasks', (req, res) => adminOnly(req, res) || newTasksPage(res));
+  // How well task estimates have matched what happened (estimates.js report).
+  app.get('/admin/estimates', (req, res) => adminOnly(req, res) || page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('estimates', v.estimatesPage(tasks.estimates.report({ days: [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30 }))) }));
   const generalPage = (res, { error = '', ok = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('general', v.generalPage({ clock: appClock, zones: zoneList(), memberGb: getMeta(db, 'upload_cap_member_gb') ?? String(DEFAULT_MEMBER_UPLOAD_GB) }), { error, ok }) });
   app.get('/admin/general', (req, res) => adminOnly(req, res) || generalPage(res, { ok: req.query.saved ? 'Saved.' : '' }));
   // Upload space per member, in GB (0 = no cap); admins have none.

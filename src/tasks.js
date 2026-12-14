@@ -68,6 +68,11 @@ export const RESTART_CARRY_MAX = 5;
 const BY_RESTART = new Set([RESTART_REASON, LOST_REASON, 'the turn was cut off when Hermes restarted', 'the turn was lost when Hermes restarted before it finished']);
 const STALL_NEEDS = 'Nothing is running on this. Carry on, or close it?';
 const now = () => Date.now();
+import { createEstimates } from './estimates.js';
+import { progressOf } from '../public/progress.js';
+
+// The run rule on estimates: the agent's own estimate drives the bar and finish time the owner sees.
+export const progressRule = (owner) => `progress: as soon as you know your plan, and again whenever it changes, pass estimate_minutes with task_update (how many minutes from now until this work is back with ${owner}, as a question or for review) and, when the work has countable steps, steps_done and steps_total. ${owner} sees a progress bar and a finish time from them while waiting, and every estimate is compared with what actually happened, so estimate realistically, not hopefully. An estimate-only update changes nothing else and alerts nobody.`;
 // A Browserbase live view link (the only kind of browser the task page will show).
 const LIVE_VIEW = /^https:\/\/www\.browserbase\.com\/devtools(-fullscreen)?\/inspector\.html\?\S+$/;
 const TITLE_MAX = 100;
@@ -275,6 +280,7 @@ function runInstructionsAll(task, baseUrl, { strategies = [], routine = null, pr
     holdInstructions(task, hold),
     `Keep the task current with the TechTeamUp task_update tool (ref "${task.ref}"):`,
     `- summary: always; one line of what ${owner} needs to know now.`,
+    `- ${progressRule(owner)}`,
     `- status "needs_you" with needs (exactly what ${owner} must do, one line of ${NEEDS_MAX} characters at most; explanations, links and drafts go in context) when ${owner} must act. When the question has clear answers, also pass options: ${optionsRule(owner)}.`,
     `- When you need a decision from ${owner}, put everything they need to decide in context, in full: for an email, From, To, Cc, Subject, the body exactly as it will be sent and attachment names, read back from the draft itself; for a choice, the figures being compared. Anything ${owner} may copy and paste (a message to send, an email body, a code, an address, a command) goes in its own block between two \`\`\` lines, with a short name after the opening \`\`\` (e.g. \`\`\`WhatsApp to Jordan); it shows as a box with a Copy button, so put nothing else inside it, and when copying it is what ${owner} must do, put it first in context. If approving means you will do something, set action to that one thing as a short button label (e.g. "Send the email"); don't also pass options. ${owner} then taps it ("Go ahead: <action>": do exactly that, as shown, then report), taps "I'll do it" ("I'll do it myself: <action>": don't do it; carry on from there), or replies with changes (make them, then ask again with the updated context). When you will ask the same action again on this task (each follow-up email, each listing), also pass grant "task" (for all of this task) or "today" (until midnight ${appClock.label}): ${owner} gets one more button, and once they tap it, a later ask for the same action on this task is approved straight away (task_update answers approved_by_standing_approval, nothing is put to ${owner}): do it and report it in summary. Never offer it for spending money or anything ${owner} has said needs each one approved.`,
     `- Something only ${owner} can do in a minute or two (a sign-in or verification code sent to their phone or authenticator, approving a login prompt on their phone, confirming a step right now): call urgent_ask (ref "${task.ref}", kind "code" or "confirm" with options, question = one short line, expires_in_minutes = how long the code or prompt stays valid). It goes to the top of ${owner}'s Needs you with a countdown and an instant push, they answer without opening the task, and the call returns the answer; while it says "open", call urgent_wait(id) again. Never put these in task notes, a needs_you card or a chat. urgent_cancel(id) once it is no longer needed.`,
@@ -437,6 +443,7 @@ export async function helpersActiveAt({ db, adapter, taskId, sid }) {
 }
 
 export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null }) {
+  const estimates = createEstimates(db, { now });
   // The capabilities of the agent holding a conversation (several agents can be of different kinds),
   // for wording its run rules. null when the adapter can't say: the rules go out in full.
   const capsOf = (sessionId) => {
@@ -765,7 +772,10 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     if (runKey) bindRunKey(runKey.token, runId);
     const inputText = typeof input === 'string' ? input : input?.[0]?.content?.find((c) => c.type === 'text')?.text || '';
     const startedAt = now();
+    const busyBefore = !!activeRun(task.id);
     db.prepare('INSERT OR IGNORE INTO task_runs (run_id, task_id, kind, input, created_at) VALUES (?, ?, ?, ?, ?)').run(runId, task.id, kind, inputText, startedAt);
+    // The owner picking up a Working task that had gone quiet starts a new stretch to estimate.
+    try { estimates.restartIfIdle(getTaskById(db, task.id), kind, { busy: busyBefore, at: startedAt }); } catch (e) { log.error(`progress ${task.ref}: ${e.message}`); }
     freeSlot?.(); // now recorded as running, so it counts as holding its slot
     if (kind === 'start') db.prepare('UPDATE tasks SET start_pending = 0 WHERE id = ?').run(task.id);
     touch(task.id);
@@ -3397,11 +3407,21 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       ...(isPaused(t) ? { paused: { since: new Date(t.paused_at).toISOString(), until: t.paused_until ? new Date(t.paused_until).toISOString() : null, label: pauseLabel(t), ...(pauseNote(t).report ? { report: pauseNote(t).report } : {}) } } : {}),
       last_review: lastReview(db, t.id),
       priority: taskPriority(t),
+      ...progressFor(t),
       ...(() => {
         const place = slots?.placeOf(t.id);
         return place ? { waiting_for_slot: { position: place.position, since: new Date(place.since).toISOString(), held_for_usage: place.held && !place.allHeld, on_hold: !!place.allHeld && !place.heldBy, ...(place.heldBy ? { held_because: place.heldBy } : {}) } } : {};
       })(),
     };
+  }
+
+  // How far along a Working task is and when it should be done, as the owner sees it.
+  function progressFor(t) {
+    let e;
+    try { e = estimates.view(t, { log: false }); } catch { e = null; }
+    if (!e) return {};
+    const p = progressOf(e);
+    return { progress: { percent: p.pct, ...(e.end && !e.beyond ? { expected_finish: new Date(e.end).toISOString() } : {}), shown: p.long, from: e.source === 'agent' ? 'your estimate' : e.basis === 'routine' ? "this routine's past runs" : 'similar past tasks', ...(e.steps ? { steps: `${e.steps.done} of ${e.steps.total}` } : {}), ...(e.source !== 'agent' ? { note: 'No estimate from you yet in this stretch of work: give estimate_minutes (and steps) with task_update.' } : {}) } };
   }
 
   // Waiting for a run slot, in the owner's words.
@@ -3737,5 +3757,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return n;
   }
 
-  return { onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { estimates, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

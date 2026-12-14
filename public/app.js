@@ -16,6 +16,7 @@ import { initTabTitle, setPageTitle, setTabFigures } from './tabtitle.js';
 import { initTapGuard, jolt } from './tapguard.js';
 import { initLiveType } from './livetype.js';
 import { searchClosesOnPop } from './search.js';
+import { tickProgress } from './progress.js';
 
 // Decision buttons ignore a tap that lands while they have just moved or changed.
 initTapGuard();
@@ -903,6 +904,8 @@ function tickUrgent() {
   }
 }
 setInterval(tickUrgent, 1000);
+// Progress bars and finish times move on between refreshes (progress.js).
+setInterval(() => !document.hidden && tickProgress(), 30_000);
 tickUrgent();
 // Straight after an answer, what happens now: the armed action ("On it: ringing you now"),
 // or who it went to. A few seconds at the top of the screen, over whatever re-renders under it.

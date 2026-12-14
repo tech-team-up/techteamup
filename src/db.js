@@ -22,6 +22,7 @@ import { GRANTS_SCHEMA, activeGrants } from './grants.js';
 import { ERRORS_SCHEMA } from './errors.js';
 import { QUESTIONS_SCHEMA } from './questions.js';
 import { setupShown } from './shown.js';
+import { setupEstimates } from './estimates.js';
 import { URGENT_SCHEMA, urgentCount } from './urgent.js';
 import { TOKEN_SCHEMA } from './tokens.js';
 
@@ -641,6 +642,8 @@ export function openDb(file) {
   setupTaskText(db);
   // What the page showed and later replaced: notes, results, summaries (shown.js).
   setupShown(db, { getMeta, setMeta });
+  // How far each Working task is and when it should be done (estimates.js).
+  setupEstimates(db, { getMeta, setMeta });
   return db;
 }
 

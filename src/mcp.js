@@ -136,7 +136,7 @@ const typeTags = (db, typeId) => parseTags(db.prepare(`SELECT ${TYPE_TAGS_SQL} A
 
 // --- Member runs (runscope.js) --------------------------------------------------------------------
 // Tools a member's run never uses: they act on the whole account (an admin's in the app).
-export const ACCOUNT_TOOLS = new Set(['tag_set', 'work_hold', 'task_review_open', 'feedback_list', 'feedback_mark_reviewed', 'errors_list', 'errors_mark', 'task_type_set', 'projects_list', 'project_set', 'project_date', 'strategy_get', 'strategy_set', 'rule_set', 'goal_set', 'scorecard_set', 'processes_list', 'process_set', 'process_link', 'process_run']);
+export const ACCOUNT_TOOLS = new Set(['estimates_report', 'tag_set', 'work_hold', 'task_review_open', 'feedback_list', 'feedback_mark_reviewed', 'errors_list', 'errors_mark', 'task_type_set', 'projects_list', 'project_set', 'project_date', 'strategy_get', 'strategy_set', 'rule_set', 'goal_set', 'scorecard_set', 'processes_list', 'process_set', 'process_link', 'process_run']);
 // Tools on one task (ref): only one the member can see.
 const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask']);
 const RUN_ARG = z.string().optional().describe('The run key, when this run\'s rules give one: pass it on every call of that run.');
@@ -308,28 +308,51 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
       project: z.string().optional().describe("Move the task to this project (name; a new name makes one under the task's brand). A project-only update changes nothing else and alerts nobody."),
       priority: z.enum(['high', 'normal', 'low']).optional().describe(`How important the task is when the limit of tasks running at once is reached: high goes first, low waits behind the rest. Set it when ${names.owner} says how important it is. A priority-only update changes nothing else and alerts nobody.`),
       goal: z.union([z.string(), z.number()]).optional().describe('The goal this work serves: the id of an active goal of its workspace or the group (strategy_get lists them, also in your instructions), or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). A goal-only update changes nothing else and alerts nobody.'),
+      estimate_minutes: z.number().optional().describe(`While Working: how many minutes from now until this work is back with ${names.owner} (as a question or for review), from your plan. Give it as soon as you know the plan and again whenever it changes. ${names.owner} sees a progress bar and a finish time from it, and every estimate is compared with what actually happened (the time shown is corrected by how your past estimates turned out), so estimate realistically. An estimate-only update changes nothing else and alerts nobody.`),
+      steps_done: z.number().int().optional().describe('While Working, with steps_total: how many of the steps in your plan are done. The progress bar follows the steps when you give them.'),
+      steps_total: z.number().int().optional().describe('While Working: how many steps your plan for this work has (1 to 1000), with steps_done.'),
       owner: z.string().optional().describe('Make this person (name or email) the owner: they get its Needs you cards and approve it to Done. Only when the owner asks you to hand it over.'),
       worker: z.string().optional().describe('Hand the work to another agent or a person (name or email). One worker only: handing it to a person ends your turns on it; handing it to another agent ends your turn and passes it the task with its conversation so far.'),
       add_watchers: tagsParam.optional().describe('People (names or emails) to add as watchers: told about it, may write on it, not responsible for it.'),
       remove_watchers: tagsParam.optional().describe('Watchers to take off.'),
     },
   }, wrap('task_update', (a) => {
-    const { priority, goal, ...rest } = a;
+    const { priority, goal, estimate_minutes, steps_done, steps_total, ...rest } = a;
+    const estimate = [estimate_minutes, steps_done, steps_total].some((x) => x != null);
+    // Checked before anything else is saved, so a refused estimate leaves the whole update unapplied.
+    if (estimate && (estimate_minutes != null && !(Number(estimate_minutes) > 0 && Number(estimate_minutes) <= 7 * 24 * 60))) throw new Error('Nothing in this update was applied: estimate_minutes must be a number of minutes above 0 (at most a week, 10080). Send it again changed, not the same text.');
+    const withEstimate = (r) => {
+      if (!estimate) return r;
+      const t = getTask(db, a.ref);
+      const out = t ? tasks.estimates.record(t, { minutes: estimate_minutes, steps_done, steps_total }) : null;
+      const fresh = t ? tasks.publicTask(getTask(db, a.ref)) : null;
+      return out?.recorded === false ? { ...(fresh || r), estimate_not_recorded: out.why } : { ...(r || {}), ...(fresh?.progress ? { progress: fresh.progress } : {}) };
+    };
     const more = () => Object.keys(rest).some((k) => k !== 'ref' && rest[k] !== undefined);
+    if (estimate && !priority && (goal == null || goal === '') && !more()) {
+      const t = getTask(db, a.ref);
+      if (!t) throw new Error(`No task ${a.ref}.`);
+      return withEstimate(tasks.publicTask(t));
+    }
     if (goal != null && goal !== '') {
       const t = getTask(db, a.ref);
       if (!t) throw new Error(`No task ${a.ref}.`);
       const ids = [t.brand_id, ...db.prepare("SELECT tg.brand_id FROM task_tags x JOIN tags tg ON tg.id = x.tag_id WHERE x.task_id = ? AND tg.kind = 'brand'").all(t.id).map((r) => r.brand_id)].filter((x) => x != null);
       db.prepare('UPDATE tasks SET goal_id = ? WHERE id = ?').run(resolveGoal(db, ids, goal), t.id);
       tasks.broadcast?.('projects');
-      if (!priority && !more()) return tasks.publicTask(getTask(db, a.ref));
+      if (!priority && !more()) return withEstimate(tasks.publicTask(getTask(db, a.ref)));
     }
     if (priority) {
       const r = tasks.setPriority(a.ref, priority);
-      if (!more()) return r;
+      if (!more()) return withEstimate(r);
     }
-    return tasks.update(a.ref, checkReview(db, rest));
+    return withEstimate(tasks.update(a.ref, checkReview(db, rest)));
   }));
+
+  server.registerTool('estimates_report', {
+    description: `How well task estimates have matched what happened: for each source (your own estimates with task_update, and the app's from past work) how many there were, the median of actual over estimated time (above 1 = estimates run short), how many landed within 25% and 50%, the correction now applied to your estimates, the latest finished stretches of work with their estimated and actual finish, and benchmarks of how long new work and replies to ${names.owner} usually take by type of work. The same as Admin settings > Estimates.`,
+    inputSchema: { days: z.number().int().min(1).max(365).optional().describe('How many days back to look (default 30).') },
+  }, wrap('estimates_report', ({ days }) => tasks.estimates.report({ days: days || 30 })));
 
   server.registerTool('task_review_open', {
     description: 'Request one review of current Working and Waiting tasks through the existing in-app review queue. No status changes on request. Two reviews at once; busy task sessions defer until idle. Unanswered Needs you questions keep their normal review cadence.',
