@@ -33,6 +33,7 @@ test('a run that ends while helpers it started are still going gets no "nothing 
   t.after(() => tasks.stop());
   await tasks.create({ brand: 'SC', project: 'Content', title: 'Product range', brief: 'b' });
   addWorker(db, 'SC-1');
+  tasks.estimates.record(getTask(db, 'SC-1'), { minutes: 30 }); // given, so only the nudge rule is tested here (the estimate ask: estimates.test.js)
   adapter.status.run_1 = { status: 'completed' };
   await until(() => db.prepare("SELECT status FROM task_runs WHERE run_id = 'run_1'").get().status === 'completed');
   await tick(60);
@@ -47,6 +48,7 @@ test('the server looks for just-started helpers before deciding nothing is runni
   settling(tasks);
   t.after(() => tasks.stop());
   await tasks.create({ brand: 'SC', project: 'Content', title: 'T', brief: 'b' });
+  tasks.estimates.record(getTask(db, 'SC-1'), { minutes: 30 }); // given, so only the nudge rule is tested here (the estimate ask: estimates.test.js)
   adapter.status.run_1 = { status: 'completed' };
   await until(() => looked === 1);
   await tick(60);
@@ -86,6 +88,7 @@ test('results Hermes leaves in the session wake the task once, even with no run 
   const workers = withWorkers({ db, adapter, tasks });
   await tasks.create({ brand: 'SC', project: 'Content', title: 'Product range', brief: 'b' });
   addWorker(db, 'SC-1', { status: 'running' });
+  tasks.estimates.record(getTask(db, 'SC-1'), { minutes: 30 }); // given, so only the nudge rule is tested here (the estimate ask: estimates.test.js)
   adapter.status.run_1 = { status: 'completed' };
   await until(() => db.prepare("SELECT status FROM task_runs WHERE run_id = 'run_1'").get().status === 'completed');
   await tick(30);

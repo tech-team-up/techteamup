@@ -312,6 +312,14 @@ campaign between its scheduled checks has no made-up finish.
   from`); from 20 it gives a share, never 100% while any ran longer, and `all` when none did. The list
   and the task page refresh on their own, so every figure on screen is redrawn from the same moment
   each time either is swapped in.
+- The agent is asked when it has not said. A turn that ends with the task still Working, helpers or
+  workers still going and no estimate from the agent in this spell starts one short turn asking for
+  it (kind `estimate`, shown on the timeline as "Asked the agent how long it will take"); its prompt
+  carries how long this spell has run and what similar spells took, so the answer rests on past work
+  as well as the plan. A sweep every 15 minutes does the same for Working tasks already sitting like
+  that with no turn going (tasks from before estimates existed, or an agent that skipped the rule).
+  Each spell is asked once (logged as source `asked`, which no figure reads), never while a turn, a
+  start, a queued message, a pause or the hold is on. `ESTIMATE_SWEEP=off` turns the sweep off.
 - Every estimate is logged (`estimates`) against when its spell really ended. Once 10 of the agent's
   spells in the last 30 days have ended, the time shown is the agent's multiplied by the median of
   actual over estimated time (kept between 0.5 and 4), so estimates that run long are allowed for.

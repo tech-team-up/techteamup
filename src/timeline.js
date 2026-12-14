@@ -207,6 +207,7 @@ export function handoverLabel(s) {
 export function appNudge(content) {
   const s = String(content || '').replace(/^\s*\[TechTeamUp\]\s*/, '');
   if (/^Your last turn on \S+ ended with the task still marked Working/.test(s)) return `Reminded ${names.assistant} to set the status`;
+  if (/^\S+ is still Working with work going, but you have not said how long/.test(s)) return `Asked ${names.assistant} how long it will take`;
   if (/^The previous run ended with .*; continue the task\.$/s.test(s)) return `Asked ${names.assistant} to carry on`;
   if (/^Results from background helpers you started on \S+ came back/.test(s)) return `Helpers' results came back, so asked ${names.assistant} to pick them up`;
   const ended = s.match(/^(A worker|Workers) on \S+ ended(?: and nothing else is running for it)?: /);

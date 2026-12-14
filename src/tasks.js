@@ -69,7 +69,7 @@ const BY_RESTART = new Set([RESTART_REASON, LOST_REASON, 'the turn was cut off w
 const STALL_NEEDS = 'Nothing is running on this. Carry on, or close it?';
 const now = () => Date.now();
 import { createEstimates } from './estimates.js';
-import { progressOf } from '../public/progress.js';
+import { progressOf, minutes as spanOf } from '../public/progress.js';
 
 // The run rule on estimates: the agent's own estimate drives the bar and finish time the owner sees.
 export const progressRule = (owner) => `progress: as soon as you know your plan, and again whenever it changes, pass estimate_minutes with task_update (how many minutes from now until this work is back with ${owner}, as a question or for review) and, when the work has countable steps, steps_done and steps_total. ${owner} sees a progress bar and a finish time from them while waiting, and every estimate is compared with what actually happened, so estimate realistically, not hopefully. An estimate-only update changes nothing else and alerts nobody.`;
@@ -442,7 +442,7 @@ export async function helpersActiveAt({ db, adapter, taskId, sid }) {
   return unread && !newest ? undefined : newest;
 }
 
-export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null }) {
+export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null, estimateSweepOn = false }) {
   const estimates = createEstimates(db, { now });
   // The capabilities of the agent holding a conversation (several agents can be of different kinds),
   // for wording its run rules. null when the adapter can't say: the rules go out in full.
@@ -1318,8 +1318,14 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         return;
       }
       // Helpers or other workers still going: the task really is Working, and it gets a turn when they end.
-      if (status === 'completed' && task.status === 'working' && kind !== 'nudge' && !(await workerGoing(taskId)) && !scheduledContinuation(taskId)) {
-        await startRun(task, 'nudge', `[TechTeamUp] Your last turn on ${task.ref} ended with the task still marked Working and nothing running. Set the correct status now with task_update (needs_you with needs, also for a finished stage that needs ${names.owner}'s go-ahead for the next; waiting; or review with next_step "nothing", result and purpose once the whole request is finished), or carry on if there is more to do.`);
+      if (status === 'completed' && task.status === 'working') {
+        const going = await workerGoing(taskId);
+        if (kind !== 'nudge' && !going && !scheduledContinuation(taskId)) {
+          await startRun(task, 'nudge', `[TechTeamUp] Your last turn on ${task.ref} ended with the task still marked Working and nothing running. Set the correct status now with task_update (needs_you with needs, also for a finished stage that needs ${names.owner}'s go-ahead for the next; waiting; or review with next_step "nothing", result and purpose once the whole request is finished), or carry on if there is more to do.`);
+        } else if (going && kind !== 'estimate') {
+          // Work still going (helpers, workers) but no word from the agent on how long: ask it once.
+          await askEstimate(task);
+        }
       }
     } catch (e) {
       // Stopped while waiting for Hermes (start-up carries on: turn_pending), or paused meanwhile.
@@ -1329,6 +1335,54 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       log.error(`afterRun start failed for ${task.ref}: ${e.message}`);
       update(task.ref, { status: 'needs_you', needs: `${agentName(task)}'s run failed: ${e.message}`, system: true });
     }
+  }
+
+  // The agent's estimate for a Working task with work going, asked for once per stretch of Working
+  // when the agent has not given one (tasks from before estimates existed, or an agent that skipped
+  // the run rule). The prompt carries what similar work took, so the estimate rests on past data as
+  // well as the agent's plan. Returns true when the turn was started.
+  function estimatePrompt(task, b) {
+    const like = b.kind === 'new' ? 'new tasks' : 'stretches of work after a reply';
+    const past = b.median != null
+      ? ` For comparison: this stretch has run ${spanOf(b.ran)}; similar ${like}${b.on ? ` (${b.on})` : ''} took ${spanOf(b.median)} (middle half ${spanOf(b.low)} to ${spanOf(b.high)}, from ${b.n}), but your plan and what is still running come first.`
+      : ` This stretch has run ${spanOf(b.ran)}.`;
+    return `[TechTeamUp] ${task.ref} is still Working with work going, but you have not said how long it will be, so ${names.owner} can't see when it will be back. Read where it stands (your plan, the helpers and workers still running) and give estimate_minutes with task_update now: minutes from now until it is back with ${names.owner} as a question or for review, and steps_done and steps_total when the work has countable steps.${past} Change nothing else and start no new work: end your turn once the estimate is in.`;
+  }
+  async function askEstimate(task) {
+    const fresh = getTaskById(db, task.id);
+    if (!fresh || personWorked(db, fresh) || !estimates.wantsEstimate(fresh)) return false;
+    const b = estimates.askFor(fresh);
+    if (!b) return false;
+    await startRun(fresh, 'estimate', estimatePrompt(fresh, b));
+    return true;
+  }
+  // Working tasks already sitting with work going and no estimate (no turn ending to catch them):
+  // each is asked once, quietly, between turns. Owner turns and queued messages go first.
+  async function estimateSweep() {
+    if (workHold(db)) return [];
+    const asked = [];
+    const rows = db.prepare("SELECT id, ref FROM tasks WHERE status = 'working' AND COALESCE(paused_at, 0) = 0 AND COALESCE(test, 0) = 0 AND ref NOT LIKE 'RUN-%'").all();
+    for (const { id, ref } of rows) {
+      const t = getTaskById(db, id);
+      if (!estimates.wantsEstimate(t) || activeRun(id) || t.start_pending || t.turn_pending) continue;
+      if (db.prepare('SELECT 1 FROM queued WHERE task_id = ?').get(id)) continue;
+      if (!(await workerGoing(id))) continue;
+      asked.push(ref);
+      serial(id, async () => {
+        if (activeRun(id)) return;
+        await askEstimate(getTaskById(db, id));
+      }).catch((e) => {
+        if (!stopping.signal.aborted && !e.paused) log.error(`estimate ask ${ref}: ${e.message}`);
+      });
+    }
+    return asked;
+  }
+  const ESTIMATE_SWEEP_MS = 15 * 60_000;
+  const estimateTimers = [];
+  if (estimateSweepOn) {
+    const go = () => estimateSweep().catch((e) => log.error(`estimate sweep: ${e.message}`));
+    estimateTimers.push(setTimeout(go, 2 * 60_000), setInterval(go, ESTIMATE_SWEEP_MS));
+    for (const x of estimateTimers) x.unref?.();
   }
 
   const waitingSnapshot = (t) => JSON.stringify({ status: 'waiting', check_at: t.check_at, give_up_at: t.give_up_at, done_except: t.done_except || '', waiting_on: t.waiting_on || '', waiting_since: t.waiting_since });
@@ -3711,6 +3765,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
 
   function stop() {
     stopping.abort();
+    for (const x of estimateTimers) clearTimeout(x);
     for (const s of watchers.values()) {
       clearInterval(s.timer);
       s.ac.abort();
@@ -3757,5 +3812,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return n;
   }
 
-  return { estimates, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

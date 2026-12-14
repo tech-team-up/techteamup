@@ -3676,7 +3676,7 @@ async function main() {
     await workers.discover().catch(() => {});
     return workers.running(taskId).length > 0;
   };
-  const tasks = createTaskService({ db, adapter, telegram, notifier, baseUrl, onRunEnd, workersRunning, slotsOn: env.RUN_SLOTS !== 'off', usage: () => usage?.peek() || null, onRunEvent: (taskId, ev) => workers?.fromEvent(taskId, ev), images: async (ids) => (await files.attachments(ids, names.baseUrl))?.images || [], errors });
+  const tasks = createTaskService({ db, adapter, telegram, notifier, baseUrl, onRunEnd, workersRunning, slotsOn: env.RUN_SLOTS !== 'off', estimateSweepOn: env.ESTIMATE_SWEEP !== 'off', usage: () => usage?.peek() || null, onRunEvent: (taskId, ev) => workers?.fromEvent(taskId, ev), images: async (ids) => (await files.attachments(ids, names.baseUrl))?.images || [], errors });
   // Urgent requests: pushed through the notifier; an answer no agent call collected goes to
   // its task's own session as the owner's message, which resumes the task.
   const urgent = createUrgent({ db, notifier, changed: () => tasks.hub.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });

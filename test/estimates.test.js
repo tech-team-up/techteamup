@@ -6,7 +6,8 @@ import { createWorkers } from '../src/workers.js';
 import { createEstimates, fromHistory, BIAS_MIN } from '../src/estimates.js';
 import { progressOf, progressBox } from '../public/progress.js';
 import { taskRow, setEstimateOf, progressWhy, byFinish, inboxHtml } from '../src/views.js';
-import { setup } from './helpers.js';
+import { setup, until, tick } from './helpers.js';
+import { appNudge } from '../src/timeline.js';
 
 // How far a Working task is and when it should be back with the owner: spells of Working kept by
 // triggers, the agent's own estimate (corrected by how its past ones turned out) and history when it
@@ -295,4 +296,67 @@ test('past work it cannot be timed from: one figure on the page, the right plura
   for (const [n, share] of [[1, 1], [2, 1], [7, 0.95], [25, 0.98], [3000, 0.9999]]) assert.doesNotMatch(w(n, share), /100%/);
   // Not past it: the line it rests on keeps the right plural too.
   assert.match(progressWhy({ n: 6, source: 'history', basis: 'similar', on: '' }), /^From 6 similar tasks\./);
+});
+
+// A Working task with work going and no estimate from its agent gets one asked for: when a turn ends
+// with helpers still running, and by the sweep for tasks already sitting like that (for instance ones
+// that started before estimates existed). Once per stretch of Working, with past figures attached.
+
+const helperOn = (db, ref, n = 1) => db.prepare("INSERT INTO workers (task_id, n, kind, source_id, title, status, started_at, created_at) VALUES (?, ?, 'hermes_subagent', ?, 'h', 'running', ?, ?)")
+  .run(getTask(db, ref).id, n, `20261214_1500_${ref}_${n}`, Date.now(), Date.now());
+
+test('a turn that ends Working with a helper still going and no estimate asks the agent once for one', async (t) => {
+  const { adapter, tasks, db } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', project: 'Content', title: 'Long build', brief: 'b' });
+  helperOn(db, 'SC-1');
+  adapter.status.run_1 = { status: 'completed' };
+  await until(() => adapter.runs.length === 2);
+  const ask = adapter.runs[1];
+  assert.match(ask.input, /^\[TechTeamUp\] SC-1 is still Working with work going, but you have not said how long/);
+  assert.match(ask.input, /give estimate_minutes with task_update now/);
+  assert.match(ask.input, /This stretch has run/);
+  assert.equal(db.prepare("SELECT kind FROM task_runs WHERE run_id = 'run_2'").get().kind, 'estimate');
+  // The asking turn ends without an estimate: it is not asked again in this stretch.
+  adapter.status.run_2 = { status: 'completed' };
+  await until(() => db.prepare("SELECT status FROM task_runs WHERE run_id = 'run_2'").get().status === 'completed');
+  await tick(80);
+  assert.equal(adapter.runs.length, 2);
+  assert.deepEqual(await tasks.estimateSweep(), []);
+});
+
+test('an agent that has given an estimate is not asked, and a task with nothing going gets the status nudge instead', async (t) => {
+  const { adapter, tasks, db } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', project: 'Content', title: 'Estimated', brief: 'b' });
+  tasks.estimates.record(getTask(db, 'SC-1'), { minutes: 20 });
+  helperOn(db, 'SC-1');
+  adapter.status.run_1 = { status: 'completed' };
+  await until(() => db.prepare("SELECT status FROM task_runs WHERE run_id = 'run_1'").get().status === 'completed');
+  await tick(80);
+  assert.equal(adapter.runs.length, 1);
+  await tasks.create({ brand: 'SC', project: 'Content', title: 'Idle', brief: 'b' });
+  const last = adapter.runs.at(-1).id;
+  adapter.status[last] = { status: 'completed' };
+  await until(() => adapter.runs.length === 3);
+  assert.match(adapter.runs[2].input, /still marked Working and nothing running/);
+});
+
+test('the sweep asks Working tasks with work going and no estimate, and skips the rest', async (t) => {
+  const { adapter, tasks, db } = setup();
+  t.after(() => tasks.stop());
+  for (const title of ['Going, no estimate', 'Going, estimated', 'Nothing going', 'Paused']) await tasks.create({ brand: 'SC', project: 'Content', title, brief: 'b', start: false });
+  for (const ref of ['SC-1', 'SC-2', 'SC-4']) helperOn(db, ref);
+  tasks.estimates.record(getTask(db, 'SC-2'), { minutes: 30 });
+  db.prepare("UPDATE tasks SET paused_at = ? WHERE ref = 'SC-4'").run(Date.now());
+  // Helpers' helpers need a session to run turns in.
+  for (const ref of ['SC-1', 'SC-2', 'SC-3', 'SC-4']) db.prepare("UPDATE tasks SET session_id = ? WHERE ref = ?").run(`api_${ref}`, ref);
+  assert.deepEqual(await tasks.estimateSweep(), ['SC-1']);
+  await until(() => adapter.runs.some((r) => /SC-1 is still Working with work going/.test(r.input)));
+  // Asked once: the next sweep leaves it alone.
+  assert.deepEqual(await tasks.estimateSweep(), []);
+});
+
+test('the asking turn shows on the timeline as one plain line', () => {
+  assert.equal(appNudge('[TechTeamUp] SC-1 is still Working with work going, but you have not said how long it will be, so the owner can\'t see when it will be back.'), 'Asked Assistant how long it will take');
 });

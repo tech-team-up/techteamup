@@ -169,6 +169,7 @@ export function createEstimates(db, { now = Date.now } = {}) {
   const lastAgent = db.prepare("SELECT * FROM estimates WHERE spell_id = ? AND source = 'agent' AND end_at IS NOT NULL ORDER BY id DESC LIMIT 1");
   const lastSteps = db.prepare("SELECT * FROM estimates WHERE spell_id = ? AND source = 'agent' AND steps_total IS NOT NULL ORDER BY id DESC LIMIT 1");
   const histRow = db.prepare("SELECT id FROM estimates WHERE spell_id = ? AND source = 'history' LIMIT 1");
+  const askedRow = db.prepare("SELECT 1 FROM estimates WHERE spell_id = ? AND source = 'asked' LIMIT 1");
   const addEstimate = db.prepare('INSERT INTO estimates (spell_id, source, made_at, end_at, steps_done, steps_total, samples) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const openNew = db.prepare('INSERT INTO spells (task_id, kind, type_id, started_at) VALUES (?, ?, ?, ?)');
   const closeAs = db.prepare('UPDATE spells SET ended_at = ?, end_status = ? WHERE id = ?');
@@ -311,6 +312,28 @@ export function createEstimates(db, { now = Date.now } = {}) {
     return { ...out, start, end, low: start + h.low, high: start + h.high, n: h.n, source: 'history', basis, on };
   }
 
+  // A Working task whose agent has not said how long this stretch will take (and has not been asked
+  // in it yet): its open spell, or null. Routine runs are measured by their routine's own runs.
+  function wantsEstimate(task) {
+    if (!task || task.status !== 'working' || task.paused_at > 0 || /^RUN-/i.test(task.ref || '')) return null;
+    const s = openSpell.get(task.id);
+    if (!s || s.kind === 'routine' || lastAgent.get(s.id) || askedRow.get(s.id)) return null;
+    return s;
+  }
+
+  // Asking the agent for its estimate, once per spell (logged as source 'asked', which no figure
+  // reads). Returns what similar work took, for the agent to weigh against its own plan, or null when
+  // there is nothing to ask.
+  function askFor(task) {
+    const s = wantsEstimate(task);
+    if (!s) return null;
+    addEstimate.run(s.id, 'asked', now(), null, null, null, null);
+    const work = workOf.all(task.id).map((w) => w.name);
+    const { list, on } = samplesFor(s.kind === 'new' ? 'new' : 'reply', work);
+    const d = sorted(list);
+    return { kind: s.kind === 'new' ? 'new' : 'reply', ran: Math.max(0, now() - s.started_at), n: d.length, on, ...(d.length ? { median: at(d, 0.5), low: at(d, 0.25), high: at(d, 0.75) } : {}) };
+  }
+
   // Estimated against actual, for the owner (Admin > Estimates) and for agents (estimates_report).
   function report({ days = 30 } = {}) {
     const since = now() - days * 86400_000;
@@ -364,5 +387,5 @@ export function createEstimates(db, { now = Date.now } = {}) {
     };
   }
 
-  return { view, record, restartIfIdle, spellOf, report, bias, clearCache: () => cache.clear() };
+  return { view, record, restartIfIdle, spellOf, report, bias, wantsEstimate, askFor, clearCache: () => cache.clear() };
 }
