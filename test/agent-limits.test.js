@@ -5,6 +5,7 @@ import { getTask } from '../src/db.js';
 import { setStrategy, STRATEGY_MAX } from '../src/strategy.js';
 import { WAITING_ON_MAX } from '../src/tasks.js';
 import { createWorkers } from '../src/workers.js';
+import * as estimatesMod from '../src/estimates.js';
 import { setup, WAIT } from './helpers.js';
 
 // Five refusals from the task tools kept coming back across many
@@ -186,4 +187,42 @@ test('a question with one option: describe warns, refusal says 1 vs 2 to 4 and h
   });
   assert.equal(ok.isError, false);
   assert.equal(ok.data.status, 'needs_you');
+});
+
+// 479: estimate_minutes 0 (sent to mean "back with the owner now") and 24700 (a job due in 17 days)
+// were refused with a bare limit the description never stated. The description, the run rule and the
+// estimate nudge state the limit from the shared constant, and each refusal names the alternative.
+test('estimate_minutes: the limit is stated from the constant and each refusal names the alternative', async (t) => {
+  const c = await serve(t);
+  const MAX = estimatesMod.ESTIMATE_MAX_MINUTES;
+  assert.equal(MAX, 10080);
+  await c.tasks.create({ brand: 'SC', title: 'Estimate', brief: 'b', start: false });
+  const list = await rpc(c.base, 'tools/list', {});
+  const upd = list.tools.find((x) => x.name === 'task_update');
+  const desc = upd.inputSchema.properties.estimate_minutes.description;
+  assert.match(desc, new RegExp(`above 0 and at most ${MAX} \\(one week\\)`));
+  assert.match(desc, /leave estimate_minutes out: never send 0/);
+  assert.match(desc, /someone outside.*Waiting \(waiting_on, check_at, give_up_at\)/);
+  assert.match(desc, /our own scheduled job.*stays Working: give 10080/);
+  const before = getTask(c.db, 'SC-1').summary;
+  const zero = await callTool(c.base, 'task_update', { ref: 'SC-1', status: 'needs_you', needs: 'Pick one', options: ['A', 'B'], estimate_minutes: 0 });
+  assert.equal(zero.isError, true);
+  assert.match(zero.data, /^Nothing in this update was applied: estimate_minutes is 0/);
+  assert.match(zero.data, /leave estimate_minutes out of the update rather than sending 0/);
+  assert.match(zero.data, /Send it again changed, not the same text\.$/);
+  const long = await callTool(c.base, 'task_update', { ref: 'SC-1', summary: 'changed', estimate_minutes: 24700, steps_done: 1, steps_total: 4 });
+  assert.equal(long.isError, true);
+  assert.match(long.data, new RegExp(`estimate_minutes is 24700, over the limit of ${MAX} minutes`));
+  assert.match(long.data, /is Waiting: status "waiting" with waiting_on, check_at and give_up_at/);
+  assert.match(long.data, /our own scheduled job carries to a date more than a week off stays Working: give 10080/);
+  assert.equal(getTask(c.db, 'SC-1').summary, before, 'nothing applied');
+  assert.equal(getTask(c.db, 'SC-1').status, 'working');
+  // The same limit reaches the estimates module's own check and the run rule.
+  assert.throws(() => c.tasks.estimates.record(getTask(c.db, 'SC-1'), { minutes: MAX + 1 }), /over the limit of 10080 minutes/);
+  const { runInstructions } = await import('../src/tasks.js');
+  const rules = runInstructions(getTask(c.db, 'SC-1'), 'https://app.test');
+  assert.match(rules, new RegExp(`above 0 and at most ${MAX} \\(one week\\)`));
+  assert.match(rules, /never send 0/);
+  const ok = await callTool(c.base, 'task_update', { ref: 'SC-1', estimate_minutes: MAX });
+  assert.equal(ok.isError, false, ok.data);
 });

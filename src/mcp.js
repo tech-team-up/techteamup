@@ -1,6 +1,7 @@
 import { withTests } from './testview.js';
 import { WORKSPACE_ICONS, WORKSPACE_COLOURS } from './workspaces.js';
 import { MAX_WAIT_S } from './urgent.js';
+import { estimateLimitRule, estimateOk, estimateRefusal } from './estimates.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import crypto from 'node:crypto';
@@ -308,7 +309,7 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
       project: z.string().optional().describe("Move the task to this project (name; a new name makes one under the task's brand). A project-only update changes nothing else and alerts nobody."),
       priority: z.enum(['high', 'normal', 'low']).optional().describe(`How important the task is when the limit of tasks running at once is reached: high goes first, low waits behind the rest. Set it when ${names.owner} says how important it is. A priority-only update changes nothing else and alerts nobody.`),
       goal: z.union([z.string(), z.number()]).optional().describe('The goal this work serves: the id of an active goal of its workspace or the group (strategy_get lists them, also in your instructions), or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). A goal-only update changes nothing else and alerts nobody.'),
-      estimate_minutes: z.number().optional().describe(`While Working: how many minutes from now until this work is back with ${names.owner} (as a question or for review), from your plan. Give it as soon as you know the plan and again whenever it changes. ${names.owner} sees a progress bar and a finish time from it, and every estimate is compared with what actually happened (the time shown is corrected by how your past estimates turned out), so estimate realistically. An estimate-only update changes nothing else and alerts nobody.`),
+      estimate_minutes: z.number().optional().describe(`While Working: how many minutes from now until this work is back with ${names.owner} (as a question or for review), from your plan. Give it as soon as you know the plan and again whenever it changes. ${names.owner} sees a progress bar and a finish time from it, and every estimate is compared with what actually happened (the time shown is corrected by how your past estimates turned out), so estimate realistically. ${estimateLimitRule(names.owner)} An estimate-only update changes nothing else and alerts nobody.`),
       steps_done: z.number().int().optional().describe('While Working, with steps_total: how many of the steps in your plan are done. The progress bar follows the steps when you give them.'),
       steps_total: z.number().int().optional().describe('While Working: how many steps your plan for this work has (1 to 1000), with steps_done.'),
       owner: z.string().optional().describe('Make this person (name or email) the owner: they get its Needs you cards and approve it to Done. Only when the owner asks you to hand it over.'),
@@ -320,7 +321,7 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
     const { priority, goal, estimate_minutes, steps_done, steps_total, ...rest } = a;
     const estimate = [estimate_minutes, steps_done, steps_total].some((x) => x != null);
     // Checked before anything else is saved, so a refused estimate leaves the whole update unapplied.
-    if (estimate && (estimate_minutes != null && !(Number(estimate_minutes) > 0 && Number(estimate_minutes) <= 7 * 24 * 60))) throw new Error('Nothing in this update was applied: estimate_minutes must be a number of minutes above 0 (at most a week, 10080). Send it again changed, not the same text.');
+    if (estimate_minutes != null && !estimateOk(estimate_minutes)) throw new Error(estimateRefusal(estimate_minutes, names.owner));
     const withEstimate = (r) => {
       if (!estimate) return r;
       const t = getTask(db, a.ref);

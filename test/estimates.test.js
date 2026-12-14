@@ -322,6 +322,7 @@ test('a turn that ends Working with a helper still going and no estimate asks th
   assert.match(ask.input, /^\[TechTeamUp\] SC-1 is still Working with work going, but you have not said how long/);
   assert.match(ask.input, /give estimate_minutes with task_update now/);
   assert.match(ask.input, /This stretch has run/);
+  assert.match(ask.input, /above 0 and at most 10080 \(one week\).*never send 0.*that is Waiting/);
   assert.equal(db.prepare("SELECT kind FROM task_runs WHERE run_id = 'run_2'").get().kind, 'estimate');
   // The asking turn ends without an estimate: it is not asked again in this stretch.
   adapter.status.run_2 = { status: 'completed' };

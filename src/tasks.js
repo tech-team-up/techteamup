@@ -68,11 +68,11 @@ export const RESTART_CARRY_MAX = 5;
 const BY_RESTART = new Set([RESTART_REASON, LOST_REASON, 'the turn was cut off when Hermes restarted', 'the turn was lost when Hermes restarted before it finished']);
 const STALL_NEEDS = 'Nothing is running on this. Carry on, or close it?';
 const now = () => Date.now();
-import { createEstimates } from './estimates.js';
+import { createEstimates, estimateLimitRule } from './estimates.js';
 import { progressOf, minutes as spanOf } from '../public/progress.js';
 
 // The run rule on estimates: the agent's own estimate drives the bar and finish time the owner sees.
-export const progressRule = (owner, hint = '') => `progress: as soon as you know your plan, and again whenever it changes, pass estimate_minutes with task_update (how many minutes from now until this work is back with ${owner}, as a question or for review) and, when the work has countable steps, steps_done and steps_total. ${owner} sees a progress bar and a finish time from them while waiting, and every estimate is compared with what actually happened, so estimate realistically, not hopefully.${hint ? ` ${hint}` : ''} An estimate-only update changes nothing else and alerts nobody.`;
+export const progressRule = (owner, hint = '') => `progress: as soon as you know your plan, and again whenever it changes, pass estimate_minutes with task_update (how many minutes from now until this work is back with ${owner}, as a question or for review) and, when the work has countable steps, steps_done and steps_total. ${owner} sees a progress bar and a finish time from them while waiting, and every estimate is compared with what actually happened, so estimate realistically, not hopefully.${hint ? ` ${hint}` : ''} ${estimateLimitRule(owner)} An estimate-only update changes nothing else and alerts nobody.`;
 // A Browserbase live view link (the only kind of browser the task page will show).
 const LIVE_VIEW = /^https:\/\/www\.browserbase\.com\/devtools(-fullscreen)?\/inspector\.html\?\S+$/;
 const TITLE_MAX = 100;
@@ -1348,7 +1348,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     const past = b.median != null
       ? ` For comparison: this stretch has had ${spanOf(b.ran)} of work so far; similar ${like}${b.on ? ` (${b.on})` : ''} took ${spanOf(b.median)} of work (middle half ${spanOf(b.low)} to ${spanOf(b.high)}, from ${b.n}), but your plan and what is still running come first.`
       : ` This stretch has run ${spanOf(b.ran)} of work so far.`;
-    return `[TechTeamUp] ${task.ref} is still Working with work going, but you have not said how long it will be, so ${names.owner} can't see when it will be back. Read where it stands (your plan, the helpers and workers still running) and give estimate_minutes with task_update now: minutes from now until it is back with ${names.owner} as a question or for review, and steps_done and steps_total when the work has countable steps.${past}${b.hint ? ` ${b.hint}` : ''} Change nothing else and start no new work: end your turn once the estimate is in.`;
+    return `[TechTeamUp] ${task.ref} is still Working with work going, but you have not said how long it will be, so ${names.owner} can't see when it will be back. Read where it stands (your plan, the helpers and workers still running) and give estimate_minutes with task_update now: minutes from now until it is back with ${names.owner} as a question or for review, and steps_done and steps_total when the work has countable steps. ${estimateLimitRule(names.owner)}${past}${b.hint ? ` ${b.hint}` : ''} Change nothing else and start no new work: end your turn once the estimate is in.`;
   }
   async function askEstimate(task) {
     const fresh = getTaskById(db, task.id);

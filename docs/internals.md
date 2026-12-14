@@ -303,6 +303,11 @@ campaign between its scheduled checks has no made-up finish.
 - The agent gives its own estimate with `task_update` (`estimate_minutes`, and `steps_done` /
   `steps_total` when the work has countable steps); the run rules ask for it as soon as the plan is
   known and whenever it changes. Steps drive the percentage, the minutes drive the finish time.
+  `estimate_minutes` is above 0 and at most `ESTIMATE_MAX_MINUTES` (10080, one week) and is only for Working:
+  `estimateLimitRule` (src/estimates.js) puts that limit and its alternatives (leave it out once the
+  work is back with the owner; Waiting with `check_at` when it waits on someone outside; the cap,
+  lowered as the date nears, when our own scheduled job carries it past a week) into the tool
+  description, the run rule and the estimate nudge, and `estimateRefusal` names the same alternative.
 - Until it does, the estimate comes from history: a routine run from that routine's own last 40 runs,
   anything else from finished spells of the same kind (new work or a reply) in the last 60 days,
   narrowed to the same type of work when there are enough. Those spells are counted in work time

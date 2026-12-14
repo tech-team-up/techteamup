@@ -18,6 +18,27 @@
 // A third, steps, is logged but not shown: the step rate (time so far per step done, times the steps
 // left) whenever the agent gives steps, so it can be checked against the agent's own figure.
 
+// The limit on the agent's own estimate (task_update estimate_minutes), one home for the check and
+// every text that tells an agent about it (the tool description, the run rule, the estimate nudge).
+import { names } from './names.js';
+
+export const ESTIMATE_MAX_MINUTES = 7 * 24 * 60;
+
+// What estimate_minutes is for and what to do in the two cases agents get wrong: work already back
+// with the owner (they sent 0) and work coming back more than a week away (they sent ~17 days).
+export const estimateLimitRule = (owner) => `estimate_minutes is minutes above 0 and at most ${ESTIMATE_MAX_MINUTES} (one week), and only for work still Working. When the work is back with ${owner} (Needs you or review) or nothing is left, leave estimate_minutes out: never send 0. When it waits on someone outside (a person, a vendor, their dated event), that is Waiting (waiting_on, check_at, give_up_at) without estimate_minutes, not a long Working estimate. When our own scheduled job carries it to a date more than a week off, it stays Working: give ${ESTIMATE_MAX_MINUTES} and lower it as the date nears.`;
+
+// The refusal for an estimate outside the limit, naming the right alternative for the case.
+export function estimateRefusal(minutes, owner) {
+  const m = Number(minutes);
+  const start = 'Nothing in this update was applied:';
+  const end = 'Send it again changed, not the same text.';
+  if (!Number.isFinite(m)) return `${start} estimate_minutes must be minutes above 0 and at most ${ESTIMATE_MAX_MINUTES} (one week), not ${JSON.stringify(minutes)}. ${end}`;
+  if (m <= 0) return `${start} estimate_minutes is ${m}, but it must be above 0 and at most ${ESTIMATE_MAX_MINUTES} minutes (one week). It is only for work still Working: when the work is back with ${owner} (Needs you or review) or nothing is left, leave estimate_minutes out of the update rather than sending 0. ${end}`;
+  return `${start} estimate_minutes is ${m}, over the limit of ${ESTIMATE_MAX_MINUTES} minutes (one week). Work waiting on someone outside (a person, a vendor, their dated event) is Waiting: status "waiting" with waiting_on, check_at and give_up_at, and no estimate_minutes. Work our own scheduled job carries to a date more than a week off stays Working: give ${ESTIMATE_MAX_MINUTES} and lower it as the date nears. ${end}`;
+}
+export const estimateOk = (minutes) => { const m = Number(minutes); return m > 0 && m <= ESTIMATE_MAX_MINUTES; };
+
 export const ESTIMATES_SCHEMA = `
 CREATE TABLE IF NOT EXISTS spells (
   id INTEGER PRIMARY KEY,
@@ -325,7 +346,7 @@ export function createEstimates(db, { now = Date.now } = {}) {
     let m = null;
     if (has(minutes)) {
       m = Number(minutes);
-      if (!(m > 0) || m > 7 * 24 * 60) throw new Error('Nothing in this update was applied: estimate_minutes must be a number of minutes above 0 (at most a week). Send it again changed, not the same text.');
+      if (!estimateOk(m)) throw new Error(estimateRefusal(minutes, names.owner));
     }
     let done = null;
     let total = null;
