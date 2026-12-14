@@ -72,7 +72,7 @@ import { createEstimates } from './estimates.js';
 import { progressOf, minutes as spanOf } from '../public/progress.js';
 
 // The run rule on estimates: the agent's own estimate drives the bar and finish time the owner sees.
-export const progressRule = (owner) => `progress: as soon as you know your plan, and again whenever it changes, pass estimate_minutes with task_update (how many minutes from now until this work is back with ${owner}, as a question or for review) and, when the work has countable steps, steps_done and steps_total. ${owner} sees a progress bar and a finish time from them while waiting, and every estimate is compared with what actually happened, so estimate realistically, not hopefully. An estimate-only update changes nothing else and alerts nobody.`;
+export const progressRule = (owner, hint = '') => `progress: as soon as you know your plan, and again whenever it changes, pass estimate_minutes with task_update (how many minutes from now until this work is back with ${owner}, as a question or for review) and, when the work has countable steps, steps_done and steps_total. ${owner} sees a progress bar and a finish time from them while waiting, and every estimate is compared with what actually happened, so estimate realistically, not hopefully.${hint ? ` ${hint}` : ''} An estimate-only update changes nothing else and alerts nobody.`;
 // A Browserbase live view link (the only kind of browser the task page will show).
 const LIVE_VIEW = /^https:\/\/www\.browserbase\.com\/devtools(-fullscreen)?\/inspector\.html\?\S+$/;
 const TITLE_MAX = 100;
@@ -264,11 +264,11 @@ export function rulesForAgent(text, caps = null) {
   return t;
 }
 
-export function runInstructions(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null, caps = null } = {}) {
-  return rulesForAgent(runInstructionsAll(task, baseUrl, { strategies, routine, process, hold, workspace, goal }), caps);
+export function runInstructions(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null, caps = null, estimateHint = '' } = {}) {
+  return rulesForAgent(runInstructionsAll(task, baseUrl, { strategies, routine, process, hold, workspace, goal, estimateHint }), caps);
 }
 
-function runInstructionsAll(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null } = {}) {
+function runInstructionsAll(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null, estimateHint = '' } = {}) {
   if (isChat(task)) return [chatInstructions(task, baseUrl, { strategies, routine, process, workspace }), installRules(task)].filter(Boolean).join('\n');
   // The task's own owner; the account owner's name when it is theirs.
   const owner = task.people?.owner?.label || names.owner;
@@ -280,7 +280,7 @@ function runInstructionsAll(task, baseUrl, { strategies = [], routine = null, pr
     holdInstructions(task, hold),
     `Keep the task current with the TechTeamUp task_update tool (ref "${task.ref}"):`,
     `- summary: always; one line of what ${owner} needs to know now.`,
-    `- ${progressRule(owner)}`,
+    `- ${progressRule(owner, estimateHint)}`,
     `- status "needs_you" with needs (exactly what ${owner} must do, one line of ${NEEDS_MAX} characters at most; explanations, links and drafts go in context) when ${owner} must act. When the question has clear answers, also pass options: ${optionsRule(owner)}.`,
     `- When you need a decision from ${owner}, put everything they need to decide in context, in full: for an email, From, To, Cc, Subject, the body exactly as it will be sent and attachment names, read back from the draft itself; for a choice, the figures being compared. Anything ${owner} may copy and paste (a message to send, an email body, a code, an address, a command) goes in its own block between two \`\`\` lines, with a short name after the opening \`\`\` (e.g. \`\`\`WhatsApp to Jordan); it shows as a box with a Copy button, so put nothing else inside it, and when copying it is what ${owner} must do, put it first in context. If approving means you will do something, set action to that one thing as a short button label (e.g. "Send the email"); don't also pass options. ${owner} then taps it ("Go ahead: <action>": do exactly that, as shown, then report), taps "I'll do it" ("I'll do it myself: <action>": don't do it; carry on from there), or replies with changes (make them, then ask again with the updated context). When you will ask the same action again on this task (each follow-up email, each listing), also pass grant "task" (for all of this task) or "today" (until midnight ${appClock.label}): ${owner} gets one more button, and once they tap it, a later ask for the same action on this task is approved straight away (task_update answers approved_by_standing_approval, nothing is put to ${owner}): do it and report it in summary. Never offer it for spending money or anything ${owner} has said needs each one approved.`,
     `- Something only ${owner} can do in a minute or two (a sign-in or verification code sent to their phone or authenticator, approving a login prompt on their phone, confirming a step right now): call urgent_ask (ref "${task.ref}", kind "code" or "confirm" with options, question = one short line, expires_in_minutes = how long the code or prompt stays valid). It goes to the top of ${owner}'s Needs you with a countdown and an instant push, they answer without opening the task, and the call returns the answer; while it says "open", call urgent_wait(id) again. Never put these in task notes, a needs_you card or a chat. urgent_cancel(id) once it is no longer needed.`,
@@ -444,6 +444,8 @@ export async function helpersActiveAt({ db, adapter, taskId, sid }) {
 
 export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null, estimateSweepOn = false }) {
   const estimates = createEstimates(db, { now });
+  // How the agent's recent estimates ran, for its run rules (cached in estimates.js).
+  const hintOf = () => { try { return estimates.biasHint(); } catch { return ''; } };
   // The capabilities of the agent holding a conversation (several agents can be of different kinds),
   // for wording its run rules. null when the adapter can't say: the rules go out in full.
   const capsOf = (sessionId) => {
@@ -734,7 +736,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const member = memberOf(db, by) || memberOf(db, ownerIdOf(db, getTaskById(db, task.id) || task));
       runKey = member ? issueRunKey(db, member.id, { taskId: task.id }) : null;
       const memberRules = runKey ? `\n\n${memberRunRules(runKey.token, member.label, names.owner)}` : '';
-      const startOn = (sessionId, note = '', idem = key) => adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input, sessionId, instructions: runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP }), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, (getTaskById(db, task.id) || task).goal_id ?? null), hold: workHold(db) }) + memberRules + note, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(author || appWritten(kind) ? { author: author || APP_AUTHOR } : {}) });
+      const startOn = (sessionId, note = '', idem = key) => adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input, sessionId, instructions: runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP }), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, (getTaskById(db, task.id) || task).goal_id ?? null), hold: workHold(db), estimateHint: hintOf() }) + memberRules + note, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(author || appWritten(kind) ? { author: author || APP_AUTHOR } : {}) });
       try {
         runId = await startOn(getTaskById(db, task.id)?.session_id || task.session_id);
       } catch (e) {
@@ -1344,9 +1346,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   function estimatePrompt(task, b) {
     const like = b.kind === 'new' ? 'new tasks' : 'stretches of work after a reply';
     const past = b.median != null
-      ? ` For comparison: this stretch has run ${spanOf(b.ran)}; similar ${like}${b.on ? ` (${b.on})` : ''} took ${spanOf(b.median)} (middle half ${spanOf(b.low)} to ${spanOf(b.high)}, from ${b.n}), but your plan and what is still running come first.`
-      : ` This stretch has run ${spanOf(b.ran)}.`;
-    return `[TechTeamUp] ${task.ref} is still Working with work going, but you have not said how long it will be, so ${names.owner} can't see when it will be back. Read where it stands (your plan, the helpers and workers still running) and give estimate_minutes with task_update now: minutes from now until it is back with ${names.owner} as a question or for review, and steps_done and steps_total when the work has countable steps.${past} Change nothing else and start no new work: end your turn once the estimate is in.`;
+      ? ` For comparison: this stretch has had ${spanOf(b.ran)} of work so far; similar ${like}${b.on ? ` (${b.on})` : ''} took ${spanOf(b.median)} of work (middle half ${spanOf(b.low)} to ${spanOf(b.high)}, from ${b.n}), but your plan and what is still running come first.`
+      : ` This stretch has run ${spanOf(b.ran)} of work so far.`;
+    return `[TechTeamUp] ${task.ref} is still Working with work going, but you have not said how long it will be, so ${names.owner} can't see when it will be back. Read where it stands (your plan, the helpers and workers still running) and give estimate_minutes with task_update now: minutes from now until it is back with ${names.owner} as a question or for review, and steps_done and steps_total when the work has countable steps.${past}${b.hint ? ` ${b.hint}` : ''} Change nothing else and start no new work: end your turn once the estimate is in.`;
   }
   async function askEstimate(task) {
     const fresh = getTaskById(db, task.id);

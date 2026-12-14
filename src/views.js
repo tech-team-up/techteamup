@@ -11,7 +11,7 @@ import { names, refsToTitles } from './names.js';
 import { errorHref, routineHref } from './links.js';
 import { attentionOf, isCutOff, isMissed, itemText, progressParts, whoLabel } from './workers.js';
 import { dayLabel, fullStamp, stamp, timeTag, until } from '../public/when.js';
-import { progressBox, progressRow } from '../public/progress.js';
+import { progressBox, progressRow, minutes as spanOf } from '../public/progress.js';
 import { resultsHtml } from '../public/searchrows.js';
 import { isAgent, isMainAgent, isOwnerWho } from './processes.js';
 import { isSelfAgent } from './self.js';
@@ -70,8 +70,14 @@ export function progressWhy(e) {
   const none = `No estimate from ${names.assistant} yet.`;
   if (e.basis === 'new-routine') return `${steps}Too few past runs of this routine to estimate.`;
   if (e.beyond) return `${steps}${pastWork(e)} ${none}`;
-  if (e.basis === 'routines') return `${steps}From ${pastCount(e, e.n)}, as this routine ${e.own ? `has run only ${e.own === 1 ? 'once' : `${e.own} times`}` : 'has not run before'}.`;
-  return `${steps}From ${pastCount(e, e.n)}. ${none}`;
+  // The middle half of the past work it rests on: a single time is right only now and then, the range
+  // holds about half of them, so it is shown beside the point.
+  const lo = e.low != null && e.end ? spanOf(e.low - e.start) : '';
+  const hi = e.high != null && e.end ? spanOf(e.high - e.start) : '';
+  const usual = lo && hi ? (lo === hi ? `usually about ${lo}` : `usually ${lo} to ${hi}`) : '';
+  if (e.basis === 'routines') return `${steps}From ${pastCount(e, e.n)}, as this routine ${e.own ? `has run only ${e.own === 1 ? 'once' : `${e.own} times`}` : 'has not run before'}.${usual ? ` ${usual[0].toUpperCase()}${usual.slice(1)}.` : ''}`;
+  if (e.basis === 'routine') return `${steps}From ${pastCount(e, e.n)}${usual ? `, ${usual}` : ''}.`;
+  return `${steps}From ${pastCount(e, e.n)}${usual ? `, ${usual} of work` : ''}. ${none}`;
 }
 // "3 similar SEO tasks", "1 similar task", "this routine's last 12 runs".
 function pastCount(e, n) {
@@ -3281,7 +3287,7 @@ export function estimatesPage(r) {
   const c = r.correction;
   const checked = (r.agent.raw?.n || 0) + (r.history?.n || 0) + (r.routine?.n || 0);
   const corr = c.applied
-    ? `${names.assistant}'s estimates are shown at ${c.factor} times the time it gave, from its last ${c.from} checked against what happened.`
+    ? `${names.assistant}'s estimates are shown at ${c.factor} times the time it gave, from its last ${c.from} checked against what happened${c.raw != null && c.raw !== c.factor ? ` (they ran at ${c.raw} times; the correction is kept between ${c.low} and ${c.high})` : ''}.`
     : `${names.assistant}'s estimates are shown as given until ${c.needs} have been checked against what happened (${c.from} so far).`;
   const days = [7, 30, 90].map((d) => `<a class="tab" href="/admin/estimates?days=${d}"${d === r.days ? ' aria-selected="true" aria-current="page"' : ''}><span class="tab-l" data-l="${d} days">${d} days</span></a>`).join('');
   const recent = r.recent.map((p) => {
@@ -3296,13 +3302,13 @@ export function estimatesPage(r) {
     <nav class="tabs est-days" aria-label="Period">${days}</nav>
     ${checked ? '' : `<p class="empty">No estimate has been checked against what happened in the last ${r.days} days yet. Each one is checked as soon as its task comes back to you.</p>`}<div class="est-scroll"${checked ? '' : ' hidden'}><table class="est-table">
       <thead><tr><th scope="col">Estimate from</th><th scope="col" title="Stretches of work that ended in this period with an estimate of this kind">Checked</th><th scope="col" title="How many times the estimated time the work really took (the middle value): above 1x it took longer">Took vs estimate</th><th scope="col" title="Share that finished within a quarter of the estimated time either way">Within 25%</th><th scope="col" title="Share that finished within half the estimated time either way">Within 50%</th><th scope="col" title="How far the finish was from the estimate, either way: the middle value">Typical miss</th></tr></thead>
-      <tbody>${line(`${names.assistant}, corrected`, r.agent.shown, 'the time shown on the task')}${line(`${names.assistant}, as it said`, r.agent.raw, 'before the correction')}${line('Past work', r.history, `similar tasks, before ${names.assistant} gave a time`)}${line('Routine history', r.routine, "a routine run, from the routine's own runs")}</tbody>
+      <tbody>${line(`${names.assistant}, corrected`, r.agent.shown, 'the time shown on the task')}${line(`${names.assistant}, as it said`, r.agent.raw, 'before the correction')}${line('Past work', r.history, `similar tasks, before ${names.assistant} gave a time`)}${line('Routine history', r.routine, "a routine run, from the routine's own runs")}${r.steps?.n ? line('Step rate', r.steps, `time per step so far, when ${names.assistant} gave steps (measured, not shown)`) : ''}</tbody>
     </table></div>
     <p class="set-note">${esc(corr)}</p>
     <h3 class="sec-h">Latest finished</h3>
     ${recent ? `<div class="est-scroll"><table class="est-table est-recent"><thead><tr><th scope="col">Task</th><th scope="col">From</th><th scope="col">Estimated at</th><th scope="col">Said it would be back</th><th scope="col">Came back</th><th scope="col">Miss</th></tr></thead><tbody>${recent}</tbody></table></div>` : '<p class="empty">Nothing finished with an estimate in this period yet.</p>'}
     <h3 class="sec-h">How long work usually takes</h3>
-    <p class="set-note">How long a task stays Working before it comes back to you, over the last 60 days, whatever the period above. Half of them land in the middle range.</p>
+    <p class="set-note">How much work a task takes before it comes back to you (time with a turn or a helper going, so hours parked between scheduled checks don't count), over the last 60 days, whatever the period above. Half of them land in the middle range. Estimates from past work are drawn from these.</p>
     ${bench ? `<div class="est-scroll"><table class="est-table"><thead><tr><th scope="col">Starting from</th><th scope="col">Type of work</th><th scope="col">Tasks</th><th scope="col">Usually</th><th scope="col">Middle half</th></tr></thead><tbody>${bench}</tbody></table></div>` : '<p class="empty">Not enough finished work yet.</p>'}
   </section>`;
 }

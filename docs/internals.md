@@ -305,8 +305,13 @@ campaign between its scheduled checks has no made-up finish.
   known and whenever it changes. Steps drive the percentage, the minutes drive the finish time.
 - Until it does, the estimate comes from history: a routine run from that routine's own last 40 runs,
   anything else from finished spells of the same kind (new work or a reply) in the last 60 days,
-  narrowed to the same type of work when there are enough. Only spells that have already run as long
-  as this one count, so the estimate moves on as time passes. Once fewer than a quarter of similar
+  narrowed to the same type of work when there are enough. Those spells are counted in work time
+  (`active_ms`: the time a turn or a non-cron worker was going inside the spell, overlaps once,
+  filled in once a spell has ended), because over half of the spells longer than an hour were more
+  than 80% parked between scheduled checks; this task's own clock likewise counts only its work so
+  far. Only spells that have already had as much work as this one count, so the estimate moves on as
+  time passes. Under the bar it gives the middle half beside the point (`usually 15 min to 40 min of
+  work`): the middle half holds about half of the real times, a single figure under a third. Once fewer than a quarter of similar
   spells ran this long (or fewer than six), the long tail gives no honest finish time: the top line
   says only how long it has run, and the line under the bar says once, in one figure, how it compares
   (`views.js` `pastWork`). Under 20 similar spells it counts them (`Longer than the one similar task
@@ -327,7 +332,15 @@ campaign between its scheduled checks has no made-up finish.
   start, a queued message, a pause or the hold is on. `ESTIMATE_SWEEP=off` turns the sweep off.
 - Every estimate is logged (`estimates`) against when its spell really ended. Once 10 of the agent's
   spells in the last 30 days have ended, the time shown is the agent's multiplied by the median of
-  actual over estimated time (kept between 0.5 and 4), so estimates that run long are allowed for.
+  actual over estimated time over its newest 30 (kept between 0.2 and 4), so estimates that run long
+  are allowed for and the factor follows the agent within a day or so when it changes. A spell still
+  Working that has already run past that median counts as a figure above it, so long work still going
+  is not left out. The run rules and the estimate ask tell the agent how its recent estimates ran
+  (`Your last 14 checked estimates ran about 3 times too long...`), so it corrects itself as well.
+- When the agent gives steps (`steps_done` of at least 1), a step-rate estimate is logged too (source
+  `steps`: time so far per step done, times the steps left). It is not shown: on the first figures
+  the corrected agent estimate was closer, so it is only measured (a Step rate row on the Estimates
+  page) until it proves better.
 - Admin settings > Estimates (and the `estimates_report` tool) compares estimated with actual for each
   source, lists the latest finished spells and gives benchmarks of how long work usually takes by type
   of work. `public/progress.js` draws the words, the ring and the bar for both the server and the live

@@ -114,8 +114,10 @@ test('history estimates are drawn from finished spells and logged once, so they 
   t.after(() => tasks.stop());
   await tasks.create({ brand: 'SC', title: 'Old', brief: 'b', start: false });
   const now = Date.now();
-  const add = db.prepare("INSERT INTO spells (task_id, kind, started_at, ended_at, end_status) VALUES (1, 'new', ?, ?, 'review')");
-  for (let i = 0; i < 20; i++) add.run(now - 86400_000 - i * 1000, now - 86400_000 - i * 1000 + 40 * MIN);
+  // Each stayed Working three hours but had only 40 minutes of work (turns and helpers) in it: the
+  // history counts the work, not the hours parked between scheduled checks.
+  const add = db.prepare("INSERT INTO spells (task_id, kind, started_at, ended_at, end_status, active_ms) VALUES (1, 'new', ?, ?, 'review', ?)");
+  for (let i = 0; i < 20; i++) add.run(now - 86400_000 - i * 1000, now - 86400_000 - i * 1000 + 180 * MIN, 40 * MIN);
   await tasks.create({ brand: 'SC', title: 'Fresh', brief: 'b', start: false });
   const est = createEstimates(db);
   const task = getTask(db, 'SC-2');
@@ -124,6 +126,7 @@ test('history estimates are drawn from finished spells and logged once, so they 
   const v = est.view(task);
   assert.equal(v.source, 'history');
   assert.ok(Math.abs(v.end - (v.start + 40 * MIN)) < 2000);
+  assert.ok(Date.now() - v.start < 5000, 'the clock starts at the work done so far, not when the task started Working');
   est.view(task);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM estimates WHERE source = 'history'").get().n, 1);
 });
@@ -395,4 +398,79 @@ test('a routine with too few runs of its own is estimated from the runs of every
   // A routine that has never run says so.
   assert.match(progressWhy({ ...v, own: 0 }), /as this routine has not run before\./);
   assert.match(progressWhy({ ...v, own: 1 }), /has run only once\./);
+});
+
+// The findings of the task-duration study fed back into the estimates.
+test('work time: turns and helpers in a stretch, overlaps once, filled in for ended spells', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Parked', brief: 'b', start: false });
+  const s0 = Date.now() - 5 * 3600_000;
+  const id = db.prepare("INSERT INTO spells (task_id, kind, started_at, ended_at, end_status) VALUES (1, 'new', ?, ?, 'review')").run(s0, s0 + 4 * 3600_000).lastInsertRowid;
+  const run = db.prepare("INSERT INTO task_runs (run_id, task_id, kind, status, created_at, ended_at) VALUES (?, 1, 'start', 'completed', ?, ?)");
+  run.run('a', s0 - 5 * MIN, s0 + 10 * MIN); // started before the spell: only its part inside counts
+  run.run('b', s0 + 3 * 3600_000, s0 + 3 * 3600_000 + 20 * MIN);
+  db.prepare("INSERT INTO workers (task_id, n, kind, source_id, title, status, started_at, ended_at, created_at) VALUES (1, 1, 'hermes_subagent', 'h1', 'helper', 'finished', ?, ?, ?)").run(s0 + 3 * 3600_000 + 10 * MIN, s0 + 3 * 3600_000 + 30 * MIN, s0);
+  db.prepare("INSERT INTO workers (task_id, n, kind, source_id, title, status, started_at, ended_at, created_at) VALUES (1, 2, 'cron_job', 'c1', 'check', 'finished', ?, ?, ?)").run(s0, s0 + 4 * 3600_000, s0);
+  const est = createEstimates(db);
+  assert.equal(est.activeMs(1, s0, s0 + 4 * 3600_000), 40 * MIN, '10 + 30 minutes; the scheduled check does not count');
+  est.fillActive();
+  assert.equal(db.prepare('SELECT active_ms FROM spells WHERE id = ?').get(id).active_ms, 40 * MIN);
+});
+
+test('the correction reaches down to 0.2, follows the most recent estimates, and the agent is told how they ran', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Now', brief: 'b', start: false });
+  const now = Date.now();
+  const addSpell = db.prepare("INSERT INTO spells (task_id, kind, started_at, ended_at, end_status) VALUES (1, 'reply', ?, ?, 'review')");
+  const addEst = db.prepare("INSERT INTO estimates (spell_id, source, made_at, end_at) VALUES (?, 'agent', ?, ?)");
+  const past = (i, said, took) => {
+    const start = now - (i + 2) * 3600_000;
+    addEst.run(addSpell.run(start, start + took * MIN).lastInsertRowid, start, start + said * MIN);
+  };
+  // The newest 30: said 30 minutes, took 9 (0.3). Older ones (took as long as said) are left out.
+  for (let i = 0; i < 30; i++) past(i, 30, 9);
+  for (let i = 30; i < 60; i++) past(i, 30, 30);
+  const est = createEstimates(db);
+  const task = getTask(db, 'SC-1');
+  est.record(task, { minutes: 60 });
+  const v = est.view(task);
+  assert.equal(Math.round(v.factor * 100) / 100, 0.3, 'not held at 0.5');
+  assert.ok(Math.abs(v.end - (Date.now() + 18 * MIN)) < 5000, '60 minutes shown as 18');
+  assert.match(est.biasHint(), /^Your last 30 checked estimates ran about 3 times too long: the work took about 30% of the time you gave/);
+  const { runInstructions } = await import('../src/tasks.js');
+  assert.match(runInstructions(task, 'https://app.test', { estimateHint: est.biasHint() }), /estimate realistically, not hopefully\. Your last 30 checked estimates ran about 3 times too long/);
+  assert.doesNotMatch(runInstructions(task, 'https://app.test'), /Your last/);
+  const r = est.report({ days: 30 });
+  assert.equal(r.correction.low, 0.2);
+  assert.equal(r.correction.raw, 0.3);
+  // Long tasks still going that have already run past the median count as above it: here enough of
+  // them to move the median off 0.3.
+  for (let i = 0; i < 32; i++) {
+    await tasks.create({ brand: 'SC', title: `Long ${i}`, brief: 'b', start: false });
+    const sp = db.prepare('SELECT s.id FROM spells s JOIN tasks t ON t.id = s.task_id WHERE t.title = ? AND s.ended_at IS NULL').get(`Long ${i}`);
+    addEst.run(sp.id, now - 60 * MIN, now - 30 * MIN); // said 30 minutes, has run 60
+  }
+  const est2 = createEstimates(db);
+  assert.ok(est2.bias().factor > 1, 'overrunning work still going pulls the correction up');
+});
+
+test('steps are logged as a step-rate estimate to be measured, not shown; history shows its usual range', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Steps', brief: 'b', start: false });
+  const est = createEstimates(db);
+  const task = getTask(db, 'SC-1');
+  db.prepare('UPDATE spells SET started_at = ? WHERE task_id = ?').run(Date.now() - 10 * MIN, task.id);
+  est.record(task, { minutes: 60, steps_done: 2, steps_total: 5 });
+  const row = db.prepare("SELECT * FROM estimates WHERE source = 'steps'").get();
+  assert.ok(row, 'logged');
+  assert.ok(Math.abs(row.end_at - row.made_at - 15 * MIN) < 5000, '10 minutes for 2 steps: 15 for the 3 left');
+  assert.equal(est.view(task).source, 'agent', 'the agent figure is still the one shown');
+  est.record(task, { minutes: 30 });
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM estimates WHERE source = 'steps'").get().n, 1, 'only when steps are given');
+  const start = 1_000_000;
+  assert.equal(progressWhy({ source: 'history', basis: 'similar', start, end: start + 30 * MIN, low: start + 15 * MIN, high: start + 40 * MIN, n: 40, on: '' }), 'From 40 similar tasks, usually 15 min to 40 min of work. No estimate from Assistant yet.');
+  assert.equal(progressWhy({ source: 'history', basis: 'routine', start, end: start + 5 * MIN, low: start + 3 * MIN, high: start + 8 * MIN, n: 12 }), "From this routine's last 12 runs, usually 3 min to 8 min.");
 });

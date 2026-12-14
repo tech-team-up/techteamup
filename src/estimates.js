@@ -9,11 +9,14 @@
 // Two sources of an estimate, both logged in estimates so they can be compared with what happened:
 // - agent: the agent's own, given with task_update (estimate_minutes, steps_done, steps_total). Once
 //   enough of its spells have ended, the time shown is corrected by how its estimates have turned out
-//   (the median of actual over estimated time left).
+//   (the median of actual over estimated time left, over its most recent spells).
 // - history: what similar spells took. A routine run is compared with that routine's own past runs;
 //   anything else with past spells of the same kind (new work or a reply) and, when there are enough,
-//   the same type of work. Only spells that have already run as long as this one count, so the
-//   estimate moves on as time passes rather than going stale.
+//   the same type of work, counted in work time (turns and helpers going, active_ms), so a spell parked
+//   between scheduled checks doesn't count its idle hours. Only spells that have already had as much
+//   work as this one count, so the estimate moves on as time passes rather than going stale.
+// A third, steps, is logged but not shown: the step rate (time so far per step done, times the steps
+// left) whenever the agent gives steps, so it can be checked against the agent's own figure.
 
 export const ESTIMATES_SCHEMA = `
 CREATE TABLE IF NOT EXISTS spells (
@@ -25,7 +28,8 @@ CREATE TABLE IF NOT EXISTS spells (
   started_at INTEGER NOT NULL,
   ended_at INTEGER,
   end_status TEXT,
-  backfill INTEGER NOT NULL DEFAULT 0
+  backfill INTEGER NOT NULL DEFAULT 0,
+  active_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS spells_task ON spells(task_id, ended_at);
 CREATE INDEX IF NOT EXISTS spells_kind_end ON spells(kind, ended_at);
@@ -129,6 +133,8 @@ function backfill(db) {
 
 export function setupEstimates(db, { getMeta, setMeta }) {
   db.exec(ESTIMATES_SCHEMA);
+  // Work time of each ended spell, filled in once it has ended (createEstimates fillActive).
+  if (!db.prepare('PRAGMA table_info(spells)').all().some((c) => c.name === 'active_ms')) db.exec('ALTER TABLE spells ADD COLUMN active_ms INTEGER');
   db.exec(TRIGGERS);
   if (getMeta(db, 'spells_seeded')) return;
   db.transaction(() => {
@@ -158,10 +164,16 @@ export function fromHistory(durations, elapsed) {
 }
 
 // The correction applied to the agent's own estimates: how many times its estimated time left the
-// work actually took, over its recent spells (the first estimate in each, the one the owner sees
-// first). Applied once there are enough to go on, and kept within sense.
+// work actually took, over its most recent spells (the first estimate in each, the one the owner sees
+// first). Applied once there are enough to go on, and kept within sense. The band reaches down to
+// 0.2 because the agent's estimates have run about three times long (a median of 0.3): at 0.5 the shown
+// time stayed about 1.7 times too long. Only the newest BIAS_RECENT count, so once the agent corrects
+// itself (it is told how its estimates ran) the factor follows within a day or so, not a month.
 export const BIAS_MIN = 10;
 export const BIAS_DAYS = 30;
+export const BIAS_RECENT = 30;
+export const BIAS_LOW = 0.2;
+export const BIAS_HIGH = 4;
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
 export function createEstimates(db, { now = Date.now } = {}) {
@@ -177,13 +189,21 @@ export function createEstimates(db, { now = Date.now } = {}) {
   const workersGoing = db.prepare("SELECT COUNT(*) AS n FROM workers WHERE task_id = ? AND status = 'running' AND kind != 'cron_job'");
   const turnGoing = db.prepare("SELECT 1 FROM task_runs INDEXED BY task_runs_running WHERE task_id = ? AND status = 'running' LIMIT 1");
   const workOf = db.prepare("SELECT g.name FROM task_tags x JOIN tags g ON g.id = x.tag_id WHERE x.task_id = ? AND g.kind = 'work'");
-  const kindSamples = db.prepare(`SELECT started_at, ended_at, work FROM spells WHERE kind = ? AND ended_at > ? AND end_status IN (${REAL_ENDS_SQL}) ORDER BY ended_at DESC LIMIT 3000`);
+  const kindSamples = db.prepare(`SELECT started_at, ended_at, work, active_ms FROM spells WHERE kind = ? AND ended_at > ? AND end_status IN (${REAL_ENDS_SQL}) ORDER BY ended_at DESC LIMIT 3000`);
   const jobOf = db.prepare('SELECT cron_job_id FROM task_types WHERE id = ?');
   const jobRuns = db.prepare('SELECT started_at, ended_at FROM cron_runs WHERE cron_job_id = ? AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT 40');
   const runStart = db.prepare('SELECT started_at FROM cron_runs WHERE session_id = ?');
   const allJobRuns = db.prepare('SELECT started_at, ended_at FROM cron_runs WHERE ended_at IS NOT NULL AND started_at > ? ORDER BY started_at DESC LIMIT 3000');
   const agentFirsts = db.prepare(`SELECT s.ended_at, e.made_at, e.end_at FROM spells s JOIN estimates e ON e.id = (SELECT MIN(id) FROM estimates WHERE spell_id = s.id AND source = 'agent' AND end_at IS NOT NULL)
-    WHERE s.ended_at > ? AND s.end_status IN (${REAL_ENDS_SQL})`);
+    WHERE s.ended_at > ? AND s.end_status IN (${REAL_ENDS_SQL}) ORDER BY s.ended_at DESC`);
+  // Spells still Working with an agent estimate: how long each has run against what it said so far.
+  const agentOpen = db.prepare(`SELECT e.made_at, e.end_at FROM spells s JOIN estimates e ON e.id = (SELECT MIN(id) FROM estimates WHERE spell_id = s.id AND source = 'agent' AND end_at IS NOT NULL)
+    WHERE s.ended_at IS NULL AND e.made_at > ?`);
+  // Turns and non-cron workers of a task overlapping a stretch: its work time.
+  const runsIn = db.prepare('SELECT created_at AS a, ended_at AS b, status FROM task_runs WHERE task_id = ? AND created_at < ? AND (ended_at IS NULL OR ended_at > ?)');
+  const workersIn = db.prepare("SELECT COALESCE(started_at, created_at) AS a, ended_at AS b, status FROM workers WHERE task_id = ? AND kind != 'cron_job' AND COALESCE(started_at, created_at) < ? AND (ended_at IS NULL OR ended_at > ?)");
+  const unfilled = db.prepare("SELECT id, task_id, started_at, ended_at FROM spells WHERE active_ms IS NULL AND ended_at IS NOT NULL AND kind != 'routine' LIMIT 20000");
+  const setActive = db.prepare('UPDATE spells SET active_ms = ? WHERE id = ?');
 
   // Cached a few minutes: the history moves slowly and every list row asks.
   const cache = new Map();
@@ -195,8 +215,39 @@ export function createEstimates(db, { now = Date.now } = {}) {
     return v;
   };
   const HIST_DAYS = 60;
+  // How long a task had work going (a turn or a non-cron worker) between from and to, overlaps
+  // counted once. A turn or worker still going counts up to `to`.
+  function activeMs(taskId, from, to) {
+    const spans = [];
+    for (const r of [...runsIn.all(taskId, to, from), ...workersIn.all(taskId, to, from)]) {
+      const b = r.b ?? (r.status === 'running' ? to : null);
+      if (b == null) continue;
+      const lo = Math.max(r.a, from);
+      const hi = Math.min(b, to);
+      if (hi > lo) spans.push([lo, hi]);
+    }
+    spans.sort((x, y) => x[0] - y[0]);
+    let total = 0;
+    let cur = null;
+    for (const [a, b] of spans) {
+      if (!cur || a > cur[1]) {
+        if (cur) total += cur[1] - cur[0];
+        cur = [a, b];
+      } else cur[1] = Math.max(cur[1], b);
+    }
+    return cur ? total + cur[1] - cur[0] : total;
+  }
+  // Each ended spell's work time, worked out once (the first pass fills the whole history).
+  function fillActive() {
+    const rows = unfilled.all();
+    if (rows.length) db.transaction(() => { for (const s of rows) setActive.run(activeMs(s.task_id, s.started_at, s.ended_at), s.id); })();
+    return rows.length;
+  }
   function samplesFor(kind, work) {
-    const all = cached(`k:${kind}`, 10 * MIN, () => kindSamples.all(kind, now() - HIST_DAYS * 86400_000).map((s) => ({ d: s.ended_at - s.started_at, work: s.work ? s.work.split(',') : [] })));
+    const all = cached(`k:${kind}`, 10 * MIN, () => {
+      fillActive();
+      return kindSamples.all(kind, now() - HIST_DAYS * 86400_000).map((s) => ({ d: s.active_ms ?? s.ended_at - s.started_at, work: s.work ? s.work.split(',') : [] }));
+    });
     const same = work.length ? all.filter((s) => s.work.some((w) => work.includes(w))) : [];
     return same.length >= 40 ? { list: same.map((s) => s.d), on: work.join(', ') } : { list: all.map((s) => s.d), on: '' };
   }
@@ -214,9 +265,31 @@ export function createEstimates(db, { now = Date.now } = {}) {
     return cached('bias', 10 * MIN, () => {
       const ratios = agentFirsts.all(now() - BIAS_DAYS * 86400_000)
         .filter((r) => r.end_at - r.made_at >= 2 * MIN && r.ended_at > r.made_at)
+        .slice(0, BIAS_RECENT)
         .map((r) => (r.ended_at - r.made_at) / (r.end_at - r.made_at));
-      return { n: ratios.length, factor: ratios.length >= BIAS_MIN ? clamp(median(ratios), 0.5, 4) : 1 };
+      // Finished spells alone leave out the long ones still going, so a spell still Working that has
+      // already run past the median counts too: whenever it ends, its ratio will be above it.
+      const mid = ratios.length ? median(ratios) : null;
+      const open = mid == null ? [] : agentOpen.all(now() - BIAS_DAYS * 86400_000)
+        .filter((r) => r.end_at - r.made_at >= 2 * MIN)
+        .map((r) => (now() - r.made_at) / (r.end_at - r.made_at))
+        .filter((x) => x > mid);
+      const all = [...ratios, ...open];
+      const raw = all.length ? median(all) : null;
+      return { n: all.length, raw, factor: all.length >= BIAS_MIN ? clamp(raw, BIAS_LOW, BIAS_HIGH) : 1 };
     });
+  }
+  // One line for the agent on how its recent estimates ran, so it allows for it in the figure it
+  // gives (the run rules and the estimate ask carry it). Empty until enough are checked, or when they
+  // have run about right.
+  function biasHint() {
+    const b = bias();
+    if (b.n < BIAS_MIN || b.raw == null || (b.raw >= 0.8 && b.raw <= 1.25)) return '';
+    const x = (v) => (v >= 2 ? String(Math.round(v)) : String(Math.round(v * 10) / 10));
+    const how = b.raw < 1
+      ? `about ${x(1 / b.raw)} times too long: the work took about ${Math.round(b.raw * 100)}% of the time you gave`
+      : `about ${x(b.raw)} times too short: the work took about ${x(b.raw)} times the time you gave`;
+    return `Your last ${b.n} checked estimates ran ${how}, so allow for that in the figure you give.`;
   }
 
   // The spell a Working task is in; one is opened for a Working task that has none (it was Working
@@ -269,6 +342,8 @@ export function createEstimates(db, { now = Date.now } = {}) {
     const prevTime = m == null ? lastAgent.get(s.id) : null;
     const prevSteps = total == null ? lastSteps.get(s.id) : null;
     addEstimate.run(s.id, 'agent', now(), m != null ? now() + Math.round(m * MIN) : prevTime?.end_at ?? null, done ?? prevSteps?.steps_done ?? null, total ?? prevSteps?.steps_total ?? null, null);
+    // The step rate, logged to be measured (not shown): time so far per step done, times the steps left.
+    if (done >= 1 && total > done) addEstimate.run(s.id, 'steps', now(), now() + Math.round(((now() - s.started_at) * (total - done)) / done), done, total, null);
     return { recorded: true };
   }
 
@@ -319,6 +394,9 @@ export function createEstimates(db, { now = Date.now } = {}) {
       const work = workOf.all(task.id).map((w) => w.name);
       ({ list, on } = samplesFor(s.kind === 'new' ? 'new' : 'reply', work));
       basis = 'similar';
+      // Past work is counted in work time, so this one is too: the clock starts as far back as it has
+      // had work going, and a stretch parked between scheduled checks only counts while worked.
+      start = nowMs - activeMs(task.id, s.started_at, nowMs);
     }
     const h = fromHistory(list, nowMs - start);
     if (!h) return null;
@@ -348,7 +426,7 @@ export function createEstimates(db, { now = Date.now } = {}) {
     const work = workOf.all(task.id).map((w) => w.name);
     const { list, on } = samplesFor(s.kind === 'new' ? 'new' : 'reply', work);
     const d = sorted(list);
-    return { kind: s.kind === 'new' ? 'new' : 'reply', ran: Math.max(0, now() - s.started_at), n: d.length, on, ...(d.length ? { median: at(d, 0.5), low: at(d, 0.25), high: at(d, 0.75) } : {}) };
+    return { kind: s.kind === 'new' ? 'new' : 'reply', ran: activeMs(task.id, s.started_at, now()), n: d.length, on, hint: biasHint(), ...(d.length ? { median: at(d, 0.5), low: at(d, 0.25), high: at(d, 0.75) } : {}) };
   }
 
   // Estimated against actual, for the owner (Admin > Estimates) and for agents (estimates_report).
@@ -359,6 +437,7 @@ export function createEstimates(db, { now = Date.now } = {}) {
       FROM spells s JOIN tasks t ON t.id = s.task_id
       JOIN estimates e ON e.id = (SELECT MIN(id) FROM estimates x WHERE x.spell_id = s.id AND x.source = 'agent' AND x.end_at IS NOT NULL)
         OR e.id = (SELECT MIN(id) FROM estimates x WHERE x.spell_id = s.id AND x.source = 'history')
+        OR e.id = (SELECT MIN(id) FROM estimates x WHERE x.spell_id = s.id AND x.source = 'steps')
       WHERE s.ended_at > ? AND s.end_status IN (${REAL_ENDS_SQL}) ORDER BY s.ended_at DESC`).all(since);
     const b = bias();
     const pairs = rows.map((r) => {
@@ -382,27 +461,29 @@ export function createEstimates(db, { now = Date.now } = {}) {
     };
     const by = (k) => pairs.filter((p) => p.kind === k);
     const benchmarks = [];
+    fillActive();
     for (const kind of ['new', 'reply']) {
       const all = kindSamples.all(kind, now() - HIST_DAYS * 86400_000);
       const groups = new Map([['All', all]]);
       for (const s of all) for (const w of (s.work || '').split(',').filter(Boolean)) groups.set(w, [...(groups.get(w) || []), s]);
       for (const [name, list] of groups) {
         if (list.length < 20) continue;
-        const d = sorted(list.map((s) => (s.ended_at - s.started_at) / MIN));
+        const d = sorted(list.map((s) => (s.active_ms ?? s.ended_at - s.started_at) / MIN));
         benchmarks.push({ kind, work: name, n: d.length, median_minutes: Math.round(at(d, 0.5)), p25_minutes: Math.round(at(d, 0.25)), p75_minutes: Math.round(at(d, 0.75)) });
       }
     }
     benchmarks.sort((a, b2) => (a.kind === b2.kind ? (a.work === 'All' ? -1 : b2.work === 'All' ? 1 : b2.n - a.n) : a.kind === 'new' ? -1 : 1));
     return {
       days,
-      correction: { factor: Math.round(b.factor * 100) / 100, from: b.n, applied: b.n >= BIAS_MIN, needs: BIAS_MIN },
+      correction: { factor: Math.round(b.factor * 100) / 100, raw: b.raw == null ? null : Math.round(b.raw * 100) / 100, from: b.n, applied: b.n >= BIAS_MIN, needs: BIAS_MIN, low: BIAS_LOW, high: BIAS_HIGH, recent: BIAS_RECENT },
       agent: { raw: sum(by('agent')), shown: sum(by('agent'), 'shown_minutes') },
       history: sum(by('history')),
       routine: sum(by('routine')),
-      recent: pairs.slice(0, 60),
+      steps: sum(by('steps')),
+      recent: pairs.filter((p) => p.kind !== 'steps').slice(0, 60),
       benchmarks,
     };
   }
 
-  return { view, record, restartIfIdle, spellOf, report, bias, wantsEstimate, askFor, clearCache: () => cache.clear() };
+  return { view, record, restartIfIdle, spellOf, report, bias, biasHint, activeMs, fillActive, wantsEstimate, askFor, clearCache: () => cache.clear() };
 }
