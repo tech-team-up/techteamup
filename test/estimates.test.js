@@ -155,6 +155,7 @@ test('the words: the row leads with the time left then the percent, over the est
   const mid = progressOf({ start, end }, start + 15 * MIN);
   assert.equal(mid.pct, 25);
   assert.equal(mid.short, '45 min left · 25%');
+  assert.equal(mid.time, '45 min left');
   assert.equal(progressOf({ start, end }, end - 20_000).short, 'Under a minute left · 99%');
   assert.equal(progressOf({ start, end: start + 30 * 60 * MIN }, start).short, '1 d 6 h left · 0%');
   assert.match(mid.long, /^About 45 min left · finish around \d\d:\d\d$/);
@@ -177,7 +178,8 @@ test('a Working row carries the ring and finish time; rows not Working carry non
   try {
     const row = taskRow({ ref: 'ABC-12', title: 'Make the thing', status: 'working', updated_at: Date.now(), tags: [] }, { now: 'Building it' });
     assert.match(row, /class="row-prog" data-prog data-start="\d+" data-end="\d+"/);
-    assert.match(row, /30 min left · 25%/);
+    assert.match(row, /<span class="rp-t">30 min left<\/span><span class="rp-p"><span class="rp-d" aria-hidden="true">·<\/span><svg class="pring[^"]*"[^>]*>.*?<\/svg><span>25%<\/span><\/span>/, 'the time left first, then the ring beside the percent it draws');
+    assert.ok(row.indexOf('rp-t') < row.indexOf('class="pring'), 'the ring never sits before the time left');
     assert.match(row, /title="Estimated finish \d\d:\d\d\. /, 'the clock time is kept on hover');
     assert.match(row, /<span class="row-meta"><span class="row-prog"/, 'the time leads the meta line, the same place on every row');
     const done = taskRow({ ref: 'ABC-13', title: 'Made', status: 'review', updated_at: Date.now(), tags: [] });

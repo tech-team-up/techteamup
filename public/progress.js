@@ -26,13 +26,14 @@ export function progressOf({ start, end = null, stepsPct = null, beyond = false 
   const ran = Math.max(0, nowMs - start);
   if (beyond || !end) {
     const pct = stepsPct != null ? Math.min(99, stepsPct) : null;
-    return { pct, over: 0, short: `Running ${minutes(ran)}${pct != null ? ` · ${pct}%` : ''}`, long: `Running ${minutes(ran)} · no finish time from past work` };
+    const time = `Running ${minutes(ran)}`;
+    return { pct, over: 0, time, short: `${time}${pct != null ? ` · ${pct}%` : ''}`, long: `Running ${minutes(ran)} · no finish time from past work` };
   }
   const over = Math.max(0, nowMs - end);
   const timePct = end > start ? Math.round((100 * ran) / (end - start)) : 99;
   const pct = Math.max(0, Math.min(99, stepsPct != null ? stepsPct : timePct));
-  if (over) return { pct, over, short: `${minutes(over)} over · ${pct}%`, long: `${minutes(over)} over the estimate (it said ${finish(end, nowMs)})` };
-  return { pct, over: 0, short: `${leftWords(end - nowMs)} · ${pct}%`, long: `About ${minutes(end - nowMs)} left · finish around ${finish(end, nowMs)}` };
+  if (over) return { pct, over, time: `${minutes(over)} over`, short: `${minutes(over)} over · ${pct}%`, long: `${minutes(over)} over the estimate (it said ${finish(end, nowMs)})` };
+  return { pct, over: 0, time: leftWords(end - nowMs), short: `${leftWords(end - nowMs)} · ${pct}%`, long: `About ${minutes(end - nowMs)} left · finish around ${finish(end, nowMs)}` };
 }
 
 const ring = (pct, over) => {
@@ -45,9 +46,12 @@ const escAttr = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&qu
 const data = (e) => `data-prog data-start="${e.start}"${e.end ? ` data-end="${e.end}"` : ''}${e.stepsPct != null ? ` data-steps="${e.stepsPct}"` : ''}${e.beyond ? ' data-beyond' : ''}`;
 
 // The inside of the row's line and of the page's box, so the live page can redraw just that.
+// The row reads "17 min left · (ring) 21%": the time left leads (the main figure), and the ring sits
+// with the percent it draws, never beside the time. With no percent the turning ring follows the time.
 export function rowInner(e, nowMs = Date.now()) {
   const p = progressOf(e, nowMs);
-  return `${ring(p.pct, p.over)}<span class="rp-t">${p.short}</span>`;
+  const pct = p.pct != null ? `<span class="rp-p"><span class="rp-d" aria-hidden="true">·</span>${ring(p.pct, p.over)}<span>${p.pct}%</span></span>` : ring(p.pct, p.over);
+  return `<span class="rp-t">${p.time}</span>${pct}`;
 }
 export function boxInner(e, nowMs = Date.now()) {
   const p = progressOf(e, nowMs);

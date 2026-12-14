@@ -2622,12 +2622,16 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .past-body { padding: 0 12px 12px; white-space: pre-wrap; word-break: break-word; color: var(--ink); font-size: 14.5px; line-height: 1.5; }
 .past-opts { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 
-/* How far a Working task is and when it should be done (progress.js). Row: a small ring and one line;
+/* How far a Working task is and when it should be done (progress.js). Row: the time left, then a small
+   ring beside the percent it draws;
    task page: a bar with the time left and what it rests on. Over the estimate turns amber. */
 /* The time left leads the row's meta line, so it starts at the same place on every row; its fixed width
-   (an '1 h 51 min left · 9%' fits) keeps what follows lined up too. */
-.row-prog { display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 9.75rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+   (a 'Running 3 h 20 min · 40%' with its ring fits) keeps what follows lined up too. */
+.row-prog { display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 11.75rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .row-prog .rp-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The ring belongs to the percent, so it sits between the dot and the figure it draws. */
+.row-prog .rp-p { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }
+.row-prog .rp-d { margin-right: 1px; }
 .pring { width: 17px; height: 17px; flex: none; }
 .pring circle { fill: none; stroke-width: 3.5; }
 .pring .pr-bg { stroke: var(--line-strong); }

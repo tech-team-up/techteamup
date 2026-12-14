@@ -284,8 +284,9 @@ Waiting means the next move is an outside party's and nobody else's. Going into 
 
 ## Progress and finish times
 
-A Working task shows how far along it is and when it should be back with the owner: a small ring and
-the time left first on its row (`45 min left · 25%`, counting down every half minute, the clock time on hover), and
+A Working task shows how far along it is and when it should be back with the owner: the time left first
+on its row, then the percent with a small ring beside it (`45 min left · (ring) 25%`; the ring draws the percent,
+so it never sits by the time), counting down every half minute, the clock time on hover, and
 a bar with the time left on its page, with what the estimate rests on under it. The row leads with the
 time left so the owner can see how long the app can be left alone; it leads the row's meta line, so it
 starts at the same place on every row and the Working list, soonest finish first, reads straight down. Past the estimate it turns amber and says by how much. Nothing shows on a
