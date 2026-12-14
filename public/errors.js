@@ -238,6 +238,7 @@
     var tapOut = 0; // a tap that was not in the box being edited
     var tapIn = 0; // a tap in the box with no typing since: the case Chrome's spelling pop-up breaks
     var sentAt = 0; // Enter or a submit: the box empties and the keyboard may go, as asked
+    var awayAt = 0; // the window lost focus or the page went to the background (home, recents, another app)
     var fullH = vv.height; // the tallest the visible area has been: no keyboard
     var lastH = vv.height;
     var opens = 0; // times the keyboard has come up
@@ -297,10 +298,22 @@
       rec('caret ' + a.selectionStart + '-' + a.selectionEnd + ' of ' + (a.value || '').length);
     });
     document.addEventListener('focusin', function (e) { if (isField(e.target)) rec('focus ' + describe(e.target)); }, true);
-    document.addEventListener('visibilitychange', function () { rec('page ' + document.visibilityState); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState !== 'visible') awayAt = Date.now();
+      rec('page ' + document.visibilityState);
+    });
+    // Leaving the app (home or recents gesture) blurs the window first: the box gets focusout with no new
+    // target but stays document.activeElement, and the keyboard goes down. That close is the owner's.
+    addEventListener('blur', function (e) {
+      if (e.target !== window) return;
+      awayAt = Date.now();
+      rec('window lost focus');
+    });
     document.addEventListener('focusout', function (e) {
       var el = e.target;
       if (!isField(el)) return;
+      // The tap in the box no longer stands once focus has left it (keyboard.js disarms here too).
+      tapIn = 0;
       rec('focus left the box' + (e.relatedTarget ? ' for ' + describe(e.relatedTarget) : ''));
       // Wait a moment: the tap that moved focus may arrive just after, and a box re-made by a
       // live update takes the focus back at once.
@@ -326,10 +339,14 @@
       // typing since counts: the spelling pop-up case keyboard.js puts right.
       // Android only: an iPhone keyboard closing after a tap is its Done key.
       if (/Android/i.test(navigator.userAgent) && grew > 150 && h > fullH - 60 && isField(a) && tapIn && Date.now() - tapIn < 8000 && Date.now() - tapOut > 1000 && Date.now() - sentAt > 1000) {
+        var tapped = tapIn;
         tapIn = 0;
         var was = opens;
         setTimeout(function () {
-          // Still the same close: the keyboard has not come back (and been closed again) since.
+          // Still the same close: the keyboard has not come back (and been closed again) since, and the
+          // owner has not left the app since the tap. This timer is held while the page is hidden, so it
+          // can run only once they are back, with the box focused and the keyboard down as they left it.
+          if (awayAt >= tapped || (document.hasFocus && !document.hasFocus())) return;
           if (opens === was && document.activeElement === a && vv.height > fullH - 60) tell('Keyboard closed by itself while editing a message box', a);
         }, 800);
       }

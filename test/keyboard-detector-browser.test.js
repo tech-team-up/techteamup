@@ -1,4 +1,4 @@
-/* global window */
+/* global window, document, FocusEvent */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -66,4 +66,60 @@ test('keyboard reporter: a close after typing is the owner; a close after a tap 
   await tab.evaluate(() => window.__kb(false));
   await wait(1200);
   assert.equal(closed().length, 1, 'a close after a tap that stays closed is reported');
+  // 3. Leaving the app a few seconds after a tap in the box (home or recents gesture): the window loses
+  // focus (focusout with no new target, the box stays document.activeElement), the keyboard goes down,
+  // the page is hidden, then shown again. Not a close by itself: nothing to report, even though the
+  // delayed check runs once the page is visible and focused again.
+  const away = () => tab.evaluate(() => {
+    document.hasFocus = () => false;
+    window.dispatchEvent(new Event('blur'));
+    document.getElementById('box').dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  });
+  const hide = () => tab.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const back = () => tab.evaluate(() => {
+    delete document.visibilityState;
+    delete document.hasFocus;
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  // Same-message reports within 5 s are dropped as repeats, so each case waits that out first.
+  await wait(5200);
+  await tab.evaluate(() => window.__kb(true));
+  await wait(1100);
+  await tab.tap('#box');
+  await wait(300);
+  await away();
+  await tab.evaluate(() => window.__kb(false));
+  await hide();
+  await wait(400);
+  await back();
+  await wait(1200);
+  assert.equal(closed().length, 1, 'leaving the app with the box focused is not a close by itself');
+
+  // 3b. The same with only the page going to the background after the close (no blur seen first).
+  await wait(5200);
+  await tab.focus('#box');
+  await tab.evaluate(() => window.__kb(true));
+  await wait(1100);
+  await tab.tap('#box');
+  await tab.evaluate(() => window.__kb(false));
+  await hide();
+  await wait(300);
+  await back();
+  await wait(1200);
+  assert.equal(closed().length, 1, 'a close as the page goes to the background is not reported');
+
+  // 4. Back in the app, the genuine case (tap in the box, keyboard closes, box and window still focused)
+  // is still reported.
+  await wait(5200);
+  await tab.focus('#box');
+  await tab.evaluate(() => window.__kb(true));
+  await wait(1100);
+  await tab.tap('#box');
+  await tab.evaluate(() => window.__kb(false));
+  await wait(1200);
+  assert.equal(closed().length, 2, 'a close by itself after coming back is still reported');
 });
