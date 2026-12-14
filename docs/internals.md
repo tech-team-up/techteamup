@@ -510,6 +510,14 @@ The button above Account (the first item of the Account menu on phones) lets any
 4. It is posted to the relay (`HELP_RELAY_URL`, default https://feedback.techteamup.com; `off` = no button). The relay (relay/, a Cloudflare Pages function) cleans it again and posts it with the project's GitHub App: a problem as an issue labelled `bug` and `from-app`, an idea in Discussions > Ideas, a question in Discussions > Q&A. No install holds a GitHub token.
 5. The panel follows the report (typing, writing, posting) and shows the link; the person's earlier reports are listed under it. A relay or GitHub outage is retried by itself for about an hour; a refusal shows its reason with Try again. A report mid-way when the app stops carries on at start. Ten reports an hour per install; the relay allows six an hour per address and forty an hour across every install.
 
+## Feedback tab: reports to this install's own team
+
+Separate from Help & feedback (which reports to the TechTeamUp project): with `FEEDBACK_BRAND` (and optionally `FEEDBACK_PROJECT`) in the env file, a slim Feedback tab sits on the right edge of every page for the owner and admins (members never see it). What they send becomes a task about the app in that workspace, so the install is its own support inbox; unset, there is no tab and `/api/feedback` answers 404.
+
+- public/feedback/feedback-tab.js is the tab and its panel (kind, message and a screenshot of exactly what the person sees, taken when the tab is pressed so the panel is not in it, scrolled panes kept in place). A device-made id means a retried send never files a second task, and a failed send keeps what was typed.
+- The screenshot is drawn by modern-screenshot (`public/feedback/modern-screenshot.mjs`, MIT, vendored) with one local change marked "Local change": `waitUntilLoad` skips lazy pictures not loaded yet, which are out of sight and would only run the wait to its 15 s timeout. Re-apply it when upgrading the library. `capture()` also leaves out every element with `display: none` (except `<source>`, `<track>` and `<style>`): the browser draws nothing for them, and copying a list page's hidden tabs (about 12,000 elements) held the page still for up to 30 s on a phone. Together the list now takes about 2 s. Test: test/feedback-shot-hidden-browser.test.js.
+- src/appfeedback.js files it (`POST /api/feedback`): the message (3 to 5,000 characters), page, screen size and browser go into the brief, a PNG, JPEG or WebP up to 3 MB is checked by its bytes, saved and attached to the first message, and the task starts at once. At most 20 an hour. `app_feedback` maps each device id to its task. Tests: test/appfeedback.test.js.
+
 ## Hold all work: design record
 
 One switch for all the assistant's work, in the app's sidebar (phone: the account menu, and a strip while on).
