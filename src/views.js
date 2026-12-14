@@ -772,7 +772,9 @@ const PRIO_LABEL = { high: 'High', normal: 'Normal', low: 'Low' };
 export const prioOf = (t) => (PRIO_LABEL[t?.priority] ? t.priority : 'normal');
 export const prioBadge = (t) => (!t || t.status === 'done' || t.status === 'chat' ? '' : `<span class="prio-b p-${prioOf(t)}" title="${PRIO_LABEL[prioOf(t)]} priority">${PRIO_LABEL[prioOf(t)]}</span>`);
 // prog: how far a Working task is and when it should be done, in the slot the tags had.
-const meta = (t, q = '', prog = '') => `<span class="row-meta">${wsMarks(t.tags, { hide: hideOf(q) })}${prioBadge(t)}<span class="meta-t">${segs(when(t.updated_at), workersNote(t).replace(/^ · /, ''), t.used_cost >= 0.005 && `<span class="used" title="Used so far, at API prices">${money(t.used_cost)}</span>`)}</span>${routineMark(t)}${prog}</span>`;
+// prog (a Working task's time left) leads the line, so every row's time starts at the same place and
+// the Working list, soonest finish first, reads straight down.
+const meta = (t, q = '', prog = '') => `<span class="row-meta">${prog}${wsMarks(t.tags, { hide: hideOf(q) })}${prioBadge(t)}<span class="meta-t">${segs(when(t.updated_at), workersNote(t).replace(/^ · /, ''), t.used_cost >= 0.005 && `<span class="used" title="Used so far, at API prices">${money(t.used_cost)}</span>`)}</span>${routineMark(t)}</span>`;
 
 // List row: used for Working / Waiting / Done, routines and search.
 // A task waiting in line for a run slot: where it stands, the next to run first.
@@ -831,7 +833,7 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
   const prog = est ? progressRow(est, progressWhy(est)) : '';
   const a = `<a class="row${selected === t.ref ? ' sel' : ''}${now && !place ? ' is-live' : ''}${place ? ' is-queued' : ''}${unseen(t) ? ' unseen' : ''}" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
   <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${thumbStrip(stripIds(t))}${meta(t, q, prog)}</span>
-  ${pos || (pillShown ? (t.global_held_since ? '<span class="pill">On hold</span>' : pill(t.status)) : now ? '<span class="live-dot" title="Working now"></span>' : prog ? '<span class="live-dot-slot" aria-hidden="true"></span>' : '')}
+  ${pos || (pillShown ? (t.global_held_since ? '<span class="pill">On hold</span>' : pill(t.status)) : now ? '<span class="live-dot" title="Working now"></span>' : '')}
 </a>`;
   return place ? `<div class="lrow">${a}<div class="line-ctl">${lineGo(`/t/${t.ref}/run-now`)}${lineMove(t.ref, place)}</div></div>` : a;
 }

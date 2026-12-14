@@ -178,8 +178,7 @@ test('a Working row carries the ring and finish time; rows not Working carry non
     assert.match(row, /class="row-prog" data-prog data-start="\d+" data-end="\d+"/);
     assert.match(row, /30 min left · 25%/);
     assert.match(row, /title="Estimated finish \d\d:\d\d\. /, 'the clock time is kept on hover');
-    const quiet = taskRow({ ref: 'ABC-14', title: 'Make another', status: 'working', updated_at: Date.now(), tags: [] });
-    assert.match(quiet, /live-dot-slot/, 'a row with no live dot keeps its room, so the times line up');
+    assert.match(row, /<span class="row-meta"><span class="row-prog"/, 'the time leads the meta line, the same place on every row');
     const done = taskRow({ ref: 'ABC-13', title: 'Made', status: 'review', updated_at: Date.now(), tags: [] });
     assert.doesNotMatch(done, /row-prog/);
   } finally {

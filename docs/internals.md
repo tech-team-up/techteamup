@@ -287,9 +287,8 @@ Waiting means the next move is an outside party's and nobody else's. Going into 
 A Working task shows how far along it is and when it should be back with the owner: a small ring and
 the time left first on its row (`45 min left · 25%`, counting down every half minute, the clock time on hover), and
 a bar with the time left on its page, with what the estimate rests on under it. The row leads with the
-time left so the owner can see how long the app can be left alone; it sits in one fixed-width column at
-the right of every row (a row with no live dot keeps the dot's room), so the Working list, soonest
-finish first, reads straight down. Past the estimate it turns amber and says by how much. Nothing shows on a
+time left so the owner can see how long the app can be left alone; it leads the row's meta line, so it
+starts at the same place on every row and the Working list, soonest finish first, reads straight down. Past the estimate it turns amber and says by how much. Nothing shows on a
 task left Working with nothing going (no turn, no helper, no estimate from the agent), so a long
 campaign between its scheduled checks has no made-up finish.
 
