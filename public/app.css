@@ -235,6 +235,14 @@ button.icon-btn[data-call] svg { width: 20px; height: 20px; fill: none; stroke: 
 .tag.k-work { border-color: var(--cyan-line); color: var(--cyan-ink); }
 .tag.k-ref { border-color: var(--green-line); color: var(--green-ink); }
 .tag.more { border-color: transparent; color: var(--muted); padding: 0 2px; }
+/* A workspace pill looks like the workspace in the sidebar: its icon tile, outlined in its colour. */
+.tag.k-brand { gap: 5px; padding-left: 2px; border-color: color-mix(in srgb, var(--ws) 55%, transparent); color: var(--ink); }
+.tag.k-brand > span { overflow: hidden; text-overflow: ellipsis; }
+.ws-icon.ws-xs { width: 15px; height: 15px; border-radius: 4px; }
+.ws-icon.ws-xs svg { width: 10px; height: 10px; }
+.ws-icon.ws-xs.ws-letters { width: auto; min-width: 15px; padding: 0 2px; font-size: 7.5px; }
+/* Lists: just the workspace tile(s), named on hover. */
+.ws-marks { display: inline-flex; align-items: center; gap: 3px; flex: none; }
 a.tag:hover { text-decoration: none; box-shadow: inset 0 0 0 1px currentColor; }
 .sw { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 3px; background: var(--brand-cyan); }
 .sw.k-ref { background: var(--brand-green); }

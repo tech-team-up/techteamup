@@ -167,14 +167,22 @@ test('pages filter by tags from the URL; links keep the filter', async (t) => {
   assert.match(html, /href="\/\?tags=sample-co" class="chip k-work on"/); // tapping it takes it off
   assert.match(html, /<div class="filters">/);
   assert.doesNotMatch(html, /<span class="tag k-work">SEO<\/span>/); // the filter's own tags aren't repeated on rows
+  // Lists show only the workspace tile (named on hover), never a row of text tags; a list
+  // filtered to a workspace doesn't repeat it.
   const plain = await (await fetch(`${base}/?tags=seo`)).text();
-  assert.match(plain, /<span class="tag k-brand">Sample Co<\/span><\/span>/);
-  assert.match(plain, /<span class="tag k-brand">Harbour Coffee<\/span>/);
+  assert.match(plain, /<span class="ws-marks" title="Sample Co"><span class="ws-icon ws-xs" style="--ws:#[0-9a-f]{6}"/);
+  assert.match(plain, /<span class="ws-marks" title="Harbour Coffee">/);
+  assert.doesNotMatch(plain, /class="tag k-/);
   const unfiltered = await (await fetch(`${base}/`)).text();
-  assert.match(unfiltered, /<span class="tag k-brand">Sample Co<\/span><span class="tag k-work">SEO<\/span>/);
+  assert.match(unfiltered, /<span class="ws-marks" title="Sample Co">/);
+  assert.doesNotMatch(unfiltered, /class="tag k-work"/);
+  const filteredWs = await (await fetch(`${base}/?tags=sample-co`)).text();
+  assert.doesNotMatch(filteredWs, /class="ws-marks" title="Sample Co"/);
   const task = await (await fetch(`${base}/t/SC-1?tags=sample-co,seo`)).text();
   assert.match(task, /class="back" href="\/\?tags=sample-co,seo"/);
-  assert.match(task, /<nav class="crumb task-tags"[^>]*><span class="tags"><a class="tag k-brand" href="\/\?tags=sample-co">Sample Co<\/a>/);
+  // On the task page the workspace pill looks like the workspace in the sidebar: its icon tile
+  // and its colour.
+  assert.match(task, /<nav class="crumb task-tags"[^>]*><span class="tags"><a class="tag k-brand" style="--ws:#[0-9a-f]{6}" href="\/\?tags=sample-co"><span class="ws-icon ws-xs[^"]*" style="--ws:#[0-9a-f]{6}"[^>]*>.*?<\/span><span>Sample Co<\/span><\/a><a class="tag k-work" href="\/\?tags=seo">SEO<\/a>/);
   const live = await (await fetch(`${base}/live-list?path=${encodeURIComponent('/t/SC-1?tags=seo')}`)).json();
   assert.match(live.list, /Other SEO task/);
   assert.doesNotMatch(live.list, /Sample content task/);

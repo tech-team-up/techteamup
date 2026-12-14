@@ -60,6 +60,13 @@ export function refreshLooks(db) {
   looks = new Map(db.prepare('SELECT key, name, icon, colour FROM brands').all().map((b) => [b.key, b]));
 }
 
+// A workspace's colour, by key: its own, or the one its key always falls back to.
+export function workspaceColour(key) {
+  const k = String(key ?? '');
+  const b = looks.get(k) || (k === 'GROUP' ? { colour: 'indigo' } : null);
+  return colourOf(b?.colour) || keyColour(k);
+}
+
 // The tile for a workspace, by key (or name for a row with no key).
 export function workspaceIcon(key, { size = '' } = {}) {
   const k = String(key ?? '');

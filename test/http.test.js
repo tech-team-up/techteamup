@@ -266,8 +266,9 @@ test('Upcoming tab lists scheduled routines at their next run, soonest first, th
   const uk = new Date(Date.now() + 30 * 60_000).toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
   assert.match(body, new RegExp(`<time class="up-t"[^>]*title="[^"]*(BST|GMT)"[^>]*>${uk}</time>`));
   assert.match(body, /<h3 class="up-day">(Later today|Tomorrow)<\/h3>/);
-  // Tags show on the row.
-  assert.match(body.slice(soon, later), /class="tags"/);
+  // The workspace shows on the row as its tile.
+  assert.match(body.slice(soon, later), /class="ws-marks" title="Sample Co"/); // the workspace tile, not text tags
+  assert.doesNotMatch(body.slice(soon, later), /class="tags"/);
 
   // The live refresh keeps the tab (cookie) and shows the same list.
   const live = await (await fetch(`${base}/live-list?path=%2F`, { headers: { Cookie: 'inbox_tab=upcoming' } })).json();

@@ -1,4 +1,4 @@
-import { workspaceIcon } from './workspaces.js';
+import { workspaceIcon, workspaceColour } from './workspaces.js';
 import { AFFILIATE_NOTE, RECOMMENDED } from './recommended.js';
 import { grantLabel, grantValue, SCOPES } from './grants.js';
 import { KIND_LABELS, STATUS_LABELS } from './db.js';
@@ -340,8 +340,16 @@ const withQuery = (base, slugs) => `${base}${tagQuery(slugs)}`;
 
 // Small, quiet pills; the kind shows only as a soft tint. A project shows as a pill too
 // (it opens the project).
+const wsKey = (t) => t.key || t.brand_key || t.name;
+const brandPill = (t, link) => {
+  const inner = `${workspaceIcon(wsKey(t), { size: 'xs' })}<span>${esc(t.name)}</span>`;
+  const style = ` style="--ws:${workspaceColour(wsKey(t))}"`;
+  return link ? `<a class="tag k-brand"${style} href="/${tagQuery([t.slug])}">${inner}</a>` : `<span class="tag k-brand"${style}>${inner}</span>`;
+};
 export const tagPill = (t, { link = false } = {}) =>
-  t.kind === 'project'
+  t.kind === 'brand'
+    ? brandPill(t, link)
+    : t.kind === 'project'
     ? link ? `<a class="tag k-ref" href="/projects/${esc(t.slug)}">${esc(t.name)}</a>` : `<span class="tag k-ref">${esc(t.name)}</span>`
     : link ? `<a class="tag k-${esc(t.kind)}" href="/${tagQuery([t.slug])}">${esc(t.name)}</a>` : `<span class="tag k-${esc(t.kind)}">${esc(t.name)}</span>`;
 // A task's or routine's pills: its tags, then its project (not its brand's catch-all Other).
@@ -364,6 +372,15 @@ export function tagPills(tags, { max = 0, link = false, skip = null, hide = [], 
   const moreTag = more ? `<span class="tag more" title="${esc(list.slice(max).map((t) => t.name).join(', '))}">+${more}</span>` : '';
   if (glue && moreTag) return `<span class="tags">${pills.slice(0, -1).join('')}<span class="tag-glue">${pills.at(-1)}${moreTag}</span></span>`;
   return `<span class="tags">${pills.join('')}${moreTag}</span>`;
+}
+
+// Lists show only which workspace a task is in, as its small tile (the name on hover), not a
+// row of text tags: the tags themselves sit on the task page. A filtered list doesn't repeat the
+// workspace it is filtered to, and a list grouped by workspace passes skip.
+export function wsMarks(tags, { hide = [], skip = null } = {}) {
+  const list = (tags || []).filter((t) => t.kind === 'brand' && t.slug !== skip && !hide.includes(t.slug));
+  if (!list.length) return '';
+  return `<span class="ws-marks" title="${esc(list.map((t) => t.name).join(', '))}">${list.map((t) => workspaceIcon(wsKey(t), { size: 'xs' })).join('')}</span>`;
 }
 
 const SHOW = { work: 4, ref: 4 }; // the rest of the long tail sits behind "More"
@@ -715,7 +732,7 @@ export const routineMark = (t) =>
 const PRIO_LABEL = { high: 'High', normal: 'Normal', low: 'Low' };
 export const prioOf = (t) => (PRIO_LABEL[t?.priority] ? t.priority : 'normal');
 export const prioBadge = (t) => (!t || t.status === 'done' || t.status === 'chat' ? '' : `<span class="prio-b p-${prioOf(t)}" title="${PRIO_LABEL[prioOf(t)]} priority">${PRIO_LABEL[prioOf(t)]}</span>`);
-const meta = (t, q = '') => `<span class="row-meta">${prioBadge(t)}<span class="meta-t">${segs(when(t.updated_at), workersNote(t).replace(/^ · /, ''), t.used_cost >= 0.005 && `<span class="used" title="Used so far, at API prices">${money(t.used_cost)}</span>`)}</span>${routineMark(t)}${tagPills(pillsOf(t), { max: 3, hide: hideOf(q) })}</span>`;
+const meta = (t, q = '') => `<span class="row-meta">${wsMarks(t.tags, { hide: hideOf(q) })}${prioBadge(t)}<span class="meta-t">${segs(when(t.updated_at), workersNote(t).replace(/^ · /, ''), t.used_cost >= 0.005 && `<span class="used" title="Used so far, at API prices">${money(t.used_cost)}</span>`)}</span>${routineMark(t)}</span>`;
 
 // List row: used for Working / Waiting / Done, routines and search.
 // A task waiting in line for a run slot: where it stands, the next to run first.
@@ -965,7 +982,7 @@ const cardFiles = (t) => decisionFiles(t, fileResolverOf(t.id), { cls: 'on-card'
 // the top right, and the worker line has a full-width row of its own below them, so on a phone
 // nothing is squeezed, cut short or runs into anything. "+1" stays with the last tag.
 const cardTop = (t, q, { workers = false } = {}) =>
-  `<span class="card-top"><span class="card-lead">${prioBadge(t)}${routineMark(t)}${tagPills(pillsOf(t), { max: 3, hide: hideOf(q), glue: true })}</span><span class="card-time">${when(t.updated_at)}</span>${workers && t.workers_running ? `<span class="card-brand">${workersNote(t).replace(/^ · /, '')}</span>` : ''}</span>`;
+  `<span class="card-top"><span class="card-lead">${wsMarks(t.tags, { hide: hideOf(q) })}${prioBadge(t)}${routineMark(t)}</span><span class="card-time">${when(t.updated_at)}</span>${workers && t.workers_running ? `<span class="card-brand">${workersNote(t).replace(/^ · /, '')}</span>` : ''}</span>`;
 
 // Inbox card for work ready for review: one link over the card, Approve / Not done in the strip below.
 // The full detail (what it was for, the result) is on the task page, not in the list.
@@ -1033,9 +1050,9 @@ export function upcomingHtml(list, { active = [], nowMs = Date.now() } = {}) {
   const first = list[0].next;
   const hide = active.map((a) => a.slug);
   const taskUp = (t) =>
-    `<a class="row up-row up-task" href="/t/${esc(t.ref)}" data-task="${esc(t.ref)}"><span class="row-body"><span class="row-title">${esc(t.title)}</span><span class="row-line">Picks up by itself: ${esc(noRefs(t.parked.title))}</span><span class="row-meta">${prioBadge(t)}${tagPills(pillsOf(t), { max: 3, hide })}</span></span>${timeTag(t.parked.next, { cls: 'up-t', short: true })}</a>`;
+    `<a class="row up-row up-task" href="/t/${esc(t.ref)}" data-task="${esc(t.ref)}"><span class="row-body"><span class="row-title">${esc(t.title)}</span><span class="row-line">Picks up by itself: ${esc(noRefs(t.parked.title))}</span><span class="row-meta">${wsMarks(t.tags, { hide })}${prioBadge(t)}</span></span>${timeTag(t.parked.next, { cls: 'up-t', short: true })}</a>`;
   const row = (tt) => tt.task ? taskUp(tt.task) :
-    `<a class="row up-row" href="${esc(routineHref(tt))}"><span class="row-body"><span class="row-title">${esc(noRefs(tt.name))}</span>${pillsOf(tt).length || tt.per_run >= 0.005 || tt.agent_name ? `<span class="row-meta">${tt.agent_name ? `<span class="meta-t">${esc(tt.agent_name)}</span>` : ''}${tt.per_run >= 0.005 ? `<span class="meta-t used" title="Average of its recent runs, at API prices">about ${money(tt.per_run)} a run</span>` : ''}${tagPills(pillsOf(tt), { max: 3, hide })}</span>` : ''}</span>${timeTag(tt.next, { cls: 'up-t', short: true })}</a>`;
+    `<a class="row up-row" href="${esc(routineHref(tt))}"><span class="row-body"><span class="row-title">${esc(noRefs(tt.name))}</span>${wsMarks(tt.tags, { hide }) || tt.per_run >= 0.005 || tt.agent_name ? `<span class="row-meta">${wsMarks(tt.tags, { hide })}${tt.agent_name ? `<span class="meta-t">${esc(tt.agent_name)}</span>` : ''}${tt.per_run >= 0.005 ? `<span class="meta-t used" title="Average of its recent runs, at API prices">about ${money(tt.per_run)} a run</span>` : ''}</span>` : ''}</span>${timeTag(tt.next, { cls: 'up-t', short: true })}</a>`;
   const next = list.filter((tt) => tt.next === first);
   const left = until(first, nowMs);
   const day = dayLabel(first, nowMs);
@@ -1854,7 +1871,7 @@ function routineGroups(groups, active) {
       (g) =>
         `<section class="sec"><h2 class="sec-h">${mono(g.brand.key)}${esc(g.brand.name)}</h2><div class="rows">${g.types
           .map(({ tt, st }) => {
-            return `<a class="row" href="${esc(routineHref(tt))}"><span class="row-body"><span class="row-title">${esc(noRefs(tt.name))}</span><span class="row-meta">${st.key === 'active' && Date.parse(tt.next_run_at || '') ? `<span class="meta-t r-next" title="When it is next due to run">Next ${clock(Date.parse(tt.next_run_at))}</span>` : ''}${st.key === 'active' && tt.last_status === 'error' ? '<span class="meta-t warn-t">Last run failed</span>' : ''}${tt.last ? `<span class="meta-t" title="Last ran">${st.key === 'active' ? 'ran ' : ''}${when(tt.last)}</span>` : ''}${tt.agent_name ? `<span class="meta-t">${esc(tt.agent_name)}</span>` : ''}${tt.week_cost >= 0.005 ? `<span class="meta-t used" title="Used in the last 7 days, at API prices">${money(tt.week_cost)} this week</span>` : ''}${weekLine(tt.week_outcomes)}${tagPills(pillsOf(tt), { max: 3, skip: g.brand.slug, hide: active.map((a) => a.slug) })}</span></span><span class="pill ${st.cls}"><i></i>${st.label}</span></a>`;
+            return `<a class="row" href="${esc(routineHref(tt))}"><span class="row-body"><span class="row-title">${esc(noRefs(tt.name))}</span><span class="row-meta">${st.key === 'active' && Date.parse(tt.next_run_at || '') ? `<span class="meta-t r-next" title="When it is next due to run">Next ${clock(Date.parse(tt.next_run_at))}</span>` : ''}${st.key === 'active' && tt.last_status === 'error' ? '<span class="meta-t warn-t">Last run failed</span>' : ''}${tt.last ? `<span class="meta-t" title="Last ran">${st.key === 'active' ? 'ran ' : ''}${when(tt.last)}</span>` : ''}${tt.agent_name ? `<span class="meta-t">${esc(tt.agent_name)}</span>` : ''}${tt.week_cost >= 0.005 ? `<span class="meta-t used" title="Used in the last 7 days, at API prices">${money(tt.week_cost)} this week</span>` : ''}${weekLine(tt.week_outcomes)}${wsMarks(tt.tags, { skip: g.brand.slug, hide: active.map((a) => a.slug) })}</span></span><span class="pill ${st.cls}"><i></i>${st.label}</span></a>`;
           })
           .join('')}</div></section>`,
     )

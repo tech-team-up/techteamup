@@ -989,7 +989,7 @@ function setBrandAliases(db, tag, aliases) {
 
 // One row's tags as JSON: the home brand first, then the other brands in the order given, then work and references A to Z.
 const tagsJson = (table, col, idExpr, homeExpr) =>
-  `(SELECT json_group_array(json_object('name', g.name, 'slug', g.slug, 'kind', g.kind)) FROM (SELECT tg.name, tg.slug, tg.kind FROM ${table} x JOIN tags tg ON tg.id = x.tag_id WHERE x.${col} = ${idExpr} ORDER BY ${homeExpr ? `(tg.brand_id IS ${homeExpr}) DESC, ` : ''}${KIND_ORDER}, CASE WHEN tg.kind = 'brand' THEN x.pos ELSE 0 END, tg.name COLLATE NOCASE) g)`;
+  `(SELECT json_group_array(json_object('name', g.name, 'slug', g.slug, 'kind', g.kind, 'key', g.key)) FROM (SELECT tg.name, tg.slug, tg.kind, (SELECT b.key FROM brands b WHERE b.id = tg.brand_id) AS key FROM ${table} x JOIN tags tg ON tg.id = x.tag_id WHERE x.${col} = ${idExpr} ORDER BY ${homeExpr ? `(tg.brand_id IS ${homeExpr}) DESC, ` : ''}${KIND_ORDER}, CASE WHEN tg.kind = 'brand' THEN x.pos ELSE 0 END, tg.name COLLATE NOCASE) g)`;
 export const TYPE_TAGS_SQL = tagsJson('type_tags', 'type_id', 'tt.id', null);
 
 export function parseTags(json) {
