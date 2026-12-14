@@ -309,9 +309,12 @@ async function waitUntilLoad(node, options) {
     if (isImageElement(node) || isVideoElement(node)) {
       await loadMedia(node, options);
     } else {
+      // Local change (re-apply when upgrading): a lazy picture the browser hasn't loaded is out of sight and
+      // won't load until scrolled to, so waiting for it always ran to the timeout. The copy reads the
+      // pictures it draws itself.
       await Promise.all(
         ["img", "video"].flatMap((selectors) => {
-          return Array.from(node.querySelectorAll(selectors)).map((el) => loadMedia(el, options));
+          return Array.from(node.querySelectorAll(selectors)).filter((el) => !(el.loading === "lazy" && !el.complete)).map((el) => loadMedia(el, options));
         })
       );
     }

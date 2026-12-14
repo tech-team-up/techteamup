@@ -6,7 +6,7 @@
 
    <script type="module" src="/feedback-tab.js" data-endpoint="/api/feedback" data-app="My App"
            data-note="It goes straight to the agent as a task." data-accent="#111" data-follow="/feedback"></script>
-   modern-screenshot.mjs (MIT, vendored) must sit next to this file. */
+   modern-screenshot.mjs (MIT, vendored, one local change marked 'Local change') must sit next to this file. */
 const me = document.querySelector('script[src*="feedback-tab"]');
 const cfg = {
   endpoint: me?.dataset.endpoint || '/api/feedback',
@@ -107,11 +107,20 @@ async function capture() {
     scrolled.push(n);
     for (const c of n.children) move(c, -x, -y);
   }
+  // Parts the browser isn't drawing at all (the other tabs' lists, closed menus) take no space, so leaving them out
+  // can't change the picture. Copying them anyway could hold the page still for most of a minute on a phone: the
+  // library restyles every element it copies and re-reads its pictures, though it keeps only the visible part.
+  // Only page elements: a hidden <source> or <track> still feeds the media around it.
+  const unseen = new Set();
+  for (const n of all) {
+    if (n === document.body || !(n instanceof HTMLElement) || /^(SOURCE|TRACK|STYLE)$/.test(n.tagName)) continue;
+    if (getComputedStyle(n).display === 'none') unseen.add(n);
+  }
   const pinned = [];
   const unpin = document.head.appendChild(document.createElement('style'));
   unpin.textContent = '[data-fbt-unpin]{position:static!important}';
   for (const n of all) {
-    if (n === document.body || getComputedStyle(n).position !== 'sticky') continue;
+    if (n === document.body || unseen.has(n) || getComputedStyle(n).position !== 'sticky') continue;
     const now = n.getBoundingClientRect();
     n.setAttribute('data-fbt-unpin', '');
     const flat = n.getBoundingClientRect();
@@ -131,7 +140,7 @@ async function capture() {
     const v = n.getAttribute('data-fbt-move');
     if (v) { const [dx, dy] = v.split(',').map(Number); n.style.translate = `${dx}px ${dy}px`; }
   };
-  const opts = { width: w, height: h, scale, backgroundColor: pageBackground(), filter: (n) => !(n.hasAttribute && n.hasAttribute(EX)), onCloneEachNode, fetchFn: otherSite, timeout: 15000 };
+  const opts = { width: w, height: h, scale, backgroundColor: pageBackground(), filter: (n) => !unseen.has(n) && !(n.hasAttribute && n.hasAttribute(EX)), onCloneEachNode, fetchFn: otherSite, timeout: 15000 };
   try {
     let url = await domToJpeg(document.body, { ...opts, quality: 0.82 });
     if (url.length * 0.75 > 2.5 * 1024 * 1024) url = await domToJpeg(document.body, { ...opts, quality: 0.6, scale: scale / 2 });
