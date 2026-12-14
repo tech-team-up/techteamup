@@ -64,7 +64,7 @@ export function progressWhy(e) {
   const steps = e.steps ? `Step ${e.steps.done} of ${e.steps.total} · ` : '';
   const who = `${names.assistant}'s estimate`;
   if (e.source === 'agent') {
-    if (e.factor && Math.abs(e.factor - 1) >= 0.05) return `${steps}${who}, times ${String(Math.round(e.factor * 10) / 10)} because its last ${e.measured} ran ${e.factor > 1 ? 'long' : 'short'}.`;
+    if (e.factor && Math.abs(e.factor - 1) >= 0.05) return `${steps}${who}, shown at ${String(Math.round(e.factor * 10) / 10)} times because its last ${e.measured} took ${e.factor > 1 ? 'longer' : 'less time'} than it said.`;
     return `${steps}${who}${e.measured < 10 ? ', not corrected yet (under 10 checked)' : ''}.`;
   }
   const none = `No estimate from ${names.assistant} yet.`;

@@ -88,7 +88,8 @@ test('once enough of its estimates are checked, the agent estimate is shown corr
   const v = est.view(task);
   assert.equal(v.factor, 2);
   assert.ok(Math.abs(v.end - (Date.now() + 30 * MIN)) < 5000, '15 minutes shown as 30');
-  assert.match(progressWhy(v), /estimate, times 2 because its last 10 ran long\./);
+  assert.match(progressWhy(v), /estimate, shown at 2 times because its last 10 took longer than it said\./);
+  assert.match(progressWhy({ ...v, factor: 0.3 }), /estimate, shown at 0\.3 times because its last 10 took less time than it said\./);
   const r = est.report({ days: 30 });
   assert.equal(r.correction.applied, true);
   assert.equal(r.agent.raw.n, BIAS_MIN);
