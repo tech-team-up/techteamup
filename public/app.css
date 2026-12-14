@@ -2368,7 +2368,7 @@ html.pal-open { overflow: hidden; }
 /* Progress shown and goals hit celebrated, calmly: a tick and the day, never points. */
 .goal-hit { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--green-ink); font-weight: 650; font-size: 14px; white-space: nowrap; }
 .goal-hit svg, .ws-hit svg, .win-ic svg, .score-r b svg { width: 15px; height: 15px; stroke-width: 2.4; }
-.g-asof { color: var(--muted); }
+.g-asof { color: var(--muted); white-space: nowrap; }
 .goal-met { margin: 2px 0 6px; border-top: 1px solid var(--line); }
 .goal-met > summary { display: flex; align-items: center; gap: 6px; padding: 10px 0 6px; cursor: pointer; list-style: none; font-size: 14px; font-weight: 600; color: var(--green-ink); }
 .goal-met > summary::-webkit-details-marker { display: none; }
