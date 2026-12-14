@@ -118,7 +118,7 @@ test('goals top down, scorecard, strategy parts; work linked to goals; shown and
   // A percent goal reads as one, and the starting figure shows only once the figure has moved.
   const pg = (await callTool(base, 'goal_set', { brand: 'HC', horizon: 'quarter', title: 'Win a quarter of quotes', unit: 'percent', baseline: 16.7, current: 16.7, target: 25 })).data.goal;
   const wp2 = await page(base, `/w/${slug}`);
-  assert.match(wp2, /16\.7% now, target 25%<\/span>/);
+  assert.match(wp2, /16\.7% now, target 25% <span class="g-asof">as of \d{1,2} [A-Z][a-z]+( \d{4})?<\/span><\/span>/);
   assert.doesNotMatch(wp2, /16\.7% now, target 25% \(from/);
   assert.match(wp2, /goal-pct zero">0%/);
   await callTool(base, 'goal_set', { brand: 'HC', id: pg.id, remove: true });

@@ -2280,7 +2280,7 @@ html.pal-open { overflow: hidden; }
 
 /* --- Dashboard and workspace pages -------------------------------------------------------------- */
 .dash { max-width: 1960px; }
-.dash-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 4px 0 28px; }
+.dash-tiles { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; margin: 4px 0 28px; }
 .dash-tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 14px 14px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); color: var(--ink); }
 .dash-tile:hover { text-decoration: none; background: var(--surface-2); }
 .dash-n { font-size: 30px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
@@ -2329,10 +2329,10 @@ html.pal-open { overflow: hidden; }
 .ws-glance { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
 @media (min-width: 1700px) { .ws-cards { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 @media (max-width: 1280px) { .ws-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 1100px) { .dash-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .dash-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .ws-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .dash-two { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 480px) { .dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .dash-n { font-size: 26px; } .dash-tile { padding: 12px; } .ws-cards { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+@media (max-width: 480px) { .dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .dash-tile:last-child:nth-child(odd) { grid-column: 1 / -1; } .dash-n { font-size: 26px; } .dash-tile { padding: 12px; } .ws-cards { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
 
 /* Goals on a workspace's page and card */
 .plan { display: flex; flex-direction: column; gap: 8px; }
@@ -2364,6 +2364,32 @@ html.pal-open { overflow: hidden; }
 .ws-goals .goal-bar { margin: 0; height: 5px; }
 .g-nowork { color: var(--amber-ink); font-weight: 600; }
 .goal-pct.zero { color: var(--muted); font-weight: 600; }
+
+/* Progress shown and goals hit celebrated, calmly: a tick and the day, never points. */
+.goal-hit { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--green-ink); font-weight: 650; font-size: 14px; white-space: nowrap; }
+.goal-hit svg, .ws-hit svg, .win-ic svg, .score-r b svg { width: 15px; height: 15px; stroke-width: 2.4; }
+.g-asof { color: var(--muted); }
+.goal-met { margin: 2px 0 6px; border-top: 1px solid var(--line); }
+.goal-met > summary { display: flex; align-items: center; gap: 6px; padding: 10px 0 6px; cursor: pointer; list-style: none; font-size: 14px; font-weight: 600; color: var(--green-ink); }
+.goal-met > summary::-webkit-details-marker { display: none; }
+.goal-met > summary > svg { width: 16px; height: 16px; transition: transform 0.15s; }
+.goal-met[open] > summary > svg { transform: rotate(180deg); }
+.goal-met > .goal:first-of-type { border-top: 0; }
+.goal-met .goal-t { color: var(--ink-2); }
+.score-r > .goal-bar { grid-column: 1 / -1; margin: 4px 0 2px; height: 5px; }
+.score-r b { display: inline-flex; align-items: center; gap: 4px; }
+.score-r.is-hit b { color: var(--green-ink); }
+.ws-goals-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.ws-hit { display: inline-flex; align-items: center; gap: 3px; color: var(--green-ink); font-weight: 650; white-space: nowrap; align-self: center; }
+.ws-hit svg { width: 13px; height: 13px; }
+.dash-tile.t-done:not(.t-zero) .dash-n { color: var(--green-ink); }
+.dash-wins .sec-h svg { color: var(--green-ink); }
+.win-week + .win-week { margin-top: 14px; }
+.win-wk { margin: 0 0 6px; font-size: 12.5px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.win-ic { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--green-bg); box-shadow: inset 0 0 0 1px var(--green-line); color: var(--green-ink); }
+.win-d { flex: none; font-size: 13.5px; color: var(--muted); white-space: nowrap; }
+.win-more { margin-top: 12px; }
+.win-more > .win-week:first-of-type { margin-top: 8px; }
 
 /* People on a task, and the People page. */
 .task-people { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 4px 0 8px; font-size: 14px; color: var(--muted); }

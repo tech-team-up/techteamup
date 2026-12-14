@@ -431,6 +431,20 @@ export function openDb(file) {
     by TEXT NOT NULL DEFAULT 'assistant'
   )`);
   addColumn('tasks', 'review_requested_at', 'INTEGER');
+  // When a task last moved to Done: the Overview counts the work done this week from it. Kept by a
+  // trigger, so every path that finishes a task (task_update, Approve, a hold's Drop it) records it.
+  // Done tasks from before it was kept take their last change, which for a Done task is its finish.
+  if (!hasColumn(db, 'tasks', 'done_at')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN done_at INTEGER');
+    db.exec("UPDATE tasks SET done_at = updated_at WHERE status = 'done'");
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS tasks_done_at ON tasks(done_at) WHERE status = 'done';
+DROP TRIGGER IF EXISTS tasks_done_at_update;
+CREATE TRIGGER tasks_done_at_update AFTER UPDATE OF status ON tasks WHEN NEW.status = 'done' AND OLD.status != 'done'
+BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) WHERE id = NEW.id; END;
+DROP TRIGGER IF EXISTS tasks_done_at_insert;
+CREATE TRIGGER tasks_done_at_insert AFTER INSERT ON tasks WHEN NEW.status = 'done' AND NEW.done_at IS NULL
+BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE id = NEW.id; END;`);
   addColumn('tasks', 'needs_at', 'INTEGER');
   // With Ready for review: what the owner's request was for, and how that is now achieved.
   addColumn('tasks', 'purpose', "TEXT NOT NULL DEFAULT ''");
@@ -1095,6 +1109,15 @@ export function statusCounts(db, tags = [], scope = scopeFor(db, viewer())) {
   for (const r of rows) if (r.s in counts) counts[r.s] += r.n;
   counts.done += db.prepare(`SELECT COUNT(*) AS n FROM tasks t WHERE t.status = 'done' AND ${notTest()}${f ? ` AND ${f.sql}` : ''}`).get(...(f ? f.args : [])).n;
   return counts;
+}
+
+// Tasks moved to Done since a moment (the Overview's Done this week). A routine's own runs close
+// themselves by the hundred a day, so they are left out: the figure is the work finished.
+export function doneSince(db, since, tags = [], scope = scopeFor(db, viewer())) {
+  const wanted = filterTags(db, Array.isArray(tags) ? tags : [tags]);
+  if (!wanted) return 0;
+  const f = withScope(withAllTags('t.id', 'task', wanted.map((t) => t.id)), scope);
+  return db.prepare(`SELECT COUNT(*) AS n FROM tasks t INDEXED BY tasks_done_at WHERE t.status = 'done' AND t.done_at >= ? AND t.run_key IS NULL AND ${notTest()}${f ? ` AND ${f.sql}` : ''}`).get(since, ...(f ? f.args : [])).n;
 }
 
 // Done tasks that changed since the owner last opened them (unread), optionally within a tag filter.

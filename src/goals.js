@@ -59,6 +59,18 @@ const hasColumn = (db, table, name) => db.prepare(`PRAGMA table_info(${table})`)
 export function setupGoals(db) {
   db.exec(GOALS_SCHEMA);
   for (const t of ['tasks', 'task_types']) if (!hasColumn(db, t, 'goal_id')) db.exec(`ALTER TABLE ${t} ADD COLUMN goal_id INTEGER`);
+  // When a goal reached its target (hit_at) and when it was marked met (met_at), kept as they happen so
+  // the page and the Overview's wins can say when. Goals already at their target when this was added
+  // are dated by the figure that showed it (current_at): the earliest date the stored figures prove.
+  if (!hasColumn(db, 'goals', 'hit_at')) {
+    db.exec('ALTER TABLE goals ADD COLUMN hit_at INTEGER');
+    const set = db.prepare('UPDATE goals SET hit_at = ? WHERE id = ?');
+    for (const g of db.prepare('SELECT * FROM goals WHERE target IS NOT NULL AND current IS NOT NULL').all()) if (goalHit(g)) set.run(g.current_at ?? g.updated_at, g.id);
+  }
+  if (!hasColumn(db, 'goals', 'met_at')) {
+    db.exec('ALTER TABLE goals ADD COLUMN met_at INTEGER');
+    db.exec("UPDATE goals SET met_at = updated_at WHERE status = 'met'");
+  }
   // The work behind each goal is counted, and the work serving no goal listed, on every page and run
   // that shows a strategy: each read only its own rows (no full scans of tasks).
   db.exec(`CREATE INDEX IF NOT EXISTS tasks_goal ON tasks(goal_id) WHERE goal_id IS NOT NULL;
@@ -101,7 +113,29 @@ export function progressOf(g) {
   return Math.max(0, Math.min(1, (g.current - from) / (g.target - from)));
 }
 
-const goalRow = (g) => (g ? { id: g.id, horizon: g.horizon, horizon_label: HORIZON_LABELS[g.horizon], title: g.title, measure: g.measure, unit: g.unit, baseline: g.baseline, baseline_source: g.baseline_source, target: g.target, current: g.current, current_at: g.current_at ? new Date(g.current_at).toISOString() : null, source: g.source, due_on: g.due_on, part_of: g.parent_id, status: g.status, basis: g.basis, progress: progressOf(g) } : null);
+// Which way a goal moves, read from its own figures: up (target above where it started, or above
+// zero with no start), down (target below the start) or flat (the target is the start). null without
+// a target.
+export function directionOf(g) {
+  if (g?.target == null) return null;
+  const from = g.baseline ?? 0;
+  return g.target > from ? 'up' : g.target < from ? 'down' : 'flat';
+}
+
+// Whether a goal has reached its target, in its own direction. A goal coming down to a figure above
+// zero is never counted: its figures can't tell "cut to 60%" from "hold cash above £15k" (a floor that
+// starts above its target), and a floor dropping through its target must not look like a win. Coming
+// down to zero (repay, no missed days) can only mean getting there.
+export function goalHit(g) {
+  if (g?.target == null || g.current == null) return false;
+  const dir = directionOf(g);
+  if (dir === 'up') return g.current >= g.target;
+  if (dir === 'down') return g.target <= 0 && g.current <= g.target;
+  return g.target > 0 ? g.current >= g.target : g.current <= g.target;
+}
+
+const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+const goalRow = (g) => (g ? { id: g.id, horizon: g.horizon, horizon_label: HORIZON_LABELS[g.horizon], title: g.title, measure: g.measure, unit: g.unit, baseline: g.baseline, baseline_source: g.baseline_source, target: g.target, current: g.current, current_at: iso(g.current_at), source: g.source, due_on: g.due_on, part_of: g.parent_id, status: g.status, basis: g.basis, progress: progressOf(g), hit: goalHit(g), hit_at: goalHit(g) ? iso(g.hit_at) : null, met_at: g.status === 'met' ? iso(g.met_at) : null } : null);
 
 export const getGoal = (db, id) => goalRow(db.prepare('SELECT * FROM goals WHERE id = ?').get(id));
 
@@ -116,6 +150,30 @@ export function goalsOf(db, brandId, { all = false } = {}) {
 
 export function scorecardOf(db, brandId) {
   return db.prepare('SELECT * FROM scorecard WHERE brand_id = ? ORDER BY pos, id').all(brandId).map((s) => ({ id: s.id, name: s.name, unit: s.unit, target: s.target, current: s.current, as_of: s.as_of, source: s.source, goal: s.goal_id }));
+}
+
+// A workspace's goals marked met, newest first: they leave the plan's live goals but stay on its page.
+export function metGoalsOf(db, brandId) {
+  return db.prepare("SELECT * FROM goals WHERE brand_id = ? AND status = 'met' ORDER BY COALESCE(met_at, updated_at) DESC, id DESC").all(brandId).map(goalRow);
+}
+
+// Whether two units name the same measure ("clicks" and "clicks a month", "%" and "% claimed", "£"
+// and "£"): a word in common once the time words are set aside.
+const TIME_WORDS = new Set(['a', 'an', 'the', 'per', 'of', 'and', 'in', 'last', 'this', 'each', 'week', 'month', 'year', 'quarter', 'to', 'date']);
+const unitWords = (u) => new Set(String(u || '').toLowerCase().replace(/percent/g, '%').match(/[£$€%]|[a-z0-9]+/g)?.map((w) => (w.length > 3 ? w.replace(/s$/, '') : w)).filter((w) => !TIME_WORDS.has(w)) || []);
+export const sameMeasure = (a, b) => [...unitWords(a)].some((w) => unitWords(b).has(w));
+
+// A scorecard number counts up to its target when the goal it leads to measures the same thing and
+// rises. The scorecard keeps no start figure of its own, so its goal's start and target are the only
+// sign of which way it should go; a number with no such goal, one that should fall (borrowing paid down
+// to 0) or a target of 0 or less gets no bar, so nothing reads as progress that isn't.
+export function scoreCountsUp(s, goal) {
+  return !!goal && s.target != null && s.target > 0 && directionOf(goal) === 'up' && sameMeasure(s.unit, goal.unit);
+}
+// How far a count-up number is towards its target (from zero), 0..1; null when it isn't one.
+export function scoreProgress(s, goal) {
+  if (!scoreCountsUp(s, goal) || s.current == null) return null;
+  return Math.max(0, Math.min(1, s.current / s.target));
 }
 
 // Make or change a goal. id given = change that goal (only the fields given); else a new one.
@@ -158,14 +216,18 @@ export function goalSet(db, brandId, a) {
     basis: text(a, have, 'basis'),
   };
   const currentAt = a.current !== undefined ? at : have?.current_at ?? null;
+  // Reached now: kept from when it was first reached while it stays reached; a goal that falls back
+  // short loses it, and gets a new one when it is reached again.
+  const hitAt = goalHit({ ...v, horizon }) ? (have?.hit_at != null && goalHit(have) ? have.hit_at : at) : null;
+  const metAt = v.status === 'met' ? (have?.status === 'met' && have.met_at != null ? have.met_at : at) : null;
   if (have) {
-    db.prepare('UPDATE goals SET horizon = ?, title = ?, measure = ?, unit = ?, baseline = ?, baseline_source = ?, target = ?, current = ?, current_at = ?, source = ?, due_on = ?, parent_id = ?, status = ?, basis = ?, updated_at = ? WHERE id = ?')
-      .run(horizon, v.title, v.measure, v.unit, v.baseline, v.baseline_source, v.target, v.current, currentAt, v.source, v.due_on, parent, v.status, v.basis, at, have.id);
+    db.prepare('UPDATE goals SET horizon = ?, title = ?, measure = ?, unit = ?, baseline = ?, baseline_source = ?, target = ?, current = ?, current_at = ?, source = ?, due_on = ?, parent_id = ?, status = ?, basis = ?, hit_at = ?, met_at = ?, updated_at = ? WHERE id = ?')
+      .run(horizon, v.title, v.measure, v.unit, v.baseline, v.baseline_source, v.target, v.current, currentAt, v.source, v.due_on, parent, v.status, v.basis, hitAt, metAt, at, have.id);
     return getGoal(db, have.id);
   }
   const pos = db.prepare('SELECT COALESCE(MAX(pos), 0) + 1 AS p FROM goals WHERE brand_id = ? AND horizon = ?').get(brandId, horizon).p;
-  const id = db.prepare('INSERT INTO goals (brand_id, horizon, title, measure, unit, baseline, baseline_source, target, current, current_at, source, due_on, parent_id, status, basis, pos, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(brandId, horizon, v.title, v.measure, v.unit, v.baseline, v.baseline_source, v.target, v.current, currentAt, v.source, v.due_on, parent, v.status, v.basis, pos, at, at).lastInsertRowid;
+  const id = db.prepare('INSERT INTO goals (brand_id, horizon, title, measure, unit, baseline, baseline_source, target, current, current_at, source, due_on, parent_id, status, basis, hit_at, met_at, pos, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(brandId, horizon, v.title, v.measure, v.unit, v.baseline, v.baseline_source, v.target, v.current, currentAt, v.source, v.due_on, parent, v.status, v.basis, hitAt, metAt, pos, at, at).lastInsertRowid;
   return getGoal(db, Number(id));
 }
 

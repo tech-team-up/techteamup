@@ -9,11 +9,12 @@
 // (its strategy), its projects, its processes and what is coming up, with its own chat beside it.
 // Big picture thinking belongs to a company, so it lives on that company's page rather than in one
 // chat for everything. Everything here is read live when a page is drawn; nothing is stored.
-import { needsCounts, statusCounts } from './db.js';
+import { needsCounts, statusCounts, doneSince } from './db.js';
 import { GROUP, getStrategy } from './strategy.js';
 import { CUT_RUN, processGaps } from './processes.js';
-import { unlinkedWork } from './goals.js';
+import { metGoalsOf, unlinkedWork } from './goals.js';
 import { appClock, localeDate } from './clock.js';
+import { ukParts, ukToMs } from './snooze.js';
 
 export const GROUP_SLUG = 'group';
 export const GROUP_KEY = 'GROUP';
@@ -67,6 +68,7 @@ function figures(db, w, ov, needs, nowMs) {
   return {
     ...w,
     strategy: getStrategy(db, w.id),
+    met: metGoalsOf(db, w.id),
     projects: projects.filter((p) => p.name !== 'Other' || p.open),
     needs: w.group ? needs.total : needs.byTag[w.slug] || 0,
     open: openOf(counts),
@@ -74,6 +76,38 @@ function figures(db, w, ov, needs, nowMs) {
     next: coming[0] || null,
     coming,
   };
+}
+
+// The start of the week holding a moment: Monday 00:00 on the install's clock (UK time here), right
+// either side of the clocks changing.
+export function weekStart(ms) {
+  const p = ukParts(ms);
+  const back = (new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay() + 6) % 7; // days since Monday
+  const d = new Date(Date.UTC(p.year, p.month - 1, p.day - back));
+  return ukToMs(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), 0);
+}
+
+// What was won, newest first, grouped by week: goals that reached their target, goals marked met and
+// projects finished. Read from what the goals and projects already keep (hit_at, met_at, finished_at).
+export function winsOf(db, { ov }) {
+  const names = new Map([[GROUP, groupWorkspace()], ...workspaces(db).map((w) => [w.id, w])]);
+  const goals = db.prepare("SELECT id, brand_id, title, status, target, current, baseline, hit_at, met_at FROM goals WHERE (hit_at IS NOT NULL AND status IN ('active', 'met')) OR (met_at IS NOT NULL AND status = 'met')").all();
+  const list = [];
+  for (const g of goals) {
+    const w = names.get(g.brand_id);
+    if (!w) continue;
+    if (g.hit_at != null) list.push({ kind: 'hit', at: g.hit_at, title: g.title, workspace: w.name, href: workspaceHref(w) });
+    if (g.status === 'met' && g.met_at != null) list.push({ kind: 'met', at: g.met_at, title: g.title, workspace: w.name, href: workspaceHref(w) });
+  }
+  for (const p of ov.finished) if (p.finished_at) list.push({ kind: 'finished', at: p.finished_at, title: p.name, workspace: names.get(p.brand_id)?.name || '', href: `/projects/${p.slug}` });
+  list.sort((a, b) => b.at - a.at);
+  const weeks = [];
+  for (const it of list) {
+    const start = weekStart(it.at);
+    if (weeks.at(-1)?.start !== start) weeks.push({ start, items: [] });
+    weeks.at(-1).items.push(it);
+  }
+  return weeks;
 }
 
 // The dashboard: figures, workspace cards, the next two days, process gaps.
@@ -84,6 +118,7 @@ export function dashboardData(db, { ov, usage = null, nowMs = Date.now() }) {
     counts,
     needs: needs.total,
     urgent: needs.urgent,
+    doneWeek: doneSince(db, weekStart(nowMs)),
     overdue: pastGiveUp(db, nowMs),
     failed: failedToday(db, nowMs),
     usage,
@@ -91,6 +126,7 @@ export function dashboardData(db, { ov, usage = null, nowMs = Date.now() }) {
     workspaces: workspaces(db).map((w) => figures(db, w, ov, needs, nowMs)),
     coming: ov.coming.filter((it) => it.at >= nowMs - HOUR && it.at <= nowMs + COMING_HOURS * HOUR),
     review: ov.review,
+    wins: winsOf(db, { ov }),
     gaps: processGaps(db),
     nowMs,
   };

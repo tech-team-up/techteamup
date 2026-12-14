@@ -17,6 +17,8 @@ import { isAgent, isMainAgent, isOwnerWho } from './processes.js';
 import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeDate, localeNumber, localeTime } from './clock.js';
 import { nonceAttr } from './csp.js';
+import { scoreProgress } from './goals.js';
+import { weekStart } from './dashboard.js';
 
 
 export function esc(s) {
@@ -2720,7 +2722,7 @@ const gnum = (n, unit) => (n == null ? '' : `${localeNumber(Number(n), 'en-GB', 
 const gmoney = (n, unit) => (/^[£$€]$/.test(unit || '') ? `${esc(unit)}${gnum(n)}` : gnum(n, unit));
 // "19 of 40 orders (from 12)": the figure now, the target and where it started, so the percentage
 // (measured from the start, not from zero) reads true.
-const goalNow = (g) => {
+const goalNow = (g, nowMs) => {
   if (g.target == null) return '';
   if (/^(percent|%)$/i.test(g.unit || '')) g = { ...g, unit: '%' };
   const money = /^[£$€]$/.test(g.unit || '');
@@ -2728,25 +2730,53 @@ const goalNow = (g) => {
   const bare = (n) => (money ? gmoney(n, g.unit) : pctU ? `${gnum(n)}%` : gnum(n));
   const full = (n) => (pctU ? `${gnum(n)}%` : gmoney(n, g.unit));
   if (g.current == null) return ` <span class="g-now">Not measured yet · target ${full(g.target)}${g.baseline != null ? ` from ${bare(g.baseline)}` : ''}</span>`;
-  return ` <span class="g-now">${pctU ? `${bare(g.current)} now, target ${full(g.target)}` : `${bare(g.current)} of ${full(g.target)}`}${g.baseline != null && g.baseline !== 0 && g.baseline !== g.current ? ` (from ${bare(g.baseline)})` : ''}</span>`;
+  return ` <span class="g-now">${pctU ? `${bare(g.current)} now, target ${full(g.target)}` : `${bare(g.current)} of ${full(g.target)}`}${g.baseline != null && g.baseline !== 0 && g.baseline !== g.current ? ` (from ${bare(g.baseline)})` : ''}${asOf(g, nowMs)}</span>`;
 };
 const dueText = (g, nowMs) => (g.due_on ? `by ${localeDate(`${g.due_on}T12:00:00Z`, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', ...(g.due_on.slice(0, 4) === localeDate(nowMs, 'en-CA', { timeZone: appClock.zone }).slice(0, 4) ? {} : { year: 'numeric' }) })}` : '');
+// "14 Dec" (with the year when it isn't this year's) on the install's clock.
+const dayMon = (at, nowMs = Date.now()) => {
+  const yr = (d) => localeDate(d, 'en-CA', { timeZone: appClock.zone }).slice(0, 4);
+  return localeDate(at, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', ...(yr(at) === yr(nowMs) ? {} : { year: 'numeric' }) });
+};
+// When a goal's figure was last set, beside the figure.
+const asOf = (g, nowMs) => (g.current != null && g.current_at ? ` <span class="g-asof">as of ${esc(dayMon(g.current_at, nowMs))}</span>` : '');
+// A goal that reached its target, or was marked met: a tick and the day it happened.
+const goalWon = (g, nowMs) => {
+  const met = g.status === 'met';
+  const at = met ? g.met_at : g.hit_at;
+  return `<span class="goal-hit">${I.check}${met ? 'Met' : 'Hit'}${at ? ` ${esc(dayMon(at, nowMs))}` : ''}</span>`;
+};
 function goalRowHtml(g, nowMs) {
-  const pct = g.progress == null ? (g.target != null ? 0 : null) : Math.round(g.progress * 100);
+  const won = g.hit || g.status === 'met';
+  const pct = won ? 100 : g.progress == null ? (g.target != null ? 0 : null) : Math.round(g.progress * 100);
   const work = [g.open_tasks ? plural(g.open_tasks, 'open task', 'open tasks') : '', g.routines ? plural(g.routines, 'routine', 'routines') : ''].filter(Boolean).join(' · ');
-  return `<div class="goal" data-goal="${g.id}"><div class="goal-top"><span class="goal-t">${esc(g.title)}</span>${g.progress != null ? `<span class="goal-pct${pct === 0 ? ' zero' : ''}">${pct}%</span>` : ''}</div>${
+  const now = goalNow(g, nowMs).trim();
+  // A goal already won needs no work behind it, so only a live one is flagged for having none.
+  const meta = [now || (g.target == null ? '<span>No target set</span>' : ''), dueText(g, nowMs) && !won ? `<span>${esc(dueText(g, nowMs))}</span>` : '', won ? (work ? `<span>${work}</span>` : '') : `<span class="${work ? '' : 'g-nowork'}">${work || 'No work linked'}</span>`];
+  return `<div class="goal${won ? ' is-hit' : ''}" data-goal="${g.id}"><div class="goal-top"><span class="goal-t">${esc(g.title)}</span>${won ? goalWon(g, nowMs) : g.progress != null ? `<span class="goal-pct${pct === 0 ? ' zero' : ''}">${pct}%</span>` : ''}</div>${
     pct != null ? `<div class="goal-bar"><i style="width:${pct}%"></i></div>` : ''
-  }<div class="goal-meta">${[goalNow(g).trim() ? goalNow(g).trim() : g.target == null ? '<span>No target set</span>' : '', dueText(g, nowMs) ? `<span>${esc(dueText(g, nowMs))}</span>` : '', `<span class="${work ? '' : 'g-nowork'}">${work || 'No work linked'}</span>`].filter(Boolean).join('')}</div></div>`;
+  }<div class="goal-meta">${meta.filter(Boolean).join('')}</div></div>`;
+}
+// A scorecard number: its figure, and a thin bar (with a tick once reached) only when it counts up to
+// its target; a number that should fall shows its figure alone.
+function scoreRowHtml(c, goal) {
+  const p = scoreProgress(c, goal);
+  const reached = p != null && c.current >= c.target;
+  return `<div class="score-r${reached ? ' is-hit' : ''}"><span>${esc(c.name)}</span><b>${reached ? I.check : ''}${c.current == null ? '–' : gmoney(c.current, c.unit)}</b>${p != null ? `<span class="goal-bar"><i style="width:${Math.round(p * 100)}%"></i></span>` : ''}<span class="sec-n">${c.target != null ? `target ${gmoney(c.target, c.unit)}` : ''}${c.as_of ? ` · ${esc(c.as_of)}` : ''}</span></div>`;
 }
 // A workspace's plan on its page: vision, this quarter's goals with the work behind each, the year
 // and 3-year goals and the scorecard, then strategy, values and any notes still to sort a tap away.
-export function planHtml(s, { nowMs = Date.now(), unlinked = null } = {}) {
+// Goals marked met stay under their horizon, folded away.
+export function planHtml(s, { nowMs = Date.now(), unlinked = null, met = [] } = {}) {
   if (!s) return '';
-  if (!s.vision && !s.strategy && !s.values && !s.rules && !s.goals.length) return strategyBox(s, { label: 'Strategy' });
+  if (!s.vision && !s.strategy && !s.values && !s.rules && !s.goals.length && !met.length) return strategyBox(s, { label: 'Strategy' });
   const by = (h) => s.goals.filter((g) => g.horizon === h);
-  const goalSec = (h, title, open) => (by(h).length ? `<details class="plan-sec"${open ? ' open' : ''}><summary>${esc(title)} <span class="sec-n">${by(h).length}</span>${I.chevron}</summary><div class="goals">${by(h).map((g) => goalRowHtml(g, nowMs)).join('')}</div></details>` : '');
+  const metBy = (h) => met.filter((g) => g.horizon === h);
+  const metFold = (h) => (metBy(h).length ? `<details class="goal-met"><summary>Met <span class="sec-n">${metBy(h).length}</span>${I.chevron}</summary>${metBy(h).map((g) => goalRowHtml(g, nowMs)).join('')}</details>` : '');
+  const goalSec = (h, title, open) => (by(h).length || metBy(h).length ? `<details class="plan-sec"${open ? ' open' : ''}><summary>${esc(title)} <span class="sec-n">${by(h).length}</span>${I.chevron}</summary><div class="goals">${by(h).map((g) => goalRowHtml(g, nowMs)).join('')}${metFold(h)}</div></details>` : '');
+  const goalOf = (id) => s.goals.find((g) => g.id === id) || met.find((g) => g.id === id) || null;
   const card = s.scorecard.length
-    ? `<details class="plan-sec"><summary>Scorecard <span class="sec-n">weekly</span>${I.chevron}</summary><div class="score">${s.scorecard.map((c) => `<div class="score-r"><span>${esc(c.name)}</span><b>${c.current == null ? '–' : gmoney(c.current, c.unit)}</b><span class="sec-n">${c.target != null ? `target ${gmoney(c.target, c.unit)}` : ''}${c.as_of ? ` · ${esc(c.as_of)}` : ''}</span></div>`).join('')}</div></details>`
+    ? `<details class="plan-sec"><summary>Scorecard <span class="sec-n">weekly</span>${I.chevron}</summary><div class="score">${s.scorecard.map((c) => scoreRowHtml(c, goalOf(c.goal))).join('')}</div></details>`
     : '';
   const words = (title, text) => (text ? `<details class="plan-sec"><summary>${esc(title)}${I.chevron}</summary><div class="strat-body">${strategyHtml(text)}</div></details>` : '');
   const loose = unlinked && unlinked.tasks.length + unlinked.routines.length
@@ -2755,12 +2785,16 @@ export function planHtml(s, { nowMs = Date.now(), unlinked = null } = {}) {
   return `<div class="plan">${s.vision ? `<p class="plan-vision"><span class="strat-k">${I.target}Vision</span>${esc(s.vision)}</p>` : ''}${goalSec('quarter', 'This quarter', true)}${goalSec('1y', 'This year', false)}${goalSec('3y', '3 years', false)}${card}${words('Strategy', s.strategy)}${words('Values', s.values)}${words('Working rules', s.rules)}${words('Standing notes (not yet sorted)', s.text)}${loose}<p class="strat-meta">Updated ${esc(UK_DAY.format(new Date(s.updated_at)))}${s.via ? ` · from ${esc(s.via)}` : ''}</p></div>`;
 }
 // The dashboard card's goal line: this quarter's goals and how far along they are on average.
-export function goalsGlance(s) {
+// How many of them have hit their target (goals marked met count too), beside it.
+export function goalsGlance(s, met = []) {
   const q = (s?.goals || []).filter((g) => g.horizon === 'quarter');
-  if (!q.length) return '';
+  const hit = q.filter((g) => g.hit).length + met.filter((g) => g.horizon === 'quarter').length;
+  const hitText = hit ? `<span class="ws-hit">${I.check}${hit} hit</span>` : '';
+  if (!q.length) return hit ? `<span class="ws-goals"><span class="ws-goals-row">${hitText}</span></span>` : '';
   const known = q.filter((g) => g.progress != null);
   const pct = known.length ? Math.round((known.reduce((n, g) => n + g.progress, 0) / known.length) * 100) : null;
-  return `<span class="ws-goals"><span>${plural(q.length, 'goal this quarter', 'goals this quarter')}${pct != null ? ` · ${pct}% of the way` : ''}</span>${pct != null ? `<span class="goal-bar"><i style="width:${pct}%"></i></span>` : ''}</span>`;
+  const line = `<span>${plural(q.length, 'goal this quarter', 'goals this quarter')}${pct != null ? ` · ${pct}% of the way` : ''}</span>`;
+  return `<span class="ws-goals">${hit ? `<span class="ws-goals-row">${line}${hitText}</span>` : line}${pct != null ? `<span class="goal-bar"><i style="width:${pct}%"></i></span>` : ''}</span>`;
 }
 
 export const COMING_SHOWN = 5;
@@ -2843,10 +2877,30 @@ function wsCard(w, nowMs) {
   ].join('');
   const line = wsLine(w);
   const pills = `${needsPill(w.counts.needs_you + (w.group ? w.urgent || 0 : 0))}${w.counts.review ? `<span class="ov-review-n">${w.counts.review} to review</span>` : ''}`;
-  return `<a class="ws-card${w.group ? ' ws-group' : ''}${w.next ? '' : ' no-next'}" href="${wsHref(w)}" data-ws="${esc(w.slug)}"><span class="ws-card-h">${wsIcon(w)}<b>${esc(w.name)}</b>${pills}</span><span class="ws-card-line${line ? '' : ' empty-t'}">${esc(line || 'No strategy written yet')}</span>${goalsGlance(w.strategy)}<span class="ws-card-foot">${foot}</span></a>`;
+  return `<a class="ws-card${w.group ? ' ws-group' : ''}${w.next ? '' : ' no-next'}" href="${wsHref(w)}" data-ws="${esc(w.slug)}"><span class="ws-card-h">${wsIcon(w)}<b>${esc(w.name)}</b>${pills}</span><span class="ws-card-line${line ? '' : ' empty-t'}">${esc(line || 'No strategy written yet')}</span>${goalsGlance(w.strategy, w.met || [])}<span class="ws-card-foot">${foot}</span></a>`;
 }
 
 const gapRow = (g) => `<a class="row dash-gap" href="${esc(g.href)}"><span class="row-body"><span class="row-title">${esc(g.name)}</span><span class="row-meta"><span class="meta-t">${g.projects === 1 ? 'On its one project' : `On ${g.with_gaps} of ${g.projects} projects`}</span></span></span><span class="dash-gapn">${plural(g.gaps, 'gap', 'gaps')}</span></a>`;
+
+// Wins: goals hit, goals met and projects finished, newest first, a week at a time. The latest weeks
+// show; earlier ones fold away a few weeks at a time.
+export const WIN_WEEKS = 4;
+const WIN_WORDS = { hit: 'Goal hit', met: 'Goal met', finished: 'Project finished' };
+function weekLabel(start, nowMs) {
+  const DAY = 86400000;
+  const gap = Math.round((weekStart(nowMs) - start) / (7 * DAY));
+  return gap <= 0 ? 'This week' : gap === 1 ? 'Last week' : `Week of ${dayMon(start, nowMs)}`;
+}
+const winRow = (it, nowMs) => `<a class="row win-row" href="${esc(it.href)}"><span class="win-ic">${I.check}</span><span class="row-body"><span class="row-title">${esc(it.title)}</span><span class="row-meta"><span class="meta-t">${esc(WIN_WORDS[it.kind])}${it.workspace ? ` · ${esc(it.workspace)}` : ''}</span></span></span><span class="win-d">${esc(dayMon(it.at, nowMs))}</span></a>`;
+const winWeek = (w, nowMs) => `<div class="win-week"><h3 class="win-wk">${esc(weekLabel(w.start, nowMs))}</h3><div class="rows">${w.items.map((it) => winRow(it, nowMs)).join('')}</div></div>`;
+function winWeeks(weeks, nowMs) {
+  const shown = weeks.slice(0, WIN_WEEKS);
+  const rest = weeks.slice(WIN_WEEKS);
+  return `${shown.map((w) => winWeek(w, nowMs)).join('')}${rest.length ? `<details class="ov-all win-more"><summary>Earlier weeks${I.chevron}</summary>${winWeeks(rest, nowMs)}</details>` : ''}`;
+}
+export function winsHtml(weeks, nowMs = Date.now()) {
+  return `<section class="sec dash-sec dash-wins"><h2 class="sec-h">${I.done}Wins</h2>${weeks.length ? winWeeks(weeks, nowMs) : '<p class="empty">No goals hit or projects finished yet.</p>'}</section>`;
+}
 
 export const DASH_HOURS = 48;
 export function dashboardHtml(d) {
@@ -2858,6 +2912,7 @@ export function dashboardHtml(d) {
     dashTile({ label: 'Needs you', n: needs, href: '/?tab=needs_you', cls: needs ? 't-amber' : '' }),
     dashTile({ label: 'Ready for review', n: c.review, href: '/?tab=review', cls: c.review ? 't-cyan' : '' }),
     dashTile({ label: 'Working', n: c.working, href: '/?tab=working' }),
+    dashTile({ label: 'Done this week', n: d.doneWeek ?? 0, href: '/?tab=done', cls: 't-done' }),
     dashTile({ label: 'Waiting', n: c.waiting, href: '/?tab=waiting', sub: d.overdue ? `<span class="warn-t">${d.overdue} past give-up</span>` : '' }),
     dashTile({ label: 'Failed runs today', n: d.failed.length, href: d.failed.length === 1 ? routineHref(d.failed[0]) : '/routines', cls: d.failed.length ? 't-red' : '', sub: d.failed[0] ? esc(shortLabel(d.failed[0].name)) + (d.failed.length > 1 ? ` and ${d.failed.length - 1} more` : '') : '' }),
     dashTile({ label: 'Claude pool left', n: left == null ? '–' : `${left}%`, href: '/usage', cls: left != null && left < 20 ? 't-red' : '', sub: 'This week' }),
@@ -2870,7 +2925,7 @@ export function dashboardHtml(d) {
     d.coming.length ? `<div class="rows">${d.coming.map((it) => comingRow(it, nowMs)).join('')}</div>` : '<p class="empty">Nothing dated in the next two days.</p>'
   }<p class="sec-links"><a href="/?tab=upcoming">Repeating routines</a></p></section>`;
   const gaps = `<section class="sec dash-sec"><h2 class="sec-h">Process gaps</h2>${d.gaps.length ? `<div class="rows">${d.gaps.map(gapRow).join('')}</div>` : '<p class="empty">No gaps: every required step has work behind it.</p>'}<p class="sec-links"><a href="/processes">All processes</a></p></section>`;
-  return `<div class="dash"><h1 class="headline">Overview</h1><nav class="dash-tiles" aria-label="Where the work stands">${tiles}</nav>${review}${cards}<div class="dash-two">${coming}${gaps}</div></div>`;
+  return `<div class="dash"><h1 class="headline">Overview</h1><nav class="dash-tiles" aria-label="Where the work stands">${tiles}</nav>${review}${cards}${winsHtml(d.wins || [], nowMs)}<div class="dash-two">${coming}${gaps}</div></div>`;
 }
 
 // A workspace's own page (the list column): its strategy, then what it holds.
@@ -2879,7 +2934,7 @@ export function workspaceColumn(w, { selected = '' } = {}) {
   const q = w.group ? '' : tagQuery([w.slug]);
   const tabs = `<nav class="ws-tabs" aria-label="${esc(w.name)}"><a class="on" href="${wsHref(w)}" aria-current="page">Summary</a><a href="/${q}">Tasks${w.open ? ` <span class="ws-tab-n">${w.open}</span>` : ''}</a><a href="/processes${q}">Processes</a><a href="/routines${q}">Routines</a></nav>`;
   const chat = `<a class="ov-chat${selected === 'chat' ? ' sel' : ''}" href="${wsHref(w, true)}" data-project="chat"><span class="ov-chat-ic">${I.chat}</span><span class="ov-chat-b"><b>${w.group ? 'Group chat' : `${esc(w.name)} chat`}</b></span>${I.chevron}</a>`;
-  const strat = `<section class="sec ov-sec ws-strat">${w.strategy ? planHtml(w.strategy, { nowMs, unlinked: w.unlinked }) : `<h2 class="sec-h">${I.target}Strategy</h2><p class="empty">No strategy written yet.</p>`}</section>`;
+  const strat = `<section class="sec ov-sec ws-strat">${w.strategy ? planHtml(w.strategy, { nowMs, unlinked: w.unlinked, met: w.met || [] }) : `<h2 class="sec-h">${I.target}Strategy</h2><p class="empty">No strategy written yet.</p>`}</section>`;
   const review = w.review?.length ? `<section class="sec ov-sec"><h2 class="sec-h">${I.done}Ready for your review</h2><div class="rows">${w.review.map((p) => projectRow(p, { selected, nowMs })).join('')}</div></section>` : '';
   const shown = w.coming.slice(0, COMING_SHOWN);
   const rest = w.coming.slice(COMING_SHOWN);
