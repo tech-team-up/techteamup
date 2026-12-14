@@ -2624,7 +2624,22 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 
 /* How far a Working task is and when it should be done (progress.js). Row: a small ring and one line;
    task page: a bar with the time left and what it rests on. Over the estimate turns amber. */
-.row-prog { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+/* The time left sits in one column at the right of every row (same width, same right edge), so the
+   Working list, soonest finish first, reads straight down. A row with no live dot keeps the dot's room. */
+.row-prog { display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 11rem; margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.live-dot-slot { flex: none; width: 9px; }
+/* With the time on it the meta line stays one line on a wide list: the age and cost give way (ellipsis)
+   before the time drops to a line of its own. */
+@media (min-width: 700px) {
+  .row-meta:has(> .row-prog) { flex-wrap: nowrap; }
+  .row-meta:has(> .row-prog) > .meta-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-meta:has(> .row-prog) > .row-routine { min-width: 0; overflow: hidden; }
+  .row-meta:has(> .row-prog) > .row-routine > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* Narrow lists: the time takes a line of its own at the row's left edge, the same place on every row. */
+@media (max-width: 699.98px) {
+  .row-meta > .row-prog { flex-basis: 100%; margin-left: 0; }
+}
 .row-prog .rp-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pring { width: 17px; height: 17px; flex: none; }
 .pring circle { fill: none; stroke-width: 3.5; }

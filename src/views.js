@@ -831,7 +831,7 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
   const prog = est ? progressRow(est, progressWhy(est)) : '';
   const a = `<a class="row${selected === t.ref ? ' sel' : ''}${now && !place ? ' is-live' : ''}${place ? ' is-queued' : ''}${unseen(t) ? ' unseen' : ''}" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
   <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${thumbStrip(stripIds(t))}${meta(t, q, prog)}</span>
-  ${pos || (pillShown ? (t.global_held_since ? '<span class="pill">On hold</span>' : pill(t.status)) : now ? '<span class="live-dot" title="Working now"></span>' : '')}
+  ${pos || (pillShown ? (t.global_held_since ? '<span class="pill">On hold</span>' : pill(t.status)) : now ? '<span class="live-dot" title="Working now"></span>' : prog ? '<span class="live-dot-slot" aria-hidden="true"></span>' : '')}
 </a>`;
   return place ? `<div class="lrow">${a}<div class="line-ctl">${lineGo(`/t/${t.ref}/run-now`)}${lineMove(t.ref, place)}</div></div>` : a;
 }

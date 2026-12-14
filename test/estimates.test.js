@@ -148,22 +148,26 @@ test('a turn the owner starts on a Working task that had gone quiet starts a new
   assert.equal(s[1].kind, 'reply');
 });
 
-test('the words: percent and finish time, over the estimate, and past all similar work', () => {
+test('the words: the row leads with the time left then the percent, over the estimate, and past all similar work', () => {
   const start = Date.parse('2026-12-14T13:00:00Z');
   const end = start + 60 * MIN;
   const mid = progressOf({ start, end }, start + 15 * MIN);
   assert.equal(mid.pct, 25);
-  assert.match(mid.short, /^25% · done about \d\d:\d\d$/);
+  assert.equal(mid.short, '45 min left · 25%');
+  assert.equal(progressOf({ start, end }, end - 20_000).short, 'Under a minute left · 99%');
+  assert.equal(progressOf({ start, end: start + 30 * 60 * MIN }, start).short, '1 d 6 h left · 0%');
   assert.match(mid.long, /^About 45 min left · finish around \d\d:\d\d$/);
   const over = progressOf({ start, end }, end + 12 * MIN);
   assert.equal(over.pct, 99);
   assert.ok(over.over > 0);
-  assert.match(over.short, /12 min over the estimate/);
+  assert.equal(over.short, '12 min over · 99%');
   const steps = progressOf({ start, end, stepsPct: 70 }, start + 10 * MIN);
   assert.equal(steps.pct, 70);
   const beyond = progressOf({ start, beyond: true, share: 0.96 }, start + 200 * MIN);
   assert.equal(beyond.pct, null);
   assert.match(beyond.long, /Running 3 h 20 min, longer than 96% of similar work/);
+  assert.equal(beyond.short, 'Running 3 h 20 min');
+  assert.equal(progressOf({ start, beyond: true, stepsPct: 40 }, start + 65 * MIN).short, 'Running 1 h 5 min · 40%');
 });
 
 test('a Working row carries the ring and finish time; rows not Working carry none', () => {
@@ -172,7 +176,10 @@ test('a Working row carries the ring and finish time; rows not Working carry non
   try {
     const row = taskRow({ ref: 'ABC-12', title: 'Make the thing', status: 'working', updated_at: Date.now(), tags: [] }, { now: 'Building it' });
     assert.match(row, /class="row-prog" data-prog data-start="\d+" data-end="\d+"/);
-    assert.match(row, /25% · done about/);
+    assert.match(row, /30 min left · 25%/);
+    assert.match(row, /title="Estimated finish \d\d:\d\d\. /, 'the clock time is kept on hover');
+    const quiet = taskRow({ ref: 'ABC-14', title: 'Make another', status: 'working', updated_at: Date.now(), tags: [] });
+    assert.match(quiet, /live-dot-slot/, 'a row with no live dot keeps its room, so the times line up');
     const done = taskRow({ ref: 'ABC-13', title: 'Made', status: 'review', updated_at: Date.now(), tags: [] });
     assert.doesNotMatch(done, /row-prog/);
   } finally {

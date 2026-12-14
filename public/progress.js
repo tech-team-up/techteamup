@@ -10,25 +10,28 @@ export function minutes(ms) {
   if (m < 1) return 'under a minute';
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
-  return `${h} h${m % 60 ? ` ${m % 60} min` : ''}`;
+  if (h < 24) return `${h} h${m % 60 ? ` ${m % 60} min` : ''}`;
+  return `${Math.floor(h / 24)} d${h % 24 ? ` ${h % 24} h` : ''}`;
 }
+// "57 min left": the row leads with the time left, so the owner can see how long the app can be left alone.
+const leftWords = (ms) => { const m = minutes(ms); return `${m === 'under a minute' ? 'Under a minute' : m} left`; };
 // Today: the time ("14:35"); another day: the date with it.
 const finish = (end, nowMs) => stamp(end, { time: true, nowMs });
 
 // pct: how far along, 0-99 while it runs (it is only 100 once it is back with the owner);
-// over: ms past the expected finish; short: the row's line; long: the page's line.
+// over: ms past the expected finish; short: the row's line, time first ("57 min left · 6%") so the rows of the Working list (soonest finish first) read down one column; long: the page's line.
 export function progressOf({ start, end = null, stepsPct = null, beyond = false, share = 0 } = {}, nowMs = Date.now()) {
   const ran = Math.max(0, nowMs - start);
   if (beyond || !end) {
     const pct = stepsPct != null ? Math.min(99, stepsPct) : null;
     const longer = share >= 0.5 ? `, longer than ${Math.min(99, Math.round(share * 100))}% of similar work` : '';
-    return { pct, over: 0, short: `${pct != null ? `${pct}% · ` : ''}Running ${minutes(ran)}`, long: `Running ${minutes(ran)}${longer}, so no finish time can be given from past work` };
+    return { pct, over: 0, short: `Running ${minutes(ran)}${pct != null ? ` · ${pct}%` : ''}`, long: `Running ${minutes(ran)}${longer}, so no finish time can be given from past work` };
   }
   const over = Math.max(0, nowMs - end);
   const timePct = end > start ? Math.round((100 * ran) / (end - start)) : 99;
   const pct = Math.max(0, Math.min(99, stepsPct != null ? stepsPct : timePct));
-  if (over) return { pct, over, short: `${pct}% · ${minutes(over)} over the estimate`, long: `${minutes(over)} over the estimate (it said ${finish(end, nowMs)})` };
-  return { pct, over: 0, short: `${pct}% · done about ${finish(end, nowMs)}`, long: `About ${minutes(end - nowMs)} left · finish around ${finish(end, nowMs)}` };
+  if (over) return { pct, over, short: `${minutes(over)} over · ${pct}%`, long: `${minutes(over)} over the estimate (it said ${finish(end, nowMs)})` };
+  return { pct, over: 0, short: `${leftWords(end - nowMs)} · ${pct}%`, long: `About ${minutes(end - nowMs)} left · finish around ${finish(end, nowMs)}` };
 }
 
 const ring = (pct, over) => {
@@ -51,8 +54,9 @@ export function boxInner(e, nowMs = Date.now()) {
   return `<div class="pb-top">${head}<span class="pb-left">${p.long}</span></div><div class="pb-bar${p.over ? ' over' : ''}${p.pct == null ? ' unknown' : ''}"><i style="width:${p.pct ?? 100}%"></i></div>`;
 }
 
-// In a task's row: a small ring and one line. why = what it rests on (shown on hover).
-export const progressRow = (e, why = '', nowMs = Date.now()) => (e ? `<span class="row-prog" ${data(e)} data-kind="row" title="${escAttr(why)}">${rowInner(e, nowMs)}</span>` : '');
+// In a task's row: a small ring and one line. On hover: the clock time and what the estimate rests on (why).
+const rowTitle = (e, why, nowMs) => [e.end && !e.beyond ? `Estimated finish ${finish(e.end, nowMs)}.` : '', why].filter(Boolean).join(' ');
+export const progressRow = (e, why = '', nowMs = Date.now()) => (e ? `<span class="row-prog" ${data(e)} data-kind="row" title="${escAttr(rowTitle(e, why, nowMs))}">${rowInner(e, nowMs)}</span>` : '');
 // On the task's page: the bar, the time left, and under it what the estimate rests on.
 export const progressBox = (e, basis = '', nowMs = Date.now()) => (e ? `<section class="prog-box" aria-label="Progress"><div class="pb-live" ${data(e)} data-kind="box">${boxInner(e, nowMs)}</div>${basis ? `<p class="pb-basis">${basis}</p>` : ''}</section>` : '');
 
