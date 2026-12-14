@@ -198,6 +198,9 @@ EnvironmentFile=$ENV_FILE
 ExecStart=$NODE src/server.js
 Restart=always
 RestartSec=3
+# Last in line for an out-of-memory kill. A user manager holds this at its own floor (100, against 200
+# for every other user service); a system manager allows the full value.
+OOMScoreAdjust=-900
 
 [Install]
 WantedBy=default.target
@@ -235,6 +238,11 @@ EOF
   for _ in $(seq 1 60); do health && break; sleep 1; done
   health || { journalctl --user -u "$NAME" -n 30 --no-pager 2>/dev/null || true; die "it did not start (the log is above)"; }
   LOGS="journalctl --user -u $NAME -f"
+  # earlyoom ignores the memory floor and kills by size, so the app (often the biggest program) goes first
+  # unless it is on its avoid list. Only root can change that list (docs/internals.md, Host settings).
+  if command -v earlyoom >/dev/null 2>&1 && ! grep -qs "techteamup" /etc/default/earlyoom; then
+    note "earlyoom runs here: ask an admin to add techteamup.* to its --avoid list in /etc/default/earlyoom, or it can kill the app when memory runs short"
+  fi
 else
   [ "$SERVICE" = 1 ] && note "No systemd user services here, so it is not set up as a service."
   say "Installed. Start it with:"

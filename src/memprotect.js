@@ -80,3 +80,17 @@ export function protectionLine({ have, need }) {
   const where = have.limitedBy ? ` (${have.limitedBy} has ${gb(have.bytes)})` : '';
   return `memory protection: ${gb(have.bytes)} of the ${gb(need)} the app and its database need${where}: a busy host can push the database out of memory and pages then wait on the disk; see docs/internals.md "Keeping the database in memory"`;
 }
+
+// The name the app's process goes by in ps, top and /proc/<pid>/comm, instead of "node". memory.min
+// protects the app from the kernel's own reclaim and OOM killer, but a user-space out-of-memory killer
+// (earlyoom, systemd-oomd) ignores it and picks by size and oom_score: on a host whose test runs filled
+// 64 GB, earlyoom chose the app (1.5 GB, bigger than each of the 450 MB test processes actually filling
+// memory) five times in a row while it warmed its database. Named, it can be put on the killer's avoid
+// list (earlyoom --avoid '^techteamup') without protecting every node program on the host. The kernel
+// keeps the first 15 characters as the name; the rest keeps the command line findable (src/server.js).
+export const PROCESS_TITLE = 'techteamup src/server.js';
+
+export function nameProcess(proc = process) {
+  proc.title = PROCESS_TITLE;
+  return proc.title;
+}

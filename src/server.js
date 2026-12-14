@@ -60,7 +60,7 @@ import { nextReset } from './workhold.js';
 import { PRIORITIES, PRIORITY_LABELS, routineKey, writeHelperLimit, writeHelpersPerTask, writeLimit, writeRoutineLimit } from './slots.js';
 import { createTokenUse, sshLedgerReader } from './tokens.js';
 import { warmDb } from './dbcache.js';
-import { protection, protectionLine, protectionNeeded } from './memprotect.js';
+import { nameProcess, protection, protectionLine, protectionNeeded } from './memprotect.js';
 import { cachedReads } from './cachedreads.js';
 import { createUsageReporter } from './usagereport.js';
 import { createWalSync } from './walsync.js';
@@ -3409,6 +3409,8 @@ export function listen(app, port, host, onListening) {
 }
 
 async function main() {
+  // Its own process name, so an out-of-memory killer can be told to leave it alone (memprotect.js).
+  nameProcess();
   const env = process.env;
   // Child processes are started by a small helper (spawner.js), started now while the app is small:
   // a start from the app itself held its thread ~60 ms once its caches had grown.

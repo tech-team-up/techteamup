@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { ownCgroup, protection, protectionLine, protectionNeeded } from '../src/memprotect.js';
+import { execFileSync } from 'node:child_process';
+import { PROCESS_TITLE, nameProcess, ownCgroup, protection, protectionLine, protectionNeeded } from '../src/memprotect.js';
 
 // The app's memory and its database file are kept by the host only as far as every cgroup above it
 // keeps them; a busy host otherwise drops the database file first and every page read waits on the disk.
@@ -47,4 +48,39 @@ test('the installed service runs in a slice of its own with a hard memory floor'
   assert.match(slice.slice(0, slice.indexOf('\nEOF')), /\[Slice\]\nMemoryMin=\$\{MIN_MB\}M/, 'the slice has a hard floor (MemoryLow is breached under a burst)');
   // A dash in a slice name nests it inside another slice, which has no protection of its own.
   assert.match(sh, /SLICE="\$\(printf '%s' "\$NAME" \| tr -cd 'A-Za-z0-9_'\)\.slice"/);
+});
+
+// A user-space out-of-memory killer (earlyoom) ignores memory.min and picks by size and oom_score, so
+// on a busy host the app (1.5 GB, the biggest program there) was killed five times in a row while
+// warming its database, and the program actually filling memory carried on. Two things keep it off
+// that list: the process goes by its own name, so the killer can be told to avoid it without avoiding
+// every node program, and the unit asks for the lowest OOM score its user manager allows.
+test('the app process goes by its own name, so an out-of-memory killer can be told to leave it alone', () => {
+  assert.match(PROCESS_TITLE, /^techteamup/);
+  // The kernel keeps the first 15 characters as the process name (/proc/<pid>/comm), which is what
+  // earlyoom's --avoid matches: it must still start with techteamup, and still name the script.
+  assert.match(PROCESS_TITLE.slice(0, 15), /^techteamup/);
+  assert.match(PROCESS_TITLE, /src\/server\.js$/, 'tools that look for the app by its command line still find it');
+  const proc = { title: 'node' };
+  assert.equal(nameProcess(proc), PROCESS_TITLE);
+  assert.equal(proc.title, PROCESS_TITLE);
+  // The app names itself first thing when it is started as the app (never when a test imports it).
+  const src = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  const main = src.slice(src.indexOf('async function main() {'));
+  assert.match(main.slice(0, main.indexOf('\n}\n')), /\n {2}nameProcess\(\);\n/);
+});
+
+test('on Linux the kernel really shows the new name, which is what earlyoom reads', { skip: process.platform !== 'linux' }, () => {
+  const script = `import fs from 'node:fs'; import { nameProcess } from ${JSON.stringify(new URL('../src/memprotect.js', import.meta.url).href)}; nameProcess(); process.stdout.write(fs.readFileSync('/proc/self/comm', 'utf8'));`;
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.equal(out.trim(), PROCESS_TITLE.slice(0, 15));
+});
+
+test('the installed service asks for the lowest out-of-memory score it is allowed', () => {
+  const sh = fs.readFileSync(new URL('../scripts/install.sh', import.meta.url), 'utf8');
+  const service = sh.slice(sh.indexOf('cat > "$UNIT_DIR/$NAME.service"'));
+  // A user manager holds it at its own floor (100, against 200 for every other user service).
+  assert.match(service.slice(0, service.indexOf('\nEOF')), /\nOOMScoreAdjust=-900\n/);
+  // With earlyoom on the host, the installer says what to add to its avoid list (root only).
+  assert.match(sh, /command -v earlyoom[^\n]*\n[^\n]*techteamup\.\*[^\n]*--avoid/);
 });

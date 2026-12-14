@@ -463,6 +463,8 @@ echo Y > /sys/module/zswap/parameters/enabled
 
 and the same as `w /sys/module/zswap/parameters/...` lines in `/etc/tmpfiles.d/zswap.conf` so they survive a restart. The shrinker stays off because it writes pool pages back to the disk from inside reclaim, on whichever thread is reclaiming; with the pool limit (`max_pool_percent`, 20% of memory) larger than the swap file, nothing needs writing back.
 
+An out-of-memory killer that runs in user space (earlyoom, systemd-oomd) ignores `MemoryMin=` and picks by size and `oom_score`, so on a host whose memory fills up the app, often the biggest single program there, is killed first and keeps being killed as it restarts. The installed unit asks for the lowest OOM score it may (`OOMScoreAdjust=-900`, which a user manager holds at 100 against 200 for its other services), and the app names its own process `techteamup` (`memprotect.js`), so the killer can be told to leave it alone without sparing every node program. With earlyoom, once per machine, as root: add `techteamup.*` to the `--avoid` pattern in `/etc/default/earlyoom` and `systemctl restart earlyoom`. Test runs and other bursts that can fill the host belong in a scope with a memory cap of their own (`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 <command>`), so they can only ever kill themselves.
+
 ### Filing a task
 
 Filing a task never waits on Hermes. Writing a new session can take from under a second to several seconds on a busy agent, and an intake that makes four model calls in a row (load the tool, list tags and projects, create, reply) takes most of a minute, so neither sits between the owner and the new task.
