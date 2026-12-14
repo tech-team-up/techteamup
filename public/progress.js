@@ -1,7 +1,9 @@
 // How far a Working task is and when it should be done, drawn the same way by the server (lists and the
 // task page) and by the live page, which moves it on every half minute between refreshes.
 // The figures come from src/estimates.js: start (ms), end (ms, the expected finish), stepsPct (0-100
-// when the agent gave steps), beyond (it has run longer than nearly all similar work).
+// when the agent gave steps), beyond (no finish time can be drawn from past work: it has run longer
+// than nearly all of it, or there is too little of it). How it compares is said once, under the bar
+// (src/views.js progressWhy), never here as well.
 import { stamp } from './when.js';
 
 const MIN = 60_000;
@@ -20,12 +22,11 @@ const finish = (end, nowMs) => stamp(end, { time: true, nowMs });
 
 // pct: how far along, 0-99 while it runs (it is only 100 once it is back with the owner);
 // over: ms past the expected finish; short: the row's line, time first ("57 min left · 6%") so the rows of the Working list (soonest finish first) read down one column; long: the page's line.
-export function progressOf({ start, end = null, stepsPct = null, beyond = false, share = 0 } = {}, nowMs = Date.now()) {
+export function progressOf({ start, end = null, stepsPct = null, beyond = false } = {}, nowMs = Date.now()) {
   const ran = Math.max(0, nowMs - start);
   if (beyond || !end) {
     const pct = stepsPct != null ? Math.min(99, stepsPct) : null;
-    const longer = share >= 0.5 ? `, longer than ${Math.min(99, Math.round(share * 100))}% of similar work` : '';
-    return { pct, over: 0, short: `Running ${minutes(ran)}${pct != null ? ` · ${pct}%` : ''}`, long: `Running ${minutes(ran)}${longer}, so no finish time can be given from past work` };
+    return { pct, over: 0, short: `Running ${minutes(ran)}${pct != null ? ` · ${pct}%` : ''}`, long: `Running ${minutes(ran)} · no finish time from past work` };
   }
   const over = Math.max(0, nowMs - end);
   const timePct = end > start ? Math.round((100 * ran) / (end - start)) : 99;
@@ -41,7 +42,7 @@ const ring = (pct, over) => {
   return `<svg class="pring${over ? ' over' : ''}${pct == null ? ' unknown' : ''}" viewBox="0 0 20 20" aria-hidden="true"><circle class="pr-bg" cx="10" cy="10" r="7.5"/><circle class="pr-fg" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="${p} 100" transform="rotate(-90 10 10)"/></svg>`;
 };
 const escAttr = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-const data = (e) => `data-prog data-start="${e.start}"${e.end ? ` data-end="${e.end}"` : ''}${e.stepsPct != null ? ` data-steps="${e.stepsPct}"` : ''}${e.beyond ? ` data-beyond="${e.share || 0}"` : ''}`;
+const data = (e) => `data-prog data-start="${e.start}"${e.end ? ` data-end="${e.end}"` : ''}${e.stepsPct != null ? ` data-steps="${e.stepsPct}"` : ''}${e.beyond ? ' data-beyond' : ''}`;
 
 // The inside of the row's line and of the page's box, so the live page can redraw just that.
 export function rowInner(e, nowMs = Date.now()) {
@@ -63,7 +64,7 @@ export const progressBox = (e, basis = '', nowMs = Date.now()) => (e ? `<section
 // The live page: every half minute each one is drawn again from its own figures.
 export function tickProgress(root = document, nowMs = Date.now()) {
   for (const el of root.querySelectorAll('[data-prog]')) {
-    const e = { start: Number(el.dataset.start), end: el.dataset.end ? Number(el.dataset.end) : null, stepsPct: el.dataset.steps != null ? Number(el.dataset.steps) : null, beyond: el.dataset.beyond != null, share: Number(el.dataset.beyond || 0) };
+    const e = { start: Number(el.dataset.start), end: el.dataset.end ? Number(el.dataset.end) : null, stepsPct: el.dataset.steps != null ? Number(el.dataset.steps) : null, beyond: el.dataset.beyond != null };
     if (!e.start) continue;
     el.innerHTML = el.dataset.kind === 'box' ? boxInner(e, nowMs) : rowInner(e, nowMs);
   }

@@ -69,9 +69,30 @@ export function progressWhy(e) {
   }
   const none = `No estimate from ${names.assistant} yet.`;
   if (e.basis === 'new-routine') return `${steps}Too few past runs of this routine to estimate.`;
-  const what = e.basis === 'routine' ? `this routine's last ${e.n} runs` : `${e.n} similar ${e.on ? `${e.on} ` : ''}tasks`.replace(/, (?=[^,]* tasks$)/, ' and ');
-  if (e.beyond) return `${steps}Running longer than ${Math.round((e.share || 0) * 100)}% of ${what}. ${none}`;
-  return `${steps}From ${what}. ${none}`;
+  if (e.beyond) return `${steps}${pastWork(e)} ${none}`;
+  return `${steps}From ${pastCount(e, e.n)}. ${none}`;
+}
+// "3 similar SEO tasks", "1 similar task", "this routine's last 12 runs".
+function pastCount(e, n) {
+  if (e.basis === 'routine') return n === 1 ? "this routine's last run" : `this routine's last ${n} runs`;
+  return `${n} similar ${e.on ? `${e.on} ` : ''}${n === 1 ? 'task' : 'tasks'}`.replace(/, (?=[^,]* tasks?$)/, ' and ');
+}
+// Why no finish time can be drawn from past work, with one figure: how many took less time than this
+// has run. A share drawn from a handful reads oddly ("100% of 1"), so under PAST_SHARE_MIN of them it
+// is counted ("2 of the 5"); a share is never 100% while any took longer, and none longer is "all".
+export const PAST_SHARE_MIN = 20;
+export function pastWork(e) {
+  const n = e.n || 0;
+  const longer = Math.max(0, Math.min(n, Math.round(n * (1 - (e.share || 0)))));
+  const shorter = n - longer;
+  const routine = e.basis === 'routine';
+  const the = routine ? pastCount(e, n) : n === 1 ? `the one ${pastCount(e, 1).replace(/^1 /, '')}` : `the ${pastCount(e, n)}`;
+  // Most took longer than this has run: there are too few that ran this long to say when it ends.
+  if (shorter === 0) return `Only ${pastCount(e, n)} so far, too few to estimate from.`;
+  if (shorter < longer) return `Only ${longer} of ${the} ran this long, too few to estimate from.`;
+  if (longer === 0) return n === 1 ? `Longer than ${the} took.` : `Longer than all ${routine ? `of ${the}` : the.replace(/^the /, '')} took.`;
+  if (n < PAST_SHARE_MIN) return `Longer than ${shorter} of ${the} took.`;
+  return `Longer than ${Math.min(99, Math.round((100 * shorter) / n))}% of ${pastCount(e, n)} took.`;
 }
 // The server's file resolver per task (taskId => ref => shown file), for the inbox cards.
 let fileResolverOf = () => null;

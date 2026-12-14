@@ -305,8 +305,13 @@ campaign between its scheduled checks has no made-up finish.
   anything else from finished spells of the same kind (new work or a reply) in the last 60 days,
   narrowed to the same type of work when there are enough. Only spells that have already run as long
   as this one count, so the estimate moves on as time passes. Once fewer than a quarter of similar
-  spells ran this long, the long tail gives no honest finish time and the line says how unusual the
-  wait is instead.
+  spells ran this long (or fewer than six), the long tail gives no honest finish time: the top line
+  says only how long it has run, and the line under the bar says once, in one figure, how it compares
+  (`views.js` `pastWork`). Under 20 similar spells it counts them (`Longer than the one similar task
+  took`, `Longer than 3 of the 5 similar tasks took`, `Only 2 similar tasks so far, too few to estimate
+  from`); from 20 it gives a share, never 100% while any ran longer, and `all` when none did. The list
+  and the task page refresh on their own, so every figure on screen is redrawn from the same moment
+  each time either is swapped in.
 - Every estimate is logged (`estimates`) against when its spell really ended. Once 10 of the agent's
   spells in the last 30 days have ended, the time shown is the agent's multiplied by the median of
   actual over estimated time (kept between 0.5 and 4), so estimates that run long are allowed for.

@@ -4,7 +4,7 @@ import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
 import { createWorkers } from '../src/workers.js';
 import { createEstimates, fromHistory, BIAS_MIN } from '../src/estimates.js';
-import { progressOf } from '../public/progress.js';
+import { progressOf, progressBox } from '../public/progress.js';
 import { taskRow, setEstimateOf, progressWhy, byFinish, inboxHtml } from '../src/views.js';
 import { setup } from './helpers.js';
 
@@ -165,7 +165,7 @@ test('the words: the row leads with the time left then the percent, over the est
   assert.equal(steps.pct, 70);
   const beyond = progressOf({ start, beyond: true, share: 0.96 }, start + 200 * MIN);
   assert.equal(beyond.pct, null);
-  assert.match(beyond.long, /Running 3 h 20 min, longer than 96% of similar work/);
+  assert.equal(beyond.long, 'Running 3 h 20 min · no finish time from past work');
   assert.equal(beyond.short, 'Running 3 h 20 min');
   assert.equal(progressOf({ start, beyond: true, stepsPct: 40 }, start + 65 * MIN).short, 'Running 1 h 5 min · 40%');
 });
@@ -262,4 +262,37 @@ test('the Working tab lists tasks soonest finish first, then those with no finis
   } finally {
     setEstimateOf(() => null);
   }
+});
+
+test('past work it cannot be timed from: one figure on the page, the right plural, counts while there are few, never 100%', () => {
+  const start = Date.parse('2026-12-14T15:10:00Z');
+  const now = start + 2 * MIN;
+  // The screen that was reported: one similar task, shorter than this has run, no estimate from the agent.
+  const h = fromHistory([1.5 * MIN], now - start);
+  const e = { start, steps: null, stepsPct: null, ...h, source: 'history', basis: 'similar', on: '' };
+  const why = progressWhy(e);
+  assert.match(why, /^Longer than the one similar task took\. No estimate from .+ yet\.$/);
+  const box = progressBox(e, why, now);
+  assert.match(box, /Running 2 min · no finish time from past work/);
+  assert.equal((box.replace(/<[^>]*>/g, ' ').match(/\d+%/g) || []).length, 0, 'no percentage drawn from a single task');
+  assert.doesNotMatch(box, /\b1 similar tasks\b/);
+  // How it compares is said once: the top line carries no figure of its own.
+  assert.equal(progressOf({ start, beyond: true }, now).long, 'Running 2 min · no finish time from past work');
+
+  const w = (n, share, more = {}) => progressWhy({ beyond: true, n, share, source: 'history', basis: 'similar', on: '', ...more });
+  assert.match(w(4, 1), /^Longer than all 4 similar tasks took\./);
+  assert.match(w(1, 0), /^Only 1 similar task so far, too few to estimate from\./);
+  assert.match(w(3, 0), /^Only 3 similar tasks so far, too few to estimate from\./);
+  assert.match(w(5, 0.4), /^Only 3 of the 5 similar tasks ran this long, too few to estimate from\./);
+  assert.match(w(8, 0.75), /^Longer than 6 of the 8 similar tasks took\./);
+  assert.match(w(1, 1, { on: 'SEO' }), /^Longer than the one similar SEO task took\./);
+  assert.match(w(9, 1, { on: 'SEO, App build' }), /^Longer than all 9 similar SEO and App build tasks took\./);
+  // Plenty of them: a share, which stays under 100% while any took longer, and is "all" when none did.
+  assert.match(w(400, 1 - 1 / 400), /^Longer than 99% of 400 similar tasks took\./);
+  assert.match(w(400, 1), /^Longer than all 400 similar tasks took\./);
+  assert.match(w(40, 0.9, { basis: 'routine' }), /^Longer than 90% of this routine's last 40 runs took\./);
+  assert.match(w(12, 1, { basis: 'routine' }), /^Longer than all of this routine's last 12 runs took\./);
+  for (const [n, share] of [[1, 1], [2, 1], [7, 0.95], [25, 0.98], [3000, 0.9999]]) assert.doesNotMatch(w(n, share), /100%/);
+  // Not past it: the line it rests on keeps the right plural too.
+  assert.match(progressWhy({ n: 6, source: 'history', basis: 'similar', on: '' }), /^From 6 similar tasks\./);
 });

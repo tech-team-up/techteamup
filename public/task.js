@@ -4,6 +4,7 @@ import { initComposer } from './compose.js';
 import { initCall } from './call.js';
 import { timed, timedFresh } from './net.js';
 import { morph } from './morph.js';
+import { tickProgress } from './progress.js';
 import { hm, timeTag } from './when.js';
 import { editorHtml, fileRefs, laterPost, sure } from './later.js';
 
@@ -391,6 +392,7 @@ export function initTask(root) {
         // Patched in place, so the thread, the decision box and anything opened keep their place.
         keepDown(() => {
           morph(top, d.top);
+          tickProgress();
           root.classList.toggle('has-decision', !!top.querySelector('.decide-card'));
           boxWording();
           initQReply();

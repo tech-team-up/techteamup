@@ -139,6 +139,7 @@ async function openPane(ref, { push = true, reply = false, notdone = false } = {
   detail.classList.remove('loading');
   if (!d) return false;
   detail.innerHTML = d.html;
+  tickProgress();
   setPageTitle(d.title);
   if (push) history.pushState({ ref }, '', `/t/${ref}${tagsQuery()}${notdone ? '#notdone' : reply ? '#reply' : ''}`);
   document.body.classList.remove('p-home');
@@ -497,6 +498,7 @@ async function refreshLive() {
       holder.__html = d.list;
       holder.__v = d.v || null;
       holdRows(holder, () => morph(holder, d.list));
+      tickProgress();
       // A tab chosen while this refresh was on its way wins over the tab it was rendered for.
       if (chosenTab) showTab(chosenTab);
       if (wide()) markSelected((location.pathname.match(/^\/t\/([^/]+)$/) || [])[1]);
@@ -641,6 +643,7 @@ async function refreshWide() {
     const fresh = new DOMParser().parseFromString(await r.text(), 'text/html').querySelector('main.col-wide');
     if (!fresh) return;
     morph(main, fresh.innerHTML);
+    tickProgress();
     if (chosenRoutineTab) showRoutineTab(chosenRoutineTab);
   } catch {
     // The server is out of reach (a restart, no signal): the next change refreshes again.
