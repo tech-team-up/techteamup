@@ -181,6 +181,7 @@ export function createEstimates(db, { now = Date.now } = {}) {
   const jobOf = db.prepare('SELECT cron_job_id FROM task_types WHERE id = ?');
   const jobRuns = db.prepare('SELECT started_at, ended_at FROM cron_runs WHERE cron_job_id = ? AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT 40');
   const runStart = db.prepare('SELECT started_at FROM cron_runs WHERE session_id = ?');
+  const allJobRuns = db.prepare('SELECT started_at, ended_at FROM cron_runs WHERE ended_at IS NOT NULL AND started_at > ? ORDER BY started_at DESC LIMIT 3000');
   const agentFirsts = db.prepare(`SELECT s.ended_at, e.made_at, e.end_at FROM spells s JOIN estimates e ON e.id = (SELECT MIN(id) FROM estimates WHERE spell_id = s.id AND source = 'agent' AND end_at IS NOT NULL)
     WHERE s.ended_at > ? AND s.end_status IN (${REAL_ENDS_SQL})`);
 
@@ -203,6 +204,11 @@ export function createEstimates(db, { now = Date.now } = {}) {
     const job = typeId && jobOf.get(typeId)?.cron_job_id;
     if (!job) return null;
     return cached(`r:${job}`, 5 * MIN, () => jobRuns.all(job).map((r) => (r.ended_at - r.started_at) * 1000).filter((d) => d >= 0));
+  }
+  // Every routine's finished runs in the last 60 days: what a routine with too few runs of its own is
+  // compared with.
+  function allRoutineSamples() {
+    return cached('r:*', 10 * MIN, () => allJobRuns.all(Math.floor((now() - HIST_DAYS * 86400_000) / 1000)).map((r) => (r.ended_at - r.started_at) * 1000).filter((d) => d >= 0));
   }
   function bias() {
     return cached('bias', 10 * MIN, () => {
@@ -295,8 +301,19 @@ export function createEstimates(db, { now = Date.now } = {}) {
       basis = 'routine';
       const rs = task.run_session ? runStart.get(task.run_session) : null;
       if (rs?.started_at) start = Math.round(rs.started_at * 1000);
-      // A routine with too few runs behind it can't say how long one takes.
-      if (list && list.length < ENOUGH) return { ...out, start, beyond: true, share: 0, n: list.length, source: 'history', basis: 'new-routine', on };
+      // A routine with too few runs of its own is compared with the runs of every routine; only with
+      // too few of those as well is there nothing to go on.
+      if (list && list.length < ENOUGH) {
+        const own = list.length;
+        list = allRoutineSamples();
+        if (list.length < ENOUGH) return { ...out, start, beyond: true, share: 0, n: own, source: 'history', basis: 'new-routine', on };
+        const h = fromHistory(list, nowMs - start);
+        if (!h) return null;
+        if (h.beyond) return { ...out, start, beyond: true, share: h.share, n: h.n, own, source: 'history', basis: 'routines', on };
+        const end = start + h.total;
+        if (log && !histRow.get(s.id)) addEstimate.run(s.id, 'history', nowMs, end, null, null, h.n);
+        return { ...out, start, end, low: start + h.low, high: start + h.high, n: h.n, own, source: 'history', basis: 'routines', on };
+      }
     }
     if (!list?.length) {
       const work = workOf.all(task.id).map((w) => w.name);

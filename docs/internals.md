@@ -313,6 +313,9 @@ campaign between its scheduled checks has no made-up finish.
   from`); from 20 it gives a share, never 100% while any ran longer, and `all` when none did. The list
   and the task page refresh on their own, so every figure on screen is redrawn from the same moment
   each time either is swapped in.
+- A routine with fewer than six runs of its own is compared with the finished runs of every routine
+  in the last 60 days instead (`basis: 'routines'`, the line under the bar says so); only with too
+  few of those as well does it say there are too few runs to estimate from.
 - The agent is asked when it has not said. A turn that ends with the task still Working, helpers or
   workers still going and no estimate from the agent in this spell starts one short turn asking for
   it (kind `estimate`, shown on the timeline as "Asked the agent how long it will take"); its prompt

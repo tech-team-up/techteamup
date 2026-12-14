@@ -70,11 +70,13 @@ export function progressWhy(e) {
   const none = `No estimate from ${names.assistant} yet.`;
   if (e.basis === 'new-routine') return `${steps}Too few past runs of this routine to estimate.`;
   if (e.beyond) return `${steps}${pastWork(e)} ${none}`;
+  if (e.basis === 'routines') return `${steps}From ${pastCount(e, e.n)}, as this routine ${e.own ? `has run only ${e.own === 1 ? 'once' : `${e.own} times`}` : 'has not run before'}.`;
   return `${steps}From ${pastCount(e, e.n)}. ${none}`;
 }
 // "3 similar SEO tasks", "1 similar task", "this routine's last 12 runs".
 function pastCount(e, n) {
   if (e.basis === 'routine') return n === 1 ? "this routine's last run" : `this routine's last ${n} runs`;
+  if (e.basis === 'routines') return `${n} ${n === 1 ? 'run' : 'runs'} of all routines`;
   return `${n} similar ${e.on ? `${e.on} ` : ''}${n === 1 ? 'task' : 'tasks'}`.replace(/, (?=[^,]* tasks?$)/, ' and ');
 }
 // Why no finish time can be drawn from past work, with one figure: how many took less time than this

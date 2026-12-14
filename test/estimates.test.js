@@ -362,3 +362,37 @@ test('the sweep asks Working tasks with work going and no estimate, and skips th
 test('the asking turn shows on the timeline as one plain line', () => {
   assert.equal(appNudge('[TechTeamUp] SC-1 is still Working with work going, but you have not said how long it will be, so the owner can\'t see when it will be back.'), 'Asked Assistant how long it will take');
 });
+
+// A routine run with too few runs of its own (a new or weekly routine) is compared with the runs of
+// every routine, so it still shows a finish time; only with too few of those too is there none.
+test('a routine with too few runs of its own is estimated from the runs of every routine', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  const sec = (ms) => ms / 1000;
+  const nowMs = Date.now();
+  const addType = (job) => db.prepare('INSERT INTO task_types (name, cron_job_id) VALUES (?, ?)').run(`Routine ${job}`, job).lastInsertRowid;
+  const addRun = (job, i, minutes, ago) => db.prepare('INSERT INTO cron_runs (session_id, cron_job_id, started_at, ended_at) VALUES (?, ?, ?, ?)').run(`cron_${job}_${i}`, job, sec(nowMs - ago), sec(nowMs - ago + minutes * MIN));
+  const newType = addType('weekly1');
+  addRun('weekly1', 1, 20, 7 * 86400_000);
+  addRun('weekly1', 2, 30, 14 * 86400_000);
+  await tasks.create({ brand: 'SC', title: 'Weekly check run', brief: 'b', start: false });
+  const task = getTask(db, 'SC-1');
+  db.prepare("UPDATE spells SET kind = 'routine', type_id = ?, started_at = ? WHERE task_id = ?").run(newType, nowMs - 10 * MIN, task.id);
+  const est = createEstimates(db, { now: () => nowMs });
+  // Only two routine runs anywhere: too few to go on.
+  let v = est.view({ ...task, task_type_id: newType }, { nowMs, log: false });
+  assert.equal(v.basis, 'new-routine');
+  assert.match(progressWhy(v), /^Too few past runs of this routine to estimate\./);
+  // Plenty of other routines' runs: a finish time from them, said so under the bar.
+  for (let i = 0; i < 30; i++) addRun('busy', i, 15 + i, (i + 1) * 3600_000);
+  est.clearCache();
+  v = est.view({ ...task, task_type_id: newType }, { nowMs, log: false });
+  assert.equal(v.basis, 'routines');
+  assert.equal(v.own, 2);
+  assert.ok(!v.beyond && v.end > nowMs, 'a finish time ahead');
+  assert.match(progressWhy(v), /^From \d+ runs of all routines, as this routine has run only 2 times\./);
+  assert.match(progressOf(v, nowMs).long, /left · finish around/);
+  // A routine that has never run says so.
+  assert.match(progressWhy({ ...v, own: 0 }), /as this routine has not run before\./);
+  assert.match(progressWhy({ ...v, own: 1 }), /has run only once\./);
+});

@@ -3475,7 +3475,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     try { e = estimates.view(t, { log: false }); } catch { e = null; }
     if (!e) return {};
     const p = progressOf(e);
-    return { progress: { percent: p.pct, ...(e.end && !e.beyond ? { expected_finish: new Date(e.end).toISOString() } : {}), shown: p.long, from: e.source === 'agent' ? 'your estimate' : e.basis === 'routine' ? "this routine's past runs" : 'similar past tasks', ...(e.steps ? { steps: `${e.steps.done} of ${e.steps.total}` } : {}), ...(e.source !== 'agent' ? { note: 'No estimate from you yet in this stretch of work: give estimate_minutes (and steps) with task_update.' } : {}) } };
+    return { progress: { percent: p.pct, ...(e.end && !e.beyond ? { expected_finish: new Date(e.end).toISOString() } : {}), shown: p.long, from: e.source === 'agent' ? 'your estimate' : e.basis === 'routine' ? "this routine's past runs" : e.basis === 'routines' ? 'past runs of all routines (this routine has too few of its own)' : 'similar past tasks', ...(e.steps ? { steps: `${e.steps.done} of ${e.steps.total}` } : {}), ...(e.source !== 'agent' ? { note: 'No estimate from you yet in this stretch of work: give estimate_minutes (and steps) with task_update.' } : {}) } };
   }
 
   // Waiting for a run slot, in the owner's words.
