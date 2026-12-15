@@ -2661,3 +2661,36 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .est-table .est-ok { color: var(--green-ink); }
 .est-table .est-off { color: var(--amber-ink); }
 .est-days { margin: 4px 0 6px; }
+
+/* Desktop uses the whole width beside the sidebar: no capped centre column on wide pages.
+   Phones and tablets (under 1100px, the top-bar layout) are untouched. */
+@media (min-width: 1100px) {
+  .widepage:not(.share, .setup-page), .pop-prog, .pmap { max-width: none; }
+  /* Routines: each workspace's list flows on in newspaper columns (two across from ~1100px of room). */
+  .tabpanel[id^='rpanel-'] { columns: 520px; column-gap: 24px; }
+  .tabpanel[id^='rpanel-'] > .sec { margin-top: 0; margin-bottom: 18px; }
+  .tabpanel[id^='rpanel-'] .sec-h { break-after: avoid; }
+  .tabpanel[id^='rpanel-'] .rows { box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  .tabpanel[id^='rpanel-'] .row { break-inside: avoid; }
+  /* A process on one project: the steps stay in order down the page; each step's sub-steps sit side by side. */
+  .pop .pmap.nested { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; }
+  /* Systems map: business functions share the pillar's row instead of stopping at 400px each. */
+  .sfns { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .sfns:has(> :only-child) { grid-template-columns: minmax(260px, 520px); }
+  /* Projects that run a process: the grid fills the width, the step columns get the room. */
+  .pm-wrap { width: auto; }
+  .pmatrix { width: 100%; }
+  .pmatrix .pm-proj { width: 220px; }
+  .pmatrix .pm-step { width: auto; max-width: none; }
+  .pmatrix .pm-prog { width: 64px; }
+  /* My settings and Admin settings: cards side by side; a page with one card uses the whole width. */
+  .set-form.my-settings, .ppl-wrap { max-width: none; display: block; columns: 520px 2; column-gap: 16px; }
+  .set-form.my-settings > *, .ppl-wrap > * { break-inside: avoid; margin: 0 0 16px; }
+  .set-form.my-settings > :not(section), .ppl-wrap > :is(p, .set-note) { column-span: all; }
+  .ppl-wrap:has(> :only-child) { columns: auto; }
+  .set-form.my-settings { columns: 440px 3; }
+  /* Who new tasks go to: one workspace per cell, two across. */
+  .set-card:has(> .ppl-ws) { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 0 32px; }
+  .set-card:has(> .ppl-ws) > :not(.ppl-ws) { grid-column: 1 / -1; margin-bottom: 12px; }
+  .set-card:has(> .ppl-ws) > .ppl-ws { padding-top: 12px; border-top: 1px solid var(--line); }
+}
