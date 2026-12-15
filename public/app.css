@@ -2668,6 +2668,8 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .widepage:not(.share, .setup-page), .pop-prog, .pmap { max-width: none; }
   /* Routines: each workspace's list flows on in newspaper columns (two across from ~1100px of room). */
   .tabpanel[id^='rpanel-'] { columns: 520px; column-gap: 24px; }
+  /* A short list (one workspace, a few routines) stays one list across the width. */
+  .tabpanel[id^='rpanel-']:not(:has(> .sec + .sec, .row:nth-child(8))) { columns: auto; }
   .tabpanel[id^='rpanel-'] > .sec { margin-top: 0; margin-bottom: 18px; }
   .tabpanel[id^='rpanel-'] .sec-h { break-after: avoid; }
   .tabpanel[id^='rpanel-'] .rows { box-decoration-break: clone; -webkit-box-decoration-break: clone; }
