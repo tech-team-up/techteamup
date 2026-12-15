@@ -2691,6 +2691,8 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .set-form.my-settings > :not(section), .ppl-wrap > :is(p, .set-note) { column-span: all; }
   .ppl-wrap:has(> :only-child) { columns: auto; }
   .set-form.my-settings { columns: 440px 3; }
+  /* Admin settings: the tab bar spans the cards beneath it. */
+  .admin-tabs { max-width: none; }
   /* Who new tasks go to: one workspace per cell, two across. */
   .set-card:has(> .ppl-ws) { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 0 32px; }
   .set-card:has(> .ppl-ws) > :not(.ppl-ws) { grid-column: 1 / -1; margin-bottom: 12px; }
