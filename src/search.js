@@ -19,6 +19,7 @@ import { Worker } from 'node:worker_threads';
 import { STATUS_LABELS } from './db.js';
 import { routineHref } from './links.js';
 import { processHref } from './processes.js';
+import { projectAliases } from './lookup.js';
 
 // Bump when the sources below change: the index and its triggers are made again.
 export const SEARCH_VERSION = '2';
@@ -414,8 +415,8 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
       otherAt = now;
       for (const k of [...cat.keys()]) if (k[0] !== 't') cat.delete(k);
       if (has(db, 'projects')) {
-        for (const p of db.prepare('SELECT p.id, p.name, p.slug, p.status, p.updated_at, b.key AS brand FROM projects p LEFT JOIN brands b ON b.id = p.brand_id').all()) {
-          cat.set(`p${p.id}`, entry({ kind: 'project', key: `p${p.id}`, id: p.id, title: p.name, status: p.status, at: p.updated_at, brand: p.brand, url: `/projects/${p.slug}` }));
+        for (const p of db.prepare(`SELECT p.id, p.name, p.slug, p.status, p.updated_at, ${columnsOf(db, 'projects').has('aliases') ? 'p.aliases' : "'[]' AS aliases"}, b.key AS brand FROM projects p LEFT JOIN brands b ON b.id = p.brand_id`).all()) {
+          cat.set(`p${p.id}`, entry({ kind: 'project', key: `p${p.id}`, id: p.id, title: p.name, status: p.status, at: p.updated_at, brand: p.brand, alt: projectAliases(p), url: `/projects/${p.slug}` }));
         }
       }
       if (has(db, 'processes')) {

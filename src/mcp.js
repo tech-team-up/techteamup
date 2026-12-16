@@ -599,7 +599,7 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
   }, wrap('projects_list', (a) => listProjects(db, a)));
 
   server.registerTool('project_set', {
-    description: `Make or change a project (you own them; ${names.owner} never maintains them, but may tell you to rename, merge or split one). ${names.owner} sees every project on its workspace's page with its one-line state, whether it needs them and its next date, so keep state current in plain words (e.g. "Waiting on Jordan for sheet access"). Ongoing (a client's monthly work, a site's SEO) or time-bound (an event, a launch: give ends_on). purpose = what it is for and who it is for, one or two plain sentences. When a time-bound project's work is done and nothing is scheduled for it, send it for review: status "review" with result; ${names.owner} approves it to Finished (you can't). An ongoing one ends only when ${names.owner} ends it. merge_into folds a duplicate into another (its tasks, routines and dates move).`,
+    description: `Make or change a project (you own them; ${names.owner} never maintains them, but may tell you to rename, merge or split one). ${names.owner} sees every project on its workspace's page with its one-line state, whether it needs them and its next date, so keep state current in plain words (e.g. "Waiting on Jordan for sheet access"). Ongoing (a client's monthly work, a site's SEO) or time-bound (an event, a launch: give ends_on). purpose = what it is for and who it is for, one or two plain sentences. When a time-bound project's work is done and nothing is scheduled for it, send it for review: status "review" with result; ${names.owner} approves it to Finished (you can't). An ongoing one ends only when ${names.owner} ends it. merge_into folds a duplicate into another (its tasks, routines and dates move). aliases = the other names it goes by: every site, company or client it covers, by name and web address, so tools that read by name (strategy_get, processes_list) find it by any of them.`,
     inputSchema: {
       name: z.string().describe('The project (name or slug)'),
       brand: z.string().optional().describe(`Its brand, one of ${brandNames(db).join(', ')} (name or key). Needed to make a new one, or to move it.`),
@@ -611,6 +611,7 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
       state: z.string().optional().describe(`Where it stands now, one plain line (shown on ${names.owner}'s Overview)`),
       status: z.enum(['open', 'review']).optional().describe(`review = finished, for ${names.owner} to approve (give result); open = back in progress`),
       result: z.string().optional().describe('With review: what was achieved, plain words'),
+      aliases: tagsParam.optional().describe('The other names the project goes by: each site, company or client it covers, by its name and its web address (e.g. ["Riverside Bakery", "riversidebakery.co.uk"]), the whole list ([] clears). A name that is a brand\'s or another project\'s is refused.'),
     },
   }, wrap('project_set', (a) => {
     const r = projectSet(db, a);
@@ -622,7 +623,7 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
   server.registerTool('strategy_get', {
     description: `Read ${names.owner}'s standing strategy for a business or the whole group, top down: values (what it always does and never does), vision (where it ends up), strategy (the few choices that get it there), goals (3 years, this year, this quarter; each with id, target, current figure, due date, the goal it is part of and how much work is linked to it), the scorecard (numbers checked weekly), rules (the working rules as one text, under the process step each governs) with rule_list (each rule with its id, for rule_set) and text (older standing notes not yet sorted into those parts). Shown on that workspace's page (the Group's page for the whole group) and given to every run in that business. No brand = every strategy. history = its last changes with ${names.owner}'s own words. Each strategy gives the length of its notes (text), their limit (${STRATEGY_MAX.toLocaleString('en-GB')} characters) and room_left. Working rules have no overall limit. With no brand, rule_list is left out (ask for one brand to get the rule ids).`,
     inputSchema: {
-      brand: z.string().optional().describe(`One of the brands ${brandNames(db).join(', ')} (name or key), or "group" for every business. Left out: all of them. ${PROJECT_NOT_BRAND} Given a project's name, you get its brand's strategy.`),
+      brand: z.string().optional().describe(`One of the brands ${brandNames(db).join(', ')} (name or key), or "group" for every business. Left out: all of them. ${PROJECT_NOT_BRAND} Given a project's name, or a site or client it covers (its aliases), you get its brand's strategy.`),
       history: z.boolean().optional().describe('Also return the last changes with the words that led to each'),
     },
   }, wrap('strategy_get', (a) => {

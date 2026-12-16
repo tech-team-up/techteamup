@@ -157,3 +157,70 @@ test("a site's public name or address reads the project it shares its words with
   await c.tasks.create({ brand: "SC", project: "Wash station hire", title: "Work", brief: "b", start: false });
   assert.throws(() => strategyScope(c.db, "Portable Hand Wash Station Kit"), (e) => /could be any of/.test(e.message) && !/could be any of: [^;]*Wash station hire/.test(e.message));
 });
+
+test('a project that covers several sites is read by each site name or address it goes by', async (t) => {
+  const c = await serve(t);
+  await projects(c.tasks, c.db);
+  // One client project holding three sites, whose name holds none of them; another brand's
+  // project shares one word ("scrap") with one site.
+  await c.tasks.create({ brand: 'LL', project: 'Sam (Rivertown)', title: 'Work', brief: 'b', start: false });
+  await c.tasks.create({ brand: 'SC', project: 'Scrap Car Offers', title: 'Work', brief: 'b', start: false });
+  await c.tasks.create({ brand: 'SC', project: 'Scrap car marketplace', title: 'Work', brief: 'b', start: false });
+  const sites = ['Rivertown Auto Salvage', 'rivertownautosalvage.ca', 'Rivertown Scrap Auto', 'rivertownscrapautoremoval.com', 'Cash for Junk Cars Rivertown', 'cash4junkcarsrivertown.ca'];
+  // Before it has its other names nothing reads it, and one shared word with another
+  // brand's project is no hint.
+  assert.throws(() => strategyScope(c.db, 'Rivertown Scrap Auto'), (e) => /No brand called "Rivertown Scrap Auto"/.test(e.message) && !/Scrap Car Offers|Scrap car marketplace/.test(e.message));
+  const set = await callTool(c.base, 'project_set', { name: 'Sam (Rivertown)', aliases: sites });
+  assert.equal(set.isError, false, set.data);
+  assert.deepEqual(set.data.aliases, sites);
+  const before = errorRows(c.db);
+  for (const s of [...sites, 'Rivertown Scrap Auto Removal', 'Cash for Junk Cars Rivertown Ltd', 'cash4junkcarsrivertown']) {
+    const got = strategyScope(c.db, s);
+    assert.equal(got.name, 'Lumen Lighting', s);
+    assert.equal(got.project, 'Sam (Rivertown)', s);
+  }
+  const got = await callTool(c.base, 'strategy_get', { brand: 'Rivertown Auto Salvage' });
+  assert.equal(got.isError, false, got.data);
+  assert.equal(got.data.brand, 'Lumen Lighting');
+  assert.match(got.data.read_as, /"Sam \(Rivertown\)" is a project in Lumen Lighting/);
+  assert.equal(errorRows(c.db), before);
+  // projects_list shows them; a near miss names the project by its own name.
+  assert.deepEqual(listProjects(c.db, { brand: 'LL' }).find((p) => p.name === 'Sam (Rivertown)').aliases, sites);
+  assert.throws(() => strategyScope(c.db, 'Rivertown Auto Salvge'), /Closest names: Sam \(Rivertown\) \(project in Lumen Lighting\)/);
+  // An other name already taken by another project or a brand is refused, nothing saved.
+  for (const bad of ['Scrap Car Offers', 'Harbour Coffee', 'scrap-car-marketplace']) {
+    const r = await callTool(c.base, 'project_set', { name: 'Sam (Rivertown)', aliases: [...sites, bad], state: 'changed' });
+    assert.equal(r.isError, true, bad);
+    assert.match(r.data, /Nothing in this update was applied/, bad);
+  }
+  assert.equal(listProjects(c.db, { brand: 'LL' }).find((p) => p.name === 'Sam (Rivertown)').state, '');
+  // [] clears them.
+  const cleared = await callTool(c.base, 'project_set', { name: 'Sam (Rivertown)', aliases: [] });
+  assert.equal(cleared.data.aliases, undefined);
+  assert.throws(() => strategyScope(c.db, 'Rivertown Auto Salvage'), /No brand called/);
+});
+
+test('one shared word is never a closest-name hint unless it is half of both names', async (t) => {
+  const c = await serve(t);
+  await projects(c.tasks, c.db);
+  await c.tasks.create({ brand: 'SC', project: 'Scrap Car Offers', title: 'Work', brief: 'b', start: false });
+  await c.tasks.create({ brand: 'SC', project: 'Agency and marketing team outreach', title: 'Work', brief: 'b', start: false });
+  assert.throws(() => strategyScope(c.db, 'Lakeside Scrap Auto'), (e) => /No brand called/.test(e.message) && !/Scrap Car Offers/.test(e.message));
+  assert.throws(() => strategyScope(c.db, 'The Hollins Team'), (e) => /No brand called/.test(e.message) && !/Agency and marketing team outreach/.test(e.message));
+  assert.throws(() => strategyScope(c.db, 'Northside Real Lighting'), (e) => /No brand called/.test(e.message) && !/Closest names:.*Lumen Lighting/.test(e.message));
+  // A short name that is mostly the shared word still gets its hint.
+  assert.throws(() => strategyScope(c.db, 'Scrap Offer'), /Closest names: .*Scrap Car Offers/);
+});
+
+test("a brand's own web address reads the brand", async (t) => {
+  const c = await serve(t);
+  await projects(c.tasks, c.db);
+  // A project in another brand named like the brand never wins over the brand's own address.
+  await c.tasks.create({ brand: 'SC', project: 'Harbour Coffee', title: 'Work', brief: 'b', start: false });
+  for (const s of ['harbourcoffee.co.uk', 'harbourcoffee.com', 'lumenlighting.ca']) {
+    const got = strategyScope(c.db, s);
+    assert.equal(got.project, undefined, s);
+  }
+  assert.equal(strategyScope(c.db, 'harbourcoffee.co.uk').name, 'Harbour Coffee');
+  assert.equal(strategyScope(c.db, 'lumenlighting.ca').name, 'Lumen Lighting');
+});

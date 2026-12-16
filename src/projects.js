@@ -4,14 +4,15 @@
 // keeps its dates. Projects replaced the reference tags (one way to group, not two); brands and
 // types of work stay tags.
 import { notTest } from './testview.js';
-import { brandTag, cleanTagName, findBrand, findTag, getMeta, setMeta, slugify } from './db.js';
+import { brandAliases, brandTag, cleanTagName, findBrand, findTag, getMeta, nameKey, setMeta, slugify } from './db.js';
 import { GROUP, listStrategies, unknownBrand } from './strategy.js';
-import { isGroupWord } from './lookup.js';
+import { isGroupWord, nameList as namesFrom, projectAliases } from './lookup.js';
 import { appClock, formatter, localeDate } from './clock.js';
 
 export const PROJECT_STATUSES = ['open', 'review', 'finished'];
 export const OTHER = 'Other'; // each brand's catch-all for one-off tasks
 const now = () => Date.now();
+const hasColumn = (db, table, name) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === name);
 
 // Created after the old one-time migration (db.js migrateProjects), which drops any table
 // called projects that it finds next to old project_id columns.
@@ -54,6 +55,9 @@ CREATE INDEX IF NOT EXISTS project_dates_project ON project_dates(project_id, on
 
 export function setupProjects(db) {
   db.exec(PROJECTS_SCHEMA);
+  // A project's other names (the sites, companies or clients it covers): JSON list, set with
+  // project_set aliases, read wherever a project or brand is looked up by name (lookup.js).
+  if (!hasColumn(db, 'projects', 'aliases')) db.exec("ALTER TABLE projects ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]'");
   refsToProjects(db);
 }
 
@@ -224,7 +228,30 @@ export function isDatedSchedule(s) {
 }
 
 // --- Changing a project -----------------------------------------------------------------------
-export function projectSet(db, { name, brand, rename_to, merge_into, ongoing, ends_on, purpose, state, status, result }) {
+export const ALIASES_MAX = 30;
+
+// A project's other names as sent, checked: each one names this project only, never a brand or
+// another project (a name two things answer to would be read as neither).
+function checkAliases(db, p, aliases) {
+  const list = [];
+  for (const a of namesFrom(aliases).map((x) => String(x).replace(/\s+/g, ' ').trim().slice(0, 80))) {
+    if (!nameKey(a) || nameKey(a) === nameKey(p.name) || list.some((x) => nameKey(x) === nameKey(a))) continue;
+    list.push(a);
+  }
+  if (list.length > ALIASES_MAX) throw new Error(`Nothing in this update was applied: aliases has ${list.length} names; the limit is ${ALIASES_MAX}. Keep the sites, companies and clients the project covers. Send it again changed, not the same text.`);
+  for (const a of list) {
+    const brand = findBrand(db, a) || db.prepare('SELECT * FROM brands').all().find((b) => [b.name, b.key, ...brandAliases(b)].some((n) => nameKey(n) === nameKey(a)));
+    if (brand) throw new Error(`Nothing in this update was applied: "${a}" is the brand ${brand.name}'s name, and a brand is read by its own names. Take it out of aliases. Send it again changed, not the same text.`);
+    const other = db
+      .prepare('SELECT * FROM projects WHERE id != ?')
+      .all(p.id)
+      .find((r) => r.slug === slugify(a) || [r.name, ...projectAliases(r)].some((n) => nameKey(n) === nameKey(a)));
+    if (other) throw new Error(`Nothing in this update was applied: "${a}" already names the project "${other.name}". A name goes on one project only: take it out of aliases, or merge the two (merge_into). Send it again changed, not the same text.`);
+  }
+  return list;
+}
+
+export function projectSet(db, { name, brand, rename_to, merge_into, ongoing, ends_on, purpose, state, status, result, aliases }) {
   return db.transaction(() => {
     const b = brand ? findBrand(db, brand) : null;
     if (brand && !b) throw unknownBrand(db, brand);
@@ -244,6 +271,10 @@ export function projectSet(db, { name, brand, rename_to, merge_into, ongoing, en
       if (!target) throw new Error(`No project "${merge_into}" to merge into.`);
       if (target.id === p.id) throw new Error('A project cannot be merged into itself.');
       for (const [table] of Object.values(LINK)) db.prepare(`UPDATE ${table} SET project_id = ? WHERE project_id = ?`).run(target.id, p.id);
+      // Its names stay findable: its name and other names become the target's other names.
+      const kept = [...projectAliases(target)];
+      for (const n of [p.name, ...projectAliases(p)]) if (nameKey(n) !== nameKey(target.name) && !kept.some((k) => nameKey(k) === nameKey(n)) && p.name !== OTHER) kept.push(n);
+      db.prepare('UPDATE projects SET aliases = ? WHERE id = ?').run(JSON.stringify(kept.slice(0, ALIASES_MAX)), target.id);
       db.prepare('UPDATE project_dates SET project_id = ? WHERE project_id = ?').run(target.id, p.id);
       // What its processes knew: links move; a process switched on or off keeps the target's own setting.
       db.prepare('UPDATE step_links SET project_id = ? WHERE project_id = ?').run(target.id, p.id);
@@ -279,6 +310,7 @@ export function projectSet(db, { name, brand, rename_to, merge_into, ongoing, en
       if (s === 'open') set.finished_at = null;
     }
     if (result != null) set.result = String(result).trim().slice(0, 1000);
+    if (aliases != null) set.aliases = JSON.stringify(checkAliases(db, { ...p, name: set.name || p.name }, aliases));
     const keys = Object.keys(set);
     if (keys.length) db.prepare(`UPDATE projects SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => set[k]), now(), p.id);
     return { ...projectInfo(db, p.id), ...(created ? { created: true } : {}), ...(set.status === 'review' && p.status !== 'review' ? { sent_for_review: true } : {}) };
@@ -309,6 +341,7 @@ export function projectInfo(db, id) {
     brand: p.brand_name,
     kind: p.ongoing ? 'ongoing' : 'time-bound',
     ...(p.ends_on ? { ends_on: p.ends_on } : {}),
+    ...(projectAliases(p).length ? { aliases: projectAliases(p) } : {}),
     purpose: p.purpose,
     state: p.state,
     status: p.status,
