@@ -1,0 +1,83 @@
+/* global document, innerHeight */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { chromium } from 'playwright-core';
+import { createApp } from '../src/server.js';
+import { quiet, setup } from './helpers.js';
+
+// A tall decision card (a long context with a big copy box, "Show all" and "Earlier summaries"
+// open) must never take the whole task page: the conversation keeps a strip of the screen (on desktop
+// about a third, at most 280px; on a phone the last few lines) so it can always be seen and scrolled, the message box stays fully in view, and
+// a copy box in the folded context shows a short preview, not its full 320px. Real app, real
+// stylesheet, in Chrome at desktop and phone sizes, with the phone keyboard up too.
+
+const CHROME = '/usr/bin/google-chrome';
+const PHONE = { deviceScaleFactor: 1, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36' };
+const SCREENS = [
+  { name: 'desktop-1440x900', context: { viewport: { width: 1440, height: 900 } } },
+  { name: 'desktop-1280x720', context: { viewport: { width: 1280, height: 720 } } },
+  { name: 'phone-412x915', context: { viewport: { width: 412, height: 915 }, ...PHONE } },
+  { name: 'phone-412x500-keyboard', context: { viewport: { width: 412, height: 500 }, ...PHONE } },
+];
+
+const BRIEF = Array.from({ length: 60 }, (_, i) => `${i + 1}. Step ${i + 1} of the brief: change the page title and check it on the live site.`).join('\n');
+const CONTEXT = `Checked again this morning: nothing clashes.\n\n\`\`\`Brief for the builder\n${BRIEF}\n\`\`\`\n\n${'Before sending, let the builder finish its current changes first. '.repeat(12)}\n\nOld links keep working.`;
+
+test('a tall decision card never hides the conversation, at desktop and phone sizes', { timeout: 180000, skip: !fs.existsSync(CHROME) && 'no Chrome' }, async (t) => {
+  const ctx = setup();
+  t.after(() => ctx.tasks.stop());
+  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, mcpToken: 'secret', log: quiet });
+  const server = await new Promise((r) => {
+    const s = app.listen(0, '127.0.0.1', () => r(s));
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const tk = await ctx.tasks.create({ brand: 'SC', title: 'Search review of the site: quick wins', brief: 'b', start: false });
+  for (let i = 1; i <= 10; i++) ctx.tasks.update(tk.ref, { summary: `Brief checked again, round ${i}: no clashes, old addresses will redirect.` });
+  ctx.tasks.update(tk.ref, { status: 'needs_you', needs: 'Paste the brief below to the builder once its current changes are done, then tap Done', context: CONTEXT, options: ['Done', 'Change the brief'] });
+
+  const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+  t.after(() => browser.close());
+  const faults = [];
+  for (const sc of SCREENS) {
+    const c = await browser.newContext(sc.context);
+    const page = await c.newPage();
+    await page.goto(`${base}/t/${tk.ref}`, { waitUntil: 'networkidle' });
+    for (const state of ['folded', 'open']) {
+      if (state === 'open') {
+        await page.evaluate(() => {
+          document.querySelector('.task-top [data-ctx-toggle]').click();
+          document.querySelector('.task-top .sum-log').open = true;
+        });
+        await page.waitForTimeout(200);
+      }
+      const m = await page.evaluate(() => {
+        const h = (s) => document.querySelector(s).getBoundingClientRect();
+        return {
+          task: h('.task').height,
+          top: h('.task-top').height,
+          topFull: document.querySelector('.task-top').scrollHeight,
+          chat: h('.task-scroll').height,
+          composerBottom: h('.task .composer').bottom,
+          copy: h('.task-top .copy-text').height,
+          vh: innerHeight,
+          open: !!document.querySelector('.task-top .context.all') && document.querySelector('.task-top .sum-log').open,
+        };
+      });
+      const what = `${sc.name} ${state}`;
+      if (state === 'open' && !m.open) faults.push(`${what}: Show all / Earlier summaries did not open`);
+      if (state === 'open' && m.topFull <= m.top) faults.push(`${what}: the card was not tall enough to test (${m.topFull}px)`);
+      const want = (sc.name.startsWith('phone') ? Math.min(0.15 * m.task, 140) : Math.min(0.3 * m.task, 280)) - 1;
+      if (m.chat < want) faults.push(`${what}: conversation only ${Math.round(m.chat)}px tall (wants ${Math.round(want)}px)`);
+      if (m.composerBottom > m.vh + 1) faults.push(`${what}: message box runs off the screen`);
+      if (m.top < 0.25 * m.task) faults.push(`${what}: card squeezed to ${Math.round(m.top)}px`);
+      if (state === 'folded' && m.copy > 145) faults.push(`${what}: copy box ${Math.round(m.copy)}px tall in the folded card`);
+    }
+    await c.close();
+  }
+  assert.deepEqual(faults, []);
+});

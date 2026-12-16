@@ -653,7 +653,10 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 .task-top .answer { margin-top: 8px; }
 .task-top .answer .btn { flex: 1 1 120px; min-height: 40px; padding: 6px 12px; }
 
-.task-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column-reverse; overscroll-behavior: contain; }
+/* However tall the card above it grows, the conversation keeps a strip of the screen and the card scrolls
+   in the space left: on a phone the last few lines (the card's answer buttons come first there), on desktop
+   about a third (below). */
+.task-scroll { flex: 1; min-height: min(15%, 140px); overflow-y: auto; display: flex; flex-direction: column-reverse; overscroll-behavior: contain; }
 .task-flow { padding: 16px; }
 .jump-wrap { position: relative; height: 0; flex: none; }
 .jump { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 4px; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); box-shadow: var(--shadow); color: var(--ink-2); font-size: 14px; font-weight: 600; cursor: pointer; z-index: 3; }
@@ -857,6 +860,7 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
   .p-run .col-wide { overflow: hidden; padding: 0; }
   .task-top, .task-flow, .task .composer { padding-left: max(40px, calc((100% - 820px) / 2)); padding-right: max(40px, calc((100% - 820px) / 2)); }
   .task-top { padding-top: 14px; padding-bottom: 14px; flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .task-scroll { min-height: min(30%, 280px); }
   .task-head .crumb { display: flex; }
   .task-head   .task-flow { padding-top: 22px; padding-bottom: 22px; }
   .task .composer { padding-top: 12px; padding-bottom: 18px; background: var(--surface); }
@@ -1740,6 +1744,8 @@ body.viewing .fbt-tab { display: none !important; }
 .copy-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .copy-btn.done { color: var(--primary); border-color: var(--primary); }
 .copy-text { margin: 0; padding: 10px 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 13.5px/1.5 var(--mono); color: var(--ink); user-select: text; }
+/* A card's folded context shows a short preview, so a copy box in it shows six lines (it scrolls; Copy takes it all). */
+.task-top .context:not(.all) .copy-text { max-height: calc(9em + 20px); }
 @media (pointer: coarse) { .copy-btn { min-height: 40px; padding: 6px 14px; } }
 
 /* Voice calls: the Call button in a task's header, the call bar, and each call in the conversation. */
