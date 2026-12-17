@@ -101,7 +101,7 @@ const text = (a, have, k) => {
   if (a[k] == null) return k === 'title' || k === 'name' ? String(have?.[k] ?? '').trim() : have?.[k] ?? '';
   const v = a[k];
   const t = String(v).trim();
-  if (t.length > GOAL_TEXT_MAX[k]) throw new Error(`${k} is ${t.length.toLocaleString('en-GB')} characters; the limit is ${GOAL_TEXT_MAX[k]}. Keep it to one plain line. Nothing was saved.`);
+  if (t.length > GOAL_TEXT_MAX[k]) throw new Error(`${k} is ${t.length.toLocaleString('en-GB')} characters; the limit is ${GOAL_TEXT_MAX[k].toLocaleString('en-GB')}: cut at least ${(t.length - GOAL_TEXT_MAX[k]).toLocaleString('en-GB')} characters. Keep it to one short plain line; detail belongs in the task or the source itself. Nothing was saved. Send it again shortened, not the same text.`);
   return k === 'title' || k === 'name' ? t : String(v);
 };
 

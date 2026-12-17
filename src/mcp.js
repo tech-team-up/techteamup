@@ -14,7 +14,7 @@ import { addJob } from './cronsync.js';
 import { FUNCTIONS, listProcesses, mainWho, processLink, processRun, processSet, whoChoices } from './processes.js';
 import { closestNames, isGroupWord, lookupProject, nameList } from './lookup.js';
 import { brandNames, getStrategy, listStrategies, PART_MAX, PROJECT_NOT_BRAND, RULE_MAX, setRule, setStrategy, STEP_MAX, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand } from './strategy.js';
-import { goalLabel, goalSet, GOAL_STATUSES, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
+import { GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
 import { appClock } from './clock.js';
 import { canSee, findPerson, isAdmin, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
 import { runKey } from './runscope.js';
@@ -677,24 +677,26 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
   }));
 
   const goalWorkspace = (brand) => strategyScope(db, brand, { write: true });
+  // Each text a goal or scorecard number takes is one short line, limited by GOAL_TEXT_MAX: say so.
+  const most = (k) => `at most ${GOAL_TEXT_MAX[k].toLocaleString('en-GB')} characters`;
   server.registerTool('goal_set', {
-    description: `Make, change or remove a goal of a workspace (or the group): part of its strategy, top down. 3 years (1-3 goals), this year (2-4), this quarter (3-5), each measurable and dated: a quarter goal is part_of a year goal and a year goal part_of a 3-year goal. Every task and routine is linked to the goal it serves (task_create/task_update/task_type_set goal). Change a goal by id with only the fields that change, e.g. its current figure (current) when it is measured; status met/missed/dropped when its date comes. Figures must come from a real source (name it in baseline_source / source), never invented. Removing one unlinks the work linked to it.`,
+    description: `Make, change or remove a goal of a workspace (or the group): part of its strategy, top down. 3 years (1-3 goals), this year (2-4), this quarter (3-5), each measurable and dated: a quarter goal is part_of a year goal and a year goal part_of a 3-year goal. Every task and routine is linked to the goal it serves (task_create/task_update/task_type_set goal). Change a goal by id with only the fields that change, e.g. its current figure (current) when it is measured; status met/missed/dropped when its date comes. Figures must come from a real source (name it in baseline_source / source), never invented. Removing one unlinks the work linked to it. Each text is one short plain line, within the limit its field states; detail belongs in the task, not here.`,
     inputSchema: {
       brand: z.string().describe(`The workspace: one of ${brandNames(db).join(', ')} (name or key), or "group"`),
       id: z.number().optional().describe('The goal to change or remove; left out = a new goal'),
       horizon: z.enum(HORIZONS).optional().describe('3y, 1y or quarter (required for a new goal)'),
-      title: z.string().optional().describe('The goal in a short plain line, e.g. "40 orders a month"'),
-      measure: z.string().optional().describe('What is counted and where, e.g. "Paid Woo orders in the month"'),
-      unit: z.string().optional().describe('e.g. "orders", "£", "%"'),
+      title: z.string().optional().describe(`The goal in a short plain line, e.g. "40 orders a month", ${most('title')}`),
+      measure: z.string().optional().describe(`What is counted and where, e.g. "Paid Woo orders in the month", one plain line ${most('measure')}`),
+      unit: z.string().optional().describe(`e.g. "orders", "£", "%", ${most('unit')}`),
       baseline: z.union([z.number(), z.string()]).nullable().optional().describe('Where it stood when set, from a real source; null when there is no baseline yet'),
-      baseline_source: z.string().optional(),
+      baseline_source: z.string().optional().describe(`Where the baseline figure was read from (the report, page or query), one plain line ${most('baseline_source')}`),
       target: z.union([z.number(), z.string()]).nullable().optional(),
       current: z.union([z.number(), z.string()]).nullable().optional().describe('Its figure now, from a real source (the weekly scorecard check sets it)'),
-      source: z.string().optional().describe('Where the current figure is read from'),
+      source: z.string().optional().describe(`Where the current figure is read from (the report, page or query), one plain line ${most('source')}`),
       due_on: z.string().nullable().optional().describe('YYYY-MM-DD'),
       part_of: z.number().nullable().optional().describe('The id of the longer goal it serves'),
       status: z.enum(GOAL_STATUSES).optional(),
-      basis: z.string().optional().describe('Why this target: the plan, a stated aim, a growth rate'),
+      basis: z.string().optional().describe(`Why this target: the plan, a stated aim, a growth rate, ${most('basis')}`),
       remove: z.boolean().optional(),
     },
   }, wrap('goal_set', (a) => {
@@ -705,16 +707,16 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
   }));
 
   server.registerTool('scorecard_set', {
-    description: `Make, change or remove a number on a workspace's scorecard: the few numbers checked weekly that lead to its goals (e.g. enquiries a week, orders, organic visits). Change one by id with only what changes (current with as_of each week). Figures come from a real source, named in source.`,
+    description: `Make, change or remove a number on a workspace's scorecard: the few numbers checked weekly that lead to its goals (e.g. enquiries a week, orders, organic visits). Change one by id with only what changes (current with as_of each week). Figures come from a real source, named in source. Each text is one short plain line, within the limit its field states; how the figure is worked out in detail belongs in the routine's brief, not here.`,
     inputSchema: {
       brand: z.string().describe(`The workspace: one of ${brandNames(db).join(', ')} (name or key), or "group"`),
       id: z.number().optional().describe('The number to change or remove; left out = a new one'),
-      name: z.string().optional(),
-      unit: z.string().optional(),
+      name: z.string().optional().describe(`The number in a short plain line, e.g. "Enquiries a week", ${most('name')} (required for a new one)`),
+      unit: z.string().optional().describe(`e.g. "enquiries", "£", "%", ${most('unit')}`),
       target: z.union([z.number(), z.string()]).nullable().optional(),
       current: z.union([z.number(), z.string()]).nullable().optional(),
       as_of: z.string().optional().describe('YYYY-MM-DD the current figure is for (default today when current is given)'),
-      source: z.string().optional(),
+      source: z.string().optional().describe(`Where the figure is read from (the report, page or query), one plain line ${most('source')}`),
       goal: z.number().nullable().optional().describe('The goal it leads to (id)'),
       remove: z.boolean().optional(),
     },
