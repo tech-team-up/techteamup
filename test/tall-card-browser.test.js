@@ -9,7 +9,8 @@ import { pageSettled, quiet, setup } from './helpers.js';
 // A tall decision card (a long context with a big copy box, "Show all" and "Earlier summaries"
 // open) must never take the whole task page: the conversation keeps a strip of the screen (on desktop
 // about a third, at most 280px; on a phone the last few lines) so it can always be seen and scrolled, the message box stays fully in view, and
-// a copy box in the folded context shows a short preview, not its full 320px. Real app, real
+// a copy box in the folded context opens at its standard most (about 16 lines on a desktop, 12 on a
+// phone, never more than 60% / 50% of the screen), never the whole long text; its handle drags it. Real app, real
 // stylesheet, in Chrome at desktop and phone sizes, with the phone keyboard up too.
 
 const CHROME = '/usr/bin/google-chrome';
@@ -77,7 +78,8 @@ test('a tall decision card never hides the conversation, at desktop and phone si
       if (m.chat < want) faults.push(`${what}: conversation only ${Math.round(m.chat)}px tall (wants ${Math.round(want)}px)`);
       if (m.composerBottom > m.vh + 1) faults.push(`${what}: message box runs off the screen`);
       if (m.top < 0.25 * m.task) faults.push(`${what}: card squeezed to ${Math.round(m.top)}px`);
-      if (state === 'folded' && m.copy > 145) faults.push(`${what}: copy box ${Math.round(m.copy)}px tall in the folded card`);
+      const copyMost = sc.name.startsWith('phone') ? Math.min(18 * 13.5 + 20, 0.5 * m.vh) : Math.min(24 * 13.5 + 20, 0.6 * m.vh);
+      if (state === 'folded' && m.copy > copyMost + 1) faults.push(`${what}: copy box ${Math.round(m.copy)}px tall in the folded card (most ${Math.round(copyMost)}px)`);
     }
     await c.close();
   }

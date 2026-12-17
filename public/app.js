@@ -17,10 +17,12 @@ import { initTapGuard, jolt } from './tapguard.js';
 import { initLiveType } from './livetype.js';
 import { searchClosesOnPop } from './search.js';
 import { tickProgress } from './progress.js';
+import { initCopyGrip } from './copygrip.js';
 
 // Decision buttons ignore a tap that lands while they have just moved or changed.
 initTapGuard();
 initLiveType();
+initCopyGrip();
 
 // Links to other websites open in a new tab, ours stay in the same tab.
 installExternalLinks(['techteamup.com']);

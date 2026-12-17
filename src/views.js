@@ -132,9 +132,16 @@ export function richText(s, resolve = null) {
   return out + richFiles(text.slice(i), resolve);
 }
 // A block of text to copy: its name (if any), a Copy button and the text exactly as written.
+// A box with more than a few lines (an email, a message) has a handle under it to drag it
+// taller or shorter (public/copygrip.js); a code or an address doesn't need one.
+export const copyResizable = (body) => {
+  const s = String(body ?? '');
+  return s.split('\n').length > 4 || s.length > 280;
+};
 export function copyBox(body, label = '') {
   const name = noRefsText(label).trim();
-  return `<div class="copybox"><div class="copy-head">${name ? `<span class="copy-name">${esc(name)}</span>` : ''}<button type="button" class="copy-btn" data-copy aria-label="Copy${name ? ` ${esc(name)}` : ''}">${I.copy}<span>Copy</span></button></div><pre class="copy-text">${esc(body)}</pre></div>`;
+  const grip = copyResizable(body) ? '<div class="copy-grip" role="separator" aria-orientation="horizontal" aria-label="Drag to make the box taller or shorter" title="Drag to resize. Double-click to show it all" tabindex="0"></div>' : '';
+  return `<div class="copybox"><div class="copy-head">${name ? `<span class="copy-name">${esc(name)}</span>` : ''}<button type="button" class="copy-btn" data-copy aria-label="Copy${name ? ` ${esc(name)}` : ''}">${I.copy}<span>Copy</span></button></div><pre class="copy-text">${esc(body)}</pre>${grip}</div>`;
 }
 function richFiles(text, resolve) {
   const spans = resolve ? fileSpans(text, { appBase: names.baseUrl }) : [];
@@ -689,7 +696,7 @@ export const THEMES = [['system', 'Match my device'], ['light', 'Light'], ['dark
 
 // Sets the saved theme before first paint, so the page never flashes the wrong one. The page's one
 // inline script: it carries this response's nonce (csp.js), the only way an inline script runs.
-export const themeBoot = () => `<script${nonceAttr()}>try{var t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;if(localStorage.getItem('side')==='hidden')document.documentElement.dataset.side='hidden';var r=document.documentElement.style,sw=+localStorage.getItem('sideW'),lw=+localStorage.getItem('listW');if(sw)r.setProperty('--side-w',Math.min(360,Math.max(200,sw))+'px');if(lw)r.setProperty('--list-w',Math.max(320,Math.min(lw,innerWidth-(sw||248)-480))+'px')}catch(e){}</script>`;
+export const themeBoot = () => `<script${nonceAttr()}>try{var t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;if(localStorage.getItem('side')==='hidden')document.documentElement.dataset.side='hidden';var r=document.documentElement.style,sw=+localStorage.getItem('sideW'),lw=+localStorage.getItem('listW');if(sw)r.setProperty('--side-w',Math.min(360,Math.max(200,sw))+'px');if(lw)r.setProperty('--list-w',Math.max(320,Math.min(lw,innerWidth-(sw||248)-480))+'px');var ch=+localStorage.getItem('copyH');if(ch)r.setProperty('--copy-h',Math.min(4000,Math.max(60,ch))+'px')}catch(e){}</script>`;
 
 // Page frame. Desktop: sidebar | list | open task (or sidebar | wide page).
 // Phone: top bar (+ brand chips on list pages), then one column.

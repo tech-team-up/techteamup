@@ -1743,10 +1743,17 @@ body.viewing .fbt-tab { display: none !important; }
 .copy-btn:hover { border-color: var(--muted); }
 .copy-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .copy-btn.done { color: var(--primary); border-color: var(--primary); }
-.copy-text { margin: 0; padding: 10px 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 13.5px/1.5 var(--mono); color: var(--ink); user-select: text; }
-/* A card's folded context shows a short preview, so a copy box in it shows six lines (it scrolls; Copy takes it all). */
-.task-top .context:not(.all) .copy-text { max-height: calc(9em + 20px); }
-@media (pointer: coarse) { .copy-btn { min-height: 40px; padding: 6px 14px; } }
+/* Its height is a most: about 16 lines (12 on a phone), or whatever the owner last dragged it to
+   (--copy-h, one setting for every copy box); a shorter text shows in full. */
+.copy-text { margin: 0; padding: 10px 12px; max-height: var(--copy-h, min(calc(24em + 20px), 60vh)); overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; word-break: break-word; font: 13.5px/1.5 var(--mono); color: var(--ink); user-select: text; }
+@media (max-width: 1099px) { .copy-text { max-height: var(--copy-h, min(calc(18em + 20px), 50vh)); } }
+/* The handle under a longer box: drag it (mouse or finger) to make the box taller or shorter. */
+.copy-grip { display: flex; align-items: center; justify-content: center; height: 16px; border-top: 1px solid var(--line); cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; outline-offset: -2px; }
+.copy-grip::before { content: ''; width: 40px; height: 4px; border-radius: 2px; background: var(--muted); transition: background 0.15s; }
+.copy-grip:hover { background: var(--line-2); }
+.copy-grip:hover::before, .copy-grip:focus-visible::before, .copybox.resizing .copy-grip::before { background: var(--ink-2); }
+.copybox.resizing .copy-text { user-select: none; }
+@media (pointer: coarse) { .copy-btn { min-height: 40px; padding: 6px 14px; } .copy-grip { height: 32px; } .copy-grip::before { width: 48px; height: 5px; } }
 
 /* Voice calls: the Call button in a task's header, the call bar, and each call in the conversation. */
 .call-btn { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }

@@ -8,7 +8,7 @@
 // bar and state off the screen while the microphone ran on.
 // acting: a decision form whose tap is on its way: it keeps the state the page gave it
 // (buttons off) until the answer is back, so a refresh can't hand the same buttons back meanwhile.
-const OWN_CLASSES = ['sel', 'all', 'up', 'more', 'long', 'can-send', 'has-files', 'dropping', 'sending', 'recording', 'has-mic', 'uploading', 'acting'];
+const OWN_CLASSES = ['sel', 'all', 'up', 'more', 'long', 'can-send', 'has-files', 'dropping', 'sending', 'recording', 'has-mic', 'uploading', 'acting', 'resizing'];
 // Attributes the page adds itself (the server never sends inline styles; the page sizes decision boxes).
 const OWN_ATTRS = ['data-fade', 'style', 'aria-expanded'];
 

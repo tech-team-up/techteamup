@@ -1,11 +1,11 @@
-/* global document, getComputedStyle */
+/* global document, getComputedStyle, scrollY */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
-import { copyBox, plainText, richText, taskTop } from '../src/views.js';
+import { copyBox, plainText, richText, taskTop, themeBoot } from '../src/views.js';
 import { clickToggles } from '../public/context.js';
 
 // Anything the owner may copy and paste (a WhatsApp message, an email body, a code)
@@ -91,4 +91,95 @@ test('the copy box sits inside the decision card, its button in view, at every w
     for (const f of found) faults.push(`${w}px: ${f}`);
   }
   assert.deepEqual(faults, []);
+});
+
+// The email box on a card can be dragged taller or shorter (mouse or finger), and opens at the
+// height last chosen. Short texts (a code, an address) have no handle.
+const EMAIL = ['Hi Sam,', '', 'Thanks. Your new wording for point 4 is in the report and the old photo is out. The last edit had lost the line about the delivery window, so I have put that back and tidied the formatting to match the rest of the report.', '', 'Here is the link:', 'https://example.com/report/42', '', 'Have a look and tell me if anything else wants changing.', '', 'Alex'].join('\n');
+const LONG = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of a long email body that goes on.`).join('\n');
+
+test('a box of a few lines has a drag handle; a code or an address has none', () => {
+  assert.match(copyBox(EMAIL, 'Email to Sam'), /<\/pre><div class="copy-grip" role="separator"[^>]*tabindex="0"><\/div><\/div>$/);
+  assert.ok(!copyBox('482 913').includes('copy-grip'));
+  assert.ok(!copyBox('Town Hall\nLeeds\nLS1 1UR').includes('copy-grip'));
+  assert.ok(copyBox('x'.repeat(400)).includes('copy-grip'), 'one long paragraph gets one too');
+});
+
+test('drag the handle to resize the email box, on a desktop and with a finger on a phone', { timeout: 120000 }, async (t) => {
+  const grip = fs.readFileSync(path.join(root, 'public/copygrip.js'), 'utf8');
+  const ctx = `Email ready.\n\n\`\`\`Long one\n${LONG}\n\`\`\`\n\nThen:\n\n\`\`\`Email to Sam\n${EMAIL}\n\`\`\``;
+  const task = { ref: 'HC-2', title: 'Send Sam the link', status: 'needs_you', needs: 'Send Sam the link?', summary: 'Report amended.', context: ctx, tags: [], priority: 'normal', updated_at: Date.now() };
+  const html = `<!doctype html><html><head><meta charset="utf-8">${themeBoot().replace(/ nonce="[^"]*"/, '')}<style>${css}</style></head><body class="p-task"><main class="task"><div class="task-top">${taskTop(task, { running: false, options: [] })}</div></main><script type="module">${grip}\ninitCopyGrip();</script></body></html>`;
+  const browser = await chromium.launch({ executablePath: CHROME });
+  t.after(() => browser.close());
+  const open = async (opts) => {
+    const context = await browser.newContext(opts);
+    await context.route('http://ttu.test/**', (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const page = await context.newPage();
+    await page.goto('http://ttu.test/t/HC-2');
+    return page;
+  };
+  const sizes = (page) => page.evaluate(() => [...document.querySelectorAll('.copy-text')].map((p) => ({ h: p.getBoundingClientRect().height, full: p.scrollHeight <= p.clientHeight + 1 })));
+
+  // Desktop: the email shows in full at the standard height; the long one scrolls.
+  const page = await open({ viewport: { width: 1440, height: 900 } });
+  let [long, email] = await sizes(page);
+  assert.ok(email.full, 'a short email shows in full without scrolling');
+  assert.ok(!long.full && long.h > 300, `the long one opens about 16 lines tall (${long.h})`);
+  // Drag the long one's handle down 200px with the mouse.
+  const handle = page.locator('.copybox').nth(0).locator('.copy-grip');
+  let b = await handle.boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 100, { steps: 5 });
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 200, { steps: 5 });
+  await page.mouse.up();
+  const after = (await sizes(page))[0].h;
+  assert.ok(Math.abs(after - (long.h + 200)) < 4, `dragged 200px taller (${long.h} -> ${after})`);
+  const saved = await page.evaluate(() => localStorage.getItem('copyH'));
+  assert.equal(Number(saved), Math.round(after));
+  // Up again, shorter than it started.
+  b = await handle.boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 - 400, { steps: 8 });
+  await page.mouse.up();
+  assert.ok((await sizes(page))[0].h < long.h - 100, 'dragged shorter');
+  // Double-click shows it all; again goes back to standard.
+  await handle.dblclick();
+  assert.ok((await sizes(page))[0].full, 'double-click shows the whole text');
+  await handle.dblclick();
+  assert.ok(Math.abs((await sizes(page))[0].h - long.h) < 2, 'double-click again: standard height');
+  // The height chosen is kept for the next page (themeBoot, before first paint).
+  b = await handle.boundingBox();
+  await page.mouse.move(b.x + 5, b.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 5, b.y + 155, { steps: 5 });
+  await page.mouse.up();
+  const chosen = (await sizes(page))[0].h;
+  await page.reload();
+  assert.ok(Math.abs((await sizes(page))[0].h - chosen) < 2, 'the next page opens at the chosen height');
+  // A click on the handle never opens or shuts the card's context.
+  const was = await page.evaluate(() => document.querySelector('.context').className);
+  await handle.click();
+  assert.equal(await page.evaluate(() => document.querySelector('.context').className), was);
+
+  // Phone (Pixel 9 Pro XL size, touch): a finger drag on the handle resizes, the page doesn't scroll.
+  const phone = await open({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  [long] = await sizes(phone);
+  assert.ok(long.h > 200 && long.h < 460, `phone opens about 12 lines (${long.h})`);
+  const ph = phone.locator('.copybox').nth(0).locator('.copy-grip');
+  await ph.scrollIntoViewIfNeeded();
+  b = await ph.boundingBox();
+  assert.ok(b.height >= 31, `handle is big enough for a finger (${b.height})`);
+  const cdp = await phone.context().newCDPSession(phone);
+  const x = b.x + b.width / 2;
+  const y0 = b.y + b.height / 2;
+  const scroll0 = await phone.evaluate(() => scrollY);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
+  for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y0 + i * 15 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  const ph2 = (await sizes(phone))[0].h;
+  assert.ok(Math.abs(ph2 - (long.h + 150)) < 6, `finger dragged it 150px taller (${long.h} -> ${ph2})`);
+  assert.equal(await phone.evaluate(() => scrollY), scroll0, 'the page did not scroll under the finger');
 });
