@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getTask, importSeed, listTasks, nextRef, findBrand } from '../src/db.js';
 import { createTaskService } from '../src/tasks.js';
-import { quiet, seed, setup, until, settling, WAIT } from './helpers.js';
+import { WAIT, kept, quiet, seed, settling, setup, until } from './helpers.js';
 
 test('seed imports once with brands, tags and all its routines', () => {
   const { db } = setup();
@@ -145,7 +145,7 @@ test('when the assistant cannot take a message yet, it is answered as queued at 
   let refuse;
   adapter.startRun = () => new Promise((_, no) => (refuse = no));
   const t0 = Date.now();
-  const r = await tasks.message('SC-1', 'hello');
+  const r = await kept(tasks.message('SC-1', 'hello')); // the start is held: only the reply timer settles it
   assert.equal(r.queued, true);
   assert.ok(Date.now() - t0 < 1000);
   assert.deepEqual(tasks.queuedFor(getTask(db, 'SC-1').id).map((q) => q.text), ['hello']);

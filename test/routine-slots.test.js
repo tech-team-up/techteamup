@@ -418,26 +418,41 @@ test('a free slot goes to nobody over their share: tasks at theirs wait while a 
 // A routine run waiting here for a slot holds its request open for up to 25 s, so one is
 // open almost all the time. Waiting, it does nothing: a freeze then was background work (or
 // another request), and naming the wait hid the real cause.
-const busy = (ms) => {
-  const end = Date.now() + ms;
-  while (Date.now() < end);
-};
-
 test('a freeze while a routine run waits for a slot is not blamed on the wait', async (t) => {
   const recorded = [];
-  const stalls = createStallWatch({ record: (e) => recorded.push(e) });
+  // The watch's clock and the process's CPU use are fed in: the freeze it finds is exactly the one made
+  // here, background work holding the thread 1.3 s, whatever else the host is doing. (A real busy loop
+  // measured the host as well: preempted on a busy machine it read as a wait, not work, and a slow
+  // moment of the host's own could add a second freeze.) The request, its wait and the watch's timer
+  // are the real ones.
+  let clock = 1_000_000;
+  let cpu = 0;
+  const stalls = createStallWatch({ record: (e) => recorded.push(e), now: () => clock, resources: () => ({ cpu, majflt: 0, invol: 0, vol: 0 }), pressure: () => ({}) });
   t.after(() => stalls.stop());
+  const LATER = 'cron_c0ffee12ab34_20261029_163001';
+  let parked;
+  const isParked = new Promise((r) => (parked = r));
+  const idleWhile = stalls.idleWhile;
+  stalls.idleWhile = (req, wait) => {
+    const out = idleWhile(req, wait);
+    if (req.body?.session_id === LATER) parked();
+    return out;
+  };
   const { post } = await serve(t, { limit: 1, stalls });
   assert.equal((await (await post('/api/slots/routine', { session_id: 'cron_c0ffee12ab34_20261029_160001' })).json()).admitted, true);
   stalls.start();
-  const waiting = post('/api/slots/routine', { session_id: 'cron_c0ffee12ab34_20261029_163001', wait_s: 3 }).then((r) => r.json());
-  await tick(300);
-  busy(1300); // background work holding the thread while the run waits
-  await tick(400);
+  const waiting = post('/api/slots/routine', { session_id: LATER, wait_s: 3 }).then((r) => r.json());
+  // The later run is waiting for a slot (a wait the app no longer marks ends the test here, not hangs it).
+  await Promise.race([isParked, waiting.then(() => assert.fail('the waiting run was never marked as waiting'))]);
+  // The thread held 1.3 s past the watch's next tick (every 250 ms), working the whole time.
+  clock += 250 + 1300;
+  cpu += 1300;
+  await until(() => recorded.length > 0);
+  await tick(600); // a few more of the watch's ticks: nothing else is recorded
   assert.equal(recorded.length, 1, JSON.stringify(recorded));
   assert.equal(recorded[0].where, 'background');
   assert.deepEqual(recorded[0].detail.pages, [], 'the waiting routine run is never named');
-  assert.match(recorded[0].message, /^Server froze for 1\.\d s \(background work, no page request open\)$/);
+  assert.match(recorded[0].message, /^Server froze for 1\.3 s \(background work, no page request open\)$/);
   assert.equal((await waiting).admitted, false);
 });
 

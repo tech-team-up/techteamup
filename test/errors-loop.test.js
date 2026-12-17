@@ -23,7 +23,10 @@ const busy = (ms) => {
 
 test('a page that holds the server for over a second is recorded as a freeze of that page', async (t) => {
   const recorded = [];
-  const stalls = createStallWatch({ record: (e) => recorded.push(e) });
+  // The thread's CPU is read as the wall clock: the page's busy loop is all work. On a host busy
+  // enough to stretch 1.3 s of work to 6.6 s, the real reading rightly said "waiting, not working",
+  // which is the watch's other wording, not what this test is about (which page is blamed).
+  const stalls = createStallWatch({ record: (e) => recorded.push(e), resources: () => ({ cpu: performance.now(), majflt: 0, invol: 0, vol: 0 }) });
   const app = express();
   app.use(stalls.middleware);
   app.get('/events', (req, res) => res.write('data: {}\n\n')); // a live stream left open

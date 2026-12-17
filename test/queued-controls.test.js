@@ -5,7 +5,7 @@ import { createTaskService } from '../src/tasks.js';
 import { parseTranscript, steerText } from '../src/timeline.js';
 import { queueHtml, threadHtml } from '../src/views.js';
 import { labelSends, sendsFor } from '../src/sends.js';
-import { quiet, setup, settling, tick, until, WAIT } from './helpers.js';
+import { kept, quiet, setup, settling, tick, until, WAIT } from './helpers.js';
 
 // A queued message can be edited, cancelled, or sent into the going run at once.
 
@@ -182,7 +182,7 @@ test('an edit while the start only waits for a run slot calls the wait off and t
     if (tried.length > 1) return start(a);
     return new Promise((_, no) => a.signal.addEventListener('abort', () => no(Object.assign(new Error('stopped while waiting'), { name: 'AbortError' }))));
   };
-  assert.equal((await tasks.message('SC-1', 'old words')).queued, true);
+  assert.equal((await kept(tasks.message('SC-1', 'old words'))).queued, true); // the start waits in the gate
   const id = tasks.queuedFor(getTask(db, 'SC-1').id)[0].id;
   tasks.editQueued('SC-1', id, 'new words');
   await until(() => adapter.runs.length === 1);
@@ -202,11 +202,17 @@ test('an edit once the start request is on its way is refused, so old words neve
     a.onSend?.(true);
     return new Promise((r) => (go = r)).then(() => start(a));
   };
-  await tasks.message('SC-1', 'words');
+  // The message answers "queued" after quickMs on a timer that never holds the app open, so it is
+  // not awaited until the start is let go: awaited alone, with nothing else going in the test, only
+  // that timer was left and the test was cancelled (it passed only while an earlier test's timers
+  // happened to still be alive). The edit is tried once the start request is really on its way.
+  const said = tasks.message('SC-1', 'words');
+  await until(() => go);
   const id = tasks.queuedFor(getTask(db, 'SC-1').id)[0].id;
   assert.throws(() => tasks.editQueued('SC-1', id, 'changed'), (e) => e.status === 409 && e.sent);
   assert.throws(() => tasks.cancelQueued('SC-1', id), (e) => e.status === 409);
   go();
+  assert.equal((await said).ref, 'SC-1');
   await until(() => adapter.runs.length === 1);
   assert.equal(adapter.runs[0].input, 'words');
 });

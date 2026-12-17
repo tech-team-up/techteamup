@@ -10,7 +10,7 @@ import { createFiles } from '../src/files.js';
 import { createTranscriber } from '../src/transcribe.js';
 import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
-import { quiet, setup } from './helpers.js';
+import { pageReady, quiet, setup } from './helpers.js';
 
 const CHROME = '/usr/bin/google-chrome';
 const QS = [
@@ -44,13 +44,18 @@ test('question mode: a voice note or typed answer shows as saved on its question
   const shots = process.env.SHOTS_DIR || '';
   const speech = path.join(dir, 'speech.wav');
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'flite=text=Outreach emails should start a conversation and not pitch.:voice=slt', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-filter_complex', '[0]aresample=48000[s];[1]atrim=0:3[q];[s][q]concat=n=2:v=0:a=1', '-ac', '1', speech]);
+  // Whisper takes its time, as live (a 48s note took about 20s): the stand-in holds each note until
+  // the test has seen the card move on, so "on to question 2 while it is still being typed up" is shown
+  // by the order things happened, not by a time limit a busy host could miss (moved on in 3.5 s).
+  let typed = Promise.resolve();
+  let typeUp = () => {};
+  const holdTyping = () => (typed = new Promise((r) => (typeUp = r)));
   const svc = http.createServer((req, res) => {
     req.resume();
-    // Whisper takes its time, as live (a 48s note took about 20s).
-    req.on('end', () => setTimeout(() => {
+    req.on('end', () => typed.then(() => {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ text: 'Outreach emails should start a conversation, not be a sales pitch.' }));
-    }, 4000));
+    }));
   });
   await new Promise((r) => svc.listen(0, '127.0.0.1', r));
   t.after(() => svc.close());
@@ -88,6 +93,8 @@ test('question mode: a voice note or typed answer shows as saved on its question
     const shot = (n) => shots && page.screenshot({ path: path.join(shots, `${sc.name}-${n}.png`) });
     const tap = (loc) => (sc.context.hasTouch ? loc.tap() : loc.click());
     await page.goto(`${base}/t/${ref}`);
+    await pageReady(page);
+    holdTyping();
     const reply = page.locator('form.qreply');
     await page.locator('.decide-box').waitFor();
     assert.equal(await page.locator('.qsaved').count(), 0, 'nothing saved yet');
@@ -98,13 +105,11 @@ test('question mode: a voice note or typed answer shows as saved on its question
     await reply.locator('.rec-bar').waitFor();
     await page.waitForTimeout(4000);
     await shot('2-recording');
-    const sentAt = Date.now();
     await tap(reply.locator('.send'));
     const saved = page.locator('.qsaved');
-    // Saved and on to question 2 at once, while Whisper is still typing it up (the card
-    // used to sit on question 1 for that whole time with the note gone).
-    await saved.waitFor({ timeout: 3000 });
-    assert.ok(Date.now() - sentAt < 3000, `moved on in ${Date.now() - sentAt}ms`);
+    // Saved and on to question 2 while Whisper is still typing it up (the card used to sit on
+    // question 1 for that whole time with the note gone): the typing-up is held until after this.
+    await saved.waitFor();
     assert.equal(await text(saved.locator('.ftext')), 'Typing it up…');
     assert.match(await text(saved.locator('.fname')), /^Voice note · 0:0[3-6]$/, 'its length shows at once');
     if (!sc.context.isMobile) assert.match(await text(page.locator(`a.row[data-task="${ref}"] .row-line`)), /^2 of 3/, 'the list row moves with it');
@@ -115,6 +120,7 @@ test('question mode: a voice note or typed answer shows as saved on its question
     const card = saved.locator('.fvoice');
     await card.waitFor();
     assert.match(await text(card.locator('.fname')), /^Voice note · 0:0[3-6]$/);
+    typeUp(); // Whisper finishes
     await until(async () => /start a conversation/.test(await text(page.locator('.qsaved .fvoice .ftext'))), 20000);
     assert.equal(await saved.isVisible(), true);
     assert.equal(await reply.locator('textarea').isVisible(), true, 'the answer box for question 2 is still there');

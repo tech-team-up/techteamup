@@ -1,6 +1,7 @@
 // The Usage page's report reads weeks of model calls. Built on the server's one thread, each
 // Usage page load froze every page, live stream and heartbeat for ~6 s on the live data. It now runs
 // in a worker on its own read-only connection, and its queries read only their window of days.
+import { threadHolds } from './helpers.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -58,18 +59,13 @@ test('the server keeps answering while the Usage report is built', async (t) => 
     const reporter = createUsageReporter({ db, log: quiet, now: () => NOW });
     t.after(() => reporter.close());
     await reporter({ days: 1 }); // worker started and the connection warm
-    let last = performance.now();
-    let worst = 0;
-    const tick = setInterval(() => {
-      const t = performance.now();
-      worst = Math.max(worst, t - last);
-      last = t;
-    }, 5);
+    // The server's thread is timed in its own CPU time between turns of a timer (see threadMs in
+    // helpers.js): a wall-clock gap also counts the time a busy host gives to other processes.
+    const holds = threadHolds(5);
     const a = performance.now();
     await reporter({ days: 30 });
     const took = performance.now() - a;
-    worst = Math.max(worst, performance.now() - last); // a blocked thread never got to tick at all
-    clearInterval(tick);
+    const worst = holds.stop();
     assert.ok(took > 200, `the report should be heavy enough to show a freeze (took ${Math.round(took)} ms)`);
     assert.ok(worst < 150, `the server's thread stalled ${Math.round(worst)} ms while the report took ${Math.round(took)} ms`);
   } finally {

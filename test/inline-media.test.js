@@ -17,7 +17,7 @@ import { createAsk } from '../src/ask.js';
 import { createFiles } from '../src/files.js';
 import { createApp } from '../src/server.js';
 import { openDb, getTask } from '../src/db.js';
-import { quiet, setup, until } from './helpers.js';
+import { pageReady, quiet, setup, until } from './helpers.js';
 
 async function listen(t, app) {
   const server = await new Promise((r) => {
@@ -158,6 +158,14 @@ test('existing uploads learn which message they came with when the column is add
   db.close();
 });
 
+// Until the picture on the page (whichever element matches now) has loaded and has real pixels.
+// (Awaiting img.decode() once failed at random under load with "The source image cannot be decoded":
+// it rejects when the image's request is replaced while decoding, as a live update of the thread can.)
+const shown = (page, sel) => page.waitForFunction((q) => {
+  const img = document.querySelector(q);
+  return !!img && img.complete && img.naturalWidth > 0;
+}, sel, { timeout: 30_000 });
+
 for (const [label, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
   test(`attachment previews through the real page (${label})`, { timeout: 60000 }, async (t) => {
     const w = world(t);
@@ -174,9 +182,10 @@ for (const [label, viewport] of [['desktop', { width: 1440, height: 900 }], ['ph
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${base}/t/SC-1`);
+    await pageReady(page); // the viewer opens on a click only once the page's script has run
     const preview = page.locator(`[data-part="thread"] [data-viewer][data-fid="${up.id}"]`);
     await preview.waitFor({ state: 'visible' });
-    await preview.locator('img').evaluate((img) => img.decode());
+    await shown(page, `[data-part="thread"] [data-viewer][data-fid="${up.id}"] img`);
     await preview.click();
     await page.waitForFunction((id) => [...document.querySelectorAll('img')].some((i) => i.getAttribute('src') === `/files/${id}` && i.complete && i.naturalWidth > 0), up.id);
     await page.keyboard.press('Escape');
@@ -193,10 +202,10 @@ for (const [label, viewport] of [['desktop', { width: 1440, height: 900 }], ['ph
     const nextId = src.split('/')[2];
     assert.doesNotMatch(await page.locator('[data-part="queue"]').innerText(), /Attached files|Bearer token/);
     w.adapter.status[w.adapter.runs[0].id] = { status: 'completed' };
-    await until(() => w.adapter.runs.length === 2, 5000);
+    await until(() => w.adapter.runs.length === 2);
     const livePic = page.locator(`[data-part="live"] [data-viewer][data-fid="${nextId}"] img`);
     await livePic.waitFor({ state: 'visible' });
-    await livePic.evaluate((img) => img.decode());
+    await shown(page, `[data-part="live"] [data-viewer][data-fid="${nextId}"] img`);
     await livePic.click();
     await page.waitForFunction((id) => [...document.querySelectorAll('img')].some((i) => i.getAttribute('src') === `/files/${id}` && i.complete && i.naturalWidth > 0), nextId);
     await page.keyboard.press('Escape');

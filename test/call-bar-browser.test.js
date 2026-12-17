@@ -114,12 +114,24 @@ async function waitFor(fn, ms, what) {
   throw new Error(`${what}: not in time`);
 }
 
-// The longest silence in the microphone between two moments (ms).
-const longestGap = (frames, from, to) => {
-  const f = frames.filter((t) => t >= from && t <= to);
-  let gap = f.length ? Math.max(f[0] - from, to - f[f.length - 1]) : to - from;
-  for (let i = 1; i < f.length; i++) gap = Math.max(gap, f[i] - f[i - 1]);
-  return gap;
+// The sound the microphone lost between two moments (ms), from when each frame arrived. Every frame
+// is 20 ms of sound, so frame i was recorded i x 20 ms after the first and arrives that long after it
+// plus its lag on the way. A frame held up on its way (a busy host: the page's thread or the test's
+// own server late for a moment) makes the lag jump, then the frames behind it come in a burst and the
+// lag drops back. Sound that was never sent (the call cut, the microphone stopped or muted on a page
+// change) leaves every later frame that much further behind for good. So what was lost is how much the
+// least lag of the frames after the moves has risen over the least lag of the frames before them.
+// (The longest wait between two arrivals measured the host as well: 311 ms with a build beside the
+// suite, although no sound was lost.)
+const FRAME_MS = 20;
+const lostSound = (frames, from, to, window = 1000) => {
+  const least = (a, b) => {
+    const lags = [];
+    frames.forEach((at, i) => at >= a && at <= b && lags.push(at - i * FRAME_MS));
+    assert.ok(lags.length, `frames arrived between ${a} and ${b}`);
+    return Math.min(...lags);
+  };
+  return least(to, to + window) - least(from, from + window);
 };
 
 const devices = {
@@ -292,6 +304,8 @@ for (const [name, device] of Object.entries(devices)) {
     await waitFor(async () => !/\/projects/.test(page.url()), 10000, 'Back');
     await page.waitForTimeout(1000);
     const t1 = Date.now();
+    // The frames after the moves, to see whether any sound was lost on the way.
+    await waitFor(() => st.frames.filter((x) => x >= t1 + 1000).length > 0, 10000, 'frames after the moves');
 
     assert.equal(await page.evaluate(() => document.querySelector('iframe.call-frame').contentDocument.documentElement.hasAttribute('data-call-live')), true, 'the page in the frame knows a call is on');
     // Through it all: one call socket, never reconnecting, the microphone never silent for more than
@@ -299,9 +313,10 @@ for (const [name, device] of Object.entries(devices)) {
     assert.equal(st.sockets, 1, 'one call socket from start to end');
     assert.equal(st.open, 1, 'and it is still open');
     assert.equal(await bar.getAttribute('data-state') !== 'reconnecting', true);
-    const gap = longestGap(st.frames, t0, t1);
-    assert.ok(gap < 300, `the microphone kept sending (longest gap ${gap} ms over ${Math.round((t1 - t0) / 1000)} s)`);
-    assert.ok(st.frames.filter((x) => x >= t0 && x <= t1).length > ((t1 - t0) / 20) * 0.8, 'about 50 frames a second');
+    // Under 300 ms of sound lost over the whole walk round the app (a cut call loses a second or
+    // more). Sent at fewer than 50 frames a second shows here too: the lag would keep growing.
+    const lost = lostSound(st.frames, t0, t1);
+    assert.ok(lost < 300, `the microphone kept sending (${lost} ms of sound lost over ${Math.round((t1 - t0) / 1000)} s)`);
     const played = await page.evaluate(() => window.__played);
     assert.ok(played >= ((t1 - t0) / 500) * 0.7, `the voice kept playing (${played} pieces)`);
 

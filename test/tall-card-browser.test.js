@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
-import { quiet, setup } from './helpers.js';
+import { pageSettled, quiet, setup } from './helpers.js';
 
 // A tall decision card (a long context with a big copy box, "Show all" and "Earlier summaries"
 // open) must never take the whole task page: the conversation keeps a strip of the screen (on desktop
@@ -47,13 +47,15 @@ test('a tall decision card never hides the conversation, at desktop and phone si
     const c = await browser.newContext(sc.context);
     const page = await c.newPage();
     await page.goto(`${base}/t/${tk.ref}`, { waitUntil: 'networkidle' });
+    await pageSettled(page);
     for (const state of ['folded', 'open']) {
       if (state === 'open') {
         await page.evaluate(() => {
           document.querySelector('.task-top [data-ctx-toggle]').click();
           document.querySelector('.task-top .sum-log').open = true;
         });
-        await page.waitForTimeout(200);
+        await page.waitForFunction(() => !!document.querySelector('.task-top .context.all') && document.querySelector('.task-top .sum-log').open, null, { timeout: 5000 }).catch(() => {});
+        await pageSettled(page);
       }
       const m = await page.evaluate(() => {
         const h = (s) => document.querySelector(s).getBoundingClientRect();

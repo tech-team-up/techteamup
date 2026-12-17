@@ -10,7 +10,7 @@ import path from 'node:path';
 import { openDb, importSeed } from '../src/db.js';
 import { createSearch, editDistance, highlights, snippet, wordScore } from '../src/search.js';
 import { resultsHtml, markTitle } from '../public/searchrows.js';
-import { seed, until } from './helpers.js';
+import { seed, threadMs, until } from './helpers.js';
 
 const DAY = 86400_000;
 const NOW = Date.UTC(2026, 11, 1, 12);
@@ -141,11 +141,13 @@ test('a search of the live-sized data answers in well under a keystroke', async 
   s.warm();
   await until(() => s.filled());
   s.search('warm', { now: NOW });
+  // Each search timed in this thread's own CPU time (threadMs in helpers.js), not wall-clock time,
+  // which on a busy host also counts the time the machine gave to other processes.
   const took = [];
   for (const q of ['harbour', 'hrabour coffee', 'link building', 'nueronwriter', 'sheet audit', 'w', 'st']) {
-    const t0 = performance.now();
+    const t0 = threadMs();
     s.search(q, { now: NOW });
-    took.push(performance.now() - t0);
+    took.push(threadMs() - t0);
   }
   took.sort((x, y) => x - y);
   assert.ok(took.at(-1) < 150, `slowest search ${took.at(-1).toFixed(0)} ms`);

@@ -17,7 +17,7 @@ import { linkChip, numberSame, richText } from '../src/views.js';
 import { createFiles } from '../src/files.js';
 import { createApp } from '../src/server.js';
 import { getTask, openDb } from '../src/db.js';
-import { quiet, setup } from './helpers.js';
+import { quiet, setup, threadMs } from './helpers.js';
 
 const DOC_A = '1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const DOC_B = '1BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
@@ -334,10 +334,12 @@ test('very long single lines full of links stay quick (each link reads only the 
   // start read back across the whole line.
   const lines = Array.from({ length: 6 }, (_, l) => Array.from({ length: 4000 }, (_, i) => `x ${doc(`1${String(l * 4000 + i).padStart(43, 'L')}`)}`).join(' '));
   const text = lines.join('\n') + `\nSpec Doc: ${doc(DOC_A)}`;
-  const start = Date.now();
+  // Timed in this thread's own CPU time (threadMs in helpers.js): wall-clock time on a busy host also
+  // counts the time the machine gave to other processes.
+  const start = threadMs();
   const found = extractFiles(text);
   fileSpans(text);
-  const ms = Date.now() - start;
+  const ms = Math.round(threadMs() - start);
   assert.equal(found.length, 24001);
   assert.equal(found[24000].title, 'Spec Doc', 'labels still found');
   assert.ok(ms < 1000, `took ${ms}ms`);

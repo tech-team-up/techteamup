@@ -1,3 +1,4 @@
+/* global document, requestAnimationFrame */
 import fs from 'node:fs';
 import { importSeed, openDb } from '../src/db.js';
 import { createTaskService } from '../src/tasks.js';
@@ -39,6 +40,78 @@ export function fakeAgent() {
   return h;
 }
 
+// A real browser page is ready once the app's script has run to its end (public/app.js sets
+// data-ready), not when the network goes quiet: on a busy host the scripts are still being compiled
+// after the last download, and a click or tap in that moment did nothing.
+export const pageReady = (page, timeout = 30_000) => page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout });
+
+// Ready, loaded and its layout has stopped changing: the page fully loaded, its service worker
+// running (it fetches the app's files, icons and fonts as it starts), web fonts in, no transition or
+// finite animation still running, then two frames drawn. On a busy host these come seconds later than
+// usual, and each can make the page measure itself again (a resize event with the same size, which
+// the tap guard rightly counts as everything moving). For tests that measure the page or tap it.
+export async function pageSettled(page, timeout = 30_000) {
+  await pageReady(page, timeout);
+  await page.waitForFunction(() => document.readyState === 'complete', null, { timeout });
+  await page.evaluate(() => Promise.race([navigator.serviceWorker?.ready, new Promise((r) => setTimeout(r, 10_000))]));
+  await page.evaluate(() => document.fonts?.ready);
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming?.().iterations === Infinity), null, { timeout });
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}
+
+// How long this thread has spent working (ms of its own CPU time). Tests that check the app never
+// holds its thread long measure with this, not with wall-clock gaps seen from a timer: on a busy
+// host (the full suite runs every file at once, beside builds and browsers) a wall-clock gap also
+// counts the time the machine gave to other processes, which made those tests fail at random.
+export const threadMs = () => {
+  const u = process.threadCpuUsage ? process.threadCpuUsage() : process.cpuUsage();
+  return (u.user + u.system) / 1000;
+};
+
+// The longest stretch of work on this thread between two turns of a timer, in this thread's CPU
+// time (see threadMs). For code that should leave the thread free while a worker does the work.
+export function threadHolds(every = 2) {
+  let worst = 0;
+  let last = threadMs();
+  const iv = setInterval(() => {
+    const at = threadMs();
+    worst = Math.max(worst, at - last);
+    last = at;
+  }, every);
+  return {
+    stop() {
+      clearInterval(iv);
+      return Math.max(worst, threadMs() - last); // a thread held to the end never got a turn at all
+    },
+  };
+}
+
+// The app's own slices of work for code that yields with setImmediate between slices: each slice
+// runs from the turn it is given to its next yield (or stop()), timed in this thread's CPU time.
+export function immediateSlices() {
+  const real = globalThis.setImmediate;
+  const out = [];
+  let at = null;
+  const close = () => {
+    if (at != null) out.push(threadMs() - at);
+    at = null;
+  };
+  globalThis.setImmediate = (fn, ...args) => {
+    close();
+    return real(() => {
+      at = threadMs();
+      fn(...args);
+    });
+  };
+  return {
+    stop() {
+      close();
+      globalThis.setImmediate = real;
+      return out;
+    },
+  };
+}
+
 // task_create answers as soon as the task is saved; its session and first run start in the
 // background. Tests that read the first run straight after creating wait for that here.
 export function settling(tasks) {
@@ -73,6 +146,19 @@ export async function until(fn, ms = 10_000) {
     await tick(10);
   }
   throw new Error('condition not met in time');
+}
+
+// Awaits a promise that only a timer the app unrefs will settle (a message answered "queued" after
+// quickMs while its start is held): the app's timers never hold the process open, so with nothing else
+// going the test was cancelled ("Promise resolution is still pending but the event loop has already
+// resolved"), and it passed only while an earlier test's timers happened to still be alive.
+export async function kept(promise) {
+  const alive = setInterval(() => {}, 1000);
+  try {
+    return await promise;
+  } finally {
+    clearInterval(alive);
+  }
 }
 
 // A proper outside wait: who, the next check and the give-up date.

@@ -25,6 +25,22 @@ function service(t, { slotsOn = true } = {}) {
   return { db, adapter, tasks, sent };
 }
 const runs = (db, ref) => db.prepare('SELECT kind, status, input FROM task_runs WHERE task_id = ? ORDER BY created_at, rowid').all(getTask(db, ref).id);
+// What the task showed while its turn was held, recorded the moment the app changes it (its own
+// events), and how long it held the turn, from its own run records. Looked at later from the test, as
+// before, the 150 ms hold was often over on a busy host and the turn had already gone again.
+function watch(tasks, db, ref) {
+  const seen = [];
+  tasks.hub.on('any', () => {
+    const tk = getTask(db, ref);
+    if (tk) seen.push({ step: tasks.currentStep(tk.id), status: tk.status });
+  });
+  return seen;
+}
+const heldFor = (db, ref, i) => {
+  const r = db.prepare('SELECT created_at, ended_at FROM task_runs WHERE task_id = ? ORDER BY created_at, rowid').all(getTask(db, ref).id);
+  return r[i + 1].created_at - r[i].ended_at;
+};
+const HELD = (seen) => seen.some((s) => s.step === 'Waiting for a free Claude account' && s.status === 'working');
 
 test('rate-limit errors are told apart from other failures', () => {
   assert.equal(isRateLimited(LIMITED), true);
@@ -39,15 +55,14 @@ test('a turn that fails on a Claude rate limit is never a Needs you card: it wai
   const { db, adapter, tasks, sent } = service(t);
   await tasks.create({ brand: 'SC', title: 'Limited', brief: 'Do the thing' });
   const ref = 'SC-1';
+  const seen = watch(tasks, db, ref);
   adapter.status.run_1 = { status: 'failed', error: LIMITED };
-  await until(() => runs(db, ref)[0].status === 'failed');
-  await tick(30);
-  // Held, not failed: still Working, saying why, nothing started yet.
-  assert.equal(getTask(db, ref).status, 'working');
-  assert.equal(adapter.runs.length, 1);
-  assert.equal(tasks.currentStep(getTask(db, ref).id), 'Waiting for a free Claude account');
+  await until(() => adapter.runs.length === 2);
+  // Held, not failed: Working, saying why, and nothing started until the back-off was over.
+  assert.ok(HELD(seen), JSON.stringify(seen));
+  assert.ok(seen.every((s) => s.status !== 'needs_you'), JSON.stringify(seen));
+  assert.ok(heldFor(db, ref, 0) >= BACKOFF[0] - 15, `held ${heldFor(db, ref, 0)} ms`);
   // After the back-off the SAME turn goes again (not a carry-on that would use up the retry).
-  await until(() => adapter.runs.length === 2, 2000);
   assert.equal(adapter.runs[1].input, 'Do the thing');
   assert.equal(runs(db, ref)[1].kind, 'start');
   // Limited again: again held and retried, still no card, and nobody is alerted.
@@ -233,14 +248,15 @@ test('a turn that failed with no error but the 429 in its output is held and goe
   t.after(() => tasks.stop());
   await tasks.create({ brand: 'SC', title: 'Outage', brief: 'Do the thing' });
   adapter.tail[adapter.runs[0].sessionId] = NOT_PROCESSED;
+  const seen = watch(tasks, db, 'SC-1');
   adapter.status.run_1 = { status: 'failed', output: OUTPUT_429 };
   await until(() => runs(db, 'SC-1')[0].status === 'failed');
-  await tick(30);
-  assert.equal(getTask(db, 'SC-1').status, 'working');
-  assert.equal(tasks.currentStep(getTask(db, 'SC-1').id), 'Waiting for a free Claude account');
+  await until(() => HELD(seen));
+  assert.ok(seen.every((s) => s.status !== 'needs_you'), JSON.stringify(seen));
   assert.match(db.prepare('SELECT error FROM task_runs WHERE run_id = ?').get('run_1').error, /HTTP 429/, 'the reason Hermes gave is kept, not "no reason given"');
   assert.deepEqual(recorded, [], 'a Claude limit is not an app error');
-  await until(() => adapter.runs.length === 2, 2000);
+  await until(() => adapter.runs.length === 2);
+  assert.ok(heldFor(db, 'SC-1', 0) >= BACKOFF[0] - 15, `held ${heldFor(db, 'SC-1', 0)} ms`);
   assert.equal(adapter.runs[1].input, 'Do the thing', 'nothing ran, so the same turn goes again');
   assert.deepEqual(sent, []);
 });

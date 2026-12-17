@@ -1833,3 +1833,8 @@ document.addEventListener('submit', async (e) => {
     btn.disabled = false;
   }
 });
+
+// The page's script has run to its end: every handler above is set up. Tests that drive a real
+// browser wait for this rather than for the network to go quiet: on a busy machine the last download
+// is in well before the scripts have been compiled and run, and a click then did nothing.
+document.documentElement.dataset.ready = '1';

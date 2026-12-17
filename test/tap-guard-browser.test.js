@@ -1,10 +1,10 @@
-/* global document, getComputedStyle, innerHeight */
+/* global document, getComputedStyle, innerHeight, window */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
-import { quiet, setup } from './helpers.js';
+import { pageSettled, quiet, setup } from './helpers.js';
 
 // A page that moves just as the owner taps can land the finger on a different button ("Send Taylor
 // the email"). On an Android phone (412 x 915, touch): a decision button that has just moved
@@ -19,7 +19,6 @@ const PHONE = {
   hasTouch: true,
   userAgent: 'Mozilla/5.0 (Linux; Android 15; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36',
 };
-const SETTLE = 900;
 const shots = process.env.SHOTS_DIR;
 const shot = (page, name) => (shots ? page.screenshot({ path: `${shots}/${name}.png` }) : null);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -64,20 +63,34 @@ const centre = (page, sel) => page.locator(sel).filter({ visible: true }).first(
   return { x: b.left + b.width / 2, y: b.top + b.height / 2, top: b.top, bottom: b.bottom };
 });
 
+// Until the page's own tap guard counts every visible decision button (or those matching sel) as
+// settled: where it is, with the same answer, for its settle time. Read from the guard itself (the
+// same module the page loaded), not guessed from a fixed wait after loading: on a busy host the
+// page's fonts and layout finish later, the guard rightly ignored a tap that came too soon and the
+// test failed at random.
+// (The check itself is synchronous: a promise returned to waitForFunction counts as met at once.)
+async function untilSettled(page, sel = 'form.answer button, form.approve button, form.u-answer button') {
+  // The page fully loaded first: the page's script starts the guard (before that every button reads as
+  // settled), and the page's late loading on a busy host (its service worker, fonts) made it measure
+  // itself again, a resize the guard counts as everything moving, just as the tap landed.
+  await pageSettled(page);
+  await page.evaluate(async () => {
+    const app = document.querySelector('script[type="module"][src*="/app.js"]');
+    window.__tapGuard = await import(new URL('tapguard.js', app.src).href);
+  });
+  await page.waitForFunction((q) => {
+    const guard = window.__tapGuard;
+    guard.scan();
+    const shown = [...document.querySelectorAll(q)].filter((b) => b.offsetParent);
+    return shown.length > 0 && shown.every((b) => guard.settled(b));
+  }, sel, { timeout: 10000, polling: 100 });
+}
+
 // A deliberate tap, as a person makes it: once the button has stayed put longer than the settle time.
 async function steadyTap(page, sel) {
-  let last = null;
-  let since = Date.now();
-  const end = Date.now() + 10000;
-  for (;;) {
-    const c = await centre(page, sel);
-    if (!last || Math.abs(c.x - last.x) > 0.5 || Math.abs(c.y - last.y) > 0.5) since = Date.now();
-    last = c;
-    if (Date.now() - since > SETTLE + 200) break;
-    if (Date.now() > end) throw new Error(`${sel} never stayed still`);
-    await wait(100);
-  }
-  await page.touchscreen.tap(last.x, last.y);
+  await untilSettled(page, sel);
+  const c = await centre(page, sel);
+  await page.touchscreen.tap(c.x, c.y);
 }
 
 // Nothing covers a visible decision button or the line saying what is needed: its centre and all
@@ -121,7 +134,7 @@ test('phone: the card swapped mid-turn, a tap at the old Send button takes nothi
   const ref = await actionCard(s.ctx);
   const page = await (await s.browser.newContext(PHONE)).newPage();
   await page.goto(`${s.base}/t/${ref}`);
-  await wait(SETTLE + 300);
+  await untilSettled(page);
   const old = await centre(page, 'form.answer button[value="Go ahead: Send Taylor the email"]');
   await shot(page, 'swap-1-before');
   s.ctx.tasks.update(ref, SWAPPED);
@@ -134,6 +147,7 @@ test('phone: the card swapped mid-turn, a tap at the old Send button takes nothi
   await wait(1200);
   assert.doesNotMatch(s.delivered(), /Send Taylor|Ask her|Upscale|Print as/, 'the tap under the swap took nothing');
   assert.equal(getTask(s.ctx.db, ref).status, 'needs_you');
+  await pageSettled(page); // nothing covers the buttons once things have settled (an arriving card's entrance has ended)
   assert.deepEqual(await covered(page), []);
   await steadyTap(page, 'form.answer button[value="Ask her for originals"]');
   await until(() => /Ask her for originals/.test(s.delivered()));
@@ -150,12 +164,12 @@ test('phone: a Send button still on an old screen is refused by the server; noth
   await page.route('**/events**', (r) => r.abort());
   await page.route(`**/t/${ref}/partial**`, (r) => r.abort());
   await page.goto(`${s.base}/t/${ref}`);
-  await wait(SETTLE + 300);
+  await untilSettled(page);
   s.ctx.tasks.update(ref, SWAPPED);
   await wait(500);
   assert.equal(await page.locator('form.answer button[value="Go ahead: Send Taylor the email"]').filter({ visible: true }).count(), 1, 'the old card is still on this screen');
-  const old = await centre(page, 'form.answer button[value="Go ahead: Send Taylor the email"]');
-  await page.touchscreen.tap(old.x, old.y);
+  // A deliberate tap on it, so it is the server that refuses it, not the tap guard.
+  await steadyTap(page, 'form.answer button[value="Go ahead: Send Taylor the email"]');
   const bubble = page.locator('[data-part="outbox"] li.failed');
   await bubble.waitFor({ timeout: 5000 });
   assert.match(await bubble.textContent(), /changed before your tap arrived, so nothing was sent/);
@@ -171,7 +185,7 @@ test('phone: content growing above the buttons moves them; a tap in that moment 
   const ref = await actionCard(s.ctx);
   const page = await (await s.browser.newContext(PHONE)).newPage();
   await page.goto(`${s.base}/t/${ref}`);
-  await wait(SETTLE + 300);
+  await untilSettled(page);
   const sel = 'form.answer button[value="Go ahead: Send Taylor the email"]';
   const before = await centre(page, sel);
   // The assistant's turn rewrites the summary while the card is up: the card grows above the buttons.
@@ -187,6 +201,7 @@ test('phone: content growing above the buttons moves them; a tap in that moment 
   await shot(page, 'grow-tap-while-moving');
   await wait(800);
   assert.doesNotMatch(s.delivered(), /Send Taylor|do it myself/, 'nothing taken while the button moved');
+  await pageSettled(page); // nothing covers the buttons once things have settled (an arriving card's entrance has ended)
   assert.deepEqual(await covered(page), []);
   await steadyTap(page, sel);
   await until(() => /Go ahead: Send Taylor the email/.test(s.delivered()));
@@ -200,7 +215,7 @@ test('phone inbox: an urgent card arriving above the cards takes no tap meant fo
   for (let i = 0; i < 4; i++) refs.push(await actionCard(s.ctx, `Proof for Taylor ${i}`));
   const page = await (await s.browser.newContext(PHONE)).newPage();
   await page.goto(`${s.base}/`);
-  await wait(SETTLE + 300);
+  await untilSettled(page);
   await shot(page, 'inbox-1-before');
   const target = 'form.answer button[value="Go ahead: Send Taylor the email"]';
   const old = await centre(page, target);
@@ -211,6 +226,7 @@ test('phone inbox: an urgent card arriving above the cards takes no tap meant fo
   await wait(1200);
   assert.doesNotMatch(s.delivered(), /Send Taylor|do it myself/, 'no card answer');
   assert.equal(s.ctx.db.prepare('SELECT status FROM urgent_asks WHERE id = ?').get(u.id).status, 'open', 'the urgent request was not answered by that tap');
+  await pageSettled(page); // nothing covers the buttons once things have settled (an arriving card's entrance has ended)
   assert.deepEqual(await covered(page), []);
   // Settled: a deliberate tap on the urgent answer is taken.
   await steadyTap(page, `.ucard[data-urgent="${u.id}"] button[value="Hold it"]`);
@@ -228,7 +244,7 @@ test('phone task page: the urgent dock appearing takes no tap meant for what was
   for (const ref of [full, tk.ref]) {
     const page = await (await s.browser.newContext(PHONE)).newPage();
     await page.goto(`${s.base}/t/${ref}`);
-    await wait(SETTLE + 300);
+    await untilSettled(page);
     const u = await s.raise({ ref, kind: 'confirm', question: 'Send Taylor the email as drafted, low-res images and all?', options: ['Send it', 'Hold it'] });
     const dockBtn = page.locator(`.urgent-dock .ucard[data-urgent="${u.id}"] button[value="Send it"]`);
     await dockBtn.waitFor({ state: 'visible', timeout: 8000 });
@@ -242,7 +258,9 @@ test('phone task page: the urgent dock appearing takes no tap meant for what was
     await wait(1200);
     assert.equal(s.ctx.db.prepare('SELECT status FROM urgent_asks WHERE id = ?').get(u.id).status, 'open', 'a tap as the dock appeared did not answer it');
     assert.doesNotMatch(s.delivered(), /Go ahead|do it myself/);
-    assert.deepEqual(await covered(page), [], "the dock never sits over the card's buttons");
+    await pageSettled(page); // nothing covers the buttons once things have settled (an arriving card's entrance has ended)
+    await pageSettled(page); // nothing covers the buttons once things have settled (an arriving card's entrance has ended)
+  assert.deepEqual(await covered(page), [], "the dock never sits over the card's buttons");
     await shot(page, `dock-${ref}-settled`);
     // Settled: the dock's answer is taken.
     await steadyTap(page, `.urgent-dock .ucard[data-urgent="${u.id}"] button[value="Send it"]`);
@@ -256,7 +274,7 @@ test('phone inbox: the list scrolled by the page (not the owner) under a still f
   for (let i = 0; i < 4; i++) await actionCard(s.ctx, `Proof for Taylor ${i}`);
   const page = await (await s.browser.newContext(PHONE)).newPage();
   await page.goto(`${s.base}/`);
-  await wait(SETTLE + 300);
+  await untilSettled(page);
   const sel = 'form.answer button[value="Go ahead: Send Taylor the email"]';
   const aim = await centre(page, sel);
   // The page scrolls whatever area holds the cards by itself, by 120px.

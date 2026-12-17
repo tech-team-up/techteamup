@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { importSeed, openDb } from '../src/db.js';
 import { createRoutineCost, periodStart, routineCostFigures, setupRuns } from '../src/runs.js';
-import { quiet, seed, setup } from './helpers.js';
+import { immediateSlices, quiet, seed, setup, threadHolds, threadMs } from './helpers.js';
 
 // The figures as they were defined before the change (the reference the new reads must match).
 const OLD_WEEK = `SELECT r.owner_id AS id, SUM(d.cost) AS week FROM usage_days d JOIN runs r ON r.session_id = d.session_id
@@ -121,20 +121,18 @@ test('a stale refresh never holds the app\'s thread with a big run history', asy
   rc.refreshNow();
   const before = rc.get(ids[0]);
   clock += 31_000;
-  let worst = 0;
-  let last = performance.now();
-  const iv = setInterval(() => {
-    const x = performance.now();
-    worst = Math.max(worst, x - last - 2);
-    last = x;
-  }, 2);
-  const s = performance.now();
+  // Each slice of the refresh is timed in this thread's own CPU time, from the turn it gets to its
+  // next yield. (A timer's wall-clock gaps also counted garbage collection of the test's own big
+  // history and the time the machine gave to other processes: 105-110 ms in the full suite on a
+  // busy host, against slices of a few ms.)
+  const slices = immediateSlices();
+  const s = threadMs();
   assert.equal(rc.get(ids[0]), before, 'answers with the last figures');
-  const inline = performance.now() - s;
-  await rc.refreshing;
-  await new Promise((r) => setTimeout(r, 10));
-  clearInterval(iv);
-  assert.ok(inline < 20, `the request itself waited ${inline.toFixed(1)} ms`);
+  const inline = threadMs() - s;
+  const held = await rc.refreshing.then(() => slices.stop()); // the last slice ends with the refresh
+  assert.ok(inline < 20, `the request itself worked ${inline.toFixed(1)} ms`);
+  assert.ok(held.length >= 4, `the refresh is worked out in slices, a few routines at a time (${held.length})`);
+  const worst = Math.max(...held);
   assert.ok(worst < 100, `longest hold of the thread during the refresh ${worst.toFixed(1)} ms`);
   assert.ok(rc.get(ids[0]).per_run > 0 && rc.at === clock, 'refreshed');
 });
@@ -152,20 +150,14 @@ test('the routines\' figures come from a worker, never the app\'s thread', async
   const ids = history(db, { routines: 40, runs: 1000 });
   const rc = createRoutineCost(db, { log: quiet });
   t.after(() => rc.close());
-  let worst = 0;
-  let last = performance.now();
-  const iv = setInterval(() => {
-    const x = performance.now();
-    worst = Math.max(worst, x - last - 2);
-    last = x;
-  }, 2);
-  const s = performance.now();
+  // Timed in this thread's own CPU time (see threadMs in helpers.js), not wall-clock gaps.
+  const holds = threadHolds();
+  const s = threadMs();
   assert.equal(rc.get(ids[0]), undefined, 'no figures until the first are in');
-  const inline = performance.now() - s;
+  const inline = threadMs() - s;
   await rc.refreshing;
-  await new Promise((r) => setTimeout(r, 10));
-  clearInterval(iv);
-  assert.ok(inline < 20, `the request itself waited ${inline.toFixed(1)} ms`);
+  const worst = holds.stop();
+  assert.ok(inline < 20, `the request itself worked ${inline.toFixed(1)} ms`);
   assert.ok(worst < 50, `longest hold of the app's thread while the worker worked ${worst.toFixed(1)} ms`);
   // The same figures as worked out in place. (How long that takes depends on the machine: on a
   // fast one it is no longer than a timer's normal jitter, so only the limits above are checked.)
