@@ -139,7 +139,7 @@ test("a listing of the task's own folder (named after its ref) still shows what 
   assert.equal(ownFolder('/home/max/.hermes/tmp/sys42/p1/shot.png', 'SYS-42'), true);
   assert.equal(ownFolder('/home/max/.hermes/tmp/hc-203/shot.png', 'HC-203'), true);
   assert.equal(ownFolder('/home/max/.hermes/tmp/sys56/p8/shot.png', 'LL-143'), false);
-  assert.equal(ownFolder('/home/max/.hermes/tmp/sys420/shot.png', 'SYS-42'), false);
+  assert.equal(ownFolder('/home/max/.hermes/tmp/ab420/shot.png', 'AB-42'), false);
   assert.equal(ownFolder('/home/max/.hermes/tmp/x/sys42.png', 'SYS-42'), false, 'the folder, not the file name');
   const { shot, hub, ctx, files } = await world(t);
   const task = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: 'Notetaker', brief: 'b', start: false });
@@ -229,52 +229,53 @@ test('every tool that only reads attaches nothing it prints', () => {
     ['process_manage', { action: 'log', session_id: 'x' }],
   ]) assert.equal(inspects(tool, args), false, `${tool} ${JSON.stringify(args).slice(0, 70)} may make or send things`);
   // What a read-only tool printed is marked looked, in a step and in a batch.
-  const [c] = buildTimeline([{ role: 'user', content: 'go' }, call('c1', 'honcho_search', { query: 'pdf' }, 1), out('c1', 'honcho_search', 'Saved https://drive.google.com/file/d/1EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE/view and /home/max/.hermes/tmp/hc277/x.png', 2)]).filter((i) => i.kind === 'step');
+  const [c] = buildTimeline([{ role: 'user', content: 'go' }, call('c1', 'honcho_search', { query: 'pdf' }, 1), out('c1', 'honcho_search', `Saved https://drive.google.com/file/d/${'1' + 'E'.repeat(32)}/view and /home/max/.hermes/tmp/hc277/x.png`, 2)]).filter((i) => i.kind === 'step');
   assert.ok(c.files.length === 2 && c.files.every((f) => f.looked));
 });
 
 test("Files leave out what a helper made for another task, other tasks' files a read printed, and show a Drive file once", async (t) => {
   const { ctx, files } = await world2(t);
-  const sam = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: "Jordan's November report", brief: 'b', start: false });
+  const jordan = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: "Jordan's November report", brief: 'b', start: false });
   const chris = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: "Chris's November report", brief: 'b', start: false });
   const task = await ctx.tasks.create({ brand: 'SYS', project: 'Platform', title: 'November work summary', brief: 'b', start: false });
   const taskRow = getTaskRow(ctx.db, task.ref);
   const dir = (ref) => `/home/max/.hermes/tmp/${ref.toLowerCase().replace('-', '')}`;
   const drive = (id, q = '') => `https://drive.google.com/file/d/${id}/view${q}`;
-  const GY = '1GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG';
-  const SAM = '1HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH';
-  const WP = '1JJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJ';
-  const NICHE = '1EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE';
+  const fakeId = (c) => '1' + c.repeat(32);
+  const SUMMARY = fakeId('G');
+  const JORDAN_PDF = fakeId('H');
+  const CHRIS_PDF = fakeId('J');
+  const OLD_PDF = fakeId('E');
   const SHEET = '1KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK';
   const messages = [
     { role: 'user', content: 'Send the November work summary to Priya', timestamp: ts(0) },
     call('c1', 'honcho_search', { query: 'monthly report PDF' }, 1),
-    out('c1', 'honcho_search', `Niche products report: ${drive(NICHE)}`, 2),
+    out('c1', 'honcho_search', `Niche products report: ${drive(OLD_PDF)}`, 2),
     call('c2', 'terminal', { command: `cd ${dir(task.ref)} && python3 gup.py` }, 3),
-    out('c2', 'terminal', `{"link": "${drive(GY)}"}`, 4),
+    out('c2', 'terminal', `{"link": "${drive(SUMMARY)}"}`, 4),
     // The task's own approval card read back, its output JSON-escaped.
-    call('c3', 'mcp__techteamup__task_update', { ref: task.ref, status: 'needs_you', context: `PDF: ${drive(GY)}` }, 5),
-    { role: 'tool', tool_call_id: 'c3', tool_name: 'mcp__techteamup__task_update', content: JSON.stringify({ result: `{"context": "PDF to review: ${drive(GY)}\\nSaved in Clients", "url": "${drive(GY, '?usp=drivesdk')}"}` }), timestamp: ts(6) },
+    call('c3', 'mcp__techteamup__task_update', { ref: task.ref, status: 'needs_you', context: `PDF: ${drive(SUMMARY)}` }, 5),
+    { role: 'tool', tool_call_id: 'c3', tool_name: 'mcp__techteamup__task_update', content: JSON.stringify({ result: `{"context": "PDF to review: ${drive(SUMMARY)}\\nSaved in Clients", "url": "${drive(SUMMARY, '?usp=drivesdk')}"}` }), timestamp: ts(6) },
   ];
   // Helpers the task started: one built Jordan's report in Jordan's task's folder, one Chris's and put it
   // on Chris's task's card; each reported its link back.
-  const samHelper = [
+  const jordanHelper = [
     { role: 'user', content: `Build Jordan's November PDF. Template: ${dir(task.ref)}/report-hc.json`, timestamp: ts(10) },
-    call('h1', 'terminal', { command: `cd ${dir(sam.ref)}; python3 -c "import json; print(json.load(open('facts.json'))['sheet'])"` }, 11),
+    call('h1', 'terminal', { command: `cd ${dir(jordan.ref)}; python3 -c "import json; print(json.load(open('facts.json'))['sheet'])"` }, 11),
     out('h1', 'terminal', `https://docs.google.com/spreadsheets/d/${SHEET}/edit`, 12),
-    call('h2', 'terminal', { command: `cd ${dir(sam.ref)} && python3 gup.py` }, 13),
-    out('h2', 'terminal', `{"link": "${drive(SAM)}"}`, 14),
-    { role: 'assistant', content: `Jordan's PDF is built: ${drive(SAM, '?usp=drivesdk')}. ${sam.ref} is on Needs you.`, timestamp: ts(15) },
+    call('h2', 'terminal', { command: `cd ${dir(jordan.ref)} && python3 gup.py` }, 13),
+    out('h2', 'terminal', `{"link": "${drive(JORDAN_PDF)}"}`, 14),
+    { role: 'assistant', content: `Jordan's PDF is built: ${drive(JORDAN_PDF, '?usp=drivesdk')}. ${jordan.ref} is on Needs you.`, timestamp: ts(15) },
   ];
-  const brettHelper = [
+  const chrisHelper = [
     { role: 'user', content: "Build Chris's November PDF.", timestamp: ts(20) },
     call('b1', 'terminal', { command: 'python3 ~/bin/upload.py chris.pdf' }, 21),
-    out('b1', 'terminal', `{"link": "${drive(WP)}"}`, 22),
-    call('b2', 'tool_call', { calls: [{ name: 'mcp__techteamup__task_update', arguments: { ref: chris.ref, status: 'needs_you', context: `PDF: ${drive(WP)}` } }] }, 23),
-    out('b2', 'mcp__techteamup__task_update', `{"ref": "${chris.ref}", "context": "PDF: ${drive(WP)}"}`, 24),
-    { role: 'assistant', content: `Chris's PDF: ${drive(WP)}`, timestamp: ts(25) },
+    out('b1', 'terminal', `{"link": "${drive(CHRIS_PDF)}"}`, 22),
+    call('b2', 'tool_call', { calls: [{ name: 'mcp__techteamup__task_update', arguments: { ref: chris.ref, status: 'needs_you', context: `PDF: ${drive(CHRIS_PDF)}` } }] }, 23),
+    out('b2', 'mcp__techteamup__task_update', `{"ref": "${chris.ref}", "context": "PDF: ${drive(CHRIS_PDF)}"}`, 24),
+    { role: 'assistant', content: `Chris's PDF: ${drive(CHRIS_PDF)}`, timestamp: ts(25) },
   ];
-  const helpers = [samHelper, brettHelper];
+  const helpers = [jordanHelper, chrisHelper];
   const workers = { list: () => helpers.map((m, i) => ({ kind: 'hermes_subagent', i })), source: async (w) => ({ msgs: helpers[w.i] }) };
   ctx.adapter.messagesBySession[taskRow.session_id] = messages;
   const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, files, workers, mcpToken: 'secret', log: quiet });
@@ -287,9 +288,9 @@ test("Files leave out what a helper made for another task, other tasks' files a 
   });
   const page = await (await fetch(`http://127.0.0.1:${server.address().port}/t/${task.ref}/files`)).text();
   const ids = (id) => page.split(id).length - 1;
-  for (const [name, id] of [["Jordan's report (made in Jordan's task's folder)", SAM], ["Chris's report (put on Chris's task's card)", WP], ['the report a memory search printed', NICHE], ["Jordan's Sheet (read in Jordan's task's folder)", SHEET]]) assert.equal(ids(id), 0, `${name} is not in Files`);
-  assert.equal((page.match(new RegExp(`href="https://drive\\.google\\.com/file/d/${GY}[^"]*"`, 'g')) || []).length, 1, 'the Harbour Coffee report shows once');
-  assert.ok(!/1GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG\/view\\/.test(page), 'no link carries the escaped newline');
+  for (const [name, id] of [["Jordan's report (made in Jordan's task's folder)", JORDAN_PDF], ["Chris's report (put on Chris's task's card)", CHRIS_PDF], ['the report a memory search printed', OLD_PDF], ["Jordan's Sheet (read in Jordan's task's folder)", SHEET]]) assert.equal(ids(id), 0, `${name} is not in Files`);
+  assert.equal((page.match(new RegExp(`href="https://drive\\.google\\.com/file/d/${SUMMARY}[^"]*"`, 'g')) || []).length, 1, 'the Harbour Coffee report shows once');
+  assert.ok(!new RegExp(`${SUMMARY}/view\\\\`).test(page), 'no link carries the escaped newline');
   // Only the task's own two files are listed: no empty card for a file left out.
   assert.equal((page.slice(page.indexOf('files-page')).match(/class="fcard[ "]/g) || []).length, 1, 'one file card: no empty card for a file left out');
 });
