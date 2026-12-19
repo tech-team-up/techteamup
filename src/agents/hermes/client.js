@@ -173,6 +173,9 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-5', label
       if (res.status === 404 && /session_not_found/.test(text)) err.gone = true;
       // Hermes keeps a deleted session's id retired: a run on it is refused 409 not_found.
       if (res.status === 409 && path === '/v1/runs' && /"code":\s*"not_found"/.test(text)) err.gone = true;
+      // A start under a key Hermes already took with another request: Hermes holds that start
+      // (it is no refusal of this one), and it answers no run id for it (tasks.js startOwed).
+      if (res.status === 409 && path === '/v1/runs' && /"code":\s*"idempotency_key_conflict"/.test(text)) err.taken = true;
       if (UNREACHABLE_STATUS.includes(res.status)) {
         err.unreachable = true;
         outage.down(err, started);

@@ -457,6 +457,11 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // Hermes to take it, e.g. through a restart or drain: {kind, input, key} (tasks.js startRun), so
   // an app restart starts it again with the same Idempotency-Key (resume). NULL once it started.
   addColumn('tasks', 'turn_pending', 'TEXT');
+  // The request a keyed start was last sent with ({kind, key, sessionId, instructions, author,
+  // input}), written just before it goes: Hermes fingerprints the whole request under an
+  // Idempotency-Key, so a start resumed after an app restart sends exactly this again (rebuilt
+  // instructions would differ and be refused 409). NULL once the start is taken or has failed.
+  addColumn('tasks', 'run_sent', 'TEXT');
   // How important the task is when run slots are limited: high, normal or low (slots.js).
   addColumn('tasks', 'priority', "TEXT NOT NULL DEFAULT 'normal'");
   // With an action: the wider approval the assistant offers for repeat asks of it (grants.js):
@@ -482,6 +487,10 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   addColumn('asks', 'parent_id', 'TEXT');
   // Shown on the Ask card while it waits for Claude (rate-limited).
   addColumn('asks', 'note', 'TEXT');
+  // The rules an ask's start was last sent with, {key, rules} (ask.js startAsk): a start resumed
+  // after an app restart sends them again unchanged, since Hermes refuses a changed request under
+  // a key it already took (409).
+  addColumn('asks', 'sent_rules', 'TEXT');
   // A task filed from a reply in the Ask box: the earlier exchange it continued, shown above the
   // owner's words on the task ([{who: 'owner'|'assistant', text}], JSON). NULL otherwise.
   addColumn('tasks', 'request_thread', 'TEXT');

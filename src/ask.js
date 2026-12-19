@@ -175,8 +175,30 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     const member = memberOf(db, ask.user_id);
     endRunKey(ask.runKey?.token);
     ask.runKey = member ? issueRunKey(db, member.id, { askId: ask.id }) : null;
-    const rules = [intakeInstructions(baseOf(), { files: !!att, strategies: member ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member }), reply: !!ask.parent_id, asker: member?.label || null }), installRules({ people: { worker: { agent: askAgent(ask) } } }), member ? memberRunRules(ask.runKey.token, member.label, names.owner) : ''].filter(Boolean).join('\n');
-    ask.run_id = await startup(ask, () => adapter.startRun({ ...(ask.runKey ? { scope: ask.runKey } : {}), input, sessionId: ask.session_id, instructions: rules, idempotencyKey: key, priority: 'owner', signal: ask.abort.signal }));
+    // Sent before an app restart under this key: the same rules again (they carry the live
+    // catalogue and strategies, and Hermes refuses a changed request under a key it took). A
+    // member's rules carry a run key a restart ended, so theirs are made afresh.
+    let was = null;
+    try {
+      was = member ? null : JSON.parse(ask.sent_rules || 'null');
+    } catch {
+      // unreadable: made afresh
+    }
+    const rules = was?.key === key && typeof was.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member }), reply: !!ask.parent_id, asker: member?.label || null }), installRules({ people: { worker: { agent: askAgent(ask) } } }), member ? memberRunRules(ask.runKey.token, member.label, names.owner) : ''].filter(Boolean).join('\n');
+    if (!member) {
+      ask.sent_rules = JSON.stringify({ key, rules });
+      save(ask.id, { sent_rules: ask.sent_rules });
+    }
+    try {
+      ask.run_id = await startup(ask, () => adapter.startRun({ ...(ask.runKey ? { scope: ask.runKey } : {}), input, sessionId: ask.session_id, instructions: rules, idempotencyKey: key, priority: 'owner', signal: ask.abort.signal }));
+    } catch (e) {
+      // Hermes already holds a start under this key with another request (a member's rules made
+      // afresh, or one sent by an older build): it went in before the restart. The ask goes again
+      // under a new key, waiting behind that one in the same session, and is the run followed.
+      if (!e.taken || stopped || ask.cancelled) throw e;
+      log.log(`ask ${ask.id}: Hermes already holds its start from before the restart; asking again behind it`);
+      return startAsk(ask, att, `${key}-taken-${Date.now()}`);
+    }
     if (ask.runKey) bindRunKey(ask.runKey.token, ask.run_id);
     if (!stopped) save(ask.id, { run_id: ask.run_id });
   }
