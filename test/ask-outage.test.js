@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { BUSY_RETRIES, createAsk } from '../src/ask.js';
 import { createHermes } from '../src/agents/hermes/client.js';
 import { setup, quiet, until, tick } from './helpers.js';
+import { tagSet } from '../src/db.js';
 
 const down = () => Object.assign(new Error('Hermes POST /api/sessions -> 502: '), { status: 502, unreachable: true });
 const row = (db, id) => db.prepare('SELECT * FROM asks WHERE id = ?').get(id);
@@ -133,6 +134,30 @@ test('run accepted but response lost resumes once after restart with the same ke
   await until(() => row(c.db, id).run_id);
   assert.equal(c.adapter.runs.length, 1);
   assert.equal(c.adapter.runs[0].input, 'exact run input');
+  c.adapter.status[c.adapter.runs[0].id] = { status: 'completed', output: 'ok' };
+  await until(() => second.get(id).status === 'done');
+});
+
+// Hermes fingerprints the whole start under its key and refuses a changed one (409). The intake's
+// rules carry the live catalogue (tags, projects) and strategies, so a start resumed after a restart
+// must send the rules it sent first, or Hermes refuses it while it runs the first one unseen.
+test('run accepted but response lost resumes after restart with the same rules, even when the catalogue changed', async (t) => {
+  const c = fixture(t); const accepted = new Map(); const start = c.adapter.startRun;
+  let outage = true;
+  c.adapter.startRun = async (args) => {
+    const was = accepted.get(args.idempotencyKey);
+    if (was && was.instructions !== args.instructions) throw Object.assign(new Error('Hermes POST /v1/runs -> 409: idempotency_key_conflict'), { status: 409, taken: true });
+    if (!was) accepted.set(args.idempotencyKey, { instructions: args.instructions, id: await start(args) });
+    if (outage) throw Object.assign(new Error('response lost'), { name: 'TimeoutError' });
+    return accepted.get(args.idempotencyKey).id;
+  };
+  const first = c.make(); const id = first.start('exact run input');
+  await until(() => accepted.size === 1); first.stop(); await tick(20);
+  tagSet(c.db, { name: 'Brand new work type', kind: 'work' }); // the catalogue moves on meanwhile
+  outage = false; const second = c.make(); second.resume();
+  await until(() => row(c.db, id).run_id || row(c.db, id).status === 'failed');
+  assert.equal(row(c.db, id).error, null);
+  assert.equal(c.adapter.runs.length, 1, 'one intake run');
   c.adapter.status[c.adapter.runs[0].id] = { status: 'completed', output: 'ok' };
   await until(() => second.get(id).status === 'done');
 });

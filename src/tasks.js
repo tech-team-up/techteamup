@@ -332,6 +332,10 @@ export function fitSystemNeeds(needs, context) {
 
 export const tagNames = (task) => (task.tags || []).map((t) => t.name);
 
+// The follow-on turn for a start the agent took just before an app restart (startOwed). Its
+// opening words are how the timeline names it (timeline.js appNudge).
+export const takenBeforeRestart = (ref) => `[TechTeamUp] Your last turn on ${ref} was started just before TechTeamUp restarted, so the app could not follow it: it may still have been going or have finished. Check where the task stands first (task_get, its timeline, your working folder), never redo or resend anything already done, carry on with whatever is left, then set the right status with task_update as usual.`;
+
 // Tag names from a call: a list, or one comma-separated string.
 const tagArg = (v) => nameList(v).map(cleanTagName).filter(Boolean);
 
@@ -676,6 +680,32 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   const processOf = (task) => (processIdOfChat(task) ? getProcess(db, processIdOfChat(task)) : null);
   const routineOf = (task) => (task.task_type_id ? db.prepare('SELECT id, name, cron_job_id, agent, schedule, link_code FROM task_types WHERE id = ?').get(task.task_type_id) || null : null);
 
+  // The request a keyed start of this kind was last sent with (run_sent), for sending it again.
+  function sentOf(t, kind = null) {
+    try {
+      const s = JSON.parse(t?.run_sent || 'null');
+      return s?.key && (!kind || s.kind === kind) ? s : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // A start the last process sent and start-up now sends again with the same key. The agent may
+  // refuse it as already holding a different start under that key (taken: a request written down
+  // by an older build, or a member's run, whose rules are rebuilt). That start went in before the
+  // restart and is not a failure: a follow-on turn waits behind it in the same session, tells the
+  // agent what happened, and is the one the app follows.
+  async function startOwed(t, kind, input, opts = {}) {
+    try {
+      return await startRun(t, kind, input, opts);
+    } catch (e) {
+      if (!e.taken || stopping.signal.aborted) throw e;
+      log.log(`${t.ref}: ${agentName(t)} already holds its ${kind} turn from before the restart; following on behind it`);
+      if (kind === 'start') db.prepare('UPDATE tasks SET start_pending = 0 WHERE id = ?').run(t.id);
+      return startRun(getTaskById(db, t.id) || t, 'continue', takenBeforeRestart(t.ref));
+    }
+  }
+
   // Returns the run id, or null when the owner's message took the waiting turn's place.
   // restartCut: the turn carries on (or is given again) after a Hermes restart cut the task's run
   // off: that run held a slot, so it takes it back at once instead of going to the back of the line
@@ -683,7 +713,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // Tasks whose start is on its way to Hermes (let through the line, maybe waiting in Hermes' queue).
   const starting = new Map();
   // by: the person whose words this turn carries (a member's makes it a member run, runscope.js).
-  async function startRun(task, kind, input, { onWait = null, onSend = null, signal: given = null, idempotencyKey = null, author = null, keepTurn = false, restartCut = false, by = null } = {}) {
+  // sent: the request this key was sent with before an app restart (run_sent): sent again as it was.
+  async function startRun(task, kind, input, { onWait = null, onSend = null, signal: given = null, idempotencyKey = null, author = null, keepTurn = false, restartCut = false, by = null, sent = null } = {}) {
     if (kind !== 'pause' && isPaused(getTaskById(db, task.id))) throw pausedError(task);
     // A task a person works has no agent turns: what is said on it stays on the task.
     if (kind !== 'pause' && personWorked(db, getTaskById(db, task.id) || task)) {
@@ -691,7 +722,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       return null;
     }
     const keep = keepTurn || keepsTurn(kind);
-    const key = idempotencyKey || (keep ? crypto.randomUUID() : null);
+    // A first start has a key too (kept in run_sent), so one Hermes took just before an app
+    // restart is not started a second time when start-up starts it again.
+    const key = idempotencyKey || (keep || kind === 'start' ? crypto.randomUUID() : null);
     const mine = keep ? new AbortController() : null;
     if (keep) {
       db.prepare('UPDATE tasks SET turn_pending = ? WHERE id = ?').run(JSON.stringify({ kind, input, key }), task.id);
@@ -738,7 +771,18 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const member = memberOf(db, by) || memberOf(db, ownerIdOf(db, getTaskById(db, task.id) || task));
       runKey = member ? issueRunKey(db, member.id, { taskId: task.id }) : null;
       const memberRules = runKey ? `\n\n${memberRunRules(runKey.token, member.label, names.owner)}` : '';
-      const startOn = (sessionId, note = '', idem = key) => adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input, sessionId, instructions: runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP }), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, (getTaskById(db, task.id) || task).goal_id ?? null), hold: workHold(db), estimateHint: hintOf() }) + memberRules + note, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(author || appWritten(kind) ? { author: author || APP_AUTHOR } : {}) });
+      // A keyed start's request is written down just before it goes (run_sent): after an app restart
+      // the same key goes with exactly the same request, because Hermes refuses a changed one (409).
+      // A member's run is never replayed: its rules carry a run key that a restart ends (runscope.js),
+      // so it is rebuilt with a new one (a start Hermes already took is then picked up, startOwed).
+      const startOn = (sessionId, note = '', idem = key) => {
+        const again = !runKey && idem && sent?.key === idem && sent.sessionId === sessionId && typeof sent.instructions === 'string' ? sent : null;
+        const words = again && again.input !== undefined ? again.input : input;
+        const instructions = again ? again.instructions : runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP }), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, (getTaskById(db, task.id) || task).goal_id ?? null), hold: workHold(db), estimateHint: hintOf() }) + memberRules + note;
+        const writer = again ? again.author ?? null : author || appWritten(kind) ? author || APP_AUTHOR : null;
+        if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(runKey ? {} : { instructions }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
+        return adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input: words, sessionId, instructions, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
+      };
       try {
         runId = await startOn(getTaskById(db, task.id)?.session_id || task.session_id);
       } catch (e) {
@@ -756,6 +800,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       endRunKey(runKey?.token);
       // The app stopping keeps it written down (start-up starts it again); anything else ends it.
       if (keep && !stopping.signal.aborted) db.prepare('UPDATE tasks SET turn_pending = NULL WHERE id = ?').run(task.id);
+      if (!stopping.signal.aborted) db.prepare('UPDATE tasks SET run_sent = NULL WHERE id = ?').run(task.id);
       if (mine?.signal.aborted && !stopping.signal.aborted) {
         if (mine.signal.reason?.paused) throw pausedError(task);
         return null; // the owner's message goes instead
@@ -773,6 +818,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       }
     }
     if (keep) db.prepare('UPDATE tasks SET turn_pending = NULL WHERE id = ?').run(task.id);
+    if (key) db.prepare('UPDATE tasks SET run_sent = NULL WHERE id = ?').run(task.id);
     if (runKey) bindRunKey(runKey.token, runId);
     const inputText = typeof input === 'string' ? input : input?.[0]?.content?.find((c) => c.type === 'text')?.text || '';
     const startedAt = now();
@@ -2824,9 +2870,12 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     if (!t || isPaused(t) || activeRun(taskId)) return;
     if (t.turn_pending) {
       const pending = JSON.parse(t.turn_pending);
-      if (pending.kind === 'start') return void (await startRun(t, 'start', pending.input, { keepTurn: true, idempotencyKey: pending.key }));
+      if (pending.kind === 'start') return void (await startOwed(t, 'start', pending.input, { keepTurn: true, idempotencyKey: pending.key, sent: sentOf(t) }));
     }
-    if (t.start_pending && t.brief.trim()) return void (await startRun(t, 'start', t.brief));
+    if (t.start_pending && t.brief.trim()) {
+      const sent = sentOf(t, 'start');
+      return void (await startOwed(t, 'start', sent && sent.input !== undefined ? sent.input : t.brief, sent ? { idempotencyKey: sent.key, sent } : {}));
+    }
     if (await startQueued(t)) return;
     // Only work in progress carries on: a question or work for review is the owner's next move. A
     // check that did not come back on (missed while paused, or refused) is something to act on too.
@@ -3649,7 +3698,9 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       serial(t.id, async () => {
         const fresh = getTaskById(db, t.id);
         if (!fresh.start_pending || activeRun(t.id) || !fresh.brief.trim() || isPaused(fresh)) return;
-        await startRun(fresh, 'start', fresh.brief);
+        // Sent before the restart: the same key and request again, so a start Hermes took is not doubled.
+        const sent = sentOf(fresh, 'start');
+        await startOwed(fresh, 'start', sent && sent.input !== undefined ? sent.input : fresh.brief, sent ? { idempotencyKey: sent.key, sent } : {});
       }).catch((e) => startFailed(task, e));
     }
     // A turn the last process owed a task and was still waiting to start (Hermes restarting or
@@ -3669,7 +3720,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
         // A pause's stop-only turn goes again only while the task is still paused.
         if (was?.kind === 'pause' && isPaused(fresh) && !activeRun(t.id)) {
           try {
-            await startRun(fresh, 'pause', was.input, { idempotencyKey: was.key });
+            await startRun(fresh, 'pause', was.input, { idempotencyKey: was.key, sent: sentOf(fresh) });
           } catch (e) {
             if (!stopping.signal.aborted && !e.paused) log.error(`pause stop-only turn for ${t.ref}: ${e.message}`);
           }
@@ -3681,7 +3732,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
           return;
         }
         try {
-          await startRun(fresh, was.kind, was.input, { idempotencyKey: was.key, keepTurn: firstStart });
+          await startOwed(fresh, was.kind, was.input, { idempotencyKey: was.key, keepTurn: firstStart, sent: sentOf(fresh) });
         } catch (e) {
           if (stopping.signal.aborted || e.paused) return;
           log.error(`start failed for ${t.ref}: ${e.message}`);

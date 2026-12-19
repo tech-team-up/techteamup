@@ -427,6 +427,32 @@ test('a run started before an app restart is read back and followed by a new pro
   assert.notEqual(r2, r);
 });
 
+// A start Codex took just as the app restarted (its answer lost, so the run was never written
+// down): start-up sends it again with the same key. That turn is the start's, going or already
+// done; it must be followed, never refused as 'already running a turn' (a run-failed card) nor
+// started a second time.
+test('a start taken by Codex but not written down before an app restart is followed, not refused or doubled', async (t) => {
+  const codex = await standInCodex();
+  t.after(() => codex.close());
+  for (const doneBefore of [false, true]) {
+    const db = openDb(':memory:');
+    const a = make(codex, { db });
+    const sid = await a.createSession('S', { id: `ttu-task-cut-${doneBefore}` });
+    const r = await a.startRun({ input: 'go', sessionId: sid, instructions: 'x', idempotencyKey: 'cut' });
+    a.close();
+    // What the restart left: Codex took the turn, the app never recorded the run.
+    db.prepare('DELETE FROM codex_runs WHERE idem = ?').run('cut');
+    if (doneBefore) codex.api.finish(parseRunId(r).threadId);
+    const starts = codex.called('turn/start').length;
+    const b = make(codex, { db });
+    t.after(() => b.close());
+    assert.equal(await b.startRun({ input: 'go', sessionId: sid, instructions: 'x', idempotencyKey: 'cut' }), r, `the same run (${doneBefore ? 'done' : 'going'})`);
+    assert.equal(codex.called('turn/start').length, starts, 'no second turn');
+    assert.equal((await b.getRun(r)).status, doneBefore ? 'completed' : 'running');
+    if (!doneBefore) codex.api.finish(parseRunId(r).threadId);
+  }
+});
+
 test('Codex down: calls say unreachable; the connection test says what is wrong in plain words', async (t) => {
   const codex = await standInCodex();
   t.after(() => codex.close());

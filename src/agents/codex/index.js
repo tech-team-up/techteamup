@@ -36,6 +36,12 @@ CREATE TABLE IF NOT EXISTS codex_runs (
   run_id TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS codex_sending (
+  idem TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL,
+  before_turn TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 `;
 
 // Where the app's conversation ids meet Codex's thread ids, and which start key made which run.
@@ -45,6 +51,7 @@ export function codexStore(db = null, now = Date.now) {
   if (!db) {
     const threads = new Map();
     const runs = new Map();
+    const sending = new Map();
     return {
       get: (scope, sid) => threads.get(`${scope}\u0000${sid}`) || [...threads.entries()].find(([k]) => k.endsWith(`\u0000${sid}`))?.[1] || null,
       put: (scope, sid, tid) => threads.set(`${scope}\u0000${sid}`, tid),
@@ -53,6 +60,8 @@ export function codexStore(db = null, now = Date.now) {
       },
       run: (idem) => runs.get(idem) || null,
       putRun: (idem, runId) => runs.set(idem, runId),
+      sending: (idem) => sending.get(idem) || null,
+      putSending: (idem, threadId, before) => sending.set(idem, { threadId, before }),
     };
   }
   db.exec(CODEX_SCHEMA);
@@ -68,6 +77,13 @@ export function codexStore(db = null, now = Date.now) {
     del: (sid) => db.prepare('DELETE FROM codex_threads WHERE session_id = ?').run(sid),
     run: (idem) => db.prepare('SELECT run_id FROM codex_runs WHERE idem = ?').get(idem)?.run_id || null,
     putRun: (idem, runId) => db.prepare('INSERT OR IGNORE INTO codex_runs (idem, run_id, created_at) VALUES (?, ?, ?)').run(idem, runId, now()),
+    // A keyed start about to go: its thread and the thread's newest turn before it. A turn newer
+    // than that, found when the same key comes again with no run written down, is this start's.
+    sending(idem) {
+      const r = db.prepare('SELECT thread_id, before_turn FROM codex_sending WHERE idem = ?').get(idem);
+      return r ? { threadId: r.thread_id, before: r.before_turn } : null;
+    },
+    putSending: (idem, threadId, before) => db.prepare('INSERT INTO codex_sending (idem, thread_id, before_turn, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (idem) DO UPDATE SET thread_id = excluded.thread_id, before_turn = excluded.before_turn').run(idem, threadId, before, now()),
   };
 }
 
@@ -464,10 +480,20 @@ export function createCodexAgent({ env = process.env, settings = null, db = null
       if (had) return had;
       const threadId = threadOf(sessionId);
       let told = false;
+      const newest = async () => (await call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView: 'summary' }))?.data?.[0]?.id || '';
       const post = async () => {
         const f = await follow(threadId);
+        // Sent with this key before an app restart and taken by Codex, but its run never written
+        // down (the answer was lost with the process): the turn Codex started then is this start,
+        // going or done, so it is followed, not refused as busy or started a second time.
+        const was = idempotencyKey ? store.sending(idem) : null;
+        if (was?.threadId === threadId) {
+          const last = await newest();
+          if (last && last !== was.before) return runIdOf(threadId, last);
+        }
         const going = [...runs.entries()].find(([k, l]) => k.startsWith(`${threadId}:`) && !l.done);
         if (going || f.status === 'active') throw Object.assign(new Error('Codex is already running a turn in this conversation'), { status: 409 });
+        if (idempotencyKey) store.putSending(idem, threadId, await newest());
         onSend?.(true);
         try {
           const rules = String(instructions || '').trim();

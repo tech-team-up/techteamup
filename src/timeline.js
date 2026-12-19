@@ -209,6 +209,7 @@ export function appNudge(content) {
   if (/^Your last turn on \S+ ended with the task still marked Working/.test(s)) return `Reminded ${names.assistant} to set the status`;
   if (/^\S+ is still Working with work going, but you have not said how long/.test(s)) return `Asked ${names.assistant} how long it will take`;
   if (/^The previous run ended with .*; continue the task\.$/s.test(s)) return `Asked ${names.assistant} to carry on`;
+  if (/^Your last turn on \S+ was started just before TechTeamUp restarted/.test(s)) return 'Picked up the turn that started as the app restarted';
   if (/^Results from background helpers you started on \S+ came back/.test(s)) return `Helpers' results came back, so asked ${names.assistant} to pick them up`;
   const ended = s.match(/^(A worker|Workers) on \S+ ended(?: and nothing else is running for it)?: /);
   if (ended) return `${ended[1] === 'A worker' ? 'A worker' : 'Workers'} finished, so asked ${names.assistant} to pick up the result`;
