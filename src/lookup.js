@@ -9,6 +9,7 @@
 // sampleco.co.uk), or "group" for every business. Writes keep their exact lookups (findBrand,
 // findProject): a loose match must never file work into the wrong project.
 import { brandAliases, findBrand, nameKey, slugify } from './db.js';
+import { projectInView } from './projectscope.js';
 
 // The whole group: every business at once.
 export const GROUP_WORDS = new Set(['group', 'all', 'every business', 'everything', 'whole group', 'big picture', 'all brands', 'every brand']);
@@ -101,7 +102,8 @@ export function projectAliases(p) {
 // Every name a project goes by: its own, then its other names. Each is read in the same tiers.
 const namesOf = (r) => [r.name, ...projectAliases(r)];
 
-const allProjects = (db) => db.prepare('SELECT p.*, b.name AS brand FROM projects p JOIN brands b ON b.id = p.brand_id ORDER BY b.sort, p.id').all();
+// Only the projects the call may see (projectscope.js): a member's run never reads another workspace's.
+const allProjects = (db) => db.prepare('SELECT p.*, b.name AS brand FROM projects p JOIN brands b ON b.id = p.brand_id ORDER BY b.sort, p.id').all().filter(projectInView);
 const preferOpen = (rows) => (rows.length > 1 && rows.some((r) => r.status !== 'finished') ? rows.filter((r) => r.status !== 'finished') : rows);
 
 // The projects a name plainly means, best tier first: the exact name or slug; the same name in

@@ -18,6 +18,7 @@ import { GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, r
 import { appClock } from './clock.js';
 import { canSee, findPerson, isAdmin, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
 import { runKey } from './runscope.js';
+import { inView, projectInView, withProjectScope } from './projectscope.js';
 import { optionsRule } from './questions.js';
 
 const ok = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v, null, 2) }] });
@@ -51,6 +52,9 @@ export function argsLine(args) {
 // task_list's tags and brand: a name that is a project, not a tag (agents send
 // {"tags": ["TechTeamUp"]}), lists that project; a name that is neither is refused by name instead of
 // answering [] as if no task matched.
+// The open projects a call may name (projectscope.js), for closest-name hints.
+const projectNamesInView = (db) => listProjects(db).filter((x) => projectInView(findProject(db, x.slug))).map((x) => x.name);
+
 export function taskListArgs(db, a = {}) {
   // brand "group" is every business: no brand filter.
   const names = [...nameList(a.tags), ...(a.brand && !isGroupWord(a.brand) ? [a.brand] : [])].map((s) => String(s).trim()).filter(Boolean);
@@ -59,9 +63,9 @@ export function taskListArgs(db, a = {}) {
   // rather than answering [] as if the project had no tasks.
   let project;
   if (a.project) {
-    const p = findProject(db, a.project) || lookupProject(db, a.project);
+    const p = inView(findProject(db, a.project)) || lookupProject(db, a.project);
     if (!p) {
-      const near = closestNames(listProjects(db).map((x) => x.name), a.project);
+      const near = closestNames(projectNamesInView(db), a.project);
       throw new Error(`No project called "${a.project}". Nothing was listed: projects_list shows them.${near.length ? ` Closest names: ${near.join(', ')}.` : ''}`);
     }
     project = p.name;
@@ -71,12 +75,12 @@ export function taskListArgs(db, a = {}) {
       tags.push(s);
       continue;
     }
-    const p = findProject(db, s) || lookupProject(db, s);
+    const p = inView(findProject(db, s)) || lookupProject(db, s);
     if (!p) {
-      const near = closestNames([...tagList(db).map((t) => t.name), ...listProjects(db).map((x) => x.name)], s);
+      const near = closestNames([...tagList(db).map((t) => t.name), ...projectNamesInView(db)], s);
       throw new Error(`No tag or project called "${s}". Nothing was listed: tags_list and projects_list show the names to use.${near.length ? ` Closest names: ${near.join(', ')}.` : ''}`);
     }
-    const had = project && (findProject(db, project) || lookupProject(db, project));
+    const had = project && (inView(findProject(db, project)) || lookupProject(db, project));
     if (had && had.id !== p.id) throw new Error(`"${s}" is a project, and project is already "${project}": a task is in one project, so list them one at a time. Nothing was listed.`);
     project = p.name;
   }
@@ -197,13 +201,15 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
         scope = s;
       }
       if (!scope) return handler(rest, extra);
+      let viewer;
       try {
-        memberGate(db, name, scope, rest);
+        viewer = memberGate(db, name, scope, rest);
       } catch (e) {
         log.log(`mcp ${name} refused in a member run: ${e.message}`);
         return fail(e);
       }
-      return handler(rest, { ...(extra || {}), scope });
+      // Projects are named and found only in the workspaces this person sees (projectscope.js).
+      return withProjectScope(visibleWorkspaces(db, viewer), () => handler(rest, { ...(extra || {}), scope }));
     });
   // The assistant can't set Done: only the owner does, by approving work that is ready for review.
   const status = z.enum(STATUSES.filter((s) => s !== 'done')).describe(`needs_you = ${names.owner} must act (give needs); working; waiting = blocked on someone outside (a named person, vendor or dated outside event), never on our own scheduled job, run, test, usage limit or unfinished work, and never while ${names.owner} has something to do or decide (${openQuestionRule()}); needs waiting_on, check_at and give_up_at, and going into Waiting owner_action and our_action, each "nothing", or it is refused. ${OWN_WORKER_RULE} review = you believe the work is finished and the PURPOSE of the request is achieved: it goes to ${names.owner} as Ready for review (give next_step "nothing", result and purpose; without all three nothing is applied), and they approve it to Done or reply Not done. There is no done for you to set (an old call with done is taken as review).`);

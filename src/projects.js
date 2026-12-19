@@ -8,6 +8,7 @@ import { brandAliases, brandTag, cleanTagName, findBrand, findTag, getMeta, name
 import { GROUP, listStrategies, unknownBrand } from './strategy.js';
 import { isGroupWord, nameList as namesFrom, projectAliases } from './lookup.js';
 import { appClock, formatter, localeDate } from './clock.js';
+import { inView } from './projectscope.js';
 
 export const PROJECT_STATUSES = ['open', 'review', 'finished'];
 export const OTHER = 'Other'; // each brand's catch-all for one-off tasks
@@ -121,11 +122,11 @@ function typeBrandId(db, typeId) {
   );
 }
 
-// A project named in a call: an existing one (any brand) or a new one under brandId.
+// A project named in a call: an existing one (any brand the call may see) or a new one under brandId.
 export function resolveProject(db, name, brandId) {
   const n = cleanName(name);
   if (!n) return null;
-  return findProject(db, n, brandId) || findProject(db, n) || ensureProject(db, n, brandId);
+  return findProject(db, n, brandId) || inView(findProject(db, n)) || ensureProject(db, n, brandId);
 }
 
 // Names in a tags list that are not brands or types of work name a project (agents still
