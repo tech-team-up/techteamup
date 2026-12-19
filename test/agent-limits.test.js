@@ -4,7 +4,7 @@ import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
 import { setStrategy, STRATEGY_MAX } from '../src/strategy.js';
 import { GOAL_TEXT_MAX } from '../src/goals.js';
-import { WAITING_ON_MAX } from '../src/tasks.js';
+import { DONE_EXCEPT_MAX, WAITING_ON_MAX } from '../src/tasks.js';
 import { createWorkers } from '../src/workers.js';
 import * as estimatesMod from '../src/estimates.js';
 import { setup, WAIT } from './helpers.js';
@@ -119,6 +119,28 @@ test('waiting_on over the limit: the refusal names the length and how much to cu
   const upd = list.tools.find((x) => x.name === 'task_update');
   assert.match(upd.inputSchema.properties.waiting_on.description, new RegExp(`${WAITING_ON_MAX} characters at most`));
   assert.match(upd.inputSchema.properties.waiting_since.description, /future.*now/);
+});
+
+// 257: done_except of 260-330 characters was refused with the bare rule, so agents only learnt the
+// limit from the refusal. The refusal gives the length, the cut and where the rest goes, and the
+// parameter description states the limit from the constant.
+test('done_except over the limit: the refusal names the length and how much to cut', async (t) => {
+  const c = await serve(t);
+  await c.tasks.create({ brand: 'SC', title: 'Refund', brief: 'b', start: false });
+  const step = 'z'.repeat(DONE_EXCEPT_MAX + 60);
+  assert.throws(() => c.tasks.update('SC-1', { status: 'waiting', summary: 's', ...WAIT({ done_except: step }) }), (e) => {
+    assert.match(e.message, /Nothing in this update was applied:/);
+    assert.match(e.message, new RegExp(`done_except is ${step.length} characters; the limit is ${DONE_EXCEPT_MAX}: cut at least 60`));
+    assert.match(e.message, /goes in summary/);
+    assert.match(e.message, /Send it again changed, not the same text\./);
+    return true;
+  });
+  assert.equal(getTask(c.db, 'SC-1').status, 'working');
+  const ok = c.tasks.update('SC-1', { status: 'waiting', summary: 's', ...WAIT({ done_except: 'z'.repeat(DONE_EXCEPT_MAX) }) });
+  assert.equal(ok.status, 'waiting');
+  const list = await rpc(c.base, 'tools/list', {});
+  const upd = list.tools.find((x) => x.name === 'task_update');
+  assert.match(upd.inputSchema.properties.done_except.description, new RegExp(`${DONE_EXCEPT_MAX} characters at most`));
 });
 
 // 324: a bare unit name ("nightly-ship-r1") is resolved as <name>.service when that unit runs; a

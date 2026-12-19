@@ -7,7 +7,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import crypto from 'node:crypto';
 import * as z from 'zod/v4';
 import { names } from './names.js';
-import { HOME_BRAND_RULE, isRoutineSource, NEEDS_MAX, openQuestionRule, OWN_WORKER_RULE, SETTLED_MAX, WAITING_ON_MAX } from './tasks.js';
+import { HOME_BRAND_RULE, isRoutineSource, NEEDS_MAX, openQuestionRule, OWN_WORKER_RULE, SETTLED_MAX, WAITING_ON_MAX, DONE_EXCEPT_MAX } from './tasks.js';
 import { brandAliases, brandTag, defaultBrand, findBrand, findTag, genericName, getTask, listTasks, SEARCH_MIN, normaliseStatus, parseTags, resolveTags, setTags, STATUSES, tagList, tagSet, TYPE_TAGS_SQL } from './db.js';
 import { fileType, findProject, listProjects, projectDate, projectOf, projectSet, splitTagNames } from './projects.js';
 import { addJob } from './cronsync.js';
@@ -292,7 +292,7 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
       owner_action: z.string().optional().describe(`Going into Waiting (required): what ${names.owner} must do or decide now, or "nothing". Anything but "nothing" is refused: a task that needs ${names.owner} is needs_you with that as needs, never Waiting.`),
       question_settled: z.string().optional().describe(`With Waiting, only when the task's own unanswered question is no longer live: one line (${SETTLED_MAX} characters at most) saying how and where it was settled, e.g. "${names.owner} did the phone step on 17 Nov" or "moved to SC-136". The question is withdrawn and the line logged on the task. Never for a question still waiting on ${names.owner}: that task stays Needs you (send only summary).`),
       our_action: z.string().optional().describe('Going into Waiting (required): work we can do on it now, or "nothing". Anything but "nothing" is refused: do it first while the task stays Working.'),
-      done_except: z.string().optional().describe(`With Waiting, when the main job is delivered and only an outside step is left: that step, one short line (e.g. "Acme Supplies to send the refund"). The card then reads "Done except: <step> (waiting on <who> since <date>)". Empty string clears it.`),
+      done_except: z.string().optional().describe(`With Waiting, when the main job is delivered and only an outside step is left: that step, one short line of ${DONE_EXCEPT_MAX} characters at most (e.g. "Acme Supplies to send the refund"); what was delivered and the dates go in summary. The card then reads "Done except: <step> (waiting on <who> since <date>)". Empty string clears it.`),
       needs: z.string().optional().describe(`With needs_you: what ${names.owner} must do, one line of ${NEEDS_MAX} characters at most (no line breaks), e.g. "Approve the email to Jordan". Explanations, links and drafts go in context.`),
       result: z.string().optional().describe('Required with status review: what was delivered, with evidence links'),
       purpose: z.string().optional().describe(`Required with status review: what ${names.owner}'s original request was for, in plain words, and how that is now achieved, e.g. "Wanted: two advisors booked for the show. Now: shortlist called, two picked, both confirmed by email". Shown on the review card.`),
