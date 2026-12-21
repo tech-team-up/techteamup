@@ -132,6 +132,31 @@ test('history estimates are drawn from finished spells and logged once, so they 
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM estimates WHERE source = 'history'").get().n, 1);
 });
 
+test('history leaves out spells rebuilt from before the log once there are enough logged ones', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Old', brief: 'b', start: false });
+  const now = Date.now();
+  // 60 rebuilt spells of 90 minutes' work and 50 logged ones of 20: the rebuilt ones ran long
+  // (the 14-21 Dec 2026 history estimates ran about 1.7 times too long while they were the bulk).
+  const add = db.prepare("INSERT INTO spells (task_id, kind, started_at, ended_at, end_status, active_ms, backfill) VALUES (1, 'new', ?, ?, 'review', ?, ?)");
+  for (let i = 0; i < 60; i++) add.run(now - 3 * 86400_000 - i * 1000, now - 3 * 86400_000 - i * 1000 + 90 * MIN, 90 * MIN, 1);
+  for (let i = 0; i < 50; i++) add.run(now - 86400_000 - i * 1000, now - 86400_000 - i * 1000 + 20 * MIN, 20 * MIN, 0);
+  await tasks.create({ brand: 'SC', title: 'Fresh', brief: 'b', start: false });
+  const est = createEstimates(db);
+  const task = getTask(db, 'SC-2');
+  db.prepare("INSERT INTO task_runs (run_id, task_id, kind, status, created_at) VALUES ('r2', ?, 'start', 'running', ?)").run(task.id, Date.now());
+  const v = est.view(task);
+  assert.equal(v.source, 'history');
+  assert.ok(Math.abs(v.end - (v.start + 20 * MIN)) < 2000, 'drawn from the logged spells only');
+  assert.equal(v.n, 50);
+  // Too few logged ones: every spell counts, rebuilt ones included.
+  db.prepare('DELETE FROM spells WHERE backfill = 0 AND id IN (SELECT id FROM spells WHERE backfill = 0 AND ended_at IS NOT NULL LIMIT 20)').run();
+  const est2 = createEstimates(db);
+  const v2 = est2.view(task, { log: false });
+  assert.equal(v2.n, 90);
+});
+
 test('a turn the owner starts on a Working task that had gone quiet starts a new spell; one during work does not', async (t) => {
   const { db, tasks } = setup();
   t.after(() => tasks.stop());
