@@ -157,6 +157,26 @@ test('history leaves out spells rebuilt from before the log once there are enoug
   assert.equal(v2.n, 90);
 });
 
+test('the report judges each corrected agent estimate by the correction it was shown with', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Now', brief: 'b', start: false });
+  const now = Date.now();
+  const addSpell = db.prepare("INSERT INTO spells (task_id, kind, started_at, ended_at, end_status) VALUES (1, 'reply', ?, ?, 'review')");
+  const addEst = db.prepare("INSERT INTO estimates (spell_id, source, made_at, end_at) VALUES (?, 'agent', ?, ?)");
+  const spell = (start, said, took) => addEst.run(addSpell.run(start, start + took * MIN).lastInsertRowid, start, start + said * MIN);
+  // Twelve that ran at 0.3 of what was said, all finished before the one measured.
+  for (let i = 0; i < 12; i++) spell(now - 3 * 86400_000 - i * 3600_000, 30, 9);
+  const made = now - 2 * 86400_000;
+  spell(made, 30, 30);
+  // Twelve newer that ran as said: today's correction is 1, but the one measured was shown at 0.3.
+  for (let i = 0; i < 12; i++) spell(now - 86400_000 + i * 60_000, 30, 30);
+  const est = createEstimates(db);
+  assert.equal(est.bias().factor, 1);
+  const p = est.report({ days: 7 }).recent.find((r) => r.made_at === made);
+  assert.ok(Math.abs(p.shown_minutes - 9) < 0.01, `shown ${p.shown_minutes}, want 9 (30 x 0.3)`);
+});
+
 test('a turn the owner starts on a Working task that had gone quiet starts a new spell; one during work does not', async (t) => {
   const { db, tasks } = setup();
   t.after(() => tasks.stop());
