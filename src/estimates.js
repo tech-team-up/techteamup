@@ -175,6 +175,8 @@ export const median = (a) => (a.length ? at(sorted(a), 0.5) : null);
 // that ran at least this long, the middle one. Too few of those: it has run longer than most.
 export const ENOUGH = 6;
 export const TAIL = 0.25;
+// How many logged spells of a kind before the ones rebuilt from before the log stop counting.
+export const LOGGED_ENOUGH = 40;
 export function fromHistory(durations, elapsed) {
   const longer = sorted(durations.filter((d) => d > elapsed));
   if (!durations.length) return null;
@@ -210,7 +212,7 @@ export function createEstimates(db, { now = Date.now } = {}) {
   const workersGoing = db.prepare("SELECT COUNT(*) AS n FROM workers WHERE task_id = ? AND status = 'running' AND kind != 'cron_job'");
   const turnGoing = db.prepare("SELECT 1 FROM task_runs INDEXED BY task_runs_running WHERE task_id = ? AND status = 'running' LIMIT 1");
   const workOf = db.prepare("SELECT g.name FROM task_tags x JOIN tags g ON g.id = x.tag_id WHERE x.task_id = ? AND g.kind = 'work'");
-  const kindSamples = db.prepare(`SELECT started_at, ended_at, work, active_ms FROM spells WHERE kind = ? AND ended_at > ? AND end_status IN (${REAL_ENDS_SQL}) ORDER BY ended_at DESC LIMIT 3000`);
+  const kindSamples = db.prepare(`SELECT started_at, ended_at, work, active_ms, backfill FROM spells WHERE kind = ? AND ended_at > ? AND end_status IN (${REAL_ENDS_SQL}) ORDER BY ended_at DESC LIMIT 3000`);
   const jobOf = db.prepare('SELECT cron_job_id FROM task_types WHERE id = ?');
   const jobRuns = db.prepare('SELECT started_at, ended_at FROM cron_runs WHERE cron_job_id = ? AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT 40');
   const runStart = db.prepare('SELECT started_at FROM cron_runs WHERE session_id = ?');
@@ -267,7 +269,11 @@ export function createEstimates(db, { now = Date.now } = {}) {
   function samplesFor(kind, work) {
     const all = cached(`k:${kind}`, 10 * MIN, () => {
       fillActive();
-      return kindSamples.all(kind, now() - HIST_DAYS * 86400_000).map((s) => ({ d: s.active_ms ?? s.ended_at - s.started_at, work: s.work ? s.work.split(',') : [] }));
+      const rows = kindSamples.all(kind, now() - HIST_DAYS * 86400_000).map((s) => ({ d: s.active_ms ?? s.ended_at - s.started_at, work: s.work ? s.work.split(',') : [], rebuilt: s.backfill === 1 }));
+      // Spells rebuilt from before the log ran about twice as long as the logged ones, so history
+      // estimates drawn from them ran long. Once there are enough logged ones, they are left out.
+      const logged = rows.filter((s) => !s.rebuilt);
+      return logged.length >= LOGGED_ENOUGH ? logged : rows;
     });
     const same = work.length ? all.filter((s) => s.work.some((w) => work.includes(w))) : [];
     return same.length >= 40 ? { list: same.map((s) => s.d), on: work.join(', ') } : { list: all.map((s) => s.d), on: '' };
