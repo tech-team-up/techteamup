@@ -322,7 +322,11 @@ campaign between its scheduled checks has no made-up finish.
   filled in once a spell has ended), because over half of the spells longer than an hour were more
   than 80% parked between scheduled checks; this task's own clock likewise counts only its work so
   far. Only spells that have already had as much work as this one count, so the estimate moves on as
-  time passes. Under the bar it gives the middle half beside the point (`usually 15 min to 40 min of
+  time passes. Spells rebuilt from before the estimates log (`spells.backfill = 1`) ran about twice as
+  long as logged ones, so once a kind has 40 logged spells in the window (`LOGGED_ENOUGH` in
+  src/estimates.js, `samplesFor`) the rebuilt ones are left out and the history rests on logged work
+  only; below that every spell still counts. Test: test/estimates.test.js ('history leaves out spells
+  rebuilt from before the log once there are enough logged ones'). Under the bar it gives the middle half beside the point (`usually 15 min to 40 min of
   work`): the middle half holds about half of the real times, a single figure under a third. Once fewer than a quarter of similar
   spells ran this long (or fewer than six), the long tail gives no honest finish time: the top line
   says only how long it has run, and the line under the bar says once, in one figure, how it compares
@@ -355,7 +359,11 @@ campaign between its scheduled checks has no made-up finish.
   page) until it proves better.
 - Admin settings > Estimates (and the `estimates_report` tool) compares estimated with actual for each
   source, lists the latest finished spells and gives benchmarks of how long work usually takes by type
-  of work. `public/progress.js` draws the words, the ring and the bar for both the server and the live
+  of work. Its corrected agent row multiplies each estimate by the correction as it stood when that
+  estimate was made (worked out from the agent's spells finished by then, `factorAt`), never today's
+  factor, so it measures the times that were actually shown; spells still open at the time are left
+  out of that past factor. Test: test/estimates.test.js ('the report judges each corrected agent
+  estimate by the correction it was shown with'). `public/progress.js` draws the words, the ring and the bar for both the server and the live
   page, which moves them on every half minute between refreshes.
 
 ## Run slots: how many tasks work at once
