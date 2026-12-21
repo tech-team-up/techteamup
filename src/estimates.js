@@ -467,11 +467,21 @@ export function createEstimates(db, { now = Date.now } = {}) {
         OR e.id = (SELECT MIN(id) FROM estimates x WHERE x.spell_id = s.id AND x.source = 'steps')
       WHERE s.ended_at > ? AND s.end_status IN (${REAL_ENDS_SQL}) ORDER BY s.ended_at DESC`).all(since);
     const b = bias();
+    // The correction as it stood when each agent estimate was made (from the spells finished by
+    // then), not today's: today's factor applied to last week's estimates says nothing about what was
+    // shown. Spells still open at the time are not known afterwards, so they are left out here.
+    const firsts = agentFirsts.all(since - BIAS_DAYS * 86400_000)
+      .filter((r) => r.end_at - r.made_at >= 2 * MIN && r.ended_at > r.made_at);
+    const factorAt = (t) => {
+      const ratios = firsts.filter((r) => r.ended_at < t && r.ended_at > t - BIAS_DAYS * 86400_000)
+        .slice(0, BIAS_RECENT).map((r) => (r.ended_at - r.made_at) / (r.end_at - r.made_at));
+      return ratios.length >= BIAS_MIN ? clamp(median(ratios), BIAS_LOW, BIAS_HIGH) : 1;
+    };
     const pairs = rows.map((r) => {
       const est = r.end_at - r.made_at;
       const act = r.ended_at - r.made_at;
       const kind = r.source === 'history' && r.kind === 'routine' ? 'routine' : r.source;
-      const shownEst = r.source === 'agent' ? est * b.factor : est;
+      const shownEst = r.source === 'agent' ? est * factorAt(r.made_at) : est;
       return { ref: r.ref, title: r.title, kind, spell: r.kind, started_at: r.started_at, made_at: r.made_at, estimated_end: r.made_at + shownEst, raw_end: r.end_at, ended_at: r.ended_at, end_status: r.end_status, est_minutes: est / MIN, shown_minutes: shownEst / MIN, actual_minutes: act / MIN };
     }).filter((p) => p.est_minutes > 0 && p.actual_minutes >= 0);
     const sum = (list, key = 'est_minutes') => {
