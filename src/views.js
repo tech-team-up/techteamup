@@ -2543,6 +2543,7 @@ export const ADMIN_TABS = [
   ['new-tasks', 'New tasks', '/admin/new-tasks'],
   ['connections', 'Connections', '/admin/connections'],
   ['keys', 'Agent keys', '/admin/keys'],
+  ['ai-accounts', 'AI accounts', '/admin/ai-accounts'],
   ['general', 'Time and language', '/admin/general'],
   ['estimates', 'Estimates', '/admin/estimates'],
 ];
@@ -2600,6 +2601,63 @@ export function agentKeysPage({ configured, keys = [], open = [] }) {
     <label class="set-field">The key<input name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false"></label>
     <div class="set-acts"><button class="btn primary">Save it securely</button></div>
   </form>`;
+}
+
+// Admin settings > AI accounts (aiaccounts.js): the agent's own Claude and ChatGPT accounts, each
+// connected by signing in on the provider's own page or with an API key typed on a masked form.
+const aiPill = (rows) => (rows.length ? '<span class="pill h-ok"><i></i>Connected</span>' : '<span class="pill h-none"><i></i>Not connected</span>');
+function aiRows(provider, rows) {
+  if (!rows.length) return '';
+  return `<ul class="key-list">${rows.map((a) => {
+    const what = a.kind === 'api_key' ? (a.fromSettings ? 'API key, from the server\'s settings' : 'API key') : 'Signed in';
+    const shown = a.kind === 'api_key' && /^(api key|api-key-\d+)$/i.test(a.label) ? '' : a.label;
+    return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="Disconnect this account? ${esc(names.assistant)} stops using it at once."><span><b>${esc(what)}</b>${shown ? ` · ${esc(shown)}` : ''}${a.resting ? '<span class="set-note"> · resting after hitting its limit</span>' : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}"><button class="btn link">Disconnect</button></form></li>`;
+  }).join('')}</ul>`;
+}
+function aiKeyForm(provider, p, rows = []) {
+  const label = rows.some((a) => a.kind === 'api_key') ? `Add another ${p.key}` : `Use ${/^[AEIOU]/.test(p.key) ? 'an' : 'a'} ${p.key} instead`;
+  return `<details class="ai-key"><summary>${esc(label)}</summary>
+    <form method="post" action="/admin/ai-accounts/key" autocomplete="off" class="set-form">
+      <input type="hidden" name="provider" value="${esc(provider)}">
+      <label class="set-field">${esc(p.key)}<input name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false" placeholder="${esc(p.keyHint)}"></label>
+      <div class="set-acts"><button class="btn secondary">Save it securely</button></div>
+    </form></details>`;
+}
+function aiSignIn(s) {
+  if (!s || s.state === 'done' || s.state === 'cancelled') return '';
+  if (s.state === 'failed') return '';
+  const cancel = `<form method="post" action="/admin/ai-accounts/signin/${esc(s.id)}/cancel" class="set-acts"><button class="btn link">Cancel this sign-in</button></form>`;
+  if (s.provider === 'anthropic') {
+    return `<div class="ai-signin"><b>Signing in with Claude</b>
+      <ol class="ai-steps"><li>Open Claude's sign-in page <a class="btn primary" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open Claude</a></li>
+      <li>Sign in to the Claude account ${esc(names.assistant)} should use, and approve.</li>
+      <li>Claude then shows a code. Copy it and paste it below.</li></ol>
+      <form method="post" action="/admin/ai-accounts/signin/${esc(s.id)}/code" autocomplete="off" class="set-form">
+        <label class="set-field">The code from Claude<input name="code" type="password" autocomplete="off" required maxlength="700" spellcheck="false"></label>
+        <div class="set-acts"><button class="btn primary">Connect</button></div>
+      </form>${cancel}</div>`;
+  }
+  return `<div class="ai-signin" data-signin-poll="${esc(s.id)}"><b>Signing in with ChatGPT</b>
+    <ol class="ai-steps"><li>Open ChatGPT's sign-in page <a class="btn primary" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open ChatGPT</a></li>
+    <li>Sign in to the ChatGPT account ${esc(names.assistant)} should use, and enter this code:<div class="ai-code">${copyBox(s.code)}</div></li></ol>
+    <p class="set-note" role="status">Waiting for you to sign in. This page carries on by itself.</p>${cancel}</div>`;
+}
+export function aiAccountsPage({ configured, accounts = null, error = '', signIn = null, providers }) {
+  if (!configured) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-note">Connect ${esc(names.assistant)}'s own Claude and ChatGPT accounts here, by signing in on their own pages. This install isn't set up for that yet: set AI_ACCOUNTS_COMMAND to the command that connects accounts for your agent (see the security notes in the TechTeamUp docs).</p></section>`;
+  if (!accounts) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-msg set-err" role="alert">${esc(error || `Couldn't read ${names.assistant}'s accounts.`)}</p></section>`;
+  const claude = accounts.anthropic || [];
+  const chatgpt = [...(accounts['openai-codex'] || []), ...(accounts['openai-api'] || [])];
+  const busy = signIn && ['starting', 'waiting', 'checking'].includes(signIn.state) ? signIn.provider : null;
+  const start = (provider, label) => (busy === provider ? aiSignIn(signIn) : `<form method="post" action="/admin/ai-accounts/connect" class="set-acts"><input type="hidden" name="provider" value="${esc(provider)}"><button class="btn ${(provider === 'anthropic' ? claude : chatgpt).length ? 'secondary' : 'primary'}">${esc(label)}</button></form>`);
+  return `<section class="set-card"><div class="ai-head"><h2 class="sec-h">Claude</h2>${aiPill(claude)}</div>
+    ${aiRows('anthropic', claude)}${start('anthropic', providers.anthropic.signIn)}
+    <p class="set-note">Signing in uses your Claude plan. Anthropic's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from console.anthropic.com avoids that.</p>
+    ${aiKeyForm('anthropic', providers.anthropic, claude)}</section>
+  <section class="set-card"><div class="ai-head"><h2 class="sec-h">ChatGPT</h2>${aiPill(chatgpt)}</div>
+    ${aiRows('openai-codex', accounts['openai-codex'] || [])}${aiRows('openai-api', accounts['openai-api'] || [])}${start('openai-codex', providers['openai-codex'].signIn)}
+    <p class="set-note">Signing in uses your ChatGPT plan. OpenAI's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from platform.openai.com avoids that.</p>
+    ${aiKeyForm('openai-api', providers['openai-api'], accounts['openai-api'] || [])}</section>
+  <script type="module" src="${asset('aiaccounts.js')}"></script>`;
 }
 export function adminShell(active, body, { error = '', ok = '' } = {}) {
   const tabs = ADMIN_TABS.map(([k, l, href]) => `<a class="tab" href="${href}"${k === active ? ' aria-selected="true" aria-current="page"' : ''}><span class="tab-l" data-l="${esc(l)}">${esc(l)}</span></a>`).join('');
