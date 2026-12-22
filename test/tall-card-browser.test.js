@@ -1,4 +1,4 @@
-/* global document, innerHeight */
+/* global document, innerHeight, getComputedStyle */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,8 +9,9 @@ import { pageSettled, quiet, setup } from './helpers.js';
 // A tall decision card (a long context with a big copy box, "Show all" and "Earlier summaries"
 // open) must never take the whole task page: the conversation keeps a strip of the screen (on desktop
 // about a third, at most 280px; on a phone the last few lines) so it can always be seen and scrolled, the message box stays fully in view, and
-// a copy box in the folded context opens at its standard most (about 16 lines on a desktop, 12 on a
-// phone, never more than 60% / 50% of the screen), never the whole long text; its handle drags it. Real app, real
+// a copy box in the folded context opens at its standard most on a desktop (about 16 lines, never more
+// than 60% of the screen), never the whole long text, and its handle drags it; on a phone it never
+// scrolls on its own (the header is the one thing that scrolls). Real app, real
 // stylesheet, in Chrome at desktop and phone sizes, with the phone keyboard up too.
 
 const CHROME = '/usr/bin/google-chrome';
@@ -67,6 +68,7 @@ test('a tall decision card never hides the conversation, at desktop and phone si
           chat: h('.task-scroll').height,
           composerBottom: h('.task .composer').bottom,
           copy: h('.task-top .copy-text').height,
+          copyScrolls: /(auto|scroll)/.test(getComputedStyle(document.querySelector('.task-top .copy-text')).overflowY),
           vh: innerHeight,
           open: !!document.querySelector('.task-top .context.all') && document.querySelector('.task-top .sum-log').open,
         };
@@ -78,8 +80,11 @@ test('a tall decision card never hides the conversation, at desktop and phone si
       if (!sc.name.startsWith('phone') && m.chat < want) faults.push(`${what}: conversation only ${Math.round(m.chat)}px tall (wants ${Math.round(want)}px)`);
       if (m.composerBottom > m.vh + 1) faults.push(`${what}: message box runs off the screen`);
       if (m.top < 0.25 * m.task) faults.push(`${what}: card squeezed to ${Math.round(m.top)}px`);
-      const copyMost = sc.name.startsWith('phone') ? Math.min(18 * 13.5 + 20, 0.5 * m.vh) : Math.min(24 * 13.5 + 20, 0.6 * m.vh);
-      if (state === 'folded' && m.copy > copyMost + 1) faults.push(`${what}: copy box ${Math.round(m.copy)}px tall in the folded card (most ${Math.round(copyMost)}px)`);
+      // A desktop copy box opens at its standard most; a phone shows the email in full inside the one
+      // scrolling header (phone-card-scroll-browser.test.js), never in a scroll box of its own.
+      const copyMost = Math.min(24 * 13.5 + 20, 0.6 * m.vh);
+      if (!sc.name.startsWith('phone') && state === 'folded' && m.copy > copyMost + 1) faults.push(`${what}: copy box ${Math.round(m.copy)}px tall in the folded card (most ${Math.round(copyMost)}px)`);
+      if (sc.name.startsWith('phone') && m.copyScrolls) faults.push(`${what}: the copy box scrolls on its own`);
     }
     await c.close();
   }
