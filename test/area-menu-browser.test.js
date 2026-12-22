@@ -22,8 +22,26 @@ const usage = { session: null, fallback: false, note: null, retryAt: null, skipp
 const nav = { callRef: 'CHAT-1', urgent: null, tags, counts: { total: 12 }, projectReview: 3, signedIn: true, errors: false, feedback: false, usage };
 const strip = (h) => h.split('<script').map((part, n) => (n ? part.slice(part.indexOf('</script>') + 9) : part)).join('');
 
-const sideLinks = (html) => [...(html.match(/<nav class="side-nav main-nav">[\s\S]*?<\/nav>/) || [''])[0].matchAll(/<a href="([^"]*)" class="nav-item[^"]*">[\s\S]*?<span class="nav-label">([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]);
-const phoneLinks = (html) => [...(html.match(/<details class="area-menu">[\s\S]*?<\/details>/) || [''])[0].matchAll(/<a href="([^"]*)" class="menu-link area-link[^"]*"[^>]*>[\s\S]*?<span>([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]);
+// Plain string slicing (no patterns over the page), so a long page can never make the test slow.
+const between = (html, start, end) => {
+  const i = html.indexOf(start);
+  if (i < 0) return '';
+  const j = html.indexOf(end, i + start.length);
+  return j < 0 ? '' : html.slice(i, j + end.length);
+};
+const linksIn = (part, cls, labelStart) =>
+  part
+    .split('<a href="')
+    .slice(1)
+    .filter((a) => a.slice(0, a.indexOf('>')).includes(`class="${cls}`))
+    .map((a) => {
+      const href = a.slice(0, a.indexOf('"'));
+      const from = a.indexOf(labelStart) + labelStart.length;
+      return [href, a.slice(from, a.indexOf('</span>', from))];
+    });
+const sideLinks = (html) => linksIn(between(html, '<nav class="side-nav main-nav">', '</nav>'), 'nav-item', '<span class="nav-label">');
+const areaMenuOf = (html) => between(html, '<details class="area-menu">', '</details>');
+const phoneLinks = (html) => linksIn(areaMenuOf(html), 'menu-link area-link', '</svg><span>');
 
 test('the phone area menu opens every area the sidebar has, in the same order, and names the area on screen', () => {
   const html = layout({ title: 'Chats', page: 'home', nav, list: '<p>Chats</p>', active: 'chats' });
@@ -31,25 +49,32 @@ test('the phone area menu opens every area the sidebar has, in the same order, a
   assert.ok(side.length >= 6, 'the sidebar lists the main areas');
   assert.deepEqual(phoneLinks(html), side, 'the phone menu has the same areas as the sidebar');
   assert.ok(side.some(([href]) => href === '/chats'), 'Chats is one of them');
-  const menu = html.match(/<details class="area-menu">[\s\S]*?<\/details>/)[0];
+  const menu = areaMenuOf(html);
   assert.match(menu, /<span class="area-here">Chats<\/span>/, 'the menu names the area on screen');
   assert.match(menu, /href="\/chats" class="menu-link area-link on" aria-current="page"/);
   // A page outside the main areas (settings, a workspace) still gets the menu.
-  assert.match(layout({ title: 'My settings', page: 'wide', nav, wide: '<p>x</p>', active: '' }), /<details class="area-menu">[\s\S]*<span class="area-here">Menu<\/span>/);
+  assert.ok(areaMenuOf(layout({ title: 'My settings', page: 'wide', nav, wide: '<p>x</p>', active: '' })).includes('<span class="area-here">Menu</span>'));
   // Members see Tasks only, so there is nothing to pick between.
   const member = layout({ title: 'Inbox', page: 'home', nav: { ...nav, role: 'member' }, list: '<p>x</p>', active: 'inbox' });
   assert.doesNotMatch(member, /class="area-menu"/);
   assert.deepEqual(sideLinks(member).map(([, l]) => l), ['Tasks']);
 });
 
+// The page's own files, read only from inside the checkout's public/ and the font package.
+const pub = path.join(root, 'public');
+const fonts = path.join(root, 'node_modules', '@fontsource-variable', 'geist', 'files');
+function fileFor(u) {
+  const [base, rest] = u.startsWith('/static/v/') ? [pub, u.split('/').slice(4).join('/')] : u.startsWith('/static/') ? [pub, u.slice(8)] : u.startsWith('/fonts/geist/') ? [fonts, u.slice(13)] : [null, ''];
+  if (!base) return null;
+  const file = path.resolve(base, rest);
+  return file.startsWith(base + path.sep) && fs.existsSync(file) ? file : null;
+}
 function serve(pages) {
   return http.createServer((req, res) => {
     const u = decodeURIComponent(req.url.split('?')[0]);
     if (pages[u]) return res.writeHead(200, { 'content-type': 'text/html' }).end(pages[u]);
-    const file = u.startsWith('/static/v/') ? path.join(root, 'public', u.split('/').slice(4).join('/'))
-      : u.startsWith('/static/') ? path.join(root, 'public', u.slice(8))
-        : u.startsWith('/fonts/geist/') ? path.join(root, 'node_modules', '@fontsource-variable', 'geist', 'files', u.slice(13)) : null;
-    if (!file || !fs.existsSync(file)) return res.writeHead(404).end();
+    const file = fileFor(u);
+    if (!file) return res.writeHead(404).end();
     res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' }).end(fs.readFileSync(file));
   });
 }
