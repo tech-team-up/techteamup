@@ -2567,10 +2567,10 @@ html.pal-open { overflow: hidden; }
 .svc-form { display: flex; flex-direction: column; gap: 14px; margin-top: 8px; }
 .svc-form .set-acts { margin-top: 0; }
 .svc-saved { font-weight: 600; font-size: 13px; color: var(--green-ink); }
-.agent-people, .agent-about { border-top: 1px solid var(--line); padding-top: 14px; }
-.agent-people .set-group > * + *, .agent-about .set-group > * + * { margin-top: 12px; }
-.agent-people .set-acts, .agent-about .set-acts { margin-top: 14px; }
-.agent-about { margin-bottom: 20px; }
+.agent-people, .agent-about, .agent-access { border-top: 1px solid var(--line); padding-top: 14px; }
+.agent-people .set-group > * + *, .agent-access .set-group > * + *, .agent-about .set-group > * + * { margin-top: 12px; }
+.agent-people .set-acts, .agent-access .set-acts, .agent-about .set-acts { margin-top: 14px; }
+.agent-about, .agent-access { margin-bottom: 20px; }
 
 /* Quick setup after a new install (src/setupviews.js) */
 .p-setup .login { max-width: 420px; }

@@ -5,7 +5,8 @@ import { askThread, getTask, tagList } from './db.js';
 import { listProjects } from './projects.js';
 import { names } from './names.js';
 import { installRules, withImages } from './tasks.js';
-import { accountOwnerId, mainAgent, mayUseAgent, memoryAuthor, readyAgents, visibleWorkspaces } from './people.js';
+import { accountOwnerId, agentWorkspaces, isLimited, mainAgent, mayUseAgent, memoryAuthor, readyAgents, visibleWorkspaces } from './people.js';
+import { limitedRunRules } from './agentscope.js';
 import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunRules } from './runscope.js';
 import { listStrategies, strategyBlock, strategyRule } from './strategy.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, runFailure } from './ratelimit.js';
@@ -61,11 +62,14 @@ export function intakeInstructions(baseUrl, { files = false, strategies = [], as
 // The names task_create takes, from the live database, so the intake files the task in one call
 // instead of first loading the tool and listing tags and projects (each a model round trip).
 // member: a member's ask lists projects only of the workspaces they see.
-export function intakeCatalogue(db, { member = null } = {}) {
+// agent: a limited agent's intake names only its own workspaces.
+export function intakeCatalogue(db, { member = null, agent = null } = {}) {
   const tags = tagList(db);
-  const brands = tags.filter((t) => t.kind === 'brand').map((t) => t.name);
+  const its = isLimited(agent) ? agentWorkspaces(db, agent) : null;
+  const brands = tags.filter((t) => t.kind === 'brand' && (!its || its.has(t.brand_id))).map((t) => t.name);
   const work = tags.filter((t) => t.kind === 'work').map((t) => t.name);
-  const ids = member ? visibleWorkspaces(db, member) : null;
+  const theirs = member ? visibleWorkspaces(db, member) : null;
+  const ids = its && theirs ? new Set([...its].filter((id) => theirs.has(id))) : its || theirs;
   const seen = ids ? new Set(db.prepare('SELECT id, name FROM brands').all().filter((b) => ids.has(b.id)).map((b) => b.name)) : null;
   const byBrand = new Map();
   for (const p of listProjects(db)) {
@@ -192,7 +196,8 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     const input = withImages([ask.text, att?.text].filter(Boolean).join('\n\n'), att?.images);
     const member = memberOf(db, ask.user_id);
     endRunKey(ask.runKey?.token);
-    ask.runKey = member ? issueRunKey(db, member.id, { askId: ask.id }) : null;
+    const agent = askAgent(ask);
+    ask.runKey = member ? issueRunKey(db, member.id, { askId: ask.id, agentId: agent.id }) : null;
     // Sent before an app restart under this key: the same rules again (they carry the live
     // catalogue and strategies, and Hermes refuses a changed request under a key it took). A
     // member's rules carry a run key a restart ended, so theirs are made afresh.
@@ -202,7 +207,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     } catch {
       // unreadable: made afresh
     }
-    const rules = was?.key === key && typeof was.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member }), reply: !!ask.parent_id, asker: member?.label || null }), installRules({ people: { worker: { agent: askAgent(ask) } } }), member ? memberRunRules(ask.runKey.token, member.label, names.owner) : ''].filter(Boolean).join('\n');
+    const rules = was?.key === key && typeof was.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member, agent }), reply: !!ask.parent_id, asker: member?.label || null }), installRules({ people: { worker: { agent } } }), limitedRunRules(db, agent, names.owner), member ? memberRunRules(ask.runKey.token, member.label, names.owner) : ''].filter(Boolean).join('\n');
     if (!member) {
       ask.sent_rules = JSON.stringify({ key, rules });
       save(ask.id, { sent_rules: ask.sent_rules });

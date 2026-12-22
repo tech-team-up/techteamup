@@ -10,6 +10,7 @@
 // what was there, and every task, chat and Ask run for that brand is given it. Memory and
 // rulebooks point here rather than keeping their own copy (one fact, one home). Each change is
 // kept with the owner's own words, so the history of the thinking survives.
+import { brandInView } from './projectscope.js';
 import { closestBrandsAndProjects, GROUP_WORDS, resolveBrandName } from './lookup.js';
 import { goalLine, goalsOf, HORIZON_LABELS, scorecardOf, setupGoals, UPKEEP_LABEL } from './goals.js';
 import { appClock, formatter } from './clock.js';
@@ -158,7 +159,7 @@ function replaceRules(db, brandId, list, at) {
 }
 
 // The brands a strategy can be for, read live (the descriptions and refusals list these).
-export const brandNames = (db) => db.prepare('SELECT name FROM brands ORDER BY sort, id').all().map((r) => r.name);
+export const brandNames = (db) => db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all().filter((r) => brandInView(r.id)).map((r) => r.name);
 
 // The refusal for a name that is not a brand, the same from every tool that takes one: the live
 // brands, and what to do when it is a project.
@@ -366,6 +367,15 @@ export function brandsOf(db, task) {
 export function strategiesFor(db, task, { all = false } = {}) {
   if (all) return listStrategies(db);
   return [GROUP, ...brandsOf(db, task)].map((id) => getStrategy(db, id)).filter(Boolean);
+}
+
+// A strategy as staff's work is given it: what the workspace always and never does, and its working
+// rules. Where the business is going, its goals and its figures are on its page for admins only, so
+// they never reach a member's run or an agent limited to workspaces (which staff can ask anything).
+export function forStaff(list, seen) {
+  return list
+    .filter((s) => s.brand_id !== GROUP && seen?.has(s.brand_id) && (s.values || s.rules))
+    .map((s) => ({ ...s, vision: '', strategy: '', text: '', goals: [], scorecard: [], via: '', length: 0, room_left: undefined, limit: undefined }));
 }
 
 const ukDate = (ms) => formatter('en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ms));

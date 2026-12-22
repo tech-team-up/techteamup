@@ -61,6 +61,12 @@ CREATE TABLE IF NOT EXISTS user_agents (
   agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   PRIMARY KEY (user_id, agent_id)
 );
+-- The workspaces an added agent is limited to (agents.limited = 1). None listed = it reaches nothing.
+CREATE TABLE IF NOT EXISTS agent_workspaces (
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  workspace_id INTEGER NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  PRIMARY KEY (agent_id, workspace_id)
+);
 CREATE TABLE IF NOT EXISTS task_watchers (
   task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -115,6 +121,8 @@ export function setupPeople(db) {
   // its own key to the workspace's tools (only its hash is kept; the main agent keeps the account key).
   addColumn(db, 'agents', 'paused_at', 'INTEGER');
   addColumn(db, 'agents', 'key_hash', 'TEXT');
+  // limited: the agent's key reaches only the workspaces in agent_workspaces (an added agent only).
+  addColumn(db, 'agents', 'limited', 'INTEGER NOT NULL DEFAULT 0');
   // A person who deleted their own account (deleteOwnAccount): the row stays, anonymised, so the work
   // they did keeps its history.
   addColumn(db, 'users', 'deleted_at', 'INTEGER');
@@ -205,6 +213,58 @@ export function addAgent(db, { name, kind = '' } = {}) {
     db.prepare('UPDATE agents SET key = ? WHERE id = ?').run(`a${id}`, id);
     return agentById(db, id);
   })();
+}
+
+// --- What an agent may reach -------------------------------------------------------------------------
+// An added agent can be limited to chosen workspaces. The limit is on its key: every tool call, file
+// and list made with it is checked here, on the server, whatever the agent was asked or passes
+// (mcp.js, agentscope.js, server.js mayOpenFile). Any number of agents, each with its own workspaces.
+// The main agent holds the account key and reaches everything, so it can't be limited.
+export const isLimited = (a) => !!a && !isMainAgent(a) && !!a.limited;
+// The workspaces (brand ids) a limited agent reaches; null = not limited.
+export function agentWorkspaces(db, a) {
+  const row = a && typeof a === 'object' ? a : agentById(db, a);
+  if (!isLimited(row)) return null;
+  return new Set(db.prepare('SELECT workspace_id FROM agent_workspaces WHERE agent_id = ?').all(row.id).map((r) => r.workspace_id));
+}
+// The tasks a limited agent's key reaches, as a condition on tasks t (like scopeFor); null = all.
+export function agentScopeFor(db, a) {
+  const ids = agentWorkspaces(db, a);
+  if (!ids) return null;
+  return { sql: `(t.status IS NOT 'chat' AND t.brand_id IN (SELECT workspace_id FROM agent_workspaces WHERE agent_id = ?))`, args: [(typeof a === 'object' ? a : agentById(db, a)).id] };
+}
+export function agentCanSee(db, a, task) {
+  if (!task) return false;
+  const s = agentScopeFor(db, a);
+  if (!s) return true;
+  return !!db.prepare(`SELECT 1 FROM tasks t WHERE t.id = ? AND ${s.sql}`).get(task.id, ...s.args);
+}
+
+// Limit an added agent to workspaces, or lift the limit.
+// Work already with it outside its new workspaces has to be handed on first, so nothing is left
+// where it can't be carried on; a workspace that sent it new work it may no longer take stops doing so.
+export function saveAgentAccess(db, id, { limited, workspaces } = {}) {
+  const a = agentById(db, id);
+  if (!a) throw Object.assign(new Error('No such agent.'), { status: 404 });
+  const bad = (m) => Object.assign(new Error(m), { status: 400 });
+  db.transaction(() => {
+    if (limited != null) {
+      if (isMainAgent(a)) throw bad(`${a.name} is the main agent and reaches every workspace. Add another agent and limit that one.`);
+      const known = new Set(db.prepare('SELECT id FROM brands').all().map((b) => b.id));
+      const ids = [...new Set([].concat(workspaces ?? []).map(Number))];
+      if (ids.some((x) => !known.has(x))) throw bad('No such workspace.');
+      if (limited && !ids.length) throw bad(`Tick at least one workspace for ${a.name}.`);
+      db.prepare('UPDATE agents SET limited = ? WHERE id = ?').run(limited ? 1 : 0, a.id);
+      db.prepare('DELETE FROM agent_workspaces WHERE agent_id = ?').run(a.id);
+      if (limited) {
+        for (const x of ids) db.prepare('INSERT INTO agent_workspaces (agent_id, workspace_id) VALUES (?, ?)').run(a.id, x);
+        const out = db.prepare(`SELECT COUNT(*) AS n FROM tasks WHERE worker = ? AND status NOT IN ('done', 'chat') AND brand_id NOT IN (SELECT workspace_id FROM agent_workspaces WHERE agent_id = ?)`).get(`agent:${a.id}`, a.id).n;
+        if (out) throw bad(`${a.name} works ${out} open ${out === 1 ? 'task' : 'tasks'} in other workspaces. Hand ${out === 1 ? 'it' : 'them'} to another agent first.`);
+        db.prepare("UPDATE brands SET default_worker = '' WHERE default_worker = ? AND id NOT IN (SELECT workspace_id FROM agent_workspaces WHERE agent_id = ?)").run(`agent:${a.id}`, a.id);
+      }
+    }
+  })();
+  return agentById(db, a.id);
 }
 
 // Pause (no new turns start on it; a turn already going finishes) or carry on.
@@ -498,6 +558,8 @@ function workspaceRule(db, brandId) {
 export function checkWorkerFits(db, brandId, worker) {
   const b = workspaceRule(db, brandId);
   const w = parseWorker(worker) || { type: 'agent' };
+  const a = w.type === 'agent' && w.id != null ? agentById(db, w.id) : null;
+  if (isLimited(a) && !agentWorkspaces(db, a).has(Number(brandId))) throw Object.assign(new Error(`${a.name} is limited to other workspaces, so it can't take work in ${b?.name || 'this one'} (an admin can change this in Admin settings, Agents).`), { status: 400 });
   if (b?.assign_to === 'agent' && w.type === 'person') throw new Error(`Tasks in ${b.name} go to an agent, not a person (an admin can change this on the People page).`);
   if (b?.assign_to === 'person' && w.type === 'agent') throw new Error(`Tasks in ${b.name} go to a person, not an agent (an admin can change this on the People page).`);
 }
@@ -509,7 +571,10 @@ export function newTaskRoles(db, brandId, { owner = null, worker = null, by = nu
   const b = workspaceRule(db, brandId);
   const ownerId = owner != null ? owner : by?.id ?? b?.default_owner_id ?? null;
   const callerAgent = caller != null ? agentById(db, caller) : null;
-  let w = worker || b?.default_worker || (callerAgent && !isMainAgent(callerAgent) && b?.assign_to !== 'person' ? `agent:${callerAgent.id}` : null);
+  // A limited agent files only its own work: a workspace that sends new tasks to another agent never
+  // lets it start that one.
+  const own = isLimited(callerAgent) && !worker && b?.assign_to !== 'person' ? `agent:${callerAgent.id}` : null;
+  let w = worker || own || b?.default_worker || (callerAgent && !isMainAgent(callerAgent) && b?.assign_to !== 'person' ? `agent:${callerAgent.id}` : null);
   if (!w && b?.assign_to === 'person') w = `user:${ownerId ?? accountOwnerId(db)}`;
   if (w) checkWorkerFits(db, brandId, w);
   // A named agent must be ready; a workspace default that was paused since gives way to the main agent.

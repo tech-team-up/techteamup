@@ -128,7 +128,7 @@ export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_0
       let rows;
       for (;;) {
         const todo = ready.slice(0, size);
-        const reply = await adapter.complete(SYSTEM, labelPrompt(todo, context));
+        const reply = await adapter.complete(SYSTEM, labelPrompt(todo, context), { sessionId });
         rows = parseLabels(reply, todo);
         if (rows.length) break;
         if (size <= MIN_CALLS) throw new Error(`no usable labels in reply to ${size} calls: ${excerpt(reply)}`);

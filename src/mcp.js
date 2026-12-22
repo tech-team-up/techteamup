@@ -14,12 +14,13 @@ import { fileType, findProject, listProjects, projectDate, projectOf, projectSet
 import { addJob } from './cronsync.js';
 import { FUNCTIONS, listProcesses, mainWho, processLink, processRun, processSet, whoChoices } from './processes.js';
 import { closestNames, isGroupWord, lookupProject, nameList } from './lookup.js';
-import { brandNames, getStrategy, listStrategies, PART_MAX, PROJECT_NOT_BRAND, RULE_MAX, setRule, setStrategy, STEP_MAX, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand } from './strategy.js';
+import { brandNames, forStaff, getStrategy, listStrategies, PART_MAX, PROJECT_NOT_BRAND, RULE_MAX, setRule, setStrategy, STEP_MAX, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand } from './strategy.js';
 import { GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
 import { appClock } from './clock.js';
-import { canSee, findPerson, isAdmin, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
+import { agentCanSee, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
 import { runKey } from './runscope.js';
 import { inView, projectInView, withProjectScope } from './projectscope.js';
+import { agentGate, LIMITED_TOOLS, limitedCaller, trimResult } from './agentscope.js';
 import { optionsRule } from './questions.js';
 
 const ok = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v, null, 2) }] });
@@ -93,8 +94,10 @@ export function taskListArgs(db, a = {}) {
 // member: a member run's view. Every brand and type of work is still named (a task is filed where
 // it belongs), but projects only of the workspaces they see, and no counts or routines: those are
 // the whole account's (projects_list, which has the same detail, is an admin's).
-export function tagsByKind(db, { member = null } = {}) {
-  const seen = member ? visibleWorkspaces(db, member) : null;
+// workspaces: a limited agent's, the same view of them.
+export function tagsByKind(db, { member = null, workspaces = null } = {}) {
+  const theirs = member ? visibleWorkspaces(db, member) : null;
+  const seen = theirs && workspaces ? new Set([...workspaces].filter((id) => theirs.has(id))) : workspaces || theirs;
   if (seen) {
     const brands = db.prepare('SELECT id, name FROM brands').all();
     const visible = new Set(brands.filter((b) => seen.has(b.id)).map((b) => b.name));
@@ -186,11 +189,14 @@ export function memberGate(db, name, scope, a = {}) {
 
 function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
   const server = new McpServer({ name: 'techteamup', version: '1.0.0' }, { instructions: filingRule() });
+  // A limited agent's key (agentscope.js): only its tools are here, each checked against its
+  // workspaces before it runs, whatever run key or arguments come with the call.
+  const limited = limitedCaller(db, { caller, scope: bearerScope });
   // Every tool takes the run key (run). With one (or with a member run's key as the bearer) the
   // call acts with that member's access only; without, the account key's as before.
   const register = server.registerTool.bind(server);
   server.registerTool = (name, cfg, handler) =>
-    register(name, { ...cfg, inputSchema: { ...(cfg.inputSchema || {}), run: RUN_ARG } }, async (args = {}, extra) => {
+    (limited && !LIMITED_TOOLS.has(name)) ? null : register(name, { ...cfg, inputSchema: { ...(cfg.inputSchema || {}), run: RUN_ARG } }, async (args = {}, extra) => {
       const { run, ...rest } = args || {};
       let scope = bearerScope;
       if (run != null && run !== '') {
@@ -201,16 +207,25 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
         }
         scope = s;
       }
-      if (!scope) return handler(rest, extra);
-      let viewer;
+      const agent = limited || limitedCaller(db, { caller, scope });
+      if (!scope && !agent) return handler(rest, extra);
+      let viewer = null;
+      let given = rest;
       try {
-        viewer = memberGate(db, name, scope, rest);
+        // An account-wide tool a member's run may not use, the agent's limit allows only as a read.
+        if (scope) viewer = memberGate(db, name, scope, rest);
+        if (agent) given = await agentGate(db, name, agent, rest, { adapter, member: scope ? viewer : null });
       } catch (e) {
-        log.log(`mcp ${name} refused in a member run: ${e.message}`);
+        log.log(`mcp ${name} refused ${agent ? `for limited agent ${agent.id}` : 'in a member run'}: ${e.message}`);
         return fail(e);
       }
-      // Projects are named and found only in the workspaces this person sees (projectscope.js).
-      return withProjectScope(visibleWorkspaces(db, viewer), () => handler(rest, { ...(extra || {}), scope }));
+      // Projects are named and found only in the workspaces this person sees (projectscope.js), and a
+      // limited agent's own: both when both apply. A limited agent isn't told other workspaces' names.
+      const theirs = viewer ? visibleWorkspaces(db, viewer) : null;
+      const its = agent ? agentWorkspaces(db, agent) : null;
+      const seen = theirs && its ? new Set([...its].filter((id) => theirs.has(id))) : its || theirs;
+      const r = await withProjectScope(seen, () => handler(given, { ...(extra || {}), ...(scope ? { scope } : {}), agent }), { brands: !!agent });
+      return agent ? trimResult(db, agent, r) : r;
     });
   // The assistant can't set Done: only the owner does, by approving work that is ready for review.
   const status = z.enum(STATUSES.filter((s) => s !== 'done')).describe(`needs_you = ${names.owner} must act (give needs); working; waiting = blocked on someone outside (a named person, vendor or dated outside event), never on our own scheduled job, run, test, usage limit or unfinished work, and never while ${names.owner} has something to do or decide (${openQuestionRule()}); needs waiting_on, check_at and give_up_at, and going into Waiting owner_action and our_action, each "nothing", or it is refused. ${OWN_WORKER_RULE} review = you believe the work is finished and the PURPOSE of the request is achieved: it goes to ${names.owner} as Ready for review (give next_step "nothing", result and purpose; without all three nothing is applied), and they approve it to Done or reply Not done. There is no done for you to set (an old call with done is taken as review).`);
@@ -219,7 +234,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
   server.registerTool('tags_list', {
     description: `List the tags that group the work, by kind: brands (with their ref keys), types of work, and references (clients, events, sites), each with how many tasks and routines carry it, most used first. routines_to_tag lists routines (scheduled jobs) with no type of work yet: tag them with task_type_set. ${TAGGING}`,
     inputSchema: {},
-  }, wrap('tags_list', (a, extra) => tagsByKind(db, { member: extra?.scope ? person(db, extra.scope.userId) : null })));
+  }, wrap('tags_list', (a, extra) => tagsByKind(db, { member: extra?.scope ? person(db, extra.scope.userId) : null, workspaces: extra?.agent ? agentWorkspaces(db, extra.agent) : null })));
 
   server.registerTool('tag_set', {
     description: `Manage a tag (you own the tags; ${names.owner} never edits them). Make a new one (name + kind), change its kind, rename it (rename_to) or fold a near-duplicate into another (merge_into: its tasks and routines move over), or give a brand its other names (aliases). A brand that is the home brand of tasks can't be merged or turned into another kind (their refs use it). References nothing uses any more disappear by themselves; brands and types of work stay.`,
@@ -574,7 +589,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
     },
   }, wrap('task_list', (a, extra) => {
     const viewer = extra?.scope ? person(db, extra.scope.userId) : null;
-    return withTests(true, () => listTasks(db, taskListArgs(db, a)).filter((t) => !viewer || canSee(db, viewer, t)).map((t) => tasks.publicTask(t)));
+    // A limited agent's list is drawn from its own workspaces, not cut from everyone's newest 50.
+    const args = { ...taskListArgs(db, a), ...(extra?.agent ? { scope: agentScopeFor(db, extra.agent) } : {}) };
+    return withTests(true, () => listTasks(db, args).filter((t) => (!viewer || canSee(db, viewer, t)) && (!extra?.agent || agentCanSee(db, extra.agent, t))).map((t) => tasks.publicTask(t)));
   }));
 
   server.registerTool('task_type_set', {
@@ -635,7 +652,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
       brand: z.string().optional().describe(`Only this brand, one of ${brandNames(db).join(', ')} (name or key). "group" or left out: every business.`),
       include_finished: z.boolean().optional().describe('Also list finished projects'),
     },
-  }, wrap('projects_list', (a) => listProjects(db, a)));
+  }, wrap('projects_list', (a) => listProjects(db, a).filter((p) => projectInView(findProject(db, p.slug)))));
 
   server.registerTool('project_set', {
     description: `Make or change a project (you own them; ${names.owner} never maintains them, but may tell you to rename, merge or split one). ${names.owner} sees every project on its workspace's page with its one-line state, whether it needs them and its next date, so keep state current in plain words (e.g. "Waiting on Jordan for sheet access"). Ongoing (a client's monthly work, a site's SEO) or time-bound (an event, a launch: give ends_on). purpose = what it is for and who it is for, one or two plain sentences. When a time-bound project's work is done and nothing is scheduled for it, send it for review: status "review" with result; ${names.owner} approves it to Finished (you can't). An ongoing one ends only when ${names.owner} ends it. merge_into folds a duplicate into another (its tasks, routines and dates move). aliases = the other names it goes by: every site, company or client it covers, by name and web address, so tools that read by name (strategy_get, processes_list) find it by any of them.`,
@@ -665,13 +682,17 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
       brand: z.string().optional().describe(`One of the brands ${brandNames(db).join(', ')} (name or key), or "group" for every business. Left out: all of them. ${PROJECT_NOT_BRAND} Given a project's name, or a site or client it covers (its aliases), you get its brand's strategy.`),
       history: z.boolean().optional().describe('Also return the last changes with the words that led to each'),
     },
-  }, wrap('strategy_get', (a) => {
+  }, wrap('strategy_get', (a, extra) => {
+    const its = extra?.agent ? agentWorkspaces(db, extra.agent) : null;
     if (!a.brand) {
-      const all = listStrategies(db);
+      const all = its ? forStaff(listStrategies(db), its) : listStrategies(db);
       for (const s of all) delete s.rule_list;
       return { strategies: all };
     }
     const scope = strategyScope(db, a.brand);
+    if (its && !its.has(scope.brand_id)) throw unknownBrand(db, a.brand);
+    // Its working rules; the direction, goals and figures are an admin's (strategy.js forStaff).
+    if (its) return { brand: scope.name, strategy: forStaff([getStrategy(db, scope.brand_id)].filter(Boolean), its)[0] || null };
     return {
       brand: scope.name,
       ...(scope.project ? { read_as: `"${scope.project}" is a project in ${scope.name}, not a brand: this is the ${scope.name} strategy, which holds its standing direction.` } : {}),
@@ -916,7 +937,9 @@ export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, 
       return;
     }
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
-    const server = buildServer({ db, tasks, workers, urgent, keyAsks, errors, adapter, bearerScope, caller });
+    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, errors, adapter, bearerScope, caller });
+    const limited = limitedCaller(db, { caller, scope: bearerScope });
+    const server = limited ? withProjectScope(agentWorkspaces(db, limited), make, { brands: true }) : make();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       transport.close();
