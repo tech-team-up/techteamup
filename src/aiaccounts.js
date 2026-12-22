@@ -1,0 +1,223 @@
+// AI accounts (Admin settings > AI accounts): an admin connects the agent's own Claude and ChatGPT
+// accounts without a terminal. The install's command (AI_ACCOUNTS_COMMAND) drives the agent's own
+// sign-in on the agent's server; for Hermes that is scripts/hermes-ai-accounts.py, which runs
+// `hermes auth add/list/remove`. The person signs in on the provider's own page; a code they paste
+// back, or an API key typed on the masked form, goes straight to that command's standard input and
+// is never kept, logged or shown. What the app keeps is nothing at all: accounts are read from the
+// agent each time, and a sign-in in progress lives only in this process's memory.
+//
+// The command is run with no shell, as `<command...> status | connect PROVIDER | key PROVIDER |
+// remove PROVIDER ID`, and answers with one JSON object per line on its standard output
+// (techteamup.com/docs/security/#ai-accounts). Without one set up the page says so and does nothing.
+import crypto from 'node:crypto';
+import { spawn } from './spawner.js';
+
+export const AI_PROVIDERS = {
+  anthropic: { name: 'Claude', signIn: 'Sign in with Claude', key: 'Anthropic API key', keyHint: 'sk-ant-…' },
+  'openai-codex': { name: 'ChatGPT', signIn: 'Sign in with ChatGPT' },
+  'openai-api': { name: 'OpenAI API', key: 'OpenAI API key', keyHint: 'sk-…' },
+};
+export const SIGN_IN_PROVIDERS = ['anthropic', 'openai-codex'];
+export const KEY_PROVIDERS = ['anthropic', 'openai-api'];
+// Only links to the providers' own sign-in pages are ever shown.
+const LINKS = { anthropic: /^https:\/\/claude\.ai\/oauth\/authorize\?[A-Za-z0-9._~%&=+-]+$/, 'openai-codex': /^https:\/\/auth\.openai\.com\/codex\/device$/ };
+const DEVICE_CODE = /^[A-Z0-9]{4,8}-[A-Z0-9]{4,8}$/;
+export const PASTED_CODE = /^[A-Za-z0-9_-]{8,400}(#[A-Za-z0-9_-]{8,200})?$/;
+const VALUE_MAX = 8192;
+const STATUS_TIMEOUT_MS = 90_000;
+const START_TIMEOUT_MS = 90_000;
+const FINISH_TIMEOUT_MS = 150_000;
+export const SIGN_IN_MS = 15 * 60_000;
+const OUT_MAX = 64 * 1024;
+
+const bad = (message, status = 400) => Object.assign(new Error(message), { status });
+export const commandArgv = (s) => String(s ?? '').trim().split(/\s+/).filter(Boolean);
+
+// Runs the command and reads its JSON lines. onEvent sees each one as it arrives. Its standard error
+// is never read, so nothing the agent's tooling prints can reach a page or the app's log.
+function runCommand(argv, args, { input = null, keepOpen = false, onEvent = () => {}, timeoutMs }) {
+  let child;
+  const events = [];
+  const done = new Promise((resolve) => {
+    let buf = '';
+    let size = 0;
+    let finished = false;
+    const finish = (r) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      resolve({ ...r, events });
+    };
+    try {
+      child = spawn(argv[0], [...argv.slice(1), ...args], { stdio: ['pipe', 'pipe', 'ignore'], env: { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' } });
+    } catch (e) {
+      return finish({ code: null, why: `the AI accounts command could not start (${e.code || 'error'})` });
+    }
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM');
+      setTimeout(() => child.kill('SIGKILL'), 5000).unref?.();
+      finish({ code: null, why: 'the AI accounts command took too long' });
+    }, timeoutMs);
+    child.on('error', (e) => finish({ code: null, why: `the AI accounts command could not start (${e.code || 'error'})` }));
+    child.stdout.on('data', (d) => {
+      size += d.length;
+      if (size > OUT_MAX) return child.kill('SIGTERM');
+      buf += d.toString('utf8');
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        let ev;
+        try {
+          ev = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (ev && typeof ev === 'object') {
+          events.push(ev);
+          onEvent(ev);
+        }
+      }
+    });
+    child.on('close', (code) => finish({ code }));
+    child.stdin.on('error', () => {});
+    // One line in at most (a key, or later a code), then the input closes, so the command never waits on it.
+    if (input != null) child.stdin.end(`${input}\n`);
+    else if (!keepOpen) child.stdin.end();
+  });
+  return { child, done };
+}
+
+const lastFailure = (r) => [...r.events].reverse().find((e) => e.event === 'failed')?.why;
+const said = (r, fallback) => {
+  const why = lastFailure(r);
+  return typeof why === 'string' && why.length < 300 ? why : fallback;
+};
+
+export function createAiAccounts({ command = null, log = console, now = () => Date.now(), timeouts = {} } = {}) {
+  const argv = Array.isArray(command) ? command : commandArgv(command);
+  const configured = () => argv.length > 0;
+  const t = { status: STATUS_TIMEOUT_MS, start: START_TIMEOUT_MS, finish: FINISH_TIMEOUT_MS, signIn: SIGN_IN_MS, ...timeouts };
+  const notReady = () => bad("This install can't connect AI accounts yet: set AI_ACCOUNTS_COMMAND (see the security notes in the TechTeamUp docs).", 409);
+  const signIns = new Map(); // id -> sign-in in progress (memory only)
+
+  const pub = (s) => (s ? { id: s.id, provider: s.provider, name: AI_PROVIDERS[s.provider].name, state: s.state, url: s.url || '', code: s.code || '', needsCode: !!s.needsCode, why: s.why || '', label: s.label || '', sameAccount: !!s.sameAccount, startedAt: s.startedAt } : null);
+  const end = (s, state, extra = {}) => {
+    Object.assign(s, { state, endedAt: now(), ...extra });
+    s.child = null;
+  };
+  // Ended sign-ins are kept a little while so the page can show how they ended, then dropped.
+  const sweep = () => {
+    for (const [id, s] of signIns) if (s.endedAt && now() - s.endedAt > 10 * 60_000) signIns.delete(id);
+  };
+
+  return {
+    configured,
+    // The accounts the agent holds now: { provider: [{ id, label, kind, from_settings, resting }] }.
+    async status() {
+      if (!configured()) throw notReady();
+      const r = await runCommand(argv, ['status'], { timeoutMs: t.status }).done;
+      const ev = r.events.find((e) => e.event === 'status');
+      if (r.code !== 0 || !ev || typeof ev.accounts !== 'object') throw bad(`Couldn't read the agent's accounts: ${said(r, r.why || 'the command failed')}.`, 502);
+      const out = {};
+      for (const p of Object.keys(AI_PROVIDERS)) {
+        out[p] = (Array.isArray(ev.accounts[p]) ? ev.accounts[p] : [])
+          .filter((a) => a && /^[A-Za-z0-9]{1,32}$/.test(String(a.id)))
+          .map((a) => ({ id: String(a.id), label: String(a.label || '').slice(0, 80), kind: a.kind === 'api_key' ? 'api_key' : 'sign_in', fromSettings: !!a.from_settings, resting: !!a.resting }));
+      }
+      return out;
+    },
+    // Starts a sign-in on the agent's server and returns once its link is ready. A sign-in already
+    // going for the same provider is returned again rather than started twice.
+    async start(provider) {
+      if (!configured()) throw notReady();
+      if (!SIGN_IN_PROVIDERS.includes(provider)) throw bad('That account has no sign-in here.');
+      sweep();
+      const going = [...signIns.values()].find((s) => s.provider === provider && !s.endedAt);
+      if (going) return pub(going);
+      const s = { id: crypto.randomBytes(16).toString('hex'), provider, state: 'starting', startedAt: now() };
+      signIns.set(s.id, s);
+      let linked;
+      const ready = new Promise((r) => (linked = r));
+      const run = runCommand(argv, ['connect', provider], {
+        timeoutMs: t.signIn,
+        keepOpen: provider === 'anthropic',
+        onEvent: (ev) => {
+          if (ev.event === 'link' && !s.url) {
+            const url = String(ev.url || '');
+            const code = String(ev.code || '');
+            if (!LINKS[provider].test(url) || (provider === 'openai-codex' && !DEVICE_CODE.test(code))) {
+              s.child?.kill('SIGTERM');
+              return;
+            }
+            Object.assign(s, { state: 'waiting', url, code: provider === 'openai-codex' ? code : '', needsCode: provider === 'anthropic' });
+            linked();
+          }
+        },
+      });
+      s.child = run.child;
+      s.done = run.done.then((r) => {
+        const ok = r.code === 0 && r.events.some((e) => e.event === 'done');
+        const fin = r.events.find((e) => e.event === 'done');
+        if (ok) end(s, 'done', { label: String(fin.label || '').slice(0, 80), sameAccount: !!fin.same_account });
+        else end(s, s.state === 'cancelled' ? 'cancelled' : 'failed', { why: s.state === 'cancelled' ? '' : said(r, r.why ? `It didn't finish: ${r.why}.` : "The sign-in didn't finish. Start again.") });
+        log.log?.(`AI accounts: ${AI_PROVIDERS[provider].name} sign-in ${s.state}`);
+        linked();
+        return s;
+      });
+      const timer = setTimeout(() => {
+        if (!s.url) s.child?.kill('SIGTERM');
+      }, t.start);
+      await ready;
+      clearTimeout(timer);
+      if (!s.url && !s.endedAt) await s.done;
+      if (s.state === 'failed' && !s.url) throw bad(s.why || "The sign-in didn't start.", 502);
+      log.log?.(`AI accounts: ${AI_PROVIDERS[provider].name} sign-in started`);
+      return pub(s);
+    },
+    get: (id) => pub(signIns.get(String(id)) || null),
+    // The code the person copied from Claude's page. Waits for the sign-in to finish.
+    async code(id, value) {
+      const s = signIns.get(String(id));
+      if (!s || s.endedAt) throw bad('This sign-in has ended. Start again.', 410);
+      if (!s.needsCode) throw bad('This sign-in finishes by itself once you sign in.');
+      const v = String(value ?? '').trim();
+      if (!PASTED_CODE.test(v)) throw bad("That isn't the code from Claude's page. Copy the whole code and paste it again.");
+      if (s.state === 'checking') throw bad('That code is already being checked.', 409);
+      s.state = 'checking';
+      s.child?.stdin.end(`${v}\n`);
+      const timer = setTimeout(() => s.child?.kill('SIGTERM'), t.finish);
+      await s.done;
+      clearTimeout(timer);
+      return pub(s);
+    },
+    cancel(id) {
+      const s = signIns.get(String(id));
+      if (!s) return null;
+      if (!s.endedAt) {
+        s.state = 'cancelled';
+        s.child?.kill('SIGTERM');
+      }
+      return pub(s);
+    },
+    // An API key typed on the masked form goes to the command's standard input and nowhere else.
+    async addKey(provider, value) {
+      if (!configured()) throw notReady();
+      if (!KEY_PROVIDERS.includes(provider)) throw bad('That kind of key is not taken here.');
+      const v = String(value ?? '').trim();
+      if (!v) throw bad('Type or paste the key.');
+      if (v.length > VALUE_MAX || /[\r\n\0]/.test(v)) throw bad('A key is one line: paste it again without line breaks.');
+      const r = await runCommand(argv, ['key', provider], { input: v, timeoutMs: t.finish }).done;
+      if (r.code !== 0 || !r.events.some((e) => e.event === 'done')) throw bad(`The key was not saved: ${said(r, r.why || 'the command failed')}`, r.code === 2 ? 400 : 502);
+      log.log?.(`AI accounts: ${AI_PROVIDERS[provider].key} added`);
+    },
+    async remove(provider, id) {
+      if (!configured()) throw notReady();
+      if (!AI_PROVIDERS[provider] || !/^[A-Za-z0-9]{1,32}$/.test(String(id || ''))) throw bad('No such account.');
+      const r = await runCommand(argv, ['remove', provider, String(id)], { timeoutMs: t.status }).done;
+      if (r.code !== 0 && r.code !== 4) throw bad(`It was not disconnected: ${said(r, r.why || 'the command failed')}`, 502);
+      log.log?.(`AI accounts: a ${AI_PROVIDERS[provider].name} account was disconnected`);
+    },
+  };
+}

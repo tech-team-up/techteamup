@@ -30,6 +30,7 @@ import { createMailer, mailBody } from './mail.js';
 import { createSecretBox, loadMasterKey } from './secretbox.js';
 import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
 import { createKeyAsks } from './keyasks.js';
+import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
 import * as sv from './setupviews.js';
 import { isSessionGone, isUnreachable } from './agents/shared.js';
@@ -319,12 +320,13 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
   // Urgent requests; main() passes the one its timers run, tests get their own.
   keyAsks = keyAsks || createKeyAsks({ db, deliver: null, log });
+  aiAccounts = aiAccounts || createAiAccounts({ command: null, log });
   urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
   const app = express();
   app.disable('x-powered-by');
@@ -3166,7 +3168,87 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     } catch (e) {
       keysPage(res, { error: e.message }, e.status || 400);
     }
+  });  // Admin settings > AI accounts (aiaccounts.js): the agent's own Claude and ChatGPT accounts. Sign-ins
+  // run on the agent's server through AI_ACCOUNTS_COMMAND; a pasted code or an API key goes straight to
+  // that command and is never kept, logged or shown.
+  const aiPage = async (res, msg = {}, signInId = '', status = 200) => {
+    let accounts = null;
+    let error = '';
+    if (aiAccounts.configured()) {
+      try {
+        accounts = await aiAccounts.status();
+      } catch (e) {
+        error = e.message;
+      }
+    }
+    const signIn = signInId ? aiAccounts.get(signInId) : null;
+    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, providers: AI_PROVIDERS }), msg) });
+  };
+  const aiDone = (s) => (s.state === 'done' ? { ok: `${s.name} is connected${s.label && !/-oauth-\d+$/.test(s.label) ? ` (${s.label})` : ''}. ${names.assistant} uses it from now on.${s.sameAccount ? ' This is the same account as one already connected, so the older sign-in stops working: disconnect it.' : ''}` } : s.state === 'failed' ? { error: s.why } : s.state === 'cancelled' ? { ok: 'The sign-in was cancelled.' } : {});
+  app.get('/admin/ai-accounts', async (req, res) => {
+    if (adminOnly(req, res)) return;
+    const id = String(req.query.signin || '').slice(0, 64);
+    const s = id ? aiAccounts.get(id) : null;
+    await aiPage(res, s ? aiDone(s) : { ok: String(req.query.ok || '').slice(0, 300), error: String(req.query.error || '').slice(0, 300) }, s ? id : '');
   });
+  app.get('/admin/ai-accounts/signin/:id', (req, res) => {
+    if (adminOnly(req, res)) return;
+    const s = aiAccounts.get(req.params.id);
+    if (!s) return res.status(404).set('Cache-Control', 'no-store').json({ state: 'gone' });
+    res.set('Cache-Control', 'no-store').json({ state: s.state });
+  });
+  app.post('/admin/ai-accounts/connect', express.urlencoded({ extended: false }), async (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    try {
+      const s = await aiAccounts.start(String(req.body?.provider || ''));
+      res.redirect(303, `/admin/ai-accounts?signin=${s.id}`);
+    } catch (e) {
+      await aiPage(res, { error: e.message }, '', e.status || 400);
+    }
+  });
+  app.post('/admin/ai-accounts/signin/:id/code', express.urlencoded({ extended: false, limit: '8kb' }), async (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    if (req.body) req.body.code = undefined;
+    try {
+      const s = await aiAccounts.code(req.params.id, code);
+      res.redirect(303, `/admin/ai-accounts?signin=${s.id}`);
+    } catch (e) {
+      await aiPage(res, { error: e.message }, e.status === 410 ? '' : req.params.id, e.status || 400);
+    }
+  });
+  app.post('/admin/ai-accounts/signin/:id/cancel', (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    aiAccounts.cancel(req.params.id);
+    res.redirect(303, '/admin/ai-accounts?ok=The+sign-in+was+cancelled.');
+  });
+  app.post('/admin/ai-accounts/key', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    const provider = String(req.body?.provider || '');
+    const value = typeof req.body?.value === 'string' ? req.body.value : '';
+    if (req.body) req.body.value = undefined;
+    try {
+      await aiAccounts.addKey(provider, value);
+      res.redirect(303, `/admin/ai-accounts?ok=${encodeURIComponent(`The ${AI_PROVIDERS[provider].key} is saved in ${names.assistant}'s settings.`)}`);
+    } catch (e) {
+      await aiPage(res, { error: e.message }, '', e.status || 400);
+    }
+  });
+  app.post('/admin/ai-accounts/remove', express.urlencoded({ extended: false }), async (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    try {
+      await aiAccounts.remove(String(req.body?.provider || ''), String(req.body?.id || ''));
+      res.redirect(303, '/admin/ai-accounts?ok=Disconnected.');
+    } catch (e) {
+      await aiPage(res, { error: e.message }, '', e.status || 400);
+    }
+  });
+
   // Issue a new key (the agent's, or the helper key for urgent requests): the old one stops working at
   // once. The page answers with the new key shown, the one time it is shown open, to send to the agent.
   const sameSite = (req) => (auth ? auth.sameOrigin(req) : true);
@@ -3906,6 +3988,8 @@ async function main() {
   const agentKeys = createAgentKeys({ dir: dataDir, db, mcp: secrets.mcpToken, urgent: env.URGENT_TOKEN || '', log: console });
   // Keys for the agent: AGENT_KEYS_DELIVER is the command that puts a key into the agent's settings (keyasks.js).
   const keyAsks = createKeyAsks({ db, deliver: env.AGENT_KEYS_DELIVER || '', log: console });
+  // AI accounts: AI_ACCOUNTS_COMMAND is the command that signs the agent in to Claude and ChatGPT (aiaccounts.js).
+  const aiAccounts = createAiAccounts({ command: env.AI_ACCOUNTS_COMMAND || '', log: console });
   // A replaced MCP key reaches an agent that joins the workspace itself at once.
   const reissue = agentKeys.reissue;
   agentKeys.reissue = (which) => {
@@ -4027,7 +4111,7 @@ async function main() {
     ['Google file names', 'DOCNAMES_SSH_KEY', 'The real names on Google Docs and Sheets links in tasks.', !!(docNamesHost && env.DOCNAMES_SSH_KEY)],
     ['Lean step labels', 'LABEL_SSH_KEY', 'Steps worded through a lighter call, using fewer tokens.', !!(agentEnv.LABEL_SSH_HOST || agentEnv.FILES_SSH_HOST) && !!env.LABEL_SSH_KEY],
   ].map(([name, key, what, on]) => ({ name, key, what, on }));
-  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.

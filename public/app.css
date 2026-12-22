@@ -2814,3 +2814,18 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .task:not(.drawer-open):has(> .task-top .qreply) > .composer { display: flex; }
   .task:not(.drawer-open):has(> .task-top .decide-box[data-drawer-key]) > .qrun { display: none; }
 }
+
+/* Admin settings > Agent keys and AI accounts: one row per key or account, its action on the right. */
+.key-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.key-list > li, .key-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.key-list > li > .key-row { flex: 1; }
+.ai-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ai-signin { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--sunken); }
+.ai-signin .copybox { background: var(--surface); }
+.ai-signin > .set-acts { margin: 0; }
+.ai-steps { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 12px; }
+.ai-steps > li > .btn { margin-left: 8px; }
+.ai-code .copybox { margin: 8px 0 0; max-width: 340px; }
+.ai-code .copy-text { font-size: 26px; font-weight: 600; letter-spacing: 0.12em; text-align: center; padding: 12px; }
+.ai-key summary { cursor: pointer; }
+.ai-key[open] summary { margin-bottom: 12px; }
