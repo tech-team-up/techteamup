@@ -3985,7 +3985,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const ref = db.prepare('SELECT value FROM meta WHERE key = ?').get(AI_CARD)?.value || '';
     let card = ref ? getTask(db, ref) : null;
     if (!card || card.status === 'done') {
-      const out = await create({ brand: defaultBrand(db).name, title: 'Connect an AI account', brief: '', start: false });
+      const out = await create({ brand: homeWorkspace().name, title: 'Connect an AI account', brief: '', start: false });
       db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(AI_CARD, out.ref);
       card = getTask(db, out.ref);
     }
@@ -4052,14 +4052,24 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   aiReady?.onConnected(aiConnected);
   aiReady?.onRetry(aiRetry);
 
+  // Where the app files work itself: a member's first workspace they can see; otherwise a Systems
+  // workspace if the install has one, else the first workspace in the sidebar's order (never simply
+  // the last one, which on a new install is Personal).
+  function homeWorkspace(member = null) {
+    const all = db.prepare('SELECT * FROM brands ORDER BY sort, id').all();
+    const ws = member ? visibleWorkspaces(db, member) : null;
+    const seen = ws ? all.find((x) => ws.has(x.id)) : null;
+    if (seen) return seen;
+    return all.find((x) => x.key === 'SYS' || /^systems$/i.test(x.name)) || all[0] || defaultBrand(db);
+  }
+
   // The Ask box's own filing: what was typed becomes a task even when the agent could not take it
   // (no AI account, or the intake failed), so nothing typed is ever lost. It goes in the asker's
   // first workspace (a member's: one they see), titled from their words; the agent can re-file it
   // properly in its first turn. noAi: it waits for an account instead of starting.
   async function fileAsk({ text = '', userId = null, askId = null, noAi = false, start = true, extra = '' }) {
     const member = memberOf(db, userId);
-    const ws = member ? visibleWorkspaces(db, member) : null;
-    const b = (ws && db.prepare('SELECT * FROM brands ORDER BY sort, id').all().find((x) => ws.has(x.id))) || defaultBrand(db);
+    const b = homeWorkspace(member);
     const words = String(text || '').replace(/\s+/g, ' ').trim();
     const title = words ? (words.length > 80 ? `${words.slice(0, 79).trimEnd()}…` : words) : 'Files from the Ask box';
     const who = member ? member.label : names.owner;

@@ -217,3 +217,17 @@ test('Several agents: another agent with no AI account says so on its task and n
   await until(() => runsFor(adapter, getTask(db, mine)).length === 1);
   assert.equal(getTask(db, mine).status, 'working');
 });
+
+test("The app files an ask in the first workspace (a Systems one if there is one), never just the last one", async (t) => {
+  const { db, aiReady, tasks, ask } = world();
+  t.after(() => tasks.stop());
+  aiReady.mark('test: no account');
+  // Like a new install: no Systems workspace, Work first in the sidebar, Personal last.
+  db.prepare("UPDATE brands SET key = 'OPS', name = 'Operations' WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").run();
+  const all = db.prepare('SELECT * FROM brands ORDER BY sort, id').all();
+  db.prepare("UPDATE brands SET name = 'Work', sort = -1 WHERE id = ?").run(all[1].id);
+  db.prepare("UPDATE brands SET name = 'Personal', sort = 999 WHERE id = ?").run(all[0].id);
+  const id = ask.start('Ask the supplier for lead times');
+  await until(() => ask.get(id).status === 'done');
+  assert.equal(db.prepare('SELECT b.name FROM tasks t JOIN brands b ON b.id = t.brand_id WHERE t.ref = ?').get(ask.get(id).ref).name, 'Work');
+});

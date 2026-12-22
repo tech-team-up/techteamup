@@ -193,12 +193,6 @@ for (const [name, device] of Object.entries(devices)) {
     const inFrame = page.frameLocator('iframe.call-frame');
     const frameAt = async () => (await frameEl.elementHandle()).contentFrame();
     const bar = page.locator('.callbar');
-    // Overview from wherever the frame is: on a phone the top bar's area menu holds it, so open that first.
-    const toOverview = async () => {
-      const menu = inFrame.locator('header.top .area-menu > summary:visible');
-      if (await menu.count()) await tap(menu.first());
-      await tap(inFrame.locator('a[href="/overview"]:visible').first());
-    };
 
     // 1. Overview, and the Call about all the work.
     await page.goto(`${base}/overview`);
@@ -296,7 +290,7 @@ for (const [name, device] of Object.entries(devices)) {
     };
     let pl = await proj();
     if (!pl) {
-      await toOverview();
+      await tap(inFrame.locator('a[href="/overview"]:visible').first());
       await waitFor(async () => /\/overview/.test(page.url()), 10000, 'Overview');
       pl = await waitFor(proj, 10000, 'a link to Projects');
     }
@@ -376,7 +370,7 @@ for (const [name, device] of Object.entries(devices)) {
     const second = page.url();
     await page.waitForTimeout(800);
     if (!/\/overview/.test(second)) {
-      await toOverview();
+      await tap(inFrame.locator('a[href="/overview"]:visible').first());
       await waitFor(async () => /\/overview/.test(page.url()), 10000, 'Overview');
       await page.waitForTimeout(800);
       await back();
