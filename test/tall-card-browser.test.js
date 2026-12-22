@@ -131,6 +131,8 @@ test('on a computer the answers of a tall card stay whole and tappable, scrolled
           return {
             tall: top.scrollHeight > top.clientHeight + 1,
             count: buttons.length,
+            // How much of the card shows under its answers while more of it is still below.
+            under: top.scrollHeight - top.scrollTop - top.clientHeight > 80 ? Math.round(end - top.querySelector('.decide-box > .answer').getBoundingClientRect().bottom) : 0,
             cut: buttons
               .filter((b) => {
                 const r = b.getBoundingClientRect();
@@ -143,6 +145,7 @@ test('on a computer the answers of a tall card stay whole and tappable, scrolled
         const what = `${width}x${height} ${ref} ${state}`;
         if (!m.count) faults.push(`${what}: no answer buttons`);
         if (state === 'open' && !m.tall) faults.push(`${what}: the card was not tall enough to test`);
+        if (m.under > 1) faults.push(`${what}: ${m.under}px of the card shows under its answers`);
         if (m.cut.length) faults.push(`${what}: cut off: ${m.cut.join(', ')}`);
       }
     }
