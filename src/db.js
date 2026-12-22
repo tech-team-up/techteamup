@@ -1245,6 +1245,52 @@ export function getTaskById(db, id) {
   return withGrants(db, withTags(db.prepare(`${TASK_SELECT} WHERE t.id = ?`).get(id)));
 }
 
+// Several tasks read in full in one statement, in the order of ids given (each once): for pages
+// that first pick the few tasks they show from the indexes, then read only those (projectTaskIds).
+export function getTasksByIds(db, ids) {
+  const want = [...new Set((ids || []).filter(Number.isFinite))];
+  if (!want.length) return [];
+  const byId = new Map();
+  for (const row of db.prepare(`${TASK_SELECT} WHERE t.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(want))) {
+    if (!byId.has(row.id)) byId.set(row.id, row);
+  }
+  return want.filter((id) => byId.has(id)).map((id) => withGrants(db, withTags(byId.get(id))));
+}
+
+// The tasks a project's page shows, picked from the indexes without reading any task row: every open
+// one (Needs you, Review, Working, Waiting), its newest Done ones, and any of its tasks waiting in the
+// run line (lineIds), whatever their status. Reading every task of a project in full to keep these
+// froze the app for a second on a project of 900 tasks (3,400 on the biggest).
+// The newest Done ones: a small project is read through its own tasks; a big one walks the Done
+// tasks newest first and stops at the first `done` of its own (a small project's Done tasks may sit
+// anywhere in the 20,000, a big one's are met at once).
+const OPEN_STATUSES = ['needs_you', 'review', 'working', 'waiting'];
+const PROJECT_SMALL = 1000;
+export function projectTaskIds(db, projectId, { lineIds = [], done = 5 } = {}) {
+  const ids = new Set();
+  for (const r of db
+    .prepare(`SELECT t.id FROM tasks t INDEXED BY tasks_by_status WHERE t.status IN (${OPEN_STATUSES.map(() => '?').join(', ')})
+      AND EXISTS (SELECT 1 FROM task_projects tp WHERE tp.task_id = t.id AND tp.project_id = ?)`)
+    .all(...OPEN_STATUSES, projectId))
+    ids.add(r.id);
+  const line = lineIds.filter(Number.isFinite);
+  if (line.length) {
+    for (const r of db.prepare('SELECT task_id AS id FROM task_projects WHERE project_id = ? AND task_id IN (SELECT value FROM json_each(?))').all(projectId, JSON.stringify(line))) ids.add(r.id);
+  }
+  if (done > 0) {
+    const size = db.prepare('SELECT COUNT(*) AS n FROM task_projects WHERE project_id = ?').get(projectId).n;
+    const sql =
+      size <= PROJECT_SMALL
+        ? `SELECT t.id FROM task_projects tp INDEXED BY task_projects_project CROSS JOIN tasks t ON t.id = tp.task_id
+            WHERE tp.project_id = ? AND t.status = 'done' ORDER BY t.updated_at DESC, t.id LIMIT ?`
+        : `SELECT t.id FROM tasks t INDEXED BY tasks_by_status WHERE t.status = 'done'
+            AND EXISTS (SELECT 1 FROM task_projects tp WHERE tp.task_id = t.id AND tp.project_id = ?) ORDER BY t.updated_at DESC, t.id LIMIT ?`;
+    for (const r of db.prepare(sql).all(projectId, done)) ids.add(r.id);
+  }
+  // In the order the project holds them (by id), as the page has always had them before sorting.
+  return [...ids].sort((a, b) => a - b);
+}
+
 // tags: every one must be on the task (names, slugs or brand keys). brand is the old filter
 // and means the same as a tag; project = the task's project (name or slug).
 // snoozed: true = only snoozed tasks, false = none of them, unset = both.

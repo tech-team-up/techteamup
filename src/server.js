@@ -13,7 +13,7 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { findBrand, findTag, getMeta, getTask, getTaskById, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
@@ -1142,8 +1142,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   function projectData(row) {
     const ov = overview(db, { line: tasks.slots?.queue() || [] });
     const p = { ...row, ...ov.byId.get(row.id) };
-    const ids = db.prepare('SELECT task_id FROM task_projects WHERE project_id = ?').all(row.id).map((r) => r.task_id);
-    const all = ids.map((id) => getTaskById(db, id)).filter(Boolean);
+    // Only the tasks the header shows are read in full: picked from the indexes first (a project
+    // can hold thousands of Done tasks; reading each to keep five froze the app).
+    const lineIds = (tasks.slots?.queue() || []).filter((w) => !w.routine).map((w) => w.taskId);
+    const all = getTasksByIds(db, projectTaskIds(db, row.id, { lineIds }));
     const rank = { needs_you: 0, review: 1, working: 2, waiting: 3 };
     const open = all.filter((t) => t.status in rank).sort((a, b) => rank[a.status] - rank[b.status] || b.updated_at - a.updated_at);
     const done = all.filter((t) => t.status === 'done').sort((a, b) => b.updated_at - a.updated_at).slice(0, 5);
