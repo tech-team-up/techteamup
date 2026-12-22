@@ -194,12 +194,17 @@ test('other upstream refusals are 502, never 410, so a server keeps the device',
 test('send checks the message: title required, url is a path, tag and data are tidy', async () => {
   const pushKey = await register();
   const up = upstream();
-  for (const bad of [{}, { title: 5 }, { title: 'x', url: 'https://evil.example/' }, { title: 'x', url: '//evil.example' }, { title: 'x', tag: 'has space' },
+  for (const bad of [{}, { title: 5 }, { title: 'x', url: 'https://evil.example/' }, { title: 'x', url: '//evil.example' }, { title: 'x', tag: 7 },
     { title: 'x', badge: -1 }, { title: 'x', badge: 1.5 }, { title: 'x', data: { url: '/other' } }, { title: 'x', data: { 'google.x': 'y' } }, { title: 'x', data: { n: 1 } }, { title: 'x', data: [] }]) {
     assert.equal((await call('/v1/send', { pushKey, ...bad }, { fetch: up.fetch })).status, 400, JSON.stringify(bad));
   }
   assert.equal(up.calls.length, 0);
   assert.equal(readMessage({ title: 't'.repeat(500) }).title.length, 200, 'long titles are cut, not refused');
+  const long = `msg-project-${'a-long-project-name'.repeat(5)}-mjx1`;
+  assert.equal(readMessage({ title: 'x', tag: long }).tag, long.slice(0, 64), 'long tags are cut to 64 bytes without an ellipsis');
+  assert.equal(readMessage({ title: 'x', tag: 'a\nb\u0000c' }).tag, 'abc', 'no control characters');
+  assert.equal(readMessage({ title: 'x', tag: 'é'.repeat(40) }).tag, 'é'.repeat(32), '64 bytes, not 64 characters');
+  assert.equal((await call('/v1/send', { pushKey, title: 'x', tag: long }, { fetch: up.fetch })).status, 202);
   assert.equal((await call('/v1/send', { pushKey, title: 'x', body: 'y'.repeat(9000) })).status, 413);
 });
 
