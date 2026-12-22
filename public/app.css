@@ -868,6 +868,8 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
   .task-top, .task-flow, .task .composer { padding-left: max(40px, calc((100% - 820px) / 2)); padding-right: max(40px, calc((100% - 820px) / 2)); }
   .task-top { padding-top: 14px; padding-bottom: 14px; flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .task-scroll { min-height: min(30%, 280px); }
+  /* A live browser open on the task: it gets the room, the conversation keeps its last lines. */
+  .task:has(> .task-top > .live-browser[open]) > .task-scroll { min-height: min(15%, 140px); }
   .task-head .crumb { display: flex; }
   .task-head   .task-flow { padding-top: 22px; padding-bottom: 22px; }
   .task .composer { padding-top: 12px; padding-bottom: 18px; background: var(--surface); }
@@ -1331,7 +1333,14 @@ body.viewing .fbt-tab { display: none !important; }
 .pause .warn { flex: 1 1 100%; margin: 0; }
 /* The assistant's live browser: phone-shaped, like the handover session it shows. */
 .live-browser { margin: 12px auto; max-width: 432px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); overflow: hidden; }
-.live-browser .lb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--line); }
+.live-browser .lb-head { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; cursor: pointer; list-style: none; }
+.live-browser .lb-head::-webkit-details-marker { display: none; }
+.live-browser[open] .lb-head { border-bottom: 1px solid var(--line); }
+.live-browser .lb-title { flex: 1; }
+.live-browser .lb-fold { display: inline-flex; align-items: center; gap: 2px; min-height: 36px; padding: 4px 6px; color: var(--link); font-weight: 600; flex: none; }
+.live-browser .lb-fold .chev { width: 18px; height: 18px; transform: rotate(180deg); }
+.live-browser:not([open]) .lb-fold .chev { transform: none; }
+.live-browser[open] .lb-show, .live-browser:not([open]) .lb-hide { display: none; }
 .live-browser .lb-title { font-weight: 600; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-browser .btn.link { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 6px; border: 0; background: none; color: var(--link); font-weight: 600; flex: none; }
 .live-browser .lb-frame { position: relative; width: 100%; aspect-ratio: 412 / 915; max-height: 78vh; }
@@ -2806,13 +2815,23 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
      Priority are in the open drawer, with the rest of the task. A paused task still says so. */
   .task:not(.drawer-open) > .task-top:has(.decide-box[data-drawer-key]) > :is(.pause:not(.is-paused), .slot-row) { display: none; }
   /* Open, the drawer has the room: the card's context shows in full, no Show all. */
-  .task.drawer-open .task-top .decide-card .context .ctx-body { display: block; -webkit-line-clamp: unset; line-clamp: none; max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
-  .task.drawer-open .task-top .decide-card .context + .ctx-toggle { display: none; }
+  .task.drawer-open .task-top:not(:has(> .live-browser[open])) .decide-card .context .ctx-body { display: block; -webkit-line-clamp: unset; line-clamp: none; max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  .task.drawer-open .task-top:not(:has(> .live-browser[open])) .decide-card .context + .ctx-toggle { display: none; }
   /* Questions with the drawer folded: the conversation and its message box are back in reach. */
   .task:not(.drawer-open):has(> .task-top .qreply) > .task-top { position: static; max-height: none; box-shadow: none; }
   .task:not(.drawer-open):has(> .task-top .qreply) > .task-scroll, .task:not(.drawer-open):has(> .task-top .qreply) > .jump-wrap { opacity: 1; pointer-events: auto; user-select: auto; }
   .task:not(.drawer-open):has(> .task-top .qreply) > .composer { display: flex; }
   .task:not(.drawer-open):has(> .task-top .decide-box[data-drawer-key]) > .qrun { display: none; }
+  /* A live browser with a decision: the card keeps its short form (Show all for the rest) and the browser a
+     shorter frame, so the step and the answers share one screen. Open as the drawer, the card and its answers
+     come first with the browser under them. Folded, the browser comes first so the card's bar, pinned at the
+     foot of the pane, stays in view while the owner works in the browser. */
+  .task:not(.drawer-open) > .task-top:has(> .live-browser[open]):has(> .decide-box[data-drawer-key]) { display: flex; flex-direction: column; }
+  .task:not(.drawer-open) > .task-top:has(> .live-browser[open]):has(> .decide-box[data-drawer-key]) > * { flex-shrink: 0; }
+  .task:not(.drawer-open) > .task-top:has(> .decide-box[data-drawer-key]) > .live-browser { order: 1; width: 100%; }
+  .task:not(.drawer-open) > .task-top:has(> .decide-box[data-drawer-key]) > .decide-box { order: 2; }
+  .task:not(.drawer-open) > .task-top:has(> .decide-box[data-drawer-key]) > .top-more { order: 3; }
+  .task-top:has(> .decide-box) > .live-browser .lb-frame { max-height: 45vh; }
 }
 
 /* Admin settings > Agent keys and AI accounts: one row per key or account, its action on the right. */
