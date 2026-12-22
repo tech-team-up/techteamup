@@ -17,6 +17,10 @@
  *   onBack: () => false,                           // optional: return true when the app handled the back press itself
  *   onResume: () => {},                            // app came back to the foreground (after a system-browser sign-in)
  * })
+ *
+ * Apps whose server is chosen in the app (app-shell runtimeOrigin, e.g. TechTeamUp): NativeBridge.serverChoice() is
+ * true there, and NativeBridge.changeServer() goes back to the app's server chooser (show a 'Change server' link only
+ * when serverChoice() is true). Elsewhere serverChoice() is false and changeServer() resolves 'unsupported'.
  */
 (function (root) {
   'use strict';
@@ -421,6 +425,15 @@
     if (a && a !== document.body && a.matches && a.matches('input, textarea')) a.blur();
   }
 
+  /* ---------- apps whose server is chosen in the app ---------- */
+  // The shell's ShellServer plugin (shared/runtime) exists only in those apps. change() forgets the saved server (it
+  // stays in the chooser's recent list) and restarts the app on its bundled chooser.
+  function serverChoice() { return !!(native && P.ShellServer && P.ShellServer.change); }
+  function changeServer() {
+    if (!serverChoice()) return Promise.resolve('unsupported');
+    return Promise.resolve(P.ShellServer.change()).then(function () { return 'changed'; });
+  }
+
   function init(c) {
     cfg = Object.assign({}, c || {});
     if (!native || started) return api;
@@ -452,6 +465,8 @@
     listen: function (plugin, event, fn) { return native ? listen(plugin, event, fn) : null; },
     journal: journal,
     checkForUpdate: checkForUpdate,
+    serverChoice: serverChoice,
+    changeServer: changeServer,
     plugins: P,
   };
   root.NativeBridge = api;

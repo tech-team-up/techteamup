@@ -104,6 +104,29 @@ test('pages for the app carry the bridge, the glue and Change server; a browser 
   assert.equal(glue.status, 200);
 });
 
+test('the vendored bridge has the hooks the glue uses: Change server is offered only where the app can change server', async () => {
+  const vm = await import('node:vm');
+  const src = fs.readFileSync(new URL('../public/native-bridge.js', import.meta.url), 'utf8');
+  const load = (plugins) => {
+    const listeners = {};
+    const win = { addEventListener: (k, f) => { (listeners[k] ||= []).push(f); }, removeEventListener() {}, location: { href: 'https://ttu.example.com/', origin: 'https://ttu.example.com', pathname: '/' }, history: { state: null, replaceState() {}, pushState() {} }, setTimeout, clearTimeout, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, localStorage: { getItem: () => null, setItem() {}, removeItem() {} } };
+    const doc = { addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [], documentElement: { classList: { add() {}, remove() {} }, setAttribute() {} }, activeElement: null, readyState: 'complete', visibilityState: 'visible' };
+    win.document = doc; win.window = win;
+    win.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: plugins };
+    vm.runInNewContext(src, { window: win, document: doc, navigator: { userAgent: APP_UA }, console, setTimeout, clearTimeout, setInterval, clearInterval, Promise, URL, location: win.location, history: win.history });
+    return win.NativeBridge;
+  };
+  let changed = 0;
+  const withServer = load({ ShellServer: { change: async () => { changed += 1; } }, App: { addListener: async () => ({ remove() {} }) } });
+  assert.equal(typeof withServer.changeServer, 'function');
+  assert.equal(withServer.serverChoice(), true);
+  assert.equal(await withServer.changeServer(), 'changed');
+  assert.equal(changed, 1);
+  const fixed = load({ App: { addListener: async () => ({ remove() {} }) } });
+  assert.equal(fixed.serverChoice(), false);
+  assert.equal(await fixed.changeServer(), 'unsupported');
+});
+
 test('the device token: signed out 401; signed in it is kept for that person and registered with the relay', async (t) => {
   const d = relayDouble();
   const { db, base, signIn } = await app(t, { relay: d.relay });
