@@ -151,10 +151,13 @@
     var els = document.querySelectorAll('[data-change-server]');
     if (!els.length || typeof B.changeServer !== 'function') return;
     Array.prototype.forEach.call(els, function (el) {
+      var host = el.querySelector('[data-server-host]');
+      if (host) host.textContent = location.host;
       el.hidden = false;
       if (el.dataset.wired) return;
       el.dataset.wired = '1';
-      el.addEventListener('click', function (e) { e.preventDefault(); B.changeServer(); });
+      var btn = el.querySelector('button') || el;
+      btn.addEventListener('click', function (e) { e.preventDefault(); B.changeServer(); });
     });
   }
 

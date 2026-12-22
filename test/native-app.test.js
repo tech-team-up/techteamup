@@ -77,10 +77,11 @@ test('pages for the app carry the bridge, the glue and Change server; a browser 
   const html = await appLogin.text();
   assert.match(html, /<html data-app="techteamup"/);
   assert.match(html, /<script defer src="\/static\/v\/[^"]+\/native-bridge\.js"><\/script><script defer src="\/static\/v\/[^"]+\/app-native\.js"><\/script><\/head>/);
-  assert.match(html, /data-change-server hidden[^>]*><button type="button" class="link-btn">Change server<\/button>/);
+  assert.match(html, /class="login-at" data-change-server hidden><span data-server-host><\/span><button type="button" class="link-btn" aria-label="Change server">Change<\/button>/);
+  assert.ok(html.indexOf('data-server-host') < html.indexOf('action="/login"'), 'the server is named above the sign-in form');
 
   const webLogin = await (await get('/login', WEB_UA)).text();
-  assert.doesNotMatch(webLogin, /native-bridge|app-native|data-app|Change server/);
+  assert.doesNotMatch(webLogin, /native-bridge|app-native|data-app|Change server|data-server-host/);
   // The app's first page marks the app with a cookie, for the requests its service worker makes with
   // another user agent; a browser is never given it.
   const mark = (appLogin.headers.get('set-cookie') || '').match(/ttu_app[^=]*=[^;]+/)?.[0];

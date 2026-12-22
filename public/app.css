@@ -985,6 +985,9 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
    scrolled content never shows under the status bar; the sign-in pages keep clear of it. Text boxes are at
    least 16px, so the iPhone never zooms into a form. */
 [data-change-server][hidden] { display: none; }
+.login-at { width: 100%; margin: 0; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 14px; color: var(--ink-2); }
+.login-at span { min-width: 0; overflow-wrap: anywhere; }
+.login-at .link-btn { flex: none; min-height: 44px; padding: 0 8px; font-weight: 600; }
 .link-btn { padding: 0; border: 0; background: none; color: var(--primary); font: inherit; cursor: pointer; }
 html[data-app] body::before { content: ''; position: fixed; z-index: 2147483000; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); background: var(--app-strip, var(--surface)); pointer-events: none; }
 html[data-app] .p-login { padding-top: max(24px, env(safe-area-inset-top)); padding-bottom: max(24px, env(safe-area-inset-bottom)); }
