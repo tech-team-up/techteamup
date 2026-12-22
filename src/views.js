@@ -1425,6 +1425,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${progressPane(t)}
   ${pauseForm(t)}
   ${grantsRow(t)}
+  ${keyAskRow(t)}
   ${slotRow(t, slot)}
   ${t.status === 'done' ? '' : workerStrip(t.ref, workers)}
   ${
@@ -2525,6 +2526,7 @@ export const ADMIN_TABS = [
   ['agents', 'Agents', '/admin/agents'],
   ['new-tasks', 'New tasks', '/admin/new-tasks'],
   ['connections', 'Connections', '/admin/connections'],
+  ['keys', 'Agent keys', '/admin/keys'],
   ['general', 'Time and language', '/admin/general'],
   ['estimates', 'Estimates', '/admin/estimates'],
 ];
@@ -2544,6 +2546,43 @@ export function generalPage({ clock: c, zones, memberGb = '2' }) {
     <h2 class="sec-h">Uploads</h2>
     <label class="set-field">Space for each member, in GB<input name="member_gb" type="number" min="0" step="any" value="${esc(memberGb)}" required><span class="set-note">What each member's uploads may take up in all, sent or not; 0 for no limit. Admins have no limit.</span></label>
     <div class="set-acts"><button class="btn secondary">Save</button></div>
+  </form>`;
+}
+// Keys the agent asked for on this task (keyasks.js): each opens its own secure page. The value is
+// typed there, never in the message box.
+function keyAskRow(t) {
+  const ks = t.status === 'done' ? [] : t.key_asks || [];
+  if (!ks.length) return '';
+  return ks.map((k) => `<div class="grant-row key-ask"><span class="grant-text">${I.alert}<span><span class="gseg">${esc(names.assistant)} needs a key: ${esc(k.label)}</span></span></span><a class="btn primary" href="/keys/${k.id}">Add it securely</a></div>`).join('');
+}
+
+// The page a person gives the agent a key on (GET/POST /keys/:id).
+export function keyAskPage({ k, task = null, configured = true, done = false, error = '' }) {
+  const back = task ? `<p class="set-note"><a href="/t/${esc(task.ref)}">Back to ${esc(task.title)}</a></p>` : '<p class="set-note"><a href="/admin/keys">Back to Agent keys</a></p>';
+  const head = `<h1 class="headline">Give ${esc(names.assistant)} a key</h1>`;
+  if (done || k.status === 'given') return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-msg set-ok" role="status">${esc(names.assistant)} has it: ${esc(k.name)} is in its settings. Nobody else can see it, and it isn't kept in TechTeamUp.</p>${back}</section></div>`;
+  if (k.status !== 'open') return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-note">This request was cancelled, so nothing is needed here.</p>${back}</section></div>`;
+  if (!configured) return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-msg set-err" role="alert">This install can't hand keys to ${esc(names.assistant)} yet: an admin needs to set that up first. Please don't send the key in chat or email instead.</p>${back}</section></div>`;
+  const msg = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : '';
+  return `<div class="widepage set-form"><form method="post" action="/keys/${k.id}" class="set-card" autocomplete="off">${head}${msg}
+    <p>${esc(k.label)}</p>${k.why ? `<p class="set-note">Why it's needed: ${esc(k.why)}</p>` : ''}
+    <label class="set-field">The key<input name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false" autofocus></label>
+    <p class="set-note">It goes straight into ${esc(names.assistant)}'s own settings on your server as ${esc(k.name)}. It never appears in a task, a chat or an email, it isn't stored in TechTeamUp, and nobody can read it back here. To change it later, an admin replaces it in Admin settings &gt; Agent keys.</p>
+    <div class="set-acts"><button class="btn primary">Send it securely</button></div>
+  </form>${task ? `<form method="post" action="/keys/${k.id}/cancel" class="set-acts"><button class="btn link">Not now: cancel this request</button></form>` : ''}${back}</div>`;
+}
+
+// Admin settings > Agent keys: what the agent holds (names only) and the requests still open.
+export function agentKeysPage({ configured, keys = [], open = [] }) {
+  if (!configured) return `<section class="set-card"><h2 class="sec-h">Agent keys</h2><p class="set-note">Keys your ${esc(names.assistant)} needs (an app token, an API key) are typed on a secure page and go straight into its own settings, never through a chat. This install isn't set up to hand keys over yet: set AGENT_KEYS_DELIVER to the command that saves a key for your agent (see the security notes in the TechTeamUp docs).</p></section>`;
+  const rows = keys.length ? `<ul class="key-list">${keys.map((x) => `<li><form method="post" action="/admin/keys/remove" class="key-row" data-confirm="Remove ${esc(x.name)} from ${esc(names.assistant)}'s settings? Anything that uses it stops working."><span><b>${esc(x.name)}</b>${x.label ? ` · ${esc(x.label)}` : ''}<span class="set-note"> · saved ${esc(clock(x.set_at))}${x.by ? ` by ${esc(x.by)}` : ''}</span></span><input type="hidden" name="name" value="${esc(x.name)}"><button class="btn link">Remove</button></form></li>`).join('')}</ul>` : `<p class="set-note">None yet.</p>`;
+  const asks = open.length ? `<section class="set-card"><h2 class="sec-h">Asked for</h2><ul class="key-list">${open.map((k) => `<li><span><b>${esc(k.name)}</b> · ${esc(k.label)}</span> <a class="btn secondary" href="/keys/${k.id}">Add it securely</a></li>`).join('')}</ul></section>` : '';
+  return `${asks}<section class="set-card"><h2 class="sec-h">Keys ${esc(names.assistant)} has</h2><p class="set-note">Only the names are shown. The keys themselves are in ${esc(names.assistant)}'s own settings on your server and can't be read back here.</p>${rows}</section>
+  <form method="post" action="/admin/keys" class="set-card" autocomplete="off"><h2 class="sec-h">Add or replace a key</h2>
+    <label class="set-field">Name<input name="name" required pattern="[A-Z][A-Z0-9_]{1,63}" maxlength="64" placeholder="LINNWORKS_TOKEN" spellcheck="false" autocomplete="off"><span class="set-note">The setting ${esc(names.assistant)} reads it from: capital letters, digits and _.</span></label>
+    <label class="set-field">What it is<input name="label" maxlength="120" placeholder="Linnworks application token" autocomplete="off"></label>
+    <label class="set-field">The key<input name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false"></label>
+    <div class="set-acts"><button class="btn primary">Save it securely</button></div>
   </form>`;
 }
 export function adminShell(active, body, { error = '', ok = '' } = {}) {

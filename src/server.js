@@ -29,6 +29,7 @@ import { describeHost, fits, hostCapability } from './capability.js';
 import { createMailer, mailBody } from './mail.js';
 import { createSecretBox, loadMasterKey } from './secretbox.js';
 import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
+import { createKeyAsks } from './keyasks.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
 import * as sv from './setupviews.js';
 import { isSessionGone, isUnreachable } from './agents/shared.js';
@@ -318,11 +319,12 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
   // Urgent requests; main() passes the one its timers run, tests get their own.
+  keyAsks = keyAsks || createKeyAsks({ db, deliver: null, log });
   urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
   const app = express();
   app.disable('x-powered-by');
@@ -515,6 +517,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     ['GET', /^\/files\/(meta|[^/]+(\/(thumb|pages|page\/\d+))?)$/],
     ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
+    ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
     // Help & feedback: anyone signed in can tell the TechTeamUp team (src/help.js).
@@ -715,7 +718,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
 
   app.get('/api/version', (req, res) => res.json({ version, started: STARTED_AT }));
   // Model usage left on the account the assistant runs on now (signed in only; no tokens).
@@ -1540,6 +1543,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const shown = shownHistory(db, task.id);
     kept.push(...v.pastEntries(endedCards(db, task.id), shown, resolve));
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
+    task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
     return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, back: `/${v.tagQuery(slugsOf(active))}` };
   }
 
@@ -3090,6 +3094,79 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   });
   app.post('/admin/agents/main/kind', express.urlencoded({ extended: false }), (req, res) => switchKind(req, res, '/admin/agents'));
   app.get('/admin/agents', (req, res) => adminOnly(req, res) || agentsPage(res, { ok: String(req.query.ok || '').slice(0, 300), error: String(req.query.error || '').slice(0, 300) }));
+  // Keys for the agent (keyasks.js). The agent asks for one on a task; a person who can see the task
+  // types it on its own page, and it goes straight to the agent's settings. The value is never kept,
+  // logged or shown, and never reaches the task's conversation: the task only gets a note naming the key.
+  const keyAskFor = (req) => {
+    const k = keyAsks.get(req.params.id);
+    const t = k?.task_id ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(k.task_id) : null;
+    const task = t ? getTask(db, t.ref) : null;
+    if (!k) return { k: null, task: null };
+    // Someone who can't see its task (or, with no task, anyone but an admin) is told there is no such page.
+    if (task ? !canSee(db, req.user || viewer(), task) : req.user && !isAdmin(req.user)) return { k: null, task: null };
+    return { k, task };
+  };
+  const keyPage = (res, opts, status = 200) => res.status(status).set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer').type('html').send(v.layout({ nav: nav(), title: 'Give your agent a key', page: 'wide', wide: v.keyAskPage({ configured: keyAsks.configured(), ...opts }) }));
+  app.get('/keys/:id', (req, res) => {
+    const { k, task } = keyAskFor(req);
+    if (!k) return refuse(req, res, 'No such key request.', 404);
+    keyPage(res, { k, task });
+  });
+  app.post('/keys/:id', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
+    const { k, task } = keyAskFor(req);
+    if (!k) return refuse(req, res, 'No such key request.', 404);
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    const value = typeof req.body?.value === 'string' ? req.body.value : '';
+    if (req.body) req.body.value = undefined;
+    try {
+      await keyAsks.give(k.id, value, { by: req.user?.id ?? null });
+      if (task) tasks.note(task.ref, `${k.name} (${k.label}) was added to ${names.assistant}'s settings by ${req.user ? person(db, req.user.id)?.label || 'a person' : names.owner} through the secure key page. The value was not shown to anyone and is not stored in TechTeamUp; ${names.assistant} restarts to load it, so carry on with the work that needed it.`, { source: 'Key for the agent' });
+      tasks.hub?.emit('any', { type: 'task', ref: task?.ref });
+      keyPage(res, { k: keyAsks.get(k.id), task, done: true });
+    } catch (e) {
+      keyPage(res, { k: keyAsks.get(k.id), task, error: e.message }, e.status === 410 ? 410 : 400);
+    }
+  });
+  app.post('/keys/:id/cancel', express.urlencoded({ extended: false }), (req, res) => {
+    const { k, task } = keyAskFor(req);
+    if (!k) return refuse(req, res, 'No such key request.', 404);
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    if (task && !ownsOrAdmin(req, task)) return refuse(req, res, "Only the task's owner or an admin can cancel this.");
+    keyAsks.cancel(k.id);
+    if (task) tasks.note(task.ref, `The request for ${k.name} (${k.label}) was cancelled on the task page: the key was not given. Don't ask for it in chat; ask again only if it is still needed.`, { source: 'Key for the agent' });
+    res.redirect(303, task ? `/t/${task.ref}` : '/admin/keys');
+  });
+  // Admin settings > Agent keys: the names the agent has (never the values), add or replace one, remove one.
+  const keysPage = (res, msg = {}, status = 200) => page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('keys', v.agentKeysPage({ configured: keyAsks.configured(), keys: keyAsks.names().map((n) => ({ ...n, by: n.set_by ? person(db, n.set_by)?.label || '' : '' })), open: keyAsks.openAll().map((k) => ({ ...k, ref: k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null })) }), msg) });
+  app.get('/admin/keys', (req, res) => adminOnly(req, res) || keysPage(res, { ok: String(req.query.ok || '').slice(0, 200) }));
+  app.post('/admin/keys', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    const name = String(req.body?.name || '').trim();
+    const value = typeof req.body?.value === 'string' ? req.body.value : '';
+    if (req.body) req.body.value = undefined;
+    try {
+      const closed = await keyAsks.set({ name, label: req.body?.label, value, by: req.user?.id ?? null });
+      for (const c of closed) {
+        const ref = c.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(c.task_id)?.ref : null;
+        if (ref) tasks.note(ref, `${name} was added to ${names.assistant}'s settings in Admin settings > Agent keys. The value was not shown to anyone and is not stored in TechTeamUp; ${names.assistant} restarts to load it, so carry on with the work that needed it.`, { source: 'Key for the agent' });
+      }
+      res.redirect(303, `/admin/keys?ok=${encodeURIComponent(`${name} is saved in ${names.assistant}'s settings.`)}`);
+    } catch (e) {
+      keysPage(res, { error: e.message }, e.status || 400);
+    }
+  });
+  app.post('/admin/keys/remove', express.urlencoded({ extended: false }), async (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    const name = String(req.body?.name || '').trim();
+    try {
+      await keyAsks.remove(name);
+      res.redirect(303, `/admin/keys?ok=${encodeURIComponent(`${name} is removed from ${names.assistant}'s settings.`)}`);
+    } catch (e) {
+      keysPage(res, { error: e.message }, e.status || 400);
+    }
+  });
   // Issue a new key (the agent's, or the helper key for urgent requests): the old one stops working at
   // once. The page answers with the new key shown, the one time it is shown open, to send to the agent.
   const sameSite = (req) => (auth ? auth.sameOrigin(req) : true);
@@ -3827,6 +3904,8 @@ async function main() {
   const ask = createAsk({ db, adapter, baseUrl, tasks, attachments: (ids) => files.attachments(ids, names.baseUrl), claim: (ids, taskId, sentWith) => files.claim(ids, taskId, sentWith) });
   // The agents' keys: the MCP key and the helper key, either replaceable in Admin settings > Agents.
   const agentKeys = createAgentKeys({ dir: dataDir, db, mcp: secrets.mcpToken, urgent: env.URGENT_TOKEN || '', log: console });
+  // Keys for the agent: AGENT_KEYS_DELIVER is the command that puts a key into the agent's settings (keyasks.js).
+  const keyAsks = createKeyAsks({ db, deliver: env.AGENT_KEYS_DELIVER || '', log: console });
   // A replaced MCP key reaches an agent that joins the workspace itself at once.
   const reissue = agentKeys.reissue;
   agentKeys.reissue = (which) => {
@@ -3948,7 +4027,7 @@ async function main() {
     ['Google file names', 'DOCNAMES_SSH_KEY', 'The real names on Google Docs and Sheets links in tasks.', !!(docNamesHost && env.DOCNAMES_SSH_KEY)],
     ['Lean step labels', 'LABEL_SSH_KEY', 'Steps worded through a lighter call, using fewer tokens.', !!(agentEnv.LABEL_SSH_HOST || agentEnv.FILES_SSH_HOST) && !!env.LABEL_SSH_KEY],
   ].map(([name, key, what, on]) => ({ name, key, what, on }));
-  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.
