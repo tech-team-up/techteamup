@@ -7,6 +7,7 @@
   <a href="https://techteamup.com/docs/install/">Install</a> ·
   <a href="https://techteamup.com/docs/how-it-works/">How it works</a> ·
   <a href="https://techteamup.com/docs/">Docs</a> ·
+  <a href="https://techteamup.com/managed/">Managed service</a> ·
   <a href="VISION.md">Vision</a> ·
   <a href="https://techteamup.com/docs/contributing/">Contributing</a>
 </p>
@@ -103,6 +104,10 @@ If the setup gives me an instruction to send back to you, follow it and check yo
 
 </details>
 
+## Have it hosted for you
+
+TechTeamUp is free and open source, and hosting it yourself gives you the whole app. If you'd like someone else to look after it, there is a [managed service](https://techteamup.com/managed/). Your team gets a private server with TechTeamUp, Hermes Agent and its memory already set up, updated and backed up, and you connect your own Claude or ChatGPT account. [Tell us about your team](https://techteamup.com/managed/#enquire) and we'll reply by email.
+
 ## Documentation
 
 Everything is at [techteamup.com/docs](https://techteamup.com/docs/).
@@ -111,7 +116,6 @@ Everything is at [techteamup.com/docs](https://techteamup.com/docs/).
 - [How it works](https://techteamup.com/docs/how-it-works/), with tasks, answers, routines, alerts, Hold all work and Send later
 - [People and access](https://techteamup.com/docs/people-and-access/) and [settings and connections](https://techteamup.com/docs/settings-and-connections/)
 - [Security and HTTPS](https://techteamup.com/docs/security/) and [updating and backups](https://techteamup.com/docs/updating/)
-- [The phone apps](https://techteamup.com/docs/mobile-app/) for Android and iPhone: your own server or TechTeamUp Cloud, notifications through the push relay
 - [Agent adapters](https://techteamup.com/docs/agent-adapters/), how each agent is connected and how to add another
 
 ## Contributing
