@@ -1876,7 +1876,7 @@ export function taskDetail({ task, running, going = 0, options, queued, mayChang
   const toWho = people?.worker?.type === 'person' ? (people.isWorker ? `Write to ${people.owner?.label || 'the owner'}` : `Write to ${people.worker.name}`) : `Message ${names.assistant}`;
   return `<div class="task${isDecision(task) ? ' has-decision' : ''}${chat ? ' chatview' : ''}" data-task-root data-ref="${esc(task.ref)}">
   <header class="task-top" data-part="top">${top ?? taskTop(task, { running, options, hasFiles, back, usage, slot, workers, resolve, people, shown })}</header>
-  <div class="qrun" data-qrun hidden><span class="qrun-n" data-qrun-n></span><button type="button" class="btn link" data-skip>Skip for now ${I.chevron}</button><button type="button" class="btn link" data-next hidden>Next ${I.chevron}</button></div>
+  <div class="qrun" data-qrun hidden><span class="qrun-l" role="status"><span class="qrun-done" data-qrun-done hidden>${I.done}<span>Done here</span></span><span class="qrun-n" data-qrun-n></span></span><button type="button" class="btn link" data-skip>Skip for now ${I.chevron}</button><button type="button" class="btn link" data-next hidden><span data-next-l>Next</span> ${I.chevron}</button></div>
   <div class="task-scroll" data-scroll><div class="task-flow">
     <p class="warn" data-part="err"${error ? '' : ' hidden'}${error && retry ? ' data-retry' : ''}>${esc(error || '')}</p>
     <ol class="thread" data-part="thread"${labelling ? ' data-labelling' : ''}>${threadHtml(items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles, ref: task.ref, workers, checks, resolve, going, calls })}</ol>
