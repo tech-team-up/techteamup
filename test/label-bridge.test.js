@@ -37,11 +37,11 @@ function fakeSpawn(reply, { code = 0, error = null } = {}) {
 
 test("bridge sends system, words, model and provider and returns the reply", async () => {
   const { spawnImpl, calls } = fakeSpawn({ content: "{\"steps\":[]}", failed: false, error: "" });
-  const complete = sshLabelComplete({ host: "agent@agent-host", key: "/k", model: "claude-sonnet-5-5", provider: "anthropic", spawnImpl });
+  const complete = sshLabelComplete({ host: "agent@agent-host", key: "/k", model: "claude-sonnet-5-6", provider: "anthropic", spawnImpl });
   assert.equal(await complete("SYS", "USER"), "{\"steps\":[]}");
   assert.equal(calls[0].cmd, "ssh");
   assert.deepEqual(calls[0].args.slice(-2), ["agent@agent-host", "label"]);
-  assert.deepEqual(calls[0].input, { system: "SYS", user: "USER", model: "claude-sonnet-5-5", provider: "anthropic" });
+  assert.deepEqual(calls[0].input, { system: "SYS", user: "USER", model: "claude-sonnet-5-6", provider: "anthropic" });
 });
 
 test("a model failure, a dead host or a garbled answer is an outage, never bad output", async () => {
