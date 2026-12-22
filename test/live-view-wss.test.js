@@ -24,7 +24,7 @@ test("the live view link must name a Browserbase page connection", async (t) => 
   t.after(() => tasks.stop());
   await tasks.create({ brand: "SC", title: "Directory signup", brief: "b", start: false });
   for (const bad of BAD) {
-    assert.throws(() => tasks.update("SC-1", { status: "needs_you", needs: "Tick the box", options: ["Done", "Cant do it"], browser: bad }), /Browserbase live view link/, bad);
+    assert.throws(() => tasks.update("SC-1", { status: "needs_you", needs: "Tick the box", options: ["Done", "Cant do it"], browser: bad }), /live view link of the browser you are working in/, bad);
     assert.equal(getTask(db, "SC-1").browser_url || "", "", bad);
   }
   tasks.update("SC-1", { status: "needs_you", needs: "Tick the box", options: ["Done", "Cant do it"], browser: GOOD });
@@ -41,4 +41,26 @@ test("the type box only ever connects to a Browserbase page connection", () => {
   // Browserbase also gives links with no region in the host (its own docs: connect.browserbase.com).
   assert.equal(liveSocket("https://www.browserbase.com/devtools/inspector.html?wss=connect.browserbase.com/debug/f8/devtools/page/54?debug=true"), "wss://connect.browserbase.com/debug/f8/devtools/page/54?debug=true");
   assert.equal(liveSocket("https://www.browserbase.com/devtools/inspector.html?wss=connect.browserbase.com:4443/debug/f8"), "");
+});
+
+test("an install's own live browser: its links are shown only on its own hosts, and only with a page connection on that same host", async (t) => {
+  const OWN = "https://browser.example.ts.net:10020/live/hb-1?t=k&wss=browser.example.ts.net:10020/cdp/hb-1/page?t=k";
+  const hosts = ["browser.example.ts.net:10020"];
+  assert.equal(liveSocket(OWN, hosts), "wss://browser.example.ts.net:10020/cdp/hb-1/page?t=k");
+  assert.equal(liveSocket(OWN), "");
+  for (const bad of [
+    "https://browser.example.ts.net:10020/live/hb-1?wss=evil.example/cdp/x",
+    "https://browser.example.ts.net:10020/live/hb-1?wss=browser.example.ts.net:10021/cdp/x",
+    "https://browser.example.ts.net:10020/other/hb-1?wss=browser.example.ts.net:10020/cdp/x",
+    "https://browser.example.ts.net:10020/live/hb-1?ws=evil.example/x&wss=browser.example.ts.net:10020/cdp/x",
+    "https://evil.example/live/hb-1?wss=evil.example/cdp/x",
+    "http://browser.example.ts.net:10020/live/hb-1?wss=browser.example.ts.net:10020/cdp/x",
+  ]) assert.equal(liveSocket(bad, hosts), "", bad);
+  const { db, tasks } = setup();
+  t.after(() => { tasks.stop(); delete process.env.LIVE_BROWSER_HOSTS; });
+  await tasks.create({ brand: "SC", title: "Signup check", brief: "b", start: false });
+  assert.throws(() => tasks.update("SC-1", { status: "needs_you", needs: "Tick the box", options: ["Done", "Cant do it"], browser: OWN }), /LIVE_BROWSER_HOSTS/);
+  process.env.LIVE_BROWSER_HOSTS = "browser.example.ts.net:10020";
+  tasks.update("SC-1", { status: "needs_you", needs: "Tick the box", options: ["Done", "Cant do it"], browser: OWN });
+  assert.equal(getTask(db, "SC-1").browser_url, OWN);
 });

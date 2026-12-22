@@ -7,17 +7,34 @@
 
 const sockets = new WeakMap();
 
-// The page's connection from a Browserbase live view link (wss=<host/path?t=token>), or '' when the
-// link is not Browserbase's or names any other host: what the owner
+// The page's connection from a Browserbase live view link (wss=<host/path?t=token>) or from the
+// install's own live browser (liveHosts below), or '' when the link is neither or names any other host: what the owner
 // types here (passwords and codes included) goes straight to that connection. The app checks every
 // live view link with this too before it is shown (tasks.js).
 const VIEW_HOST = 'www.browserbase.com';
 const VIEW_PATH = /^\/devtools(-fullscreen)?\/inspector\.html$/;
 const SOCKET_HOST = /^connect(\.[a-z0-9-]+)?\.browserbase\.com$/; // connect.browserbase.com or a region (connect.euc1.browserbase.com)
-export function liveSocket(link) {
+
+// An install may also run its own live browser (LIVE_BROWSER_HOSTS: host or host:port, comma separated).
+// Its link is https://<host>/live/... and its page connection (wss=) must be on that same host.
+export function liveHosts(value) {
+  return String(value || '').split(',').map((h) => h.trim().toLowerCase()).filter((h) => /^[a-z0-9.-]+(:\d{1,5})?$/.test(h));
+}
+
+function ownSocket(u, hosts) {
+  if (!hosts.includes(u.host) || !u.pathname.startsWith('/live/')) return '';
+  if (u.searchParams.has('ws') || u.searchParams.getAll('wss').length !== 1) return '';
+  const sock = new URL(`wss://${u.searchParams.get('wss')}`);
+  if (sock.username || sock.password || sock.host !== u.host) return '';
+  return `wss://${sock.host}${sock.pathname}${sock.search}`;
+}
+
+export function liveSocket(link, hosts = []) {
   try {
     const u = new URL(String(link || ''));
-    if (u.protocol !== 'https:' || u.host !== VIEW_HOST || !VIEW_PATH.test(u.pathname)) return '';
+    if (u.protocol !== 'https:') return '';
+    if (u.host !== VIEW_HOST) return ownSocket(u, hosts);
+    if (!VIEW_PATH.test(u.pathname)) return '';
     // DevTools reads ws= before wss=: a link carrying one is never ours.
     if (u.searchParams.has('ws') || u.searchParams.getAll('wss').length !== 1) return '';
     const sock = new URL(`wss://${u.searchParams.get('wss')}`);
@@ -29,7 +46,7 @@ export function liveSocket(link) {
 }
 
 function target(box) {
-  return liveSocket(box.querySelector('iframe')?.getAttribute('src'));
+  return liveSocket(box.querySelector('iframe')?.getAttribute('src'), liveHosts(box.dataset.liveHosts));
 }
 
 function connect(box) {

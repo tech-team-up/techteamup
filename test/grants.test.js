@@ -118,7 +118,7 @@ test('the live browser: only a Browserbase live view link, shown while working o
   const { db, tasks } = setup();
   t.after(() => tasks.stop());
   await tasks.create({ brand: 'SC', title: 'Directory signup', brief: 'b', start: false });
-  assert.throws(() => tasks.update('SC-1', { status: 'needs_you', needs: 'Tick the box', options: ['Done', "Can't do it"], browser: 'https://evil.example/x' }), /Browserbase live view link/);
+  assert.throws(() => tasks.update('SC-1', { status: 'needs_you', needs: 'Tick the box', options: ['Done', "Can't do it"], browser: 'https://evil.example/x' }), /live view link of the browser you are working in/);
   tasks.update('SC-1', { status: 'needs_you', needs: 'Tick the box in the browser below', options: ['Done', "Can't do it"], browser: LV });
   let task = getTask(db, 'SC-1');
   let top = taskTop(task, { running: false, options: ['Done', "Can't do it"] });
