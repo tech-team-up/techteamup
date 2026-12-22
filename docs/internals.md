@@ -508,17 +508,30 @@ Filing a task never waits on Hermes. Writing a new session can take from under a
 
 ## Ask routing: conversations are tasks
 
-The intake routes requests for discussion, conversation, brainstorming and planning into tasks, including requests to talk something through without asking for implementation. Explicit task requests also take that route. The task keeps the full request and begins with the first unresolved question; creating a discussion task does not authorise implementation. Only self-contained one-off questions stay as short answers. This is an intent distinction in the intake instructions, not a keyword classifier. Contract coverage: `test/ask-routing.test.js`; deployed behaviour must also be checked with the real form and model.
+The intake routes requests for discussion, conversation, brainstorming and planning into tasks, including requests to talk something through without asking for implementation. Explicit task requests also take that route. The task keeps the full request and begins with the first unresolved question; creating a discussion task does not authorise implementation. There are no short answers: the Ask box is tasks only (below). This is an intent distinction in the intake instructions, not a keyword classifier. Contract coverage: `test/ask-routing.test.js`; deployed behaviour must also be checked with the real form and model.
 
 ## Replying to an answer in the Ask box
 
-A straight answer in the Ask box has a **Reply** button. Tapping it puts the box into reply mode ("Replying to <the question>", with an x or Esc to leave it); what you send next goes under that answer as the same conversation, and the conversation shows as one joined card with one Reply button (on the newest answer) and one x that closes all of it. Nothing else changes: same box, same send.
+The Ask box is tasks only (below), so an answer card shows only when the intake answers anyway; it keeps this behaviour. A straight answer in the Ask box has a **Reply** button. Tapping it puts the box into reply mode ("Replying to <the question>", with an x or Esc to leave it); what you send next goes under that answer as the same conversation, and the conversation shows as one joined card with one Reply button (on the newest answer) and one x that closes all of it. Nothing else changes: same box, same send.
 
 - The reply is sent with `reply_to` (the answered ask's id). It runs in that ask's Hermes session (`asks.parent_id`, same `session_id`), so the assistant has the whole exchange, and its instructions say it is a reply to the last answer. The same routing applies: a quick follow-up gets a quick answer (which can be replied to again); work or a continuing conversation becomes a task.
 - A task filed from a reply carries the exchange: `tasks.request_thread` holds the earlier questions and answers word for word, shown at the top of the task ("In the Ask box", the answers, then "Your reply"), and the brief (what the task's first run is given) has them appended word for word. Set when the intake files with `task_create(ask=...)`, and also when the task is found from the intake's reply.
-- One turn at a time in a conversation: a second reply while the first is still going is refused (409) with a plain message, and a reply to an answer that has been cleared away (asks are kept 7 days) gets 404 ("ask again in the box").
+- One turn at a time in a conversation: a second reply while the first is still going is refused (409) with a plain message, and a reply to an ask that has no answer (failed, or one that became a task) gets 404 ("ask again in the box").
 
 Coverage: `test/ask-reply.test.js` (sessions, routing, the task's thread and brief) and `test/ask-reply-browser.test.js` (the real page: Reply, reply mode, the joined card, a reply becoming a task on both tabs, close, phone width).
+
+## The Ask box is tasks only, and nothing asked in it is lost
+
+Everything typed in the Ask box becomes a task, or goes into the existing task it belongs to. There is no quick-answer lane: a quick question is a task too, answered there. The intake's instructions (ask.js `intakeInstructions`) say so: a new task is `task_create(..., ask=<id>)`; words that plainly continue an existing task (named, or work already in hand, open or done) go to it with `task_message(ref, text, via="Ask box", ask=<id>)`, which carries it on and reopens it if it was finished; with files attached it is always a new task (start=false, the app hands the files over); when unsure, a new task. Big picture is recorded with `strategy_set` and the ask opens the task that checks the brand's plans against it. `task_message`'s `ask` sets `asks.filed_ref` through tasks.js `linkAskMessage`, so the page opens that task at once, as for a filed one. An intake that answers anyway (a model slip) still has its reply shown on the card.
+
+Nothing asked is lost. Before, the server deleted every ask after 7 days and the search skipped any ask that became no task, so a quick answer could not be found again once its card had gone.
+
+- Kept for good: `asks` rows are never deleted except a cancelled ask (withdrawn by the owner) after `keepMs` (7 days). ask.js `start`.
+- Search: an ask that became no task is a result of its own (kind `ask`, its question as the title, opening `/asks/<id>`). search.js `askEntry`.
+- The Asks page (`GET /asks`, views.js `asksPage`, ask.js `history`): every conversation, newest first, each question with its answer, the task it became, or why it got none. `?q=` searches questions, answers and task titles (LIKE, wildcards taken literally), `?before=` pages back 30 conversations at a time, `/asks/<id>` shows the one conversation holding that ask (where a search result opens). It is not in the menus: it is where search sends you for an answer from before the Ask box was tasks only.
+- Who sees what: a member sees only their own asks (the page and search); the owner and admins see their own and asks from before asks recorded who asked.
+
+Coverage: `test/ask-history.test.js` (retention, an ask reviving an existing task, history and its search, members), `test/ask-history-browser.test.js` (the real page: a quick question becoming a task, words reviving a finished task through task_message with no extra task, an old answer found by search and opened on a computer and a phone), `test/ask-routing.test.js` (the tasks-only instructions).
 
 ## Quick asks and owner messages during Hermes outages
 

@@ -2722,3 +2722,23 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .set-card:has(> .ppl-ws) > :not(.ppl-ws) { grid-column: 1 / -1; margin-bottom: 12px; }
   .set-card:has(> .ppl-ws) > .ppl-ws { padding-top: 12px; border-top: 1px solid var(--line); }
 }
+
+/* The Asks page: every Ask box question with its answer, newest conversation first. */
+.asks-page .find-box { position: sticky; top: 0; z-index: 2; margin: 0 0 8px; padding: 4px 0 8px; background: var(--bg); }
+.ah-threads { display: flex; flex-direction: column; gap: 10px; }
+.ah-thread { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 4px 14px; }
+.ah-list { list-style: none; margin: 0; padding: 0; }
+.ah-item { padding: 10px 0; scroll-margin-top: 72px; }
+.ah-item + .ah-item { border-top: 1px dashed var(--line); }
+.ah-q { display: flex; flex-direction: column; gap: 2px; }
+.ah-when { color: var(--muted); font-size: 12.5px; }
+.ah-words { color: var(--ink); font-size: 14.5px; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ah-words .q-files { color: var(--muted); font-weight: 400; }
+.ah-a { margin-top: 6px; color: var(--ink); font-size: 14.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ah-a .a-who { display: block; margin-bottom: 1px; color: var(--cyan-ink); font-size: 12.5px; font-weight: 650; white-space: normal; }
+.ah-a.ah-note { color: var(--ink-2); white-space: normal; }
+.ah-task { display: block; margin-top: 4px; color: var(--green-ink); font-weight: 600; white-space: normal; }
+.ah-none { color: var(--ink-2); }
+.ah-back { margin: 0 0 8px; }
+.ah-more { margin-top: 12px; }
+.ah-item:target { background: var(--cyan-bg); margin: 0 -14px; padding: 10px 14px; }

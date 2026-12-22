@@ -2132,6 +2132,33 @@ export function searchPage({ q, found, active = [] }) {
   <div class="find-results sr-list" id="find-results" role="listbox" aria-label="Results" data-state="${found.empty ? 'empty' : found.results.length ? 'results' : 'none'}">${resultsHtml(found, { q, all: true, idp: 'find' })}</div></div>`;
 }
 
+// The Asks page: every conversation from the Ask box, newest first, each question with its answer,
+// or the task it became, or why it got none. Searchable (questions, answers and task titles); `one`
+// shows just the conversation an ask link points at. more: the time to show older ones from.
+export function asksPage({ q = '', threads = [], more = null, one = false, before = null }) {
+  const who = names.assistant;
+  const item = (a) => {
+    const words = a.text ? richText(a.text) : '';
+    const files = a.label ? `<span class="q-files">${words ? ' · ' : ''}${esc(a.label)}</span>` : '';
+    const task = a.ref ? `<a class="ah-task" href="/t/${esc(a.ref)}" data-task="${esc(a.ref)}">${a.answer ? 'Task' : 'Became the task'}: ${esc(a.title || a.ref)}</a>` : '';
+    const out = a.answer
+      ? `<div class="ah-a"><span class="a-who">${esc(who)}</span>${richText(a.answer)}${task}</div>`
+      : a.state === 'filed'
+        ? `<div class="ah-a ah-note">${task}</div>`
+        : a.state === 'waiting'
+          ? `<div class="ah-a ah-note">${esc(who)} is still answering this.</div>`
+          : `<div class="ah-a ah-note">No answer: ${esc(a.error || `${who} could not take this.`)}</div>`;
+    return `<li class="ah-item" id="a-${esc(a.id)}"><div class="ah-q"><span class="ah-when">${esc(stamp(a.started, { time: true }))}</span><div class="ah-words">${words}${files}</div></div>${out}</li>`;
+  };
+  const list = threads.map((t) => `<section class="ah-thread"><ol class="ah-list">${t.asks.map(item).join('')}</ol></section>`).join('');
+  const none = q ? `<p class="ah-none">Nothing you asked matches “${esc(q)}”.</p>` : `<p class="ah-none">Nothing asked yet.</p>`;
+  const older = more ? `<a class="btn secondary ah-more" href="/asks?${new URLSearchParams({ ...(q ? { q } : {}), before: String(more) })}">Older asks</a>` : '';
+  const head = one
+    ? `<p class="ah-back"><a href="/asks">All asks</a></p>`
+    : `<form action="/asks" method="get" class="search find-box" role="search">${I.search}<input type="search" name="q" value="${esc(q)}" placeholder="Search questions and answers" aria-label="Search asks" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></form>${before ? '<p class="ah-back"><a href="/asks">Newest asks</a></p>' : ''}`;
+  return `<div class="widepage asks-page"><h1 class="headline">Asks</h1>${head}<div class="ah-threads">${list || none}</div>${older}</div>`;
+}
+
 // Share to TechTeamUp: what came from the phone's share menu and where it goes. Filled in
 // by public/share.js from the share kept on the phone, or from `data` when the server took it in.
 const PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';

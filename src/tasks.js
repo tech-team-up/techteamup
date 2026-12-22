@@ -18,7 +18,7 @@ import { attentionOf, cronJobState, isCutOff, MISSED, missedOneShot, span, worke
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, NOT_PROCESSED, PART_RAN, runFailure } from './ratelimit.js';
 import { createSlots, isRoutineKey, priorityOf as taskPriority, PRIORITIES, PRIORITY_LABELS } from './slots.js';
 import { nameList } from './lookup.js';
-import { strategiesFor, strategyBlock, strategyRecordedSince, strategyRule, unknownBrand } from './strategy.js';
+import { strategiesFor, strategyBlock, strategyRule, unknownBrand } from './strategy.js';
 import { listFeedback, markReviewed, openDecision, recordAnswer, recordAsked, recordSettled, recordSuperseded } from './feedback.js';
 import { VOICE_PENDING } from './files.js';
 import { routineHref } from './links.js';
@@ -1714,11 +1714,16 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   }
 
   // The intake of an Ask box ask filed this task: the ask shows it straight away (the page opens
-  // it) instead of after the intake's closing reply. Not when the intake also recorded big picture
-  // strategy: that ask ends with its reply shown (ask.js), as before.
+  // it) instead of after the intake's closing reply.
+  // The intake of an Ask box ask put the words into this existing task (task_message with ask=):
+  // the ask shows that task straight away, as it does a filed one.
+  function linkAskMessage(askId, ref) {
+    const t = getTask(db, ref);
+    if (t) db.prepare("UPDATE asks SET filed_ref = ?, title = ? WHERE id = ? AND status = 'running' AND ref IS NULL AND filed_ref IS NULL").run(t.ref, t.title, String(askId));
+  }
   function linkAsk(askId, ref, taskId, title) {
     const a = db.prepare("SELECT started, text, parent_id FROM asks WHERE id = ? AND status = 'running' AND ref IS NULL AND filed_ref IS NULL").get(askId);
-    if (!a || strategyRecordedSince(db, a.started)) return;
+    if (!a) return;
     db.prepare('UPDATE asks SET filed_ref = ?, title = ? WHERE id = ?').run(ref, title, askId);
     // Asked by someone other than the account's owner: the task is theirs.
     const asker = db.prepare('SELECT user_id FROM asks WHERE id = ?').get(askId)?.user_id;
@@ -3867,5 +3872,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return n;
   }
 
-  return { estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

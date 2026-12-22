@@ -7,18 +7,23 @@ import { names } from './names.js';
 import { installRules, withImages } from './tasks.js';
 import { mainAgent, mayUseAgent, readyAgents, visibleWorkspaces } from './people.js';
 import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunRules } from './runscope.js';
-import { listStrategies, strategyBlock, strategyRecordedSince, strategyRule } from './strategy.js';
+import { listStrategies, strategyBlock, strategyRule } from './strategy.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, runFailure } from './ratelimit.js';
 
 
-// "Ask the assistant anything" on home: an intake run in its own Hermes session. Real work
-// becomes a task (the page then opens it); a quick question gets a short answer.
+// "Ask the assistant anything" on home: an intake run in its own Hermes session. It is tasks only:
+// everything asked becomes a new task, or goes into the existing task it belongs to (task_message
+// with ask=, which reopens a finished one), and the page then opens that task. There is no
+// quick-answer lane; an intake that answers anyway (a model slip) still has its reply shown, kept
+// and searchable.
 // Files sent with the ask are shown to the intake, then go to the task it files: they show
 // with the request and the task's first run gets them (images inline).
 //
 // Asks live in the database (table asks), not in memory: the Hermes run carries on while the
 // app restarts for a release, so on start-up every ask still going is picked up again and ends
 // in its true outcome (the task it filed or the answer), and the page can always look it up.
+// They are kept for good (only a cancelled one is forgotten): every ask, and any answer one got,
+// stays findable in search and on the Asks page (/asks/<id> opens one conversation).
 //
 // The owner can cancel an ask while it is going (a typo, a change of mind): its run is stopped
 // and the ask ends as cancelled, so it is never picked up again. If the intake had already filed
@@ -32,16 +37,15 @@ export function intakeInstructions(baseUrl, { files = false, strategies = [], as
   return [
     asker ? `${asker}, a member of the team (not ${owner}), typed this into the "Ask ${assistant} anything" box in TechTeamUp.` : `${owner} typed this into the "Ask ${assistant} anything" box in TechTeamUp.`,
     reply
-      ? `It is ${who}'s reply to your last answer in this conversation (above): it continues that exchange, so read it in that light. The same rules apply: a follow-up that asks for work or a continuing conversation becomes a task, a quick follow-up question gets a brief answer. TechTeamUp puts the earlier question(s) and answer(s) into the task word for word, so the brief need only say what to do now with any context that is not in them.`
+      ? `It is ${who}'s reply to your last answer in this conversation (above): it continues that exchange, so read it in that light. TechTeamUp puts the earlier question(s) and answer(s) into the task word for word, so the brief need only say what to do now with any context that is not in them.`
       : '',
-    `If it is real work: file it straight away with ONE call to the TechTeamUp task_create tool (through tool_call when it is deferred; you do not need tool_describe, tags_list or projects_list first: its arguments and the current brands, types of work and projects are below). Arguments: brand (one brand below), tags (1-2 types of work below; any client, event or site goes in project), project (one of that brand's projects below, a new name for a new client, event, site or ongoing responsibility, or leave out for a one-off), title (short), brief (the full request with any context needed), request (${who}'s words exactly), start=${files ? 'false' : 'true'}${askId ? `, ask="${askId}"` : ''}. Reuse these names exactly; only call tags_list or projects_list if you genuinely need more detail than this. Do not do the work here; it runs in the task. Then reply with just the task ref, e.g. SC-14.`,
+    `The Ask box is tasks only: everything typed here becomes a task, or goes into the existing task it belongs to. Never answer it here, however quick the question: a quick question is a task too, and the answer is given in that task. Do not do the work here; it runs in the task.`,
+    `A new task: file it straight away with ONE call to the TechTeamUp task_create tool (through tool_call when it is deferred; you do not need tool_describe, tags_list or projects_list first: its arguments and the current brands, types of work and projects are below). Arguments: brand (one brand below), tags (1-2 types of work below; any client, event or site goes in project), project (one of that brand's projects below, a new name for a new client, event, site or ongoing responsibility, or leave out for a one-off), title (short), brief (the full request with any context needed), request (${who}'s words exactly), start=${files ? 'false' : 'true'}${askId ? `, ask="${askId}"` : ''}. Reuse these names exactly; only call tags_list or projects_list if you genuinely need more detail than this. Then reply with just the task ref, e.g. SC-14.`,
     files
-      ? `${who} attached files (listed below the message; images are included so you can see them). Describe in the brief what they show where it matters to the work. TechTeamUp attaches the files to the task and starts it with them, which is why start=false.`
-      : '',
-    'A request for a discussion, conversation, brainstorming or planning is real work: create a task for the continuing exchange, even when no implementation is requested. This includes requests to talk something through or work out a decision together; judge intent, not the presence of a particular keyword or question mark.',
-    'An explicit request to create a task always takes the task route. For a discussion task, the brief must say to begin the conversation and ask the first unresolved question; do not settle open decisions or start implementing merely because a task was created.',
-    'Only a self-contained, one-off question with no requested ongoing conversation or work gets a brief plain answer here. A question about what a discussion means is not itself a request to have one.',
-    asker ? '' : `Big picture: ${strategyRule(owner, baseUrl)} Here in the Ask box that means: record it with strategy_set (via="Ask box"), then file one task (start=true, in that brand's Other unless a project fits) to check the brand's plans, open tasks, routines and project purposes against it, with their words in full in the brief. Reply in one or two plain lines, no ref on its own: that it is now held as that brand's strategy on the Overview (${baseUrl}/overview), and the checking task by its title with its link (${baseUrl}/t/<ref>).`,
+      ? `${who} attached files (listed below the message; images are included so you can see them), so this always becomes a new task: describe in the brief what they show where it matters to the work. TechTeamUp attaches the files to the task and starts it with them, which is why start=false.`
+      : `An existing task: when the words plainly continue a task that already exists (they name it, its title or subject, or follow up work already in hand, open or done), find it with task_list (query = a few of its words) and post the words there with ONE call to task_message (ref, text = ${who}'s words exactly, via="Ask box"${askId ? `, ask="${askId}"` : ''}). That carries the task on, and reopens it if it was finished. Then reply with just that task's ref. When it is not plainly the same work, or you are unsure, file a new task.`,
+    'A request for a discussion, conversation, brainstorming or planning becomes a task for the continuing exchange, even when no implementation is requested. For a discussion task, the brief must say to begin the conversation and ask the first unresolved question; do not settle open decisions or start implementing merely because a task was created.',
+    asker ? '' : `Big picture: ${strategyRule(owner, baseUrl)} Here in the Ask box that means: record it with strategy_set (via="Ask box"), then file one task (start=true, in that brand's Other unless a project fits${askId ? `, ask="${askId}"` : ''}) to check the brand's plans, open tasks, routines and project purposes against it, with their words in full in the brief, and say in its brief that the strategy is now held on the Overview (${baseUrl}/overview). Reply with just that task's ref.`,
     asker ? '' : strategyBlock(strategies, owner, baseUrl),
     catalogue,
     `TechTeamUp: ${baseUrl}`,
@@ -101,6 +105,16 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     db.prepare(`UPDATE asks SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), id);
   };
   const load = (row) => row && { ...row, files: JSON.parse(row.files || '[]') };
+  // Whose asks a list shows: a member only their own; the owner and admins their own and those from
+  // before asks recorded who asked.
+  const whose = (member) => (member ? 'user_id IS ?' : '(user_id IS NULL OR user_id IS ?)');
+  // One ask as the Asks page shows it.
+  const card = (a) => {
+    const n = JSON.parse(a.files || '[]').length;
+    const ref = a.ref || a.filed_ref || null;
+    const state = a.status === 'running' ? 'waiting' : a.status === 'failed' ? 'failed' : a.answer ? 'answer' : ref ? 'filed' : 'failed';
+    return { id: a.id, text: a.text || '', label: n ? (n === 1 ? '1 file' : `${n} files`) : '', started: a.started, ended: a.ended_at || null, thread: a.session_id || a.id, state, answer: a.answer || null, ref, title: a.title || null, error: a.error || null };
+  };
   const finish = (ask, fields) => save(ask.id, { ...fields, ended_at: Date.now() });
   // Claude rate limits: the same hold the tasks use, so an ask and the tasks back off together.
   const cool = tasks?.claude || createClaudeCool({ db });
@@ -304,10 +318,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
           keepThread(ask, ref);
           save(ask.id, { ref });
           if (att) await handOver(ref, ask, att);
-          // Big picture recorded as well: the owner reads the reply (where it is held, and the
-          // task checking plans against it) instead of being flown to the task.
-          const strategy = strategyRecordedSince(db, ask.started);
-          finish(ask, { status: 'done', title: getTask(db, ref)?.title || '', ...(strategy ? { answer: String(r.output || '').trim() } : {}) });
+          finish(ask, { status: 'done', title: getTask(db, ref)?.title || '' });
         } else {
           finish(ask, { status: 'done', answer: String(r.output || '').trim() || `${askAgent(ask).name} had nothing to add.` });
         }
@@ -384,7 +395,9 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
         // One turn at a time in a conversation: a reply already going in it answers first.
         if (db.prepare("SELECT 1 FROM asks WHERE session_id = ? AND status = 'running'").get(parent.session_id)) throw Object.assign(new Error(`${askAgent(parent).name} is still answering your last reply.`), { status: 409 });
       }
-      db.prepare("DELETE FROM asks WHERE status != 'running' AND started < ?").run(Date.now() - keepMs);
+      // Only cancelled asks are ever forgotten (the owner withdrew them). Every question and its
+      // answer stays: the Asks page and search find it long after its card was closed.
+      db.prepare("DELETE FROM asks WHERE status = 'cancelled' AND started < ?").run(Date.now() - keepMs);
       const ask = { id: id ? String(id) : crypto.randomUUID(), text: body, files, started: Date.now(), status: 'running', session_id: parent?.session_id || null, run_id: null, parent_id: parent?.id || null, user_id: userId };
       // Who asked: the task it files is theirs.
       db.prepare('INSERT INTO asks (id, text, files, started, status, session_id, parent_id, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(ask.id, ask.text, JSON.stringify(files), ask.started, ask.status, ask.session_id, ask.parent_id, userId);
@@ -428,6 +441,32 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
       return { status: a.status, ref: (!a.answer && a.ref) || null, title: a.title || null, answer: a.answer || null, ...(a.answer && a.ref ? { task: a.ref } : {}), error: a.error || null, ...(a.status === 'running' && a.note ? { note: a.note } : {}) };
     },
     cancel,
+    // Every conversation in the Ask box, newest first (the Asks page): `limit` conversations, each
+    // whole, those holding `q` in a question or answer when given, those before `before` (ms, the
+    // newest ask of the last one shown) for the next page, or the one holding ask `id`.
+    history({ userId = null, member = false, q = '', before = null, id = null, limit = 30 } = {}) {
+      const where = [`status != 'cancelled'`, whose(member)];
+      const args = [userId];
+      const words = String(q || '').trim().slice(0, 200);
+      if (words) {
+        const like = `%${words.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+        where.push(`(text LIKE ? ESCAPE '\\' OR answer LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\' OR ref LIKE ? ESCAPE '\\')`);
+        args.push(like, like, like, like);
+      }
+      if (id) {
+        where.push('COALESCE(session_id, id) = (SELECT COALESCE(session_id, id) FROM asks WHERE id = ?)');
+        args.push(String(id));
+      }
+      const having = before ? 'HAVING last < ?' : '';
+      const keys = db
+        .prepare(`SELECT COALESCE(session_id, id) AS k, MAX(started) AS last FROM asks WHERE ${where.join(' AND ')} GROUP BY k ${having} ORDER BY last DESC LIMIT ?`)
+        .all(...args, ...(before ? [Number(before)] : []), limit + 1);
+      const more = keys.length > limit;
+      const shown = keys.slice(0, limit);
+      const all = shown.length ? db.prepare(`SELECT * FROM asks WHERE COALESCE(session_id, id) IN (SELECT value FROM json_each(?)) AND status != 'cancelled' ORDER BY started`).all(JSON.stringify(shown.map((k) => k.k))) : [];
+      const threads = shown.map((k) => ({ key: k.k, last: k.last, asks: all.filter((a) => (a.session_id || a.id) === k.k).map(card) }));
+      return { threads, more: more ? shown.at(-1).last : null };
+    },
     stop() {
       stopped = true;
       // Waits for a run slot end with the process; the next start-up picks those asks up again.

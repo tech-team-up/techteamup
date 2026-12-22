@@ -15,6 +15,7 @@ export const KIND_ICONS = {
   tag: svg('<path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1 1 0 0 1 0 1.4l-7.3 7.3a1 1 0 0 1-1.4 0z"/><circle cx="8" cy="8" r="1.3"/>'),
   page: svg('<path d="M5 12h13m-5-5 5 5-5 5"/>'),
   task: svg('<circle cx="12" cy="12" r="8.5"/>'),
+  ask: svg('<path d="M5 18.5V6.5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8.5z"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'),
   inbox: svg('<path d="M3 13h5l1.5 3h5L16 13h5M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/>'),
   usage: svg('<path d="M4 20V10m5.5 10V4M15 20v-7m5.5 7V8"/>'),
@@ -23,7 +24,7 @@ export const KIND_ICONS = {
 };
 // The page each Go to row opens, by its address: its own icon from the sidebar.
 const PAGE_ICONS = { '/': 'inbox', '/overview': 'overview', '/projects': 'project', '/routines': 'routine', '/processes': 'process', '/usage': 'usage', '/settings': 'settings', '/errors': 'alert' };
-const KIND_LABEL = { project: 'Project', process: 'Process', routine: 'Routine', workspace: 'Workspace', tag: 'Filter', page: 'Go to' };
+const KIND_LABEL = { project: 'Project', process: 'Process', routine: 'Routine', workspace: 'Workspace', tag: 'Filter', page: 'Go to', ask: 'Ask' };
 
 // When a task last changed, short enough for the row: "11:42", "Yesterday", "28 Oct".
 const shortStamp = (at, nowMs) => stamp(at, { nowMs }).replace(/^Yesterday .*/, 'Yesterday');
@@ -56,7 +57,7 @@ export function resultRow(r, i, { icons = {}, nowMs = Date.now(), when = true, k
   const ic = r.kind === 'workspace' || r.kind === 'task' ? icons[r.brand] || KIND_ICONS.task : r.kind === 'page' ? KIND_ICONS[PAGE_ICONS[r.url]] || KIND_ICONS.page : KIND_ICONS[r.kind] || KIND_ICONS.page;
   const side = r.kind === 'task'
     ? `${when && r.at ? `<span class="sr-when">${esc(shortStamp(r.at, nowMs))}</span>` : ''}<span class="pill s-${esc(r.status)}"><i></i>${esc(r.run ? 'Routine run' : r.label || r.status)}</span>`
-    : kind ? `<span class="sr-kind">${esc(KIND_LABEL[r.kind] || '')}</span>` : '';
+    : kind ? `${r.kind === 'ask' && when && r.at ? `<span class="sr-when">${esc(shortStamp(r.at, nowMs))}</span>` : ''}<span class="sr-kind">${esc(KIND_LABEL[r.kind] || '')}</span>` : '';
   const line = r.line ? `<span class="sr-line">${r.where ? `<span class="sr-where">${esc(r.where)}</span>` : ''}${markLine(r.line)}</span>` : '';
   return `<a class="sr k-${esc(r.kind)}" href="${esc(r.url)}"${r.ref ? ` data-task="${esc(r.ref)}"` : ''} role="option" id="${idp}-${i}" aria-selected="false" tabindex="-1">`
     + `<span class="sr-ic${r.kind === 'task' || r.kind === 'workspace' ? '' : ' plain'}">${ic}</span>`

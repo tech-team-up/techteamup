@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { intakeInstructions, createAsk } from '../src/ask.js';
 import { setup, quiet, until } from './helpers.js';
 
-test('intake distinguishes an ongoing discussion from a one-off answer, with or without files', () => {
+test('intake is tasks only: a new task or the existing one, discussions included, with or without files', () => {
   for (const files of [false, true]) {
     const prompt = intakeInstructions('https://app.test', { files });
     assert.match(prompt, /discussion, conversation, brainstorming or planning/);
     assert.match(prompt, /even when no implementation is requested/);
     assert.match(prompt, /do not settle open decisions or start implementing/);
-    assert.match(prompt, /explicit request to create a task/);
-    assert.match(prompt, /self-contained, one-off question/);
+    assert.match(prompt, /tasks only/);
+    assert.match(prompt, /Never answer it here, however quick the question/);
+    assert.match(prompt, files ? /always becomes a new task/ : /An existing task: [\s\S]*task_message[\s\S]*reopens it if it was finished/);
     assert.match(prompt, files ? /start=false/ : /start=true/);
   }
 });
