@@ -732,7 +732,7 @@ export function layout({ title, page, nav, list = '', detail = '', wide = '', ch
   const setupHtml = nav.setup ? setupStrip(nav.setup) : '';
   const body = wide
     ? `<main class="col-wide">${setupHtml}${wide}</main>${dock}`
-    : `${dock}<section class="col-list">${setupHtml}${page === 'home' ? '<div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications</button></div>' : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;
+    : `${dock}<section class="col-list">${setupHtml}${page === 'home' ? '<div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications</button></div>' : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines', 'chats'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;
   return `<!doctype html>
 <html lang="en" data-assistant="${esc(names.assistant)}"${nav.role === 'member' ? ' data-member' : ''} data-tz="${esc(appClock.zone)}" data-tz-label="${esc(appClock.label)}" data-build="${esc(buildId)}"${tab ? ` data-tab-needs="${tab.needs}" data-tab-left="${tab.left ?? ''}"` : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -757,6 +757,7 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
     <nav class="side-nav main-nav">
       <a href="/${q}" class="nav-item${active === 'inbox' ? ' on' : ''}">${I.inbox}<span class="nav-label">Tasks</span>${count(nav.counts.total, 'total')}</a>
       ${nav.role === 'member' ? '' : `<a href="/overview" class="nav-item${active === 'overview' ? ' on' : ''}">${I.overview}<span class="nav-label">Overview</span>${nav.projectReview ? `<span class="count c-review">${nav.projectReview}</span>` : ''}</a>
+      <a href="/chats" class="nav-item${active === 'chats' ? ' on' : ''}">${I.chat}<span class="nav-label">Chats</span></a>
       <a href="/routines${q}" class="nav-item${active === 'routines' ? ' on' : ''}">${I.routines}<span class="nav-label">Routines</span></a>
       <a href="/processes${q}" class="nav-item${active === 'processes' ? ' on' : ''}">${I.flow}<span class="nav-label">Processes</span></a>
       <a href="/usage" class="nav-item${active === 'usage' ? ' on' : ''}">${I.usage}<span class="nav-label">Usage</span></a>
@@ -1036,6 +1037,26 @@ export function pastEntries(cards = [], shown = null, resolve = null) {
     ts: r.ended_at,
     html: pastItem('t-past-result', false, `Earlier result from ${timeTag(r.shown_at, { cls: 'tm' })}`, oneLine(r.text), `Replaced${sep(r.ended_at)}`, `<div class="past-ctx">${richText(r.text, resolve)}</div>`),
   });
+  return out;
+}
+
+// A project's or workspace's chat carries that work's cards (chatcards.js): an open card at the foot
+// of the conversation, answered right there like the same card in Tasks; a card that ended, at the
+// time it ended, with what was offered and how it ended; a finished task as one line. Each names its
+// task with a link that opens it (beside the chat on a computer).
+const chatTaskLink = (ref, title) => `<a class="chat-task" href="/t/${esc(ref)}" data-task="${esc(ref)}">${esc(title)}</a>`;
+export function chatEntries({ open = [], ended = [], done = [] } = {}, optionsOf = () => []) {
+  const out = [];
+  for (const d of ended) {
+    out.push({
+      ts: d.answered_at || d.asked_at,
+      html: pastItem('t-past-card t-chat-past', false, `${chatTaskLink(d.ref, d.title)}<span class="past-when"> · card from ${timeTag(d.asked_at, { cls: 'tm' })}</span>`, oneLine(d.needs, 300), `${esc(cardEnd(d))}${sep(d.answered_at)}`,
+        `${d.context ? `<div class="past-ctx">${richText(d.context)}</div>` : ''}${pastOptions(d) ? `<p class="past-opts">${esc(pastOptions(d))}</p>` : ''}`),
+    });
+  }
+  for (const t of done) out.push({ ts: t.done_at, html: `<li class="t-sys t-chat-done">${I.done}<span class="chat-done-l">${chatTaskLink(t.ref, t.title)} is done${sep(t.done_at)}</span>${t.summary ? `<span class="past-line">${esc(oneLine(t.summary))}</span>` : ''}</li>` });
+  // Open cards stay at the foot, where the owner is working, until they are answered.
+  for (const t of open) out.push({ ts: Infinity, html: `<li class="t-chat-card" data-card-of="${esc(t.ref)}">${t.status === 'review' ? reviewCard(t) : needsCard(t, optionsOf(t))}</li>` });
   return out;
 }
 
@@ -1894,6 +1915,12 @@ export function queueHtml(queued, { running = false, resolve = null, held = [], 
     })
     .join('');
 }
+
+// A chat on a computer keeps room beside it for a task opened from it (public/app.js openBeside):
+// the chat stays where it was, the task opens on its right, and the edge between them can be dragged.
+// On a phone a task opens on its own page as before.
+export const chatSplit = (chatHtml) =>
+  `<div class="chat-split">${chatHtml}<div class="beside-resize" data-beside-resize role="separator" aria-orientation="vertical" aria-label="Width of the task beside the chat (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset." hidden></div><section class="beside" id="beside" aria-label="Task beside the chat" hidden></section></div>`;
 
 // The task fills the screen: pinned header, a thread that opens at its latest
 // message (bottom-anchored scroll), and the composer.
@@ -3081,6 +3108,22 @@ export function projectChatTop({ p, open = [], done = [], routines = [], process
 }
 
 // --- Dashboard and workspaces -----------------------------------------------------------
+// The Chats list (chatcards.js chatsList): the Group, each workspace and the projects under it, each
+// opening its chat beside the list, with what needs the owner in it and a dot when something came
+// back since its chat was last opened. Hopping between chats keeps this list in place.
+const chatHref = (key) => `/chats/${key}`;
+function chatRow(r, selected, { sub = false } = {}) {
+  const icon = sub ? '' : workspaceIcon(r.group ? WS_GROUP_KEY : r.wkey || r.name);
+  const dot = r.back ? '<i class="new-dot" title="Something came back since you last looked"></i>' : '';
+  return `<a class="row chat-row${sub ? ' chat-sub' : ''}${selected === r.key ? ' sel' : ''}" href="${esc(chatHref(r.key))}" data-chat="${esc(r.key)}">${dot}${icon}<span class="row-body"><span class="row-title">${esc(r.name)}</span></span>${r.needs ? `<span class="count c-needs" title="${plural(r.needs, 'thing needs', 'things need')} you">${r.needs}</span>` : ''}</a>`;
+}
+export function chatsColumn(rows, selected = '') {
+  const body = rows
+    .map((r) => (r.group ? `<div class="rows chat-group">${chatRow(r, selected)}</div>` : `<div class="rows chat-group">${chatRow(r, selected)}${(r.projects || []).map((p) => chatRow(p, selected, { sub: true })).join('')}</div>`))
+    .join('');
+  return `<div class="chats-list"><h1 class="headline">Chats</h1>${body}</div>`;
+}
+
 // The Overview is a dashboard: figures, each opening the list behind it; a card per workspace; the
 // next two days; processes with gaps. A workspace's page is its own overview: strategy, projects,
 // processes, coming up, with its chat beside it on a computer (a tap away on a phone).

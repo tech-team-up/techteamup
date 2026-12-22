@@ -47,6 +47,11 @@ let disposeTask = null;
 // No next one: back to the inbox, where the Needs you tab shows what is left.
 document.addEventListener('open-task', async (e) => {
   const ref = e.detail?.ref;
+  // Beside a chat: the next task opens there too, and with none left the chat has the room again.
+  if (document.body.classList.contains('has-beside') && chatSplitOn()) {
+    if (!ref || !(await openBeside(ref))) closeBeside();
+    return;
+  }
   if (ref) {
     if (wide() && document.getElementById('detail') && (await openPane(ref))) return;
     location.href = `/t/${encodeURIComponent(ref)}${tagsQuery()}`;
@@ -83,6 +88,14 @@ document.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ')
 // Back on the inbox page itself: a run through Needs you is over, so skipped tasks count again.
 if (!document.querySelector('[data-task-root]')) try { sessionStorage.removeItem('skipped'); } catch { /* private mode */ }
 
+// The open task a form belongs to: the page or pane it sits in, when it acts on that task. A card for
+// another task shown inside a chat (chatcards.js) acts like a card in the Tasks list: it answers its
+// own task by the same route, never the chat around it.
+function ownRoot(el) {
+  const root = el.closest('[data-task-root]');
+  return root && (!el.dataset.ref || el.dataset.ref === root.dataset.ref) ? root : null;
+}
+
 function mountTask() {
   if (disposeTask) disposeTask();
   disposeTask = null;
@@ -92,7 +105,7 @@ function mountTask() {
 
 function markSelected(ref) {
   // Task selection only: an Overview list keeps its open project marked.
-  document.querySelectorAll('.col-list .sel:not(.ov-p):not(.ov-chat)').forEach((el) => el.classList.remove('sel'));
+  document.querySelectorAll('.col-list .sel:not(.ov-p):not(.ov-chat):not(.chat-row)').forEach((el) => el.classList.remove('sel'));
   if (!ref) return;
   document.querySelectorAll(`.col-list [data-task="${CSS.escape(ref)}"]`).forEach((el) => (el.closest('.card') || el).classList.add('sel'));
 }
@@ -157,6 +170,110 @@ async function openPane(ref, { push = true, reply = false, notdone = false } = {
   return true;
 }
 
+// A chat on a computer: a task opened from it (a card, a task's link, a row in the list) opens beside
+// the chat (views.js chatSplit), so the chat stays where it was. Close puts the chat back to full
+// width; Open full page leaves the chat for the task's own page. Its width is kept per device.
+let disposeBeside = null;
+const chatSplitOn = () => (wide() ? document.querySelector('#detail > .chat-split') : null);
+const BESIDE_MIN = 360;
+function setBesideWidth(split, w) {
+  const room = split.getBoundingClientRect().width;
+  const v = Math.round(Math.max(BESIDE_MIN, Math.min(w, room - 420)));
+  split.style.setProperty('--beside-w', `${v}px`);
+  return v;
+}
+async function openBeside(ref, { reply = false, notdone = false } = {}) {
+  const split = chatSplitOn();
+  if (!split) return false;
+  const box = split.querySelector('#beside');
+  const seq = ++paneSeq;
+  box.hidden = false;
+  split.querySelector('[data-beside-resize]').hidden = false;
+  split.classList.add('has-beside');
+  document.body.classList.add('has-beside');
+  box.classList.add('loading');
+  const saved = +localStorage.getItem('besideW');
+  if (saved) setBesideWidth(split, saved);
+  const d = await timed(`/t/${encodeURIComponent(ref)}/pane`, { headers: { Accept: 'application/json' } }, 30_000).then((r) => (r.ok ? r.json() : null), () => null);
+  if (seq !== paneSeq) return true; // another task was opened meanwhile; it wins
+  box.classList.remove('loading');
+  if (!d) {
+    closeBeside();
+    return false;
+  }
+  if (disposeBeside) disposeBeside();
+  disposeBeside = null;
+  box.dataset.ref = ref;
+  box.innerHTML = `<div class="beside-bar"><a class="btn link" href="/t/${esc(encodeURIComponent(ref))}">Open full page</a><button type="button" class="btn link beside-close" data-beside-close aria-label="Close the task beside the chat" title="Close">Close</button></div>${d.html}`;
+  const root = box.querySelector('[data-task-root]');
+  if (root) disposeBeside = initTask(root);
+  markSelected(ref);
+  syncTray(); // its notification leaves the tray
+  if (notdone) root?.__notDone?.();
+  else if (reply) (root?.querySelector('.task-top form.qreply textarea') || root?.querySelector('.composer textarea'))?.focus();
+  return true;
+}
+function closeBeside() {
+  const split = document.querySelector('#detail > .chat-split');
+  if (!split) return false;
+  if (disposeBeside) disposeBeside();
+  disposeBeside = null;
+  const box = split.querySelector('#beside');
+  box.innerHTML = '';
+  box.hidden = true;
+  delete box.dataset.ref;
+  split.querySelector('[data-beside-resize]').hidden = true;
+  split.classList.remove('has-beside');
+  document.body.classList.remove('has-beside');
+  markSelected(null);
+  return true;
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-beside-close]')) closeBeside();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.body.classList.contains('has-beside') && !e.target.closest?.('textarea, input, dialog')) closeBeside();
+});
+let besideDrag = null;
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('[data-beside-resize]');
+  if (!h || e.button !== 0) return;
+  e.preventDefault();
+  const split = h.closest('.chat-split');
+  besideDrag = { h, split, right: split.getBoundingClientRect().right, w: 0 };
+  h.setPointerCapture(e.pointerId);
+  h.classList.add('on');
+  document.body.classList.add('resizing');
+});
+document.addEventListener('pointermove', (e) => {
+  if (besideDrag) besideDrag.w = setBesideWidth(besideDrag.split, besideDrag.right - e.clientX);
+});
+const endBesideDrag = () => {
+  if (!besideDrag) return;
+  const { h, w } = besideDrag;
+  besideDrag = null;
+  h.classList.remove('on');
+  document.body.classList.remove('resizing');
+  if (w) localStorage.setItem('besideW', String(w));
+};
+document.addEventListener('pointerup', endBesideDrag);
+document.addEventListener('pointercancel', endBesideDrag);
+document.addEventListener('dblclick', (e) => {
+  const h = e.target.closest('[data-beside-resize]');
+  if (!h) return;
+  localStorage.removeItem('besideW');
+  h.closest('.chat-split').style.removeProperty('--beside-w');
+});
+document.addEventListener('keydown', (e) => {
+  const h = e.target.closest?.('[data-beside-resize]');
+  if (!h || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+  e.preventDefault();
+  const split = h.closest('.chat-split');
+  const box = split.querySelector('#beside');
+  const w = setBesideWidth(split, box.getBoundingClientRect().width + (e.key === 'ArrowLeft' ? 20 : -20));
+  localStorage.setItem('besideW', String(w));
+});
+
 // A long step, or a call's long input or result: the page has it folded empty (or only its start),
 // and the whole of it is read when its box is first opened (views.js stepHtml, longPart). A failed
 // read says so and is tried again on the next open.
@@ -204,7 +321,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   const reply = e.target.closest('[data-task-root] a[data-reply]');
-  if (reply) {
+  if (reply && (!reply.dataset.task || reply.dataset.task === reply.closest('[data-task-root]').dataset.ref)) {
     e.preventDefault();
     const root = reply.closest('[data-task-root]');
     if (reply.hasAttribute('data-notdone') && root.__notDone) root.__notDone();
@@ -212,6 +329,11 @@ document.addEventListener('click', async (e) => {
     return;
   }
   const link = e.target.closest('a[data-task]');
+  if (link && chatSplitOn() && !e.metaKey && !e.ctrlKey && !e.shiftKey && !link.closest('#beside')) {
+    e.preventDefault();
+    if (!(await openBeside(link.dataset.task, { reply: link.hasAttribute('data-reply'), notdone: link.hasAttribute('data-notdone') }))) location.href = link.href;
+    return;
+  }
   if (link && wide() && document.getElementById('detail') && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
     e.preventDefault();
     if (!(await openPane(link.dataset.task, { reply: link.hasAttribute('data-reply'), notdone: link.hasAttribute('data-notdone') }))) location.href = link.href;
@@ -271,7 +393,7 @@ document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = e.submitter?.value;
   if (!text) return;
-  const root = form.closest('[data-task-root]');
+  const root = ownRoot(form);
   // A question of several: the answer is stored and the next question shows; no chat bubble.
   if (form.classList.contains('q')) {
     // The next question appears where the last one was, its recommended answer under the same
@@ -336,7 +458,7 @@ document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.approve');
   if (!form) return;
   e.preventDefault();
-  const root = form.closest('[data-task-root]');
+  const root = ownRoot(form);
   const btns = form.querySelectorAll('button, a.btn');
   btns.forEach((b) => b.setAttribute('aria-disabled', 'true'));
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
@@ -361,7 +483,7 @@ document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.snooze');
   if (!form) return;
   e.preventDefault();
-  const root = form.closest('[data-task-root]');
+  const root = ownRoot(form);
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   form.classList.add('acting');
   try {
@@ -393,7 +515,7 @@ document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.grant-row');
   if (!form) return;
   e.preventDefault();
-  const root = form.closest('[data-task-root]');
+  const root = ownRoot(form);
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   try {
     const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: '{}' });
@@ -411,7 +533,7 @@ document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.pause');
   if (!form) return;
   e.preventDefault();
-  const root = form.closest('[data-task-root]');
+  const root = ownRoot(form);
   const body = { pause: e.submitter?.name === 'pause' ? e.submitter.value : form.querySelector('input[name=pause]')?.value || 'on' };
   if (e.submitter?.name === 'until') body.until = e.submitter.value;
   const at = form.querySelector('input[name=at]')?.value;
@@ -437,7 +559,7 @@ document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const b = e.submitter;
   if (!b?.name) return;
-  const root = form.closest('[data-task-root]');
+  const root = ownRoot(form);
   form.querySelectorAll('button').forEach((x) => (x.disabled = true));
   form.querySelector('.warn')?.remove();
   try {
@@ -460,7 +582,7 @@ document.addEventListener('submit', async (e) => {
   e.preventDefault();
   const move = e.submitter?.value;
   if (!move) return;
-  const root = form.closest('[data-task-root]');
+  const root = ownRoot(form);
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   try {
     const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ move }) });
