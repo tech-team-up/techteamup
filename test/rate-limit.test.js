@@ -185,11 +185,12 @@ test('an Ask that hits a Claude rate limit waits and asks again, saying so, inst
   adapter.status[adapter.runs[1].id] = { status: 'completed', output: 'Back now' };
   await until(() => ask.get(id).status === 'done');
   assert.equal(ask.get(id).answer, 'Back now');
-  // Any other failure still fails the ask.
+  // Any other failure is not waited out: the words become a task straight away (nothing typed is lost).
   const bad = ask.start('again');
   await until(() => adapter.runs.length === 3);
   adapter.status[adapter.runs[2].id] = { status: 'failed', error: 'boom' };
-  await until(() => ask.get(bad).status === 'failed');
+  await until(() => ask.get(bad).status === 'done');
+  assert.equal(getTask(db, ask.get(bad).ref).request, 'again');
 });
 
 test('the back-off: shared by turns already going, doubles after a hold ends, ends on a completed turn, survives a restart', async () => {

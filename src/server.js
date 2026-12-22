@@ -32,6 +32,7 @@ import { createSecretBox, loadMasterKey } from './secretbox.js';
 import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
 import { createKeyAsks } from './keyasks.js';
 import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
+import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
 import * as sv from './setupviews.js';
 import { isSessionGone, isUnreachable } from './agents/shared.js';
@@ -321,7 +322,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -465,9 +466,14 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   const SETUP_ORDER = ['agent', 'alerts', 'join'];
   const pushOn = () => !!db.prepare('SELECT 1 FROM push_subs LIMIT 1').get();
   const setupNow = () => setupState(db, { agentOn: connections.on(agentKey('main')), alertsOn: pushOn() || connections.on('telegram'), selfJoin: joinsItself(setupCfg.kind) });
+  // ai: the agent has no AI account to work with (aiready.js), shown before the setup's own line
+  // and kept until one is connected, even once the setup is finished or hidden.
+  const aiOf = () => aiReady || tasks?.aiReady || null;
   const setupNav = () => {
     const s = setupNow();
-    return s.done || !s.left ? null : s;
+    const steps = !(s.done || !s.left);
+    const ai = !!aiOf()?.prompt?.();
+    return steps || ai ? { ...s, steps, ai } : null;
   };
   // The agents' keys as they are now: an admin can replace either in Admin settings > Agents
   // (agentkeys.js), and the old one stops working at once.
@@ -3228,6 +3234,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (aiAccounts.configured()) {
       try {
         accounts = await aiAccounts.status();
+        // A connect (or a disconnect) shows here first: work waiting for an account starts at once.
+        aiOf()?.seen?.(accounts);
       } catch (e) {
         error = e.message;
       }
@@ -3948,7 +3956,10 @@ async function main() {
     await workers.discover().catch(() => {});
     return workers.running(taskId).length > 0;
   };
-  const tasks = createTaskService({ db, adapter, telegram, notifier, baseUrl, onRunEnd, workersRunning, slotsOn: env.RUN_SLOTS !== 'off', estimateSweepOn: env.ESTIMATE_SWEEP !== 'off', usage: () => usage?.peek() || null, onRunEvent: (taskId, ev) => workers?.fromEvent(taskId, ev), images: async (ids) => (await files.attachments(ids, names.baseUrl))?.images || [], errors });
+  // Whether the agent has an AI account to work with (aiready.js): read from Admin settings > AI
+  // accounts once that is made below.
+  const aiReady = createAiReady({ db, log: console });
+  const tasks = createTaskService({ aiReady, db, adapter, telegram, notifier, baseUrl, onRunEnd, workersRunning, slotsOn: env.RUN_SLOTS !== 'off', estimateSweepOn: env.ESTIMATE_SWEEP !== 'off', usage: () => usage?.peek() || null, onRunEvent: (taskId, ev) => workers?.fromEvent(taskId, ev), images: async (ids) => (await files.attachments(ids, names.baseUrl))?.images || [], errors });
   // Urgent requests: pushed through the notifier; an answer no agent call collected goes to
   // its task's own session as the owner's message, which resumes the task.
   const urgent = createUrgent({ db, notifier, changed: () => tasks.hub.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
@@ -4041,6 +4052,8 @@ async function main() {
   const keyAsks = createKeyAsks({ db, deliver: env.AGENT_KEYS_DELIVER || '', log: console });
   // AI accounts: AI_ACCOUNTS_COMMAND is the command that signs the agent in to Claude and ChatGPT (aiaccounts.js).
   const aiAccounts = createAiAccounts({ command: env.AI_ACCOUNTS_COMMAND || '', log: console });
+  aiReady.use(aiAccounts);
+  if (background) aiReady.start();
   // A replaced MCP key reaches an agent that joins the workspace itself at once.
   const reissue = agentKeys.reissue;
   agentKeys.reissue = (which) => {

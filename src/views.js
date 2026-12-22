@@ -158,12 +158,17 @@ function richFiles(text, resolve) {
   });
   return out + richPart(text.slice(i));
 }
+// The app's own pages a link in task text is shown by name (opening in the same tab), e.g. the
+// "Connect an AI account first" card's link (tasks.js aiWaitText).
+const OWN_PAGES = { '/admin/ai-accounts': 'Admin settings > AI accounts' };
 function richPart(s) {
   return esc(noRefsText(s))
     .replace(/`([^`\n]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(https?:\/\/[^\s<)"']+[^\s<)"'.,;:!?])/g, (url) => {
       const own = names.baseUrl && url.startsWith(`${names.baseUrl}/t/`) ? url.slice(names.baseUrl.length) : null;
+      const page = names.baseUrl && url.startsWith(`${names.baseUrl}/`) ? url.slice(names.baseUrl.length) : null;
+      if (page && OWN_PAGES[page]) return `<a href="${page}">${esc(OWN_PAGES[page])}</a>`;
       const title = own && taskTitle(decodeURIComponent(own.slice(3).split(/[/?#]/)[0]));
       return title ? `<a href="${own}">${esc(title)}</a>` : `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
     });
@@ -659,10 +664,15 @@ export function holdMenuItem(h) {
   if (!h) return '';
   return `<div class="menu-sep" data-hold-part="menu"><button type="button" data-hold-open>${h.on ? 'Turn off the hold' : 'Hold all work'}</button></div>`;
 }
-// The strip above an admin's pages while the quick setup after a new install isn't finished.
-export function setupStrip(s) {
+// The strip above an admin's pages while the quick setup after a new install isn't finished, and,
+// first, while the agent has no AI account to work with (aiready.js): until one is connected nothing
+// can run, so it stays until then, whatever the setup's state.
+export function setupStrip(s, active = '') {
   if (!s) return '';
-  return `<div class="setup-strip" role="status"><span>Setup isn't finished yet, ${s.left === 1 ? 'one step' : `${s.left} steps`} to go.</span><a class="btn link" href="/setup">Carry on</a><form method="post" action="/setup/done"><button class="btn link">Hide</button></form></div>`;
+  // One line, the whole of it the link to Admin settings > AI accounts.
+  const ai = s.ai && active !== 'admin' ? `<a class="setup-strip is-ai" role="status" href="/admin/ai-accounts"><span>Connect an AI account so ${esc(names.assistant)} can start work</span><span class="go" aria-hidden="true">›</span></a>` : '';
+  if (s.steps === false) return ai;
+  return `${ai}<div class="setup-strip" role="status"><span>Setup isn't finished yet, ${s.left === 1 ? 'one step' : `${s.left} steps`} to go.</span><a class="btn link" href="/setup">Carry on</a><form method="post" action="/setup/done"><button class="btn link">Hide</button></form></div>`;
 }
 
 export function holdStrip(h, nowMs = Date.now()) {
@@ -740,7 +750,7 @@ export function layout({ title, page, nav, list = '', detail = '', wide = '', ch
   const dock = nav.urgent != null ? `<div class="urgent-dock" data-urgent-dock>${nav.urgent}</div>` : '';
   const empty = `<div class="pane-empty"><img class="only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="220"><img class="only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="220"><p>Select a task to open it here.</p></div>`;
   // The quick setup's reminder sits at the top of the content column, not as a row of the page grid.
-  const setupHtml = nav.setup ? setupStrip(nav.setup) : '';
+  const setupHtml = nav.setup ? setupStrip(nav.setup, active) : '';
   const body = wide
     ? `<main class="col-wide">${setupHtml}${wide}</main>${dock}`
     : `${dock}<section class="col-list">${setupHtml}${page === 'home' ? '<div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications</button></div>' : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines', 'chats'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;

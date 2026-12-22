@@ -4,7 +4,7 @@ import { HOLD_VIA, endHold, holdExempt, holdInstructions, holdUntil, migrateUsag
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleepFor } from 'node:timers/promises';
 import { APP_AUTHOR, isSessionGone, isUnreachable } from './agents/shared.js';
-import { addTags, askThread, threadText, brandTag, cleanTagName, findBrand, findTag, genericName, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, STATUS_LABELS, taskOptions } from './db.js';
+import { addTags, askThread, threadText, brandTag, cleanTagName, defaultBrand, findBrand, findTag, genericName, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, STATUS_LABELS, taskOptions } from './db.js';
 import { isSnoozed, snoozeEnd, SNOOZABLE } from './snooze.js';
 import { HOLD_KEEP, HOLD_OPTIONS, asksToPause, holdAsked, holdCheckAt, isPaused, parseUntil, pauseLabel, pauseNote, ukWhen } from './pause.js';
 import { fileInto, fileTask, fileType, otherProject, projectOf, resolveProject, splitTagNames } from './projects.js';
@@ -29,12 +29,13 @@ import { GROUP } from './strategy.js';
 import { answersText, cancelOpen, cleanQuestions, createSet, optionsRefusal, optionsRule, finishSet, itemAt, itemsOf, latestSet, moveTo, nextPos, openSet, recordItemAnswer, setForAgent, skipItem } from './questions.js';
 import { cutRunTasks } from './runtasks.js';
 import { heldNote, heldWait, holdWait } from './heldwait.js';
-import { accountOwnerId, addTaskMessage, findPerson, mayUseAgent, memoryAuthor, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
+import { accountOwnerId, addTaskMessage, findPerson, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
 import { viewer } from './viewer.js';
 import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantTap, SCOPES, useGrant } from './grants.js';
 import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeString, localeTime } from './clock.js';
 import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunRules, scopeOfRun } from './runscope.js';
+import { isNoAiAccount } from './aiready.js';
 
 // Clock difference allowed between this app and Hermes when matching a pushed message to its row.
 const STEER_SKEW_MS = 5000;
@@ -456,7 +457,7 @@ export async function helpersActiveAt({ db, adapter, taskId, sid }) {
   return unread && !newest ? undefined : newest;
 }
 
-export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null, estimateSweepOn = false }) {
+export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null, estimateSweepOn = false, aiReady = null }) {
   const estimates = createEstimates(db, { now });
   // How the agent's recent estimates ran, for its run rules (cached in estimates.js).
   const hintOf = () => { try { return estimates.biasHint(); } catch { return ''; } };
@@ -883,6 +884,14 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (!limited && !(status === 'interrupted' && BY_RESTART.has(error)) && !isReview(kind)) db.prepare('UPDATE tasks SET run_now_at = NULL WHERE id = ?').run(taskId);
       if (limited) limitedTurn();
       else if (status === 'completed') claude.clear();
+      // No AI account (aiready.js): not a fault in the run, and not one to try again; the task
+      // waits for an account (nextAfterRun). A completed turn shows there is a working account.
+      // Only the main agent's account is the one Admin settings > AI accounts connects (aiready.js):
+      // another agent without one never holds the main agent's work.
+      const runTask = getTaskById(db, taskId);
+      const noAi = status === 'failed' && isNoAiAccount(error);
+      if (noAi && onMain(runTask)) aiReady?.failed(error);
+      if (status === 'completed' && onMain(runTask)) aiReady?.worked();
       // A run slot in Hermes just freed: anything waiting for one tries again now.
       adapter.runEnded?.();
       slots?.pump();
@@ -899,7 +908,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (kind === 'pause' && !limited) pauseReported(taskId).catch((e) => log.error(`pause report ${runId}: ${e.message}`));
       // A rate limit is Claude being busy, handled here (the turn goes again), not a fault to fix.
       if (limited) log.log?.(`run ${runId} (${kind}) hit a Claude rate limit; it goes again when Claude is free`);
-      if (errors && !deliberate && !limited && (status === 'failed' || status === 'interrupted')) {
+      if (errors && !deliberate && !limited && !noAi && (status === 'failed' || status === 'interrupted')) {
         errors.record({ source: 'server', kind: 'run', message: `Run ${status}: ${error || 'no reason given'}`, where: `run ${kind}`, ref: getTaskById(db, taskId)?.ref, detail: { run_id: runId, kind } });
       }
       // Whether the turn did anything before it ended (a step started): a limited turn that did is
@@ -1304,6 +1313,22 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     const task = getTaskById(db, taskId);
     const limited = status === 'failed' && isRateLimited(error);
     const part = limited && kind !== 'pause' ? await partRan(task, ran) : false;
+    // No AI account: the turn never reached a model, and trying again can't help until one is
+    // connected. The task waits for it as Needs you with the plain reason (aiWait), the owner's
+    // message goes back in the queue, and it all starts by itself once an account is connected.
+    if (status === 'failed' && isNoAiAccount(error) && !isChat(task) && kind !== 'pause' && !isReview(kind)) {
+      if (kind === 'message') {
+        const text = runInputOf(runId);
+        if (text.trim()) {
+          db.prepare('INSERT INTO queued (task_id, text, created_at, note) VALUES (?, ?, ?, ?)').run(task.id, text, now(), /^\[Relayed from [^\]]*\(a note, not /.test(text) ? 1 : 0);
+          emit(task.id, { type: 'queued' });
+        }
+      }
+      if (onMain(task)) aiWait(task, kind);
+      else update(task.ref, { status: 'needs_you', needs: otherNoAi(task), system: true });
+      return;
+    }
+    if (status === 'failed' && isNoAiAccount(error)) return; // a review, pause or chat turn: nothing to put right
     if (limited && kind === 'message' && !part) {
       const text = runInputOf(runId);
       if (text.trim()) {
@@ -1718,7 +1743,10 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     emit(task.id, { type: 'task' });
     const out = { ref, url: `${baseOf()}/t/${ref}`, tags: tagNames(task), project: task.project?.name || null, ...(prio !== 'normal' ? { priority: prio } : {}), ...(created.length ? { new_tags: created } : {}) };
     // A task for a person has no agent session until an agent is handed it.
-    const behind = starting ? startFirst(task).catch((e) => startFailed(task, e)) : byPerson ? Promise.resolve() : ensureSession(task).catch((e) => log.error(`session for ${ref}: ${e.message}`));
+    // No AI account known to be connected: it waits for one rather than starting a run Hermes refuses.
+    const waitAi = starting && aiMissing() && onMain(task);
+    if (waitAi) aiWait(task, 'start');
+    const behind = starting && !waitAi ? startFirst(task).catch((e) => startFailed(task, e)) : byPerson ? Promise.resolve() : ensureSession(task).catch((e) => log.error(`session for ${ref}: ${e.message}`));
     if (byPerson && !test) tell(task, `New task for you: ${task.title}`, [Number(roles.worker.slice(5))], by?.id);
     background.set(task.id, behind);
     behind.finally(() => background.get(task.id) === behind && background.delete(task.id));
@@ -1810,6 +1838,11 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   function startFailed(task, e) {
     if (stopping.signal.aborted || e.paused) return; // the app is stopping (start-up starts it), or it was paused (resuming starts it)
     db.prepare('UPDATE tasks SET start_pending = 0 WHERE id = ?').run(task.id);
+    if (isNoAiAccount(e.message)) {
+      if (!onMain(task)) return void update(task.ref, { status: 'needs_you', needs: otherNoAi(task), system: true });
+      aiReady?.failed(e.message);
+      return void aiWait(task, 'start');
+    }
     log.error(`start failed for ${task.ref}: ${e.message}`);
     update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start this task: ${e.message}`, system: true });
   }
@@ -3892,5 +3925,154 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return n;
   }
 
-  return { estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  // --- No AI account (aiready.js) ------------------------------------------------------------------
+  // A task that can't run because the agent has no working AI account waits for one (tasks.ai_wait:
+  // { since, first }) as Needs you with the plain reason, never a "run failed" or a Try again: an
+  // admin's own task says to connect one (with the link), a member's says their admin needs to, and
+  // the admins get one card of their own listing what waits. Once an account is connected every
+  // waiting task starts by itself (aiConnected) and the admins' card closes.
+  const AI_CARD = 'ai_wait_card';
+  const aiLink = () => `${baseOf()}/admin/ai-accounts`;
+  const aiNeedsAdmin = () => `Connect an AI account first, so ${names.assistant} can start this. It starts by itself once one is connected.`;
+  const AI_NEEDS_MEMBER = 'Your admin needs to connect an AI account. This starts by itself once they do.';
+  const aiCardNeeds = (n) => `Connect an AI account first: ${n === 1 ? 'a request from your team is' : `${n} requests from your team are`} waiting for it.`;
+  function aiMissing() {
+    return !!aiReady?.missing();
+  }
+  // Whether a task is worked by the main agent (or no agent is named: the main one does it).
+  function onMain(t) {
+    const a = t ? workingAgent(t) : null;
+    return !a || a.id === mainAgent(db)?.id;
+  }
+  // Another agent with no AI account: said plainly, and a reply on the task starts it again.
+  const otherNoAi = (t) => `${agentName(t)} has no AI account to work with. Connect one on its own server, then reply here and it carries on.`;
+  function aiWaitText(task) {
+    if (memberOf(db, task.owner_id)) {
+      return { needs: AI_NEEDS_MEMBER, context: `${names.assistant} has no AI account to work with yet. Your admin has been told, and your request is kept here.` };
+    }
+    return { needs: aiNeedsAdmin(), context: `${names.assistant} has no AI account to work with yet. Connect your Claude or ChatGPT account, or add an API key, in ${aiLink()}. Anything else waiting for an account starts then too.` };
+  }
+  const isAiNeeds = (t) => t?.status === 'needs_you' && (t.needs === aiNeedsAdmin() || t.needs === AI_NEEDS_MEMBER);
+
+  function aiWait(task, kind = 'start') {
+    const fresh = getTaskById(db, task.id);
+    if (!fresh || fresh.status === 'done' || isChat(fresh)) return;
+    let had = null;
+    try {
+      had = JSON.parse(fresh.ai_wait || 'null');
+    } catch {
+      // unreadable: written afresh
+    }
+    // first: it has never had a turn that ran, so it starts with its brief rather than carrying on.
+    const ran = !!db.prepare("SELECT 1 FROM task_runs WHERE task_id = ? AND status = 'completed' LIMIT 1").get(task.id);
+    const first = had ? !!had.first : kind === 'start' || !ran;
+    db.prepare('UPDATE tasks SET ai_wait = ?, start_pending = 0 WHERE id = ?').run(JSON.stringify({ since: had?.since || now(), first }), task.id);
+    // A question the agent already put stays as it is; the task carries on once an account is connected.
+    if (fresh.status !== 'needs_you') {
+      const { needs, context } = aiWaitText(fresh);
+      update(fresh.ref, { status: 'needs_you', needs, context, system: true });
+    } else emit(task.id, { type: 'task' });
+    if (memberOf(db, fresh.owner_id)) void aiAdminCard().catch((e) => log.error(`AI account card: ${e.message}`));
+  }
+
+  // The admins' card while a member's request waits for an account: one task, kept current.
+  async function aiAdminCard() {
+    const waiting = db.prepare("SELECT id, ref, title, owner_id FROM tasks WHERE ai_wait IS NOT NULL AND status NOT IN ('done', 'chat') ORDER BY id").all().filter((t) => memberOf(db, t.owner_id));
+    if (!waiting.length) return null;
+    // Each line: the task (shown by its title, as a link) and who asked.
+    const lines = waiting.map((t) => `- ${baseOf()}/t/${t.ref}, from ${memberOf(db, t.owner_id)?.label || 'a member'}`);
+    const context = `${names.assistant} has no AI account to work with yet, so what your team asks for waits. Connect a Claude or ChatGPT account, or add an API key, in ${aiLink()}.\n\nWaiting for it:\n${lines.join('\n')}\n\nEach starts by itself once an account is connected, and this card closes.`;
+    const ref = db.prepare('SELECT value FROM meta WHERE key = ?').get(AI_CARD)?.value || '';
+    let card = ref ? getTask(db, ref) : null;
+    if (!card || card.status === 'done') {
+      const out = await create({ brand: defaultBrand(db).name, title: 'Connect an AI account', brief: '', start: false });
+      db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(AI_CARD, out.ref);
+      card = getTask(db, out.ref);
+    }
+    const needs = aiCardNeeds(waiting.length);
+    if (card.needs !== needs || card.context !== context || card.status !== 'needs_you') update(card.ref, { status: 'needs_you', needs, context, system: true });
+    return card.ref;
+  }
+
+  // One task waiting for an account goes ahead: back to Working, then its first run (from its
+  // brief), the words queued meanwhile, or a carry-on turn.
+  async function aiRelease(id) {
+    const t = getTaskById(db, id);
+    if (!t?.ai_wait) return;
+    let w;
+    try {
+      w = JSON.parse(t.ai_wait) || {};
+    } catch {
+      w = { first: true }; // unreadable: treated as never run
+    }
+    db.prepare('UPDATE tasks SET ai_wait = NULL WHERE id = ?').run(id);
+    if (t.status === 'done' || isChat(t)) return;
+    if (isAiNeeds(t)) {
+      recordSuperseded(db, id, { status: 'working' });
+      db.prepare("UPDATE tasks SET status = 'working', needs = '', options = '[]', context = '', action = '', needs_at = NULL, updated_at = ? WHERE id = ?").run(now(), id);
+    }
+    emit(id, { type: 'task' });
+    const fresh = getTaskById(db, id);
+    if (isPaused(fresh)) {
+      // Resuming it starts it.
+      if (w.first && fresh.brief.trim()) db.prepare('UPDATE tasks SET start_pending = 1 WHERE id = ?').run(id);
+      return;
+    }
+    if (activeRun(id)) return;
+    try {
+      if (w.first && fresh.brief.trim() && !db.prepare('SELECT 1 FROM task_runs WHERE task_id = ? AND status = ? LIMIT 1').get(id, 'completed')) await startFirst(fresh);
+      else if (!(await startQueued(fresh))) await startRun(fresh, 'continue', `[TechTeamUp] ${names.assistant} had no AI account to work with, so your last turn on ${fresh.ref} did not run. One is connected now: carry on with the task from where it was.`);
+    } catch (e) {
+      if (stopping.signal.aborted || e.paused) return;
+      if (isNoAiAccount(e.message)) {
+        aiReady?.failed(e.message);
+        return void aiWait(fresh, w.first ? 'start' : 'continue');
+      }
+      log.error(`start after an AI account was connected, ${fresh.ref}: ${e.message}`);
+      update(fresh.ref, { status: 'needs_you', needs: `${agentName(fresh)} could not start this task: ${e.message}`, system: true });
+    }
+  }
+
+  // An account is connected: everything that waited for one starts, and the admins' card closes.
+  async function aiConnected() {
+    const ids = db.prepare("SELECT id FROM tasks WHERE ai_wait IS NOT NULL ORDER BY id").all().map((r) => r.id);
+    const ref = db.prepare('SELECT value FROM meta WHERE key = ?').get(AI_CARD)?.value || '';
+    const card = ref ? getTask(db, ref) : null;
+    if (card && card.status !== 'done') close(card);
+    db.prepare('DELETE FROM meta WHERE key = ?').run(AI_CARD);
+    if (ids.length) log.log(`AI account connected: starting ${ids.length === 1 ? 'the task' : `the ${ids.length} tasks`} that waited for it`);
+    await Promise.all(ids.map((id) => aiRelease(id).catch((e) => log.error(`AI release ${id}: ${e.message}`))));
+  }
+  // No accounts page to read: the oldest waiting task is tried again now and then. Hermes refuses
+  // it before any model call while there is still no account, and it waits again.
+  function aiRetry() {
+    const t = db.prepare("SELECT id FROM tasks WHERE ai_wait IS NOT NULL AND status NOT IN ('done', 'chat') AND paused_at IS NULL ORDER BY id LIMIT 1").get();
+    if (t) void aiRelease(t.id).catch((e) => log.error(`AI retry: ${e.message}`));
+  }
+  aiReady?.onConnected(aiConnected);
+  aiReady?.onRetry(aiRetry);
+
+  // The Ask box's own filing: what was typed becomes a task even when the agent could not take it
+  // (no AI account, or the intake failed), so nothing typed is ever lost. It goes in the asker's
+  // first workspace (a member's: one they see), titled from their words; the agent can re-file it
+  // properly in its first turn. noAi: it waits for an account instead of starting.
+  async function fileAsk({ text = '', userId = null, askId = null, noAi = false, start = true, extra = '' }) {
+    const member = memberOf(db, userId);
+    const ws = member ? visibleWorkspaces(db, member) : null;
+    const b = (ws && db.prepare('SELECT * FROM brands ORDER BY sort, id').all().find((x) => ws.has(x.id))) || defaultBrand(db);
+    const words = String(text || '').replace(/\s+/g, ' ').trim();
+    const title = words ? (words.length > 80 ? `${words.slice(0, 79).trimEnd()}…` : words) : 'Files from the Ask box';
+    const who = member ? member.label : names.owner;
+    const brief = [
+      `${who} typed this into the Ask box. TechTeamUp filed it as it was, because ${names.assistant} could not take it at the time${noAi ? ' (no AI account was connected)' : ''}. If it belongs in another workspace or project, or continues an existing task, move it (task_update) or put the words there (task_message) and say so; otherwise carry on with it here.`,
+      '',
+      String(text || '').trim(),
+      extra,
+    ].filter((x, i) => i < 2 || x).join('\n');
+    const out = await create({ brand: b.name, title, brief, request: words, start: start && !noAi, ask: askId });
+    if (noAi) aiWait(getTask(db, out.ref), 'start');
+    return out.ref;
+  }
+
+  return { aiReady, aiMissing, onMain, aiConnected, aiAdminCard, fileAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

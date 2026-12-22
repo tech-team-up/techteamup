@@ -531,6 +531,8 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   addColumn('tasks', 'reopened_from', 'TEXT');
   // The wait a Waiting task had when its own worker started and moved it to Working.
   addColumn('tasks', 'held_wait', 'TEXT');
+  // Waiting for an AI account to be connected (tasks.js aiWait): { since, first } as JSON.
+  addColumn('tasks', 'ai_wait', 'TEXT');
   // A test task an automated check filed: never in the owner's lists, counts or alerts.
   addColumn('tasks', 'test', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('cron_runs', 'files_json', 'TEXT');

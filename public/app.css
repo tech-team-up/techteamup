@@ -2595,6 +2595,9 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .setup-strip form { margin: 0; display: flex; }
 .setup-strip .btn.link { min-height: 36px; padding: 0 2px; border: 0; background: none; color: inherit; font: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .col-wide > .setup-strip { max-width: 860px; }
+.setup-strip.is-ai { flex-wrap: nowrap; background: var(--amber-bg); color: var(--amber-ink); border-color: var(--amber-line); text-decoration: none; min-height: 40px; }
+.setup-strip.is-ai:hover span:first-child { text-decoration: underline; text-underline-offset: 3px; }
+.setup-strip.is-ai .go { flex: none; font-size: 20px; line-height: 1; }
 .setup-page .copy-text { max-height: none; }
 .setup-choice > .set-acts, .setup-choice > form > .btn, .setup-choice .push-cta .btn { align-self: flex-start; width: auto; }
 .setup-choice > form { display: flex; flex-direction: column; }

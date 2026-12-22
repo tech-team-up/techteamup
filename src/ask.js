@@ -9,6 +9,7 @@ import { accountOwnerId, mainAgent, mayUseAgent, memoryAuthor, readyAgents, visi
 import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunRules } from './runscope.js';
 import { listStrategies, strategyBlock, strategyRule } from './strategy.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, runFailure } from './ratelimit.js';
+import { isNoAiAccount } from './aiready.js';
 
 
 // "Ask the assistant anything" on home: an intake run in its own Hermes session. It is tasks only:
@@ -16,6 +17,9 @@ import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, runFailure } from '.
 // with ask=, which reopens a finished one), and the page then opens that task. There is no
 // quick-answer lane; an intake that answers anyway (a model slip) still has its reply shown, kept
 // and searchable.
+// Nothing typed is ever lost: when the intake can't take it (the agent has no AI account, or its run
+// failed), the app files the words as a task itself (tasks.fileAsk). With no AI account the task
+// waits for one, saying so plainly, and starts by itself once one is connected (aiready.js).
 // Files sent with the ask are shown to the intake, then go to the task it files: they show
 // with the request and the task's first run gets them (images inline).
 //
@@ -239,8 +243,15 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     if (stopped || live.has(ask.id)) return;
     live.set(ask.id, ask);
     ask.abort = new AbortController();
+    let att = null;
     try {
-      const att = ask.files.length ? await attachments(ask.files) : null;
+      att = ask.files.length ? await attachments(ask.files) : null;
+      // No AI account connected (aiready.js): the intake can't run, so the app files the words
+      // itself and the task waits for an account, rather than a run Hermes refuses.
+      if (!ask.run_id && tasks?.aiMissing?.() && askAgent(ask).id === mainAgent(db).id) {
+        ask.selfFiling = true;
+        return await fileItself(ask, att, true);
+      }
       if (!ask.run_id) {
         if (!ask.session_id) {
           // A voice note with no typed words is titled by what was said.
@@ -329,7 +340,27 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     } catch (e) {
       if (stopped || ask.cancelled) return;
       log.error(`ask failed: ${e.message}`);
-      finish(ask, { status: 'failed', error: `${askAgent(ask).name} could not take this just now.` });
+      // Nothing typed is ever lost: the words become a task whatever stopped the intake. With no
+      // AI account the task waits for one; otherwise it starts like any other.
+      // Only the main agent's account is the one Admin settings > AI accounts connects.
+      const noAi = isNoAiAccount(e.message) && askAgent(ask).id === mainAgent(db).id;
+      if (noAi) tasks?.aiReady?.failed(e.message);
+      try {
+        if (ask.selfFiling) throw e; // it was the app's own filing that failed
+        const filed = await filedBefore(ask).catch(() => null);
+        if (stopped || ask.cancelled) return;
+        if (filed) {
+          if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, filed);
+          keepThread(ask, filed);
+          save(ask.id, { ref: filed });
+          if (att) await handOver(filed, ask, att);
+          finish(ask, { status: 'done', title: getTask(db, filed)?.title || '' });
+        } else await fileItself(ask, att, noAi);
+      } catch (e2) {
+        log.error(`ask ${ask.id}: filing it as a task failed too: ${e2.message}`);
+        const name = askAgent(ask).name;
+        finish(ask, { status: 'failed', error: noAi ? `${name} has no AI account connected yet, and this couldn't be kept as a task (${e2.message}).` : `${name} couldn't take this, and it couldn't be kept as a task (${e2.message}).` });
+      }
     } finally {
       ask.done = true;
       endRunKey(ask.runKey?.token);
@@ -347,6 +378,21 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   };
   // The task this ask's intake filed with task_create(ask=...), known the moment it was filed.
   const filedRef = (id) => db.prepare('SELECT filed_ref FROM asks WHERE id = ?').get(id)?.filed_ref || null;
+
+  // The app files the ask itself (tasks.fileAsk) when the intake can't: no AI account (it waits
+  // for one) or the intake failed (it starts). Files go with it: shown with the request, and given
+  // to its first run (with no account, listed in its brief for when it starts).
+  async function fileItself(ask, att, noAi) {
+    if (!tasks?.fileAsk) throw new Error('no task service to file it in');
+    const ref = await tasks.fileAsk({ text: ask.text, userId: ask.user_id, askId: ask.id, noAi, start: !att, extra: noAi && att?.text ? att.text : '' });
+    if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
+    keepThread(ask, ref);
+    save(ask.id, { ref });
+    if (att && !noAi) await handOver(ref, ask, att);
+    else if (att) claim(ask.files, getTask(db, ref).id, 'request');
+    log.log(`ask ${ask.id}: filed as ${ref} by the app${noAi ? '; it waits for an AI account' : ''}`);
+    finish(ask, { status: 'done', title: getTask(db, ref)?.title || '' });
+  }
 
   // A task the intake filed before it was stopped: its task_create answer is in the session.
   async function filedBefore(ask) {

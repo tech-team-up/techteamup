@@ -1380,7 +1380,9 @@ if (ask) {
         await new Promise((res) => setTimeout(res, reduced() ? 0 : 450));
         return flyToTask(c);
       }
-      Object.assign(c, s.answer ? { state: 'answer', answer: s.answer } : { state: 'failed' });
+      // A failure the server explains (it could not even keep the words as a task) says why, with no
+      // Try again: the same thing would fail again.
+      Object.assign(c, s.answer ? { state: 'answer', answer: s.answer } : { state: 'failed', error: s.error || c.error || '' });
       render(c);
       return remember();
     }
