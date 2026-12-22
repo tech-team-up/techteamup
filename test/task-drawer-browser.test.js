@@ -1,4 +1,4 @@
-/* global document, innerHeight, location, getComputedStyle */
+/* global document, innerHeight, location, getComputedStyle, window */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -162,4 +162,58 @@ test('a review or decision card is a drawer on phones: open first, folds to a ba
 
   assert.deepEqual(errors, []);
   assert.deepEqual(faults, []);
+});
+
+// In the phone app the bridge owns Android back (public/native-bridge.js): with a task's card open, back must fold
+// the card and stay on the task, as Back does in a browser. The app's own pages (app user agent) with a stub
+// Capacitor whose App plugin records the bridge's backButton listener, which the test then presses.
+test('in the phone app, Android back with a task card open folds the card and stays on the task', { timeout: 120000, skip: !fs.existsSync(CHROME) && 'no Chrome' }, async (t) => {
+  const ctx = setup();
+  t.after(() => ctx.tasks.stop());
+  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, mcpToken: 'secret', log: quiet });
+  const server = await new Promise((r) => {
+    const s = app.listen(0, '127.0.0.1', () => r(s));
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const dec = await ctx.tasks.create({ brand: 'SC', title: 'Pick the banner size', brief: 'b', start: false });
+  ctx.tasks.update(dec.ref, { status: 'needs_you', needs: 'Which banner size should go on the order?', context: 'Two sizes fit the stand.', options: ['850mm', '1000mm'] });
+  const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+  t.after(() => browser.close());
+  const c = await browser.newContext({ ...PHONE, userAgent: `${PHONE.userAgent} AppShell/techteamup/1.0.1`, serviceWorkers: 'block' });
+  await c.addInitScript(() => {
+    const listeners = {};
+    const plugin = (name) => ({
+      addListener: async (ev, fn) => {
+        (listeners[`${name}.${ev}`] ||= []).push(fn);
+        return { remove: async () => { listeners[`${name}.${ev}`] = (listeners[`${name}.${ev}`] || []).filter((f) => f !== fn); } };
+      },
+      removeAllListeners: async () => {},
+    });
+    const App = { ...plugin('App'), minimizeApp: async () => { window.__minimised = (window.__minimised || 0) + 1; }, exitApp: async () => {} };
+    window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: { App } };
+    window.__pressBack = () => (listeners['App.backButton'] || []).forEach((f) => f({ canGoBack: true }));
+  });
+  const page = await c.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/t/${dec.ref}`, { waitUntil: 'networkidle' });
+  await pageSettled(page);
+  await page.waitForFunction(() => window.NativeBridge && document.querySelector('.task')?.classList.contains('drawer-open'), null, { timeout: 10000 });
+  await page.waitForTimeout(1500); // the bridge re-attaches its listeners after load
+  await page.evaluate(() => window.__pressBack());
+  await page.waitForTimeout(600);
+  let m = await measure(page);
+  assert.equal(m.open, false, 'back folds the open card');
+  assert.equal(m.path, `/t/${dec.ref}`, 'and stays on the task');
+  // With the card folded, back leaves the task for the list as before.
+  await page.evaluate(() => window.__pressBack());
+  await page.waitForURL(`${base}/`, { timeout: 10000 });
+  m = await page.evaluate(() => location.pathname);
+  assert.equal(m, '/');
+  assert.deepEqual(errors, []);
 });

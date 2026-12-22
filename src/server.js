@@ -539,7 +539,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   const agentsHub = setup?.agentsHub || null;
   const wantsJsonOf = (req) => req.is('json') || req.accepts(['html', 'json']) === 'json';
   function refuse(req, res, why, status = 403) {
-    if (req.method === 'GET' && !wantsJsonOf(req)) return res.status(status).type('html').send(v.layout({ nav: nav(), title: 'Not for you', page: 'wide', wide: v.notFound(why) }));
+    if (req.method === 'GET' && !wantsJsonOf(req)) return res.status(status).type('html').send(v.layout({ nav: nav(), title: 'Not for you', page: 'wide', wide: v.notFound(why, 'Not for you') }));
     return res.status(status).json({ error: why });
   }
   // The task's owner, or an admin: answers its questions, approves it, snoozes or pauses it.
@@ -1548,7 +1548,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     kept.push(...v.pastEntries(endedCards(db, task.id), shown, resolve));
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
-    return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, back: `/${v.tagQuery(slugsOf(active))}` };
+    return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
   }
 
   app.get('/t/:ref', async (req, res) => {

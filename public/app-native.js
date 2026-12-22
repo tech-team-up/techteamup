@@ -19,6 +19,14 @@
   // Screens a back press doesn't go back from: the task list, and the public pages (sign-in and the like),
   // so back never opens a signed-in screen from there.
   var FIRST = /^\/(login|forgot|reset\/|setup|account-deleted)/;
+  // Android back with a task's card open on a phone folds the card, as Back does in a browser (task.js), instead of
+  // leaving the task: the bridge's own order (dialogs, then the screen's back control) can't see the card.
+  function foldCard() {
+    var r = document.querySelector('[data-task-root].drawer-open');
+    if (!r) return false;
+    r.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return true;
+  }
   function isHome() { var p = location.pathname; return p === '/' || FIRST.test(p); }
 
   // Open a path the way a tap on a link in the page would: the page's own handlers (a task opening beside
@@ -43,6 +51,7 @@
     backSelector: 'a.back',
     home: '/',
     isHome: isHome,
+    onBack: foldCard,
     onResume: function () { paint(); syncTray(); },
   });
 
