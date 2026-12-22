@@ -701,7 +701,8 @@ const brandMark = () => '<img class="mark" src="/static/brand/ttu-icon.svg" alt=
 // The phone app only (nativeapp.js): back to the app's server chooser. Hidden until the app's glue
 // (public/app-native.js) finds the app can do it.
 const CHANGE_SERVER_MENU = '<button type="button" class="menu-link" data-change-server hidden>Change server</button>';
-const CHANGE_SERVER_LOGIN = '<p class="login-alt" data-change-server hidden><button type="button" class="link-btn">Change server</button></p>';
+// Which server this is, above the sign-in form (the app has no address bar to show it).
+const CHANGE_SERVER_LOGIN = '<p class="login-at" data-change-server hidden><span data-server-host></span><button type="button" class="link-btn" aria-label="Change server">Change</button></p>';
 const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false) => {
   const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
   if (!items) return '';
@@ -2360,6 +2361,7 @@ ${themeBoot()}
 <main class="login">
   <img class="login-logo only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="200">
   <img class="login-logo only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="200">
+  ${inApp() ? CHANGE_SERVER_LOGIN : ''}
   ${plainHttpWarning(plain)}
   ${noOwner ? '<p class="warn">No admin login yet. Open the setup link the install printed (its one-time code is also in the file setup-code beside the database).</p>' : ''}
   <form method="post" action="/login" class="login-form">
@@ -2370,7 +2372,6 @@ ${themeBoot()}
     <button class="btn primary">Sign in</button>
   </form>
   ${noOwner ? '' : mailOn ? '<p class="login-alt"><a href="/forgot">Forgot your password?</a></p>' : '<p class="login-alt">Forgot your password? Ask an admin to set a new one (Admin settings, People).</p>'}
-  ${inApp() ? CHANGE_SERVER_LOGIN : ''}
 </main>
 </body></html>`;
 }

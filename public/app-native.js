@@ -7,7 +7,7 @@
  * - Notifications: the device token goes to POST /api/native/push-token; "Turn on notifications" asks the
  *   phone instead of the browser; notifications for things handled elsewhere leave the tray.
  * - The status bar and the strip behind the clock take the colour of the top of the page, in both themes.
- * - "Change server" (sign-in page and Account menu) opens the app's server chooser.
+ * - The sign-in page names the server; Change beside it, and "Change server" in the Account menu, open the app's server chooser.
  */
 (function () {
   'use strict';
@@ -151,10 +151,13 @@
     var els = document.querySelectorAll('[data-change-server]');
     if (!els.length || typeof B.changeServer !== 'function') return;
     Array.prototype.forEach.call(els, function (el) {
+      var host = el.querySelector('[data-server-host]');
+      if (host) host.textContent = location.host;
       el.hidden = false;
       if (el.dataset.wired) return;
       el.dataset.wired = '1';
-      el.addEventListener('click', function (e) { e.preventDefault(); B.changeServer(); });
+      var btn = el.querySelector('button') || el;
+      btn.addEventListener('click', function (e) { e.preventDefault(); B.changeServer(); });
     });
   }
 
