@@ -79,7 +79,7 @@ import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
-import { ASSIGN, accountOwnerId, addAgent, agentById, agentConnected, agentReady, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount } from './people.js';
+import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount } from './people.js';
 import { captureConsole, createErrorLog } from './errors.js';
 import { createStallWatch, createWaitSampler } from './stall.js';
 import Database from 'better-sqlite3';
@@ -543,7 +543,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // How many open tasks each agent works (the main agent: every task with no worker set, too).
   const OPEN = "status IN ('needs_you', 'review', 'working', 'waiting')";
   const openWorkedBy = (a) => db.prepare(`SELECT COUNT(*) AS n FROM tasks WHERE worker = ? AND ${OPEN}`).get(`agent:${a.id}`).n + (isMainAgent(a) ? db.prepare(`SELECT COUNT(*) AS n FROM tasks WHERE ${OPEN} AND worker IS NULL`).get().n : 0);
-  const agentsShown = () => listAgents(db).map((a) => ({ ...a, ruleLimited: limitedByRules(a.kind), main: isMainAgent(a), connected: agentConnected(db, a), open: openWorkedBy(a) }));
+  const agentsShown = () => listAgents(db).map((a) => ({ ...a, ruleLimited: limitedByRules(a.kind), main: isMainAgent(a), reach: agentWorkspaces(db, a) ? [...agentWorkspaces(db, a)] : null, connected: agentConnected(db, a), open: openWorkedBy(a) }));
   const agentsHub = setup?.agentsHub || null;
   const wantsJsonOf = (req) => req.is('json') || req.accepts(['html', 'json']) === 'json';
   function refuse(req, res, why, status = 403) {
@@ -1338,6 +1338,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       if (!isAdmin(viewer()) && !ownFolder(f.path, ref)) return null;
       return { id: r.id, kind: r.kind, name: r.name, other: false };
     }
+    // The app reads files from the main agent's machine only: a path a limited agent names is words.
+    if (f.type === 'path' && byLimited(taskId)) return null;
     if (f.type === 'path' && files.enabled) {
       const r = files.forPath(f.path, theirs ? null : taskId);
       if (!mayOpenFile({ user: viewer() }, r)) return null;
@@ -1347,6 +1349,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     return null;
   };
   v.setFileResolver((taskId) => resolver(taskId));
+
 
   // Image/video thumbnails for a routine run's files (from its stored history).
   const runThumbs = (r) => {
@@ -2058,7 +2061,15 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // The task a delegate call belongs to: the task's own session, a helper of it (helpers start
   // helpers), a worker attached to the task (a hermes -z lane), or a later session of the task's
   // conversation. null: a chat or a routine run.
-  const taskOfAgentSession = (sid) => {
+  // source: whose key asked. A limited agent's sessions belong only to tasks it works.
+  const taskOfAgentSession = (sid, source = 'main') => {
+    const id = taskOfSession(sid);
+    const a = /^agent:/.test(source) ? agentById(db, source.slice(6)) : null;
+    if (id == null || !isLimited(a)) return id;
+    const t = getTaskById(db, id);
+    return t && agentCanSee(db, a, t) && workerOf(db, t).key === source ? id : null;
+  };
+  const taskOfSession = (sid) => {
     if (!sid) return null;
     const t = db.prepare('SELECT id FROM tasks WHERE session_id = ?').get(sid);
     if (t) return t.id;
@@ -2087,7 +2098,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (!slots) return { granted: true, off: true };
     const parent = sidOf(b.session_id, 'session_id');
     const source = helperSource(req);
-    const taskId = taskOfAgentSession(parent);
+    const taskId = taskOfAgentSession(parent, source);
     const n = Math.min(Math.max(Math.floor(Number(b.n) || 1), 1), 50);
     const until = Date.now() + Math.min(Math.max(Number(b.wait_s) || 0, 0), 20) * 1000;
     let r = slots.helperAsk({ parent, taskId, source, n });
@@ -2105,7 +2116,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const source = helperSource(req);
     const parent = b.parent_session_id ? sidOf(b.parent_session_id, 'parent_session_id') : null;
     const child = sidOf(b.child_session_id, 'child_session_id');
-    const r = slots.helperStart({ parent, child, source, taskId: taskOfAgentSession(parent) });
+    const r = slots.helperStart({ parent, child, source, taskId: taskOfAgentSession(parent, source) });
     tasks.hub.emit('any', { type: 'slots' });
     return { started: !!r, per_task: tasks.slots.status().helpersPerTask };
   }));
@@ -2116,7 +2127,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const parents = {};
     if (b.parents && typeof b.parents === 'object') for (const s of live) if (SID_RE.test(String(b.parents[s] || ''))) parents[s] = String(b.parents[s]);
     const before = slots.helpersHeld();
-    const r = slots.helperBeat({ source: helperSource(req), live, parents, taskOf: taskOfAgentSession });
+    const r = slots.helperBeat({ source: helperSource(req), live, parents, taskOf: (sid) => taskOfAgentSession(sid, helperSource(req)) });
     if (r.helpers !== before) tasks.hub.emit('any', { type: 'slots' });
     const st = slots.status();
     return { helpers: r.helpers, helper_limit: st.helperLimit, per_task: st.helpersPerTask };
@@ -2254,12 +2265,25 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     res.setHeader('Cache-Control', 'private, max-age=86400');
     res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="${encodeURIComponent(f.name)}"`);
   };
+  // Whether a task is worked by a limited agent (its words never make the app fetch a file).
+  const byLimited = (taskId) => {
+    const t = taskId == null ? null : getTaskById(db, taskId);
+    const w = t ? workerOf(db, t) : null;
+    return w?.type === 'agent' && isLimited(w.agent);
+  };
   // Who may open a file: an admin, the agent with the account's MCP key (it works for the whole
   // account) and the app itself open every file. A member opens a file on a task they can see
   // (people.js canSee, the rule every task page uses), or an upload of their own. Anything else
   // answers as if the file did not exist.
+  // A limited agent's key opens only files on tasks in its own workspaces.
   const mayOpenFile = (req, f) => {
-    if (!f || isAdmin(req.user)) return true;
+    if (!f) return true;
+    if (req.agentId != null) {
+      const a = agentById(db, req.agentId);
+      if (!a) return false;
+      if (isLimited(a)) return f.task_id != null && agentCanSee(db, a, getTaskById(db, f.task_id));
+    }
+    if (isAdmin(req.user)) return true;
     if (f.source === 'upload' && f.uploaded_by != null && f.uploaded_by === req.user.id) return true;
     const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
     return !!t && canSee(db, req.user, t);
@@ -3078,7 +3102,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     }
     return out;
   };
-  const agentsPage = (res, { error = '', ok = '', fresh = null } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', v.agentsPage({ agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
+  const agentsPage = (res, { error = '', ok = '', fresh = null } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', v.agentsPage({ workspaces: db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all(), agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
   // An added agent's own join instruction, with its own key (shown the one time it is issued).
   const agentJoin = (key, kind) => joinInstruction({ baseUrl: names.baseUrl, token: key, joinHelp: joinHelpOf(kind) });
   // Add an agent: its name (and kind, when the app has adapters for more than one). It gets its own
@@ -3405,6 +3429,22 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     } catch (e) {
       res.status(e.status || 400);
       agentsPage(res, { error: e.message });
+    }
+  });
+  // The workspaces an added agent reaches (people.js saveAgentAccess).
+  app.post('/admin/agents/:id/access', express.urlencoded({ extended: false }), (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    try {
+      const a = agentRow(req.params.id);
+      if (!a) throw Object.assign(new Error('No such agent.'), { status: 404 });
+      const on = String(req.body?.on || '') === '1';
+      const saved = saveAgentAccess(db, a.id, { limited: on, workspaces: on ? list(req.body?.workspace) : [] });
+      log.log?.(`agent ${a.id}: ${on ? `limited to workspaces ${[...agentWorkspaces(db, saved)].join(', ')}` : 'no longer limited'}`);
+      tasks.broadcast?.('task');
+      res.redirect(303, `/admin/agents?ok=${encodeURIComponent(`Saved what ${a.name} reaches.`)}#agent-${a.id}`);
+    } catch (e) {
+      agentsPage(res.status(e.status || 400), { error: e.message });
     }
   });
   app.post('/admin/agents/:id/people', express.urlencoded({ extended: false }), (req, res) => {
@@ -4107,7 +4147,7 @@ async function main() {
     return k;
   };
   // Changes must come from the app's public address when one is set (scheme included).
-  const auth = createAuth({ db, bearer: agentKeys.mcp, agentBearer: (t) => !!agentOfKey(db, t), publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
+  const auth = createAuth({ db, bearer: agentKeys.mcp, agentBearer: (t) => agentOfKey(db, t), publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
   // Files from where the assistant runs: the Agent's files connection (over SSH, or folders on this
   // machine when the app runs where the agent does).
   // The Agent's files connection, read at each use (it can change while the app runs); one fetcher

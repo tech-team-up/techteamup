@@ -1,3 +1,4 @@
+import { brandInView } from './projectscope.js';
 import { appClock, localeDate } from './clock.js';
 // Goals and the scorecard: each workspace's strategy, top down, the way Dr Tamer Shahin,
 // EOS and OKRs lay it out. Values, vision and the strategy itself (its few choices) are words on the
@@ -271,7 +272,7 @@ export function resolveGoal(db, brandIds, goal) {
   if (!s) return null;
   if (/^(upkeep|keeping things running|0)$/i.test(s)) return UPKEEP;
   const ids = [...new Set([0, ...brandIds])];
-  const mine = db.prepare(`SELECT id, title, brand_id, horizon FROM goals WHERE status = 'active' AND brand_id IN (${ids.map(() => '?').join(', ')})`).all(...ids);
+  const mine = db.prepare(`SELECT id, title, brand_id, horizon FROM goals WHERE status = 'active' AND brand_id IN (${ids.map(() => '?').join(', ')})`).all(...ids).filter((g) => brandInView(g.brand_id));
   const hit = /^\d+$/.test(s) ? mine.find((g) => g.id === Number(s)) : mine.find((g) => g.title.toLowerCase() === s.toLowerCase());
   if (hit) return hit.id;
   const list = mine.length ? mine.map((g) => `${g.id} "${g.title}" (${HORIZON_LABELS[g.horizon]})`).join('; ') : 'none yet';

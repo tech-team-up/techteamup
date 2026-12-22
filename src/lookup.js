@@ -9,7 +9,7 @@
 // sampleco.co.uk), or "group" for every business. Writes keep their exact lookups (findBrand,
 // findProject): a loose match must never file work into the wrong project.
 import { brandAliases, findBrand, nameKey, slugify } from './db.js';
-import { projectInView } from './projectscope.js';
+import { brandInView, projectInView } from './projectscope.js';
 
 // The whole group: every business at once.
 export const GROUP_WORDS = new Set(['group', 'all', 'every business', 'everything', 'whole group', 'big picture', 'all brands', 'every brand']);
@@ -172,7 +172,7 @@ export function resolveBrandName(db, s) {
   const q = String(s ?? '').trim();
   if (!q || isGroupWord(q)) return { group: true };
   // Its name, key or another name, "&" and punctuation aside ("Fish & Chips Co").
-  const all = db.prepare('SELECT * FROM brands ORDER BY sort, id').all();
+  const all = db.prepare('SELECT * FROM brands ORDER BY sort, id').all().filter((x) => brandInView(x.id));
   const b = findBrand(db, q) || all.find((x) => [x.name, x.key].some((n) => nameKey(n) && nameKey(n) === nameKey(q)));
   if (b) return { brand: b };
   // Its web address (sampleco.co.uk), before any project: a project elsewhere named like the brand
@@ -244,7 +244,7 @@ export function closestNames(names, s, { limit = 5, min = 0.5 } = {}) {
 // is also found by its other names, and named by its own.
 export function closestBrandsAndProjects(db, s, opts) {
   try {
-    const brands = db.prepare('SELECT name FROM brands ORDER BY sort, id').all().map((r) => r.name);
+    const brands = db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all().filter((r) => brandInView(r.id)).map((r) => r.name);
     const byName = new Map();
     for (const r of allProjects(db).filter((x) => x.status !== 'finished' && x.name !== 'Other')) {
       for (const n of namesOf(r)) if (!byName.has(n)) byName.set(n, `${r.name} (project in ${r.brand})`);

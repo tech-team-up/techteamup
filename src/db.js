@@ -1,3 +1,4 @@
+import { brandInView } from './projectscope.js';
 import { notTest } from './testview.js';
 import { NATIVE_SCHEMA } from './nativeapp.js';
 import { checkIcon, checkColour } from './workspaces.js';
@@ -781,12 +782,13 @@ export function importSeed(db, seed) {
 export function findBrand(db, keyOrName) {
   const s = String(keyOrName || '').trim();
   if (!s) return null;
-  return (
+  const b =
     db.prepare('SELECT * FROM brands WHERE key = ? COLLATE NOCASE OR name = ? COLLATE NOCASE').get(s, s) ||
     db.prepare('SELECT b.* FROM brands b JOIN tags tg ON tg.brand_id = b.id WHERE tg.slug = ?').get(slugify(s)) ||
-    (nameKey(s) && db.prepare('SELECT * FROM brands ORDER BY sort, id').all().find((b) => brandAliases(b).some((a) => nameKey(a) === nameKey(s)))) ||
-    null
-  );
+    (nameKey(s) && db.prepare('SELECT * FROM brands ORDER BY sort, id').all().find((x) => brandAliases(x).some((a) => nameKey(a) === nameKey(s)))) ||
+    null;
+  // A workspace outside a limited agent's own is not found by its calls (projectscope.js).
+  return b && brandInView(b.id) ? b : null;
 }
 
 // Words only, so "H&C Trading", "h-and-c-trading" and "hc-trading" are the same name.
@@ -844,11 +846,11 @@ export const cleanTagName = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().s
 export function findTag(db, s) {
   const n = cleanTagName(s);
   if (!n) return null;
-  return (
+  const t =
     db.prepare('SELECT * FROM tags WHERE name = ? COLLATE NOCASE OR slug = ?').get(n, slugify(n)) ||
     db.prepare('SELECT tg.* FROM tags tg JOIN brands b ON b.id = tg.brand_id WHERE b.key = ? COLLATE NOCASE').get(n) ||
-    null
-  );
+    null;
+  return t && (t.brand_id == null || brandInView(t.brand_id)) ? t : null;
 }
 
 function uniqueSlug(db, name, selfId = 0) {
@@ -943,7 +945,8 @@ export function tagList(db) {
       (SELECT COUNT(*) FROM type_tags y WHERE y.tag_id = tg.id) AS routines
       FROM tags tg LEFT JOIN brands b ON b.id = tg.brand_id
       ORDER BY ${KIND_ORDER}, b.sort, (tasks + routines) DESC, tg.name COLLATE NOCASE`)
-    .all();
+    .all()
+    .filter((t) => t.brand_id == null || brandInView(t.brand_id));
 }
 
 // Change a tag: create it, change its kind, rename it, or merge it into another.

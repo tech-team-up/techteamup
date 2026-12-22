@@ -7,11 +7,18 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 const store = new AsyncLocalStorage();
 
 // Runs fn with only these workspaces' (brand ids) projects in view; null = all of them.
-export const withProjectScope = (seen, fn) => (seen ? store.run(seen, fn) : fn());
+// brands: the other workspaces' names are out of view too (a limited agent's calls; a member's run
+// still names every workspace).
+export const withProjectScope = (seen, fn, { brands = false } = {}) => (seen ? store.run({ seen, brands }, fn) : fn());
+// Whether a workspace (brand id) may be named to the call running now.
+export const brandInView = (id) => {
+  const s = store.getStore();
+  return !s?.brands || s.seen.has(id);
+};
 // Whether a project (a row with brand_id) is in view of the call running now.
 export const projectInView = (p) => {
-  const seen = store.getStore();
-  return !!p && (!seen || seen.has(p.brand_id));
+  const s = store.getStore();
+  return !!p && (!s || s.seen.has(p.brand_id));
 };
 // The project itself when it is in view, else null.
 export const inView = (p) => (projectInView(p) ? p : null);

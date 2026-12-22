@@ -733,6 +733,13 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     return empty;
   }
 
+  const worksLimited = (taskId) => {
+    try {
+      return !!db.prepare("SELECT 1 FROM tasks t JOIN agents a ON t.worker = 'agent:' || a.id WHERE t.id = ? AND a.limited = 1").get(taskId);
+    } catch {
+      return false; // a database from before agents could be limited
+    }
+  };
   // A task's newest images (up to 3), for the strip on its card. `list` is transcriptFiles().
   // Only images known to be there: one not checked yet is checked first, so a card never
   // carries an image that can't load (the page would hide it, then a refresh would bring it back).
@@ -751,6 +758,8 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
       // A path in people's words is shown only once it is this task's (the agent named it): it never
       // makes a file the app would fetch.
       const said = f.type === 'path' && f.from === 'owner';
+      // Nor does a path a limited agent names: the app reads the main agent's machine only.
+      if (f.type === 'path' && taskId != null && worksLimited(taskId)) continue;
       let r = f.type === 'upload' ? row(f.id) : f.type === 'path' && fetcherNow() ? (said ? (taskId != null && pathRow(f.path)?.task_id === taskId ? pathRow(f.path) : null) : forPath(f.path, theirs ? null : taskId)) : null;
       if (!r || r.kind !== 'image' || ids.includes(r.id)) continue;
       // The app's own link to another task's file, seen only in what a tool printed (a check that

@@ -18,6 +18,9 @@ const keys = new Map(); // sha256(key) -> { userId, taskId, askId, runId, expire
 const byRun = new Map(); // run id -> sha256(key)
 const hash = (key) => crypto.createHash('sha256').update(String(key)).digest('hex');
 
+// agentId: the agent the run goes to, so a key given to a limited agent never reaches past its
+// workspaces either (mcp.js), however it is presented.
+
 // A person who is a member (null for admins, the app itself and unknown ids).
 export function memberOf(db, userId) {
   if (userId == null) return null;
@@ -25,12 +28,12 @@ export function memberOf(db, userId) {
   return p && !isAdmin(p) ? p : null;
 }
 
-export function issueRunKey(db, userId, { taskId = null, askId = null, now = Date.now() } = {}) {
+export function issueRunKey(db, userId, { taskId = null, askId = null, agentId = null, now = Date.now() } = {}) {
   const p = memberOf(db, userId);
   if (!p) throw new Error('Run keys are for members only.');
   sweep(now);
   const token = crypto.randomBytes(32).toString('base64url');
-  keys.set(hash(token), { userId: p.id, taskId, askId, runId: null, expires: now + DAY });
+  keys.set(hash(token), { userId: p.id, taskId, askId, agentId, runId: null, expires: now + DAY });
   return { token, person: { id: p.id, name: p.label, role: p.role } };
 }
 

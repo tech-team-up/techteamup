@@ -2471,7 +2471,7 @@ export function personMessageHtml(m, given = null, me = null) {
 // MCP connection is set once in its config): that member's runs rest on the agent following its rules,
 // not on a key it lacks (https://techteamup.com/docs/security/#member-runs). Shown while the box is ticked (app.css).
 const SECURITY_DOC = 'https://techteamup.com/docs/security/#member-runs';
-const agentLimit = (a) => (a.ruleLimited ? `<span class="agent-limit">Their runs are limited by ${esc(a.name)} following its rules (<a href="${SECURITY_DOC}" target="_blank" rel="noopener">techteamup.com/docs/security</a>).</span>` : '');
+const agentLimit = (a) => (a.ruleLimited && !a.reach ? `<span class="agent-limit">Their runs are limited by ${esc(a.name)} following its rules (<a href="${SECURITY_DOC}" target="_blank" rel="noopener">techteamup.com/docs/security</a>).</span>` : '');
 
 // People and access (admins): who can sign in, what each person sees and which agents they may use,
 // and who each workspace's new tasks go to.
@@ -2823,12 +2823,29 @@ export function connectionsPage({ list, host = '', fit = {}, addons = [] }) {
   return `<p class="set-note admin-lead">Outside services the app's features use. Each feature shows in the app before it is set up and says what it needs. Keys are kept encrypted and never shown again.</p>${list.map((c) => connectionCard(card(c), { action: `/admin/connections/${encodeURIComponent(c.key)}` })).join('')}${extra}`;
 }
 
+// What an agent reaches (people.js saveAgentAccess), held by the server for everything its key does.
+// The main agent holds the account key and reaches everything, so it has no such setting.
+function agentAccess(a, workspaces, members) {
+  const n = esc(a.name);
+  const on = !!a.reach;
+  // Everyone who may use an agent can, in effect, reach what it reaches: say where that is wider than their own.
+  const wide = on ? members.filter((p) => p.agents.includes(a.id)).map((p) => ({ p, more: workspaces.filter((w) => a.reach.includes(w.id) && !(p.access?.workspace || []).includes(String(w.id))) })).filter((x) => x.more.length) : [];
+  return `<form method="post" action="/admin/agents/${a.id}/access" class="agent-access"><fieldset class="set-group"><legend>Workspaces ${n} reaches</legend>
+      <label class="set-check"><input type="radio" name="on" value="0"${on ? '' : ' checked'}><span>Every workspace</span></label>
+      <label class="set-check"><input type="radio" name="on" value="1"${on ? ' checked' : ''}><span>Only these</span></label>
+      <div class="ppl-checks agent-ws">${workspaces.map((w) => `<label class="set-check"><input type="checkbox" name="workspace" value="${w.id}"${on && a.reach.includes(w.id) ? ' checked' : ''}><span>${esc(w.name)}</span></label>`).join('')}</div>
+      ${wide.map((x) => `<p class="set-msg set-err" role="alert">${esc(x.p.label)} may use ${n} but can't open ${x.more.map((w) => esc(w.name)).join(', ')}. They could be told what ${n} learns there.</p>`).join('')}
+      <p class="set-note">TechTeamUp refuses anything else its key asks for: tasks, files, lists and strategy. What it already has in its own history and memory stays with it, so limit an agent before it has worked elsewhere.</p>
+      <div class="set-acts"><button class="btn secondary">Save</button></div>
+    </fieldset></form>`;
+}
+
 // The agents work is done by, how each is connected, and who may use it.
 // keys: when the app can replace its agents' keys ({ urgent: whether a helper key is set up});
 // fresh: a key just replaced ({ kind: 'mcp' } shows the instruction open, { kind: 'urgent', key }).
 // kinds: the kinds of agent the app can work with ({ id, name }), for the main agent's switch and
 // Add an agent; selfJoin: the kind ids the app gives the workspace's tools itself (nothing to send).
-export function agentsPage({ agents, people, conns, join = '', keys = null, fresh = null, canAdd = false, kinds = [], selfJoin = [] }) {
+export function agentsPage({ workspaces = [], agents, people, conns, join = '', keys = null, fresh = null, canAdd = false, kinds = [], selfJoin = [] }) {
   const several = agents.length > 1;
   const mainA = agents.find((a) => a.main) || agents[0];
   const kindName = (k) => kinds.find((x) => x.id === k)?.name || k || '';
@@ -2861,6 +2878,7 @@ export function agentsPage({ agents, people, conns, join = '', keys = null, fres
     const switcher = a.main && kinds.length > 1 ? `<details class="svc-off agent-switch"><summary class="btn link">Use another kind of agent</summary><form method="post" action="/admin/agents/main/kind" class="agent-kind" data-confirm="Switch ${esc(a.name)} to another kind of agent? TechTeamUp restarts on it and this connection is cleared, so you connect the new one next. Open tasks carry on with the new agent from their notes."><label class="set-field">Which agent${kindSelect(a.kind)}</label><button class="btn secondary">Switch</button></form></details>` : '';
     const extra = state + controls + switcher;
     const members = people.filter((p) => p.role !== 'admin');
+    const access = a.main ? '' : agentAccess(a, workspaces, members);
     const who = `<form method="post" action="/admin/agents/${a.id}/people" class="agent-people"><fieldset class="set-group"><legend>Who may use ${esc(a.name)}</legend>
       <p class="set-note">Admins may use every agent.${members.length ? '' : ' There are no members yet: add people on the People tab.'}</p>
       ${members.length ? `<div class="ppl-checks">${members.map((p) => `<label class="set-check"><input type="checkbox" name="person" value="${p.id}"${p.agents.includes(a.id) ? ' checked' : ''}><span>${esc(p.label)}${agentLimit(a)}</span></label>`).join('')}</div><div class="set-acts"><button class="btn secondary">Save</button></div>` : ''}
@@ -2871,8 +2889,8 @@ export function agentsPage({ agents, people, conns, join = '', keys = null, fres
       <label class="set-field">Rules for every run<textarea name="rules" rows="5" maxlength="8000">${esc(a.rules || '')}</textarea><span class="set-note">Given to ${esc(a.name)} with every task and chat, after the app's own rules: your house rules, tools only you have, anything it should always know.</span></label>
       <div class="set-acts"><button class="btn secondary">Save</button></div>
     </fieldset></form>`;
-    if (!c) return `<section class="set-card svc" id="agent-${a.id}"><div class="svc-head"><h2 class="sec-h">${esc(a.name)}</h2><span class="pill h-none"><i></i>${esc(kindName(a.kind) || 'agent')}</span></div><p class="set-note">Set up in the server file: its adapter has no connection settings here.</p>${extra}${about}${who}</section>`;
-    return `<div id="agent-${a.id}" class="agent-card">${connectionCard({ ...c, name: `${a.name}${a.kind && kindName(a.kind) !== a.name ? ` (${kindName(a.kind)})` : ''}`, gives: `${a.main || !several ? 'Does the work on every task and routine it is given' : 'Does the work on the tasks and chats it is given'}${c.local ? ', run on this machine for each task.' : ', through its own API. Nothing is installed in it.'}` }, { action: `/admin/agents/${a.id}/connection`, people: extra + about + who })}</div>`;
+    if (!c) return `<section class="set-card svc" id="agent-${a.id}"><div class="svc-head"><h2 class="sec-h">${esc(a.name)}</h2><span class="pill h-none"><i></i>${esc(kindName(a.kind) || 'agent')}</span></div><p class="set-note">Set up in the server file: its adapter has no connection settings here.</p>${extra}${access}${about}${who}</section>`;
+    return `<div id="agent-${a.id}" class="agent-card">${connectionCard({ ...c, name: `${a.name}${a.kind && kindName(a.kind) !== a.name ? ` (${kindName(a.kind)})` : ''}`, gives: `${a.main || !several ? 'Does the work on every task and routine it is given' : 'Does the work on the tasks and chats it is given'}${c.local ? ', run on this machine for each task.' : ', through its own API. Nothing is installed in it.'}` }, { action: `/admin/agents/${a.id}/connection`, people: extra + access + about + who })}</div>`;
   }).join('') + addCard;
 }
 

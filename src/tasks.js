@@ -18,7 +18,7 @@ import { attentionOf, cronJobState, isCutOff, MISSED, missedOneShot, span, worke
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, NOT_PROCESSED, PART_RAN, runFailure } from './ratelimit.js';
 import { createSlots, isRoutineKey, priorityOf as taskPriority, PRIORITIES, PRIORITY_LABELS } from './slots.js';
 import { nameList } from './lookup.js';
-import { strategiesFor, strategyBlock, strategyRule, unknownBrand } from './strategy.js';
+import { forStaff, strategiesFor, strategyBlock, strategyRule, unknownBrand } from './strategy.js';
 import { listFeedback, markReviewed, openDecision, recordAnswer, recordAsked, recordSettled, recordSuperseded } from './feedback.js';
 import { VOICE_PENDING } from './files.js';
 import { routineHref } from './links.js';
@@ -29,13 +29,14 @@ import { GROUP } from './strategy.js';
 import { answersText, cancelOpen, cleanQuestions, createSet, optionsRefusal, optionsRule, finishSet, itemAt, itemsOf, latestSet, moveTo, nextPos, openSet, recordItemAnswer, setForAgent, skipItem } from './questions.js';
 import { cutRunTasks } from './runtasks.js';
 import { heldNote, heldWait, holdWait } from './heldwait.js';
-import { accountOwnerId, addTaskMessage, findPerson, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
+import { accountOwnerId, addTaskMessage, findPerson, agentWorkspaces, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
 import { viewer } from './viewer.js';
 import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantTap, SCOPES, useGrant } from './grants.js';
 import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeString, localeTime } from './clock.js';
 import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunRules, scopeOfRun } from './runscope.js';
 import { isNoAiAccount } from './aiready.js';
+import { limitedRunRules } from './agentscope.js';
 
 // Clock difference allowed between this app and Hermes when matching a pushed message to its row.
 const STEER_SKEW_MS = 5000;
@@ -780,9 +781,20 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       counted = true;
       // A member's words, or any turn of a task a member owns: the run acts with their access
       // only (runscope.js). Everyone else's runs keep the account key, as before.
-      const member = memberOf(db, by) || memberOf(db, ownerIdOf(db, getTaskById(db, task.id) || task));
-      runKey = member ? issueRunKey(db, member.id, { taskId: task.id }) : null;
-      const memberRules = runKey ? `\n\n${memberRunRules(runKey.token, member.label, names.owner)}` : '';
+      const nowTask = getTaskById(db, task.id) || task;
+      const member = memberOf(db, by) || memberOf(db, ownerIdOf(db, nowTask));
+      const agent = workingAgent(nowTask);
+      const reach = agentWorkspaces(db, agent);
+      // Checked last thing before the turn goes, whatever led here: a limited agent never takes work
+      // from outside its workspaces.
+      if (reach && !isChat(nowTask) && !reach.has(nowTask.brand_id)) throw new Error(`${agent.name} is limited to other workspaces: hand the task to another agent.`);
+      runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null }) : null;
+      const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${memberRunRules(runKey.token, member.label, names.owner)}` : ''}`;
+      // Staff's work (a member's run, or a limited agent's) is given its workspaces' working rules, never
+      // the owner's strategy, goals or figures, nor the whole group's.
+      const theirs = member ? visibleWorkspaces(db, member) : null;
+      const inReach = (list) => (member || reach ? forStaff(list, reach && theirs ? new Set([...reach].filter((id) => theirs.has(id))) : reach || theirs) : list);
+      const goalOf = (id) => (id && (member || reach) && !(reach || theirs)?.has(db.prepare('SELECT brand_id FROM goals WHERE id = ?').get(id)?.brand_id) ? null : id);
       // A keyed start's request is written down just before it goes (run_sent): after an app restart
       // the same key goes with exactly the same request, because Hermes refuses a changed one (409).
       // A member's run is never replayed: its rules carry a run key that a restart ends (runscope.js),
@@ -790,7 +802,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const startOn = (sessionId, note = '', idem = key) => {
         const again = !runKey && idem && sent?.key === idem && sent.sessionId === sessionId && typeof sent.instructions === 'string' ? sent : null;
         const words = again && again.input !== undefined ? again.input : input;
-        const instructions = again ? again.instructions : runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP }), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, (getTaskById(db, task.id) || task).goal_id ?? null), hold: workHold(db), estimateHint: hintOf() }) + memberRules + note;
+        const instructions = again ? again.instructions : runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: inReach(strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP })), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, goalOf((getTaskById(db, task.id) || task).goal_id ?? null)), hold: workHold(db), estimateHint: hintOf() }) + memberRules + note;
         const writer = again ? again.author ?? null : author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
         if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(runKey ? {} : { instructions }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
         return adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input: words, sessionId, instructions, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });

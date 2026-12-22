@@ -123,8 +123,8 @@ export function parseCookies(header) {
 
 // publicOrigin: the app's public address when one is set (APP_BASE_URL or the setup's), else null;
 // a function, as the setup can change it while the app runs.
-// agentBearer: whether a key is one of the added agents' own keys (agentkeys.js agentOfKey): they fetch files too.
-export function createAuth({ db, log = console, delayMs = 1000, now = () => Date.now(), bearer = '', agentBearer = () => false, publicOrigin = () => null, verify = (hash, pw) => argon2.verify(hash, pw) }) {
+// agentBearer: the added agent a key belongs to (agentkeys.js agentOfKey: its id, or null): they fetch files too.
+export function createAuth({ db, log = console, delayMs = 1000, now = () => Date.now(), bearer = '', agentBearer = () => null, publicOrigin = () => null, verify = (hash, pw) => argon2.verify(hash, pw) }) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const hasOwner = () => !!db.prepare('SELECT 1 FROM users LIMIT 1').get();
@@ -366,7 +366,12 @@ export function createAuth({ db, log = console, delayMs = 1000, now = () => Date
       const got = Buffer.from(token);
       const want = Buffer.from(key);
       if (key && got.length === want.length && crypto.timingSafeEqual(got, want)) return next();
-      if (token && agentBearer(token)) return next();
+      // An added agent's own key: which agent it is goes with the request (server.js mayOpenFile).
+      const agent = token ? agentBearer(token) : null;
+      if (Number.isInteger(agent)) {
+        req.agentId = agent;
+        return next();
+      }
     }
     const s = session(req, res);
     if (!s) {

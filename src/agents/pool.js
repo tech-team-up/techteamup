@@ -9,12 +9,13 @@
 //   was said on every agent that held it, oldest first, so the task page shows the whole history.
 // - a run goes to the agent it was started on.
 // - helpers (subagents) an agent starts are read from that agent.
-// - scheduled jobs (routines) and step labels come from the main agent.
+// - scheduled jobs (routines) come from the main agent, and step labels too (a limited agent words its own).
 //
 // Which agent holds which conversation, and which agent each run went to, are kept in the database,
 // so a restart of the app keeps every task on its own agent. With one agent the pool passes every call
 // straight to it: a one-agent install behaves exactly as before.
 import { CAPABILITIES, REQUIRED } from './contract.js';
+import { agentWorkspaces } from '../people.js';
 
 export const POOL_SCHEMA = `
 CREATE TABLE IF NOT EXISTS agent_sessions (
@@ -223,8 +224,18 @@ export function createAgentPool({ db, main, mainId, now = Date.now, log = consol
       return out;
     };
   }
-  // The main agent's alone: step labels, scheduled jobs and their runs.
-  for (const name of ['complete', 'jobs', 'pauseJob', 'resumeJob', 'jobRuns', 'jobOfSession', 'gate', 'outage']) {
+  // Step labels are worded by the main agent, except a limited agent's own work: what it did, and what
+  // members asked of it, is worded by that agent, never read into the main agent's session.
+  if (main.complete) {
+    pool.complete = (system, user, { sessionId = null } = {}) => {
+      const a = sessionId == null ? mainId : holderOf(sessionId);
+      if (a === mainId || !agentWorkspaces(db, a)) return main.complete(system, user);
+      const own = adapters.get(a);
+      return own?.complete ? own.complete(system, user) : Promise.reject(Object.assign(new Error('this agent words no steps'), { badRequest: true }));
+    };
+  }
+  // The main agent's alone:  scheduled jobs and their runs.
+  for (const name of ['jobs', 'pauseJob', 'resumeJob', 'jobRuns', 'jobOfSession', 'gate', 'outage']) {
     if (main[name] !== undefined) pool[name] = typeof main[name] === 'function' ? (...args) => main[name](...args) : main[name];
   }
   return pool;

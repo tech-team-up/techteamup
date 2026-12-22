@@ -187,7 +187,7 @@ test('the conversation handed over is plain lines, newest kept when long', () =>
 // --- the app: Agents page, Worker lists, calls, names and member access ----------------------------
 async function serve(t, ctx) {
   t.after(() => ctx.tasks.stop());
-  const auth = createAuth({ db: ctx.db, log: quiet, delayMs: 1, bearer: MCP, agentBearer: (k) => !!agentOfKey(ctx.db, k) });
+  const auth = createAuth({ db: ctx.db, log: quiet, delayMs: 1, bearer: MCP, agentBearer: (k) => agentOfKey(ctx.db, k) });
   const hub = { added: [], define: (a) => hub.added.push(a.id), attach() {}, detach() {} };
   const a = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.pool, auth, mcpToken: MCP, urgentToken: 'u', log: quiet, setup: { agentsHub: hub, kind: 'hermes' } });
   const server = await new Promise((r) => {
