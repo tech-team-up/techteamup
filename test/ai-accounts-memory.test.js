@@ -110,12 +110,12 @@ test('ChatGPT connected: Connect ChatGPT for memory, paste the address back, mem
   assert.match(memorySection(after), /Not connected, recall off/);
 });
 
-test('only Claude connected: memory says it needs an Anthropic API key or ChatGPT, with no ChatGPT button', async (t) => {
+test('only Claude connected: memory can still be connected to ChatGPT, or use an Anthropic API key', async (t) => {
   const c = await install(t, fakeCommand({ accounts: { anthropic: [{ id: 'aa11bb', label: 'anthropic-oauth-1', kind: 'sign_in' }] } }));
   const admin = c.as(await c.login('owner@example.test'));
   const mem = memorySection(await (await admin.get('/admin/ai-accounts')).text());
-  assert.match(mem, /Memory needs an Anthropic API key or ChatGPT/);
-  assert.doesNotMatch(mem, /Connect ChatGPT for memory/);
+  assert.match(mem, /your ChatGPT plan, or an Anthropic API key added under Claude/);
+  assert.match(mem, /Connect ChatGPT for memory/, 'memory signs in on its own, so it does not wait for the agent sign-in');
 });
 
 test('an Anthropic API key powering memory reads as Using Anthropic API key', async (t) => {
