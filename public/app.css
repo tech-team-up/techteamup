@@ -2571,6 +2571,7 @@ html.pal-open { overflow: hidden; }
 .agent-people .set-group > * + *, .agent-access .set-group > * + *, .agent-about .set-group > * + * { margin-top: 12px; }
 .agent-people .set-acts, .agent-access .set-acts, .agent-about .set-acts { margin-top: 14px; }
 .agent-about, .agent-access { margin-bottom: 20px; }
+.agent-access .agent-ws { padding-left: 28px; }
 
 /* Quick setup after a new install (src/setupviews.js) */
 .p-setup .login { max-width: 420px; }

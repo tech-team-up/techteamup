@@ -2833,9 +2833,9 @@ function agentAccess(a, workspaces, members) {
   return `<form method="post" action="/admin/agents/${a.id}/access" class="agent-access"><fieldset class="set-group"><legend>Workspaces ${n} reaches</legend>
       <label class="set-check"><input type="radio" name="on" value="0"${on ? '' : ' checked'}><span>Every workspace</span></label>
       <label class="set-check"><input type="radio" name="on" value="1"${on ? ' checked' : ''}><span>Only these</span></label>
-      <div class="ppl-checks">${workspaces.map((w) => `<label class="set-check"><input type="checkbox" name="workspace" value="${w.id}"${on && a.reach.includes(w.id) ? ' checked' : ''}><span>${esc(w.name)}</span></label>`).join('')}</div>
+      <div class="ppl-checks agent-ws">${workspaces.map((w) => `<label class="set-check"><input type="checkbox" name="workspace" value="${w.id}"${on && a.reach.includes(w.id) ? ' checked' : ''}><span>${esc(w.name)}</span></label>`).join('')}</div>
+      ${wide.map((x) => `<p class="set-msg set-err" role="alert">${esc(x.p.label)} may use ${n} but can't open ${x.more.map((w) => esc(w.name)).join(', ')}. They could be told what ${n} learns there.</p>`).join('')}
       <p class="set-note">TechTeamUp refuses anything else its key asks for: tasks, files, lists and strategy. What it already has in its own history and memory stays with it, so limit an agent before it has worked elsewhere.</p>
-      ${wide.map((x) => `<p class="set-msg set-err" role="alert">${esc(x.p.label)} may use ${n} but can't open ${x.more.map((w) => esc(w.name)).join(', ')}. What ${n} knows from there can reach them.</p>`).join('')}
       <div class="set-acts"><button class="btn secondary">Save</button></div>
     </fieldset></form>`;
 }
