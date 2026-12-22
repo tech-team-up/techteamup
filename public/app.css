@@ -2773,7 +2773,9 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
    card, and the button at its foot (or the phone's Back) folds it again. Desktop shows the card as before. */
 .drawer-bar, .drawer-close { display: none; }
 @media (max-width: 1099px) {
-  .task:not(.drawer-open) .task-top .decide-box[data-drawer-key] { padding: 0; }
+  /* Folded, the bar keeps to the header's foot: however little room the header gets (an urgent request
+     docked above, the keyboard up), the bar stays whole and tappable while the title scrolls under it. */
+  .task:not(.drawer-open) .task-top .decide-box[data-drawer-key] { padding: 0; position: sticky; bottom: 0; z-index: 4; }
   .task:not(.drawer-open) .task-top .decide-box[data-drawer-key] > :not(.drawer-bar) { display: none; }
   .task:not(.drawer-open) .task-top .drawer-bar { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 12px; border: 0; border-radius: inherit; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
   .drawer-bar > svg { width: 20px; height: 20px; flex: none; }

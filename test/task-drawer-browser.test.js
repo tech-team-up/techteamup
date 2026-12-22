@@ -102,6 +102,19 @@ test('a review or decision card is a drawer on phones: open first, folds to a ba
     if (m.chat < 0.4 * m.task) faults.push(`${what}: conversation only ${Math.round(m.chat)}px of ${Math.round(m.task)}px with the drawer folded`);
     if (m.path !== `/t/${tk.ref}`) faults.push(`${what}: closing left the task page (${m.path})`);
 
+    // An urgent request docked above the task takes much of the screen: the folded bar stays whole.
+    await page.evaluate(() => {
+      document.documentElement.classList.add('has-udock');
+      document.documentElement.style.setProperty('--udock', '229px');
+    });
+    await page.waitForTimeout(100);
+    m = await measure(page);
+    if (!m.barSeen || !m.barWhole) faults.push(`${what}: folded bar cut off under an urgent request`);
+    await page.evaluate(() => {
+      document.documentElement.classList.remove('has-udock');
+      document.documentElement.style.removeProperty('--udock');
+    });
+
     await page.reload({ waitUntil: 'networkidle' });
     await pageSettled(page);
     m = await measure(page);
