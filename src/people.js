@@ -252,6 +252,14 @@ export function person(db, id) {
   return { ...u, is_owner: u.id === owner, label: displayName(u, '') };
 }
 
+// Who wrote a turn, as the agent's memory files it: each person under their own memory (a Hermes
+// /v1/runs `author`, which only labels memory and grants nothing). The id is the person's account
+// id, which never changes (an email or name can); the name is only a label. null: no such person.
+export function memoryAuthor(db, id) {
+  const p = person(db, id);
+  return p ? { id: String(p.id), name: p.label || `Person ${p.id}`, is_bot: false } : null;
+}
+
 export function listPeople(db) {
   return db.prepare('SELECT id FROM users WHERE deleted_at IS NULL ORDER BY id').all().map((r) => {
     const p = person(db, r.id);

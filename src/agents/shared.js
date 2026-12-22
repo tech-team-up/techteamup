@@ -75,6 +75,10 @@ export function createOutage({ name = 'The agent', log = console, graceMs = 60_0
 //                and its own scheduler tries again later.
 //   now        - a turn the owner let through with Run now: first of all, the moment the
 //                agent has a slot. A waiting start becomes one when Run now is pressed while it waits.
+// The author the app gives its own words to an agent (nudges, reviews, step labels): a bot, so an agent's
+// memory never files them as a person's (Hermes' Honcho plugin skips bot-authored turns).
+export const APP_AUTHOR = Object.freeze({ id: 'bot:techteamup', name: 'TechTeamUp', is_bot: true });
+
 export const PRIORITY = { now: -1, owner: 0, work: 1, background: 2 };
 
 export function busyError(why) {

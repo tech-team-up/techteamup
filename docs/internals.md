@@ -283,6 +283,18 @@ Nothing runs out of sight. With the runs add-on bridge set up (below), the Tasks
 
 An agent may delete a finished task's chat from its history (e.g. archived after the task has long been Done). Hermes keeps a deleted session's id retired and refuses a run on it (`POST /v1/runs` -> 409 `not_found`), which the Hermes adapter reports as `gone` (`isSessionGone`, src/agents/shared.js). When a run start is refused that way, `startRun` in src/tasks.js gives the task a fresh session id, makes the session and starts the same turn there, with one line added to that run's instructions telling the agent to read the task with `task_get` first; later turns stay in the fresh chat. Before, the task went to Needs you with "could not start on your message". Tests: test/archived-chat.test.js.
 
+### Whose words a turn carries (the agent's memory)
+
+Every turn names who wrote its input, so an agent with per-person memory (Hermes with its Honcho plugin 1.3.2 or later) keeps each person's memory to themselves instead of blending everyone into one "user". The app sends Hermes' `/v1/runs` `author` object: `{ id, name, is_bot }`, which only labels memory and grants nothing (`memoryAuthor` in src/people.js). The id is the person's account id, which never changes, and the name is only a label.
+
+- A task's first turn is its owner's (they wrote or asked for the brief). A message is the person's who wrote it. An Ask is the asker's (a scheduled one the owner's).
+- The app's own turns (nudges, reviews, carry-ons, results) are `bot:techteamup`, which the Honcho plugin skips when `a2aSessions` is off, so they never become facts about anyone. A routine's note on its own is the app's too; beside a person's waiting message it goes in with theirs.
+- Step labels (the short lines that word each step) quote every task's work, so they go to Hermes as the app's own words too: through its session chat (`POST /api/sessions/<id>/chat` with that `author`), which a memory plugin skips. A Hermes without that route gets the chat completions call as before. Without this, every label call landed in memory under one shared user and gathered everyone's tasks in one place. Tests: test/label-author.test.js.
+- When two people's words wait on a task together, the first person's go in this turn and the next person's in the turn after, so one turn never carries two people's words under one name.
+- The Honcho plugin files an API caller as `api:<id>`. An existing single-person install whose memory sits on another peer keeps it there with a `userPeerAliases` entry (`"api:<owner's id>": "<peer>"`) or `pinUserPeer: true` in honcho.json.
+
+Tests: test/memory-author.test.js.
+
 ### Runs that are lost or hung
 
 A turn that shows "<agent> is on it" must really be going. The run watcher (`watch` in src/tasks.js) polls Hermes every 5 seconds and acts on two states that never end by themselves:

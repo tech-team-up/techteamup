@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { readCapped } from '../../outbound.js';
-import { RETRY_MAX_MS, UNREACHABLE_STATUS, abortableSleep, causeOf, createOutage, createRunGate, isSessionGone, isUnreachable } from '../shared.js';
+import { APP_AUTHOR, RETRY_MAX_MS, UNREACHABLE_STATUS, abortableSleep, causeOf, createOutage, createRunGate, isSessionGone, isUnreachable } from '../shared.js';
 
 // The Hermes API server's client: what the Hermes adapter (./index.js) is made from. Everything
 // that knows Hermes' routes, its session and message records and its run events lives here.
@@ -371,18 +371,35 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-5', label
     // With labelComplete (the host's lean label bridge, src/labelbridge.js) the request never
     // becomes an agent turn: no system prompt, memory or tool schemas ride along, and it takes no
     // run slot. Without it, the API server route below (a full agent turn, ~10x the tokens).
+    // Step labels quote every task's work, so they go to Hermes as the app's own words (APP_AUTHOR): its
+    // memory files nothing from a bot-authored turn, and labels never pool everyone's words under one
+    // shared "user". Hermes' session chat is the call that takes an author; a Hermes without it (404 or
+    // 405) gets the chat completions call as before.
     async complete(system, user) {
       if (labelComplete) return labelComplete(system, user);
       const sid = `ttu-label-${crypto.randomUUID()}`;
       try {
-        const d = await gate.run('background', () => call('POST', '/v1/chat/completions', {
-          model: labelModel,
-          provider: labelProvider,
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: user },
-          ],
-        }, { 'X-Hermes-Session-Id': sid }, 240_000));
+        const d = await gate.run('background', async () => {
+          let chat = null;
+          try {
+            await call('POST', '/api/sessions', { title: 'Step labels', id: sid });
+            chat = await call('POST', `/api/sessions/${sid}/chat`, { message: user, system_message: system, author: APP_AUTHOR, model: labelModel, provider: labelProvider }, {}, 240_000);
+          } catch (e) {
+            if (e.status !== 404 && e.status !== 405) throw e;
+          }
+          if (chat) {
+            const failed = chat.status === 'failed';
+            return { choices: [{ message: chat.message || {}, finish_reason: failed ? 'error' : 'stop' }], usage: chat.usage, ...(failed ? { hermes: { failed: true, error: chat.error || chat.message?.content || 'the run failed' } } : {}) };
+          }
+          return call('POST', '/v1/chat/completions', {
+            model: labelModel,
+            provider: labelProvider,
+            messages: [
+              { role: 'system', content: system },
+              { role: 'user', content: user },
+            ],
+          }, { 'X-Hermes-Session-Id': sid }, 240_000);
+        });
         const failure = modelFailure(d);
         if (failure) throw Object.assign(new Error(`label model unavailable: ${failure}`), { modelUnavailable: true });
         return d.choices?.[0]?.message?.content || '';

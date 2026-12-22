@@ -5,7 +5,7 @@ import { askThread, getTask, tagList } from './db.js';
 import { listProjects } from './projects.js';
 import { names } from './names.js';
 import { installRules, withImages } from './tasks.js';
-import { mainAgent, mayUseAgent, readyAgents, visibleWorkspaces } from './people.js';
+import { accountOwnerId, mainAgent, mayUseAgent, memoryAuthor, readyAgents, visibleWorkspaces } from './people.js';
 import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunRules } from './runscope.js';
 import { listStrategies, strategyBlock, strategyRule } from './strategy.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, runFailure } from './ratelimit.js';
@@ -204,7 +204,9 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
       save(ask.id, { sent_rules: ask.sent_rules });
     }
     try {
-      ask.run_id = await startup(ask, () => adapter.startRun({ ...(ask.runKey ? { scope: ask.runKey } : {}), input, sessionId: ask.session_id, instructions: rules, idempotencyKey: key, priority: 'owner', signal: ask.abort.signal }));
+      // Filed in the agent's memory under the person who asked (a scheduled ask is the owner's).
+      const author = memoryAuthor(db, ask.user_id ?? accountOwnerId(db));
+      ask.run_id = await startup(ask, () => adapter.startRun({ ...(ask.runKey ? { scope: ask.runKey } : {}), input, sessionId: ask.session_id, instructions: rules, idempotencyKey: key, priority: 'owner', signal: ask.abort.signal, ...(author ? { author } : {}) }));
     } catch (e) {
       // Hermes already holds a start under this key with another request (a member's rules made
       // afresh, or one sent by an older build): it went in before the restart. The ask goes again
