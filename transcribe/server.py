@@ -122,12 +122,15 @@ class H(BaseHTTPRequestHandler):
     def type_up(self, path, lang, words):
         """The words in a recording: (status, body), or None when the caller hung up."""
         # Whisper copies the style of its prompt: a punctuated sentence keeps the text punctuated, a bare word list doesn't
-        prompt = ("Hello. Words used here include %s." % words) if words else None
+        # The names go in as hotwords, which Whisper reads for every 30 s of the note; initial_prompt is read for the first
+        # 30 s only, so names said later came out misspelt. Never the names in both: a long list twice leaves no room for the text.
+        names = ("Hello. Words used here include %s." % words) if words else None
+        prompt = "Hello. Here is my note." if words else None
         t0 = time.time()
         try:
             with lock:
                 if gone(self.connection): raise ConnectionAbortedError()  # hung up while it waited its turn
-                segs, info = model.transcribe(path, language=lang, initial_prompt=prompt, vad_filter=True, beam_size=1,  # greedy: same words as beam 5 on real voice notes, better punctuation, 10-30% faster
+                segs, info = model.transcribe(path, language=lang, initial_prompt=prompt, hotwords=names, vad_filter=True, beam_size=1,  # greedy: same words as beam 5 on real voice notes, better punctuation, 10-30% faster
                                               condition_on_previous_text=False)
                 parts = []
                 for s in segs:  # segments come as they are typed up: stop if the app has gone
