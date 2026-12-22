@@ -708,16 +708,27 @@ export const themeBoot = () => `<script${nonceAttr()}>try{var t=localStorage.get
 // Page frame. Desktop: sidebar | list | open task (or sidebar | wide page).
 // Phone: top bar (+ brand chips on list pages), then one column.
 // filter: { active: [tags], base: the page the tag links filter ('/' or '/routines') }.
-// The phone's top bar: the main areas other than the one on screen (the Inbox is the logo).
-const TOP_AREAS = [
-  ['inbox', 'Tasks', (q) => `/${q}`],
-  ['overview', 'Overview', () => '/overview'],
-  ['routines', 'Routines', (q) => `/routines${q}`],
-  ['processes', 'Processes', (q) => `/processes${q}`],
+// The main areas, in sidebar order. ONE list feeds the desktop sidebar and the phone's area menu, so
+// a new area can never reach one and not the other (Chats once went into the sidebar only, and a
+// phone had no way to open it). Members see Tasks only.
+export const mainAreas = (nav, q = '') => [
+  { key: 'inbox', label: 'Tasks', href: `/${q}`, icon: I.inbox, extra: count(nav.counts?.total, 'total') },
+  ...(nav.role === 'member'
+    ? []
+    : [
+        { key: 'overview', label: 'Overview', href: '/overview', icon: I.overview, extra: nav.projectReview ? `<span class="count c-review">${nav.projectReview}</span>` : '' },
+        { key: 'chats', label: 'Chats', href: '/chats', icon: I.chat, extra: '' },
+        { key: 'routines', label: 'Routines', href: `/routines${q}`, icon: I.routines, extra: '' },
+        { key: 'processes', label: 'Processes', href: `/processes${q}`, icon: I.flow, extra: '' },
+        { key: 'usage', label: 'Usage', href: '/usage', icon: I.usage, extra: '' },
+      ]),
 ];
-const topLinks = (active, q) => {
-  const shown = TOP_AREAS.filter(([k]) => k !== active && (k !== 'inbox' || ['overview', 'routines', 'processes'].includes(active)));
-  return shown.slice(0, 2).map(([, label, href]) => `<a href="${href(q)}" class="text-btn">${label}</a>`).join('');
+// The phone's top bar: one menu that names the area on screen and opens every main area.
+const areaMenu = (active, nav, q) => {
+  const areas = mainAreas(nav, q);
+  const here = areas.find((a) => a.key === active);
+  const links = areas.map((a) => `<a href="${a.href}" class="menu-link area-link${a.key === active ? ' on' : ''}"${a.key === active ? ' aria-current="page"' : ''}>${a.icon}<span>${a.label}</span>${a.extra}</a>`).join('');
+  return `<details class="area-menu"><summary aria-label="Go to: ${here ? `${here.label} (on screen)` : 'Tasks, Overview, Chats and more'}"><span class="area-here">${here ? here.label : 'Menu'}</span>${I.chevron}</summary><div class="menu" role="group" aria-label="Areas">${links}</div></details>`;
 };
 
 export function layout({ title, page, nav, list = '', detail = '', wide = '', chips = false, active = '', filter = { active: [], base: '/' } }) {
@@ -755,20 +766,15 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
     <i class="brand-bars" aria-hidden="true"></i>
     <div class="side-top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><button type="button" class="side-toggle" data-side-toggle aria-label="Hide the sidebar" title="Hide the sidebar">${I.panel}</button></div>
     <nav class="side-nav main-nav">
-      <a href="/${q}" class="nav-item${active === 'inbox' ? ' on' : ''}">${I.inbox}<span class="nav-label">Tasks</span>${count(nav.counts.total, 'total')}</a>
-      ${nav.role === 'member' ? '' : `<a href="/overview" class="nav-item${active === 'overview' ? ' on' : ''}">${I.overview}<span class="nav-label">Overview</span>${nav.projectReview ? `<span class="count c-review">${nav.projectReview}</span>` : ''}</a>
-      <a href="/chats" class="nav-item${active === 'chats' ? ' on' : ''}">${I.chat}<span class="nav-label">Chats</span></a>
-      <a href="/routines${q}" class="nav-item${active === 'routines' ? ' on' : ''}">${I.routines}<span class="nav-label">Routines</span></a>
-      <a href="/processes${q}" class="nav-item${active === 'processes' ? ' on' : ''}">${I.flow}<span class="nav-label">Processes</span></a>
-      <a href="/usage" class="nav-item${active === 'usage' ? ' on' : ''}">${I.usage}<span class="nav-label">Usage</span></a>
-      ${allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc((nav.calls || [])[0]?.name || names.assistant)}</span>`)}`}
+      ${mainAreas(nav, q).map((a) => `<a href="${a.href}" class="nav-item${active === a.key ? ' on' : ''}">${a.icon}<span class="nav-label">${a.label}</span>${a.extra}</a>`).join('\n      ')}
+      ${nav.role === 'member' ? '' : allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc((nav.calls || [])[0]?.name || names.assistant)}</span>`)}
     </nav>
     ${sideTags(nav, filter, active)}
     <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.help ? helpButton() : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role)}</div>
   </aside>
   <div class="col-resize" data-resize="side" role="separator" aria-orientation="vertical" aria-label="Sidebar width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>
   ${wide ? '' : '<div class="col-resize" data-resize="list" role="separator" aria-orientation="vertical" aria-label="Task list width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>'}
-  <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.role === 'member' ? '' : topLinks(active, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, !!nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
+  <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.role === 'member' ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, !!nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
   ${nav.signedIn ? holdStrip(nav.hold) : ''}
   ${chipsHtml}
   ${body}

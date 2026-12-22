@@ -207,6 +207,23 @@ button.icon-btn[data-call] svg { width: 20px; height: 20px; fill: none; stroke: 
 .text-btn { display: grid; place-items: center; height: 40px; padding: 0 10px; border-radius: 10px; color: var(--ink-2); font-weight: 600; font-size: 14.5px; }
 .text-btn:hover { background: var(--line-2); text-decoration: none; }
 
+/* Phone area menu (top bar): names the area on screen and opens every main area (views.js mainAreas). */
+.area-menu { position: relative; }
+.area-menu > summary { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 8px 0 10px; border-radius: 10px; color: var(--ink-2); font-weight: 600; font-size: 14.5px; white-space: nowrap; cursor: pointer; list-style: none; }
+.area-menu > summary::-webkit-details-marker { display: none; }
+.area-menu > summary:hover { background: var(--line-2); }
+.area-menu > summary .chev { width: 16px; height: 16px; color: var(--muted); transition: transform 0.15s; }
+.area-menu[open] > summary .chev { transform: rotate(180deg); }
+.area-menu .menu { left: 0; right: auto; min-width: 220px; }
+/* In the phone bar the menu hangs from the bar itself (sticky, so it holds it), at the right edge under
+   the buttons: hung from its own button it ran past the screen at 320-360px. */
+.top .area-menu { position: static; }
+.top .area-menu .menu { top: calc(100% - 4px); left: auto; right: clamp(6px, 2.5vw, 16px); }
+.area-link { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.area-link svg { width: 19px; height: 19px; color: var(--muted); }
+.area-link.on { background: var(--line-2); font-weight: 650; }
+.area-link.on svg { color: var(--ink); }
+
 /* Account menu: one small control. */
 .account-menu { position: relative; }
 .account-menu > summary { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; border-radius: 10px; color: var(--ink-2); cursor: pointer; list-style: none; }
@@ -1110,6 +1127,12 @@ details.flib-part[open] > summary h2::before { transform: rotate(45deg); }
 @media (hover: none) { .v-prev, .v-next { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); margin-top: 0; transform: none; } }
 body.viewing { overflow: hidden; }
 body.viewing .fbt-tab { display: none !important; }
+/* Touch screens: while a text box has focus the keyboard is up and the page is short, so the Feedback
+   tab (140px off the bottom) would float over the conversation next to what is being typed. It hides
+   until the box loses focus. */
+@media (pointer: coarse) {
+  body:has(:is(textarea, input:not([type='checkbox'], [type='radio'], [type='button'], [type='submit'], [type='range'], [type='file']), [contenteditable='true']):focus) .fbt-tab { display: none !important; }
+}
 
 /* A file named in a message: a chip where the words name it */
 .fchip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 0; padding: 1px 9px 1px 3px; vertical-align: baseline; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.45; white-space: nowrap; }
@@ -1283,6 +1306,7 @@ body.viewing .fbt-tab { display: none !important; }
   .top-actions { gap: 0; }
   .top .usage > summary { padding: 0 clamp(2px, 0.8vw, 8px); }
   .top .text-btn { padding: 0 clamp(4px, 1.5vw, 10px); font-size: clamp(13.5px, 3.6vw, 14.5px); }
+  .top .area-menu > summary { padding: 0 clamp(4px, 1.5vw, 8px) 0 clamp(6px, 2vw, 10px); font-size: clamp(13.5px, 3.6vw, 14.5px); }
   .top .icon-btn { width: clamp(36px, 9.6vw, 40px); }
   .top .account-menu > summary { padding: 0 clamp(6px, 2vw, 10px); }
 }
@@ -1290,6 +1314,7 @@ body.viewing .fbt-tab { display: none !important; }
   .top { padding-left: 6px; padding-right: 6px; }
   .top .usage > summary { padding: 0 1px; }
   .top .text-btn { padding: 0 3px; font-size: 12.5px; }
+  .top .area-menu > summary { padding: 0 3px; font-size: 13px; }
   .top .icon-btn { width: 32px; }
   .top .account-menu > summary { padding: 0 3px; }
 }
@@ -2795,6 +2820,9 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
      docked above, the keyboard up), the bar stays whole and tappable while the title scrolls under it. */
   .task:not(.drawer-open) .task-top .decide-box[data-drawer-key] { padding: 0; position: sticky; bottom: 0; z-index: 4; }
   .task:not(.drawer-open) .task-top .decide-box[data-drawer-key] > :not(.drawer-bar) { display: none; }
+  /* Typing in the header itself (the live browser's type box) with the keyboard up: the bar keeps its
+     place in the flow instead, or it is drawn over the box and its Send button. */
+  .task:not(.drawer-open) .task-top:has(:is(input, textarea):focus) .decide-box[data-drawer-key] { position: relative; }
   .task:not(.drawer-open) .task-top .drawer-bar { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 12px; border: 0; border-radius: inherit; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
   .drawer-bar > svg { width: 20px; height: 20px; flex: none; }
   .decide-box.k-review .drawer-bar > svg { color: var(--cyan-ink); }
