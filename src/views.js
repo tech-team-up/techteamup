@@ -909,8 +909,10 @@ function answerForm(t, options, { reply = false } = {}) {
 }
 
 // The browser the assistant is working in, live: the owner can watch it and click, tap or type in it.
-// Full screen opens the same live view in its own tab. On a phone the type box under it
-// sends typing into the page (public/livetype.js): a phone's keyboard can't open on the live view.
+// Full screen opens the same live view in its own tab. On a phone the type box under it sends
+// typing and pasted text into the page (public/livetype.js): a phone's keyboard can't open on the
+// live view, nor can a phone paste there. The line under the box names the page field it fills. On
+// a computer the live view takes typing and Ctrl+V itself, so the box is hidden (app.css).
 // It folds to its head line (tap it to hide or show; a live update keeps the owner's choice). It opens by
 // itself only while the owner is asked to do something in it (Needs you): once answered, the task is
 // back with the agent and the panel folds away (its id changes with the status, so it is a new panel).
@@ -919,7 +921,7 @@ function liveBrowser(t) {
   const bb = t.browser_url.startsWith('https://www.browserbase.com/');
   const src = bb && !t.browser_url.includes('navbar=') ? `${t.browser_url}&navbar=false` : t.browser_url;
   const open = t.status === 'needs_you' ? ' open' : '';
-  return `<details class="live-browser" id="live-browser-${esc(t.status)}" data-live-browser data-live-hosts="${esc(process.env.LIVE_BROWSER_HOSTS || '')}"${open}><summary class="lb-head"><span class="lb-title">Live browser</span><a class="btn link" href="${esc(t.browser_url)}" target="_blank" rel="noopener">Full screen</a><span class="lb-fold"><span class="lb-hide">Hide</span><span class="lb-show">Show</span>${I.chevron}</span></summary><div class="lb-frame"><iframe src="${esc(src)}" title="Live browser" sandbox="allow-same-origin allow-scripts" allow="clipboard-read; clipboard-write" loading="lazy"></iframe></div><form class="lb-type" data-lb-type autocomplete="off"><input type="text" name="lbt" aria-label="Type into the browser" placeholder="Type here" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send"><button type="button" class="btn secondary" data-lb-key="Backspace" aria-label="Delete">&#9003;</button><button type="submit" class="btn primary">Send</button></form><p class="lb-gone" hidden>This browser has closed.</p></details>`;
+  return `<details class="live-browser" id="live-browser-${esc(t.status)}" data-live-browser data-live-hosts="${esc(process.env.LIVE_BROWSER_HOSTS || '')}"${open}><summary class="lb-head"><span class="lb-title">Live browser</span><a class="btn link" href="${esc(t.browser_url)}" target="_blank" rel="noopener">Full screen</a><span class="lb-fold"><span class="lb-hide">Hide</span><span class="lb-show">Show</span>${I.chevron}</span></summary><div class="lb-frame"><iframe src="${esc(src)}" title="Live browser" sandbox="allow-same-origin allow-scripts" allow="clipboard-read; clipboard-write" loading="lazy"></iframe></div><form class="lb-type" data-lb-type autocomplete="off"><input type="text" name="lbt" aria-label="Type or paste into the browser" aria-describedby="lb-hint-${esc(t.ref)}" placeholder="Type or paste here" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send"><button type="button" class="btn secondary" data-lb-key="Backspace" aria-label="Delete">&#9003;</button><button type="submit" class="btn primary">Send</button><p class="lb-hint" id="lb-hint-${esc(t.ref)}" data-lb-hint aria-live="polite">Tap a field in the browser, then type or paste here.</p></form><p class="lb-gone" hidden>This browser has closed.</p></details>`;
 }
 
 // Standing approvals (grants.js): what is approved without asking again, and a Stop for each.

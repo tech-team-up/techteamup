@@ -2,8 +2,10 @@
 // the live view is a picture of it, so the phone never opens its keyboard (Browserbase: mobile
 // keyboards are not supported; forward the keys yourself). The type box under the live view sends
 // what is typed straight to that page over the live view link's own connection, so it never passes
-// through this app. Send types the text and presses Enter; the small button deletes one character.
-// The box hides its text while the page's own field is a password field.
+// through this app. Send types the text into the field tapped in the page, then goes on the way a
+// person would: to the next empty field of the same form, or presses Enter when there is none (see
+// pageField). The small button deletes one character. The box says which field it fills, and hides its
+// text while that field is a password field.
 
 const sockets = new WeakMap();
 
@@ -92,7 +94,11 @@ async function call(box, method, params) {
   });
 }
 
-const KEYS = { Enter: { code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }, Backspace: { code: 'Backspace', windowsVirtualKeyCode: 8 } };
+const KEYS = {
+  Enter: { code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' },
+  Tab: { code: 'Tab', windowsVirtualKeyCode: 9 },
+  Backspace: { code: 'Backspace', windowsVirtualKeyCode: 8 },
+};
 
 async function press(box, key) {
   const k = KEYS[key];
@@ -100,18 +106,107 @@ async function press(box, key) {
   await call(box, 'Input.dispatchKeyEvent', { type: 'keyUp', key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode });
 }
 
+// Runs INSIDE the live page: its source is sent there with Runtime.evaluate, so it uses nothing
+// from this file. It reads the field that has focus in the page (inside same-site frames too).
+//   'look': which field it is and what Send will do after typing there
+//   'mark': the same, and remembers that field before the text goes in
+//   'next': after the text went in, goes on the way a person would. A form with more to fill moves
+//           focus to its next empty field (nothing is pressed); the last field, or a field on its
+//           own (a code, a search, a password) answers key 'Enter'. Pressing Enter in a half-filled
+//           form submits it early and most pages then wipe what was typed (a card form did, Dec 2026).
+// A field the page moved on from by itself (a card number box that jumps to the expiry) is left
+// where the page put it. A field in another site's frame (a card form embedded from a payment
+// provider) can't be read from here: it gets Tab, which never submits anything.
+export function pageField(step) {
+  const KINDS = /^(text|search|email|tel|url|password|number|date|month|week|time|datetime-local)$/;
+  const isField = (el) => !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && KINDS.test(el.type)));
+  let el = document.activeElement;
+  while (el && el.tagName === 'IFRAME' && el.contentDocument) el = el.contentDocument.activeElement;
+  const field = isField(el) ? el : null;
+  const doc = field ? field.ownerDocument : document;
+  const win = doc.defaultView || window;
+  // A field someone can see and fill: not hidden, disabled, read-only, kept out of tab order or off the page.
+  const usable = (f) => {
+    if (!isField(f) || f.disabled || f.readOnly || f.tabIndex < 0 || f.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
+    const r = f.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || r.right + win.scrollX <= 0 || r.bottom + win.scrollY <= 0) return false;
+    const s = win.getComputedStyle(f);
+    return s.visibility !== 'hidden' && Number(s.opacity) > 0;
+  };
+  const empty = (f) => f.value === '';
+  const label = (f) => {
+    if (!f) return '';
+    const lab = f.labels && f.labels[0];
+    const own = lab ? [...lab.childNodes].filter((n) => !(n.nodeType === 1 && n.matches('input,select,textarea'))).map((n) => n.textContent).join(' ') : '';
+    const by = (f.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((id) => (doc.getElementById(id) || {}).textContent || '').join(' ');
+    return (own.trim() || f.getAttribute('aria-label') || by || f.placeholder || f.title || f.name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  };
+  // The fields that go with this one: its form, or else the smallest block around it holding other fields
+  // (never the whole page, so a search box with no form still gets Enter).
+  const group = (f) => {
+    if (f.form) return [...f.form.elements];
+    let s = f.parentElement;
+    while (s && s !== doc.body && s.querySelectorAll('input,select,textarea').length < 2) s = s.parentElement;
+    return s && s !== doc.body && s !== doc.documentElement ? [...s.querySelectorAll('input,select,textarea')] : [f];
+  };
+  const later = (f) => {
+    const all = group(f).filter((g) => g === f || usable(g));
+    return all.slice(all.indexOf(f) + 1).filter(empty);
+  };
+  const about = (f) => ({ field: !!f, frame: !f && !!el && el.tagName === 'IFRAME', label: label(f), password: !!f && f.type === 'password' });
+  if (step === 'next') {
+    const from = window.__ttuTypedInto;
+    window.__ttuTypedInto = null;
+    if (!field) return { ...about(null), key: el && el.tagName === 'IFRAME' ? 'Tab' : 'Enter' };
+    // Still empty: the text didn't go in, or the page moved on to an empty field by itself. Leave it.
+    if (empty(field)) return { ...about(field), key: '', moved: field !== from };
+    const next = later(field)[0];
+    if (next) {
+      next.focus();
+      if (next.scrollIntoView) next.scrollIntoView({ block: 'center' });
+      return { ...about(next), key: '', moved: true };
+    }
+    return { ...about(field), key: field.tagName === 'TEXTAREA' ? '' : 'Enter' };
+  }
+  if (step === 'mark') window.__ttuTypedInto = field;
+  const next = field ? later(field)[0] : null;
+  return { ...about(field), next: next ? label(next) || 'the next field' : '', enter: !!field && !next && field.tagName !== 'TEXTAREA' };
+}
+
+async function inPage(box, step) {
+  const r = await call(box, 'Runtime.evaluate', { expression: `(${pageField})(${JSON.stringify(step)})`, returnByValue: true });
+  const v = r?.result?.value;
+  return v && typeof v === 'object' ? v : null;
+}
+
+// The line under the box: which field in the page Send fills, and where it goes after.
+export function hintText(f) {
+  if (!f) return 'Tap a field in the browser, then type or paste here.';
+  if (f.frame) return 'Goes into the field you tapped. Send then moves on with Tab.';
+  if (!f.field) return 'Tap a field in the browser first, then type or paste here.';
+  const into = f.label ? `Goes into \u201c${f.label}\u201d.` : 'Goes into the field you tapped.';
+  if (f.next) return `${into} Send then moves to \u201c${f.next}\u201d.`;
+  if (f.enter) return `${into} Send then presses Enter.`;
+  return into;
+}
+
+function showField(form, f) {
+  form.elements.lbt.type = f?.password ? 'password' : 'text';
+  form.elements.lbt.enterKeyHint = f?.next ? 'next' : 'send';
+  const hint = form.querySelector('[data-lb-hint]');
+  if (hint) hint.textContent = hintText(f);
+}
+
 function failed(form, ok) {
   form.querySelector('.warn')?.remove();
   if (!ok) form.insertAdjacentHTML('beforeend', '<p class="warn">Couldn\'t reach the browser. Try again.</p>');
 }
 
-// Hide the typed text while the page's field is a password field.
+// Ask the page which field is focused: the line under the box names it, and a password field hides the typed text.
 async function matchField(form) {
-  const box = form.closest('[data-live-browser]');
-  const input = form.elements.lbt;
   try {
-    const r = await call(box, 'Runtime.evaluate', { expression: '(document.activeElement && document.activeElement.type) || ""', returnByValue: true });
-    input.type = r?.result?.value === 'password' ? 'password' : 'text';
+    const f = await inPage(form.closest('[data-live-browser]'), 'look');
+    if (f) showField(form, f);
   } catch {
     // Keep it as it is; sending will say if the browser can't be reached.
   }
@@ -126,11 +221,21 @@ export function initLiveType() {
     const input = form.elements.lbt;
     const text = input.value;
     try {
-      if (text) await call(box, 'Input.insertText', { text });
-      await press(box, 'Enter');
-      input.value = '';
+      let f = null;
+      if (text) {
+        await inPage(box, 'mark').catch(() => null);
+        await call(box, 'Input.insertText', { text });
+        input.value = '';
+        // Can't tell where it went: Tab never submits a form, Enter might.
+        f = (await inPage(box, 'next').catch(() => null)) || { key: 'Tab' };
+        if (f.key) await press(box, f.key);
+      } else {
+        // An empty Send presses Enter, e.g. to submit a form whose last box is optional.
+        await press(box, 'Enter');
+      }
       failed(form, true);
-      setTimeout(() => matchField(form), 1200);
+      if (f?.moved) await matchField(form);
+      else setTimeout(() => matchField(form), 1200);
     } catch {
       sockets.delete(box);
       failed(form, false);
