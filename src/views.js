@@ -481,13 +481,15 @@ const xMark = '<span class="x" aria-hidden="true">×</span>';
 function sideTags(nav, filter, page = '') {
   const active = filter.active.map((t) => t.slug);
   const { shown, rest } = tagGroups(nav.tags, active);
+  // A member can't open a workspace's page (admins only), so for them a workspace filters the list like any tag.
+  const member = nav.role === 'member';
   const item = (t) => {
     // A workspace opens its own page; its tasks are the Tasks tab there.
-    if (t.kind === 'brand') return `<a href="/w/${esc(t.slug)}" class="nav-item tag-item ws-item${page === `ws:${t.slug}` ? ' on' : ''}">${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag[t.slug], t.slug)}</a>`;
+    if (t.kind === 'brand' && !member) return `<a href="/w/${esc(t.slug)}" class="nav-item tag-item ws-item${page === `ws:${t.slug}` ? ' on' : ''}">${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag[t.slug], t.slug)}</a>`;
     const on = active.includes(t.slug);
     return `<a href="${withQuery(filter.base, toggled(active, t.slug))}" class="nav-item tag-item${on ? ' on' : ''}"${on ? ` title="Remove the ${esc(t.name)} filter"` : ''}>${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag[t.slug], t.slug)}${on ? xMark : ''}</a>`;
   };
-  const group = `<a href="/w/group" class="nav-item tag-item ws-item${page === 'ws:group' ? ' on' : ''}">${workspaceIcon(WS_GROUP_KEY)}<span class="nav-label">Group</span></a>`;
+  const group = member ? '' : `<a href="/w/group" class="nav-item tag-item ws-item${page === 'ws:group' ? ' on' : ''}">${workspaceIcon(WS_GROUP_KEY)}<span class="nav-label">Group</span></a>`;
   const section = (kind, list) => (list.length ? `<div class="side-h">${KIND_LABELS[kind]}</div><nav class="side-nav">${kind === 'brand' ? group : ''}${list.map(item).join('')}</nav>` : '');
   const groups = ['brand', 'work', 'ref'].map((k) => section(k, shown.filter((t) => t.kind === k))).join('');
   const more = rest.length
@@ -1407,7 +1409,9 @@ const drawerBar = (label, icon, sub = '') =>
   `<button type="button" class="drawer-bar" data-drawer="open" aria-expanded="false">${icon}<span class="drawer-line"><b>${esc(label)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span><span class="drawer-go">Open${I.chevron}</span></button>`;
 export const hasDrawer = (t) => t.status === 'review' || isDecision(t);
 
-export function taskTop(t, { running, options, hasFiles = false, back = '/', usage = null, slot = null, workers = [], resolve = null, people = null, shown = null }) {
+// member: the viewer is a member, who can't pause, delay, reprioritise or start a task's run (the server refuses them),
+// so those controls aren't shown to them.
+export function taskTop(t, { running, options, hasFiles = false, back = '/', usage = null, slot = null, workers = [], resolve = null, people = null, shown = null, member = false }) {
   const dFiles = decisionFiles(t, resolve);
   const line = t.status === 'needs_you' ? t.needs : t.status === 'done' ? t.result || t.summary : doneExceptLine(t) || t.summary;
   const full = [
@@ -1442,10 +1446,10 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${peopleRow(t, people)}
   ${personMove(t, people)}
   ${progressPane(t)}
-  ${pauseForm(t)}
+  ${member ? '' : pauseForm(t)}
   ${grantsRow(t)}
   ${keyAskRow(t)}
-  ${slotRow(t, slot)}
+  ${member ? '' : slotRow(t, slot)}
   ${t.status === 'done' ? '' : workerStrip(t.ref, workers)}
   ${
     t.status === 'review'
@@ -1891,11 +1895,11 @@ export function queueHtml(queued, { running = false, resolve = null, held = [], 
 
 // The task fills the screen: pinned header, a thread that opens at its latest
 // message (bottom-anchored scroll), and the composer.
-export function taskDetail({ task, running, going = 0, options, queued, mayChange = null, held = [], later = [], items, labelling, error, retry = false, workers = [], checks = [], resolve = null, requestFiles = [], hasFiles = false, back = '/', top = null, chat = false, usage = null, slot = null, people = null, calls = '', shown = null }) {
+export function taskDetail({ task, running, going = 0, options, queued, mayChange = null, held = [], later = [], items, labelling, error, retry = false, workers = [], checks = [], resolve = null, requestFiles = [], hasFiles = false, back = '/', top = null, chat = false, usage = null, slot = null, people = null, calls = '', shown = null, member = false }) {
   // A task a person works: its box writes on the task, not to the agent.
   const toWho = people?.worker?.type === 'person' ? (people.isWorker ? `Write to ${people.owner?.label || 'the owner'}` : `Write to ${people.worker.name}`) : `Message ${names.assistant}`;
   return `<div class="task${isDecision(task) ? ' has-decision' : ''}${chat ? ' chatview' : ''}" data-task-root data-ref="${esc(task.ref)}">
-  <header class="task-top" data-part="top">${top ?? taskTop(task, { running, options, hasFiles, back, usage, slot, workers, resolve, people, shown })}</header>
+  <header class="task-top" data-part="top">${top ?? taskTop(task, { running, options, hasFiles, back, usage, slot, workers, resolve, people, shown, member })}</header>
 ${hasDrawer(task) ? `  <script${nonceAttr()}>try{var r=document.currentScript.parentNode,b=r.querySelector('.decide-box[data-drawer-key]');if(b&&matchMedia('(max-width: 1099px)').matches&&localStorage.getItem('drawer-shut:'+r.dataset.ref)!==b.dataset.drawerKey)r.classList.add('drawer-open')}catch(e){}</script>\n` : ''}  <div class="qrun" data-qrun hidden><span class="qrun-l" role="status"><span class="qrun-done" data-qrun-done hidden>${I.done}<span>Done here</span></span><span class="qrun-n" data-qrun-n></span></span><button type="button" class="btn link" data-skip>Skip for now ${I.chevron}</button><button type="button" class="btn link" data-next hidden><span data-next-l>Next</span> ${I.chevron}</button></div>
   <div class="task-scroll" data-scroll><div class="task-flow">
     <p class="warn" data-part="err"${error ? '' : ' hidden'}${error && retry ? ' data-retry' : ''}>${esc(error || '')}</p>
@@ -2458,8 +2462,8 @@ export function peoplePage({ people, agents, brands, processes, functions, me, e
   <p class="set-note">Who each workspace's new tasks go to is on the <a href="/admin/new-tasks">New tasks</a> tab.</p>`;
 }
 
-export function notFound(what) {
-  return `<div class="widepage notfound"><h1 class="headline">Not found</h1><p class="empty">${esc(what)}</p><p><a class="btn secondary" href="/">Back to Tasks</a></p></div>`;
+export function notFound(what, heading = 'Not found') {
+  return `<div class="widepage notfound"><h1 class="headline">${esc(heading)}</h1><p class="empty">${esc(what)}</p><p><a class="btn secondary" href="/">Back to Tasks</a></p></div>`;
 }
 
 // The app's own errors, grouped: new ones first, then the rest folded.
