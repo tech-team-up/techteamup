@@ -1350,6 +1350,7 @@ body.viewing .fbt-tab { display: none !important; }
 .live-browser .lb-type input { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font-size: 16px; }
 .live-browser .lb-type .btn { flex: none; padding: 8px 12px; }
 .live-browser .lb-type .warn { flex-basis: 100%; margin: 0; }
+.live-browser .lb-type .lb-hint { flex-basis: 100%; order: 1; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
 @media (hover: hover) and (pointer: fine) { .live-browser .lb-type { display: none; } }
 /* Standing approvals: what is approved without asking again, with its Stop. */
 .grant-row { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 12px; min-width: 0; }
