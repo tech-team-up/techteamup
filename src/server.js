@@ -3106,7 +3106,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (task ? !canSee(db, req.user || viewer(), task) : req.user && !isAdmin(req.user)) return { k: null, task: null };
     return { k, task };
   };
-  const keyPage = (res, opts, status = 200) => res.status(status).set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer').type('html').send(v.layout({ nav: nav(), title: 'Give your agent a key', page: 'wide', wide: v.keyAskPage({ configured: keyAsks.configured(), ...opts }) }));
+  const keyPage = (res, opts, status = 200) => res.status(status).set('Cache-Control', 'no-store').type('html').send(v.layout({ nav: nav(), title: 'Give your agent a key', page: 'wide', wide: v.keyAskPage({ configured: keyAsks.configured(), ...opts }) }));
   app.get('/keys/:id', (req, res) => {
     const { k, task } = keyAskFor(req);
     if (!k) return refuse(req, res, 'No such key request.', 404);

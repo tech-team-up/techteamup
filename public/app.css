@@ -1349,6 +1349,9 @@ body.viewing .fbt-tab { display: none !important; }
 .grant-text .gseg { white-space: nowrap; }
 .grant-text .gseg:first-child { white-space: normal; overflow-wrap: anywhere; }
 .grant-text svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* A key the agent asked for: the button keeps its label on one line beside the wrapping text. */
+.key-ask { align-items: center; margin-bottom: 16px; }
+.key-ask .btn { flex: none; white-space: nowrap; }
 .grant-row .btn.link { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 4px 6px; border: 0; background: none; color: var(--link); font-weight: 600; cursor: pointer; }
 .row-line.paused { color: var(--muted); }
 @media (max-width: 1099px) { .pause .btn.link, .pause .delay > summary, .pause .delay-at input { min-height: 44px; } }
