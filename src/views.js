@@ -2695,7 +2695,9 @@ function aiSignIn(s) {
   return `<div class="ai-signin" data-signin-poll="${esc(s.id)}"><b>Signing in with ChatGPT</b>
     <ol class="ai-steps"><li>Open ChatGPT's sign-in page <a class="btn primary" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open ChatGPT</a></li>
     <li>Sign in to the ChatGPT account ${esc(names.assistant)} should use, and enter this code:<div class="ai-code">${copyBox(s.code)}</div></li></ol>
-    <p class="set-note" role="status">Waiting for you to sign in. This page carries on by itself.</p>${cancel}</div>`;
+    <p class="set-note" role="status">Waiting for you to sign in. This page carries on by itself.</p>
+    <details class="ai-key"><summary>ChatGPT says to contact your workspace admin?</summary>
+      <p class="set-note">Your company's ChatGPT has sign-in by code switched off. Its owner can switch it on in <a href="https://chatgpt.com/admin/settings" target="_blank" rel="noopener noreferrer">ChatGPT's workspace settings</a>. Look for <b>Enable device code authentication for Codex CLI</b> on the General page, or under Codex Local in Permissions &amp; roles. Then enter the code above again, or cancel and start again if it has run out.</p></details>${cancel}</div>`;
 }
 // Memory (aiaccounts.js memory*): what the agent's memory runs on, and its own ChatGPT sign-in, which
 // ends with the person pasting back the address OpenAI sent their browser to.
@@ -2721,8 +2723,8 @@ function aiMemory(memory, { claude, codex, apiKeyClaude }) {
   } else {
     const button = (cls) => `<form method="post" action="/admin/ai-accounts/memory/connect" class="set-acts"><button class="btn ${cls}">Connect ChatGPT for memory</button></form>`;
     if (memory.state === 'anthropic') body = `<p class="set-note">Memory runs on your Anthropic API key.${codex ? ' Connecting ChatGPT for memory uses your ChatGPT plan instead.' : ''}</p>${codex ? button('secondary') : ''}`;
-    else if (codex) body = `<p class="set-note">${who} saves what it learns but can't recall it in later tasks until memory is connected.</p>${button('primary')}`;
-    else body = `<p class="set-note">${who} saves what it learns but can't recall it in later tasks. Memory needs an Anthropic API key or ChatGPT: ${claude ? 'add an Anthropic API key under Claude, or sign in with ChatGPT above' : 'sign in with ChatGPT above, or add an Anthropic API key under Claude'}.</p>`;
+    // Memory's sign-in is an ordinary browser one, so it works where the agent's sign-in by code is blocked.
+    else body = `<p class="set-note">${who} saves what it learns but can't recall it in later tasks until memory is connected.${codex ? '' : ` It can use your ChatGPT plan${claude ? ', or an Anthropic API key added under Claude' : ' or an Anthropic API key'}.`}</p>${button(claude || codex ? 'primary' : 'secondary')}`;
   }
   // The general line only where it holds, never beside 'can't recall'.
   return `<section class="set-card" id="memory"><div class="ai-head"><h2 class="sec-h">Memory</h2>${pill}</div>${body}${s || memory.state !== 'none' ? about : ''}</section>`;

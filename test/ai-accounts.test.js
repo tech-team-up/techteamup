@@ -129,6 +129,10 @@ test('ChatGPT: the device code is shown and the sign-in finishes by itself', asy
   assert.match(page, /https:\/\/auth\.openai\.com\/codex\/device/);
   assert.match(page, /G5LM-XV25A/);
   assert.match(page, /data-signin-poll/);
+  // A company's ChatGPT can refuse sign-in by code: the page names the switch and links to it.
+  assert.match(page, /contact your workspace admin/);
+  assert.match(page, /https:\/\/chatgpt\.com\/admin\/settings/);
+  assert.match(page, /Enable device code authentication for Codex CLI/);
   let state = 'waiting';
   for (let i = 0; i < 40 && state === 'waiting'; i++) {
     await new Promise((x) => setTimeout(x, 100));
