@@ -1,4 +1,4 @@
-/* global document, getComputedStyle, scrollY */
+/* global document, getComputedStyle */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -105,7 +105,7 @@ test('a box of a few lines has a drag handle; a code or an address has none', ()
   assert.ok(copyBox('x'.repeat(400)).includes('copy-grip'), 'one long paragraph gets one too');
 });
 
-test('drag the handle to resize the email box, on a desktop and with a finger on a phone', { timeout: 120000 }, async (t) => {
+test('drag the handle to resize the email box on a desktop; a phone shows it in full', { timeout: 120000 }, async (t) => {
   const grip = fs.readFileSync(path.join(root, 'public/copygrip.js'), 'utf8');
   const ctx = `Email ready.\n\n\`\`\`Long one\n${LONG}\n\`\`\`\n\nThen:\n\n\`\`\`Email to Sam\n${EMAIL}\n\`\`\``;
   const task = { ref: 'HC-2', title: 'Send Sam the link', status: 'needs_you', needs: 'Send Sam the link?', summary: 'Report amended.', context: ctx, tags: [], priority: 'normal', updated_at: Date.now() };
@@ -164,22 +164,11 @@ test('drag the handle to resize the email box, on a desktop and with a finger on
   await handle.click();
   assert.equal(await page.evaluate(() => document.querySelector('.context').className), was);
 
-  // Phone (Pixel 9 Pro XL size, touch): a finger drag on the handle resizes, the page doesn't scroll.
+  // Phone (Pixel 9 Pro XL size, touch): no box inside the card scrolls on its own, so the email
+  // shows in full and its handle is not shown (a thumb swipe on it moves the card instead; see
+  // phone-card-scroll-browser.test.js).
   const phone = await open({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
-  [long] = await sizes(phone);
-  assert.ok(long.h > 200 && long.h < 460, `phone opens about 12 lines (${long.h})`);
-  const ph = phone.locator('.copybox').nth(0).locator('.copy-grip');
-  await ph.scrollIntoViewIfNeeded();
-  b = await ph.boundingBox();
-  assert.ok(b.height >= 31, `handle is big enough for a finger (${b.height})`);
-  const cdp = await phone.context().newCDPSession(phone);
-  const x = b.x + b.width / 2;
-  const y0 = b.y + b.height / 2;
-  const scroll0 = await phone.evaluate(() => scrollY);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
-  for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y0 + i * 15 }] });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  const ph2 = (await sizes(phone))[0].h;
-  assert.ok(Math.abs(ph2 - (long.h + 150)) < 6, `finger dragged it 150px taller (${long.h} -> ${ph2})`);
-  assert.equal(await phone.evaluate(() => scrollY), scroll0, 'the page did not scroll under the finger');
+  const [plong, pemail] = await sizes(phone);
+  assert.ok(plong.full && pemail.full, `a phone shows each email in full (${plong.h})`);
+  assert.equal(await phone.locator('.copy-grip').evaluateAll((els) => els.filter((e) => e.getClientRects().length).length), 0, 'no handle on a touch screen');
 });

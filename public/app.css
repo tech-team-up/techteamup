@@ -1795,8 +1795,9 @@ body.viewing .fbt-tab { display: none !important; }
 .copy-btn:hover { border-color: var(--muted); }
 .copy-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .copy-btn.done { color: var(--primary); border-color: var(--primary); }
-/* Its height is a most: about 16 lines (12 on a phone), or whatever the owner last dragged it to
-   (--copy-h, one setting for every copy box); a shorter text shows in full. */
+/* Its height is a most: about 16 lines (12 on a narrow screen), or whatever the owner last dragged it to
+   (--copy-h, one setting for every copy box); a shorter text shows in full. On a touch screen it shows
+   in full (see the end of this file). */
 .copy-text { margin: 0; padding: 10px 12px; max-height: var(--copy-h, min(calc(24em + 20px), 60vh)); overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; word-break: break-word; font: 13.5px/1.5 var(--mono); color: var(--ink); user-select: text; }
 @media (max-width: 1099px) { .copy-text { max-height: var(--copy-h, min(calc(18em + 20px), 50vh)); } }
 /* The handle under a longer box: drag it (mouse or finger) to make the box taller or shorter. */
@@ -2816,6 +2817,8 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .task:not(.drawer-open) > .task-top:has(.decide-box[data-drawer-key]) > :is(.pause:not(.is-paused), .slot-row) { display: none; }
   /* Open, the drawer has the room: the card's context shows in full, no Show all. */
   .task.drawer-open .task-top:not(:has(> .live-browser[open])) .decide-card .context .ctx-body { display: block; -webkit-line-clamp: unset; line-clamp: none; max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  /* The box itself stops being a scroll container too, or it catches a thumb swipe and the card stays put. */
+  .task.drawer-open .task-top:not(:has(> .live-browser[open])) .decide-card .context { overflow: visible; overscroll-behavior: auto; }
   .task.drawer-open .task-top:not(:has(> .live-browser[open])) .decide-card .context + .ctx-toggle { display: none; }
   /* Questions with the drawer folded: the conversation and its message box are back in reach. */
   .task:not(.drawer-open):has(> .task-top .qreply) > .task-top { position: static; max-height: none; box-shadow: none; }
@@ -2848,3 +2851,16 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .ai-code .copy-text { font-size: 26px; font-weight: 600; letter-spacing: 0.12em; text-align: center; padding: 12px; }
 .ai-key summary { cursor: pointer; }
 .ai-key[open] summary { margin-bottom: 12px; }
+
+/* Touch screens: nothing inside a card scrolls on its own. The card (or the conversation) is the one
+   thing that scrolls, so a thumb swipe that starts on a long email, the opened earlier summaries or a
+   card's full context moves the card instead of getting caught in a box inside it. The email shows in
+   full (Copy still copies all of it), so the drag handle that sized its inner scroll is not shown. A box
+   that keeps overscroll-behavior: contain swallows the swipe even when it has nothing to scroll. */
+@media (pointer: coarse) {
+  .copy-text { max-height: none; overflow: visible; overscroll-behavior: auto; }
+  .copy-grip { display: none; }
+  .sum-log ol { max-height: none; overflow: visible; }
+  .task-top .context { overscroll-behavior: auto; }
+  .task-top :is(.decide-card, .note-card) .context.all .ctx-body { max-height: none; overflow: visible; overscroll-behavior: auto; }
+}
