@@ -197,6 +197,14 @@ for (const [label, viewport] of [['desktop', { width: 1440, height: 900 }], ['ph
       assert.equal(await page.evaluate(() => window.__same), 1, `${how}: the task was not reloaded`);
       assert.ok(await page.locator('[data-part="thread"]').isVisible(), `${how}: the chat is there`);
     };
+    // On a phone the decision card opens as a drawer over the task: fold it to use the chat, open it for the card's files.
+    const fold = async () => {
+      if (await page.locator('.task > .drawer-close').isVisible()) await page.locator('.task > .drawer-close').click();
+    };
+    const unfold = async () => {
+      if (await page.locator('.task-top .drawer-bar').isVisible()) await page.locator('.task-top .drawer-bar').click();
+    };
+    await fold();
 
     // 1. From the chat: the chip in the reply; Back button.
     await page.locator(`[data-part="thread"] .fchip[data-fid="${a.id}"]`).click();
@@ -209,9 +217,12 @@ for (const [label, viewport] of [['desktop', { width: 1440, height: 900 }], ['ph
     await stillHere('Back button');
 
     // 2. The phone's / browser's Back.
+    await unfold();
     await page.locator(`.decide-files [data-fid="${b.id}"]`).click();
     await viewer.waitFor();
     await page.goBack();
+    await viewer.waitFor({ state: 'detached' });
+    await fold();
     await stillHere('browser Back');
 
     // 3. Esc (desktop) or a swipe down (phone).

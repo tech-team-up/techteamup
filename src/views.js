@@ -1388,6 +1388,20 @@ function progressPane(t) {
   return e ? progressBox(e, `${esc(progressWhy(e))} <a href="/admin/estimates">How accurate these are</a>`) : '';
 }
 
+// Phones: a review or decision card is a drawer over the task. Open, the task's header covers the screen
+// with the whole card; folded, the card is one bar above the conversation, so the history and the message
+// box are a tap away (public/task.js opens it the first time a card shows and remembers a close per card).
+// Desktop shows the card as before: the bar and the close button are hidden there.
+const keyHash = (s) => {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+};
+export const drawerKey = (t) => keyHash([t.status, t.needs, t.action, t.result, t.purpose].map((x) => x || '').join('\u0001'));
+const drawerBar = (label, icon, sub = '') =>
+  `<button type="button" class="drawer-bar" data-drawer="open" aria-expanded="false">${icon}<span class="drawer-line"><b>${esc(label)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span><span class="drawer-go">Open${I.chevron}</span></button>`;
+export const hasDrawer = (t) => t.status === 'review' || isDecision(t);
+
 export function taskTop(t, { running, options, hasFiles = false, back = '/', usage = null, slot = null, workers = [], resolve = null, people = null, shown = null }) {
   const dFiles = decisionFiles(t, resolve);
   const line = t.status === 'needs_you' ? t.needs : t.status === 'done' ? t.result || t.summary : doneExceptLine(t) || t.summary;
@@ -1431,10 +1445,10 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${
     t.status === 'review'
       ? // Ready for review: the summary, what it was for and the result (first lines; Show all), then Approve / Not done.
-        `<div class="decide-box k-review"><section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${reviewForm(t)}${snoozeForm(t)}</div>`
+        `<div class="decide-box k-review" data-drawer-key="${drawerKey(t)}">${drawerBar('Ready for your review', I.done, plainText(t.summary || ''))}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${reviewForm(t)}${snoozeForm(t)}</div>`
       : isDecision(t)
       ? // A decision: what's needed, the summary, the context (long context shows its first lines), then the answers.
-        `<div class="decide-box k-needs_you">${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${richText(t.needs, resolve)}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${answerForm(t, options)}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
+        `<div class="decide-box k-needs_you" data-drawer-key="${drawerKey(t)}">${drawerBar(plainText(t.needs || ''), I.alert, qMode(t) ? 'Questions for you' : '')}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${richText(t.needs, resolve)}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${answerForm(t, options)}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
       : `${t.status === 'needs_you' && options.length ? '<div class="decide-box k-needs_you">' : ''}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
   ${t.status === 'needs_you' && options.length ? `${dFiles}${answerForm(t, options)}${snoozeForm(t)}</div>` : ''}${noteCard(t, shown, resolve)}`
   }${t.status === 'needs_you' && !isDecision(t) && !options.length ? snoozeForm(t) : ''}
@@ -1877,7 +1891,7 @@ export function taskDetail({ task, running, going = 0, options, queued, mayChang
   const toWho = people?.worker?.type === 'person' ? (people.isWorker ? `Write to ${people.owner?.label || 'the owner'}` : `Write to ${people.worker.name}`) : `Message ${names.assistant}`;
   return `<div class="task${isDecision(task) ? ' has-decision' : ''}${chat ? ' chatview' : ''}" data-task-root data-ref="${esc(task.ref)}">
   <header class="task-top" data-part="top">${top ?? taskTop(task, { running, options, hasFiles, back, usage, slot, workers, resolve, people, shown })}</header>
-  <div class="qrun" data-qrun hidden><span class="qrun-l" role="status"><span class="qrun-done" data-qrun-done hidden>${I.done}<span>Done here</span></span><span class="qrun-n" data-qrun-n></span></span><button type="button" class="btn link" data-skip>Skip for now ${I.chevron}</button><button type="button" class="btn link" data-next hidden><span data-next-l>Next</span> ${I.chevron}</button></div>
+${hasDrawer(task) ? `  <script${nonceAttr()}>try{var r=document.currentScript.parentNode,b=r.querySelector('.decide-box[data-drawer-key]');if(b&&matchMedia('(max-width: 1099px)').matches&&localStorage.getItem('drawer-shut:'+r.dataset.ref)!==b.dataset.drawerKey)r.classList.add('drawer-open')}catch(e){}</script>\n` : ''}  <div class="qrun" data-qrun hidden><span class="qrun-l" role="status"><span class="qrun-done" data-qrun-done hidden>${I.done}<span>Done here</span></span><span class="qrun-n" data-qrun-n></span></span><button type="button" class="btn link" data-skip>Skip for now ${I.chevron}</button><button type="button" class="btn link" data-next hidden><span data-next-l>Next</span> ${I.chevron}</button></div>
   <div class="task-scroll" data-scroll><div class="task-flow">
     <p class="warn" data-part="err"${error ? '' : ' hidden'}${error && retry ? ' data-retry' : ''}>${esc(error || '')}</p>
     <ol class="thread" data-part="thread"${labelling ? ' data-labelling' : ''}>${threadHtml(items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles, ref: task.ref, workers, checks, resolve, going, calls })}</ol>
@@ -1887,6 +1901,7 @@ export function taskDetail({ task, running, going = 0, options, queued, mayChang
     <ol class="thread" data-part="later">${laterHtml(later)}</ol>
   </div></div>
   <div class="jump-wrap"><button type="button" class="jump" hidden>Jump to latest ${I.chevron}</button></div>
+  <button type="button" class="drawer-close" data-drawer="close">${I.chevron}<span>Close</span></button>
   <form class="composer" method="post" action="/t/${esc(task.ref)}/message">
     <div class="attach-list" data-viewer-scope hidden></div>
     <label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/t/${esc(task.ref)}/upload"></label>

@@ -66,7 +66,7 @@ test('the copy box sits inside the decision card, its button in view, at every w
   const browser = await chromium.launch({ executablePath: CHROME });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1200, height: 1000 } });
-  await page.setContent(`<!doctype html><html><head><style>${css}</style></head><body class="p-task"><main class="task"><div class="task-top">${taskTop(task, { running: false, options: [] })}</div></main></body></html>`);
+  await page.setContent(`<!doctype html><html><head><style>${css}</style></head><body class="p-task"><main class="task drawer-open"><div class="task-top">${taskTop(task, { running: false, options: [] })}</div></main></body></html>`);
   await page.evaluate(() => document.querySelectorAll('.context').forEach((c) => c.classList.add('all')));
   const faults = [];
   for (const w of [320, 360, 390, 412, 768, 1024, 1440, 2048]) {
@@ -109,7 +109,7 @@ test('drag the handle to resize the email box, on a desktop and with a finger on
   const grip = fs.readFileSync(path.join(root, 'public/copygrip.js'), 'utf8');
   const ctx = `Email ready.\n\n\`\`\`Long one\n${LONG}\n\`\`\`\n\nThen:\n\n\`\`\`Email to Sam\n${EMAIL}\n\`\`\``;
   const task = { ref: 'HC-2', title: 'Send Sam the link', status: 'needs_you', needs: 'Send Sam the link?', summary: 'Report amended.', context: ctx, tags: [], priority: 'normal', updated_at: Date.now() };
-  const html = `<!doctype html><html><head><meta charset="utf-8">${themeBoot().replace(/ nonce="[^"]*"/, '')}<style>${css}</style></head><body class="p-task"><main class="task"><div class="task-top">${taskTop(task, { running: false, options: [] })}</div></main><script type="module">${grip}\ninitCopyGrip();</script></body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8">${themeBoot().replace(/ nonce="[^"]*"/, '')}<style>${css}</style></head><body class="p-task"><main class="task drawer-open"><div class="task-top">${taskTop(task, { running: false, options: [] })}</div></main><script type="module">${grip}\ninitCopyGrip();</script></body></html>`;
   const browser = await chromium.launch({ executablePath: CHROME });
   t.after(() => browser.close());
   const open = async (opts) => {
