@@ -25,6 +25,7 @@ import { QUESTIONS_SCHEMA } from './questions.js';
 import { setupShown } from './shown.js';
 import { setupEstimates } from './estimates.js';
 import { URGENT_SCHEMA, urgentCount } from './urgent.js';
+import { KEYS_SCHEMA } from './keyasks.js';
 import { TOKEN_SCHEMA } from './tokens.js';
 
 // review = the assistant thinks it is finished and the owner checks it: Approve makes it Done,
@@ -353,6 +354,7 @@ export function openDb(file) {
   db.exec(ERRORS_SCHEMA);
   db.exec(QUESTIONS_SCHEMA);
   db.exec(URGENT_SCHEMA); // urgent requests: codes and confirmations the owner gives right now
+  db.exec(KEYS_SCHEMA); // keys the agent asked for: names only, never values (keyasks.js)
   db.exec(TOKEN_SCHEMA); // token usage per model call (tokens.js)
   // Columns added after the first release.
   const addColumn = (table, name, def) => {

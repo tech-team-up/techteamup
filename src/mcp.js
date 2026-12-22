@@ -143,7 +143,7 @@ const typeTags = (db, typeId) => parseTags(db.prepare(`SELECT ${TYPE_TAGS_SQL} A
 // Tools a member's run never uses: they act on the whole account (an admin's in the app).
 export const ACCOUNT_TOOLS = new Set(['estimates_report', 'tag_set', 'work_hold', 'task_review_open', 'feedback_list', 'feedback_mark_reviewed', 'errors_list', 'errors_mark', 'task_type_set', 'projects_list', 'project_set', 'project_date', 'strategy_get', 'strategy_set', 'rule_set', 'goal_set', 'scorecard_set', 'processes_list', 'process_set', 'process_link', 'process_run']);
 // Tools on one task (ref): only one the member can see.
-const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask']);
+const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'key_request']);
 const RUN_ARG = z.string().optional().describe('The run key, when this run\'s rules give one: pass it on every call of that run.');
 
 // Checks a call made with a member's run key before it runs. Throws the refusal.
@@ -183,7 +183,7 @@ export function memberGate(db, name, scope, a = {}) {
   return viewer;
 }
 
-function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
+function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
   const server = new McpServer({ name: 'techteamup', version: '1.0.0' }, { instructions: filingRule() });
   // Every tool takes the run key (run). With one (or with a member run's key as the bearer) the
   // call acts with that member's access only; without, the account key's as before.
@@ -495,6 +495,29 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
     }));
   }
 
+  if (keyAsks) {
+    server.registerTool('key_request', {
+      description: `Ask for a key, token or password your work needs (an app or API token, an API key, a service password), so it is added to your own settings (environment) under name. A person types it on a secure page of its own: it goes straight into your settings, you are restarted to load it, and it is never shown to you, never stored in TechTeamUp and never passes through a task, note, card, chat or email. Never ask anyone to paste a key, token or password in chat, a message, a note or an email: always use this. After asking, set the task Needs you (needs = which key to add and where they find it; the task page shows an "Add it securely" button) and end your turn: once it is added the task gets a note and a new turn, and you read it from your environment as name (your terminal and tools get it only where your own setup passes it through). Returns {id, name, status, page}; status "open" until given. A one-time sign-in code sent to a phone is urgent_ask instead, and a website login is your own password vault's job. keys_list shows the names you already have.`,
+      inputSchema: {
+        ref: z.string().describe('The task the key is for'),
+        name: z.string().describe('The setting you read it from, capitals, digits and _, e.g. LINNWORKS_TOKEN or XERO_CLIENT_SECRET'),
+        label: z.string().describe('One short line the person sees: what it is and where they find it, e.g. "Your Linnworks application token (Linnworks > Apps > My applications)"'),
+        why: z.string().optional().describe('One line on what it is for, shown on the page'),
+      },
+    }, wrap('key_request', (a) => {
+      const t = getTask(db, a.ref);
+      if (!t) throw new Error(`No task ${a.ref}.`);
+      return keyAsks.pub(keyAsks.ask({ taskId: t.id, name: a.name, label: a.label, why: a.why }), t.ref);
+    }));
+    server.registerTool('keys_list', {
+      description: 'The keys already in your settings (names, what each is, when it was saved: never the values), and the key requests still waiting for someone. configured false means this install cannot hand keys to you yet.',
+      inputSchema: {},
+    }, wrap('keys_list', () => ({
+      configured: keyAsks.configured(),
+      keys: keyAsks.names().map((n) => ({ name: n.name, label: n.label, saved_at: new Date(n.set_at).toISOString() })),
+      waiting: keyAsks.openAll().map((k) => keyAsks.pub(k, k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null)),
+    })));
+  }
   if (urgent) {
     const ask = `Something only ${names.owner} can do in a minute or two: a sign-in or verification code sent to their phone or authenticator, approving a login prompt on their phone, confirming a step right now. It goes to the top of ${names.owner}'s Needs you on its own with a countdown and an instant push, and they answer it there (type the code, or tap an answer) without opening any task. Never put such a thing in task notes, a needs_you card or a chat.`;
     server.registerTool('urgent_ask', {
@@ -865,7 +888,7 @@ export function legacyCall(db, msg) {
 
 // Stateless Streamable-HTTP MCP endpoint: one server + transport per request.
 // agentOfKey: an added agent's own key -> its id (agentkeys.js); its calls are then that agent's (caller).
-export function mcpHandler({ db, tasks, workers, urgent = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
+export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
   log = logger;
   errorLog = errors;
   return async (req, res) => {
@@ -887,7 +910,7 @@ export function mcpHandler({ db, tasks, workers, urgent = null, adapter = null, 
       return;
     }
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
-    const server = buildServer({ db, tasks, workers, urgent, errors, adapter, bearerScope, caller });
+    const server = buildServer({ db, tasks, workers, urgent, keyAsks, errors, adapter, bearerScope, caller });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       transport.close();
