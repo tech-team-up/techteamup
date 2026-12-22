@@ -812,9 +812,14 @@ document.addEventListener('click', (e) => {
 // Phones: the keyboard coming up makes the page shorter, and the task's header (which scrolls in what
 // is left) can then hold a box being typed in (the live browser's type box) out of sight. Bring it back
 // into the header's view; the message box under the conversation is outside the header and left alone.
+// The box's own form comes with it when it fits (the live browser's line under its box says which field
+// the text goes into), else the box alone.
 addEventListener('resize', () => {
   const a = document.activeElement;
-  if (a?.matches?.('input, textarea') && a.closest('.task-top')) a.scrollIntoView({ block: 'nearest' });
+  const top = a?.matches?.('input, textarea') && a.closest('.task-top');
+  if (!top) return;
+  const form = a.closest('form');
+  (form && top.contains(form) && form.offsetHeight <= top.clientHeight ? form : a).scrollIntoView({ block: 'nearest' });
 });
 
 // Desktop: the sidebar folds to a slim strip (logo, Inbox, Routines, account) and back,
