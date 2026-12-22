@@ -23,7 +23,7 @@ function fakeDeliver({ fail = false } = {}) {
   fs.writeFileSync(script, `import fs from 'node:fs';
 let v = ''; process.stdin.on('data', (d) => (v += d)); process.stdin.on('end', () => {
   console.log('echoing ' + v); console.error('echoing ' + v);
-  fs.appendFileSync(${JSON.stringify(out)}, JSON.stringify({ action: process.argv[2], name: process.argv[3], value: v }) + '\\n');
+  fs.appendFileSync(${JSON.stringify(out)}, JSON.stringify({ action: process.argv[2], name: process.argv[3], value: v, home: process.env.HOME || null, secret: process.env.MCP_TOKEN || null }) + '\\n');
   process.exit(${fail ? 3 : 0});
 });`);
   return { argv: [process.execPath, script], got: () => (fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []) };
@@ -116,7 +116,7 @@ test('the agent asks on a task, a member who can see it gives the key, and only 
   const doneHtml = await done.text();
   assert.match(doneHtml, /has it/);
   assert.ok(!doneHtml.includes(KEY), 'the value is not on the page');
-  assert.deepEqual(a.deliver.got(), [{ action: 'set', name: 'LINNWORKS_TOKEN', value: `${KEY}\n` }]);
+  assert.deepEqual(a.deliver.got(), [{ action: 'set', name: 'LINNWORKS_TOKEN', value: `${KEY}\n`, home: process.env.HOME, secret: null }], 'the command gets HOME, never the app secrets');
 
   // Nowhere in the app: not its database (task, notes, conversation, request), not its log.
   assert.ok(!everything(a.db).includes(KEY), 'the value is in no table');

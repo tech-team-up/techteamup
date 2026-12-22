@@ -62,6 +62,10 @@ export function valueProblem(value) {
 // AGENT_KEYS_DELIVER as an argument list (split on spaces; no shell, so no quoting or expansion).
 export const deliverArgv = (s) => String(s ?? '').trim().split(/\s+/).filter(Boolean);
 
+// What the delivery command runs with: the app's own PATH, HOME and USER (a command may keep its
+// files under its owner's home), never the app's secrets or anything else from its environment.
+const deliverEnv = () => ({ PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', ...(process.env.HOME ? { HOME: process.env.HOME } : {}), ...(process.env.USER ? { USER: process.env.USER } : {}) });
+
 // Runs the delivery command. Only its exit status is used: its output is never read, so a command
 // that echoes its input can't leak the value into the app's log or a page.
 function runDeliver(argv, action, name, value, timeoutMs) {
@@ -74,7 +78,7 @@ function runDeliver(argv, action, name, value, timeoutMs) {
     };
     let child;
     try {
-      child = spawn(argv[0], [...argv.slice(1), action, name], { stdio: ['pipe', 'ignore', 'ignore'], env: { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' } });
+      child = spawn(argv[0], [...argv.slice(1), action, name], { stdio: ['pipe', 'ignore', 'ignore'], env: deliverEnv() });
     } catch (e) {
       return finish(false, `the delivery command could not start (${e.code || 'error'})`);
     }
