@@ -51,7 +51,7 @@ async function appWithTask(t) {
   const ref = (await tool('task_create', { brand: 'SYS', title: 'Sign in to the account', brief: 'brief' })).ref;
   await until(() => runs.length === 1, 10000);
   await tool('task_update', { ref, status: 'needs_you', needs: 'Type the password in the browser below, then tap Done.', options: ['Done', "Can't do it"], browser: LIVE });
-  return { port, ref };
+  return { port, ref, tool };
 }
 
 async function openPage(t, port, ref, viewport, mobile, onSocket) {
@@ -68,7 +68,7 @@ async function openPage(t, port, ref, viewport, mobile, onSocket) {
 }
 
 test('typing into the live browser from a phone', { timeout: 120000 }, async (t) => {
-  const { port, ref } = await appWithTask(t);
+  const { port, ref, tool } = await appWithTask(t);
   const sent = [];
   let urlSeen = '';
   const { page, errors } = await openPage(t, port, ref, { width: 412, height: 915 }, true, (ws) => {
@@ -91,6 +91,13 @@ test('typing into the live browser from a phone', { timeout: 120000 }, async (t)
   // Tapping the box asks the page what field is focused: a password field hides the typed text.
   await page.locator('input[name=lbt]').tap();
   await page.waitForFunction(() => document.querySelector('input[name=lbt]').type === 'password');
+  assert.equal(await page.locator('[data-lb-hint]').innerText(), 'Goes into \u201cPassword\u201d. Send then presses Enter.');
+
+  // A live update (the agent rewords the card) leaves the box as the page set it: a password field's
+  // text stays hidden and the line still names the field.
+  await tool('task_update', { ref, needs: 'Type the password in the browser below, then tap Done. Updated.' });
+  await page.waitForFunction(() => document.body.innerText.includes('then tap Done. Updated.'));
+  assert.equal(await page.locator('input[name=lbt]').getAttribute('type'), 'password');
   assert.equal(await page.locator('[data-lb-hint]').innerText(), 'Goes into \u201cPassword\u201d. Send then presses Enter.');
   assert.equal(urlSeen, 'wss://connect.euc1.browserbase.com/debug/s1/devtools/page/P1?t=tok', 'uses the live view link\'s own page connection');
 
