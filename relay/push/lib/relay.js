@@ -1,0 +1,381 @@
+// The TechTeamUp push relay: lets any TechTeamUp install (self-hosted or managed) send a phone
+// notification to the TechTeamUp store apps. Firebase Cloud Messaging and Apple Push Notification
+// service only take messages signed with the app publisher's own keys, so the relay holds those keys
+// and forwards. Runs as a Cloudflare Pages function (relay/push/README.md).
+//
+//   POST /v1/register   {app, platform: android|ios, token} -> 200 {pushKey}
+//   POST /v1/send       {pushKey, title, body, url, tag, badge?, data?} -> 202 {ok} | 410 gone | 429 | 400
+//   POST /v1/unregister {pushKey} -> 200 {ok}
+//   GET  /healthz       -> 200 {ok, fcm, apns}
+//
+// Nothing is stored. A pushKey is the device token sealed with AES-GCM under a key only the relay
+// holds, so only the relay can open it, nobody can make one for a token that did not register through
+// the relay, and the token itself is never handed back. The only state is a set of hourly counters
+// for the rate limits, keyed by a keyed hash (never the token or the message).
+//
+// Secrets (Pages > Settings > Variables, encrypted): RELAY_SECRET (any long random string),
+// FCM_SERVICE_ACCOUNT (service account JSON allowed to send FCM), APNS_KEY (the .p8 key), APNS_KEY_ID,
+// APNS_TEAM_ID. Plain: APPS (comma-separated app ids, default com.techteamup.app).
+
+export const LIMITS = { perKeyHour: 120, perIpHour: 3000 };
+export const ANDROID = { channel: 'alerts', icon: 'ic_stat_notify', color: '#07b2d0' };
+const DEFAULT_APPS = 'com.techteamup.app';
+const MAX_BODY_BYTES = 8192;
+const TTL_SECONDS = 86400;
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+export const b64url = (bytes) => {
+  let s = '';
+  for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+export const unb64url = (str) => {
+  const s = atob(String(str).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+};
+
+const json = (status, obj, extra = {}) => new Response(JSON.stringify(obj), {
+  status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...extra },
+});
+
+// ---- pushKeys ----------------------------------------------------------------------------------
+// Two keys derived from RELAY_SECRET: one seals (AES-GCM), one names a device (HMAC). The seal's IV is
+// the start of the device's HMAC, so the same token always gives the same pushKey (register is
+// idempotent) and an opened pushKey is checked against it as well as the GCM tag.
+const keyCache = new Map();
+async function keys(secret) {
+  if (!secret || String(secret).length < 32) throw new Error('RELAY_SECRET missing or shorter than 32 characters');
+  if (keyCache.has(secret)) return keyCache.get(secret);
+  const base = await crypto.subtle.importKey('raw', enc.encode(secret), 'HKDF', false, ['deriveKey']);
+  const derive = (info, alg, usages) => crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: enc.encode('ttu-push-relay'), info: enc.encode(info) }, base, alg, false, usages);
+  const k = {
+    seal: await derive('seal v1', { name: 'AES-GCM', length: 256 }, ['encrypt', 'decrypt']),
+    mac: await derive('mac v1', { name: 'HMAC', hash: 'SHA-256', length: 256 }, ['sign']),
+  };
+  keyCache.set(secret, k);
+  return k;
+}
+
+const PLATFORMS = { android: 'a', ios: 'i' };
+const PLATFORM_OF = { a: 'android', i: 'ios' };
+
+/** A device's name for rate limits and the pushKey's IV: HMAC(app, platform, token). */
+async function deviceMac(k, app, platform, token) {
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, enc.encode(`v1\n${app}\n${platform}\n${token}`)));
+}
+
+export async function makePushKey(secret, app, platform, token) {
+  const k = await keys(secret);
+  const iv = (await deviceMac(k, app, platform, token)).slice(0, 12);
+  const plain = enc.encode(`${PLATFORMS[platform]}\n${app}\n${token}`);
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode('ttu-push v1') }, k.seal, plain));
+  const out = new Uint8Array(12 + sealed.length);
+  out.set(iv); out.set(sealed, 12);
+  return `v1.${b64url(out)}`;
+}
+
+/** Opens a pushKey: {app, platform, token, device} or null when it was not made by this relay. */
+export async function openPushKey(secret, pushKey) {
+  if (typeof pushKey !== 'string' || !pushKey.startsWith('v1.') || pushKey.length > 6000) return null;
+  const k = await keys(secret);
+  let raw;
+  try { raw = unb64url(pushKey.slice(3)); } catch { return null; }
+  if (raw.length < 12 + 16 + 4) return null;
+  const iv = raw.slice(0, 12);
+  let plain;
+  try {
+    plain = dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: enc.encode('ttu-push v1') }, k.seal, raw.slice(12)));
+  } catch { return null; }
+  const [p, app, token] = plain.split('\n');
+  const platform = PLATFORM_OF[p];
+  if (!platform || !app || !token) return null;
+  const mac = await deviceMac(k, app, platform, token);
+  if (b64url(mac.slice(0, 12)) !== b64url(iv)) return null;
+  return { app, platform, token, device: b64url(mac.slice(12, 28)) };
+}
+
+// ---- input checks ------------------------------------------------------------------------------
+export function validToken(platform, token) {
+  if (typeof token !== 'string') return false;
+  if (platform === 'android') return /^[A-Za-z0-9_:-]{100,4096}$/.test(token);
+  if (platform === 'ios') return /^[0-9a-fA-F]{64,200}$/.test(token);
+  return false;
+}
+
+const apps = (env) => String(env.APPS || DEFAULT_APPS).split(',').map((s) => s.trim()).filter(Boolean);
+
+/** The notification from a send request, or a string saying what is wrong with it. */
+export function readMessage(b) {
+  const str = (v, max, name, { required = false } = {}) => {
+    if (v == null || v === '') { if (required) throw new Error(`${name} is required`); return ''; }
+    if (typeof v !== 'string') throw new Error(`${name} must be text`);
+    return v.length > max ? `${v.slice(0, max - 1)}…` : v;
+  };
+  try {
+    const m = {
+      title: str(b.title, 200, 'title', { required: true }),
+      body: str(b.body, 1000, 'body'),
+      url: str(b.url, 1000, 'url'),
+      tag: str(b.tag, 64, 'tag'),
+    };
+    if (m.url && (!m.url.startsWith('/') || m.url.startsWith('//') || /[\s\\]/.test(m.url))) throw new Error('url must be a path on your server, like /t/ABC-12');
+    if (m.tag && !/^[\w.:@-]+$/.test(m.tag)) throw new Error('tag may hold letters, digits and . _ : @ - only');
+    if (b.badge != null) {
+      if (!Number.isInteger(b.badge) || b.badge < 0 || b.badge > 99999) throw new Error('badge must be a whole number from 0 to 99999');
+      m.badge = b.badge;
+    }
+    m.data = {};
+    if (b.data != null) {
+      if (typeof b.data !== 'object' || Array.isArray(b.data)) throw new Error('data must be an object of text values');
+      const entries = Object.entries(b.data);
+      if (entries.length > 10) throw new Error('data may hold at most 10 keys');
+      for (const [key, val] of entries) {
+        if (!/^[a-z][a-z0-9_]{0,39}$/i.test(key) || RESERVED.has(key.toLowerCase()) || key.toLowerCase().startsWith('google') || key.toLowerCase().startsWith('gcm')) throw new Error(`data key "${key}" is not allowed`);
+        if (typeof val !== 'string' || val.length > 500) throw new Error(`data.${key} must be text of up to 500 characters`);
+        m.data[key] = val;
+      }
+    }
+    return m;
+  } catch (e) {
+    return e.message;
+  }
+}
+const RESERVED = new Set(['url', 'title', 'body', 'tag', 'badge', 'aps', 'from', 'message_type', 'collapse_key', 'notification', 'shell', 'actions', 'action_url']);
+
+// ---- what each platform receives -----------------------------------------------------------------
+/** FCM HTTP v1 message for an Android device (a notification the system draws; tap opens data.url). */
+export function fcmMessage(token, m) {
+  const data = { ...m.data };
+  if (m.url) data.url = m.url;
+  if (m.tag) data.tag = m.tag;
+  return {
+    message: {
+      token,
+      notification: { title: m.title, ...(m.body ? { body: m.body } : {}) },
+      data,
+      android: {
+        priority: 'HIGH',
+        ttl: `${TTL_SECONDS}s`,
+        ...(m.tag ? { collapse_key: m.tag } : {}),
+        notification: {
+          channel_id: ANDROID.channel,
+          icon: ANDROID.icon,
+          color: ANDROID.color,
+          default_sound: true,
+          ...(m.tag ? { tag: m.tag } : {}),
+          ...(m.badge != null ? { notification_count: m.badge } : {}),
+        },
+      },
+    },
+  };
+}
+
+/** APNs request (headers + JSON body) for an iPhone. */
+export function apnsRequest(topic, m, now = Date.now()) {
+  const headers = {
+    'apns-topic': topic,
+    'apns-push-type': 'alert',
+    'apns-priority': '10',
+    'apns-expiration': String(Math.floor(now / 1000) + TTL_SECONDS),
+    ...(m.tag ? { 'apns-collapse-id': m.tag } : {}),
+  };
+  const body = {
+    aps: {
+      alert: { title: m.title, ...(m.body ? { body: m.body } : {}) },
+      sound: 'default',
+      ...(m.tag ? { 'thread-id': m.tag } : {}),
+      ...(m.badge != null ? { badge: m.badge } : {}),
+    },
+    ...m.data,
+    ...(m.url ? { url: m.url } : {}),
+    ...(m.tag ? { tag: m.tag } : {}),
+  };
+  return { headers, body };
+}
+
+// ---- signing ------------------------------------------------------------------------------------
+const pemBytes = (pem) => unb64url(String(pem).replace(/-----[^-]+-----/g, '').replace(/\s+/g, '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+const decodeMaybeBase64 = (v) => {
+  const s = String(v || '').trim();
+  return /^[A-Za-z0-9+/=\s]+$/.test(s) && !s.includes('{') ? dec.decode(Uint8Array.from(atob(s.replace(/\s+/g, '')), (c) => c.charCodeAt(0))) : s;
+};
+
+export async function signJwt(alg, header, claims, pem) {
+  const head = b64url(enc.encode(JSON.stringify({ alg, ...header })));
+  const body = b64url(enc.encode(JSON.stringify(claims)));
+  const input = enc.encode(`${head}.${body}`);
+  let sig;
+  if (alg === 'RS256') {
+    const key = await crypto.subtle.importKey('pkcs8', pemBytes(pem), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+    sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, input);
+  } else if (alg === 'ES256') {
+    // WebCrypto's ECDSA signature is already r||s (IEEE P1363), which is what a JWT wants.
+    const key = await crypto.subtle.importKey('pkcs8', pemBytes(pem), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, input);
+  } else throw new Error(`unsupported alg ${alg}`);
+  return `${head}.${body}.${b64url(sig)}`;
+}
+
+function fcmAccount(env) {
+  if (!env.FCM_SERVICE_ACCOUNT) return null;
+  try {
+    const a = JSON.parse(decodeMaybeBase64(env.FCM_SERVICE_ACCOUNT));
+    return a.project_id && a.client_email && a.private_key ? a : null;
+  } catch { return null; }
+}
+const apnsReady = (env) => !!(env.APNS_KEY && env.APNS_KEY_ID && env.APNS_TEAM_ID);
+
+let fcmToken = null; // { value, until, email } kept in this isolate's memory only
+async function fcmAccessToken(acc, doFetch, now) {
+  if (fcmToken && fcmToken.email === acc.client_email && fcmToken.until > now + 60_000) return fcmToken.value;
+  const iat = Math.floor(now / 1000);
+  const assertion = await signJwt('RS256', { typ: 'JWT' }, {
+    iss: acc.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token', iat, exp: iat + 3600,
+  }, acc.private_key);
+  const r = await doFetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!j.access_token) throw new Error(`FCM sign-in refused (${r.status} ${j.error || ''})`.trim());
+  fcmToken = { value: j.access_token, until: now + (j.expires_in || 3600) * 1000, email: acc.client_email };
+  return fcmToken.value;
+}
+
+let apnsJwt = null; // { value, at, kid }
+async function apnsBearer(env, now) {
+  if (apnsJwt && apnsJwt.kid === env.APNS_KEY_ID && now - apnsJwt.at < 50 * 60_000) return apnsJwt.value;
+  const value = await signJwt('ES256', { kid: env.APNS_KEY_ID }, { iss: env.APNS_TEAM_ID, iat: Math.floor(now / 1000) }, decodeMaybeBase64(env.APNS_KEY));
+  apnsJwt = { value, at: now, kid: env.APNS_KEY_ID };
+  return value;
+}
+
+/** Test hook: forget cached upstream credentials. */
+export function resetCaches() { fcmToken = null; apnsJwt = null; memCounters.clear(); keyCache.clear(); }
+
+// ---- sending ------------------------------------------------------------------------------------
+// Each returns {status, gone, reason}: status is the upstream HTTP status (0 = no answer).
+export async function sendFcm(env, token, m, { fetch: doFetch, now }) {
+  const acc = fcmAccount(env);
+  if (!acc) return { status: 0, gone: false, reason: 'Android sending is not set up on this relay' };
+  const r = await doFetch(`https://fcm.googleapis.com/v1/projects/${acc.project_id}/messages:send`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${await fcmAccessToken(acc, doFetch, now)}`, 'content-type': 'application/json' },
+    body: JSON.stringify(fcmMessage(token, m)),
+  });
+  if (r.ok) return { status: r.status, gone: false };
+  const err = await r.json().catch(() => ({}));
+  const code = err.error?.details?.find((d) => d.errorCode)?.errorCode || err.error?.status || '';
+  if (r.status === 401) fcmToken = null;
+  return { status: r.status, gone: r.status === 404 || code === 'UNREGISTERED', reason: code || `FCM ${r.status}` };
+}
+
+export async function sendApns(env, topic, token, m, { fetch: doFetch, now }) {
+  if (!apnsReady(env)) return { status: 0, gone: false, reason: 'iPhone sending is not set up on this relay' };
+  const { headers, body } = apnsRequest(topic, m, now);
+  const post = async (host) => {
+    const r = await doFetch(`https://${host}/3/device/${token}`, {
+      method: 'POST',
+      headers: { ...headers, authorization: `bearer ${await apnsBearer(env, now)}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const reason = r.status === 200 ? '' : ((await r.json().catch(() => ({}))).reason || `APNs ${r.status}`);
+    if (reason === 'ExpiredProviderToken' || reason === 'InvalidProviderToken') apnsJwt = null;
+    return { status: r.status, gone: r.status === 410 || reason === 'Unregistered' || reason === 'BadDeviceToken', reason };
+  };
+  const prod = await post('api.push.apple.com');
+  // Development (Xcode) builds register sandbox tokens: try the sandbox before calling one dead.
+  if (prod.reason === 'BadDeviceToken') return post('api.sandbox.push.apple.com');
+  return prod;
+}
+
+// ---- rate limits --------------------------------------------------------------------------------
+// Hourly counters in this isolate's memory and in this data centre's cache (Cache API). A server
+// always reaches the same nearby data centre, so its counts hold; Cloudflare's own rate limiting
+// rule on the zone backs this up across data centres.
+const memCounters = new Map();
+export async function count(cache, name, limit, now) {
+  const hour = Math.floor(now / 3_600_000);
+  const id = `${name}:${hour}`;
+  const req = new Request(`https://push-relay.invalid/rl/${encodeURIComponent(id)}`);
+  let n = memCounters.get(id) || 0;
+  if (cache) {
+    const hit = await cache.match(req);
+    if (hit) n = Math.max(n, Number(await hit.text()) || 0);
+  }
+  if (n >= limit) return false;
+  n += 1;
+  memCounters.set(id, n);
+  if (memCounters.size > 5000) for (const key of memCounters.keys()) { if (!key.endsWith(`:${hour}`)) memCounters.delete(key); }
+  if (cache) await cache.put(req, new Response(String(n), { headers: { 'cache-control': `max-age=${3600 - Math.floor((now % 3_600_000) / 1000) + 60}` } }));
+  return true;
+}
+
+async function ipName(env, ip) {
+  const k = await keys(env.RELAY_SECRET);
+  return `ip:${b64url((await crypto.subtle.sign('HMAC', k.mac, enc.encode(`ip\n${ip}`))).slice(0, 16))}`;
+}
+
+const tooMany = (what) => json(429, { error: `Too many ${what} in the last hour. Try again later.` }, { 'retry-after': '600' });
+
+// ---- the handler --------------------------------------------------------------------------------
+/** deps: {fetch, cache (Cache API or null), now (ms)}. */
+export async function handle(request, env, deps = {}) {
+  const d = { fetch: deps.fetch || globalThis.fetch.bind(globalThis), cache: deps.cache === undefined ? null : deps.cache, now: deps.now ?? Date.now() };
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+
+  if (path === '/healthz') {
+    if (request.method !== 'GET' && request.method !== 'HEAD') return json(405, { error: 'Use GET.' });
+    return json(200, { ok: true, fcm: !!fcmAccount(env), apns: apnsReady(env), apps: apps(env) });
+  }
+  const route = { '/v1/register': 'register', '/v1/send': 'send', '/v1/unregister': 'unregister' }[path];
+  if (!route) return json(404, { error: 'Not found. See https://github.com/tech-team-up/techteamup/tree/main/relay/push' });
+  if (request.method !== 'POST') return json(405, { error: 'Use POST.' });
+  if (!env.RELAY_SECRET) return json(503, { error: 'This relay is not set up yet.' });
+
+  const len = Number(request.headers.get('content-length') || 0);
+  if (len > MAX_BODY_BYTES) return json(413, { error: 'Request too large.' });
+  const text = await request.text();
+  if (enc.encode(text).length > MAX_BODY_BYTES) return json(413, { error: 'Request too large.' });
+  let b;
+  try { b = JSON.parse(text); } catch { return json(400, { error: 'Send JSON.' }); }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return json(400, { error: 'Send a JSON object.' });
+
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  if (!(await count(d.cache, await ipName(env, ip), LIMITS.perIpHour, d.now))) return tooMany('requests from your address');
+
+  if (route === 'register') {
+    if (!apps(env).includes(b.app)) return json(400, { error: `app must be one of: ${apps(env).join(', ')}` });
+    if (!(b.platform in PLATFORMS)) return json(400, { error: 'platform must be android or ios' });
+    if (!validToken(b.platform, b.token)) return json(400, { error: `token is not a valid ${b.platform === 'ios' ? 'APNs' : 'FCM'} device token` });
+    return json(200, { pushKey: await makePushKey(env.RELAY_SECRET, b.app, b.platform, b.token) });
+  }
+
+  const dev = await openPushKey(env.RELAY_SECRET, b.pushKey);
+  if (!dev || !apps(env).includes(dev.app)) return json(400, { error: 'pushKey was not issued by this relay.' });
+  if (route === 'unregister') return json(200, { ok: true });
+
+  const m = readMessage(b);
+  if (typeof m === 'string') return json(400, { error: m });
+  if (!(await count(d.cache, `key:${dev.device}`, LIMITS.perKeyHour, d.now))) return tooMany('notifications for this device');
+
+  let res;
+  try {
+    res = dev.platform === 'android' ? await sendFcm(env, dev.token, m, d) : await sendApns(env, dev.app, dev.token, m, d);
+  } catch (e) {
+    // the error names the step that failed (sign-in, network), never the device or the message
+    console.error(`[push-relay] ${dev.platform} send failed: ${e.message}`);
+    return json(502, { error: `Could not reach ${dev.platform === 'ios' ? 'Apple' : 'Firebase'}. Try again later.` });
+  }
+  if (res.status >= 200 && res.status < 300) return json(202, { ok: true });
+  if (res.gone) return json(410, { error: 'gone' });
+  if (res.status === 0) return json(503, { error: res.reason });
+  if (res.status === 429) return json(429, { error: 'The push service is limiting this device. Try again later.' }, { 'retry-after': '600' });
+  console.error(`[push-relay] ${dev.platform} refused: ${res.status} ${res.reason}`);
+  return json(502, { error: `${dev.platform === 'ios' ? 'Apple' : 'Firebase'} refused the notification (${res.reason}).` });
+}
