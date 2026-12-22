@@ -4,7 +4,7 @@ import { openDb } from '../src/db.js';
 import { createLabeller } from '../src/labeller.js';
 import { createHermes } from '../src/agents/hermes/client.js';
 
-// When the label model is rate-limited, Hermes still answers /v1/chat/completions with a 200:
+// When the label model is rate-limited, Hermes still answers the label call with a 200:
 // the "reply" is its own failure line and no model tokens were used. The
 // labeller once read that as a model reply it couldn't parse, halved the batch (14 -> 7 -> 5),
 // logged an error for every try and then a failure for each session. A provider failure or a
@@ -30,6 +30,13 @@ function fakeHermesApi({ calls }) {
   const state = { down: true, completions: [] };
   const json = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
   state.fetch = async (url, opts) => {
+    // The label call: Hermes' session chat (the app's own words), the same answers as chat completions.
+    if (/\/api\/sessions\/[^/]+\/chat$/.test(url)) {
+      const n = callsIn(JSON.parse(opts.body).message);
+      state.completions.push(n);
+      if (state.down) return json({ status: 'completed', message: { role: 'assistant', content: RATE_LIMITED }, usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } });
+      return json({ status: 'completed', message: { role: 'assistant', content: goodReply(n) }, usage: { prompt_tokens: 900, completion_tokens: 120, total_tokens: 1020 } });
+    }
     if (url.endsWith('/v1/chat/completions')) {
       const body = JSON.parse(opts.body);
       const n = callsIn(body.messages[1].content);
@@ -132,10 +139,11 @@ test('a label call that times out or finds Hermes at capacity pauses the queue t
 });
 
 test('the Hermes client reports a provider failure reply as an error, not as the model\'s words', async () => {
+  // Hermes' session chat answers (the label call), as it words a reply, a failed turn and a session.
   const reply = (choice, usage) => async (url, opts) => ({
     ok: true,
     status: 200,
-    text: async () => JSON.stringify(opts?.method === 'DELETE' ? {} : { choices: [choice], usage, ...(choice.finish_reason === 'error' ? { hermes: { completed: false, failed: true, error: 'API call failed after 3 retries' } } : {}) }),
+    text: async () => JSON.stringify(opts?.method === 'DELETE' ? {} : url.endsWith('/api/sessions') ? { session: { id: JSON.parse(opts.body).id } } : choice.finish_reason === 'error' ? { status: 'failed', error: 'API call failed after 3 retries', message: { role: 'assistant', content: choice.message.content }, usage } : { status: 'completed', message: { role: 'assistant', content: choice.message.content }, usage }),
   });
   const quietLog = { log() {}, error() {} };
   const failing = createHermes({ url: 'http://h', key: 'k', log: quietLog, fetchImpl: reply({ message: { content: RATE_LIMITED }, finish_reason: 'stop' }, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }) });

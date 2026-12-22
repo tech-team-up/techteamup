@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { HOLD_VIA, endHold, holdExempt, holdInstructions, holdUntil, migrateUsageHold, saveHold, workHold } from './workhold.js';
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleepFor } from 'node:timers/promises';
-import { isSessionGone, isUnreachable } from './agents/shared.js';
+import { APP_AUTHOR, isSessionGone, isUnreachable } from './agents/shared.js';
 import { addTags, askThread, threadText, brandTag, cleanTagName, findBrand, findTag, genericName, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, STATUS_LABELS, taskOptions } from './db.js';
 import { isSnoozed, snoozeEnd, SNOOZABLE } from './snooze.js';
 import { HOLD_KEEP, HOLD_OPTIONS, asksToPause, holdAsked, holdCheckAt, isPaused, parseUntil, pauseLabel, pauseNote, ukWhen } from './pause.js';
@@ -348,7 +348,7 @@ const tagArg = (v) => nameList(v).map(cleanTagName).filter(Boolean);
 // The author the app gives its own turns (see appWritten in the service). A person's turn (a task's
 // start, their message) names that person instead (memoryAuthor), so the agent's memory files each
 // person's words under their own memory, never one blended "user".
-export const APP_AUTHOR = Object.freeze({ id: 'bot:techteamup', name: 'TechTeamUp', is_bot: true });
+export { APP_AUTHOR };
 
 // A routine's note: shown in the task like a relayed message, but its label says plainly it is not the owner.
 export const noteVia = (source) => `${String(source || 'a routine').replace(/[[\]\n]/g, ' ').trim().slice(0, 80)} (a note, not ${names.owner}'s words)`;
