@@ -3231,7 +3231,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   const aiPage = async (res, msg = {}, signInId = '', status = 200) => {
     let accounts = null;
     let error = '';
+    let memory = null;
     if (aiAccounts.configured()) {
+      // Memory is asked at the same time; a command without it answers nothing and the page shows nothing.
+      const mem = aiAccounts.memoryStatus?.().catch(() => null);
       try {
         accounts = await aiAccounts.status();
         // A connect (or a disconnect) shows here first: work waiting for an account starts at once.
@@ -3239,9 +3242,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       } catch (e) {
         error = e.message;
       }
+      memory = (await mem) || null;
     }
     const signIn = signInId ? aiAccounts.get(signInId) : null;
-    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, providers: AI_PROVIDERS }), msg) });
+    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, memory, providers: AI_PROVIDERS }), msg) });
   };
   const aiDone = (s) => (s.state === 'done' ? { ok: `${s.name} is connected${s.label && !/-oauth-\d+$/.test(s.label) ? ` (${s.label})` : ''}. ${names.assistant} uses it from now on.${s.sameAccount ? ' This is the same account as one already connected, so the older sign-in stops working: disconnect it.' : ''}` } : s.state === 'failed' ? { error: s.why } : s.state === 'cancelled' ? { ok: 'The sign-in was cancelled.' } : {});
   app.get('/admin/ai-accounts', async (req, res) => {
@@ -3293,6 +3297,46 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     try {
       await aiAccounts.addKey(provider, value);
       res.redirect(303, `/admin/ai-accounts?ok=${encodeURIComponent(`The ${AI_PROVIDERS[provider].key} is saved in ${names.assistant}'s settings.`)}`);
+    } catch (e) {
+      await aiPage(res, { error: e.message }, '', e.status || 400);
+    }
+  });
+  // Memory's own ChatGPT sign-in (aiaccounts.js, memory*): start, the address pasted back, cancel, disconnect.
+  const memoryOk = (m) => (m.state === 'chatgpt' ? `Memory is connected to ChatGPT${m.account ? ` (${m.account})` : ''}. ${names.assistant} recalls what it has learned from now on.` : m.state === 'anthropic' ? 'Memory is disconnected from ChatGPT and uses your Anthropic API key.' : `Memory is disconnected. ${names.assistant} keeps what it has saved but can't recall it until memory is connected again.`);
+  app.post('/admin/ai-accounts/memory/connect', async (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    try {
+      await aiAccounts.memoryStart();
+      res.redirect(303, '/admin/ai-accounts#memory');
+    } catch (e) {
+      await aiPage(res, { error: e.message }, '', e.status || 400);
+    }
+  });
+  app.post('/admin/ai-accounts/memory/finish', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    const address = typeof req.body?.address === 'string' ? req.body.address : '';
+    if (req.body) req.body.address = undefined;
+    try {
+      const m = await aiAccounts.memoryFinish(address);
+      res.redirect(303, `/admin/ai-accounts?ok=${encodeURIComponent(memoryOk(m))}#memory`);
+    } catch (e) {
+      await aiPage(res, { error: e.message }, '', e.status || 400);
+    }
+  });
+  app.post('/admin/ai-accounts/memory/cancel', (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    aiAccounts.memoryCancel();
+    res.redirect(303, '/admin/ai-accounts?ok=The+sign-in+was+cancelled.#memory');
+  });
+  app.post('/admin/ai-accounts/memory/remove', async (req, res) => {
+    if (adminOnly(req, res)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    try {
+      const m = await aiAccounts.memoryRemove();
+      res.redirect(303, `/admin/ai-accounts?ok=${encodeURIComponent(memoryOk(m))}#memory`);
     } catch (e) {
       await aiPage(res, { error: e.message }, '', e.status || 400);
     }

@@ -2697,7 +2697,37 @@ function aiSignIn(s) {
     <li>Sign in to the ChatGPT account ${esc(names.assistant)} should use, and enter this code:<div class="ai-code">${copyBox(s.code)}</div></li></ol>
     <p class="set-note" role="status">Waiting for you to sign in. This page carries on by itself.</p>${cancel}</div>`;
 }
-export function aiAccountsPage({ configured, accounts = null, error = '', signIn = null, providers }) {
+// Memory (aiaccounts.js memory*): what the agent's memory runs on, and its own ChatGPT sign-in, which
+// ends with the person pasting back the address OpenAI sent their browser to.
+function aiMemory(memory, { claude, codex, apiKeyClaude }) {
+  if (!memory) return '';
+  const who = esc(names.assistant);
+  const pill = memory.state === 'chatgpt' ? '<span class="pill h-ok"><i></i>Connected</span>' : memory.state === 'anthropic' ? '<span class="pill h-ok"><i></i>Using Anthropic API key</span>' : '<span class="pill h-needs"><i></i>Not connected, recall off</span>';
+  const about = `<p class="set-note">${who} remembers what it learns about your work and recalls it in later tasks. Memory signs in to ChatGPT on its own, separately from ${who}, so the two never sign each other out.</p>`;
+  const s = memory.signIn;
+  let body;
+  if (s) {
+    body = `<div class="ai-signin"><b>Connecting memory to ChatGPT</b>
+      <ol class="ai-steps"><li>Open ChatGPT's sign-in page <a class="btn primary" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open ChatGPT</a></li>
+      <li>Sign in to your ChatGPT account and allow access.</li>
+      <li>Your browser then goes to a page that won't load. That's expected: copy the whole address from the address bar (it starts http://127.0.0.1:1455) and paste it below.</li></ol>
+      <form method="post" action="/admin/ai-accounts/memory/finish" autocomplete="off" class="set-form">
+        <label class="set-field">The address the page went to<input name="address" type="password" autocomplete="off" required maxlength="8000" spellcheck="false" placeholder="http://127.0.0.1:1455/auth/callback?…"></label>
+        <div class="set-acts"><button class="btn primary">Connect memory</button></div>
+      </form>
+      <form method="post" action="/admin/ai-accounts/memory/cancel" class="set-acts"><button class="btn link">Cancel this sign-in</button></form></div>`;
+  } else if (memory.state === 'chatgpt') {
+    body = `<ul class="key-list"><li><form method="post" action="/admin/ai-accounts/memory/remove" class="key-row" data-confirm="Disconnect memory from ChatGPT? What ${who} has saved is kept${apiKeyClaude ? ', and recall moves to your Anthropic API key' : `, but ${who} can't recall it until memory is connected again`}."><span><b>Signed in with ChatGPT</b>${memory.account ? ` · ${esc(memory.account)}` : ''}</span><button class="btn link">Disconnect</button></form></li></ul>`;
+  } else {
+    const button = (cls) => `<form method="post" action="/admin/ai-accounts/memory/connect" class="set-acts"><button class="btn ${cls}">Connect ChatGPT for memory</button></form>`;
+    if (memory.state === 'anthropic') body = `<p class="set-note">Memory runs on your Anthropic API key.${codex ? ' Connecting ChatGPT for memory uses your ChatGPT plan instead.' : ''}</p>${codex ? button('secondary') : ''}`;
+    else if (codex) body = `<p class="set-note">${who} saves what it learns but can't recall it in later tasks until memory is connected.</p>${button('primary')}`;
+    else body = `<p class="set-note">${who} saves what it learns but can't recall it in later tasks. Memory needs an Anthropic API key or ChatGPT: ${claude ? 'add an Anthropic API key under Claude, or sign in with ChatGPT above' : 'sign in with ChatGPT above, or add an Anthropic API key under Claude'}.</p>`;
+  }
+  // The general line only where it holds, never beside 'can't recall'.
+  return `<section class="set-card" id="memory"><div class="ai-head"><h2 class="sec-h">Memory</h2>${pill}</div>${body}${s || memory.state !== 'none' ? about : ''}</section>`;
+}
+export function aiAccountsPage({ configured, accounts = null, error = '', signIn = null, memory = null, providers }) {
   if (!configured) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-note">Connect ${esc(names.assistant)}'s own Claude and ChatGPT accounts here, by signing in on their own pages. This install isn't set up for that yet: set AI_ACCOUNTS_COMMAND to the command that connects accounts for your agent (see the security notes in the TechTeamUp docs).</p></section>`;
   if (!accounts) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-msg set-err" role="alert">${esc(error || `Couldn't read ${names.assistant}'s accounts.`)}</p></section>`;
   const claude = accounts.anthropic || [];
@@ -2712,6 +2742,7 @@ export function aiAccountsPage({ configured, accounts = null, error = '', signIn
     ${aiRows('openai-codex', accounts['openai-codex'] || [])}${aiRows('openai-api', accounts['openai-api'] || [])}${start('openai-codex', providers['openai-codex'].signIn)}
     <p class="set-note">Signing in uses your ChatGPT plan. OpenAI's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from platform.openai.com avoids that.</p>
     ${aiKeyForm('openai-api', providers['openai-api'], accounts['openai-api'] || [])}</section>
+  ${aiMemory(memory, { claude: claude.length > 0, codex: (accounts['openai-codex'] || []).length > 0, apiKeyClaude: claude.some((a) => a.kind === 'api_key') })}
   <script type="module" src="${asset('aiaccounts.js')}"></script>`;
 }
 export function adminShell(active, body, { error = '', ok = '' } = {}) {

@@ -9,6 +9,12 @@
 // The command is run with no shell, as `<command...> status | connect PROVIDER | key PROVIDER |
 // remove PROVIDER ID`, and answers with one JSON object per line on its standard output
 // (techteamup.com/docs/security/#ai-accounts). Without one set up the page says so and does nothing.
+//
+// Memory (optional): a command that also answers `memory status|start|finish|remove` lets an admin
+// sign the agent's MEMORY in to ChatGPT on the same page, with a sign-in of its own (never the agent's,
+// so the two don't sign each other out). OpenAI sends the browser to a local address that won't load;
+// the person copies that address back and it goes to `memory finish` on standard input. A command
+// that doesn't answer `memory status` (any other install) shows no memory section at all.
 import crypto from 'node:crypto';
 import { spawn } from './spawner.js';
 
@@ -22,6 +28,11 @@ export const KEY_PROVIDERS = ['anthropic', 'openai-api'];
 // Only links to the providers' own sign-in pages are ever shown.
 const LINKS = { anthropic: /^https:\/\/claude\.ai\/oauth\/authorize\?[A-Za-z0-9._~%&=+-]+$/, 'openai-codex': /^https:\/\/auth\.openai\.com\/codex\/device$/ };
 const DEVICE_CODE = /^[A-Z0-9]{4,8}-[A-Z0-9]{4,8}$/;
+// Memory: only OpenAI's own authorise page is ever shown, and only the local address its sign-in
+// sends the browser to is taken back.
+const MEMORY_LINK = /^https:\/\/auth\.openai\.com\/api\/accounts\/authorize\?[A-Za-z0-9._~%&=+-]{20,6000}$/;
+export const MEMORY_RETURN = /^http:\/\/(127\.0\.0\.1|localhost):1455\/auth\/callback\?[A-Za-z0-9._~%&=+/:@-]{10,6000}$/;
+export const MEMORY_STATES = ['chatgpt', 'anthropic', 'none'];
 export const PASTED_CODE = /^[A-Za-z0-9_-]{8,400}(#[A-Za-z0-9_-]{8,200})?$/;
 const VALUE_MAX = 8192;
 const STATUS_TIMEOUT_MS = 90_000;
@@ -104,6 +115,14 @@ export function createAiAccounts({ command = null, log = console, now = () => Da
   const t = { status: STATUS_TIMEOUT_MS, start: START_TIMEOUT_MS, finish: FINISH_TIMEOUT_MS, signIn: SIGN_IN_MS, ...timeouts };
   const notReady = () => bad("This install can't connect AI accounts yet: set AI_ACCOUNTS_COMMAND (see the security notes in the TechTeamUp docs).", 409);
   const signIns = new Map(); // id -> sign-in in progress (memory only)
+  // The memory sign-in in progress (one per install, this process's memory only): { url, startedAt }.
+  let memorySignIn = null;
+  let memoryBusy = false;
+  const memoryPending = () => {
+    if (memorySignIn && now() - memorySignIn.startedAt > t.signIn) memorySignIn = null;
+    return memorySignIn ? { url: memorySignIn.url, startedAt: memorySignIn.startedAt, checking: memoryBusy } : null;
+  };
+  const memoryOf = (ev) => ({ state: ev.state, account: String(ev.account || '').slice(0, 120) });
 
   const pub = (s) => (s ? { id: s.id, provider: s.provider, name: AI_PROVIDERS[s.provider].name, state: s.state, url: s.url || '', code: s.code || '', needsCode: !!s.needsCode, why: s.why || '', label: s.label || '', sameAccount: !!s.sameAccount, startedAt: s.startedAt } : null);
   const end = (s, state, extra = {}) => {
@@ -214,6 +233,63 @@ export function createAiAccounts({ command = null, log = console, now = () => Da
       const r = await runCommand(argv, ['key', provider], { input: v, timeoutMs: t.finish }).done;
       if (r.code !== 0 || !r.events.some((e) => e.event === 'done')) throw bad(`The key was not saved: ${said(r, r.why || 'the command failed')}`, r.code === 2 ? 400 : 502);
       log.log?.(`AI accounts: ${AI_PROVIDERS[provider].key} added`);
+    },
+    // Memory: null when the command doesn't do memory (the page then shows nothing about it), else
+    // { state: chatgpt|anthropic|none, account, signIn }.
+    async memoryStatus() {
+      if (!configured()) return null;
+      const r = await runCommand(argv, ['memory', 'status'], { timeoutMs: t.status }).done;
+      const ev = r.events.find((e) => e.event === 'memory');
+      if (r.code !== 0 || !ev || !MEMORY_STATES.includes(ev.state)) return null;
+      return { ...memoryOf(ev), signIn: memoryPending() };
+    },
+    memoryPending,
+    async memoryStart() {
+      if (!configured()) throw notReady();
+      if (memoryPending()) return memoryPending();
+      const r = await runCommand(argv, ['memory', 'start'], { timeoutMs: t.start }).done;
+      const ev = r.events.find((e) => e.event === 'link');
+      if (r.code !== 0 || !ev) throw bad(said(r, r.why ? `The memory sign-in didn't start: ${r.why}.` : "The memory sign-in didn't start."), 502);
+      const url = String(ev.url || '');
+      if (!MEMORY_LINK.test(url)) throw bad("The memory sign-in didn't start: the sign-in link wasn't OpenAI's.", 502);
+      memorySignIn = { url, startedAt: now() };
+      log.log?.('AI accounts: memory sign-in started');
+      return memoryPending();
+    },
+    // The address the browser was sent to after signing in. It goes to the command's standard input only.
+    async memoryFinish(value) {
+      if (!memoryPending()) throw bad('This sign-in has ended. Start again.', 410);
+      const v = String(value ?? '').trim();
+      if (!MEMORY_RETURN.test(v)) throw bad("That isn't the address ChatGPT sent you to. Copy the whole address from the browser's address bar (it starts http://127.0.0.1:1455) and paste it again.");
+      if (memoryBusy) throw bad('That address is already being checked.', 409);
+      memoryBusy = true;
+      let r;
+      try {
+        r = await runCommand(argv, ['memory', 'finish'], { input: v, timeoutMs: t.finish }).done;
+      } finally {
+        memoryBusy = false;
+      }
+      const ev = r.events.find((e) => e.event === 'done');
+      // A sign-in address works once: whatever happened, the next try starts afresh.
+      memorySignIn = null;
+      if (r.code !== 0 || !ev) {
+        log.log?.('AI accounts: memory sign-in failed');
+        throw bad(said(r, r.why ? `Memory wasn't connected: ${r.why}. Start again.` : "Memory wasn't connected. Start again."), 502);
+      }
+      log.log?.('AI accounts: memory sign-in done');
+      return memoryOf({ state: MEMORY_STATES.includes(ev.state) ? ev.state : 'chatgpt', account: ev.account });
+    },
+    memoryCancel() {
+      memorySignIn = null;
+    },
+    async memoryRemove() {
+      if (!configured()) throw notReady();
+      const r = await runCommand(argv, ['memory', 'remove'], { timeoutMs: t.finish }).done;
+      const ev = r.events.find((e) => e.event === 'done');
+      if (r.code !== 0 || !ev) throw bad(`Memory was not disconnected: ${said(r, r.why || 'the command failed')}`, 502);
+      memorySignIn = null;
+      log.log?.('AI accounts: memory disconnected from ChatGPT');
+      return memoryOf({ state: MEMORY_STATES.includes(ev.state) ? ev.state : 'none', account: '' });
     },
     async remove(provider, id) {
       if (!configured()) throw notReady();
