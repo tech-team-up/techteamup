@@ -27,6 +27,12 @@ function memoryCache() {
   return { match: async (r) => (m.has(r.url) ? new Response(m.get(r.url)) : undefined), put: async (r, res) => { m.set(r.url, await res.text()); } };
 }
 
+const host = (url) => new URL(url).host;
+const APPLE = ['api.push.apple.com', 'api.sandbox.push.apple.com'];
+const isFcm = (url) => host(url) === 'fcm.googleapis.com';
+const isApple = (url) => APPLE.includes(host(url));
+const isGoogleSignIn = (url) => host(url) === 'oauth2.googleapis.com';
+
 // A fake Firebase and Apple: records each call; `answer(url, init)` may override the reply.
 function upstream(answer = () => null) {
   const calls = [];
@@ -35,8 +41,8 @@ function upstream(answer = () => null) {
     const custom = answer(url, init);
     if (custom) return custom;
     if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'fake-access', expires_in: 3600 });
-    if (url.includes('fcm.googleapis.com')) return Response.json({ name: 'projects/demo-project/messages/1' });
-    if (url.includes('push.apple.com')) return new Response(null, { status: 200 });
+    if (host(url) === 'fcm.googleapis.com') return Response.json({ name: 'projects/demo-project/messages/1' });
+    if (APPLE.includes(host(url))) return new Response(null, { status: 200 });
     return new Response('?', { status: 500 });
   };
   return { fetch, calls };
@@ -131,7 +137,7 @@ test('Android: FCM HTTP v1 with a service-account RS256 sign-in, house notificat
   });
   // the Google access token is reused for the next send
   await call('/v1/send', { pushKey, title: 'Again' }, { fetch: up.fetch });
-  assert.equal(up.calls.filter((x) => x.url.includes('oauth2')).length, 1);
+  assert.equal(up.calls.filter((x) => isGoogleSignIn(x.url)).length, 1);
 });
 
 test('iPhone: APNs with an ES256 provider token, topic = the app id, collapse id = tag', async () => {
@@ -159,27 +165,27 @@ test('iPhone: APNs with an ES256 provider token, topic = the app id, collapse id
 });
 
 test('410 gone when FCM says UNREGISTERED or APNs says Unregistered / BadDeviceToken (after the sandbox)', async () => {
-  const fcmGone = upstream((url) => (url.includes('fcm') ? Response.json({ error: { code: 404, status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, { status: 404 }) : null));
+  const fcmGone = upstream((url) => (isFcm(url) ? Response.json({ error: { code: 404, status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, { status: 404 }) : null));
   assert.deepEqual(await call('/v1/send', { pushKey: await register(), title: 'x' }, { fetch: fcmGone.fetch }), { status: 410, body: { error: 'gone', reason: 'UNREGISTERED' } });
 
-  const unreg = upstream((url) => (url.includes('apple') ? Response.json({ reason: 'Unregistered' }, { status: 410 }) : null));
+  const unreg = upstream((url) => (isApple(url) ? Response.json({ reason: 'Unregistered' }, { status: 410 }) : null));
   assert.equal((await call('/v1/send', { pushKey: await register('ios'), title: 'x' }, { fetch: unreg.fetch })).status, 410);
 
-  const bad = upstream((url) => (url.includes('apple') ? Response.json({ reason: 'BadDeviceToken' }, { status: 400 }) : null));
+  const bad = upstream((url) => (isApple(url) ? Response.json({ reason: 'BadDeviceToken' }, { status: 400 }) : null));
   assert.deepEqual(await call('/v1/send', { pushKey: await register('ios'), title: 'x' }, { fetch: bad.fetch }), { status: 410, body: { error: 'gone', reason: 'BadDeviceToken' } });
   assert.deepEqual(bad.calls.map((x) => new URL(x.url).host), ['api.push.apple.com', 'api.sandbox.push.apple.com']);
 
-  const sandboxOk = upstream((url) => (url.includes('api.push.apple.com') ? Response.json({ reason: 'BadDeviceToken' }, { status: 400 }) : null));
+  const sandboxOk = upstream((url) => (host(url) === 'api.push.apple.com' ? Response.json({ reason: 'BadDeviceToken' }, { status: 400 }) : null));
   assert.equal((await call('/v1/send', { pushKey: await register('ios'), title: 'x' }, { fetch: sandboxOk.fetch })).status, 202, 'a development build token works through the sandbox');
 });
 
 test('other upstream refusals are 502, never 410, so a server keeps the device', async () => {
-  const invalid = upstream((url) => (url.includes('fcm') ? Response.json({ error: { status: 'INVALID_ARGUMENT', details: [{ errorCode: 'INVALID_ARGUMENT' }] } }, { status: 400 }) : null));
+  const invalid = upstream((url) => (isFcm(url) ? Response.json({ error: { status: 'INVALID_ARGUMENT', details: [{ errorCode: 'INVALID_ARGUMENT' }] } }, { status: 400 }) : null));
   const r = await call('/v1/send', { pushKey: await register(), title: 'x' }, { fetch: invalid.fetch });
   assert.equal(r.status, 502);
   assert.match(r.body.error, /INVALID_ARGUMENT/);
   resetCaches(); // forget the Google access token so the sign-in runs again
-  const signin = upstream((url) => (url.includes('oauth2') ? Response.json({ error: 'invalid_grant' }, { status: 400 }) : null));
+  const signin = upstream((url) => (isGoogleSignIn(url) ? Response.json({ error: 'invalid_grant' }, { status: 400 }) : null));
   assert.equal((await call('/v1/send', { pushKey: await register(), title: 'x' }, { fetch: signin.fetch })).status, 502);
   const unset = await call('/v1/send', { pushKey: await register('ios'), title: 'x' }, { env: { RELAY_SECRET: ENV.RELAY_SECRET } });
   assert.equal(unset.status, 503);
@@ -226,7 +232,7 @@ test('no message content or token is written to the log or the cache', async () 
   const stored = [];
   const cache = { match: async () => undefined, put: async (r, res) => { stored.push(r.url, await res.text()); } };
   try {
-    const up = upstream((url) => (url.includes('fcm') ? Response.json({ error: { status: 'INTERNAL' } }, { status: 500 }) : null));
+    const up = upstream((url) => (isFcm(url) ? Response.json({ error: { status: 'INTERNAL' } }, { status: 500 }) : null));
     await call('/v1/send', { pushKey: await register(), title: 'SECRET TITLE', body: 'SECRET BODY', url: '/t/SECRET-1' }, { fetch: up.fetch, cache });
   } finally { Object.assign(console, orig); }
   const all = [...lines, ...stored].join('\n');
