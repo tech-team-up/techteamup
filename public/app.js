@@ -806,7 +806,15 @@ document.addEventListener('change', (e) => {
   applyTheme(r.value);
 });
 document.addEventListener('click', (e) => {
-  document.querySelectorAll('details.account-menu[open]').forEach((d) => !d.contains(e.target) && (d.open = false));
+  document.querySelectorAll('details.account-menu[open], details.area-menu[open]').forEach((d) => !d.contains(e.target) && (d.open = false));
+});
+
+// Phones: the keyboard coming up makes the page shorter, and the task's header (which scrolls in what
+// is left) can then hold a box being typed in (the live browser's type box) out of sight. Bring it back
+// into the header's view; the message box under the conversation is outside the header and left alone.
+addEventListener('resize', () => {
+  const a = document.activeElement;
+  if (a?.matches?.('input, textarea') && a.closest('.task-top')) a.scrollIntoView({ block: 'nearest' });
 });
 
 // Desktop: the sidebar folds to a slim strip (logo, Inbox, Routines, account) and back,
