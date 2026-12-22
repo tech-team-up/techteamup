@@ -33,6 +33,9 @@ const OUT_MAX = 64 * 1024;
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 export const commandArgv = (s) => String(s ?? '').trim().split(/\s+/).filter(Boolean);
 
+// What the command runs with: the app's own PATH, HOME and USER (as Agent keys' delivery command), nothing else.
+const commandEnv = () => ({ PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', ...(process.env.HOME ? { HOME: process.env.HOME } : {}), ...(process.env.USER ? { USER: process.env.USER } : {}) });
+
 // Runs the command and reads its JSON lines. onEvent sees each one as it arrives. Its standard error
 // is never read, so nothing the agent's tooling prints can reach a page or the app's log.
 function runCommand(argv, args, { input = null, keepOpen = false, onEvent = () => {}, timeoutMs }) {
@@ -49,7 +52,7 @@ function runCommand(argv, args, { input = null, keepOpen = false, onEvent = () =
       resolve({ ...r, events });
     };
     try {
-      child = spawn(argv[0], [...argv.slice(1), ...args], { stdio: ['pipe', 'pipe', 'ignore'], env: { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' } });
+      child = spawn(argv[0], [...argv.slice(1), ...args], { stdio: ['pipe', 'pipe', 'ignore'], env: commandEnv() });
     } catch (e) {
       return finish({ code: null, why: `the AI accounts command could not start (${e.code || 'error'})` });
     }
