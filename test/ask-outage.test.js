@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BUSY_RETRIES, createAsk } from '../src/ask.js';
 import { createHermes } from '../src/agents/hermes/client.js';
 import { setup, quiet, until, tick } from './helpers.js';
-import { tagSet } from '../src/db.js';
+import { getTask, tagSet } from '../src/db.js';
 
 const down = () => Object.assign(new Error('Hermes POST /api/sessions -> 502: '), { status: 502, unreachable: true });
 const row = (db, id) => db.prepare('SELECT * FROM asks WHERE id = ?').get(id);
@@ -36,7 +36,7 @@ test('ask session-create 502 stays pending and automatically recovers without lo
   assert.equal(ask.get(id).answer, 'Recovered');
 });
 
-test('ask run-start outage retries same key and session; permanent refusal still fails', async (t) => {
+test('ask run-start outage retries same key and session; a permanent refusal still keeps the words as a task', async (t) => {
   const c = fixture(t); const { adapter } = c;
   let unavailable = true; const seen = []; const start = adapter.startRun;
   adapter.startRun = async (a) => { seen.push(a); if (unavailable) throw down(); return start(a); };
@@ -48,7 +48,9 @@ test('ask run-start outage retries same key and session; permanent refusal still
   adapter.status[adapter.runs[0].id] = { status: 'completed', output: 'ok' };
   await until(() => ask.get(id).status === 'done');
   adapter.createSession = async () => { throw Object.assign(new Error('invalid request'), { status: 400 }); };
-  const bad = ask.start('bad'); await until(() => ask.get(bad).status === 'failed');
+  // Tasks only: the intake refused for good, so the app files the words itself (nothing typed is lost).
+  const bad = ask.start('bad'); await until(() => ask.get(bad).status === 'done');
+  assert.equal(getTask(c.db, ask.get(bad).ref).request, 'bad');
 });
 
 test('pending asks survive restart and age; retention never deletes pending owner work', async (t) => {
@@ -193,11 +195,13 @@ test('a busy Hermes refusing the session create with a 500 is tried again, not f
   adapter.status[adapter.runs[0].id] = { status: 'completed', output: 'ok' };
 });
 
-test('a session create that keeps answering 500 still fails the ask in the end', async (t) => {
+test('a session create that keeps answering 500 stops retrying in the end, and the words become a task', async (t) => {
   const c = fixture(t); const { adapter } = c; let attempts = 0;
   adapter.createSession = async () => { attempts++; throw Object.assign(new Error('Hermes POST /api/sessions -> 500: broken'), { status: 500 }); };
   const ask = c.make(); const id = ask.start('never works');
-  await until(() => ask.get(id).status === 'failed', 5000);
-  assert.equal(attempts, BUSY_RETRIES + 1);
+  await until(() => ask.get(id).status === 'done', 5000);
+  // The intake's own tries, then the task's session (it fails too, so the task asks the owner).
+  assert.ok(attempts >= BUSY_RETRIES + 1);
+  assert.equal(getTask(c.db, ask.get(id).ref).request, 'never works');
   assert.equal(adapter.runs.length, 0);
 });
