@@ -90,3 +90,63 @@ test('a tall decision card never hides the conversation, at desktop and phone si
   }
   assert.deepEqual(faults, []);
 });
+
+// On a computer the card scrolls inside the header, so its answers stick to the foot of what shows:
+// before, a card a little taller than its room cut Approve in half with nothing to say there was more.
+test('on a computer the answers of a tall card stay whole and tappable, scrolled or not', { timeout: 120000, skip: !fs.existsSync(CHROME) && 'no Chrome' }, async (t) => {
+  const ctx = setup();
+  t.after(() => ctx.tasks.stop());
+  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, mcpToken: 'secret', log: quiet });
+  const server = await new Promise((r) => {
+    const s = app.listen(0, '127.0.0.1', () => r(s));
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const long = 'The page says who it helps in the first line and keeps the opening hours. '.repeat(12);
+  const ask = await ctx.tasks.create({ brand: 'SC', title: 'Brief for the builder', brief: 'b', start: false });
+  ctx.tasks.update(ask.ref, { status: 'needs_you', needs: 'Send the brief below to the builder', context: CONTEXT, options: ['Done', 'Change the brief'] });
+  const done = await ctx.tasks.create({ brand: 'SC', title: 'Rewrite the About page', brief: 'b', start: false });
+  ctx.tasks.update(done.ref, { status: 'review', summary: 'About page rewritten', next_step: 'nothing', result: long, purpose: long });
+
+  const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+  t.after(() => browser.close());
+  const faults = [];
+  for (const [width, height] of [[1440, 900], [1280, 720]]) {
+    const c = await browser.newContext({ viewport: { width, height } });
+    const page = await c.newPage();
+    for (const ref of [ask.ref, done.ref]) {
+      await page.goto(`${base}/t/${ref}`, { waitUntil: 'networkidle' });
+      await pageSettled(page);
+      for (const state of ['folded', 'open', 'open, half way down']) {
+        if (state === 'open') await page.evaluate(() => document.querySelector('.task-top [data-ctx-toggle]').click());
+        if (state.endsWith('down')) await page.evaluate(() => (document.querySelector('.task-top').scrollTop = 120));
+        await pageSettled(page);
+        const m = await page.evaluate(() => {
+          const top = document.querySelector('.task-top');
+          const end = top.getBoundingClientRect().bottom;
+          const buttons = [...top.querySelectorAll('.decide-box > .answer .btn')];
+          return {
+            tall: top.scrollHeight > top.clientHeight + 1,
+            count: buttons.length,
+            cut: buttons
+              .filter((b) => {
+                const r = b.getBoundingClientRect();
+                const at = (y) => b.contains(document.elementFromPoint(r.left + r.width / 2, y));
+                return r.bottom > end || !at(r.top + 3) || !at(r.bottom - 3);
+              })
+              .map((b) => b.textContent.trim()),
+          };
+        });
+        const what = `${width}x${height} ${ref} ${state}`;
+        if (!m.count) faults.push(`${what}: no answer buttons`);
+        if (state === 'open' && !m.tall) faults.push(`${what}: the card was not tall enough to test`);
+        if (m.cut.length) faults.push(`${what}: cut off: ${m.cut.join(', ')}`);
+      }
+    }
+    await c.close();
+  }
+  assert.deepEqual(faults, []);
+});
