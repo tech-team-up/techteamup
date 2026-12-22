@@ -1422,11 +1422,11 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   <div class="title-row"><h1 title="${esc(t.title)}">${esc(t.title)}</h1>${t.status === 'working' || t.status === 'review' ? '' : pill(t.status)}</div>
   ${peopleRow(t, people)}
   ${personMove(t, people)}
+  ${progressPane(t)}
   ${pauseForm(t)}
   ${grantsRow(t)}
   ${slotRow(t, slot)}
   ${t.status === 'done' ? '' : workerStrip(t.ref, workers)}
-  ${progressPane(t)}
   ${
     t.status === 'review'
       ? // Ready for review: the summary, what it was for and the result (first lines; Show all), then Approve / Not done.
@@ -1437,7 +1437,8 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
       : `${t.status === 'needs_you' && options.length ? '<div class="decide-box k-needs_you">' : ''}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
   ${t.status === 'needs_you' && options.length ? `${dFiles}${answerForm(t, options)}${snoozeForm(t)}</div>` : ''}${noteCard(t, shown, resolve)}`
   }${t.status === 'needs_you' && !isDecision(t) && !options.length ? snoozeForm(t) : ''}
-  ${liveBrowser(t)}`;
+  ${liveBrowser(t)}
+  <i class="top-more" aria-hidden="true"></i>`;
 }
 
 const LONG = 1200;
