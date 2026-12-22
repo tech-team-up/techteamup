@@ -10,7 +10,8 @@ import { pageSettled, quiet, setup } from './helpers.js';
 // keyboard can't push it away. The live browser's type box sits in that same header, above the bar:
 // once the keyboard came up the header shrank and the bar was drawn over the box, hiding what was
 // typed and the Send button. While a box in the header has focus the bar now stays in its place in
-// the flow. Real app and stylesheet, Chrome at a full phone screen, then the keyboard's height taken off.
+// the flow, and the box with its line underneath is brought into view. Real app and stylesheet, Chrome
+// at a full phone screen (448 and 360 wide), then the keyboard's height taken off.
 
 const CHROME = '/usr/bin/google-chrome';
 const LIVE = 'https://www.browserbase.com/devtools-fullscreen/inspector.html?wss=connect.euc1.browserbase.com/debug/s1/devtools/page/P1?t=tok&debug=true';
@@ -25,7 +26,14 @@ const onTop = (page, sel) =>
     return hit && (hit === el || el.contains(hit)) ? 'ok' : `under ${hit?.className || hit?.tagName}`;
   }, sel);
 
-test('typing in the live browser box with the keyboard up: the folded card bar never covers the box', { timeout: 120000, skip: !fs.existsSync(CHROME) && 'no Chrome' }, async (t) => {
+const inView = (page, sel) =>
+  page.evaluate((s) => {
+    const el = document.querySelector(s).getBoundingClientRect();
+    const box = document.querySelector('.task-top').getBoundingClientRect();
+    return el.top >= box.top - 1 && el.bottom <= Math.min(box.bottom, innerHeight) + 1 ? 'ok' : `${Math.round(el.top)}-${Math.round(el.bottom)} outside ${Math.round(box.top)}-${Math.round(box.bottom)}`;
+  }, sel);
+
+for (const [w, h] of [[448, 998], [360, 640]]) test(`typing in the live browser box with the keyboard up (${w}px): the folded card bar never covers the box`, { timeout: 120000, skip: !fs.existsSync(CHROME) && 'no Chrome' }, async (t) => {
   const ctx = setup();
   t.after(() => ctx.tasks.stop());
   const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, mcpToken: 'secret', log: quiet });
@@ -42,7 +50,7 @@ test('typing in the live browser box with the keyboard up: the folded card bar n
 
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
   t.after(() => browser.close());
-  const page = await (await browser.newContext({ ...PHONE, serviceWorkers: 'block' })).newPage();
+  const page = await (await browser.newContext({ ...PHONE, viewport: { width: w, height: h }, serviceWorkers: 'block' })).newPage();
   await page.route('https://www.browserbase.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>live view</p>' }));
   await page.goto(`${base}/t/${tk.ref}`, { waitUntil: 'networkidle' });
   await pageSettled(page);
@@ -52,11 +60,12 @@ test('typing in the live browser box with the keyboard up: the folded card bar n
   await page.tap('.lb-type input');
   await page.keyboard.type('4111 1111 1111 1111');
   // The keyboard comes up: Chrome resizes the page (interactive-widget=resizes-content).
-  await page.setViewportSize({ width: 448, height: 518 });
+  await page.setViewportSize({ width: w, height: Math.round(h * 0.52) });
   await page.waitForTimeout(400);
   assert.equal(await page.evaluate(() => document.activeElement?.name), 'lbt', 'still typing in the box');
   assert.equal(await onTop(page, '.lb-type input'), 'ok', 'the box being typed in is not covered');
   assert.equal(await onTop(page, '.lb-type button[type=submit]'), 'ok', 'its Send button is not covered');
+  assert.equal(await inView(page, '.lb-type'), 'ok', 'the whole box, with the line saying where the text goes, is in view');
   // Done typing: the bar keeps to the header's foot again.
   await page.evaluate(() => document.activeElement.blur());
   await page.waitForTimeout(200);
