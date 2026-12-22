@@ -1017,8 +1017,17 @@ export function initTask(root) {
   };
   syncDrawer();
 
+  // Reply: a question of a set has its own answer box in the card; otherwise it is the message box,
+  // which the card covers on a phone, so the card folds to its bar first (and stays folded).
+  root.__reply = () => {
+    const q = top.querySelector('form.qreply textarea');
+    if (q) return q.focus();
+    if (root.classList.contains('drawer-open')) setDrawer(false);
+    box.focus();
+  };
+
   initQReply();
-  if (location.hash === '#reply') (top.querySelector('form.qreply textarea') || box).focus();
+  if (location.hash === '#reply') root.__reply();
   else if (location.hash === '#notdone') root.__notDone();
 
   return () => {
