@@ -2859,9 +2859,13 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
    full (Copy still copies all of it), so the drag handle that sized its inner scroll is not shown. A box
    that keeps overscroll-behavior: contain swallows the swipe even when it has nothing to scroll. */
 @media (pointer: coarse) {
-  .copy-text { max-height: none; overflow: visible; overscroll-behavior: auto; }
+  .copybox .copy-text { max-height: none; overflow: visible; overscroll-behavior: auto; }
   .copy-grip { display: none; }
   .sum-log ol { max-height: none; overflow: visible; }
-  .task-top .context { overscroll-behavior: auto; }
+  .context { overscroll-behavior: auto; }
   .task-top :is(.decide-card, .note-card) .context.all .ctx-body { max-height: none; overflow: visible; overscroll-behavior: auto; }
+  /* The same in the conversation: a card's full text, a message the agent posted, an opened step's
+     output. A long line still slides sideways; a live log tail keeps its own window. */
+  .know-full, .know.k-chat .know-full { max-height: none; overflow: visible; }
+  .t-sys pre:not([data-tail]), .call pre { max-height: none; overflow-y: hidden; overscroll-behavior: auto; }
 }
