@@ -228,6 +228,8 @@ test('Inbox has one tab per status with counts; only the chosen tab shows, and t
 });
 
 test('Upcoming tab lists scheduled routines at their next run, soonest first, the next one marked', async (t) => {
+  // Midday: a next run past midnight is headed 'Tomorrow, in 30 min', so near midnight the heading reads differently.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date().setUTCHours(12, 0, 0, 0) });
   const { base, db } = await serve(t);
   const types = db.prepare('SELECT id, name FROM task_types ORDER BY id').all();
   assert.ok(types.length >= 2);
