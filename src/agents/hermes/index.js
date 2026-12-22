@@ -5,7 +5,7 @@
 //   encrypted in the database). AGENT_URL, AGENT_KEY in the env file (or HERMES_API_URL and
 //   HERMES_API_KEY, the names earlier installs used) are read once into it at start-up.
 // Also in the env file:
-//   LABEL_MODEL, LABEL_PROVIDER  the model that words steps (default claude-sonnet-5-5, anthropic)
+//   LABEL_MODEL, LABEL_PROVIDER  the model that words steps (default claude-sonnet-5-6, anthropic)
 //   LABEL_SSH_KEY (+ LABEL_SSH_HOST or FILES_SSH_HOST)  optional: word steps through a lean
 //                         one-shot command on the agent's host instead of a full agent turn (./labels.js)
 import os from 'node:os';

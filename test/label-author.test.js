@@ -37,7 +37,7 @@ test('a step label goes through session chat as the app\'s own words, and its se
   assert.deepEqual(chat.body.author, APP_AUTHOR);
   assert.equal(chat.body.system_message, 'Word the steps.');
   assert.equal(chat.body.message, 'Task "Plan the stand": Priya said ...');
-  assert.equal(chat.body.model, 'claude-sonnet-5-5');
+  assert.equal(chat.body.model, 'claude-sonnet-5-6');
   assert.equal(chat.body.provider, 'anthropic');
   const sid = chat.path.split('/')[3];
   assert.match(sid, /^ttu-label-/);
