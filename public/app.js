@@ -153,7 +153,7 @@ async function openPane(ref, { push = true, reply = false, notdone = false } = {
   if (early) detail.querySelector('[data-task-root]')?.__refresh?.();
   refreshInbox(); // the open task's list entry becomes a compact row (its decision is in the pane)
   if (notdone) detail.querySelector('[data-task-root]')?.__notDone?.();
-  else if (reply) (detail.querySelector('.task-top form.qreply textarea') || detail.querySelector('.composer textarea'))?.focus();
+  else if (reply) detail.querySelector('[data-task-root]')?.__reply?.();
   return true;
 }
 
@@ -208,7 +208,7 @@ document.addEventListener('click', async (e) => {
     e.preventDefault();
     const root = reply.closest('[data-task-root]');
     if (reply.hasAttribute('data-notdone') && root.__notDone) root.__notDone();
-    else (root.querySelector('.task-top form.qreply textarea') || root.querySelector('.composer textarea'))?.focus();
+    else root.__reply?.();
     return;
   }
   const link = e.target.closest('a[data-task]');
