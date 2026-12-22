@@ -1351,6 +1351,13 @@ body.viewing .fbt-tab { display: none !important; }
 .grant-text svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* A key the agent asked for: the button keeps its label on one line beside the wrapping text. */
 .key-ask { align-items: center; margin-bottom: 16px; }
+/* Admin settings > Agent keys: one key a row, its name and details on the left, Remove on the right. */
+.key-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.key-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.key-list li:first-child { border-top: 0; }
+.key-list .key-row { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.key-list .key-row > span, .key-list li > span { min-width: 0; overflow-wrap: anywhere; }
+.key-list .btn { flex: none; }
 .key-ask .btn { flex: none; white-space: nowrap; }
 .grant-row .btn.link { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 4px 6px; border: 0; background: none; color: var(--link); font-weight: 600; cursor: pointer; }
 .row-line.paused { color: var(--muted); }
