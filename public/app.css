@@ -2003,6 +2003,9 @@ html.call-framed body > :not(.callbar):not(.call-frame) { display: none !importa
 .set-ok { color: var(--primary); }
 .set-err { color: var(--coral-ink); }
 @media (max-width: 1099px) { .set-acts .btn { width: 100%; min-height: 44px; } .set-acts { flex-direction: column; align-items: stretch; } .set-dep { padding-left: 0; } .set-times { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; max-width: 420px; } .set-times label { min-width: 0; } .set-times input { width: 100%; min-width: 0; max-width: 100%; } .set-tz { grid-column: 1 / -1; min-height: 0; } }
+/* iOS WebKit draws a time input at its own minimum width (wider than half a phone card) until its native look is
+   turned off; the field still opens the iOS time picker. iOS only (-webkit-touch-callout). */
+@supports (-webkit-touch-callout: none) { @media (max-width: 1099px) { .set-times input { -webkit-appearance: none; appearance: none; display: block; } .set-times input::-webkit-date-and-time-value { text-align: left; } } }
 @media (max-width: 359px) { .set-day span { font-size: 12.5px; } }
 
 /* Processes: standard processes on Tamer Shahin's structure. Who does a step has one

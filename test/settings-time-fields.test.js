@@ -13,3 +13,7 @@ test("quiet hours time fields can shrink to their grid cell on phones", () => {
   assert.match(block, /\.set-times label \{ min-width: 0; \}/);
   assert.match(block, /\.set-times input \{ width: 100%; min-width: 0; max-width: 100%; \}/);
 });
+
+test("on iPhones the time fields drop the native look that keeps them wide", () => {
+  assert.match(css, /@supports \(-webkit-touch-callout: none\) \{ @media \(max-width: 1099px\) \{ \.set-times input \{ -webkit-appearance: none; appearance: none; display: block; \}/);
+});
