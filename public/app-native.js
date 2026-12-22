@@ -1,0 +1,174 @@
+/*
+ * app-native.js - TechTeamUp's own glue for its phone apps (Android and iPhone). The server adds it, after
+ * native-bridge.js, only to pages it sends the app (user agent AppShell/techteamup/<version>; src/nativeapp.js);
+ * a browser never loads it. Plain script, no imports. docs: https://techteamup.com/docs/mobile-app/
+ *
+ * - Back, notification taps and links: the shared bridge, told how TechTeamUp moves between screens.
+ * - Notifications: the device token goes to POST /api/native/push-token; "Turn on notifications" asks the
+ *   phone instead of the browser; notifications for things handled elsewhere leave the tray.
+ * - The status bar and the strip behind the clock take the colour of the top of the page, in both themes.
+ * - "Change server" (sign-in page and Account menu) opens the app's server chooser.
+ */
+(function () {
+  'use strict';
+  var B = window.NativeBridge;
+  if (!B || !B.isNative || !B.isNative()) return;
+  var P = B.plugins || {};
+  var root = document.documentElement;
+
+  // Screens a back press doesn't go back from: the task list, and the public pages (sign-in and the like),
+  // so back never opens a signed-in screen from there.
+  var FIRST = /^\/(login|forgot|reset\/|setup|account-deleted)/;
+  function isHome() { var p = location.pathname; return p === '/' || FIRST.test(p); }
+
+  // Open a path the way a tap on a link in the page would: the page's own handlers (a task opening beside
+  // the list, a page opening inside a running call) get it first, otherwise it loads.
+  function open(path, opts) {
+    if (opts && opts.replace) { location.replace(path); return; }
+    var a = document.createElement('a');
+    a.href = path;
+    var m = /^\/t\/([^/?#]+)$/.exec(a.pathname);
+    if (m) a.dataset.task = decodeURIComponent(m[1]);
+    a.style.display = 'none';
+    (document.querySelector('.col-list') || document.body).appendChild(a);
+    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+    setTimeout(function () { a.remove(); }, 0);
+  }
+
+  B.init({
+    app: 'techteamup',
+    pushRegisterUrl: '/api/native/push-token',
+    channelName: 'Tasks and requests',
+    onNavigate: open,
+    backSelector: 'a.back',
+    home: '/',
+    isHome: isHome,
+    onResume: function () { paint(); syncTray(); },
+  });
+
+  /* ---------- the strip behind the clock and the status bar ---------- */
+  // The colour on screen just under the status bar (what the page paints there, a dialog or the file viewer
+  // included), so the strip and the bar's icons always match what is below them.
+  var probe = null;
+  function insetTop() {
+    if (!probe) {
+      probe = document.createElement('div');
+      probe.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top,0px);visibility:hidden;pointer-events:none';
+      document.body.appendChild(probe);
+    }
+    return probe.getBoundingClientRect().height || 0;
+  }
+  function colourAt(y) {
+    var el = document.elementFromPoint(Math.round(innerWidth / 2), Math.round(y));
+    for (; el && el.nodeType === 1; el = el.parentElement) {
+      var c = getComputedStyle(el).backgroundColor;
+      if (c && !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(c)) return c;
+    }
+    return getComputedStyle(document.body).backgroundColor || getComputedStyle(root).backgroundColor;
+  }
+  function rgb(c) { var m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || ''); return m ? [+m[1], +m[2], +m[3]] : [255, 255, 255]; }
+  function hex(v) { return '#' + v.map(function (n) { return ('0' + n.toString(16)).slice(-2); }).join(''); }
+  var last = '';
+  function paint() {
+    if (!document.body) return;
+    var c = rgb(colourAt(insetTop() + 2));
+    var dark = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255 < 0.55;
+    var key = hex(c) + dark;
+    if (key === last) return;
+    last = key;
+    root.style.setProperty('--app-strip', hex(c));
+    var S = P.StatusBar;
+    if (!S) return;
+    // Style DARK = light icons, for a dark page top.
+    Promise.resolve(S.setStyle && S.setStyle({ style: dark ? 'DARK' : 'LIGHT' })).catch(function () {});
+    if (B.platform() === 'android' && S.setBackgroundColor) Promise.resolve(S.setBackgroundColor({ color: hex(c) })).catch(function () {});
+  }
+  var paintTimer = null;
+  function paintSoon() { clearTimeout(paintTimer); paintTimer = setTimeout(paint, 60); }
+  // iPhone: the page draws its own strip under the clock (as Android does edge to edge).
+  if (B.platform() === 'ios' && P.StatusBar && P.StatusBar.setOverlaysWebView) Promise.resolve(P.StatusBar.setOverlaysWebView({ overlay: true })).catch(function () {});
+
+  /* ---------- notifications ---------- */
+  // "Turn on notifications" (home and My settings) asks the phone, not the browser. Once allowed, the bridge
+  // hands the token over at every start.
+  function pushButtons() {
+    var ctas = document.querySelectorAll('.push-cta');
+    if (!ctas.length || !P.PushNotifications) return;
+    P.PushNotifications.checkPermissions().then(function (s) {
+      var ask = s.receive === 'prompt' || s.receive === 'prompt-with-rationale';
+      Array.prototype.forEach.call(ctas, function (cta) {
+        cta.hidden = !ask;
+        var b = cta.querySelector('button');
+        if (!b || b.dataset.nativePush) return;
+        b.dataset.nativePush = '1';
+        b.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          B.enablePush().then(function (r) { if (r !== 'prompt') Array.prototype.forEach.call(document.querySelectorAll('.push-cta'), function (c) { c.hidden = true; }); });
+        }, true);
+      });
+    }).catch(function () {});
+  }
+
+  // Notifications for things that no longer need you (handled here, on another device or by the agent) leave
+  // the tray whenever the app is on screen, and so does the one for the task being looked at. A notification's
+  // tag is its task (Android gives it as tag; iPhone as the id, Apple's collapse id).
+  var syncing = false;
+  function syncTray() {
+    var N = P.PushNotifications;
+    if (!N || !N.getDeliveredNotifications || document.hidden || syncing) return;
+    syncing = true;
+    fetch('/push/open', { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(15000) })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !Array.isArray(j.tags)) return null;
+        var open = {};
+        j.tags.forEach(function (t) { open[t] = true; });
+        var here = (/^\/t\/([^/]+)$/.exec(location.pathname) || [])[1];
+        return N.getDeliveredNotifications().then(function (d) {
+          var gone = ((d && d.notifications) || []).filter(function (n) {
+            var tag = n.tag || n.id;
+            return tag && (tag === here || !open[tag]);
+          });
+          return gone.length ? N.removeDeliveredNotifications({ notifications: gone }) : null;
+        });
+      })
+      .catch(function () { /* offline: next time */ })
+      .then(function () { syncing = false; });
+  }
+
+  /* ---------- Change server ---------- */
+  function changeServer() {
+    var els = document.querySelectorAll('[data-change-server]');
+    if (!els.length || typeof B.changeServer !== 'function') return;
+    Array.prototype.forEach.call(els, function (el) {
+      el.hidden = false;
+      if (el.dataset.wired) return;
+      el.dataset.wired = '1';
+      el.addEventListener('click', function (e) { e.preventDefault(); B.changeServer(); });
+    });
+  }
+
+  function start() {
+    paint();
+    pushButtons();
+    syncTray();
+    changeServer();
+    // Pages change in place (a task opening, a dialog, the theme): repaint after each change settles.
+    new MutationObserver(paintSoon).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'open', 'hidden', 'style'] });
+    new MutationObserver(paintSoon).observe(root, { attributes: true, attributeFilter: ['data-theme', 'class'] });
+    if (window.matchMedia) {
+      var mq = matchMedia('(prefers-color-scheme: dark)');
+      if (mq.addEventListener) mq.addEventListener('change', paintSoon);
+    }
+    window.addEventListener('scroll', paintSoon, { passive: true });
+    window.addEventListener('pageshow', function () { paint(); syncTray(); });
+    window.addEventListener('popstate', function () { paintSoon(); syncTray(); });
+    document.addEventListener('visibilitychange', syncTray);
+    setInterval(syncTray, 60000);
+    // The shell may add its chooser hook after this script ran: look again once the page has loaded.
+    window.addEventListener('load', changeServer);
+    setTimeout(changeServer, 1500);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();

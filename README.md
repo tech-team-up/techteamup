@@ -110,6 +110,7 @@ Everything is at [techteamup.com/docs](https://techteamup.com/docs/).
 - [How it works](https://techteamup.com/docs/how-it-works/), with tasks, answers, routines, alerts, Hold all work and Send later
 - [People and access](https://techteamup.com/docs/people-and-access/) and [settings and connections](https://techteamup.com/docs/settings-and-connections/)
 - [Security and HTTPS](https://techteamup.com/docs/security/) and [updating and backups](https://techteamup.com/docs/updating/)
+- [The phone apps](https://techteamup.com/docs/mobile-app/) for Android and iPhone: your own server or TechTeamUp Cloud, notifications through the push relay
 - [Agent adapters](https://techteamup.com/docs/agent-adapters/), how each agent is connected and how to add another
 
 ## Contributing

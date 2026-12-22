@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
-  { ignores: ['public/feedback/modern-screenshot.mjs'] },
+  { ignores: ['public/feedback/modern-screenshot.mjs', 'public/native-bridge.js'] },
   js.configs.recommended,
   { files: ['src/**/*.js', 'test/**/*.js', 'scripts/**/*.js'], languageOptions: { globals: globals.node } },
   { files: ['public/**/*.js'], languageOptions: { sourceType: 'module', globals: globals.browser } },

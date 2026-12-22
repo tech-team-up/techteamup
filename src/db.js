@@ -1,4 +1,5 @@
 import { notTest } from './testview.js';
+import { NATIVE_SCHEMA } from './nativeapp.js';
 import { checkIcon, checkColour } from './workspaces.js';
 import { fileType, findProject, setupProjects } from './projects.js';
 import { setupStrategy } from './strategy.js';
@@ -598,6 +599,8 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   migrateQuiet(db);
   // Connections to outside services and agents, keys sealed (connections.js).
   db.exec(CONNECTIONS_SCHEMA);
+  // The phone apps' devices, for notifications through the push relay (nativeapp.js).
+  db.exec(NATIVE_SCHEMA);
   // delegate_task's own ids for a helper (sa-N-xxxxxxxx) and its delegation id (deleg_xxxxxxxx),
   // mapped to the helper's real session as its events arrive, so an attach by either id lands on
   // the real helper instead of making a second row that never resolves.

@@ -737,7 +737,7 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
   // Who can do a step: the agents, the people with a login, and anyone the steps already name.
   const whoList = () => {
     const named = (sql) => { try { return db.prepare(sql).pluck().all(); } catch { return []; } };
-    return whoChoices([...named("SELECT name FROM users WHERE name != ''"), ...named("SELECT DISTINCT role FROM process_steps WHERE role != '' ORDER BY role")]);
+    return whoChoices([...named("SELECT name FROM users WHERE name != '' AND deleted_at IS NULL"), ...named("SELECT DISTINCT role FROM process_steps WHERE role != '' ORDER BY role")]);
   };
   const stepSchema = z.object({
     title: z.string().optional().describe('Short plain verb phrase, the same for every project, e.g. "Find prospects", "Publish an article", "Owner approves each order". A sub-process step may leave it out (it takes the sub-process name).'),

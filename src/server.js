@@ -69,11 +69,12 @@ import { PERIODS, tokenUsagePage } from './tokenviews.js';
 import { appStopping, markStopping } from './bridge.js';
 import { createLabeller } from './labeller.js';
 import * as v from './views.js';
+import { appPages, appVersionOf, createRelay, forgetPerson, forgetSession, nativeDevices, registerDevice } from './nativeapp.js';
 import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
-import { ASSIGN, accountOwnerId, addAgent, agentById, agentConnected, agentReady, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf } from './people.js';
+import { ASSIGN, accountOwnerId, addAgent, agentById, agentConnected, agentReady, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount } from './people.js';
 import { captureConsole, createErrorLog } from './errors.js';
 import { createStallWatch, createWaitSampler } from './stall.js';
 import Database from 'better-sqlite3';
@@ -317,7 +318,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false }) {
+export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -392,6 +393,9 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     };
     next();
   });
+  // Pages for the phone app carry its bridge and glue; a browser gets them as before (nativeapp.js).
+  // After the gzip step, so it sees the page as text.
+  app.use(appPages({ asset: v.asset }));
   // Shared list renders (see /live-list): the change count they are kept against. Any
   // change on the hub, and any owner request that can change data, makes the next list fresh, so
   // what the owner just did shows at once. This sits before every route, so no page's POST gets
@@ -516,7 +520,9 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     // Help & feedback: anyone signed in can tell the TechTeamUp team (src/help.js).
     ['GET', /^\/api\/help(\/\d+)?$/], ['POST', /^\/api\/help(\/\d+\/retry)?$/],
     // My settings: every person's own.
-    ['GET', /^\/settings$/], ['POST', /^\/settings(\/test-alert)?$/],
+    ['GET', /^\/settings$/], ['POST', /^\/settings(\/test-alert)?$/], ['GET', /^\/settings\/delete-account$/], ['POST', /^\/settings\/delete-account$/],
+    // The phone app hands over its device token for notifications (nativeapp.js).
+    ['POST', /^\/api\/native\/push-token$/],
     ['POST', /^\/ask$/], ['PUT', /^\/ask\/upload$/], ['GET', /^\/ask\/[^/]+$/], ['POST', /^\/ask\/[^/]+\/cancel$/],
   ];
   const memberMay = (method, p) => MEMBER_ROUTES.some(([m, re]) => m === method && re.test(p));
@@ -629,6 +635,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       res.status(r.status).type('html').send(v.loginPage({ error: r.error, next: safeNext(req.body.next), email: req.body.email, noOwner: !auth.hasOwner(), plain: plainHttpFromOutside(req), mailOn: !!mailer?.on }));
     });
     app.post('/logout', (req, res) => {
+      // Signing out on a phone stops that phone's notifications.
+      forgetSession(db, relay, auth.session(req)?.token_hash);
       auth.logout(req, res);
       res.redirect(303, '/login');
     });
@@ -2364,6 +2372,42 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.post('/push/shown', express.json(), (req, res) => {
     res.json({ ok: !!notifier?.report(req.body?.endpoint, req.body?.tags, req.get('user-agent'), req.body?.forced === true, req.user?.id ?? null) });
   });
+  // The phone app's device token (the shared native bridge posts {platform, token, kind, app}): kept for the
+  // person signed in, and registered with the push relay (nativeapp.js). Signed out: 401.
+  app.post('/api/native/push-token', express.json({ limit: '8kb' }), async (req, res) => {
+    try {
+      const r = await registerDevice(db, relay, { platform: String(req.body?.platform || ''), token: req.body?.token, userId: req.user?.id ?? null, sessionHash: auth?.session(req)?.token_hash || null, appVersion: appVersionOf(req.get('user-agent')), log });
+      res.json(r);
+    } catch (e) {
+      if (!e.status) log.error(`native push token: ${e.message}`);
+      res.status(e.status || 500).json({ error: e.status ? e.message : 'Could not save this device.' });
+    }
+  });
+
+  // Delete my account (My settings): the person's password again; the account's owner and the only admin
+  // are told what to do instead (people.js deleteBlockOf). Signed out afterwards, on a public page.
+  const deletePage = (res, opts = {}) => page(res, { title: 'Delete my account', page: 'wide', active: 'settings', wide: v.deleteAccountPage(opts) });
+  app.get('/settings/delete-account', (req, res) => {
+    if (!auth || !viewer()) return missing(res, 'There is no account to delete here.');
+    deletePage(res, { blocked: deleteBlockOf(db, viewer().id) });
+  });
+  app.post('/settings/delete-account', express.urlencoded({ extended: false }), async (req, res) => {
+    const me = viewer();
+    if (!auth || !me) return res.status(404).json({ error: 'There is no account to delete here.' });
+    const blocked = deleteBlockOf(db, me.id);
+    if (blocked) return deletePage(res.status(409), { blocked });
+    const wait = auth.tryStart(req);
+    if (wait) return deletePage(res.status(429), { error: `Too many tries. Try again in ${wait} minute${wait > 1 ? 's' : ''}.` });
+    const ok = await auth.confirmPassword(me.id, req.body?.password);
+    auth.tryEnd(req, ok);
+    if (!ok) return deletePage(res.status(400), { error: "That password isn't right." });
+    forgetPerson(db, relay, me.id);
+    deleteOwnAccount(db, me.id);
+    log.log(`person ${me.id} deleted their own account`);
+    auth.logout(req, res);
+    res.redirect(303, '/account-deleted');
+  });
+  app.get('/account-deleted', (req, res) => res.type('html').send(v.accountDeletedPage()));
 
   app.post('/ask', express.urlencoded({ extended: false }), express.json(), (req, res) => {
     if (!ask) return res.status(503).json({ error: 'Ask is not available' });
@@ -2656,7 +2700,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const me = viewer() ? person(db, viewer().id) : null;
     const prefs = opts.prefs || readPrefs(db, meId());
     const mine = (s) => (s.user_id ?? accountOwnerId(db)) === (meId() ?? accountOwnerId(db));
-    const devices = db.prepare('SELECT device, user_id FROM push_subs').all().filter(mine);
+    const devices = [...db.prepare('SELECT device, user_id FROM push_subs').all(), ...nativeDevices(db)].filter(mine);
     return v.settingsPage({ me, prefs, quietNow: isQuiet(prefs.quiet), telegramOn: !!connections.config('telegram'), emailOn: !!connections.config('email'), kinds: ALERT_KINDS, whens: TELEGRAM_WHEN, follows: FOLLOW, devices, admin: !viewer() || isAdmin(viewer()), ...opts });
   };
   const settingsFrom = (b = {}) => ({
@@ -3671,7 +3715,10 @@ async function main() {
   let workers = null;
   // Email: the 'Email' connection (alerts by email, Forgot password, invites).
   const mailer = createMailer({ settings: () => connections.config('email') });
-  const notifier = createNotifier({ db, telegram, mailer, baseUrl, vapid: { ...secrets.vapid, subject: env.VAPID_SUBJECT } });
+  // Notifications in the phone apps go through the push relay (PUSH_RELAY_URL; 'off' = none).
+  const relay = createRelay({ url: env.PUSH_RELAY_URL });
+  console.log(relay.on ? `phone app notifications: through ${relay.url}` : 'phone app notifications: off (PUSH_RELAY_URL)');
+  const notifier = createNotifier({ db, telegram, mailer, baseUrl, vapid: { ...secrets.vapid, subject: env.VAPID_SUBJECT }, relay });
   // A run that ends while helpers it just started are going is not "nothing running": look for them first.
   const workersRunning = async (taskId) => {
     if (!workers) return false;
@@ -3888,7 +3935,7 @@ async function main() {
     ['Google file names', 'DOCNAMES_SSH_KEY', 'The real names on Google Docs and Sheets links in tasks.', !!(docNamesHost && env.DOCNAMES_SSH_KEY)],
     ['Lean step labels', 'LABEL_SSH_KEY', 'Steps worded through a lighter call, using fewer tokens.', !!(agentEnv.LABEL_SSH_HOST || agentEnv.FILES_SSH_HOST) && !!env.LABEL_SSH_KEY],
   ].map(([name, key, what, on]) => ({ name, key, what, on }));
-  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, mailer, addons, version, stalls, connections, help, voiceTyped, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.

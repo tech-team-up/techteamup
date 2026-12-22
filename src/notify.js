@@ -8,6 +8,7 @@ import { urgentIdOf, urgentTag } from './urgent.js';
 import { readQuiet, isQuiet, isPhone, heldRefs, setHeld, summaryRefs, setSummaryRefs, peopleHolding, SUMMARY_TAG, summaryTagOf, summaryUserOf } from './quiet.js';
 import { readPrefs } from './prefs.js';
 import { accountOwnerId, canSee, ownerIdOf, person, watchersOf } from './people.js';
+import { nativeDevices, sendToDevice } from './nativeapp.js';
 
 // The one notification that tells someone what was held during their quiet hours (one per person:
 // the account owner's is tagged quiet-summary, anyone else's quiet-summary-<id>).
@@ -152,7 +153,7 @@ export function pushEndpointOk(endpoint) {
   return u.protocol === 'https:' && !u.username && !u.password && (u.port === '' || u.port === '443') && PUSH_HOSTS.some((re) => re.test(u.hostname));
 }
 
-export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {}, log = console, sender = webpush, sweepDelayMs = 500, retryDelaysMs = [1000, 3000], quietEveryMs = 60_000, now = Date.now }) {
+export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {}, log = console, sender = webpush, sweepDelayMs = 500, retryDelaysMs = [1000, 3000], quietEveryMs = 60_000, now = Date.now, relay = null }) {
   const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl; // live: the setup can change it
   let enabled = !!(vapid.publicKey && vapid.privateKey);
   if (enabled) {
@@ -166,6 +167,10 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
       log.error(`push disabled: ${e.message} (set VAPID_SUBJECT to a mailto: or https: URL)`);
     }
   }
+  // The phone apps get the same alerts through the push relay (nativeapp.js; PUSH_RELAY_URL).
+  // enabled stays about Web Push (browsers and installed web apps); pushOn is either.
+  const nativeOn = () => !!relay?.on;
+  const pushOn = () => enabled || nativeOn();
 
   // Tags whose notification should still be showing (urgent requests open and in time, tasks still needing the owner).
   function openTagsNow(at = Date.now()) {
@@ -275,9 +280,9 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
   // Has push reached any of this person's devices lately? (No person given: any device at all.)
   function pushWorksFor(id) {
     const since = Date.now() - RECENT_MS;
-    if (id === undefined) return !!db.prepare('SELECT 1 FROM push_subs WHERE last_ok_at > ? LIMIT 1').get(since);
+    if (id === undefined) return !!db.prepare('SELECT 1 FROM push_subs WHERE last_ok_at > ? LIMIT 1').get(since) || !!db.prepare('SELECT 1 FROM native_devices WHERE last_ok_at > ? LIMIT 1').get(since);
     const mine = deviceOf(id);
-    return db.prepare('SELECT user_id, last_ok_at FROM push_subs WHERE last_ok_at > ?').all(since).some(mine);
+    return [...db.prepare('SELECT user_id, last_ok_at FROM push_subs WHERE last_ok_at > ?').all(since), ...db.prepare('SELECT user_id, last_ok_at FROM native_devices WHERE last_ok_at > ?').all(since)].some(mine);
   }
   const quietFor = (id, at = now()) => isQuiet(readQuiet(db, idOf(id)), at);
   const ownerName = (task) => person(db, idOf(ownerIdOf(db, task)))?.label || '';
@@ -329,17 +334,38 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
 
   // to: which devices. A task's alert goes to whoever is named (its owner), on their own devices.
   async function pushAll(task, to = () => true, ids = [ownerIdOf(db, task)]) {
-    if (!enabled) return 0;
+    if (!pushOn()) return 0;
     const people = ownedBy(ids);
     return pushBody(payload(task), task.ref, (s) => people(s) && to(s));
   }
   async function pushBody(body, tag, to = () => true) {
     let ok = 0;
-    for (const s of db.prepare('SELECT * FROM push_subs').all()) {
+    for (const s of enabled ? db.prepare('SELECT * FROM push_subs').all() : []) {
       if (!to(s)) continue;
       if (!(await send(s, body, tag, topicFor(tag)))) continue;
       db.prepare('INSERT INTO push_shown (endpoint, tag, shown_at) VALUES (?, ?, ?) ON CONFLICT(endpoint, tag) DO UPDATE SET shown_at = excluded.shown_at').run(s.endpoint, tag, Date.now());
       log.log(`push delivered: ${tag} -> ${s.device || new URL(s.endpoint).host}`);
+      ok++;
+    }
+    return ok + (await pushNative(body, to));
+  }
+  // The same alert to every phone app the same rule picks (to: whose, and phones or not), through
+  // the push relay: title, body, the page it opens, its tag, and the badge (what still needs them).
+  async function pushNative(body, to = () => true) {
+    if (!nativeOn()) return 0;
+    let b;
+    try {
+      b = JSON.parse(body);
+    } catch {
+      return 0;
+    }
+    const msg = { title: String(b.title || 'TechTeamUp').slice(0, 180), body: String(b.body || '').slice(0, 180), url: String(b.url || '/'), tag: String(b.tag || '') };
+    const open = openTagsNow();
+    let ok = 0;
+    for (const d of nativeDevices(db)) {
+      if (!to(d)) continue;
+      if (!(await sendToDevice(db, relay, d, { ...msg, badge: visibleTags(open, idOf(d.user_id)).length }, log))) continue;
+      log.log(`push delivered: ${msg.tag} -> ${d.device}`);
       ok++;
     }
     return ok;
@@ -354,7 +380,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
     if (isQuiet(q, at)) return null;
     setHeld(db, [], id);
     const list = held.map((ref) => taskByRef(db, ref)).filter((t) => t && stillWanted(t, at));
-    if (!q.summary || !list.length || !enabled) {
+    if (!q.summary || !list.length || !pushOn()) {
       log.log(`quiet hours over${id == null ? '' : ` for person ${id}`}: ${held.length} held, ${list.length} still need you, ${q.summary ? 'nothing to tell' : 'summary turned off'}`);
       return null;
     }
@@ -493,7 +519,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
         }
         const quiet = quietFor(id);
         const mine = deviceOf(id);
-        if (enabled) sent += await pushBody(body, tag, (s) => mine(s) && !(quiet && isPhone(s.device)));
+        if (pushOn()) sent += await pushBody(body, tag, (s) => mine(s) && !(quiet && isPhone(s.device)));
         const chat = quiet ? false : telegramFor(id, prefs);
         if (chat !== false && (await telegram.send(`${plainText(task.title)}: ${plainText(line)}\n${baseOf()}/t/${task.ref}`.slice(0, 600), chat))) log.log(`telegram note sent: ${task.ref} -> person ${id ?? 'owner'}`);
         const to = quiet ? false : emailFor(id, prefs);
@@ -556,6 +582,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
           ok++;
         }
       }
+      ok += await pushNative(body, mine);
       // Telegram: the request's person, when they have it and push isn't reaching them (or always).
       const whose = t?.owner_id ?? null;
       const prefs = readPrefs(db, idOf(whose));
@@ -621,7 +648,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
       if (chat !== false && !quietFor(null)) {
         if (await telegram.send(text, chat)) return 'telegram';
       }
-      if (!enabled) return 'none';
+      if (!pushOn()) return 'none';
       const tag = `msg-project-${p.slug}-${Date.now().toString(36)}`;
       const body = JSON.stringify({ title: `Project ready for your review: ${p.name}`, body: plainText(p.result || '').slice(0, 180), url: `/projects/${p.slug}`, tag, actions: [], open: openTagsNow() });
       const quiet = quietFor(null);
@@ -632,7 +659,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
       const id = idOf(userId);
       const prefs = readPrefs(db, id);
       const out = { push: 0, telegram: null, email: null };
-      if (enabled) {
+      if (pushOn()) {
         const body = JSON.stringify({ title: 'Test alert', body: 'Your alerts from TechTeamUp reach this device.', url: '/settings', tag: `msg-test-${Date.now().toString(36)}`, actions: [], open: openTagsNow() });
         const mine = deviceOf(id);
         out.push = await pushBody(body, JSON.parse(body).tag, mine);
