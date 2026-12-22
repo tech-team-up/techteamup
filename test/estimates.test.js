@@ -221,7 +221,9 @@ test('the words: the row leads with the time left then the percent, over the est
   assert.equal(progressOf({ start, beyond: true, stepsPct: 40 }, start + 65 * MIN).short, 'Running 1 h 5 min · 40%');
 });
 
-test('a Working row carries the ring and finish time; rows not Working carry none', () => {
+test('a Working row carries the ring and finish time; rows not Working carry none', (t) => {
+  // Midday: a finish time past midnight is shown with its date, so near midnight the row reads differently.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date().setUTCHours(12, 0, 0, 0) });
   const start = Date.now() - 10 * MIN;
   setEstimateOf((t) => (t.status === 'working' ? { start, end: start + 40 * MIN, source: 'agent', factor: 1, measured: 0 } : null));
   try {
