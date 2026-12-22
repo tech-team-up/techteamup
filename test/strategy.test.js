@@ -93,7 +93,7 @@ test('the real task run receives the strategy in its instructions', async () => 
   tasks.stop();
 });
 
-test('the Ask box recognises big picture and records it, and shows the reply rather than flying to the task', async (t) => {
+test('the Ask box recognises big picture, records it and files the checking task, which the ask opens', async (t) => {
   const prompt = intakeInstructions('https://app.test', { strategies: [] });
   assert.match(prompt, /Big picture:/);
   assert.match(prompt, /strategy_set/);
@@ -110,12 +110,11 @@ test('the Ask box recognises big picture and records it, and shows the reply rat
   // The intake records the strategy and files the checking task.
   setStrategy(c.db, { brand: 'SC', text: DIRS, via: 'Ask box' });
   const task = await c.tasks.create({ brand: 'SC', title: 'Check Sample Co plans against the strategy', brief: 'b', start: false });
-  c.adapter.status[run.id] = { status: 'completed', output: `Saved as Sample Co strategy on the Overview (https://app.test/overview). Checking plans: https://app.test/t/${task.ref}` };
+  c.adapter.status[run.id] = { status: 'completed', output: task.ref };
   await until(() => ask.get(id).status === 'done');
   const got = ask.get(id);
-  assert.equal(got.ref, null); // shown as an answer
-  assert.equal(got.task, task.ref);
-  assert.match(got.answer, /Saved as Sample Co strategy/);
+  assert.equal(got.ref, task.ref); // the Ask box is tasks only: it opens the checking task
+  assert.equal(got.answer, null);
   // A plain filing (no strategy change) still flies to its task.
   const id2 = ask.start('Fix the banner');
   await until(() => c.adapter.runs.length === 2);

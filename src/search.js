@@ -521,6 +521,14 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
   // gave every result the first match's text).
   const bodyStmt = () => db.prepare('SELECT body FROM search_docs WHERE rowid = ?');
   const taskTagStmt = () => db.prepare('SELECT 1 FROM task_tags x JOIN tags g ON g.id = x.tag_id WHERE x.task_id = ? AND g.slug = ?');
+  // An ask with no task, as a result: its question as the title, opening its conversation on the
+  // Asks page. A cancelled one, or one gone since, is no result.
+  const askEntry = (rowid) => {
+    const a = db.prepare("SELECT id, text, files, started, status FROM asks WHERE rowid = ? AND status != 'cancelled'").get(rowid);
+    if (!a) return null;
+    const title = String(a.text || '').replace(/\s+/g, ' ').trim();
+    return { kind: 'ask', key: `a${rowid}`, id: a.id, title: title.length > 120 ? `${title.slice(0, 119)}…` : title || 'Files', url: `/asks/${encodeURIComponent(a.id)}#a-${encodeURIComponent(a.id)}`, at: a.started };
+  };
 
   // Recently opened tasks, for the empty box.
   function recent(limit) {
@@ -557,6 +565,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
       else if (e.kind === 'workspace') b += 35; // typing a workspace's name or key means the workspace
       else if (e.kind === 'routine') b += e.off ? -12 : -2; // one-offs that ran, and stopped jobs, after live ones
       else if (e.kind === 'page') b += 15;
+      else if (e.kind === 'ask') b += 3 + 8 * Math.exp(-Math.max(0, now - (e.at || 0)) / (14 * DAY)); // newer asks first, like tasks
       else b += 3;
       return b;
     };
@@ -603,8 +612,9 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
     ph.text = performance.now() - t0;
     const bestR = hits.length ? Math.min(...hits.map((h) => h.r)) : -1;
     for (const h of hits) {
-      const key = h.task_id != null ? `t${h.task_id}` : h.kind === KINDS.project ? `p${h.src}` : h.kind === KINDS.process ? `c${h.src}` : h.kind === KINDS.routine ? `r${h.src}` : null;
-      const e = key && cat.get(key);
+      const key = h.task_id != null ? `t${h.task_id}` : h.kind === KINDS.project ? `p${h.src}` : h.kind === KINDS.process ? `c${h.src}` : h.kind === KINDS.routine ? `r${h.src}` : h.kind === KINDS.ask ? `a${h.src}` : null;
+      // An ask that became no task (a plain answer) is a result of its own: it opens on the Asks page.
+      const e = key && (key[0] === 'a' ? askEntry(h.src) : cat.get(key));
       if (!e) continue; // a chat, or something deleted since
       const rel = bestR < 0 ? h.r / bestR : 0; // 1 = the best match
       const score = 60 * rel * (h.mode === 'any' ? 0.5 : 1) + boost(e);
@@ -648,7 +658,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
       let where = '';
       if (f.hit && !f.title) {
         line = snippet(bodyOf.get(f.hit.rowid)?.body, terms);
-        where = WHERE[f.hit.kind] || '';
+        where = e.kind === 'ask' ? '' : WHERE[f.hit.kind] || '';
       }
       // A title match shows the task's summary, its matches marked too.
       if (!line && e.kind === 'task') line = snippet(summaries.get(e.id), terms);
@@ -661,7 +671,8 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
         status: e.kind === 'task' ? e.status : undefined,
         label: e.kind === 'task' ? STATUS_LABELS[e.status] || e.status : undefined,
         brand: e.brand || undefined,
-        at: e.kind === 'task' ? e.at : undefined,
+        at: e.kind === 'task' || e.kind === 'ask' ? e.at : undefined,
+        ask: e.kind === 'ask' ? e.id : undefined,
         run: e.run || undefined,
         where: where || undefined,
         line: line ? line.slice(0, 400) : undefined,

@@ -152,7 +152,7 @@ test('Ask box: the intake gets the names to file with in one call, and the ask s
   assert.equal(ask.get(id).ref, 'SC-1');
 });
 
-test('Ask box: an intake that also records big picture strategy keeps showing its reply, not the task', { timeout: 5000 }, async (t) => {
+test('Ask box: an intake that also records big picture strategy opens the checking task (tasks only)', { timeout: 5000 }, async (t) => {
   const { db, adapter, tasks } = setup();
   t.after(() => tasks.stop());
   const ask = createAsk({ db, adapter, baseUrl: 'https://app.test', tasks, log: quiet, pollMs: 5 });
@@ -161,11 +161,11 @@ test('Ask box: an intake that also records big picture strategy keeps showing it
   await until(() => adapter.runs.length === 1);
   setStrategy(db, { brand: 'SC', text: 'Trade buyers first.', owner_words: 'Moving forward...', via: 'Ask box' });
   await tasks.create({ brand: 'SC', tags: ['Admin'], title: 'Check plans against the strategy', brief: 'b', ask: id });
-  assert.equal(ask.get(id).status, 'running', 'not flown to the task');
-  adapter.status[adapter.runs[0].id] = { status: 'completed', output: 'Held as Sample Co strategy; checking task SC-1.' };
+  assert.deepEqual([ask.get(id).status, ask.get(id).ref], ['filed', 'SC-1'], 'opens the checking task at once');
+  adapter.status[adapter.runs[0].id] = { status: 'completed', output: 'SC-1' };
   await until(() => ask.get(id).status === 'done');
-  assert.match(ask.get(id).answer, /Held as Sample Co strategy/);
-  assert.equal(ask.get(id).task, 'SC-1');
+  assert.equal(ask.get(id).ref, 'SC-1');
+  assert.equal(ask.get(id).answer, null);
 });
 
 test('an ask id that is not running (or unknown) is ignored by task_create', async (t) => {

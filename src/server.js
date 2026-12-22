@@ -523,7 +523,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     ['GET', /^\/settings$/], ['POST', /^\/settings(\/test-alert)?$/], ['GET', /^\/settings\/delete-account$/], ['POST', /^\/settings\/delete-account$/],
     // The phone app hands over its device token for notifications (nativeapp.js).
     ['POST', /^\/api\/native\/push-token$/],
-    ['POST', /^\/ask$/], ['PUT', /^\/ask\/upload$/], ['GET', /^\/ask\/[^/]+$/], ['POST', /^\/ask\/[^/]+\/cancel$/],
+    ['POST', /^\/ask$/], ['PUT', /^\/ask\/upload$/], ['GET', /^\/ask\/[^/]+$/], ['POST', /^\/ask\/[^/]+\/cancel$/], ['GET', /^\/asks(\/[^/]+)?$/],
   ];
   const memberMay = (method, p) => MEMBER_ROUTES.some(([m, re]) => m === method && re.test(p));
   // The agents for Admin settings, each with whether a member's runs with it rest on its rules.
@@ -2442,6 +2442,18 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     res.json(a);
   });
 
+  // The Asks page: every question asked in the Ask box with its answer (or the task it became),
+  // newest first, searchable. /asks/<id> is the one conversation holding that ask.
+  const asksPage = (req, res, id = null) => {
+    const q = id ? '' : String(req.query.q || '').trim().slice(0, 200);
+    const before = id ? null : Number(req.query.before) || null;
+    const found = ask ? ask.history({ userId: viewerId(), member: member(), q, before, id }) : { threads: [], more: null };
+    if (id && !found.threads.length) return missing(res, 'That ask is not here.');
+    page(res, { title: id ? 'Ask' : q ? `Asks: ${q}` : 'Asks', page: 'wide', active: 'asks', wide: v.asksPage({ q, ...found, one: !!id, before }) });
+  };
+  app.get('/asks', (req, res) => asksPage(req, res));
+  app.get('/asks/:id', (req, res) => asksPage(req, res, String(req.params.id)));
+
   // Send later: a message held until a time the owner picked (UK), then sent as if typed
   // then. kind 'ask' (the Ask box) or 'message' (a task's box, ref). GET lists the Ask box's ones.
   app.get('/later', (req, res) => res.json({ items: later ? later.asks() : [] }));
@@ -3393,6 +3405,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   function mineOnly(out) {
     if (!member()) return out;
     const ok = (r) => {
+      if (r.kind === 'ask') return db.prepare('SELECT user_id FROM asks WHERE id = ?').get(String(r.ask))?.user_id === viewerId();
       const t = r.ref && getTask(db, r.ref);
       return !!t && canSee(db, viewer(), t);
     };

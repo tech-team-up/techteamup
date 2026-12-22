@@ -397,13 +397,17 @@ function buildServer({ db, tasks, workers, urgent = null, errors = null, adapter
       ref: z.string(),
       text: z.string().describe(`${names.owner}'s message, as written`),
       via: z.string().optional().default('Telegram').describe('Chat it came from'),
+      ask: z.string().optional().describe('Only when passing on words from the "Ask" box: the ask id its instructions give. Leave out everywhere else.'),
     },
-  }, wrap('task_message', (a, extra) => {
+  }, wrap('task_message', async (a, extra) => {
     noToolRunOnTest(a.ref);
     if (isRoutineSource(a.via)) return tasks.note(a.ref, a.text, { source: a.via });
     // In a member's run the words are theirs: attributed to them, never the owner's answer.
     const by = extra?.scope ? person(db, extra.scope.userId) : null;
-    return tasks.message(a.ref, a.text, { via: a.via || 'Telegram', ...(by ? { user: by, bystander: ownerIdOf(db, getTask(db, a.ref)) !== by.id } : {}) });
+    const r = await tasks.message(a.ref, a.text, { via: a.via || 'Telegram', ...(by ? { user: by, bystander: ownerIdOf(db, getTask(db, a.ref)) !== by.id } : {}) });
+    // From the Ask box: the ask opens this task, as it does one it filed.
+    if (a.ask) tasks.linkAskMessage(a.ask, a.ref);
+    return r;
   }));
 
   server.registerTool('task_note', {
