@@ -580,8 +580,19 @@ export function newTaskRoles(db, brandId, { owner = null, worker = null, by = nu
   // A named agent must be ready; a workspace default that was paused since gives way to the main agent.
   if (w && worker) checkAgentReady(db, w);
   else if (w && parseWorker(w)?.type === 'agent' && !agentReady(db, agentById(db, parseWorker(w).id))) w = null;
-  // Stored only when it differs from the defaults (account owner, main agent).
   const main = mainAgent(db);
+  // A member's task with no worker named never lands on an agent they may not use (their words would
+  // reach it, and they couldn't write on it): one they may use takes it, a ready one first.
+  if (!worker && parseWorker(w)?.type !== 'person') {
+    const p = person(db, ownerId);
+    const now = parseWorker(w)?.id ?? main.id;
+    if (p && !isAdmin(p) && !mayUseAgent(db, p, now)) {
+      const fits = listAgents(db).filter((a) => mayUseAgent(db, p, a.id) && agentConnected(db, a) && (!isLimited(a) || agentWorkspaces(db, a).has(Number(brandId))));
+      const pick = fits.find((a) => !a.paused_at) || fits[0];
+      if (pick) w = `agent:${pick.id}`;
+    }
+  }
+  // Stored only when it differs from the defaults (account owner, main agent).
   return {
     owner_id: ownerId != null && ownerId !== accountOwnerId(db) ? ownerId : null,
     worker: w && w !== `agent:${main.id}` ? w : null,
