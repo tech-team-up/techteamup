@@ -37,6 +37,7 @@ import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPasswor
 import * as sv from './setupviews.js';
 import { isSessionGone, isUnreachable } from './agents/shared.js';
 import { AGENT_CONNECTIONS, createAgent, describeAgent, joinsItself, kindInfo, kindsOffered, limitedByRules, mainKind } from './agents/index.js';
+import { loadClaudeSdk } from './agents/claude-code/index.js';
 import { createAgentPool } from './agents/pool.js';
 import { createTelegram } from './telegram.js';
 import { createTaskService } from './tasks.js';
@@ -51,7 +52,7 @@ import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
 import { mcpHandler } from './mcp.js';
 import { groupSteps, grownTranscriptSoon, isInjected, refsIn, steerText, transcriptWorkSoon, unlookMade } from './timeline.js';
-import { createFiles, filesFetcherOf, PDF_PAGES, unavailable, extractFiles, ownFolder, fileKey, otherFolderTask, uploadCapBytes, DEFAULT_MEMBER_UPLOAD_GB } from './files.js';
+import { createFiles, filesFetcherOf, PDF_PAGES, unavailable, extractFiles, ownFolder, fileKey, otherFolderTask, uploadCapBytes, DEFAULT_MEMBER_UPLOAD_GB, loadSharp } from './files.js';
 import { Transform } from 'node:stream';
 import { createTranscriber } from './transcribe.js';
 import { createVoiceSends } from './voicesend.js';
@@ -4224,6 +4225,10 @@ async function main() {
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.
   const host = String(env.HOST || '127.0.0.1').trim();
+  // Heavy libraries are loaded now, before the stall watch starts: loaded later by the first job that
+  // needs them, their synchronous file reads froze the app's thread for over a second after each release.
+  await loadSharp().catch((e) => console.error(`image library not loaded: ${e.message}`));
+  if (kind === 'claude-code') await loadClaudeSdk().catch((e) => console.error(e.message));
   const server = listen(app, port, host, () => {
     console.log(`techteamup ${version} on ${host}:${port}`);
     stalls.start();

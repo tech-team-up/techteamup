@@ -42,6 +42,12 @@ const UNREADABLE = /unsupported image format|premature end|corrupt|truncated|not
 
 const EXTS = Object.keys(EXT_KIND).join('|');
 // The most pages of a PDF the app's viewer shows; the rest are a tap away in the PDF itself.
+// sharp (thumbnails, PDF pages, attached images), loaded once and shared. main() awaits it before the
+// server listens: its CommonJS load reads dozens of files synchronously, and done by the first image job
+// after a release (a cold disk cache) it held the app's thread over a second, recorded as a freeze.
+let sharpLoad = null;
+export const loadSharp = () => (sharpLoad ||= import('sharp').then((m) => m.default));
+
 export const PDF_PAGES = 40;
 // Absolute paths to media/document files in running text (MEDIA:/path lines included). No spaces.
 const PATH_RE = new RegExp(`(?:^|[\\s"'\`(=:,\\[])(\\/(?:[\\w.@+~-]+\\/)*[\\w.@+~-]+\\.(?:${EXTS}))(?=$|[\\s"'\`)\\],;:!?]|\\.(?:\\s|$))`, 'gim');
@@ -630,7 +636,7 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     };
     const src = await local(f);
     if (!src) return null;
-    const { default: sharp } = await import('sharp');
+    const sharp = await loadSharp();
     try {
       if (f.kind === 'image') {
         await sharp(src, { animated: false }).rotate().resize(640, 640, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 78 }).toFile(out);
@@ -685,7 +691,7 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
       const base = `${out}-p`;
       await runCmd('pdftoppm', ['-png', '-f', String(n), '-l', String(n), '-scale-to', '1600', '-singlefile', await local(f), base]);
       if (!fs.existsSync(`${base}.png`)) return null;
-      const { default: sharp } = await import('sharp');
+      const sharp = await loadSharp();
       // Whole or not at all (see thumb): another request may find the page file while it's written.
       const tmp = path.join(path.dirname(out), `.${path.basename(out, '.webp')}-${crypto.randomBytes(4).toString('hex')}.webp`);
       try {
@@ -717,7 +723,7 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     } catch {
       /* not looked at yet */
     }
-    const { default: sharp } = await import('sharp');
+    const sharp = await loadSharp();
     const st = await sharp(t).stats().catch(() => null);
     if (!st) return false;
     const alpha = st.channels.length === 4 || st.channels.length === 2 ? st.channels.at(-1) : null;
@@ -774,7 +780,7 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     if (!rows.length) return null;
     const text = `[Attached files]\n${rows.map((f) => fileLine(f, baseUrl)).join('\n')}`;
     const images = [];
-    const { default: sharp } = await import('sharp');
+    const sharp = await loadSharp();
     for (const f of rows.filter((x) => x.kind === 'image').slice(0, 6)) {
       const buf = await sharp(f.cached).rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer().catch(() => null);
       if (buf) images.push(`data:image/jpeg;base64,${buf.toString('base64')}`);
