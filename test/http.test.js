@@ -518,7 +518,7 @@ test('quick answers sit in one tinted box with their buttons; the sidebar can fo
   tasks.update('SC-3', { status: 'review', result: 'r', purpose: 'p' });
   for (const [ref, kind] of [['SC-1', 'k-needs_you'], ['SC-2', 'k-needs_you'], ['SC-3', 'k-review']]) {
     const top = (await (await fetch(`${base}/t/${ref}`)).text()).match(/<header class="task-top"[\s\S]*?<\/header>/)[0];
-    const box = top.match(new RegExp(`<div class="decide-box ${kind}">([\\s\\S]*)</div>`));
+    const box = top.match(new RegExp(`<div class="decide-box ${kind}"[^>]*>([\\s\\S]*)</div>`));
     assert.ok(box, `${ref} has its tinted box`);
     assert.match(box[1], /<form class="answer/, `${ref}'s buttons are inside the box`);
   }

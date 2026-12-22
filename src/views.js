@@ -1400,7 +1400,6 @@ const keyHash = (s) => {
 export const drawerKey = (t) => keyHash([t.status, t.needs, t.action, t.result, t.purpose].map((x) => x || '').join('\u0001'));
 const drawerBar = (label, icon, sub = '') =>
   `<button type="button" class="drawer-bar" data-drawer="open" aria-expanded="false">${icon}<span class="drawer-line"><b>${esc(label)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span><span class="drawer-go">Open${I.chevron}</span></button>`;
-const drawerClose = () => `<button type="button" class="drawer-close" data-drawer="close">${I.chevron}<span>Close</span></button>`;
 export const hasDrawer = (t) => t.status === 'review' || isDecision(t);
 
 export function taskTop(t, { running, options, hasFiles = false, back = '/', usage = null, slot = null, workers = [], resolve = null, people = null, shown = null }) {
@@ -1446,10 +1445,10 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${
     t.status === 'review'
       ? // Ready for review: the summary, what it was for and the result (first lines; Show all), then Approve / Not done.
-        `<div class="decide-box k-review" data-drawer-key="${drawerKey(t)}">${drawerBar('Ready for your review', I.done, plainText(t.summary || ''))}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${reviewForm(t)}${snoozeForm(t)}${drawerClose()}</div>`
+        `<div class="decide-box k-review" data-drawer-key="${drawerKey(t)}">${drawerBar('Ready for your review', I.done, plainText(t.summary || ''))}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${reviewForm(t)}${snoozeForm(t)}</div>`
       : isDecision(t)
       ? // A decision: what's needed, the summary, the context (long context shows its first lines), then the answers.
-        `<div class="decide-box k-needs_you" data-drawer-key="${drawerKey(t)}">${drawerBar(plainText(t.needs || ''), I.alert, qMode(t) ? 'Questions for you' : '')}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${richText(t.needs, resolve)}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${answerForm(t, options)}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}${drawerClose()}</div>`
+        `<div class="decide-box k-needs_you" data-drawer-key="${drawerKey(t)}">${drawerBar(plainText(t.needs || ''), I.alert, qMode(t) ? 'Questions for you' : '')}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${richText(t.needs, resolve)}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${answerForm(t, options)}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
       : `${t.status === 'needs_you' && options.length ? '<div class="decide-box k-needs_you">' : ''}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
   ${t.status === 'needs_you' && options.length ? `${dFiles}${answerForm(t, options)}${snoozeForm(t)}</div>` : ''}${noteCard(t, shown, resolve)}`
   }${t.status === 'needs_you' && !isDecision(t) && !options.length ? snoozeForm(t) : ''}
@@ -1902,6 +1901,7 @@ ${hasDrawer(task) ? `  <script${nonceAttr()}>try{var r=document.currentScript.pa
     <ol class="thread" data-part="later">${laterHtml(later)}</ol>
   </div></div>
   <div class="jump-wrap"><button type="button" class="jump" hidden>Jump to latest ${I.chevron}</button></div>
+  <button type="button" class="drawer-close" data-drawer="close">${I.chevron}<span>Close</span></button>
   <form class="composer" method="post" action="/t/${esc(task.ref)}/message">
     <div class="attach-list" data-viewer-scope hidden></div>
     <label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/t/${esc(task.ref)}/upload"></label>

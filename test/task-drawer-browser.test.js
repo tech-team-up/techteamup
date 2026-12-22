@@ -44,7 +44,8 @@ const measure = (page) =>
       })(),
       clamped: [...document.querySelectorAll('.task-top .decide-card .ctx-body')].some((e) => e.scrollHeight > e.clientHeight + 2),
       barSeen: seen('.task-top .drawer-bar'),
-      closeSeen: seen('.task-top .drawer-close'),
+      closeSeen: seen('.task > .drawer-close'),
+      answerSeen: seen('.task-top .decide-box .answer .btn'),
       composerSeen: seen('.task .composer textarea'),
       composerBottom: r('.task .composer')?.bottom ?? 1e9,
       vh: innerHeight,
@@ -86,11 +87,11 @@ test('a review or decision card is a drawer on phones: open first, folds to a ba
     let m = await measure(page);
     if (!m.open) faults.push(`${what}: drawer not open the first time the card shows`);
     if (m.qrun && !m.qrunSeen) faults.push(`${what}: the Next bar is hidden under the open drawer`);
-    if (m.top + m.qrun < m.task - 2) faults.push(`${what}: open drawer covers ${Math.round(m.top)} of ${Math.round(m.task)}px`);
+    if (m.top + m.qrun + 52 < m.task - 2) faults.push(`${what}: open drawer covers ${Math.round(m.top)} of ${Math.round(m.task)}px`);
     if (m.clamped) faults.push(`${what}: the open drawer still cuts the card's text short`);
     if (!m.closeSeen) faults.push(`${what}: close button not on screen while open`);
 
-    await page.tap('.task-top .drawer-close');
+    await page.tap('.task > .drawer-close');
     await pageSettled(page);
     await shot(page, `${what}-folded`);
     m = await measure(page);
@@ -138,7 +139,7 @@ test('a review or decision card is a drawer on phones: open first, folds to a ba
   await shot(dp, 'desktop-review');
   const dm = await dp.evaluate(() => ({
     bar: getComputedStyle(document.querySelector('.task-top .drawer-bar')).display,
-    close: getComputedStyle(document.querySelector('.task-top .drawer-close')).display,
+    close: getComputedStyle(document.querySelector('.task > .drawer-close')).display,
     card: document.querySelector('.task-top .review-card').getBoundingClientRect().height,
     chat: document.querySelector('.task-scroll').getBoundingClientRect().height,
   }));

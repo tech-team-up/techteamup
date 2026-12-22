@@ -2782,10 +2782,13 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .drawer-line span { color: var(--ink-2); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .drawer-go { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--link); font-weight: 600; }
   .drawer-go .chev { width: 18px; height: 18px; }
-  .task.drawer-open > .task-top { position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 6; max-height: none; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 0; box-shadow: none; }
-  .task.drawer-open:has(> .qrun:not([hidden])) > .task-top { bottom: 58px; }
-  .task.drawer-open > .qrun { order: 10; position: relative; z-index: 7; border-bottom: 0; border-top: 1px solid var(--line); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
-  .task.drawer-open .task-top .drawer-close { display: flex; position: sticky; bottom: 0; z-index: 4; align-items: center; justify-content: center; gap: 6px; width: calc(100% + 24px); margin: 12px -12px -12px; min-height: 52px; padding: 8px 16px max(8px, env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-sm) var(--r-sm); background: var(--surface); color: var(--link); font: inherit; font-weight: 600; cursor: pointer; }
+  /* Open: the header (the whole task and its card) takes the screen and scrolls; Close and the Next bar
+     sit in their own rows below it, never over the card's buttons. */
+  .task.drawer-open > header.task-top[data-part] { position: static; flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; box-shadow: none; border-bottom: 0; }
+  .task.drawer-open > :is(.task-scroll, .jump-wrap, .composer) { display: none; }
+  .task.drawer-open > .qrun { order: 10; position: relative; z-index: 7; border-bottom: 0; border-top: 1px solid var(--line); }
+  .task.drawer-open > .drawer-close { order: 11; }
+  .task.drawer-open:has(> .task-top .decide-box[data-drawer-key]) > .drawer-close { display: flex; flex: none; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 52px; padding: 8px 16px max(8px, env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--line); background: var(--surface); color: var(--link); font: inherit; font-weight: 600; cursor: pointer; }
   .drawer-close .chev { width: 18px; height: 18px; transform: rotate(180deg); }
   /* Folded, the header keeps to what the conversation needs (title, progress, the card's bar); Pause and
      Priority are in the open drawer, with the rest of the task. A paused task still says so. */

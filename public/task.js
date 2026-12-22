@@ -914,7 +914,10 @@ export function initTask(root) {
   if (runOn()) queueNow().then((q) => q && !disposed && showBar(q));
 
   // Answer buttons in the "What you need to know" card go the same way as typing.
-  root.__send = send;
+  root.__send = (text, files, opts) => {
+    if (opts?.tap) setDrawer(false, { remember: false });
+    return send(text, files, opts);
+  };
   // The desktop pane opened this from a copy fetched ahead: mark it seen and bring it current.
   root.__refresh = () => refresh();
 
@@ -987,7 +990,7 @@ export function initTask(root) {
   }
   root.addEventListener('click', (e) => {
     const b = e.target.closest('[data-drawer]');
-    if (!b || !top.contains(b)) return;
+    if (!b || !root.contains(b)) return;
     e.preventDefault();
     setDrawer(b.dataset.drawer === 'open');
     if (b.dataset.drawer === 'open') top.scrollTop = 0;
@@ -995,7 +998,12 @@ export function initTask(root) {
   root.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && phone.matches && root.classList.contains('drawer-open')) setDrawer(false);
   });
-  const onPhoneChange = () => setDrawer(root.classList.contains('drawer-open'), { remember: false });
+  // Turned or resized into phone size: the card takes the screen unless it was closed (like a first look).
+  const onPhoneChange = () => {
+    drawerShown = null;
+    if (phone.matches) syncDrawer();
+    else setDrawer(root.classList.contains('drawer-open'), { remember: false });
+  };
   phone.addEventListener('change', onPhoneChange);
   root.__drawerPop = () => {
     if (drawerBack) {
