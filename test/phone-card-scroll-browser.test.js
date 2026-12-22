@@ -36,7 +36,18 @@ test('phone: a swipe that starts on a long email or the summaries list scrolls t
     server.close();
   });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const tk = await ctx.tasks.create({ brand: 'SC', title: 'Send Sam the brief', brief: 'b', start: false });
+  const tk = await ctx.tasks.create({ brand: 'SC', title: 'Send Sam the brief', brief: `Draft this email for Sam.\n\n\`\`\`Email to Sam\n${EMAIL}\n\`\`\``, start: false });
+  // The conversation holds the brief and a reply carrying the same long email.
+  let sid = ctx.db.prepare('SELECT session_id FROM tasks WHERE ref = ?').get(tk.ref).session_id;
+  if (!sid) {
+    sid = 'api_phone_scroll';
+    ctx.db.prepare('UPDATE tasks SET session_id = ? WHERE ref = ?').run(sid, tk.ref);
+  }
+  const t0 = Date.now() / 1000 - 600;
+  ctx.adapter.messagesBySession[sid] = [
+    { role: 'user', content: `Draft this email for Sam.\n\n\`\`\`Email to Sam\n${EMAIL}\n\`\`\``, timestamp: t0 },
+    { role: 'assistant', content: `Here it is.\n\n\`\`\`Email to Sam\n${EMAIL}\n\`\`\``, timestamp: t0 + 60 },
+  ];
   for (let i = 1; i <= 30; i++) ctx.tasks.update(tk.ref, { summary: `Round ${i}: the brief was checked again and nothing clashes with the earlier plan.` });
   ctx.tasks.update(tk.ref, { status: 'needs_you', needs: 'Send Sam the email below?', context: CONTEXT, action: 'Send the email' });
 
@@ -101,6 +112,53 @@ test('phone: a swipe that starts on a long email or the summaries list scrolls t
       await page.waitForTimeout(400);
       const after = await page.evaluate(() => document.querySelector('.task-top').scrollTop);
       if (after - before < 20) faults.push(`${what}: a swipe on ${sel} moved the card ${Math.round(after - before)}px`);
+    }
+    // The conversation: the brief (with its long email) opened. Nothing in it scrolls on its own,
+    // and a swipe that starts on the email moves the conversation.
+    await page.evaluate(() => {
+      if (document.querySelector('.task.drawer-open')) document.querySelector('.drawer-close')?.click();
+    });
+    await page.goto(`${base}/t/${tk.ref}`, { waitUntil: 'networkidle' });
+    await pageSettled(page);
+    await page.evaluate(() => {
+      for (const d of document.querySelectorAll('.task-scroll details')) d.open = true;
+    });
+    await pageSettled(page);
+    const conv = await page.evaluate(() => {
+      const s = document.querySelector('.task-scroll');
+      const pre = s.querySelector('.copy-text');
+      const inner = [...s.querySelectorAll('*')].filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1 && e.getClientRects().length > 0).map((e) => `${e.tagName.toLowerCase()}.${e.className}`);
+      return { has: !!pre, inner, full: pre ? pre.scrollHeight <= pre.clientHeight + 1 : false };
+    });
+    if (!conv.has) faults.push(`${what}: no email in the conversation to test`);
+    if (conv.inner.length) faults.push(`${what}: scroll areas inside the conversation: ${conv.inner.join(', ')}`);
+    if (conv.has && !conv.full) faults.push(`${what}: the email in the conversation is cut off in its own scroll box`);
+    if (conv.has) {
+      // Put the email's top in the middle of the conversation, then swipe each way on it.
+      await page.evaluate(() => {
+        const s = document.querySelector('.task-scroll');
+        const r = s.getBoundingClientRect();
+        s.scrollTop += s.querySelector('.copy-text').getBoundingClientRect().top - (r.top + r.height / 3);
+      });
+      await pageSettled(page);
+      const cdp = await c.newCDPSession(page);
+      const pt = await page.evaluate(() => {
+        const s = document.querySelector('.task-scroll').getBoundingClientRect();
+        const p = document.querySelector('.task-scroll .copy-text').getBoundingClientRect();
+        const y = Math.max(p.top, s.top) + Math.min(40, (Math.min(p.bottom, s.bottom) - Math.max(p.top, s.top)) / 2);
+        return { x: p.left + p.width / 2, y, on: document.elementFromPoint(p.left + p.width / 2, y)?.closest('.copy-text') ? 'email' : 'other' };
+      });
+      if (pt.on !== 'email') faults.push(`${what}: could not put a finger on the email in the conversation`);
+      let moved = 0;
+      for (const dy of [-6, 6]) {
+        const before = await page.evaluate(() => document.querySelector('.task-scroll').scrollTop);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: pt.x, y: pt.y + (dy < 0 ? 60 : 0) }] });
+        for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: pt.x, y: pt.y + (dy < 0 ? 60 : 0) + i * dy }] });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await page.waitForTimeout(400);
+        moved += Math.abs((await page.evaluate(() => document.querySelector('.task-scroll').scrollTop)) - before);
+      }
+      if (moved < 40) faults.push(`${what}: swipes on the email in the conversation moved it ${Math.round(moved)}px`);
     }
     await c.close();
   }
