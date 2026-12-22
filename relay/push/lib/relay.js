@@ -120,10 +120,11 @@ export function readMessage(b) {
       title: str(b.title, 200, 'title', { required: true }),
       body: str(b.body, 1000, 'body'),
       url: str(b.url, 1000, 'url'),
-      tag: str(b.tag, 64, 'tag'),
+      tag: [...str(b.tag, 1000, 'tag')].filter((c) => c >= ' ' && c !== '\u007f').join(''),
     };
+    // APNs takes a collapse id of up to 64 bytes: shorten a longer tag (no ellipsis, so tags still match)
+    while (enc.encode(m.tag).length > 64) m.tag = m.tag.slice(0, -1);
     if (m.url && (!m.url.startsWith('/') || m.url.startsWith('//') || /[\s\\]/.test(m.url))) throw new Error('url must be a path on your server, like /t/ABC-12');
-    if (m.tag && !/^[\w.:@-]+$/.test(m.tag)) throw new Error('tag may hold letters, digits and . _ : @ - only');
     if (b.badge != null) {
       if (!Number.isInteger(b.badge) || b.badge < 0 || b.badge > 99999) throw new Error('badge must be a whole number from 0 to 99999');
       m.badge = b.badge;

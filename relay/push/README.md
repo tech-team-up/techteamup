@@ -32,7 +32,8 @@ All requests are `POST` with a JSON body; answers are JSON.
 - `title` is required (up to 200 characters), `body` up to 1,000.
 - `url` is a path on your own server, such as `/t/ABC-12`. Tapping the notification opens it in the
   app, which only ever talks to the server it signed in to.
-- `tag`: a later notification with the same tag replaces the earlier one.
+- `tag`: a later notification with the same tag replaces the earlier one (up to 64 bytes; a longer
+  tag is shortened).
 - `badge`: the number on the app icon (iPhone; a count on Android launchers that show one).
 - `data`: up to ten extra text values for the app.
 
