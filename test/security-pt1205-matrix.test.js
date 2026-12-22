@@ -21,7 +21,7 @@ import { quiet, setup } from './helpers.js';
 
 const PW = 'correct horse battery staple';
 const MCP = 'mcp-key-for-tests';
-const OPEN = [/^\/login$/, /^\/forgot$/, /^\/reset\//, /^\/api\/version$/, /^\/healthz$/, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/];
+const OPEN = [/^\/login$/, /^\/account-deleted$/, /^\/forgot$/, /^\/reset\//, /^\/api\/version$/, /^\/healthz$/, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/];
 const SECRET = 'pt1205 kate only marker';
 
 async function rig(t) {

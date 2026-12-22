@@ -1,4 +1,5 @@
 import { workspaceIcon, workspaceColour } from './workspaces.js';
+import { inApp } from './nativeapp.js';
 import { AFFILIATE_NOTE, RECOMMENDED } from './recommended.js';
 import { grantLabel, grantValue, SCOPES } from './grants.js';
 import { KIND_LABELS, STATUS_LABELS } from './db.js';
@@ -685,8 +686,12 @@ const brandMark = () => '<img class="mark" src="/static/brand/ttu-icon.svg" alt=
 // in My settings > Appearance (THEMES below, applied before first paint by themeBoot).
 // role: an admin also gets Admin settings; a member has no account-wide settings.
 // help: Help & feedback as the first item (phones; the sidebar has its own button above Account).
+// The phone app only (nativeapp.js): back to the app's server chooser. Hidden until the app's glue
+// (public/app-native.js) finds the app can do it.
+const CHANGE_SERVER_MENU = '<button type="button" class="menu-link" data-change-server hidden>Change server</button>';
+const CHANGE_SERVER_LOGIN = '<p class="login-alt" data-change-server hidden><button type="button" class="link-btn">Change server</button></p>';
 const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false) => {
-  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
+  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
   if (!items) return '';
   const label = signedIn ? 'Account' : 'Menu';
   return `<details class="account-menu"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span></summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
@@ -2265,6 +2270,7 @@ ${themeBoot()}
     <button class="btn primary">Sign in</button>
   </form>
   ${noOwner ? '' : mailOn ? '<p class="login-alt"><a href="/forgot">Forgot your password?</a></p>' : '<p class="login-alt">Forgot your password? Ask an admin to set a new one (Admin settings, People).</p>'}
+  ${inApp() ? CHANGE_SERVER_LOGIN : ''}
 </main>
 </body></html>`;
 }
@@ -2291,6 +2297,8 @@ ${themeBoot()}
 </main>
 </body></html>`;
 }
+// After Delete my account: signed out, on a public page.
+export const accountDeletedPage = () => doorPage('Account deleted', '<h1 class="login-h">Your account has been deleted</h1><p class="login-alt">Your sign-in, settings and devices are gone from this TechTeamUp.</p><p class="login-alt"><a href="/login">Sign in with another account</a></p>');
 export function forgotPage({ mailOn = false, email = '', sent = '', error = '', plain = false }) {
   if (!mailOn) return doorPage('Forgot password', '<h1 class="login-h">Forgot your password?</h1><p class="login-alt">Ask an admin of this workspace to set a new one for you (Admin settings, People). Emailed reset links need Email connected in Admin settings, Connections.</p><p class="login-alt"><a href="/login">Back to sign in</a></p>', plain);
   if (sent) return doorPage('Forgot password', `<h1 class="login-h">Check your email</h1><p class="login-alt">If ${esc(sent)} has a login here, a link to set a new password is on its way. It works for an hour.</p><p class="login-alt"><a href="/login">Back to sign in</a></p>`, plain);
@@ -2466,7 +2474,21 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
       <fieldset class="set-group"><legend>Tell me</legend><div class="set-radios">${radios('follow', follows, prefs.follow)}</div></fieldset>
     </section>
     <div class="set-acts"><button class="btn primary">Save</button>${status}</div>
-  </form></div>`;
+  </form>
+  ${me ? '<section class="set-card set-account" aria-labelledby="set-account-h"><h2 class="sec-h" id="set-account-h">Your account</h2><div><a class="btn danger" href="/settings/delete-account">Delete my account</a></div></section>' : ''}</div>`;
+}
+
+// Delete my account: the password again, or why it can't be done (deleteBlockOf in people.js).
+export function deleteAccountPage({ blocked = '', error = '' } = {}) {
+  const body = blocked
+    ? `<p class="set-msg set-err" role="alert">${esc(blocked)}</p><div class="set-acts"><a class="btn secondary" href="/settings">Back to My settings</a></div>`
+    : `<p class="set-note">Your sign-in, settings and notifications on every device are deleted. Tasks and messages stay with your team, shown as from a former team member. This can't be undone.</p>
+    <form method="post" action="/settings/delete-account" class="set-form del-account">
+      <label class="set-field">Your password<input name="password" type="password" autocomplete="current-password" required></label>
+      ${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}
+      <div class="set-acts"><button class="btn danger">Delete my account</button><a class="btn secondary" href="/settings">Cancel</a></div>
+    </form>`;
+  return `<div class="widepage"><h1 class="headline">Delete my account</h1><section class="set-card">${body}</section></div>`;
 }
 
 // --- Admin settings: people and access, agents, new tasks, connections ----------------------

@@ -115,6 +115,9 @@ export function setupPeople(db) {
   // its own key to the workspace's tools (only its hash is kept; the main agent keeps the account key).
   addColumn(db, 'agents', 'paused_at', 'INTEGER');
   addColumn(db, 'agents', 'key_hash', 'TEXT');
+  // A person who deleted their own account (deleteOwnAccount): the row stays, anonymised, so the work
+  // they did keeps its history.
+  addColumn(db, 'users', 'deleted_at', 'INTEGER');
 }
 
 export const DEFAULT_AGENT_NAME = 'Assistant';
@@ -250,7 +253,7 @@ export function person(db, id) {
 }
 
 export function listPeople(db) {
-  return db.prepare('SELECT id FROM users ORDER BY id').all().map((r) => {
+  return db.prepare('SELECT id FROM users WHERE deleted_at IS NULL ORDER BY id').all().map((r) => {
     const p = person(db, r.id);
     return { ...p, access: accessOf(db, p.id), agents: db.prepare('SELECT agent_id FROM user_agents WHERE user_id = ?').all(p.id).map((a) => a.agent_id) };
   });
@@ -330,6 +333,43 @@ export function removePerson(db, id) {
     db.prepare('DELETE FROM user_prefs WHERE user_id = ?').run(id);
     db.prepare('DELETE FROM meta WHERE key IN (?, ?)').run(`quiet_held:${id}`, `quiet_summary:${id}`);
     db.prepare('DELETE FROM users WHERE id = ?').run(id); // sessions, access, agents and watching go with it
+  })();
+}
+
+// --- Deleting your own account (My settings > Delete my account; the app stores require it) ----------
+// What a person who deletes their account is shown as afterwards, on the work they did.
+export const FORMER_NAME = 'Former team member';
+
+// Why this person can't delete their own account now, or ''. The account's owner can't: the install's
+// tasks, routines and settings would have nobody in charge. Nor can the only admin.
+export function deleteBlockOf(db, id) {
+  const p = person(db, id);
+  if (!p) return 'No such person.';
+  if (p.is_owner) return "You own this TechTeamUp, so your account can't be deleted on its own. To close it, delete the whole install, or ask whoever hosts it for you to do that.";
+  if (p.role === 'admin' && !db.prepare("SELECT 1 FROM users WHERE role = 'admin' AND id != ? AND deleted_at IS NULL").get(id)) return "You're the only admin. Make someone else an admin in Admin settings, People, then delete your account.";
+  return '';
+}
+
+// Their own rows go (sign-ins, password links, devices, settings, access, watching); the person row stays,
+// anonymised, so tasks and messages keep their history and point at a former team member. Open work they
+// owned or did goes to the account's owner, as when an admin removes someone.
+export function deleteOwnAccount(db, id, at = now()) {
+  const block = deleteBlockOf(db, id);
+  if (block) throw new Error(block);
+  const owner = accountOwnerId(db);
+  db.transaction(() => {
+    db.prepare("UPDATE tasks SET worker = 'user:' || CASE WHEN owner_id IS NULL OR owner_id = ? THEN ? ELSE owner_id END WHERE worker = ? AND status != 'done'").run(id, owner, `user:${id}`);
+    db.prepare("UPDATE tasks SET owner_id = NULL WHERE owner_id = ? AND status != 'done'").run(id);
+    db.prepare('UPDATE brands SET default_owner_id = NULL WHERE default_owner_id = ?').run(id);
+    db.prepare("UPDATE brands SET default_worker = '' WHERE default_worker = ?").run(`user:${id}`);
+    db.prepare('DELETE FROM push_shown WHERE endpoint IN (SELECT endpoint FROM push_subs WHERE user_id = ?)').run(id);
+    db.prepare('DELETE FROM push_subs WHERE user_id = ?').run(id);
+    db.prepare('DELETE FROM native_devices WHERE user_id = ?').run(id);
+    db.prepare('DELETE FROM user_prefs WHERE user_id = ?').run(id);
+    db.prepare('DELETE FROM meta WHERE key IN (?, ?)').run(`quiet_held:${id}`, `quiet_summary:${id}`);
+    for (const t of ['sessions', 'password_links', 'access', 'user_agents', 'task_watchers']) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(id);
+    db.prepare('UPDATE task_messages SET author = ? WHERE user_id = ?').run(FORMER_NAME, id);
+    db.prepare("UPDATE users SET email = ?, name = ?, pass_hash = '!deleted', role = 'member', deleted_at = ? WHERE id = ?").run(`deleted-${id}@deleted.invalid`, FORMER_NAME, at, id);
   })();
 }
 
@@ -414,7 +454,7 @@ export function findPerson(db, s) {
   if (/^\d+$/.test(v)) return person(db, Number(v));
   const byEmail = db.prepare('SELECT id FROM users WHERE email = ?').get(v.toLowerCase());
   if (byEmail) return person(db, byEmail.id);
-  const byName = db.prepare('SELECT id FROM users WHERE lower(name) = lower(?)').all(v);
+  const byName = db.prepare('SELECT id FROM users WHERE lower(name) = lower(?) AND deleted_at IS NULL').all(v);
   if (byName.length === 1) return person(db, byName[0].id);
   return null;
 }
