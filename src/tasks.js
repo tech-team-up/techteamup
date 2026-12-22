@@ -29,7 +29,7 @@ import { GROUP } from './strategy.js';
 import { answersText, cancelOpen, cleanQuestions, createSet, optionsRefusal, optionsRule, finishSet, itemAt, itemsOf, latestSet, moveTo, nextPos, openSet, recordItemAnswer, setForAgent, skipItem } from './questions.js';
 import { cutRunTasks } from './runtasks.js';
 import { heldNote, heldWait, holdWait } from './heldwait.js';
-import { accountOwnerId, addTaskMessage, findPerson, mayUseAgent, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
+import { accountOwnerId, addTaskMessage, findPerson, mayUseAgent, memoryAuthor, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
 import { viewer } from './viewer.js';
 import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantTap, SCOPES, useGrant } from './grants.js';
 import { isSelfAgent } from './self.js';
@@ -345,7 +345,9 @@ export const takenBeforeRestart = (ref) => `[TechTeamUp] Your last turn on ${ref
 // Tag names from a call: a list, or one comma-separated string.
 const tagArg = (v) => nameList(v).map(cleanTagName).filter(Boolean);
 
-// The author the app gives its own turns (see appWritten in the service).
+// The author the app gives its own turns (see appWritten in the service). A person's turn (a task's
+// start, their message) names that person instead (memoryAuthor), so the agent's memory files each
+// person's words under their own memory, never one blended "user".
 export const APP_AUTHOR = Object.freeze({ id: 'bot:techteamup', name: 'TechTeamUp', is_bot: true });
 
 // A routine's note: shown in the task like a relayed message, but its label says plainly it is not the owner.
@@ -719,6 +721,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // Tasks whose start is on its way to Hermes (let through the line, maybe waiting in Hermes' queue).
   const starting = new Map();
   // by: the person whose words this turn carries (a member's makes it a member run, runscope.js).
+  // author: who wrote the input, for the agent's memory (memoryAuthor or APP_AUTHOR). When not given,
+  // the app's own turns are APP_AUTHOR and a start or message is the person's who sent it (by), else
+  // the task owner's (they wrote or asked for the brief).
   // sent: the request this key was sent with before an app restart (run_sent): sent again as it was.
   async function startRun(task, kind, input, { onWait = null, onSend = null, signal: given = null, idempotencyKey = null, author = null, keepTurn = false, restartCut = false, by = null, sent = null } = {}) {
     if (kind !== 'pause' && isPaused(getTaskById(db, task.id))) throw pausedError(task);
@@ -785,7 +790,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         const again = !runKey && idem && sent?.key === idem && sent.sessionId === sessionId && typeof sent.instructions === 'string' ? sent : null;
         const words = again && again.input !== undefined ? again.input : input;
         const instructions = again ? again.instructions : runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP }), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, (getTaskById(db, task.id) || task).goal_id ?? null), hold: workHold(db), estimateHint: hintOf() }) + memberRules + note;
-        const writer = again ? again.author ?? null : author || appWritten(kind) ? author || APP_AUTHOR : null;
+        const writer = again ? again.author ?? null : author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
         if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(runKey ? {} : { instructions }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
         return adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input: words, sessionId, instructions, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
       };
@@ -1219,6 +1224,15 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (owners && pre?.reopened_from) db.prepare('UPDATE tasks SET reopened_from = NULL WHERE id = ?').run(task.id);
       // Answers sent one by one while questions are still open leave the task on Needs you.
       if (owners) db.prepare("UPDATE tasks SET status = 'working', needs = '' WHERE id = ? AND status IN ('needs_you', 'waiting') AND NOT EXISTS (SELECT 1 FROM question_sets q WHERE q.task_id = tasks.id AND q.status = 'open')").run(task.id);
+      // One person a turn: the agent's memory files a turn under the one person who wrote it, so when
+      // two people's words wait together, the first one's go now and the next one's in the next turn
+      // (startQueued runs again when this one ends). A routine's note goes with whoever's words it waits
+      // beside; notes alone are the app's own words.
+      const whose = (q) => q.author_id ?? (q.note ? null : ownerIdOf(db, pre || task));
+      const first = rows.map(whose).find((id) => id != null) ?? null;
+      const next = first == null ? -1 : rows.findIndex((q) => whose(q) != null && whose(q) !== first);
+      if (next > 0) rows.splice(next);
+      const author = first == null ? APP_AUTHOR : memoryAuthor(db, first) || APP_AUTHOR;
       const text = rows.map((q) => q.text).join('\n\n');
       // Pictures reach the assistant inline: looked up from the file links, else as they were sent.
       const ids = images ? [...text.matchAll(/\/files\/([a-z0-9]{12,32})\b/g)].map((m) => m[1]) : [];
@@ -1226,9 +1240,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const claim = { ids: new Set(rows.map((q) => q.id)), ac: new AbortController(), sending: false };
       claims.set(task.id, claim);
       try {
-        // A member's words among them: the turn is theirs (their access only, runscope.js).
-        const by = rows.map((q) => q.author_id).find((id) => memberOf(db, id)) ?? null;
-        const runId = await startRun(task, 'message', withImages(text, pics), { signal: claim.ac.signal, onSend: (on) => (claim.sending = on), by });
+        // A member's words: the turn is theirs (their access only, runscope.js).
+        const by = memberOf(db, first) ? first : null;
+        const runId = await startRun(task, 'message', withImages(text, pics), { signal: claim.ac.signal, onSend: (on) => (claim.sending = on), by, author });
         if (runId && before) db.prepare('UPDATE task_runs SET status_before = ? WHERE run_id = ?').run(before, runId);
       } catch (e) {
         // The owner changed, withdrew or pushed one of them while the start waited for a slot.
