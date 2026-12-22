@@ -523,6 +523,12 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 /* Answering one after another: how many more, and Skip, right under the question. */
 .qrun { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; padding: 6px 16px; background: var(--surface); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 14px; }
 .qrun[hidden] { display: none; }
+.qrun-l { display: inline-flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.qrun-done { display: inline-flex; align-items: center; gap: 6px; color: var(--green-ink); font-weight: 700; }
+.qrun-done[hidden] { display: none; }
+.qrun-done svg { width: 18px; height: 18px; stroke-width: 2.2; }
+.qrun.is-done { background: var(--green-bg); border-color: var(--green-line); }
+.qrun.is-done [data-next] { font-size: 15px; }
 .qrun .btn.link { min-height: 36px; padding: 4px 6px; border: 0; background: none; color: var(--link); font-weight: 600; }
 .qrun .btn.link .chev { width: 16px; height: 16px; transform: rotate(-90deg); }
 @media (max-width: 1099px) { .qrun .btn.link { min-height: 44px; } }

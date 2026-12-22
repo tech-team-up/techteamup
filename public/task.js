@@ -196,7 +196,7 @@ export function initTask(root) {
       if (!r.ok) throw new Error(d.error || '');
       f.__for = null;
       qStore(null);
-      root.__acted({ typed: true });
+      root.__acted();
     } catch (ex) {
       qc.restore(text, attached);
       qWarn(f, `Not sent.${ex.message ? ` ${ex.message}` : ''} Try again.`);
@@ -416,6 +416,7 @@ export function initTask(root) {
         if (d.error && d.retry) retryLater();
         else retryWait = 5000;
         document.dispatchEvent(new CustomEvent('task-changed'));
+        if (root.__barCheck) root.__barCheck();
         labelling = !!(d.labelling && !d.running);
         return d;
       })().finally(() => {
@@ -534,7 +535,7 @@ export function initTask(root) {
         setState(li, 'sent');
       }
       follow();
-      acted({ typed: !li.dataset.tap });
+      acted();
     } catch (e) {
       // Offline, stalled or the app restarting: try again shortly, with the same receipt.
       const dropped = e.again || e.name === 'AbortError' || e instanceof TypeError;
@@ -832,8 +833,10 @@ export function initTask(root) {
   const box = composer.box;
 
   // Answering one after another (opened from the Needs you tab): once this task no longer needs
-  // the owner, the next one opens. Skip leaves it for later in this run only (kept in this tab's
-  // session; the inbox page clears it). A question set still on its next question stays here.
+  // the owner it stays on screen, marked Done here, and Next opens the next one. It never moves on
+  // by itself: the owner often has more to say on the task just answered. Skip leaves it for later
+  // in this run only (kept in this tab's session; the inbox page clears it). A question set still
+  // on its next question stays here as before.
   // The tab cookie carries the port when the install has its own (src/cookies.js).
   const tabCookie = `inbox_tab${location.port ? `_${location.port}` : ''}`;
   const runOn = () => new RegExp(`(^|;\\s*)${tabCookie}=needs_you(;|$)`).test(document.cookie) || !new RegExp(`(^|;\\s*)${tabCookie}=`).test(document.cookie);
@@ -847,46 +850,52 @@ export function initTask(root) {
   };
   const qbar = root.querySelector('[data-qrun]');
   const nextBtn = qbar.querySelector('[data-next]');
+  const doneMark = qbar.querySelector('[data-qrun-done]');
+  // Done here is showing: the owner answered this task in this run and it no longer needs them.
+  let isDone = false;
   let wasOwners = false;
   async function queueNow() {
     const r = await timed(`/queue?cur=${encodeURIComponent(ref)}${tags ? `&tags=${encodeURIComponent(tags)}` : ''}`, { headers: { Accept: 'application/json' } }).catch(() => null);
     return r && r.ok ? r.json().catch(() => null) : null;
   }
   const othersOf = (q) => q.refs.filter((r) => r !== ref && !skipped().includes(r));
-  // held: this task no longer needs the owner but stays on screen (a typed reply, words in a box),
-  // so the bar offers Next instead of Skip.
-  function showBar(q, { held = false } = {}) {
+  // done: the owner answered this task and it no longer needs them. The bar then says so (a tick and
+  // Done here) and offers Next, or Back to list when nothing else needs them.
+  function showBar(q, { done = false } = {}) {
     const n = othersOf(q).length;
     const mine = (q.status === 'needs_you' || q.status === 'review') && !q.snoozed;
-    wasOwners = mine || (held && wasOwners);
-    qbar.hidden = !((mine || held) && n);
-    qbar.querySelector('[data-qrun-n]').textContent = n === 1 ? '1 more needs you' : `${n} more need you`;
+    isDone = !mine && (done || isDone);
+    wasOwners = mine || isDone;
+    qbar.hidden = !(mine ? n : isDone);
+    qbar.classList.toggle('is-done', isDone);
+    doneMark.hidden = !isDone;
+    qbar.querySelector('[data-qrun-n]').textContent = isDone && !n ? 'Nothing else needs you' : n === 1 ? '1 more needs you' : `${n} more need you`;
     qbar.querySelector('[data-skip]').hidden = !mine;
-    nextBtn.hidden = mine;
+    nextBtn.hidden = !isDone;
+    nextBtn.querySelector('[data-next-l]').textContent = n ? 'Next' : 'Back to list';
   }
   // Nothing left but skipped ones: the run is over and it goes back to the inbox, where they still show.
   const next = (q) => document.dispatchEvent(new CustomEvent('open-task', { detail: { ref: othersOf(q)[0] || null } }));
-  // Words in any answer box on this task, or the cursor in one: the owner is writing here.
-  // (A queued message's own editor sits in the thread and counts too.)
-  const writing = () => [...root.querySelectorAll('textarea')].some((x) => x.value.trim() || document.activeElement === x);
-  // Moving on after the owner acted. A typed reply never moves on by itself: a correction typed
-  // straight after it would go to the next task, so Next in the bar
-  // moves on. A tap moves on only while nobody is writing here, checked when the queue answers,
-  // since the owner may have started typing meanwhile.
-  async function acted({ typed = false } = {}) {
+  // After the owner acted (a tap or a typed reply): a question set on its next question keeps
+  // the usual bar; otherwise this task is done here and waits for the owner's Next.
+  async function acted() {
     if (!runOn() || !wasOwners || disposed) return;
     const q = await queueNow();
     if (!q || disposed) return;
-    if ((q.status === 'needs_you' || q.status === 'review') && !q.snoozed) return showBar(q); // e.g. the next question of a set
-    if (typed || writing()) return showBar(q, { held: true });
-    next(q);
+    showBar(q, { done: true });
   }
-  root.__acted = (how) => {
+  // The task came back to the owner while Done here showed (a new card or question): the bar follows.
+  root.__barCheck = async () => {
+    if (!isDone || disposed || !top.querySelector('.decide-card, form.answer')) return;
+    const q = await queueNow();
+    if (q && !disposed) showBar(q);
+  };
+  root.__acted = () => {
     // The list beside it moves on with the panel, not a beat after (the row still said
     // "1 of 5" while the panel showed question 2).
     document.dispatchEvent(new CustomEvent('task-acted'));
     refresh();
-    acted(how);
+    acted();
   };
   qbar.querySelector('[data-skip]').addEventListener('click', async () => {
     try {
