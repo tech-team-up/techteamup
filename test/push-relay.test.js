@@ -160,13 +160,13 @@ test('iPhone: APNs with an ES256 provider token, topic = the app id, collapse id
 
 test('410 gone when FCM says UNREGISTERED or APNs says Unregistered / BadDeviceToken (after the sandbox)', async () => {
   const fcmGone = upstream((url) => (url.includes('fcm') ? Response.json({ error: { code: 404, status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, { status: 404 }) : null));
-  assert.deepEqual(await call('/v1/send', { pushKey: await register(), title: 'x' }, { fetch: fcmGone.fetch }), { status: 410, body: { error: 'gone' } });
+  assert.deepEqual(await call('/v1/send', { pushKey: await register(), title: 'x' }, { fetch: fcmGone.fetch }), { status: 410, body: { error: 'gone', reason: 'UNREGISTERED' } });
 
   const unreg = upstream((url) => (url.includes('apple') ? Response.json({ reason: 'Unregistered' }, { status: 410 }) : null));
   assert.equal((await call('/v1/send', { pushKey: await register('ios'), title: 'x' }, { fetch: unreg.fetch })).status, 410);
 
   const bad = upstream((url) => (url.includes('apple') ? Response.json({ reason: 'BadDeviceToken' }, { status: 400 }) : null));
-  assert.equal((await call('/v1/send', { pushKey: await register('ios'), title: 'x' }, { fetch: bad.fetch })).status, 410);
+  assert.deepEqual(await call('/v1/send', { pushKey: await register('ios'), title: 'x' }, { fetch: bad.fetch }), { status: 410, body: { error: 'gone', reason: 'BadDeviceToken' } });
   assert.deepEqual(bad.calls.map((x) => new URL(x.url).host), ['api.push.apple.com', 'api.sandbox.push.apple.com']);
 
   const sandboxOk = upstream((url) => (url.includes('api.push.apple.com') ? Response.json({ reason: 'BadDeviceToken' }, { status: 400 }) : null));

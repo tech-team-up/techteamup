@@ -4,7 +4,8 @@
 // and forwards. Runs as a Cloudflare Pages function (relay/push/README.md).
 //
 //   POST /v1/register   {app, platform: android|ios, token} -> 200 {pushKey}
-//   POST /v1/send       {pushKey, title, body, url, tag, badge?, data?} -> 202 {ok} | 410 gone | 429 | 400
+//   POST /v1/send       {pushKey, title, body, url, tag, badge?, data?} -> 202 {ok} | 410 {error: gone, reason}
+//                       (forget the device) | 429 | 400 | 502/503 (try again later)
 //   POST /v1/unregister {pushKey} -> 200 {ok}
 //   GET  /healthz       -> 200 {ok, fcm, apns}
 //
@@ -373,7 +374,7 @@ export async function handle(request, env, deps = {}) {
     return json(502, { error: `Could not reach ${dev.platform === 'ios' ? 'Apple' : 'Firebase'}. Try again later.` });
   }
   if (res.status >= 200 && res.status < 300) return json(202, { ok: true });
-  if (res.gone) return json(410, { error: 'gone' });
+  if (res.gone) return json(410, { error: 'gone', reason: res.reason });
   if (res.status === 0) return json(503, { error: res.reason });
   if (res.status === 429) return json(429, { error: 'The push service is limiting this device. Try again later.' }, { 'retry-after': '600' });
   console.error(`[push-relay] ${dev.platform} refused: ${res.status} ${res.reason}`);
