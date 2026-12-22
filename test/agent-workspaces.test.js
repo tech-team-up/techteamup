@@ -221,6 +221,18 @@ test('work can only be given to a limited agent in its workspaces', async (t) =>
   assert.equal(made.Sal.h.runs.length, 0);
 });
 
+test("a member's ask the app files itself goes to an agent they may use, never the main one", async (t) => {
+  const { db, ws, made, tasks, main } = await world(t);
+  const kate = await addPerson(db, { email: 'kate@example.test', name: 'Kate', role: 'member', password: PW });
+  savePerson(db, kate, { access: { workspace: [String(ws.Sales.id)] }, agents: [made.Sal.a.id] });
+  const ref = await tasks.fileAsk({ text: 'Order more labels', userId: kate });
+  await until(() => made.Sal.h.runs.length === 1);
+  assert.equal(getTask(db, ref).worker, `agent:${made.Sal.a.id}`);
+  assert.equal(main.runs.length, 0);
+  // An admin naming the worker is still taken at their word.
+  assert.equal(newTaskRoles(db, ws.Sales.id, { owner: kate, worker: `agent:${mainAgent(db).id}` }).worker, null);
+});
+
 test('saving a limit: checks, fails closed, and lifting it', async (t) => {
   const { db, ws, made, tasks } = await world(t);
   assert.throws(() => saveAgentAccess(db, mainAgent(db).id, { limited: true, workspaces: [ws.Sales.id] }), /main agent/);

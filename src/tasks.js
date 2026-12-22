@@ -4091,7 +4091,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       String(text || '').trim(),
       extra,
     ].filter((x, i) => i < 2 || x).join('\n');
-    const out = await create({ brand: b.name, title, brief, request: words, start: start && !noAi, ask: askId });
+    const out = await create({ brand: b.name, title, brief, request: words, start: start && !noAi, ask: askId, ...(member ? { owner: String(member.id) } : {}) });
     if (noAi) aiWait(getTask(db, out.ref), 'start');
     return out.ref;
   }
