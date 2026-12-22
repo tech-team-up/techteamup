@@ -219,10 +219,13 @@ button.icon-btn[data-call] svg { width: 20px; height: 20px; fill: none; stroke: 
    the buttons: hung from its own button it ran past the screen at 320-360px. */
 .top .area-menu { position: static; }
 .top .area-menu .menu { top: calc(100% - 4px); left: auto; right: clamp(6px, 2.5vw, 16px); }
-.area-link { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.area-link svg { width: 19px; height: 19px; color: var(--muted); }
-.area-link.on { background: var(--line-2); font-weight: 650; }
-.area-link.on svg { color: var(--ink); }
+/* `.menu .area-link`, not `.area-link`: the plain `.menu-link { display: block }` further down the sheet
+   has the same weight and would win by order, losing the icon gap and the count at the right. */
+.menu .area-link { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 12px; }
+.menu .area-link svg { width: 19px; height: 19px; color: var(--muted); }
+.menu .area-link .count { margin-left: auto; }
+.menu .area-link.on { background: var(--cyan-bg); color: var(--cyan-ink); font-weight: 650; }
+.menu .area-link.on svg { color: var(--cyan-ink); }
 
 /* Account menu: one small control. */
 .account-menu { position: relative; }
