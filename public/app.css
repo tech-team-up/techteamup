@@ -982,14 +982,16 @@ html[data-app] .p-login { padding-top: max(24px, env(safe-area-inset-top)); padd
   /* A question or review card keeps its answer buttons in view first; the conversation keeps its last lines. */
   .task:has(> .task-top .decide-box) > .task-scroll { min-height: min(15%, 140px); }
   /* Tags on one line that slides sideways, not a stack beside Call and Files. */
-  .task-head .task-tags { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; }
+  .task-head .task-tags { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; padding-right: 18px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent); }
   .task-head .task-tags::-webkit-scrollbar { display: none; }
   .task-head .task-tags > * { flex: none; }
   .task .task-top .note-card .context:not(.all) .ctx-body { -webkit-line-clamp: 3; line-clamp: 3; }
   /* When more of the header sits below, a soft edge at its foot says so. */
   .task-top .top-more { display: none; }
+  /* A short screen (keyboard up): the estimate's small print gives way; the figures and bar stay. */
+  @media (max-height: 620px) { .task-top .prog-box .pb-basis { display: none; } }
   @container scroll-state(scrollable: bottom) {
-    .task-top .top-more { display: block; position: sticky; z-index: 3; bottom: -10px; height: 28px; margin: -28px -16px -10px; background: linear-gradient(to bottom, transparent, var(--surface)); pointer-events: none; }
+    .task-top .top-more { display: block; position: sticky; z-index: 3; bottom: -10px; height: 20px; margin: -20px -16px -10px; background: linear-gradient(to bottom, transparent, var(--surface)); pointer-events: none; }
   }
   .task-top .decide-card .context:not(.all) .ctx-body { -webkit-line-clamp: 5; line-clamp: 5; }
   .task-top .decide-card .context.all .ctx-body { max-height: 40vh; }
