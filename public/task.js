@@ -394,6 +394,7 @@ export function initTask(root) {
           morph(top, d.top);
           tickProgress();
           root.classList.toggle('has-decision', !!top.querySelector('.decide-card'));
+          syncDrawer();
           boxWording();
           initQReply();
           if (asked >= queueAt) setQueue(d.queue);
@@ -928,11 +929,86 @@ export function initTask(root) {
   if (!err.hidden && err.hasAttribute('data-retry')) retryLater();
   // Not done (Ready for review): the message box opens with "Not done: " for what is missing.
   root.__notDone = () => {
+    setDrawer(false);
     if (!/^\s*not done\b/i.test(box.value)) box.value = `Not done: ${box.value.replace(/^\s+/, '')}`;
     box.dispatchEvent(new Event('input', { bubbles: true }));
     box.focus();
     box.setSelectionRange(box.value.length, box.value.length);
   };
+  // Phones: the review or decision card is a drawer over the task (src/views.js drawerBar). It opens full
+  // screen the first time a card shows; folded, it is one bar above the conversation. A close is
+  // remembered for that card, so live refreshes never pop it back open, and a new card opens again.
+  // Back (the phone's own) folds it, and the close button goes back through that same history entry.
+  const phone = matchMedia('(max-width: 1099px)');
+  const shutFor = `drawer-shut:${ref}`;
+  let drawerShown = null;
+  let drawerEntry = false; // the history entry pushed while the drawer is open
+  let drawerBack = false; // the page went back itself: that popstate is ours
+  const drawerCard = () => top.querySelector('.decide-box[data-drawer-key]');
+  const shutKey = () => {
+    try {
+      return localStorage.getItem(shutFor);
+    } catch {
+      return null;
+    }
+  };
+  function setDrawer(open, { remember = true } = {}) {
+    const card = drawerCard();
+    const on = !!(open && card && phone.matches);
+    root.classList.toggle('drawer-open', !!(open && card));
+    card?.querySelector('.drawer-bar')?.setAttribute('aria-expanded', String(on));
+    for (const el of [sc, form, root.querySelector('.jump-wrap')]) if (el) el.inert = on;
+    if (remember && card) {
+      try {
+        if (open) localStorage.removeItem(shutFor);
+        else localStorage.setItem(shutFor, card.dataset.drawerKey);
+      } catch {
+        // storage unavailable: it simply opens again next time
+      }
+    }
+    if (on && !drawerEntry) {
+      history.pushState({ ...(history.state || {}), drawer: ref }, '');
+      drawerEntry = true;
+    } else if (!on && drawerEntry) {
+      drawerEntry = false;
+      drawerBack = true;
+      history.back();
+    }
+  }
+  function syncDrawer() {
+    const k = drawerCard()?.dataset.drawerKey || null;
+    if (k === drawerShown) return;
+    drawerShown = k;
+    if (!k) return setDrawer(false, { remember: false });
+    // Never over words being typed: the new card waits on its bar.
+    const t = form?.querySelector('textarea');
+    const typing = !!t && (!!t.value.trim() || document.activeElement === t);
+    setDrawer(shutKey() !== k && !typing, { remember: false });
+  }
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-drawer]');
+    if (!b || !top.contains(b)) return;
+    e.preventDefault();
+    setDrawer(b.dataset.drawer === 'open');
+    if (b.dataset.drawer === 'open') top.scrollTop = 0;
+  });
+  root.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && phone.matches && root.classList.contains('drawer-open')) setDrawer(false);
+  });
+  const onPhoneChange = () => setDrawer(root.classList.contains('drawer-open'), { remember: false });
+  phone.addEventListener('change', onPhoneChange);
+  root.__drawerPop = () => {
+    if (drawerBack) {
+      drawerBack = false;
+      return true;
+    }
+    if (!drawerEntry) return false;
+    drawerEntry = false;
+    setDrawer(false);
+    return true;
+  };
+  syncDrawer();
+
   initQReply();
   if (location.hash === '#reply') (top.querySelector('form.qreply textarea') || box).focus();
   else if (location.hash === '#notdone') root.__notDone();
@@ -943,5 +1019,7 @@ export function initTask(root) {
     document.removeEventListener('visibilitychange', onShow);
     removeEventListener('pageshow', onShow);
     sc.removeEventListener('scroll', onScroll);
+    phone.removeEventListener('change', onPhoneChange);
+    delete root.__drawerPop;
   };
 }

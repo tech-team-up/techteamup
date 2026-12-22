@@ -986,7 +986,7 @@ html[data-app] .p-login { padding-top: max(24px, env(safe-area-inset-top)); padd
   .task .task-top { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; container-type: scroll-state; }
   .task > .task-scroll { min-height: 45%; }
   /* A question or review card keeps its answer buttons in view first; the conversation keeps its last lines. */
-  .task:has(> .task-top .decide-box) > .task-scroll { min-height: min(15%, 140px); }
+  .task:has(> .task-top .decide-box:not([data-drawer-key])) > .task-scroll { min-height: min(15%, 140px); }
   /* Tags on one line that slides sideways, not a stack beside Call and Files. */
   .task-head .task-tags { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; padding-right: 28px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
   .task-head .task-tags::-webkit-scrollbar { display: none; }
@@ -2764,3 +2764,38 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .ah-back { margin: 0 0 8px; }
 .ah-more { margin-top: 12px; }
 .ah-item:target { background: var(--cyan-bg); margin: 0 -14px; padding: 10px 14px; }
+
+/* Phones: a review or decision card is a drawer over the task (public/task.js, src/views.js drawerBar).
+   Folded, it is one bar above the conversation; open, the task's header covers the screen with the whole
+   card, and the button at its foot (or the phone's Back) folds it again. Desktop shows the card as before. */
+.drawer-bar, .drawer-close { display: none; }
+@media (max-width: 1099px) {
+  .task:not(.drawer-open) .task-top .decide-box[data-drawer-key] { padding: 0; }
+  .task:not(.drawer-open) .task-top .decide-box[data-drawer-key] > :not(.drawer-bar) { display: none; }
+  .task:not(.drawer-open) .task-top .drawer-bar { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 12px; border: 0; border-radius: inherit; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+  .drawer-bar > svg { width: 20px; height: 20px; flex: none; }
+  .decide-box.k-review .drawer-bar > svg { color: var(--cyan-ink); }
+  .decide-box.k-needs_you .drawer-bar > svg, .decide-box.k-needs_you .drawer-line b { color: var(--amber-ink); }
+  .decide-box.k-review .drawer-line b { color: var(--cyan-ink); }
+  .drawer-line { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .drawer-line b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .drawer-line span { color: var(--ink-2); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .drawer-go { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--link); font-weight: 600; }
+  .drawer-go .chev { width: 18px; height: 18px; }
+  .task.drawer-open > .task-top { position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 6; max-height: none; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 0; box-shadow: none; }
+  .task.drawer-open:has(> .qrun:not([hidden])) > .task-top { bottom: 58px; }
+  .task.drawer-open > .qrun { order: 10; position: relative; z-index: 7; border-bottom: 0; border-top: 1px solid var(--line); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+  .task.drawer-open .task-top .drawer-close { display: flex; position: sticky; bottom: 0; z-index: 4; align-items: center; justify-content: center; gap: 6px; width: calc(100% + 24px); margin: 12px -12px -12px; min-height: 52px; padding: 8px 16px max(8px, env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-sm) var(--r-sm); background: var(--surface); color: var(--link); font: inherit; font-weight: 600; cursor: pointer; }
+  .drawer-close .chev { width: 18px; height: 18px; transform: rotate(180deg); }
+  /* Folded, the header keeps to what the conversation needs (title, progress, the card's bar); Pause and
+     Priority are in the open drawer, with the rest of the task. A paused task still says so. */
+  .task:not(.drawer-open) > .task-top:has(.decide-box[data-drawer-key]) > :is(.pause:not(.is-paused), .slot-row) { display: none; }
+  /* Open, the drawer has the room: the card's context shows in full, no Show all. */
+  .task.drawer-open .task-top .decide-card .context .ctx-body { display: block; -webkit-line-clamp: unset; line-clamp: none; max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  .task.drawer-open .task-top .decide-card .context + .ctx-toggle { display: none; }
+  /* Questions with the drawer folded: the conversation and its message box are back in reach. */
+  .task:not(.drawer-open):has(> .task-top .qreply) > .task-top { position: static; max-height: none; box-shadow: none; }
+  .task:not(.drawer-open):has(> .task-top .qreply) > .task-scroll, .task:not(.drawer-open):has(> .task-top .qreply) > .jump-wrap { opacity: 1; pointer-events: auto; user-select: auto; }
+  .task:not(.drawer-open):has(> .task-top .qreply) > .composer { display: flex; }
+  .task:not(.drawer-open):has(> .task-top .decide-box[data-drawer-key]) > .qrun { display: none; }
+}

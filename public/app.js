@@ -223,6 +223,7 @@ window.addEventListener('popstate', () => {
   if (document.documentElement.classList.contains('call-framed')) return;
   if (closeOnPop()) return; // Back with a file open closes the file, and only that
   if (searchClosesOnPop()) return; // Back with search open on a phone closes the search
+  if (document.querySelector('[data-task-root]')?.__drawerPop?.()) return; // Back with a task's card open folds it (task.js)
   const m = location.pathname.match(/^\/t\/([^/]+)$/);
   if (m && wide()) openPane(decodeURIComponent(m[1]), { push: false });
   else location.reload();
