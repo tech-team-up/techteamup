@@ -109,7 +109,13 @@ test('on a phone the area menu fits the bar, opens inside the screen and every a
           open: document.querySelector('.top .area-menu').open,
           menu: { left: r.left, right: r.right, shown: getComputedStyle(menu).display !== 'none' },
           barPastEdge: bar.filter((b) => b.right > innerWidth + 0.5 || b.left < 0).length,
-          links: [...menu.querySelectorAll('a')].map((a) => ({ href: a.getAttribute('href'), onTop: onTop(a), h: Math.round(a.getBoundingClientRect().height) })),
+          links: [...menu.querySelectorAll('a')].map((a) => {
+          const b = a.getBoundingClientRect();
+          const icon = a.querySelector('svg').getBoundingClientRect();
+          const label = a.querySelector('span').getBoundingClientRect();
+          const badge = a.querySelector('.count:not([hidden])')?.getBoundingClientRect();
+          return { href: a.getAttribute('href'), onTop: onTop(a), h: Math.round(b.height), gap: Math.round(label.left - icon.right), mid: Math.abs((icon.top + icon.bottom) / 2 - (label.top + label.bottom) / 2), badgeRight: badge ? Math.round(b.right - badge.right) : null };
+        }),
         };
       });
       assert.equal(m.docWidth, w, `${at}: no sideways scroll`);
@@ -120,6 +126,9 @@ test('on a phone the area menu fits the bar, opens inside the screen and every a
       for (const l of m.links) {
         assert.ok(l.onTop, `${at}: ${l.href} is on top where it is tapped`);
         assert.ok(l.h >= 40, `${at}: ${l.href} is a full-size tap target (${l.h}px)`);
+        assert.ok(l.gap >= 8, `${at}: ${l.href} keeps a gap between its icon and its name (${l.gap}px)`);
+        assert.ok(l.mid <= 1.5, `${at}: ${l.href} icon centred on its name (${l.mid}px off)`);
+        if (l.badgeRight != null) assert.ok(l.badgeRight <= 16, `${at}: ${l.href} count sits at the right (${l.badgeRight}px in)`);
       }
       await ctx.close();
     }
