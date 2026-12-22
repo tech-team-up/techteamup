@@ -36,6 +36,7 @@ When the agent needs you, you see exactly what it needs with everything required
 - **Inbox**: what needs you first, then the work in progress, then what was finished.
 - **Approvals and questions**: one-tap answers, approve an action with its full context in front of you, or several decisions asked one at a time.
 - **Routines**: your agent's scheduled jobs, with every run that did something kept as a task (for agents with a scheduler TechTeamUp can read, Hermes Agent today).
+- **Chats**: each project's and workspace's chat in one list, with what needs you in each. Its tasks' questions show in the chat as the same cards, answered there, and a task opens beside the chat on a computer.
 - **Overview, projects and processes**: every workspace's projects, what's coming up, and each recurring process drawn as a map with its gaps.
 - **People and agents**: each task has one owner, one worker (a person or an agent) and any watchers. Connect several agents, each with its own key and Call button, and hand a task from one to another with its conversation. Admins choose who sees which workspaces and processes, and who may use which agent.
 - **Alerts your way**: phone and desktop notifications, Telegram, quiet hours, urgent codes and confirmations that need an answer now.

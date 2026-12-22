@@ -9,6 +9,7 @@ import * as z from 'zod/v4';
 import { names } from './names.js';
 import { HOME_BRAND_RULE, isRoutineSource, NEEDS_MAX, openQuestionRule, OWN_WORKER_RULE, SETTLED_MAX, WAITING_ON_MAX, DONE_EXCEPT_MAX } from './tasks.js';
 import { brandAliases, brandTag, defaultBrand, findBrand, findTag, genericName, getTask, listTasks, SEARCH_MIN, normaliseStatus, parseTags, resolveTags, setTags, STATUSES, tagList, tagSet, TYPE_TAGS_SQL } from './db.js';
+import { inAppChatVia } from './chatcards.js';
 import { fileType, findProject, listProjects, projectDate, projectOf, projectSet, splitTagNames } from './projects.js';
 import { addJob } from './cronsync.js';
 import { FUNCTIONS, listProcesses, mainWho, processLink, processRun, processSet, whoChoices } from './processes.js';
@@ -392,7 +393,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
   }, wrap('task_resume', (a) => (noToolRunOnTest(a.ref), tasks.resumeTask(a.ref, { via: 'assistant' }))));
 
   server.registerTool('task_message', {
-    description: `Post a follow-up from ${names.owner} (e.g. from Telegram) into an existing task: only ${names.owner}'s own words. A routine or job passing on what it found uses task_note instead (a message whose via names a routine or job is taken as a note). It runs in the task's own session (queued if a run is going) and shows in the task as relayed. Reply in the chat briefly and point to the task.`,
+    description: `Post a follow-up from ${names.owner} (e.g. from Telegram) into an existing task: only ${names.owner}'s own words. A routine or job passing on what it found uses task_note instead (a message whose via names a routine or job is taken as a note). It runs in the task's own session (queued if a run is going) and shows in the task as relayed. Reply in the chat briefly and point to the task. From one of this app's own chats (via "<name> chat", the Group chat), words for a task waiting on ${names.owner} (Needs you or Ready for review) are refused: its card is there to answer, so point ${names.owner} to it instead.`,
     inputSchema: {
       ref: z.string(),
       text: z.string().describe(`${names.owner}'s message, as written`),
@@ -402,6 +403,11 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
   }, wrap('task_message', async (a, extra) => {
     noToolRunOnTest(a.ref);
     if (isRoutineSource(a.via)) return tasks.note(a.ref, a.text, { source: a.via });
+    // Words from one of the app's own chats never answer a card: it is in front of the owner to tap.
+    const target = getTask(db, a.ref);
+    if (target && ['needs_you', 'review'].includes(target.status) && inAppChatVia(db, a.via)) {
+      throw new Error(`Not passed on: ${target.ref} ("${target.title}") is waiting on ${names.owner}'s answer, and words from a chat in this app never answer a card. Tell ${names.owner} in one short line that its card is there to answer (in this chat, or on the task), naming the task by its title with its link. Nothing was changed.`);
+    }
     // In a member's run the words are theirs: attributed to them, never the owner's answer.
     const by = extra?.scope ? person(db, extra.scope.userId) : null;
     const r = await tasks.message(a.ref, a.text, { via: a.via || 'Telegram', ...(by ? { user: by, bystander: ownerIdOf(db, getTask(db, a.ref)) !== by.id } : {}) });

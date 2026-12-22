@@ -2865,3 +2865,49 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .task-top .context { overscroll-behavior: auto; }
   .task-top :is(.decide-card, .note-card) .context.all .ctx-body { max-height: none; overflow: visible; overscroll-behavior: auto; }
 }
+/* A chat's cards (views.js chatEntries): an open card at the foot of the conversation, as in Tasks;
+   an answered card and a finished task as entries in it. */
+.t-chat-card { list-style: none; margin: 10px 0; }
+.t-chat-card > .card { margin: 0; }
+.t-chat-past .past-what a.chat-task, .t-chat-done a.chat-task { color: inherit; font-weight: 600; text-decoration: none; }
+.t-chat-past .past-what a.chat-task:hover, .t-chat-done a.chat-task:hover { text-decoration: underline; }
+.t-chat-done { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.t-chat-done > svg { width: 15px; height: 15px; flex: none; align-self: center; color: var(--green-ink, currentColor); }
+.t-chat-done .past-line { flex-basis: 100%; padding-left: 23px; color: var(--muted); }
+/* A chat with a task beside it (public/app.js openBeside): on a phone the wrapper is not there. */
+.chat-split { display: contents; }
+.beside[hidden], .beside-resize[hidden] { display: none !important; }
+@media (min-width: 1100px) {
+  .chat-split { display: flex; height: 100vh; min-width: 0; }
+  .chat-split > .task { flex: 1 1 auto; min-width: 0; }
+  .chat-split > .beside { position: relative; display: flex; flex-direction: column; flex: 0 0 var(--beside-w, 48%); min-width: 0; border-left: 1px solid var(--line); background: var(--surface); }
+  .beside.loading::before { content: ''; position: absolute; z-index: 6; top: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, transparent, var(--brand-cyan), transparent); background-size: 50% 100%; background-repeat: no-repeat; animation: loadbar 0.9s linear infinite; }
+  .beside > .task { flex: 1 1 auto; height: auto; min-height: 0; }
+  .beside .task-top, .beside .task-flow, .beside .task .composer { padding-left: 24px; padding-right: 24px; }
+  .beside-bar { display: flex; justify-content: flex-end; gap: 8px; flex: none; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+  .beside-resize { flex: none; width: 9px; margin: 0 -4px; position: relative; z-index: 5; cursor: col-resize; touch-action: none; }
+  .beside-resize::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background 0.12s; }
+  .beside-resize:hover::after, .beside-resize.on::after, .beside-resize:focus-visible::after { left: 3px; width: 3px; background: var(--brand-cyan); }
+  .beside-resize:focus-visible { outline: none; }
+}
+/* Below 1600px a task beside a chat takes the list's room; the sidebar's Chats list still hops. */
+@media (min-width: 1100px) and (max-width: 1599px) {
+  body.has-beside .app:not(.is-wide) { grid-template-columns: var(--side-w, 248px) minmax(0, 1fr); }
+  :root[data-side='hidden'] body.has-beside .app:not(.is-wide) { grid-template-columns: 64px minmax(0, 1fr); }
+  body.has-beside .col-list, body.has-beside .col-resize[data-resize='list'] { display: none; }
+}
+/* The Chats list (views.js chatsColumn): each workspace its own group, its projects' names lined up
+   under the workspace's name, the dot for something that came back in the gutter, never shifting a name. */
+.chats-list .chat-group + .chat-group { margin-top: 10px; }
+.chat-row { position: relative; }
+.chat-row .row-body { flex: 1; min-width: 0; }
+.chat-sub { padding-left: 48px; }
+.chat-row > .new-dot { position: absolute; margin: 0; top: 50%; left: 27px; transform: translateY(-50%); }
+.chat-row:not(.chat-sub) > .new-dot { top: 8px; left: 31px; transform: none; box-shadow: 0 0 0 2px var(--surface); z-index: 1; }
+.chat-row.sel > .new-dot { box-shadow: none; }
+.beside-bar .btn.link { min-height: 32px; padding: 4px 8px; border: 0; background: none; color: var(--link); font-weight: 600; }
+/* From 1600px a task beside a chat keeps the list, at a list's width, so the chat and the task share the rest. */
+@media (min-width: 1600px) {
+  body.has-beside .app:not(.is-wide) { grid-template-columns: var(--side-w, 248px) minmax(300px, 380px) minmax(0, 1fr); }
+  :root[data-side='hidden'] body.has-beside .app:not(.is-wide) { grid-template-columns: 64px minmax(300px, 380px) minmax(0, 1fr); }
+}

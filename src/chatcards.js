@@ -1,0 +1,134 @@
+// A project's or a workspace's chat shows that work's cards in its conversation, so the owner can work
+// from one chat all day: a card that needs them (or work ready for their review) shows live at the foot
+// of the conversation and is answered right there, by the same route and with the same checks as in
+// Tasks; a card once answered stays in the conversation at the time it ended, with what was offered
+// and how it ended; and a task that is finished comes back as one line with its link. It is the same
+// task wherever it is seen: nothing here is stored, it is all read from the tasks themselves.
+//
+// What a chat covers: a project's chat, the tasks in that project; a workspace's chat, the tasks
+// carrying that workspace's tag (its Tasks tab). The Group chat, routine and process chats show none
+// (the Group's would be the whole inbox again). Routine runs show only while they need the owner (a
+// run that failed asks them), never as finished lines, so a chat stays quiet about routine work.
+import { listTasks } from './db.js';
+import { notTest } from './testview.js';
+import { workspaceById, workspaceIdOfChat, workspaces } from './dashboard.js';
+import { processIdOfChat } from './processes.js';
+import { GROUP } from './strategy.js';
+
+// How many earlier entries (answered cards, finished tasks) a chat carries: its newest ones. The
+// conversation itself holds the full record; each task keeps its own history in full.
+export const CHAT_HISTORY_MAX = 40;
+
+// The work a chat covers, or null for a chat that shows no cards.
+export function chatScope(db, chat) {
+  if (!chat || chat.status !== 'chat' || chat.task_type_id || processIdOfChat(chat)) return null;
+  if (chat.project) {
+    const id = db.prepare('SELECT project_id FROM task_projects WHERE task_id = ?').get(chat.id)?.project_id;
+    return id ? { kind: 'project', id, slug: chat.project.slug, since: chat.created_at || 0 } : null;
+  }
+  const wid = workspaceIdOfChat(chat);
+  if (wid == null || wid === GROUP) return null;
+  const w = workspaceById(db, wid);
+  return w ? { kind: 'workspace', id: w.id, slug: w.slug, since: chat.created_at || 0 } : null;
+}
+
+// SQL for "task t is in this chat's work" (alias t).
+export function scopeSql(scope) {
+  return scope.kind === 'project'
+    ? { sql: 't.id IN (SELECT task_id FROM task_projects WHERE project_id = ?)', args: [scope.id] }
+    : { sql: "EXISTS (SELECT 1 FROM task_tags x JOIN tags g ON g.id = x.tag_id AND g.kind = 'brand' WHERE x.task_id = t.id AND g.brand_id = ?)", args: [scope.id] };
+}
+
+// Whether a task is in this chat's work.
+export function inScope(db, scope, taskId) {
+  if (!scope) return false;
+  const s = scopeSql(scope);
+  return !!db.prepare(`SELECT 1 FROM tasks t WHERE t.id = ? AND t.status != 'chat' AND ${s.sql}`).get(taskId, ...s.args);
+}
+
+// What the chat shows now: its open cards (needs you, then ready for review, oldest first, as the
+// Tasks list's own rows), the cards that ended and the tasks that finished since the chat began.
+export function chatCards(db, scope, { me = null } = {}) {
+  if (!scope) return { open: [], ended: [], done: [] };
+  const where = scope.kind === 'project' ? { project: scope.slug } : { tags: [scope.slug] };
+  const mine = me ? { mine: me } : {};
+  const open = ['needs_you', 'review']
+    .flatMap((status) => listTasks(db, { ...where, status, snoozed: false, ...mine, limit: 50 }))
+    .sort((a, b) => (a.status === b.status ? openedAt(a) - openedAt(b) : a.status === 'needs_you' ? -1 : 1));
+  const s = scopeSql(scope);
+  const ended = db
+    .prepare(`SELECT d.id, d.task_id, d.asked_at, d.needs, d.context, d.action, d.options, d.outcome, d.answer, d.reply, d.via, d.answered_at, d.ended_status, t.ref, t.title
+      FROM decisions d JOIN tasks t ON t.id = d.task_id
+      WHERE d.outcome IS NOT NULL AND COALESCE(d.ended_status, '') != 'question' AND COALESCE(d.answered_at, d.asked_at) >= ? AND ${s.sql} AND ${notTest()}
+      ORDER BY COALESCE(d.answered_at, d.asked_at) DESC LIMIT ?`)
+    .all(scope.since, ...s.args, CHAT_HISTORY_MAX)
+    .reverse();
+  const done = db
+    .prepare(`SELECT t.id, t.ref, t.title, t.summary, t.done_at FROM tasks t
+      WHERE t.status = 'done' AND t.done_at IS NOT NULL AND t.done_at >= ? AND t.run_key IS NULL AND ${s.sql} AND ${notTest()}
+      ORDER BY t.done_at DESC LIMIT ?`)
+    .all(scope.since, ...s.args, CHAT_HISTORY_MAX)
+    .reverse();
+  return { open, ended, done };
+}
+
+// When a card went up (needs_at: when it was put to the owner, a question or work for review).
+const openedAt = (t) => t.needs_at || t.updated_at || 0;
+
+// Whether anything came back to the chat after the owner last looked at it: a card raised, work
+// sent for review or finished. Drives the dot on a chat in the Chats list.
+export function cameBack(db, scope, seenAt) {
+  if (!scope) return false;
+  const s = scopeSql(scope);
+  const since = Math.max(seenAt || 0, scope.since || 0);
+  return !!db
+    .prepare(`SELECT 1 FROM tasks t WHERE ${s.sql} AND ${notTest()} AND (
+        (t.status IN ('needs_you', 'review') AND COALESCE(t.needs_at, t.updated_at) > ?)
+        OR (t.status = 'done' AND t.run_key IS NULL AND COALESCE(t.done_at, 0) > ?)) LIMIT 1`)
+    .get(...s.args, since, since);
+}
+
+
+// The Chats list (sidebar > Chats): the Group, then each workspace with its projects, each with how
+// many of its tasks need the owner (questions and work to review, as in Tasks) and whether anything
+// came back since its chat was last opened. A workspace lists the projects whose chat has been
+// used and any with something needing the owner; every other project's chat opens from its page.
+const OPEN_NEEDS = `t.status IN ('needs_you', 'review') AND COALESCE(t.snoozed_until, 0) <= ? AND COALESCE(t.paused_at, 0) = 0`;
+export function chatsList(db, nowMs = Date.now()) {
+  const byProject = new Map(db.prepare(`SELECT tp.project_id id, COUNT(*) n FROM tasks t JOIN task_projects tp ON tp.task_id = t.id WHERE ${OPEN_NEEDS} AND ${notTest()} GROUP BY tp.project_id`).all(nowMs).map((r) => [r.id, r.n]));
+  const byBrand = new Map(db.prepare(`SELECT g.brand_id id, COUNT(DISTINCT t.id) n FROM tasks t JOIN task_tags x ON x.task_id = t.id JOIN tags g ON g.id = x.tag_id AND g.kind = 'brand' WHERE ${OPEN_NEEDS} AND ${notTest()} GROUP BY g.brand_id`).all(nowMs).map((r) => [r.id, r.n]));
+  const total = db.prepare(`SELECT COUNT(*) n FROM tasks t WHERE ${OPEN_NEEDS} AND ${notTest()}`).get(nowMs).n;
+  const chatOf = db.prepare("SELECT id, ref, seen_at, created_at, updated_at FROM tasks WHERE ref = ? AND status = 'chat'");
+  const used = (c) => !!c && (c.updated_at || 0) > (c.created_at || 0);
+  const projects = db.prepare("SELECT id, brand_id, name, slug FROM projects WHERE status != 'finished' ORDER BY name COLLATE NOCASE").all();
+  const group = chatOf.get('CHAT-0');
+  const rows = [{ key: 'group', name: 'Group', group: true, needs: total, back: false, at: group?.updated_at || 0 }];
+  for (const w of workspaces(db)) {
+    const wc = chatOf.get(`WCHAT-${w.id}`);
+    const ws = { kind: 'workspace', id: w.id, slug: w.slug, since: wc?.created_at || 0 };
+    const kids = [];
+    for (const p of projects.filter((x) => x.brand_id === w.id)) {
+      const pc = chatOf.get(`CHAT-${p.id}`);
+      const needs = byProject.get(p.id) || 0;
+      if (!used(pc) && !needs) continue;
+      kids.push({ key: `p/${p.slug}`, name: p.name, needs, back: !!pc && cameBack(db, { kind: 'project', id: p.id, slug: p.slug, since: pc.created_at || 0 }, pc.seen_at), at: Math.max(pc?.updated_at || 0, pc?.seen_at || 0) });
+    }
+    kids.sort((a, b) => b.needs - a.needs || b.at - a.at || a.name.localeCompare(b.name));
+    rows.push({ key: `w/${w.slug}`, name: w.name, wkey: w.key, needs: byBrand.get(w.id) || 0, back: !!wc && cameBack(db, ws, wc.seen_at), projects: kids });
+  }
+  return rows;
+}
+
+// Whether a task_message's via names one of the app's own chats (the Group chat, a workspace's, a
+// project's, a routine's or a process's chat, as their run rules write it: "<name> chat"). Words from
+// these never answer a card: the card is in front of the owner to tap (mcp.js task_message).
+export function inAppChatVia(db, via) {
+  const v = String(via || '').trim().toLowerCase();
+  if (!v.endsWith(' chat')) return false;
+  if (v === 'big picture chat' || v === 'group chat') return true;
+  const name = v.slice(0, -' chat'.length).trim();
+  if (!name) return false;
+  return !!db
+    .prepare('SELECT 1 FROM projects WHERE lower(name) = ? UNION ALL SELECT 1 FROM brands WHERE lower(name) = ? UNION ALL SELECT 1 FROM task_types WHERE lower(name) = ? UNION ALL SELECT 1 FROM processes WHERE lower(name) = ? LIMIT 1')
+    .get(name, name, name, name);
+}

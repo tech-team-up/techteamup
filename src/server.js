@@ -1,4 +1,5 @@
 import { dashboardData, findWorkspace, workspaceById, workspaceData, workspaceIdOfChat } from './dashboard.js';
+import { chatCards, chatScope, chatsList, inScope } from './chatcards.js';
 import { refreshLooks, workspaceIcon } from './workspaces.js';
 import { createLinkNames, sshDriveNames, youtubeNames } from './linknames.js';
 import { createVoice } from './voice.js';
@@ -999,6 +1000,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
         return view ? v.routineColumn({ ...view, chat: !!rm[2] || /\/chat$/.test(u.pathname) }) : null;
       }
       const wm = u.pathname.match(/^\/w\/([^/]+)(\/chat)?$/);
+      const cm = u.pathname.match(/^\/chats(?:\/(group|w\/[^/]+|p\/[^/]+))?$/);
+      if (cm) return chatsColumnOf(cm[1] ? decodeURIComponent(cm[1]) : '');
       return u.pathname === '/' || m ? inboxColumn(m ? decodeURIComponent(m[1]) : '', activeTags(tags), tab, period)
         : u.pathname === '/overview' ? dashboardHtml()
           : wm ? workspaceListOf(findWorkspace(db, decodeURIComponent(wm[1])), 'chat')
@@ -1176,7 +1179,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   };
   async function chatDetail(chat) {
     tasks.markSeen(chat.id);
-    return v.taskDetail({ ...(await taskView(chat)), top: chatTop(chat), chat: true });
+    return v.chatSplit(v.taskDetail({ ...(await taskView(chat)), top: chatTop(chat), chat: true }));
   }
   // Overview: every business's projects (one line each) and what's coming up. On a computer the big
   // picture chat sits beside the list; a project opens its chat there instead.
@@ -1202,6 +1205,34 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       return `<div class="pane-empty"><p>The chat for ${v.esc(w.name)} can't open while ${v.esc(names.assistant)} is out of reach. Reload to try again.</p></div>`;
     }
   }
+  // Chats (sidebar): the Group, workspaces and projects in one list, each opening its chat beside the
+  // list (chatcards.js chatsList, views.js chatsColumn). The chat is the same one its page holds.
+  const chatsColumnOf = (selected = '') => v.chatsColumn(chatsList(db), selected);
+  app.get('/chats', (req, res) => {
+    page(res, { title: 'Chats', page: 'home', active: 'chats', list: chatsColumnOf(), detail: `<div class="pane-empty"><p>Pick a chat to open it here.</p></div>` });
+  });
+  async function chatsPage(res, key, chat, title) {
+    let detail;
+    try {
+      detail = await chatDetail(await chat());
+    } catch (e) {
+      // While the assistant can't be reached the list still opens and says the chat can't yet.
+      errors?.record({ source: 'server', kind: 'hermes', message: `Chat not opened: ${e.message}`, stack: e.stack, where: 'chats page' });
+      detail = `<div class="pane-empty"><p>${v.esc(title)} can't open while ${v.esc(names.assistant)} is out of reach. Reload to try again.</p></div>`;
+    }
+    page(res, { title, page: 'task', active: 'chats', list: chatsColumnOf(key), detail });
+  }
+  app.get('/chats/group', (req, res) => chatsPage(res, 'group', () => tasks.ensureChat(null), 'Group chat'));
+  app.get('/chats/w/:slug', (req, res) => {
+    const w = findWorkspace(db, req.params.slug);
+    if (!w || w.group) return w ? res.redirect(302, '/chats/group') : missing(res, 'No such workspace.');
+    return chatsPage(res, `w/${w.slug}`, () => workspaceChat(w), `${w.name} chat`);
+  });
+  app.get('/chats/p/:slug', (req, res) => {
+    const row = getProjectBySlug(db, req.params.slug);
+    if (!row) return missing(res, 'No such project.');
+    return chatsPage(res, `p/${row.slug}`, () => tasks.ensureChat(row), row.name);
+  });
   app.get('/w', (req, res) => res.redirect(302, '/overview'));
   app.get('/w/:slug', (req, res) => workspacePage(req, res, { chatOpen: false }));
   app.get('/w/:slug/chat', (req, res) => workspacePage(req, res, { chatOpen: true }));
@@ -1546,6 +1577,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     // each at the time it ended, next to what replaced it: nothing the owner read disappears.
     const shown = shownHistory(db, task.id);
     kept.push(...v.pastEntries(endedCards(db, task.id), shown, resolve));
+    // A project's or workspace's chat: that work's cards in its conversation (chatcards.js).
+    if (task.status === 'chat') kept.push(...v.chatEntries(chatCards(db, chatScope(db, task)), taskOptions));
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
     return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
@@ -1664,10 +1697,26 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     else send({ type: 'replay', runId: live?.runId || null, kind: live?.kind, input: live?.input, note: live?.note, startedAt: live?.startedAt || null, events: live?.events || [] });
     const key = `task:${task.id}`;
     tasks.hub.on(key, send);
+    // A chat with cards: a change to any task in its work refreshes the chat, so a card shows,
+    // settles or comes back as finished while the owner is in it (once per burst of changes).
+    const cardScope = chatScope(db, task);
+    let cardsTimer = null;
+    const onAny = cardScope
+      ? (m) => {
+          if (m?.type !== 'task' || m.taskId === task.id || cardsTimer || !inScope(db, cardScope, m.taskId)) return;
+          cardsTimer = setTimeout(() => {
+            cardsTimer = null;
+            send({ type: 'cards' });
+          }, 300);
+        }
+      : null;
+    if (onAny) tasks.hub.on('any', onAny);
     const ping = setInterval(() => res.write('event: heartbeat\ndata: {}\n\n'), 20_000);
     res.on('error', (e) => serverError(req, e, 'sse'));
     req.on('close', () => {
       clearInterval(ping);
+      clearTimeout(cardsTimer);
+      if (onAny) tasks.hub.off('any', onAny);
       tasks.hub.off(key, send);
     });
   });
