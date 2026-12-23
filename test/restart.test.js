@@ -40,12 +40,13 @@ test('a run Hermes no longer knows after the restart is read from its session, n
   adapter.getRun = async () => {
     throw Object.assign(new Error('not found'), { status: 404 });
   };
-  adapter.lastMessage = async (sid) => (sid === adapter.runs[0].sessionId ? { role: 'assistant', content: 'Thursday.' } : null);
   const after = createAsk({ db, adapter, baseUrl: 'https://app.test', log: quiet, pollMs: 5 });
   t.after(() => after.stop?.());
+  const { ref } = await tasks.create({ brand: 'SC', title: 'Filed', brief: 'b', start: false });
+  adapter.lastMessage = async (sid) => (sid === adapter.runs[0].sessionId ? { role: 'assistant', content: ref } : null);
   after.resume?.();
   await until(() => after.get(id)?.status === 'done');
-  assert.equal(after.get(id).answer, 'Thursday.');
+  assert.equal(after.get(id).ref, ref);
 });
 
 test('an ask stopped before its run started is started once, with a key tied to the ask', async (t) => {
@@ -85,10 +86,10 @@ function serve(app, port = 0) {
   });
 }
 
-test('quick chat: a restart while the assistant answers ends in the answer, never "could not take this"', { skip: !CHROME && 'no Chrome' }, async (t) => {
+test('quick chat: a restart while the ask is being filed ends in its task, never in a failure', { skip: !CHROME && 'no Chrome' }, async (t) => {
   const { db, adapter, tasks } = setup();
   t.after(() => tasks.stop());
-  const ask1 = createAsk({ db, adapter, baseUrl: 'https://app.test', log: quiet, pollMs: 20 });
+  const ask1 = createAsk({ db, adapter, tasks, baseUrl: 'https://app.test', log: quiet, pollMs: 20 });
   let server = await serve(createApp({ db, tasks, adapter, ask: ask1, mcpToken: 'secret', log: quiet }));
   const port = server.address().port;
   const base = `http://127.0.0.1:${port}`;
@@ -111,16 +112,16 @@ test('quick chat: a restart while the assistant answers ends in the answer, neve
   server.closeAllConnections();
   await new Promise((r) => server.close(r));
   await page.waitForTimeout(3000);
-  const ask2 = createAsk({ db, adapter, baseUrl: 'https://app.test', log: quiet, pollMs: 20 });
+  const ask2 = createAsk({ db, adapter, tasks, baseUrl: 'https://app.test', log: quiet, pollMs: 20 });
   t.after(() => ask2.stop?.());
   server = await serve(createApp({ db, tasks, adapter, ask: ask2, mcpToken: 'secret', log: quiet }), port);
   ask2.resume?.();
   down = false;
   await page.waitForTimeout(2500); // the page polls the new app before the answer is in
   assert.equal(await page.locator('.ask-msg.is-failed').count(), 0, 'the card must not turn failed during the restart');
-  adapter.status[adapter.runs[0].id] = { status: 'completed', output: 'Thursday.' };
-  await page.waitForSelector('.ask-msg.is-answer', { timeout: 15000 });
-  assert.match(await page.locator('.ask-msg.is-answer').innerText(), /Thursday\./);
+  assert.equal(await page.locator('.ask-msg.is-task a[data-task="ASK-1"]').count(), 1, 'its link is there all along');
+  adapter.status[adapter.runs[0].id] = { status: 'completed', output: (await tasks.create({ brand: 'SC', title: 'What day it is', brief: 'b', start: false, ask: db.prepare('SELECT id FROM asks').get().id })).ref };
+  await page.waitForSelector('.ask-msg.is-task a[data-task="SC-1"]', { timeout: 15000 });
   assert.deepEqual(await page.evaluate(() => window.__rejections), []);
 });
 

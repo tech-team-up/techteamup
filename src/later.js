@@ -1,7 +1,7 @@
 // Send later: the owner writes a message now (in the Ask box or a task's message box)
 // and picks when it goes, UK time. It is held here, in the database, so it survives restarts and
 // releases, and at that moment it is sent exactly as if typed then: an ask starts its intake (a
-// task is filed and started then, or a quick answer comes back), a task message goes to the task.
+// task is made then), a task message goes to the task.
 // Until then it shows where it was written and can be changed, sent now or cancelled.
 import crypto from 'node:crypto';
 import { getTask, getTaskById } from './db.js';
@@ -143,7 +143,7 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
         if (!ask) throw new Error('The Ask box is not available.');
         // The ask's id comes from this one, so a restart mid-send finds it rather than asking twice.
         const askId = `later-${r.id}`;
-        if (!db.prepare('SELECT 1 FROM asks WHERE id = ?').get(askId)) ask.start(r.text, { files: ids, id: askId, userId: r.user_id ?? null, team: r.team_id ?? null, own: r.own == null ? null : !!r.own });
+        ask.start(r.text, { files: ids, id: askId, userId: r.user_id ?? null, team: r.team_id ?? null, own: r.own == null ? null : !!r.own });
         db.prepare("UPDATE later SET status = 'sent', ask_id = ? WHERE id = ?").run(askId, r.id);
       } else {
         const t = getTaskById(db, r.task_id);

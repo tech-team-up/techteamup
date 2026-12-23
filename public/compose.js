@@ -151,7 +151,8 @@ function initVoice(form, { upload, onError, onDone, box, send }) {
   return { recording: () => !!rec, start, stop };
 }
 
-export function initComposer(form, { draftKey, onSend, onLater = null, onError = () => {}, dropZone = form }) {
+export function initComposer(form, { draftKey: firstKey, onSend, onLater = null, onError = () => {}, dropZone = form }) {
+  let draftKey = firstKey;
   const box = form.querySelector('textarea');
   const picker = form.querySelector('input[type=file]');
   const chips = form.querySelector('.attach-list');
@@ -191,7 +192,7 @@ export function initComposer(form, { draftKey, onSend, onLater = null, onError =
 
   // Files attached and not yet sent are kept with the draft: a reload, a release or a
   // closed tab never loses a recorded voice note; it is back in the box, ready to send.
-  const filesKey = `${draftKey}:files`;
+  let filesKey = `${draftKey}:files`;
   const saveFiles = () => {
     try {
       const keep = attached.filter((a) => a.id).map(({ id, name, kind, mime, voice: v }) => ({ id, name, kind, mime, ...(v != null ? { voice: v } : {}) }));
@@ -228,7 +229,7 @@ export function initComposer(form, { draftKey, onSend, onLater = null, onError =
   // One file to the server. A dropped connection or the app restarting (no answer, or a 5xx) is
   // tried again, waiting a little longer each time and for the phone to be back online; a voice
   // note keeps trying while the page is open (its copy on the phone is kept meanwhile).
-  const voiceKey = `${draftKey}:voice:`;
+  let voiceKey = `${draftKey}:voice:`;
   async function putFile(url, file) {
     const q = `${url}?name=${encodeURIComponent(file.name || 'file')}${file.voice != null ? `&seconds=${encodeURIComponent(file.voice)}` : ''}`;
     for (let n = 0; ; n++) {
@@ -474,6 +475,16 @@ export function initComposer(form, { draftKey, onSend, onLater = null, onError =
     fit,
     upload,
     voice,
+    // The task this box writes on has a new ref: what is being written is kept under it.
+    rekey(key) {
+      const files = localStorage.getItem(filesKey);
+      for (const old of [draftKey, filesKey]) localStorage.removeItem(old);
+      draftKey = key;
+      filesKey = `${key}:files`;
+      voiceKey = `${key}:voice:`;
+      saveDraft();
+      if (files) localStorage.setItem(filesKey, files);
+    },
     // Put a message back (a send that failed) so nothing is lost.
     restore(text, files = []) {
       box.value = text;

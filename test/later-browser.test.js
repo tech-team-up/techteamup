@@ -91,7 +91,7 @@ for (const [label, viewport] of [['desktop', { width: 1280, height: 900 }], ['ph
     db.prepare('UPDATE later SET due_at=? WHERE id=?').run(Date.now() - 1, item.id);
     await launch(); await page.reload();
     await until(() => runs.some((r) => r.input === 'UI edited ask'), 10000);
-    await page.locator('.ask-msg.is-answer').filter({ hasText: 'Scheduled request received.' }).waitFor();
+    await page.locator('.ask-msg.is-task').filter({ hasText: 'UI edited ask' }).locator('.ask-open').waitFor();
     assert.equal(runs.filter((r) => r.input === 'UI edited ask').length, 1);
     assert.equal(runs.filter((r) => r.input === 'UI cancelled ask').length, 0);
     // Ordinary Send is still one click, with no popup/date required.

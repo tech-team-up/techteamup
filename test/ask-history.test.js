@@ -27,7 +27,7 @@ test('every ask is kept for good; only cancelled asks are forgotten', async (t) 
   c.db.prepare('UPDATE asks SET started = ? WHERE id = ?').run(Date.now() - 400 * 86400000, old);
   c.db.prepare("INSERT INTO asks (id, text, files, started, status) VALUES ('gone', 'never mind', '[]', ?, 'cancelled')").run(Date.now() - 400 * 86400000);
   await ended(c, 'Another question', 'Another answer');
-  assert.ok(c.db.prepare('SELECT 1 FROM asks WHERE id = ?').get(old), 'a year-old ask and its answer are still there');
+  assert.ok(c.db.prepare('SELECT 1 FROM asks WHERE id = ?').get(old), 'a year-old ask is still there');
   assert.equal(c.db.prepare("SELECT 1 FROM asks WHERE id = 'gone'").get(), undefined, 'an old cancelled ask is forgotten');
 });
 
@@ -48,8 +48,11 @@ test('the intake putting the words into an existing task opens that task, and re
 
 test('the Asks page history: whole conversations, newest first, searchable, one by any ask in it, a member only their own', async (t) => {
   const c = fixture(t);
-  const first = await ended(c, 'Where can I buy a kite?', 'Try the toy shop on Market Street.');
-  const reply = await ended(c, 'And the department store?', 'Yes, on the top floor.', { replyTo: first });
+  // A conversation from before the Ask box was tasks only: a question, its answer, a reply and its answer.
+  const old = c.db.prepare("INSERT INTO asks (id, text, files, started, status, session_id, answer, ended_at) VALUES (?, ?, '[]', ?, 'done', 'old-talk', ?, ?)");
+  old.run('first', 'Where can I buy a kite?', Date.now() - 5000, 'Try the toy shop on Market Street.', Date.now() - 4900);
+  old.run('reply', 'And the department store?', Date.now() - 4000, 'Yes, on the top floor.', Date.now() - 3900);
+  const [first, reply] = ['first', 'reply'];
   const other = await ended(c, 'What time is practice?', 'Thursday evening.');
   const all = c.ask.history();
   assert.equal(all.threads.length, 2);

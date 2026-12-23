@@ -4,7 +4,7 @@ import { HOLD_VIA, endHold, holdExempt, holdInstructions, holdUntil, migrateUsag
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleepFor } from 'node:timers/promises';
 import { APP_AUTHOR, isSessionGone, isUnreachable } from './agents/shared.js';
-import { addTags, askThread, threadText, brandTag, cleanTagName, defaultBrand, findBrand, findTag, genericName, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, STATUS_LABELS, taskOptions } from './db.js';
+import { addTags, brandTag, cleanTagName, defaultBrand, findBrand, findTag, genericName, getMeta, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, setMeta, STATUS_LABELS, taskOptions } from './db.js';
 import { isSnoozed, snoozeEnd, SNOOZABLE } from './snooze.js';
 import { HOLD_KEEP, HOLD_OPTIONS, asksToPause, holdAsked, holdCheckAt, isPaused, parseUntil, pauseLabel, pauseNote, ukWhen } from './pause.js';
 import { fileInto, fileTask, fileType, otherProject, projectOf, resolveProject, splitTagNames } from './projects.js';
@@ -362,6 +362,8 @@ export const CARD_STAYS = '(the card stays open)';
 export const cardStaysVia = (via) => `${String(via || 'Ask box').replace(/[[\]\n]/g, ' ').trim().slice(0, 80)} ${CARD_STAYS}`;
 // A turn's text put back in the queue (it never reached the model) that leaves the task's status and
 // card as they are, as it did the first time: a routine's note, or words sent beside an open card.
+// Under a task the Ask box has just made, until it is filed.
+const SORTING_LINE = 'Finding where this belongs';
 const keepsCard = (text) => /^\[Relayed from [^\]]*\((?:a note, not |the card stays open\))/.test(text);
 // Sources that are routines/jobs, not a chat the owner wrote in: their task_message is taken as a note.
 // Statuses where a note is kept on the task page instead of starting a turn.
@@ -739,6 +741,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // follows: the turn follows directly from one that just ended (nextAfterRun), so a test task gets it.
   async function startRun(task, kind, input, { onWait = null, onSend = null, signal: given = null, idempotencyKey = null, author = null, keepTurn = false, restartCut = false, follows = false, by = null, sent = null } = {}) {
     if (kind !== 'pause' && isPaused(getTaskById(db, task.id))) throw pausedError(task);
+    // Still being filed from the Ask box: its first run starts once it is, and anything written on it waits.
+    if (kind !== 'pause' && getTaskById(db, task.id)?.sorting) throw Object.assign(new Error(`${task.ref} is still being filed`), { paused: true });
     // A test task is hidden from the owner, so the app never puts the agent to work on it by itself
     // (a review, its brief, a worker ending, a delay or a restart), whatever led here. Words typed in
     // the check's own signed-in browser run, and so does what follows directly from that turn.
@@ -1745,7 +1749,9 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const short = full.length > TITLE_MAX ? `${full.slice(0, TITLE_MAX - 1).trimEnd()}…` : full;
     const fullBrief = short === full ? String(brief || '') : `Full title: ${full}\n\n${String(brief || '')}`;
     // Hermes session titles are limited to 100 characters.
-    const sessionId = taskSessionId();
+    // Words sent from the Ask box already have their task (holdAsk): it is filed here, not made twice.
+    const held = ask ? askTask(ask) : null;
+    const sessionId = held ? held.session_id : taskSessionId();
     // A test task never starts by itself: it is hidden from the owner, so it does no work.
     const starting = !!(start && !test && !byPerson && String(fullBrief).trim());
     let created = [];
@@ -1762,20 +1768,30 @@ If the answer/question is unchanged, preserve it and any open multi-question set
         if (!t) addTags(db, 'type', typeId, all);
       }
       const r = nextRef(db, b.id);
-      const info = db.prepare('INSERT INTO tasks (ref, brand_id, task_type_id, title, brief, request, status, session_id, session_pending, start_pending, notify, priority, test, owner_id, worker, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(r, b.id, typeId, short, fullBrief, String(request || '').trim(), 'working', sessionId, starting ? 1 : 0, notify === false || test ? 0 : 1, prio, test ? 1 : 0, roles.owner_id, roles.worker, now(), now());
-      addTags(db, 'task', info.lastInsertRowid, all);
+      let taskId;
+      if (held) {
+        taskId = held.id;
+        db.prepare(`UPDATE tasks SET ref = ?, brand_id = ?, task_type_id = ?, title = ?, brief = ?, request = COALESCE(NULLIF(?, ''), request), start_pending = ?, notify = ?,
+          priority = CASE WHEN ? = 'normal' THEN priority ELSE ? END, test = ?, owner_id = ?, worker = ?, sorting = NULL, updated_at = ? WHERE id = ?`)
+          .run(r, b.id, typeId, short, fullBrief, String(request || '').trim(), starting ? 1 : 0, notify === false || test ? 0 : 1, prio, prio, test ? 1 : 0, roles.owner_id, roles.worker, now(), taskId);
+        db.prepare('INSERT INTO moved_refs (ref, task_id) VALUES (?, ?)').run(held.ref, taskId);
+      } else {
+        taskId = db.prepare('INSERT INTO tasks (ref, brand_id, task_type_id, title, brief, request, status, session_id, session_pending, start_pending, notify, priority, test, owner_id, worker, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(r, b.id, typeId, short, fullBrief, String(request || '').trim(), 'working', sessionId, starting ? 1 : 0, notify === false || test ? 0 : 1, prio, test ? 1 : 0, roles.owner_id, roles.worker, now(), now()).lastInsertRowid;
+      }
+      addTags(db, 'task', taskId, all);
       // A team's own setting, unless the person chose when they asked.
-      if (teamsOn(db) && (isPrivate ?? teamRow(db, b.id)?.new_tasks === 'private')) setPrivate(db, info.lastInsertRowid, true, by?.id ?? roles.owner_id ?? accountOwnerId(db));
-      for (const p of watchList) if (p.id !== (roles.owner_id ?? accountOwnerId(db))) db.prepare('INSERT OR IGNORE INTO task_watchers (task_id, user_id, created_at) VALUES (?, ?, ?)').run(info.lastInsertRowid, p.id, now());
-      fileTask(db, info.lastInsertRowid, b.id, projectName);
+      if (teamsOn(db)) setPrivate(db, taskId, !!(isPrivate ?? teamRow(db, b.id)?.new_tasks === 'private'), by?.id ?? roles.owner_id ?? accountOwnerId(db));
+      for (const p of watchList) if (p.id !== (roles.owner_id ?? accountOwnerId(db))) db.prepare('INSERT OR IGNORE INTO task_watchers (task_id, user_id, created_at) VALUES (?, ?, ?)').run(taskId, p.id, now());
+      fileTask(db, taskId, b.id, projectName);
       if (typeId) fileType(db, typeId, projectName || null);
-      if (ask) linkAsk(String(ask), r, info.lastInsertRowid, short);
+      if (ask) linkAsk(String(ask), r, taskId, short);
       // Filed from the owner's own Ask box while all work is on hold: it starts.
-      if (ask && workHold(db)) db.prepare('UPDATE tasks SET owner_resumed_at = ? WHERE id = ?').run(now(), info.lastInsertRowid);
+      if (ask && workHold(db)) db.prepare('UPDATE tasks SET owner_resumed_at = ? WHERE id = ?').run(now(), taskId);
       return r;
     })();
     const task = getTask(db, ref);
+    if (held) emit(task.id, { type: 'moved', ref, title: task.title });
     // A task filed without starting (e.g. from a chat, or an ask with files) shows at once.
     emit(task.id, { type: 'task' });
     const out = { ref, url: `${baseOf()}/t/${ref}`, tags: tagNames(task), project: task.project?.name || null, ...(prio !== 'normal' ? { priority: prio } : {}), ...(created.length ? { new_tags: created } : {}) };
@@ -1784,6 +1800,13 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const waitAi = starting && !!readyOf(task)?.missing();
     if (waitAi) aiWait(task, 'start');
     const behind = starting && !waitAi ? startFirst(task).catch((e) => startFailed(task, e)) : byPerson ? Promise.resolve() : ensureSession(task).catch((e) => log.error(`session for ${ref}: ${e.message}`));
+    // What was written on it while it was being filed reaches the person who works it.
+    if (held && byPerson) {
+      for (const q of waitingFor(task.id)) {
+        db.prepare('DELETE FROM queued WHERE id = ?').run(q.id);
+        personMessage(getTask(db, ref), q.text, { user: q.author_id != null ? person(db, q.author_id) : null });
+      }
+    }
     if (byPerson && !test) tell(task, `New task for you: ${task.title}`, [Number(roles.worker.slice(5))], by?.id);
     background.set(task.id, behind);
     behind.finally(() => background.get(task.id) === behind && background.delete(task.id));
@@ -1798,29 +1821,93 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     return (t && background.get(t.id)) || Promise.resolve();
   }
 
-  // The intake of an Ask box ask filed this task: the ask shows it straight away (the page opens
-  // it) instead of after the intake's closing reply.
-  // The intake of an Ask box ask put the words into this existing task (task_message with ask=):
-  // the ask shows that task straight away, as it does a filed one.
+  // The Ask box's words become a task the moment they are sent (ask.js), before anyone has worked out
+  // where it belongs. Until the intake files it, the task is `sorting` (the ask's id): it is in its
+  // owner's list with their words as its title, no workspace, and an ASK-<n> ref that uses up no
+  // workspace's numbers; nothing starts on it, and the agent's tools don't list it (or the intake would
+  // find it when it looks for the task the words belong to). It then ends one of three ways: create()
+  // files it, in place, as the task it is; landAsk() folds it into the existing task the words went to;
+  // or the owner cancels (dropAsk). Its first link leads to whatever it became (moved_refs).
+  const askTask = (askId) => db.prepare('SELECT * FROM tasks WHERE sorting = ?').get(String(askId)) || null;
+  const askTitle = (text) => {
+    const words = String(text || '').replace(/\s+/g, ' ').trim();
+    return words ? (words.length > 80 ? `${words.slice(0, 79).trimEnd()}…` : words) : 'Files from the Ask box';
+  };
+
+  // Synchronous, and called inside the write that saves the ask, so neither exists without the other.
+  function holdAsk({ id, text = '', userId = null, place = null }) {
+    const b = place ? db.prepare('SELECT * FROM brands WHERE id = ?').get(place.team) : homeWorkspace(memberOf(db, userId));
+    const n = Number(getMeta(db, 'ask_ref') || 0) + 1;
+    setMeta(db, 'ask_ref', String(n));
+    const at = now();
+    const words = String(text || '').trim();
+    const taskId = db.prepare(`INSERT INTO tasks (ref, brand_id, title, brief, request, status, session_id, session_pending, owner_id, sorting, owner_resumed_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'working', ?, 1, ?, ?, ?, ?, ?)`)
+      .run(`ASK-${n}`, b.id, askTitle(words), words, words, taskSessionId(), userId != null && userId !== accountOwnerId(db) ? userId : null, String(id), workHold(db) ? at : null, at, at).lastInsertRowid;
+    if (teamsOn(db) && (place?.own ?? teamRow(db, b.id)?.new_tasks === 'private')) setPrivate(db, taskId, true, userId ?? accountOwnerId(db));
+    return taskId;
+  }
+
+  // The words went to a task that already exists (or the intake filed one of its own): that is their
+  // task. Anything written on or attached to the one that held them goes along, and it is gone.
+  function landAsk(askId, ref) {
+    const held = askTask(askId);
+    const t = getTask(db, ref);
+    if (!held || !t || held.id === t.id) return;
+    const wrote = !!waitingFor(held.id).length;
+    db.transaction(() => {
+      for (const table of ['queued', 'files', 'later', 'voice_sends', 'calls']) {
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) db.prepare(`UPDATE ${table} SET task_id = ? WHERE task_id = ?`).run(t.id, held.id);
+      }
+      removeAskTask(held);
+      db.prepare('INSERT INTO moved_refs (ref, task_id) VALUES (?, ?)').run(held.ref, t.id);
+    })();
+    emit(held.id, { type: 'moved', ref: t.ref, title: t.title, other: true });
+    emit(t.id, { type: 'queued' });
+    if (wrote) void sendQueue(t);
+  }
+
+  function removeAskTask(held) {
+    db.prepare('DELETE FROM queued WHERE task_id = ?').run(held.id);
+    db.prepare('DELETE FROM notes WHERE task_id = ?').run(held.id);
+    db.prepare('DELETE FROM tasks WHERE id = ?').run(held.id);
+  }
+
+  // The owner cancelled the ask: its task goes, and its files are free to be sent again.
+  function dropAsk(askId) {
+    const held = askTask(askId);
+    if (!held) return;
+    db.transaction(() => {
+      db.prepare('UPDATE files SET task_id = NULL WHERE task_id = ?').run(held.id);
+      removeAskTask(held);
+    })();
+    emit(held.id, { type: 'moved', ref: null });
+  }
+
+  // Not even the app could file it: it stays the task it is, in front of its owner. Returns its ref.
+  function keepAsk(askId, why) {
+    const held = askTask(askId);
+    if (!held) return null;
+    db.prepare('UPDATE tasks SET sorting = NULL WHERE id = ?').run(held.id);
+    update(held.ref, { status: 'needs_you', needs: `${names.assistant} could not start this: ${why}`.replace(/\s+/g, ' ').slice(0, 280), system: true });
+    return held.ref;
+  }
+
+  // The intake put the words into this task (task_message with ask=): the ask shows it straight away.
   function linkAskMessage(askId, ref) {
     const t = getTask(db, ref);
-    if (t) db.prepare("UPDATE asks SET filed_ref = ?, title = ? WHERE id = ? AND status = 'running' AND ref IS NULL AND filed_ref IS NULL").run(t.ref, t.title, String(askId));
+    if (!t) return;
+    db.prepare("UPDATE asks SET filed_ref = ?, title = ? WHERE id = ? AND status = 'running' AND ref IS NULL AND filed_ref IS NULL").run(t.ref, t.title, String(askId));
+    landAsk(askId, t.ref);
   }
+  // The intake filed this task (task_create with ask=).
   function linkAsk(askId, ref, taskId, title) {
-    const a = db.prepare("SELECT started, text, parent_id FROM asks WHERE id = ? AND status = 'running' AND ref IS NULL AND filed_ref IS NULL").get(askId);
+    const a = db.prepare("SELECT text, user_id FROM asks WHERE id = ? AND status = 'running' AND ref IS NULL AND filed_ref IS NULL").get(askId);
     if (!a) return;
     db.prepare('UPDATE asks SET filed_ref = ?, title = ? WHERE id = ?').run(ref, title, askId);
     // Asked by someone other than the account's owner: the task is theirs.
-    const asker = db.prepare('SELECT user_id FROM asks WHERE id = ?').get(askId)?.user_id;
-    if (asker != null && asker !== accountOwnerId(db)) db.prepare('UPDATE tasks SET owner_id = ? WHERE id = ? AND owner_id IS NULL').run(asker, taskId);
+    if (a.user_id != null && a.user_id !== accountOwnerId(db)) db.prepare('UPDATE tasks SET owner_id = ? WHERE id = ? AND owner_id IS NULL').run(a.user_id, taskId);
     if (a.text) db.prepare("UPDATE tasks SET request = ? WHERE id = ? AND request = ''").run(a.text, taskId);
-    // Filed from a reply: the task opens with the exchange it continued, and its brief (what its
-    // first run is given) carries that exchange word for word, then the reply.
-    const thread = a.parent_id ? askThread(db, a.parent_id) : [];
-    if (thread.length) {
-      const said = threadText([...thread, ...(a.text ? [{ who: 'owner', text: a.text }] : [])], names);
-      db.prepare("UPDATE tasks SET request_thread = ?, brief = brief || ? WHERE id = ?").run(JSON.stringify(thread), `\n\nThis came from a conversation in the Ask box. It went, word for word:\n\n${said}`, taskId);
-    }
   }
 
   // The task's first run. Written down first (start_pending), so a restart while it waits still
@@ -3351,24 +3438,27 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   }
 
   // Write a message for the task's session into its queue and start it if nothing is running.
-  async function enqueue(task, textInput, images, { note = false, onId = null, author = null } = {}) {
-    const ref = task.ref;
-    const id = db.prepare('INSERT INTO queued (task_id, text, created_at, note, author_id) VALUES (?, ?, ?, ?, ?)').run(task.id, textInput, now(), note ? 1 : 0, author ?? null).lastInsertRowid;
-    onId?.(Number(id));
-    if (images?.length) sentImages.set(id, images);
-    dropWaitingTurn(task.id, 'superseded');
-    touch(task.id);
-    emit(task.id, { type: 'queued' });
-    const starting = serial(task.id, async () => {
+  // What waits on the task goes to its session now, unless a run is going (it goes when that ends).
+  const sendQueue = (task) =>
+    serial(task.id, async () => {
       if (activeRun(task.id)) return;
       try {
-        await startQueued(getTask(db, ref));
+        await startQueued(getTaskById(db, task.id));
       } catch (e) {
         if (stopping.signal.aborted || e.paused) return; // stopped while waiting for a slot (the message stays queued for start-up), or paused
         log.error(`start failed for ${task.ref}: ${e.message}`);
         update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not start on your message: ${e.message}`, system: true });
       }
     });
+
+  async function enqueue(task, textInput, images, { note = false, onId = null, author = null } = {}) {
+    const id = db.prepare('INSERT INTO queued (task_id, text, created_at, note, author_id) VALUES (?, ?, ?, ?, ?)').run(task.id, textInput, now(), note ? 1 : 0, author ?? null).lastInsertRowid;
+    onId?.(Number(id));
+    if (images?.length) sentImages.set(id, images);
+    dropWaitingTurn(task.id, 'superseded');
+    touch(task.id);
+    emit(task.id, { type: 'queued' });
+    const starting = sendQueue(task);
     // Answer as soon as the run has started (normally well under a second); if the assistant
     // can't take it yet, say it is queued rather than keep the sender waiting.
     await Promise.race([starting, new Promise((r) => setTimeout(r, quickMs).unref?.())]);
@@ -3808,7 +3898,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     for (const r of db.prepare("SELECT * FROM task_runs WHERE status = 'running'").all()) watch(r.run_id, r.task_id, r.kind);
     // Sessions not yet made when the last process stopped (a task filed just before a restart).
     // Ones whose first run is pending are made by that start below.
-    for (const t of db.prepare("SELECT id, ref FROM tasks WHERE session_pending = 1 AND start_pending = 0 AND status != 'done'").all()) {
+    for (const t of db.prepare("SELECT id, ref FROM tasks WHERE session_pending = 1 AND start_pending = 0 AND sorting IS NULL AND status != 'done'").all()) {
       ensureSession({ id: t.id }).catch((e) => log.error(`session for ${t.ref}: ${e.message}`));
     }
     // Work the last process was still waiting to start when it stopped (Hermes was full, or a
@@ -3898,6 +3988,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const live = liveEvents(taskId);
     if (!live) {
       if (claudeWaits.has(taskId)) return CLAUDE_WAIT_LINE;
+      const askId = db.prepare('SELECT sorting FROM tasks WHERE id = ?').get(taskId)?.sorting;
+      if (askId) return db.prepare('SELECT note FROM asks WHERE id = ?').get(askId)?.note || SORTING_LINE;
       const place = slots?.placeOf(taskId);
       return place ? slotLine(place) : null;
     }
@@ -4146,26 +4238,25 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return all.find((x) => x.key === 'SYS' || /^systems$/i.test(x.name)) || all[0] || defaultBrand(db);
   }
 
-  // The Ask box's own filing: what was typed becomes a task even when the agent could not take it
-  // (no AI account, or the intake failed), so nothing typed is ever lost. It goes in the asker's
-  // first workspace (a member's: one they see), titled from their words; the agent can re-file it
-  // properly in its first turn. noAi: it waits for an account instead of starting.
+  // The Ask box's own filing: when the intake can't say where the words belong (no AI account, it
+  // failed, or it replied without filing them), their task goes in the asker's first workspace (a
+  // member's: one they see) under their own words, and the agent can re-file it in its first turn.
+  // noAi: it waits for an account instead of starting.
   async function fileAsk({ text = '', userId = null, place = null, askId = null, noAi = false, start = true, extra = '' }) {
     const member = memberOf(db, userId);
     const b = place ? db.prepare('SELECT * FROM brands WHERE id = ?').get(place.team) : homeWorkspace(member);
-    const words = String(text || '').replace(/\s+/g, ' ').trim();
-    const title = words ? (words.length > 80 ? `${words.slice(0, 79).trimEnd()}…` : words) : 'Files from the Ask box';
     const who = member ? member.label : names.owner;
+    const words = String(text || '').trim();
     const brief = [
-      `${who} typed this into the Ask box. TechTeamUp filed it as it was, because ${names.assistant} could not take it at the time${noAi ? ' (no AI account was connected)' : ''}. If it belongs in another workspace or project, or continues an existing task, move it (task_update) or put the words there (task_message) and say so; otherwise carry on with it here.`,
+      `${who} typed this into the Ask box. TechTeamUp filed it here as it was typed, because ${names.assistant} could not file it at the time${noAi ? ' (no AI account was connected)' : ''}. If it belongs in another workspace or project, or continues an existing task, move it (task_update) or put the words there (task_message) and say so; otherwise carry on with it here.`,
       '',
-      String(text || '').trim(),
+      words,
       extra,
     ].filter((x, i) => i < 2 || x).join('\n');
-    const out = await create({ brand: b.name, title, brief, request: words, start: start && !noAi, ask: askId, ...(place ? { isPrivate: place.own } : {}), ...(member ? { owner: String(member.id) } : {}) });
+    const out = await create({ brand: b.name, title: askTitle(words), brief, request: words, start: start && !noAi, ask: askId, ...(place ? { isPrivate: place.own } : {}), ...(member ? { owner: String(member.id) } : {}) });
     if (noAi) aiWait(getTask(db, out.ref), 'start');
     return out.ref;
   }
 
-  return { aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

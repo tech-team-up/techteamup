@@ -9,7 +9,7 @@ const db = openDb(process.env.TEST_DB);
 importSeed(db, seed);
 const adapter = createHermes({ url: process.env.TEST_HERMES, key: 'test', log: quiet, retryBaseMs: 5 });
 const tasks = createTaskService({ db, adapter, baseUrl: 'http://test', log: quiet, telegram: { send: async () => {} } });
-const ask = createAsk({ db, adapter, baseUrl: 'http://test', log: quiet, pollMs: 10, retryMs: 20 });
+const ask = createAsk({ db, adapter, tasks, baseUrl: 'http://test', log: quiet, pollMs: 10, retryMs: 20 });
 ask.resume();
 const later = createLater({ db, ask, tasks, log: quiet, everyMs: 30, onChange: (kind, taskId) => kind === "message" ? tasks.changed(taskId) : tasks.hub.emit("any", { type: "later" }) });
 later.start();

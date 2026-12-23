@@ -139,6 +139,8 @@ export function dueReason(db, task, { now = Date.now() } = {}) {
   // A test task is hidden from the owner: nobody ever approves or answers it, so it would be due for
   // ever, and it does no work of its own (tasks.js startRun).
   if (task.test) return null;
+  // Still being filed from the Ask box: its intake has it (ask.js), so there is no work to review yet.
+  if (task.sorting) return null;
   // Worked by a person: reviews are agent turns, and a person's task has none.
   if (String(task.worker || '').startsWith('user:')) return null;
   // A routine run's task the owner has not written in: the scheduler's record keeps it current (runtasks.js).

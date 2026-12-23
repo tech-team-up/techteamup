@@ -10,8 +10,8 @@ import { chromium } from 'playwright-core';
 
 // A phone whose connection stalls leaves a poll hanging until the browser fails it (90s to 17 min
 // seen on a real phone). The Ask card must not wait for that: the stalled poll is abandoned and the
-// next one picks up the answer within the poll timeout (15s).
-test('Ask card: a poll that never answers is abandoned and the next poll shows the answer', { timeout: 90000 }, async (t) => {
+// next one picks up the filed task within the poll timeout (15s).
+test('Ask card: a poll that never answers is abandoned and the next poll finds the task', { timeout: 90000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poll-timeout-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const sessions = new Map();
@@ -23,7 +23,7 @@ test('Ask card: a poll that never answers is abandoned and the next poll shows t
     if (req.method === 'POST' && req.url === '/api/sessions') { sessions.set(body.id, body); return reply(201, { session: body }); }
     if (req.url.startsWith('/api/sessions/')) return reply(200, { session: {} });
     if (req.method === 'POST' && req.url === '/v1/runs') return reply(200, { run_id: 'run-1' });
-    if (req.url.startsWith('/v1/runs/')) return reply(200, { status: 'completed', output: 'ANSWER after the stall' });
+    if (req.url.startsWith('/v1/runs/')) return reply(200, { status: 'completed', output: 'Nothing filed' });
     return reply(404, {});
   }).listen(0, '127.0.0.1');
   await once(stub, 'listening');
@@ -47,13 +47,12 @@ test('Ask card: a poll that never answers is abandoned and the next poll shows t
   await page.goto(`http://127.0.0.1:${port}`);
   await page.fill('form.ask textarea', 'TEST stalled poll');
   await page.click('form.ask .send');
-  await page.waitForSelector('.ask-msg.is-answer', { timeout: 30000 });
+  await page.waitForSelector('.ask-msg.is-task a[data-task="SYS-1"]', { timeout: 30000 });
   const waited = Date.now() - stalledAt;
   assert.ok(stalledAt, 'the first poll was stalled');
   assert.ok(polls >= 2, 'a later poll was made after the stalled one');
-  assert.ok(waited < 20000, `answer shown ${waited}ms after the stall (poll timeout 15s)`);
-  assert.match(await page.locator('.ask-msg.is-answer').innerText(), /ANSWER after the stall/);
-  console.log(JSON.stringify({ proof: 'stalled /ask poll abandoned', answerShownAfterStallMs: waited, polls }));
+  assert.ok(waited < 20000, `filed task shown ${waited}ms after the stall (poll timeout 15s)`);
+  console.log(JSON.stringify({ proof: 'stalled /ask poll abandoned', shownAfterStallMs: waited, polls }));
 });
 
 // Every request the page repeats by itself goes through timed() (public/net.js); plain fetch()

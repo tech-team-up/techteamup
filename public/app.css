@@ -587,41 +587,24 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 .ask-msg .a { margin-top: 6px; color: var(--ink-2); font-size: 14.5px; padding-right: 20px; }
 .ask-msg .a:first-child { margin-top: 0; }
 .ask-msg .status { display: flex; align-items: center; gap: 8px; color: var(--cyan-ink); font-weight: 600; font-size: 13.5px; }
-.ask-msg .a-who { display: block; margin-bottom: 1px; color: var(--cyan-ink); font-size: 12.5px; font-weight: 650; }
-.ask-msg.is-answer { border-color: var(--line); border-left-color: var(--brand-cyan); }
-.ask-msg.is-answer .a { color: var(--ink); }
-.ask-msg.is-waiting, .ask-msg.is-sending { background: var(--cyan-bg); }
+.ask-msg.is-sending { background: var(--cyan-bg); }
 .ask-msg.is-sending .q { opacity: 0.75; }
 .ask-msg .status.filed { color: var(--green-ink); }
 .ask-msg .status.filed svg { width: 18px; height: 18px; stroke-width: 2.4; }
-.ask-msg.is-filed, .ask-msg.is-linked { border-color: var(--green-line); border-left-color: var(--brand-green); background: var(--green-bg); }
+.ask-msg.is-task, .ask-msg.is-late { border-color: var(--green-line); border-left-color: var(--brand-green); background: var(--green-bg); }
 .ask-msg.is-failed { border-color: var(--coral-line); border-left-color: var(--brand-coral); }
 .ask-msg.is-failed .a { color: var(--coral-ink); }
 .ask-retry { margin-left: 4px; padding: 2px 10px; border: 1px solid var(--coral-line); border-radius: 6px; background: var(--surface); color: var(--coral-ink); font-size: 13px; font-weight: 600; cursor: pointer; }
-.ask-msg.is-waiting .q, .ask-msg.is-sending .q, .ask-msg.is-waiting .a, .ask-msg.is-sending .a { padding-right: 0; }
-.ask-cancel { margin-left: auto; flex: none; min-height: 30px; padding: 4px 12px; border: 1px solid var(--cyan-line); border-radius: 6px; background: var(--surface); color: var(--cyan-ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-.ask-cancel:hover { background: var(--line-2); }
-.ask-msg.is-late { border-color: var(--green-line); border-left-color: var(--brand-green); background: var(--green-bg); }
-.ask-msg.is-late .status.filed span { font-weight: 600; }
+.ask-msg.is-sending .q, .ask-msg.is-sending .a, .ask-msg.is-task .a, .ask-msg.is-late .a { padding-right: 0; }
+.ask-msg .status.filed svg { flex: none; }
+.ask-msg .status.filed span { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; line-height: 1.3; }
+.ask-cancel, .ask-open { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 4px 12px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--green-ink); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.ask-open { border-color: var(--green-line); background: var(--surface); }
+.ask-open:hover, .ask-cancel:hover { background: var(--line-2); text-decoration: none; }
+@media (pointer: coarse) { .ask-cancel, .ask-open { min-height: 44px; } }
 .ask-acts { display: flex; margin-top: 8px; white-space: normal; }
-.ask-reply { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 12px 4px 10px; border: 1px solid var(--cyan-line); border-radius: 8px; background: var(--surface); color: var(--cyan-ink); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
-.ask-reply svg { width: 16px; height: 16px; fill: currentColor; }
-.ask-reply:hover { background: var(--cyan-bg); }
-/* A conversation reads as one card: each reply joins on under the card above it. */
-.ask-msg.is-reply { margin-top: -9px; border-top: 1px dashed var(--line); border-top-left-radius: 0; border-top-right-radius: 0; box-shadow: none; animation: none; }
-.ask-msg.is-reply.is-answer .ask-close { display: none; }
-.ask-msg:has(+ .ask-msg.is-reply) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom-color: transparent; }
-.ask-msg.is-target { border-color: var(--cyan-line); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-cyan) 30%, transparent), var(--shadow); }
-.ask-msg.is-target .ask-acts { display: none; }
-.ask-to { flex: 0 0 100%; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 4px 1px 12px; color: var(--cyan-ink); font-size: 13px; }
-.ask-to[hidden] { display: none; }
-.ask-to-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ask-to-l b { font-weight: 650; color: var(--ink); }
-.ask-to-x { flex: none; width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
-.ask-to-x:hover { background: var(--line-2); }
 .ask-close { position: absolute; top: 4px; right: 6px; width: 30px; height: 30px; border: 0; border-radius: 8px; background: none; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; }
 .ask-close:hover { background: var(--line-2); }
-.ask-ghost { position: fixed; z-index: 50; margin: 0; pointer-events: none; animation: none; background: var(--select) !important; border-color: var(--primary) !important; box-shadow: 0 8px 28px rgba(7, 178, 208, 0.25); }
 @keyframes ask-in { from { opacity: 0; transform: translateY(6px); } }
 /* "Working" dots: the assistant has it and is busy. */
 .dots { display: inline-flex; gap: 3px; flex: none; }
@@ -1657,7 +1640,6 @@ body.viewing .fbt-tab { display: none !important; }
 /* On a computer the routine's chat is already open beside its column. */
 @media (min-width: 1100px) { .routine-col .r-chat { display: none; } }
 
-.ask.replying details.later { display: none; }
 /* Send later. One clock beside Send; the popover opens above it, inside the screen. */
 .later { position: relative; flex: none; align-self: flex-end; }
 .later-btn { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; color: var(--ink-2); cursor: pointer; list-style: none; }

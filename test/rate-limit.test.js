@@ -182,9 +182,9 @@ test('an Ask that hits a Claude rate limit waits and asks again, saying so, inst
   assert.equal(adapter.runs[1].input, 'Usage has disappeared in the app');
   assert.equal(adapter.runs[1].sessionId, adapter.runs[0].sessionId);
   await until(() => !ask.get(id).note);
-  adapter.status[adapter.runs[1].id] = { status: 'completed', output: 'Back now' };
+  adapter.status[adapter.runs[1].id] = { status: 'completed', output: (await tasks.create({ brand: 'SC', title: 'Filed', brief: 'b', start: false, ask: id })).ref };
   await until(() => ask.get(id).status === 'done');
-  assert.equal(ask.get(id).answer, 'Back now');
+  assert.equal(ask.get(id).ref, 'SC-1');
   // Any other failure is not waited out: the words become a task straight away (nothing typed is lost).
   const bad = ask.start('again');
   await until(() => adapter.runs.length === 3);
@@ -313,8 +313,8 @@ test('an Ask that failed with no error but the 429 in its output waits and asks 
   assert.equal(ask.get(id).status, 'running');
   await until(() => adapter.runs.length === 2, 2000);
   assert.equal(adapter.runs[1].input, "You're not meant to be this blunt");
-  adapter.status[adapter.runs[1].id] = { status: 'completed', output: 'Understood' };
+  adapter.status[adapter.runs[1].id] = { status: 'completed', output: (await tasks.create({ brand: 'SC', title: 'Filed', brief: 'b', start: false, ask: id })).ref };
   await until(() => ask.get(id).status === 'done');
-  assert.equal(ask.get(id).answer, 'Understood');
+  assert.equal(ask.get(id).ref, 'SC-1');
 });
 // An Ask Hermes cancelled or interrupted by itself is covered by test/ask-restart-cancel.

@@ -33,7 +33,6 @@ initTabTitle();
 
 // Page behaviour shared by every page: the open task, the desktop task pane,
 // step lists, answer buttons, the Ask box and a light refresh of the inbox.
-const ASSISTANT = document.documentElement.dataset.assistant || 'Assistant';
 const wide = () => matchMedia('(min-width: 1100px)').matches;
 // The tag filter in force (?tags=...), kept when a task opens in the pane.
 const tagsQuery = () => {
@@ -45,6 +44,17 @@ let disposeTask = null;
 
 // The next task in a run through Needs you: the pane on desktop, the task page on a phone.
 // No next one: back to the inbox, where the Needs you tab shows what is left.
+// The task on screen has just been filed (it was sent from the Ask box a moment ago): its address, title
+// and row follow it. to: '' = it was taken back.
+document.addEventListener('task-moved', (e) => {
+  const { from, to, title } = e.detail;
+  if (location.pathname === `/t/${from}`) {
+    if (!to) return void (location.href = `/${tagsQuery()}`);
+    history.replaceState({ ...(history.state || {}), ref: to }, '', `/t/${to}${location.search}${location.hash}`);
+    setPageTitle(`${title} · TechTeamUp`);
+  }
+  refreshInbox();
+});
 document.addEventListener('open-task', async (e) => {
   const ref = e.detail?.ref;
   // Beside a chat: the next task opens there too, and with none left the chat has the room again.
@@ -1170,264 +1180,134 @@ navigator.serviceWorker?.addEventListener('message', (e) => e.data?.type === 'pu
 window.addEventListener('online', refreshInbox);
 
 // Ask the assistant anything. Each message gets its own card and its own state, so several
-// can be on the go at once and none replaces another. A quick question is answered on its
-// card; real work becomes a task and the card flies into the list where the task now is.
-// Cards still waiting survive a reload (kept on this device until answered).
-// A card still going can be cancelled: it goes, the assistant stops, and the words go back in
-// the box to be corrected and sent again.
-// An answer can be replied to: Reply puts the box into reply mode ("Replying to ..."), and the
-// reply goes under the answer as the same conversation (the assistant has the whole exchange,
-// and a task it becomes opens with it). The X on any card of a conversation closes all of it.
+// can be on the go at once and none replaces another. The task is made the moment it is sent: the box
+// is clear for the next one, and the card links to the task for anyone who wants to go there. Where it
+// belongs is worked out in the background, and the card follows it.
 const ask = document.querySelector('form.ask');
 if (ask) {
   const out = document.querySelector('.ask-out');
   const KEEP = 'asks';
   const cards = [];
-  let threads = 0;
-  let replyTarget = null; // the answer card the next message replies to
-  const toBar = ask.querySelector('.ask-to');
-  const lastOf = (thread) => cards.filter((x) => x.thread === thread).at(-1);
-  const canReply = (c) => c.state === 'answer' && !!c.id && lastOf(c.thread) === c;
   const DOTS = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
   const OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
   const CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Words the server has not confirmed (sending, or it could not be reached) are kept until it has
+  // them; a task still being filed is kept so its link can follow it.
   const remember = () => {
     try {
-      localStorage.setItem(KEEP, JSON.stringify(cards.filter((c) => c.id && c.state === 'waiting' && !c.laterId).map(({ id, text, label, started, replyTo, thread }) => ({ id, text, label, started, replyTo, thread }))));
+      const keep = cards.filter((c) => c.id && !c.laterId && (c.state === 'sending' || c.state === 'failed' || (c.state === 'task' && c.sorting)));
+      localStorage.setItem(KEEP, JSON.stringify(keep.map(({ id, text, label, started, state, error, fileIds, files, team, own, ref, title }) => ({ id, text, label, started, state, error, fileIds, files, team, own, ref, title }))));
     } catch {
       // storage unavailable
     }
   };
-  // Links in an answer open: this app's own pages in place (a task in the pane), others in a new tab.
-  const linkAnswer = (text) =>
-    esc(text).replace(/https?:\/\/[^\s<]*[^\s<.,;:!?)]/g, (url) => {
-      let u;
-      try { u = new URL(url.replace(/&amp;/g, '&')); } catch { return url; }
-      if (u.origin !== location.origin) return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
-      const ref = u.pathname.match(/^\/t\/([A-Z]{2,5}-\d+)$/)?.[1];
-      return `<a href="${esc(u.pathname + u.search + u.hash)}"${ref ? ` data-task="${ref}"` : ''}>${esc(u.pathname === '/overview' ? 'Overview' : ref ? 'the task' : u.pathname)}</a>`;
-    });
   const fileLabel = (files) => (files.length ? (files.length === 1 ? (files[0].voice != null || /^voice-note-/.test(files[0].name) ? 'Voice note' : files[0].name) : `${files.length} files`) : '');
 
   function render(c) {
     const q = c.text || c.label ? `<div class="q">${esc(c.text)}${c.label ? `<span class="q-files">${c.text ? ' · ' : ''}${esc(c.label)}</span>` : ''}</div>` : '';
     const close = '<button type="button" class="ask-close" aria-label="Close">×</button>';
-    const cancel = '<button type="button" class="ask-cancel">Cancel</button>';
     const line = {
-      sending: `<div class="a status">${DOTS}<span>Sending…</span>${cancel}</div>`,
-      waiting: `<div class="a status">${DOTS}<span>${c.note ? esc(c.note) : `${esc(ASSISTANT)} is reading this`}</span>${cancel}</div>`,
-      late: `<div class="a status filed">${OK}<span>Too late to cancel, it's already a task: <a href="/t/${esc(c.ref || '')}" data-task="${esc(c.ref || '')}">${esc(c.title || 'open it')}</a></span></div>${close}`,
-      answer: `<div class="a">${q ? `<span class="a-who">${esc(ASSISTANT)}</span>` : ''}${linkAnswer(c.answer)}</div>${canReply(c) ? '<div class="ask-acts"><button type="button" class="ask-reply"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11Z"/></svg>Reply</button></div>' : ''}${close}`,
-      filed: `<div class="a status filed">${OK}<span>Now a task${c.title ? `: ${esc(c.title)}` : ''}</span></div>`,
-      linked: `<div class="a status filed">${OK}<span>Now a task: <a href="/t/${esc(c.ref || '')}" data-task="${esc(c.ref || '')}">${esc(c.title || 'open it')}</a></span></div>${close}`,
-      failed: `<div class="a">${c.error ? esc(c.error) : `${esc(ASSISTANT)} could not take this just now. <button type="button" class="ask-retry">Try again</button>`}</div>${close}`,
+      sending: `<div class="a status">${DOTS}<span>Sending…</span></div>`,
+      // The task exists from the moment it was sent; while it is being filed it can still be taken back.
+      task: `<div class="a status filed">${OK}<span>${c.sorting ? 'Task created' : c.joined ? `Added to ${esc(c.title || 'its task')}` : esc(c.title || 'Task created')}</span>${c.sorting ? '<button type="button" class="ask-cancel">Cancel</button>' : ''}<a class="ask-open" href="/t/${esc(c.ref || '')}" data-task="${esc(c.ref || '')}">Open task</a></div>${close}`,
+      late: `<div class="a status filed">${OK}<span>Too late to cancel, the work has started</span><a class="ask-open" href="/t/${esc(c.ref || '')}" data-task="${esc(c.ref || '')}">Open task</a></div>${close}`,
+      note: `<div class="a">${esc(c.error || '')}</div>${close}`,
+      failed: `<div class="a">${c.error ? esc(c.error) : `That didn't send. Your words are kept here. <button type="button" class="ask-retry">Try again</button>`}</div>${close}`,
       // Send later: held until its time, then it goes like any other ask.
       later: `<div class="a status later">${CLOCK}<span>Sends ${esc(c.when || '')} (${esc(document.documentElement.dataset.tzLabel || 'local')})</span></div><div class="ask-acts"><button type="button" data-lact="edit">Edit</button><button type="button" data-lact="now">Send now</button><button type="button" data-lact="cancel">Cancel</button></div>`,
       lsending: `<div class="a status">${DOTS}<span>Sending…</span></div>`,
       ledit: `<div class="ask-ledit">${editorHtml(esc, c.text || '', c.at || '')}</div>`,
     }[c.state];
-    // Joined to the card above when it continues a conversation on screen.
-    const joined = cards.includes(c) && cards.find((x) => x.thread === c.thread) !== c;
-    c.el.className = `ask-msg is-${c.state}${joined ? ' is-reply' : ''}${replyTarget === c ? ' is-target' : ''}`;
+    c.el.className = `ask-msg is-${c.state}`;
     c.el.innerHTML = (c.state === 'ledit' ? '' : q) + line;
   }
 
-  // A reply goes straight after the last card of its conversation; anything else at the end.
   function addCard(c) {
     c.el = document.createElement('div');
     c.el.setAttribute('role', 'status');
-    c.thread ||= `t${Date.now()}-${threads++}`;
-    const prev = lastOf(c.thread);
     cards.push(c);
     render(c);
-    if (prev?.el?.isConnected) prev.el.after(c.el);
-    else out.appendChild(c.el);
-    if (prev) render(prev); // its Reply button moves to the newest card
-    if (out.lastElementChild === c.el) out.scrollTop = out.scrollHeight;
-    else c.el.scrollIntoView({ block: 'nearest' });
+    out.appendChild(c.el);
+    out.scrollTop = out.scrollHeight;
     return c;
-  }
-
-  // Reply mode: the box says what it replies to, and the next message goes in that conversation.
-  const placeholder = ask.querySelector('textarea')?.placeholder || '';
-  function replyTo(c) {
-    const was = replyTarget;
-    replyTarget = c || null;
-    if (toBar) {
-      toBar.hidden = !replyTarget;
-      if (replyTarget) toBar.querySelector('b').textContent = replyTarget.text || replyTarget.label || `${ASSISTANT}'s answer`;
-    }
-    ask.classList.toggle('replying', !!replyTarget);
-    const box = ask.querySelector('textarea');
-    if (box) box.placeholder = replyTarget ? `Reply to ${ASSISTANT}…` : placeholder;
-    for (const x of [was, replyTarget]) if (x && cards.includes(x)) render(x);
-    if (replyTarget) box?.focus();
   }
 
   function drop(c) {
     const i = cards.indexOf(c);
     if (i >= 0) cards.splice(i, 1);
-    if (replyTarget === c) replyTo(null);
-    // The card before it in the conversation is the newest again: its Reply button comes back.
-    const prev = lastOf(c.thread);
-    if (prev && i >= 0) render(prev);
     remember();
     if (reduced()) return c.el.remove();
     // Fold the card away so the cards above it settle smoothly.
     c.el.animate([{ opacity: 1, height: `${c.el.offsetHeight}px` }, { opacity: 0, height: '0px', marginBottom: '0px', paddingTop: '0px', paddingBottom: '0px' }], { duration: 180, easing: 'ease-in' }).finished.then(() => c.el.remove(), () => c.el.remove());
   }
 
-  // Scroll the list so a row sits in clear view: below the header and above the quick chat.
-  function reveal(row) {
-    const list = row.closest('.col-list');
-    const inner = list && list.scrollHeight > list.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(list).overflowY);
-    const top = inner ? list.getBoundingClientRect().top : Math.max(0, document.querySelector('.top')?.getBoundingClientRect().bottom || 0);
-    const bottom = document.querySelector('.ask-wrap')?.getBoundingClientRect().top ?? innerHeight;
-    const r = row.getBoundingClientRect();
-    const dy = r.bottom > bottom - 12 ? r.bottom - bottom + 24 : r.top < top + 8 ? r.top - top - 16 : 0;
-    if (dy) (inner ? list : window).scrollBy({ top: dy, behavior: reduced() ? 'auto' : 'smooth' });
-    return dy;
+  // The new task's row lights up in the list. Nothing opens and nothing scrolls: the owner stays where
+  // they are, and the card's link takes them to it if they want it.
+  async function lightUp(ref) {
+    await refreshLive();
+    arrival = { ref, at: Date.now() };
+    const row = document.querySelector(`[data-live-list] a[data-task="${CSS.escape(ref)}"]`);
+    row?.classList.add('arrived');
   }
 
-  // The rest of a card's conversation (the task it became holds the whole exchange).
-  const rest = (c) => cards.filter((x) => x.thread === c.thread && x !== c);
-
-  // The card becomes the task: it shrinks onto the task's row in the list, which lights up.
-  async function flyToTask(c) {
-    // The list may be mid-refresh; look again for a moment until the new task's row is in it.
-    const find = () => [...document.querySelectorAll(`[data-live-list] a[data-task="${CSS.escape(c.ref)}"]`)].find((a) => a.offsetParent);
-    let row = null;
-    for (let i = 0; i < 8 && !(row = find()); i++) {
-      await refreshLive();
-      if (!(row = find())) await new Promise((r) => setTimeout(r, 400));
-    }
-    if (!row) {
-      // Not in this list (e.g. a tag filter hides it): the card links to it instead.
-      c.state = 'linked';
-      render(c);
-      rest(c).forEach(drop); // the task holds the conversation now; this card links to it
-      return;
-    }
-    row = reveal(row) ? (await new Promise((r) => setTimeout(r, reduced() ? 0 : 380)), find() || row) : row;
-    const from = c.el.getBoundingClientRect();
-    const to = row.getBoundingClientRect();
-    if (!reduced()) {
-      const ghost = c.el.cloneNode(true);
-      ghost.classList.add('ask-ghost');
-      Object.assign(ghost.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
-      document.body.appendChild(ghost);
-      c.el.style.visibility = 'hidden';
-      drop(c);
-      rest(c).forEach(drop);
-      // Its words fade as it goes, so they never print over the row it lands on.
-      for (const ch of ghost.children) ch.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, fill: 'forwards' });
-      const dx = to.left - from.left;
-      const dy = to.top - from.top;
-      await ghost
-        .animate(
-          [
-            { transform: 'none', width: `${from.width}px`, height: `${from.height}px`, opacity: 1 },
-            { transform: `translate(${dx}px, ${dy}px)`, width: `${to.width}px`, height: `${to.height}px`, opacity: 0.35 },
-          ],
-          { duration: 520, easing: 'cubic-bezier(.3,.7,.2,1)', fill: 'forwards' },
-        )
-        .finished.catch(() => {});
-      ghost.remove();
-    } else {
-      drop(c);
-      rest(c).forEach(drop);
-    }
-    const target = document.querySelector(`[data-live-list] a[data-task="${CSS.escape(c.ref)}"]`) || row;
-    arrival = { ref: c.ref, at: Date.now() };
-    target.classList.remove('arrived');
-    void target.offsetWidth;
-    target.classList.add('arrived');
-    // On a computer the new task also opens beside the list, unless another task is open there.
-    if (wide() && !document.querySelector('#detail [data-task-root]')) openPane(c.ref);
-  }
-
-  // The card waits for the ask's true outcome, however long that takes (the server keeps every
-  // ask until it ends, and a busy assistant can take minutes). While the app restarts for a release
-  // the server answers 502/503 (or nothing) for a few seconds: that is still waiting. "not found"
-  // only means lost once it has said so for a minute. 'filed' = the task exists: open it now.
+  // The card's link while its task is being filed: it follows the task to where it was filed, or to
+  // the task the words went into. While the app restarts for a release the server answers 502/503 (or
+  // nothing) for a few seconds, so only an answer changes the card.
   async function follow(c) {
-    let goneSince = 0;
     const began = Date.now();
     while (cards.includes(c)) {
-      await new Promise((res) => setTimeout(res, Date.now() - began < 120_000 ? 1000 : 2000));
       // Each poll gives up after 15s: a request stalled on a dropped connection would otherwise hold
-      // the card for minutes after the answer is ready (the browser can take 17 min to fail it).
+      // the card for minutes (the browser can take 17 min to fail it).
       const r = await timed(`/ask/${c.id}`).catch(() => null);
-      if (!r) continue; // offline for a moment, or the request stalled: keep waiting
-      if (r.status === 404) {
-        goneSince = goneSince || Date.now();
-        if (Date.now() - goneSince < 60_000) continue;
-      } else {
-        goneSince = 0;
-        if (!r.ok) continue; // restarting (502/503) or a passing server error: keep waiting
-      }
-      const s = r.status === 404 ? { status: 'failed' } : await r.json().catch(() => null);
-      if (!s) continue;
-      if (s.status === 'running') {
-        // Waiting for Claude (rate-limited) says so on the card.
-        if ((s.note || '') !== (c.note || '')) {
-          c.note = s.note || '';
-          if (c.state === 'waiting') render(c);
-        }
-        continue;
-      }
-      if (s.status === 'cancelled') return drop(c);
-      if (s.ref) {
-        Object.assign(c, { state: 'filed', ref: s.ref, title: s.title || '' });
-        render(c);
+      const s = r?.ok ? await r.json().catch(() => null) : null;
+      if (r?.status === 404 || s?.status === 'cancelled') return drop(c);
+      if (s) {
+        const going = s.status === 'running';
+        const was = `${c.state}${c.ref}${c.title}${c.sorting}`;
+        Object.assign(c, s.ref ? { state: 'task', ref: s.ref, title: s.title || '', joined: !!s.joined, sorting: going } : going ? {} : { state: 'failed', error: s.error || '' });
+        if (was !== `${c.state}${c.ref}${c.title}${c.sorting}`) render(c);
         remember();
-        await new Promise((res) => setTimeout(res, reduced() ? 0 : 450));
-        return flyToTask(c);
+        if (!going) return;
       }
-      // A failure the server explains (it could not even keep the words as a task) says why, with no
-      // Try again: the same thing would fail again.
-      Object.assign(c, s.answer ? { state: 'answer', answer: s.answer } : { state: 'failed', error: s.error || c.error || '' });
-      render(c);
-      return remember();
+      await new Promise((res) => setTimeout(res, Date.now() - began < 120_000 ? 1000 : 2000));
     }
   }
 
+  // The id is chosen here, so sending the same words again (no answer came, or the page was reloaded
+  // half way) is the same ask, never a second task.
   async function send(c) {
-    c.state = 'sending';
+    c.id ||= crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    Object.assign(c, { state: 'sending', error: '', started: c.started || Date.now() });
     render(c);
+    remember();
     try {
-      const r = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text: c.text, files: c.fileIds, ...(c.team ? { team: c.team, ...(c.own ? { private: true } : {}) } : {}), ...(c.replyTo ? { reply_to: c.replyTo } : {}) }) });
+      const r = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ id: c.id, text: c.text, files: c.fileIds, ...(c.team ? { team: c.team, ...(c.own ? { private: true } : {}) } : {}) }) });
       const d = await r.json();
-      // A reply refused for a reason worth reading (its answer has gone, or the last reply is still going).
-      if ([400, 403, 404, 409].includes(r.status)) c.error = d.error;
+      // Refused for a reason worth reading.
+      if (r.status >= 400 && r.status < 500) c.error = d.error;
       if (!r.ok) throw new Error(d.error);
-      if (c.cancelled) return withdraw(Object.assign(c, { id: d.id }));
-      Object.assign(c, { id: d.id, state: 'waiting', started: Date.now() });
+      Object.assign(c, { id: d.id, state: 'task', ref: d.ref, title: d.title || '', joined: !!d.joined, sorting: d.status === 'running' });
       render(c);
       remember();
       follow(c);
+      lightUp(c.ref);
     } catch {
-      if (c.cancelled) return;
       c.state = 'failed';
       render(c);
+      remember();
     }
   }
 
-  // Cancel: the card goes at once and the words go back in the box (unless something new is
-  // already being typed there). The server stops the assistant; if it had already filed the
-  // ask as a task, a card says so, since that task now exists.
+  // Cancel: the card and its task go at once and the words go back in the box (unless something new is
+  // already being typed there). If the task had been filed by then its work has begun, and a card says so.
   function cancelCard(c) {
-    c.cancelled = true;
     drop(c);
     if (!composer.box.value.trim()) {
-      // A cancelled reply goes back as a reply to the same answer.
-      const parent = c.replyTo && cards.find((x) => x.id === c.replyTo);
-      if (parent) replyTo(parent);
       composer.restore(c.text || '', c.files || []);
       composer.box.focus();
     }
-    if (c.id) withdraw(c);
+    withdraw(c);
   }
 
   async function withdraw(c) {
@@ -1456,31 +1336,23 @@ if (ask) {
   const composer = initComposer(ask, {
     draftKey: 'draft:ask',
     dropZone: ask.closest('.col-list') || ask,
-    onError: (msg) => addCard({ text: '', label: '', state: 'answer', answer: msg, fileIds: [] }),
+    onError: (msg) => addCard({ text: '', label: '', state: 'note', error: msg, fileIds: [] }),
     // Send later: held on the server (any device sees it) until its time, as a card above the box.
     onLater: async (text, files, at) => {
-      if (replyTarget) throw new Error('Send this reply now, or leave reply mode to schedule a new request.');
       const { ok, d } = await laterPost('/later', { kind: 'ask', text, files: fileRefs(files), at, ...teamPicked() });
       if (!ok) throw new Error(d.error || 'Could not hold it. Try again.');
       showLater(d.item);
     },
     onSend: (text, files) => {
-      const to = replyTarget && cards.includes(replyTarget) ? replyTarget : null;
-      replyTo(null);
-      send(addCard({ text, label: fileLabel(files), files, fileIds: files.map((f) => f.id), state: 'sending', ...(to ? {} : ((t) => ({ team: t.team, own: t.private }))(teamPicked())), ...(to ? { replyTo: to.id, thread: to.thread } : {}) }));
+      // Cards for tasks already filed give way to the new one.
+      for (const c of [...cards]) if (c.state === 'late' || (c.state === 'task' && !c.sorting)) drop(c);
+      const t = teamPicked();
+      send(addCard({ text, label: fileLabel(files), files, fileIds: files.map((f) => f.id), state: 'sending', team: t.team, own: t.private }));
     },
   });
-  toBar?.querySelector('.ask-to-x')?.addEventListener('click', () => {
-    replyTo(null);
-    composer.box.focus();
-  });
-  composer.box.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && replyTarget) replyTo(null);
-  });
-
   // Send later. Held asks live on the server, so every device shows them and they
   // survive restarts. Each is a card: when it goes, Edit (words and time), Send now, Cancel. When it
-  // goes, its card becomes an ordinary ask card (reading it, then the task it filed or the answer).
+  // goes, its card becomes an ordinary ask card (a link to its task).
   const seenLater = (c) => c.laterId && laterPost(`/later/${encodeURIComponent(c.laterId)}/seen`);
   function showLater(item) {
     let c = cards.find((x) => x.laterId === item.id);
@@ -1495,7 +1367,7 @@ if (ask) {
     else if (item.status === 'sending') c.state = 'lsending';
     else if (item.status === 'failed') Object.assign(c, { state: 'failed', error: item.error || 'It could not be sent.' });
     else if (item.ask_id && !c.id) {
-      Object.assign(c, { id: item.ask_id, state: 'waiting', started: Date.now() });
+      Object.assign(c, { id: item.ask_id, state: 'lsending', started: Date.now() });
       render(c);
       return void follow(c).then(() => seenLater(c));
     }
@@ -1576,16 +1448,24 @@ if (ask) {
     const le = e.target.closest('[data-led]');
     if (le && !le.disabled) return void laterEdit(c, le);
     if (e.target.closest('.ask-close')) {
-      [...rest(c), c].forEach((x) => (seenLater(x), drop(x)));
-    }
-    else if (e.target.closest('.ask-reply')) replyTo(c);
+      seenLater(c);
+      drop(c);
+    } else if (e.target.closest('.ask-open')) setTimeout(() => drop(c), 0); // it has done its job (the page's own link handler opens the task)
     else if (e.target.closest('.ask-cancel')) cancelCard(c);
     else if (e.target.closest('.ask-retry')) send(c);
   });
 
-  // Cards still waiting when the page was left pick up where they were.
+  // Back in signal: what couldn't be sent goes.
+  window.addEventListener('online', () => cards.filter((c) => c.state === 'failed' && c.id && !c.error).forEach(send));
+
+  // Cards kept when the page was left pick up where they were: words that never got an answer are sent
+  // again under the same id, so they are never lost and never become two tasks.
   try {
-    for (const k of JSON.parse(localStorage.getItem(KEEP) || '[]')) if (Date.now() - k.started < 25 * 60_000) follow(addCard({ ...k, state: 'waiting', fileIds: [] }));
+    for (const k of JSON.parse(localStorage.getItem(KEEP) || '[]')) {
+      const c = addCard({ ...k, state: k.state || 'sending', sorting: k.state === 'task', fileIds: k.fileIds || [] });
+      if (c.state === 'task') follow(c);
+      else if (!c.error) send(c); // (a reload also ends the send it interrupts as failed)
+    }
   } catch {
     // nothing kept
   }

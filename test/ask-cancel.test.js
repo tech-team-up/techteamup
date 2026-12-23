@@ -100,11 +100,11 @@ test('Ask cancel: an ask that has already ended just reports its outcome', async
 
   const id = ask.start('What day is it?');
   await until(() => adapter.runs.length === 1);
-  adapter.status[adapter.runs[0].id] = { status: 'completed', output: 'Thursday.' };
+  adapter.status[adapter.runs[0].id] = { status: 'completed', output: (await tasks.create({ brand: 'SC', title: 'Filed', brief: 'b', start: false, ask: id })).ref };
   await until(() => ask.get(id).status === 'done');
   const out = await ask.cancel(id);
   assert.equal(out.status, 'done');
-  assert.equal(out.answer, 'Thursday.');
+  assert.equal(out.ref, 'SC-1');
   assert.deepEqual(adapter.stopped, []);
   assert.equal(await ask.cancel('no-such-ask'), null);
 });
@@ -116,7 +116,7 @@ test('quick chat: Cancel withdraws a question in progress and a fresh one can be
   const { db, adapter, tasks } = setup();
   t.after(() => tasks.stop());
   stoppable(adapter);
-  const ask = createAsk({ db, adapter, baseUrl: 'https://app.test', log: quiet, pollMs: 20 });
+  const ask = createAsk({ db, adapter, tasks, baseUrl: 'https://app.test', log: quiet, pollMs: 20 });
   t.after(() => ask.stop());
   const server = await new Promise((r) => {
     const s = createApp({ db, tasks, adapter, ask, mcpToken: 'secret', log: quiet }).listen(0, '127.0.0.1', () => r(s));
@@ -137,7 +137,7 @@ test('quick chat: Cancel withdraws a question in progress and a fresh one can be
 
   await page.fill('form.ask textarea', 'Ah wtf, it was only the Railway key?');
   await page.click('form.ask .send');
-  await page.waitForSelector('.ask-msg.is-waiting .ask-cancel');
+  await page.waitForSelector('.ask-msg.is-task .ask-cancel');
   await until(() => adapter.runs.length === 1, 5000);
   await page.click('.ask-msg .ask-cancel');
 
@@ -147,20 +147,23 @@ test('quick chat: Cancel withdraws a question in progress and a fresh one can be
   await until(() => adapter.stopped.length === 1, 5000);
   assert.equal(adapter.stopped[0], adapter.runs[0].id);
   assert.equal(db.prepare('SELECT status FROM asks').get().status, 'cancelled');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM tasks').get().n, 0, 'its task goes with it');
 
   // A reload does not bring the cancelled card back.
   await page.reload();
   await page.waitForTimeout(500);
   assert.equal(await page.locator('.ask-msg').count(), 0);
 
-  // Corrected and sent again: a new ask, answered as normal.
+  // Corrected and sent again: a new ask, filed as normal.
   await page.fill('form.ask textarea', 'Which Railway key needed rotating?');
   await page.click('form.ask .send');
   await until(() => adapter.runs.length === 2, 5000);
-  adapter.status[adapter.runs[1].id] = { status: 'completed', output: 'Only the workspace token.' };
-  await page.waitForSelector('.ask-msg.is-answer', { timeout: 15000 });
-  assert.match(await page.locator('.ask-msg.is-answer').innerText(), /Only the workspace token\./);
+  const again = db.prepare("SELECT id FROM asks WHERE status = 'running'").get().id;
+  await tasks.create({ brand: 'SC', title: 'Which key was rotated', brief: 'b', start: false, ask: again });
+  adapter.status[adapter.runs[1].id] = { status: 'completed', output: 'SC-1' };
+  await page.waitForSelector('.ask-msg.is-task a[data-task="SC-1"]', { timeout: 15000 });
   assert.equal(await page.locator('.ask-msg').count(), 1);
+  assert.equal(await page.locator('.ask-msg .ask-cancel').count(), 0, 'filed: no longer something to take back');
   assert.deepEqual(await page.evaluate(() => window.__rejections), []);
 });
 
@@ -168,7 +171,7 @@ test('quick chat: cancelling after the task was filed shows that task instead of
   const { db, adapter, tasks } = setup();
   t.after(() => tasks.stop());
   stoppable(adapter);
-  const ask = createAsk({ db, adapter, baseUrl: 'https://app.test', log: quiet, pollMs: 20 });
+  const ask = createAsk({ db, adapter, tasks, baseUrl: 'https://app.test', log: quiet, pollMs: 20 });
   t.after(() => ask.stop());
   const server = await new Promise((r) => {
     const s = createApp({ db, tasks, adapter, ask, mcpToken: 'secret', log: quiet }).listen(0, '127.0.0.1', () => r(s));
@@ -185,11 +188,12 @@ test('quick chat: cancelling after the task was filed shows that task instead of
 
   await page.fill('form.ask textarea', 'Get us listed on the Acme Supplies directory');
   await page.click('form.ask .send');
-  await page.waitForSelector('.ask-msg.is-waiting .ask-cancel');
+  await page.waitForSelector('.ask-msg.is-task .ask-cancel');
   await until(() => adapter.runs.length === 1, 5000);
-  await tasks.create({ brand: 'SC', project: 'Content', title: 'Listing', brief: 'b', start: false });
-  adapter.messagesBySession[adapter.runs[0].sessionId] = [{ role: 'tool', content: '{"ref":"SC-1"}' }];
+  // Filed as the owner taps Cancel, before the page has heard.
+  await page.route('**/ask/*', (route) => (route.request().method() === 'GET' ? route.abort() : route.continue()));
+  await tasks.create({ brand: 'SC', project: 'Content', title: 'Listing', brief: 'b', start: false, ask: db.prepare('SELECT id FROM asks').get().id });
   await page.click('.ask-msg .ask-cancel');
   await page.waitForSelector('.ask-msg.is-late a[data-task="SC-1"]', { timeout: 5000 });
-  assert.match(await page.locator('.ask-msg.is-late').innerText(), /Too late to cancel, it's already a task: Listing/);
+  assert.match(await page.locator('.ask-msg.is-late').innerText(), /Too late to cancel, the work has started/);
 });
