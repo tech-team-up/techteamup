@@ -2825,6 +2825,7 @@ export function recommendedBlock(r) {
     ${r.note ? `<p class="set-note">${esc(r.note)}</p>` : ''}
     <ul>${r.list.map((x) => `<li><span class="svc-rec-name"><a href="${esc(x.url)}" target="_blank" rel="${x.affiliate ? 'sponsored noopener' : 'noopener'}">${esc(x.name)}</a>${x.affiliate ? ' <span class="svc-ours">our link</span>' : ''}</span><span class="set-note">${esc(x.why)}</span></li>`).join('')}</ul>
     ${paid ? `<p class="set-note">${esc(AFFILIATE_NOTE)}</p>` : ''}
+    ${r.list.filter((x) => x.legal).map((x) => `<p class="set-note">${esc(x.legal)}</p>`).join('')}
   </details>`;
 }
 
