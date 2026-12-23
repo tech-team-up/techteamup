@@ -471,6 +471,8 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // With an action: the wider approval the assistant offers for repeat asks of it (grants.js):
   // 'task' or 'today', shown as one more button; empty = the usual one-off approval.
   addColumn('tasks', 'grant_offer', "TEXT NOT NULL DEFAULT ''");
+  // When words from the Ask box last reached the task while its card stayed open (tasks.js message, aside).
+  addColumn('tasks', 'aside_at', 'INTEGER');
   // The live view of the browser the assistant is working in (a Browserbase session), shown on the
   // task page so the owner can watch it and take over a human-only step.
   addColumn('tasks', 'browser_url', "TEXT NOT NULL DEFAULT ''");
