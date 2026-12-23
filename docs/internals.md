@@ -99,7 +99,18 @@ npm start                      # reads ~/.config/techteamup/app.env if there is 
 
 `npm test` runs one test run per machine at a time: it waits on a lock in /tmp shared by every checkout and worktree (scripts/test-lock.sh) and says so while it waits. A full run starts dozens of headless browsers, and several worktrees running it side by side filled a host's memory and disk journal until a live install on the same disk froze on its database writes. `TTU_TEST_LOCK=off npm test` skips the lock on a machine that only ever runs one checkout's tests.
 
-The full run puts every test file on the machine at once, so a test must not depend on how busy the machine is. Tests that check the app never holds its thread time this thread's own CPU (`threadMs`, `threadHolds`, `immediateSlices` in test/helpers.js), not wall-clock gaps seen from a timer, which also count garbage collection and the time other processes were given. Browser tests wait for the page's script to have run (`pageReady`: public/app.js sets `data-ready` on `<html>` at its end; `pageSettled` adds fonts and finished animations) and then for the state they need, never for the network to go quiet or a fixed sleep: on a busy host the last download is in well before the scripts have run. A tap meant to go through waits until the page's own tap guard counts the button as settled. A wait that can only end by a timer the app unrefs keeps the test process alive itself (`kept`), or the test is cancelled when nothing else is running. A state that lasts only a moment (a hold, a wait) is read from the app's own events and records, not by looking at it after a sleep.
+A run has at most 24 test files going at once (scripts/test-files.js). Node's default is one per processor thread less one, which a machine with fewer than 25 threads keeps; `TTU_TEST_FILES=8 npm test` runs that many instead. The cap was measured on a 56-thread host (Dec 2026, 290 files, 57 of them starting browsers, averages of two runs except 8 and 12):
+
+| Files at once | Time | Peak load | Least memory free |
+| --- | --- | --- | --- |
+| 8 | 287 s | 26 | 23 GB |
+| 12 | 245 s | 35 | 21 GB |
+| 16 | 220 s | 38 | 21 GB |
+| 20 | 210 s | 53 to 95 | 20 GB |
+| 24 | 195 s | 40 to 58 | 20 GB |
+| 55 (Node's default) | 182 s | 110 to 120 | 15 GB |
+
+The full run has many test files going at once, so a test must not depend on how busy the machine is. Tests that check the app never holds its thread time this thread's own CPU (`threadMs`, `threadHolds`, `immediateSlices` in test/helpers.js), not wall-clock gaps seen from a timer, which also count garbage collection and the time other processes were given. Browser tests wait for the page's script to have run (`pageReady`: public/app.js sets `data-ready` on `<html>` at its end; `pageSettled` adds fonts and finished animations) and then for the state they need, never for the network to go quiet or a fixed sleep: on a busy host the last download is in well before the scripts have run. A tap meant to go through waits until the page's own tap guard counts the button as settled. A wait that can only end by a timer the app unrefs keeps the test process alive itself (`kept`), or the test is cancelled when nothing else is running. A state that lasts only a moment (a hold, a wait) is read from the app's own events and records, not by looking at it after a sleep.
 
 `deploy/` has example systemd user units for a checkout in `~/projects/techteamup`. The app listens on `127.0.0.1` unless `HOST` says otherwise (the install script and the image use `0.0.0.0`). Every page needs a login; `/mcp` uses its own Bearer token. `/api/version` shows the running commit.
 
