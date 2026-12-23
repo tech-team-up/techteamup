@@ -1450,6 +1450,8 @@ function progressPane(t) {
 // Phones: a review or decision card is a drawer over the task. Open, the task's header covers the screen
 // with the whole card; folded, the card is one bar above the conversation, so the history and the message
 // box are a tap away (public/task.js opens it the first time a card shows and remembers a close per card).
+// At its foot, always in view: Close, and Reply, which folds it and opens the message box in one tap
+// (with questions up, it goes to the question's own answer box in the card).
 // Desktop shows the card as before: the bar and the close button are hidden there.
 const keyHash = (s) => {
   let h = 5381;
@@ -1976,7 +1978,7 @@ ${hasDrawer(task) ? `  <script${nonceAttr()}>try{var r=document.currentScript.pa
     <ol class="thread" data-part="later">${laterHtml(later)}</ol>
   </div></div>
   <div class="jump-wrap"><button type="button" class="jump" hidden>Jump to latest ${I.chevron}</button></div>
-  <button type="button" class="drawer-close" data-drawer="close">${I.chevron}<span>Close</span></button>
+  <div class="drawer-foot"><button type="button" class="drawer-close" data-drawer="close">${I.chevron}<span>Close</span></button><a class="drawer-reply" href="/t/${esc(task.ref)}#reply" data-reply>${I.chat}<span class="dr-box">Reply</span><span class="dr-q">Answer</span></a></div>
   <form class="composer" method="post" action="/t/${esc(task.ref)}/message">
     <div class="attach-list" data-viewer-scope hidden></div>
     <label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/t/${esc(task.ref)}/upload"></label>

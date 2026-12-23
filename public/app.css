@@ -2827,8 +2827,9 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 
 /* Phones: a review or decision card is a drawer over the task (public/task.js, src/views.js drawerBar).
    Folded, it is one bar above the conversation; open, the task's header covers the screen with the whole
-   card, and the button at its foot (or the phone's Back) folds it again. Desktop shows the card as before. */
-.drawer-bar, .drawer-close { display: none; }
+   card, and Close at its foot (or the phone's Back) folds it again. Reply beside it folds the card and opens
+   the message box, whatever kind of card it is. Desktop shows the card as before. */
+.drawer-bar, .drawer-foot { display: none; }
 @media (max-width: 1099px) {
   /* Folded, the bar keeps to the header's foot: however little room the header gets (an urgent request
      docked above, the keyboard up), the bar stays whole and tappable while the title scrolls under it. */
@@ -2847,13 +2848,19 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .drawer-line span { color: var(--ink-2); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .drawer-go { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--link); font-weight: 600; }
   .drawer-go .chev { width: 18px; height: 18px; }
-  /* Open: the header (the whole task and its card) takes the screen and scrolls; Close and the Next bar
+  /* Open: the header (the whole task and its card) takes the screen and scrolls; Close, Reply and the Next bar
      sit in their own rows below it, never over the card's buttons. */
   .task.drawer-open > header.task-top[data-part] { position: static; flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; box-shadow: none; border-bottom: 0; }
   .task.drawer-open > :is(.task-scroll, .jump-wrap, .composer) { display: none; }
   .task.drawer-open > .qrun { order: 10; position: relative; z-index: 7; border-bottom: 0; border-top: 1px solid var(--line); }
-  .task.drawer-open > .drawer-close { order: 11; }
-  .task.drawer-open:has(> .task-top .decide-box[data-drawer-key]) > .drawer-close { display: flex; flex: none; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 52px; padding: 8px 16px max(8px, env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--line); background: var(--surface); color: var(--link); font: inherit; font-weight: 600; cursor: pointer; }
+  .task.drawer-open:has(> .task-top .decide-box[data-drawer-key]) > .drawer-foot { order: 11; display: flex; flex: none; border-top: 1px solid var(--line); background: var(--surface); }
+  .drawer-foot > * { display: flex; flex: 1 1 0; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 52px; padding: 8px 16px max(8px, env(safe-area-inset-bottom)); border: 0; background: none; color: var(--link); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+  .drawer-foot > .drawer-reply { border-left: 1px solid var(--line); }
+  .drawer-reply:hover { text-decoration: none; }
+  .drawer-reply svg { width: 18px; height: 18px; flex: none; }
+  .task:has(> .task-top .qreply) .dr-box, .task:not(:has(> .task-top .qreply)) .dr-q { display: none; }
+  /* One Reply on the screen: the foot's, always in view, stands in for the one among the card's answers. */
+  .task.drawer-open > .task-top .answer a[data-reply]:not([data-notdone]) { display: none; }
   .drawer-close .chev { width: 18px; height: 18px; }
   /* Folded, the header keeps to what the conversation needs (title, progress, the card's bar); Pause and
      Priority are in the open drawer, with the rest of the task. A paused task still says so. */

@@ -199,7 +199,7 @@ for (const [label, viewport] of [['desktop', { width: 1440, height: 900 }], ['ph
     };
     // On a phone the decision card opens as a drawer over the task: fold it to use the chat, open it for the card's files.
     const fold = async () => {
-      if (await page.locator('.task > .drawer-close').isVisible()) await page.locator('.task > .drawer-close').click();
+      if (await page.locator('.drawer-foot > .drawer-close').isVisible()) await page.locator('.drawer-foot > .drawer-close').click();
     };
     const unfold = async () => {
       if (await page.locator('.task-top .drawer-bar').isVisible()) await page.locator('.task-top .drawer-bar').click();

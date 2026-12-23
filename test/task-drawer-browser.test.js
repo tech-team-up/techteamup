@@ -44,7 +44,7 @@ const measure = (page) =>
       })(),
       clamped: [...document.querySelectorAll('.task-top .decide-card .ctx-body')].some((e) => e.scrollHeight > e.clientHeight + 2),
       barSeen: seen('.task-top .drawer-bar'),
-      closeSeen: seen('.task > .drawer-close'),
+      closeSeen: seen('.drawer-foot > .drawer-close'),
       answerSeen: seen('.task-top .decide-box .answer .btn'),
       composerSeen: seen('.task .composer textarea'),
       composerBottom: r('.task .composer')?.bottom ?? 1e9,
@@ -91,7 +91,7 @@ test('a review or decision card is a drawer on phones: open first, folds to a ba
     if (m.clamped) faults.push(`${what}: the open drawer still cuts the card's text short`);
     if (!m.closeSeen) faults.push(`${what}: close button not on screen while open`);
 
-    await page.tap('.task > .drawer-close');
+    await page.tap('.drawer-foot > .drawer-close');
     await pageSettled(page);
     await shot(page, `${what}-folded`);
     m = await measure(page);
@@ -152,7 +152,7 @@ test('a review or decision card is a drawer on phones: open first, folds to a ba
   await shot(dp, 'desktop-review');
   const dm = await dp.evaluate(() => ({
     bar: getComputedStyle(document.querySelector('.task-top .drawer-bar')).display,
-    close: getComputedStyle(document.querySelector('.task > .drawer-close')).display,
+    close: getComputedStyle(document.querySelector('.task > .drawer-foot')).display,
     card: document.querySelector('.task-top .review-card').getBoundingClientRect().height,
     chat: document.querySelector('.task-scroll').getBoundingClientRect().height,
   }));
