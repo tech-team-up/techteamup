@@ -9,7 +9,7 @@ import * as z from 'zod/v4';
 import { names } from './names.js';
 import { HOME_BRAND_RULE, isRoutineSource, NEEDS_MAX, openQuestionRule, OWN_WORKER_RULE, SETTLED_MAX, WAITING_ON_MAX, DONE_EXCEPT_MAX } from './tasks.js';
 import { brandAliases, brandTag, defaultBrand, findBrand, findTag, genericName, getTask, listTasks, SEARCH_MIN, normaliseStatus, parseTags, resolveTags, setTags, STATUSES, tagList, tagSet, TYPE_TAGS_SQL } from './db.js';
-import { inAppChatVia } from './chatcards.js';
+import { fromAskBox, inAppChatVia, sameQuestion } from './chatcards.js';
 import { fileType, findProject, listProjects, projectDate, projectOf, projectSet, splitTagNames } from './projects.js';
 import { addJob } from './cronsync.js';
 import { FUNCTIONS, listProcesses, mainWho, processLink, processRun, processSet, whoChoices } from './processes.js';
@@ -408,12 +408,13 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
   }, wrap('task_resume', (a) => (noToolRunOnTest(a.ref), tasks.resumeTask(a.ref, { via: 'assistant' }))));
 
   server.registerTool('task_message', {
-    description: `Post a follow-up from ${names.owner} (e.g. from Telegram) into an existing task: only ${names.owner}'s own words. A routine or job passing on what it found uses task_note instead (a message whose via names a routine or job is taken as a note). It runs in the task's own session (queued if a run is going) and shows in the task as relayed. Reply in the chat briefly and point to the task. From one of this app's own chats (via "<name> chat", the Group chat), words for a task waiting on ${names.owner} (Needs you or Ready for review) are refused: its card is there to answer, so point ${names.owner} to it instead.`,
+    description: `Post a follow-up from ${names.owner} (e.g. from Telegram) into an existing task: only ${names.owner}'s own words. A routine or job passing on what it found uses task_note instead (a message whose via names a routine or job is taken as a note). It runs in the task's own session (queued if a run is going) and shows in the task as relayed. Reply in the chat briefly and point to the task. From one of this app's own chats (via "<name> chat", the Group chat), words for a task waiting on ${names.owner} (Needs you or Ready for review) are refused: its card is there to answer, so point ${names.owner} to it instead. From the Ask box, words for a task waiting on ${names.owner} reach its session and are answered there, and its card stays open as it was, unless answers says they are the answer to it.`,
     inputSchema: {
       ref: z.string(),
       text: z.string().describe(`${names.owner}'s message, as written`),
       via: z.string().optional().default('Telegram').describe('Chat it came from'),
       ask: z.string().optional().describe('Only when passing on words from the "Ask" box: the ask id its instructions give. Leave out everywhere else.'),
+      answers: z.string().optional().describe(`Only from the Ask box, and only when ${names.owner}'s words plainly answer the question the task has on screen: that question word for word (needs in task_get). Never for a question of theirs, a comment, new information or a request, and never to approve something (send, buy, publish, go ahead): that is tapped on the card. Leave it out when unsure.`),
     },
   }, wrap('task_message', async (a, extra) => {
     noToolRunOnTest(a.ref);
@@ -425,7 +426,16 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
     }
     // In a member's run the words are theirs: attributed to them, never the owner's answer.
     const by = extra?.scope ? person(db, extra.scope.userId) : null;
-    const r = await tasks.message(a.ref, a.text, { via: a.via || 'Telegram', ...(by ? { user: by, bystander: ownerIdOf(db, getTask(db, a.ref)) !== by.id } : {}) });
+    // From the Ask box they were typed away from the card, so they are its answer only when the intake
+    // says which question they answer and that question is the one on screen. An approval (action) and a
+    // review are never given this way. Otherwise the card stays as it is (tasks.message, aside).
+    const ask = fromAskBox(a);
+    const waits = ask && target && ['needs_you', 'review'].includes(target.status);
+    const answers = waits && target.status === 'needs_you' && !target.action && String(a.answers || '').trim();
+    if (answers && !sameQuestion(answers, target.needs)) {
+      throw new Error(`Not passed on: the question on screen for ${target.ref} ("${target.title}") is "${target.needs}", not "${answers}". If ${names.owner}'s words plainly answer that one, send this again with answers = that question word for word; otherwise send it without answers, and they reach the task with its card left open. Nothing was changed.`);
+    }
+    const r = await tasks.message(a.ref, a.text, { via: a.via || 'Telegram', aside: ask && !answers, ...(by ? { user: by, bystander: ownerIdOf(db, getTask(db, a.ref)) !== by.id } : {}) });
     // From the Ask box: the ask opens this task, as it does one it filed.
     if (a.ask) tasks.linkAskMessage(a.ask, a.ref);
     return r;

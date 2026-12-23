@@ -986,7 +986,9 @@ export function initTask(root) {
     // Never over words being typed: the new card waits on its bar.
     const t = form?.querySelector('textarea');
     const typing = !!t && (!!t.value.trim() || document.activeElement === t);
-    setDrawer(shutKey() !== k && !typing, { remember: false });
+    // Nor over the reply to something asked from the Ask box while this card was up.
+    const asked = 'aside' in drawerCard().dataset;
+    setDrawer(shutKey() !== k && !typing && !asked, { remember: false });
   }
   root.addEventListener('click', (e) => {
     const b = e.target.closest('[data-drawer]');

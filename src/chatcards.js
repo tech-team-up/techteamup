@@ -9,6 +9,7 @@
 // carrying that workspace's tag (its Tasks tab). The Group chat, routine and process chats show none
 // (the Group's would be the whole inbox again). Routine runs show only while they need the owner (a
 // run that failed asks them), never as finished lines, so a chat stays quiet about routine work.
+import { names } from './names.js';
 import { listTasks } from './db.js';
 import { notTest } from './testview.js';
 import { workspaceById, workspaceIdOfChat, workspaces } from './dashboard.js';
@@ -118,6 +119,17 @@ export function chatsList(db, nowMs = Date.now()) {
   }
   return rows;
 }
+
+// Whether a task_message comes from the Ask box: its ask id, or a via naming the box ("Ask box", or
+// "Ask <assistant>", as the box itself is labelled).
+export const fromAskBox = (a) => {
+  const via = String(a.via || '').trim().toLowerCase();
+  return !!a.ask || /\bask box$/.test(via) || ` ${via}`.endsWith(` ask ${names.assistant.toLowerCase()}`);
+};
+
+const plain = (s) => String(s || '').replace(/["'\u2018\u2019\u201c\u201d]/g, '').replace(/\s+/g, ' ').trim().replace(/[.?!:]+$/, '').toLowerCase();
+// Whether the sender of an answer read the question it is for: its words are the card's own.
+export const sameQuestion = (given, needs) => !!plain(needs) && plain(given) === plain(needs);
 
 // Whether a task_message's via names one of the app's own chats (the Group chat, a workspace's, a
 // project's, a routine's or a process's chat, as their run rules write it: "<name> chat"). Words from
