@@ -2542,6 +2542,8 @@ html.pal-open { overflow: hidden; }
 .set-radios { display: flex; flex-direction: column; gap: 10px; }
 .set-off { padding: 10px 12px; border-radius: var(--r-sm); background: var(--sunken); }
 .my-settings .set-card + .set-card { margin-top: 16px; }
+.set-step { margin-bottom: 16px; }
+.set-step .set-note { margin: 0; }
 .my-settings .set-quiet .set-dep { padding-left: 30px; }
 .my-settings:has(input[name='on']:not(:checked)) .set-dep { opacity: 0.5; }
 .svc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
