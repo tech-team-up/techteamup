@@ -502,7 +502,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
     }, wrap('errors_list', (a) => errors.list(a)));
 
     server.registerTool('errors_mark', {
-      description: 'Record your verdict on errors_list entries: reviewed (looked at; give task_ref of the fix task when one was filed, or a note), fixed (a release fixed it; it opens again if it comes back in a later build), ignored (expected noise, e.g. the phone losing signal; still counted), or new (open again).',
+      description: 'Record your verdict on errors_list entries: reviewed (looked at; give task_ref of the fix task when one was filed, or a note), fixed (a release fixed it; it opens again if it comes back in a later build), ignored (expected noise, e.g. the phone losing signal; still counted, and an outage over 15 minutes opens again each time), or new (open again).',
       inputSchema: {
         ids: z.array(z.number().int()).min(1).describe('ids from errors_list'),
         status: z.enum(['reviewed', 'fixed', 'ignored', 'new']),

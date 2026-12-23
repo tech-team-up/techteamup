@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { outageOf } from './agents/shared.js';
 import { appClock, localeString } from './clock.js';
 
 export const ERRORS_SCHEMA = `
@@ -45,7 +46,8 @@ CREATE INDEX IF NOT EXISTS error_events_group ON error_events(group_id, at);
 
 export const SOURCES = ['server', 'browser'];
 // new = not looked at; reviewed = looked at (a fix task filed, or noted); fixed = a release fixed it
-// (it opens again if it comes back); ignored = expected noise (still counted, never reopens).
+// (it opens again if it comes back); ignored = expected noise (still counted, never reopens, except a
+// long outage: ignoring one says nothing about the next).
 export const ERROR_STATUSES = ['new', 'reviewed', 'fixed', 'ignored'];
 export const ERROR_STATUS_LABELS = { new: 'New', reviewed: 'Reviewed', fixed: 'Fixed', ignored: 'Ignored' };
 
@@ -89,8 +91,11 @@ export function topFrame(stack) {
   return '';
 }
 
+// An outage is one error whichever call failed last and wherever it was logged (outageOf).
 export function fingerprint({ source, kind, message, stack, where }) {
-  const key = [source, kind, normaliseMessage(message), topFrame(stack) || normaliseMessage(where)].join('|');
+  const o = outageOf(message);
+  const what = o ? ['outage', o.name, o.long ? 'long' : 'short', normaliseMessage(o.kind)] : [normaliseMessage(message), topFrame(stack) || normaliseMessage(where)];
+  const key = [source, kind, ...what].join('|');
   return crypto.createHash('sha1').update(key).digest('hex').slice(0, 16);
 }
 
@@ -191,7 +196,8 @@ export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNe
     return !!st && st !== 'done';
   };
   const reopens = (g, b) => (g.status === 'fixed' && (!g.fixed_build || (g.fixed_build !== b && !isOlderBuild(b, g.fixed_build))))
-    || (g.status === 'reviewed' && !taskOpen(g.task_ref));
+    || (g.status === 'reviewed' && !taskOpen(g.task_ref))
+    || (g.status === 'ignored' && !!outageOf(g.message)?.long);
   const insertEvent = db.prepare('INSERT INTO error_events (group_id, at, build, route, ref, action, message, stack, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const trim = db.prepare(`DELETE FROM error_events WHERE group_id = ? AND id NOT IN (SELECT id FROM error_events WHERE group_id = ? ORDER BY at DESC, id DESC LIMIT ${KEEP_EVENTS})`);
 
