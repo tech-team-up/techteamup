@@ -1,7 +1,7 @@
 // For an owner nobody else can help: lost their phone and spare codes, or their password was set from an
 // emailed link. Run on the server, by someone who has checked it really is them:
 //   npm run --silent second-step-reset -- --email you@example.com
-// They then set the second sign-in step up again. It never signs anyone in or changes a password.
+// They are signed out everywhere, then sign in and set the second sign-in step up again. It never changes a password.
 // The database is the one the install runs on: DB_PATH, else the one its app.env names, else data/techteamup.db.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -41,6 +41,7 @@ if (!user) {
 db.transaction(() => {
   for (const t of ['second_steps', 'second_step_spares', 'second_step_blocks']) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(user.id);
   db.prepare('DELETE FROM second_step_sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE user_id = ?)').run(user.id);
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id); // a lost phone still signed in could set it up again
 })();
 db.close();
-console.log(`Done. ${email} can set up the second sign-in step again.`);
+console.log(`Done. ${email} is signed out everywhere and can set up the second sign-in step again after signing in.`);
