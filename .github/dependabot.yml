@@ -26,6 +26,10 @@ updates:
       # built for CUDA 13, which no longer supports that card, so the voice would fall back to the CPU.
       - dependency-name: onnxruntime-gpu
         versions: [">=1.27"]
+      # cuDNN stays at 9.1 for the same card. 9.11 and later dropped it (Kokoro fails to load), 9.2 to
+      # 9.10 still list it but 9.10.2 took twice as long per sentence, and 9.1.1 only fixes newer cards.
+      - dependency-name: nvidia-cudnn-cu12
+        versions: [">9.1.0.70"]
   - package-ecosystem: pip
     directory: /transcribe
     schedule:
