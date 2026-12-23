@@ -11,7 +11,8 @@
     "lint": "eslint src test public scripts relay",
     "check": "npm run lint && npm test && npm run check:voice",
     "check:voice": "if [ -x voice/.venv/bin/python ]; then cd voice && PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p \"*_test.py\"; else echo \"voice tests skipped: run voice/setup.sh first\"; fi",
-    "set-owner": "node scripts/set-owner.js"
+    "set-owner": "node scripts/set-owner.js",
+    "second-step-reset": "node scripts/second-step-reset.js"
   },
   "engines": {
     "node": ">=22"

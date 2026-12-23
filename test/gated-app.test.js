@@ -269,3 +269,31 @@ test('an owner lets back in someone who came by an emailed link, never themselve
   assert.equal((await me.form('/admin/approvals/step', { person: x.priya, do: 'allow' })).status, 303);
   await x.setUpStep(her);
 });
+
+test('with teams on, someone who only runs the settings can’t open, change or approve any of it', async (t) => {
+  const { isOwner, startTeams, teamsOn } = await import('../src/teams.js');
+  const { ensureTag } = await import('../src/db.js');
+  const x = await rig(t);
+  const r = await x.ask();
+  const sam = await addPerson(x.db, { email: 'sam@example.test', name: 'Sam', role: 'admin', password: PW });
+  startTeams(x.db, 'departments', (n) => ensureTag(x.db, n, 'brand').brand_id, 1);
+  x.db.prepare("DELETE FROM team_standing WHERE user_id = ?").run(sam);
+  assert.deepEqual([teamsOn(x.db), isOwner(x.db, 1), isOwner(x.db, sam)], [true, true, false]);
+  const him = await x.login('sam@example.test');
+  await x.setUpStep(him);
+  assert.equal((await him.get('/admin/people')).status, 200, 'he does run the settings');
+  assert.equal((await him.get('/admin/approvals')).status, 403);
+  const actions = JSON.stringify({ a: { kind: 'order', method: 'POST', path: '/a', fields: {} } });
+  for (const [p, b] of [['approver', { person: sam, kind: 'payment', any: '1' }], ['system', { name: 'Mine', address: 'https://mine.example', header: 'Authorization', key: 'k', actions }], ['permit', { action: 'Books/pay' }], ['step', { person: 1, do: 'clear' }], ['system-off', { name: 'Books' }]]) {
+    assert.equal((await him.form(`/admin/approvals/${p}`, b)).status, 403, p);
+  }
+  assert.ok((await him.form(`/approve/${r.id}`, yes(r))).status >= 400);
+  assert.equal(x.did.length, 0);
+  assert.deepEqual([x.db.prepare('SELECT COUNT(*) n FROM gated_approvers').get().n, x.db.prepare('SELECT COUNT(*) n FROM gated_systems').get().n], [0, 1]);
+  // The company owner still can.
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  assert.equal((await me.get('/admin/approvals')).status, 200);
+  assert.equal((await me.form(`/approve/${r.id}`, yes(r))).status, 303);
+  assert.equal(x.did.length, 1);
+});
