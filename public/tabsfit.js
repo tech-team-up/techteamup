@@ -2,9 +2,22 @@
 // row narrows (container queries); when even that isn't enough (a list dragged narrow, a 320px
 // phone, a count that has grown a digit) the row goes onto two rows of three instead of cutting
 // off its last tabs. Checked whenever a row's width changes or its tabs are redrawn.
+// Admin settings on a phone is one row that scrolls sideways instead, so the chosen tab is brought
+// into view, once for each choice: a row someone has scrolled stays where they left it.
+const shown = new WeakMap(); // row -> the tab it was last brought to
+const reveal = (row) => {
+  const tab = row.querySelector('.tab[aria-selected="true"]');
+  const to = tab?.getAttribute('href');
+  if (!to || shown.get(row) === to || row.scrollWidth <= row.clientWidth + 1) return;
+  shown.set(row, to);
+  const a = row.getBoundingClientRect();
+  const b = tab.getBoundingClientRect();
+  row.scrollLeft += b.left + b.width / 2 - (a.left + a.width / 2);
+};
 const fit = (row) => {
   delete row.dataset.fit; // measure the one-row layout
   if (row.scrollWidth > row.clientWidth + 1) row.dataset.fit = 'wrap';
+  reveal(row);
 };
 
 let queued = false;
