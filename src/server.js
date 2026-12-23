@@ -333,7 +333,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -559,7 +559,7 @@ export function createApp({ gateBox = null, gateShip = null, trustProxy = 'loopb
     ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
-    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['POST', /^\/second-step$/],
+    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/done)?$/], ['POST', /^\/second-step$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
@@ -3436,7 +3436,16 @@ export function createApp({ gateBox = null, gateShip = null, trustProxy = 'loopb
     const told = notifier?.tell?.({ ...task, title: 'Waiting for your yes' }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
     told?.catch?.((e) => log.error(`approval alert: ${e.message}`));
   };
+  // The assistant's own browser, on a server that has one: its web gate holds what a page would send.
+  if (browserGate) gate.builtIn({ name: 'Browser', baseUrl: browserGate.url, headers: { authorization: `Bearer ${browserGate.key}` }, actions: { send: { kind: 'web', label: 'Send this on a website', method: 'POST', path: '/send', fields: { site: 'text', sends: 'text', address: 'text', id: 'text' } } } });
+  const browser = browserGate && (async (method, path, body) => {
+    const r = await fetch(browserGate.url + path, { method, signal: AbortSignal.timeout(40_000), headers: { authorization: `Bearer ${browserGate.key}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(r.status === 422 && j.error ? `${j.error}.` : 'The browser didn’t answer. Try again in a minute.'), { status: 400 });
+    return j;
+  });
   gatedRoutes(app, {
+    browser,
     gate, second, auth, sameSite: (req) => sameSite(req),
     // Reading it is an owner's too: the record holds the details of requests on tasks others can't open.
     adminOnly: (req, res) => adminOnly(req, res) || (gateOwner(req.user) ? null : refuse(req, res, 'Only a company owner can open this.')),
@@ -4587,7 +4596,8 @@ async function main() {
   // (APPROVALS_LOG names another place; "off" writes none).
   const approvalsFile = env.APPROVALS_LOG || path.join(dataDir, 'approvals.jsonl');
   const gateShip = approvalsFile === 'off' ? null : (row) => fs.promises.appendFile(approvalsFile, `${JSON.stringify(row)}\n`, { mode: 0o600 });
-  const app = createApp({ gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const browserGate = env.BROWSER_GATE_URL && env.BROWSER_GATE_KEY ? { url: env.BROWSER_GATE_URL.replace(/\/$/, ''), key: env.BROWSER_GATE_KEY } : null;
+  const app = createApp({ browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.

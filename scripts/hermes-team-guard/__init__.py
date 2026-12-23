@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Optional
@@ -38,6 +39,11 @@ WEB = {"web_search", "web_extract", "browser_exec", "web_crawl"}
 BROWSER_OFF = "The browser is switched off here, as it could send things without a person's yes. Read pages with web_extract, and use action_request for anything that changes or sends something."
 NO_ANSWER = "TechTeamUp didn't answer whether this team may use that account, so nothing was done. Try again shortly, or tell the person."
 
+# One signed-in browser (an MCP server called "web-browser") serves every conversation, so they take turns: it is the
+# conversation's that used it last, until that one has left it alone this long.
+BROWSER_SERVER = "web-browser"   # not "browser": switching that toolset off would switch this off too
+BROWSER_IDLE = 90
+_browser = {"who": "", "at": 0.0}
 _parents: dict[str, str] = {}
 _lock = threading.Lock()
 
@@ -97,6 +103,15 @@ def _may(session_id: str, name: str) -> Optional[str]:
         return NO_ANSWER
 
 
+def _browser_turn(session_id: str) -> Optional[str]:
+    who, now = _root(session_id), time.monotonic()
+    with _lock:
+        if _browser["who"] not in ("", who) and now - _browser["at"] < BROWSER_IDLE:
+            return "Another task is using the browser. Nothing was done. Carry on with something else and try again in a couple of minutes."
+        _browser.update(who=who, at=now)
+    return None
+
+
 def check(tool_name: str, session_id: str = "", args: Any = None) -> Optional[str]:
     name = str(tool_name or "")
     if name in SHARED:
@@ -117,7 +132,9 @@ def check(tool_name: str, session_id: str = "", args: Any = None) -> Optional[st
         server = _server_of(name)
         if server == OWN_SERVER:
             return None
-        return _may(session_id, server) if server else NO_ANSWER
+        if not server:
+            return NO_ANSWER
+        return _may(session_id, server) or (_browser_turn(session_id) if server == BROWSER_SERVER else None)
     return None
 
 

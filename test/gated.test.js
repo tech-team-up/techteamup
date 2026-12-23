@@ -230,3 +230,14 @@ test('a money detail is a number with a limit, like any other', () => {
   assert.equal(g.request({ taskId: 1, system: 'Shop', action: 'price', details: { sku: 'K', price: 22.49 } }).fields.price, 'money');
   assert.throws(() => g.permit(owner, 'good', { system: 'Shop', action: 'price', words: 'Alex wrote it on 2 Jan', perDay: 1, endsAt: Date.now() + DAY }), code(400));
 });
+
+test('what a browser would send always goes to a person, whatever is written down', async () => {
+  const { g, sent } = rig();
+  g.saveSystem(owner, 'good', { name: 'Browser', baseUrl: 'http://127.0.0.1:8791', headers: { a: 'b' }, actions: { send: { kind: 'web', label: 'Send this on a website', method: 'POST', path: '/send', fields: { id: 'text', site: 'text', address: 'text', sends: 'text' } } } });
+  assert.throws(() => g.permit(owner, 'good', { system: 'Browser', action: 'send', words: 'Alex wrote it on 2 Jan', perDay: 9, endsAt: Date.now() + DAY }), code(400));
+  const r = g.request({ taskId: 1, system: 'Browser', action: 'send', details: { id: 'ab', site: 'shop.example', address: 'POST https://shop.example/pay', sends: 'amount: 480' } });
+  assert.equal(await g.tryPermit(r.id), null);
+  assert.equal(sent.length, 0);
+  assert.equal((await g.approve(yes(r))).status, 'done');
+  assert.deepEqual(JSON.parse(sent[0].body), { id: 'ab', site: 'shop.example', address: 'POST https://shop.example/pay', sends: 'amount: 480' });
+});

@@ -73,7 +73,11 @@ test('nor can it be used to set the step up first', () => {
   assert.throws(() => s.start(2, 'x@y.example'), st(403));
   assert.throws(() => s.confirm(2, 'hers', '000000'), st(403));
   assert.throws(() => s.allow(2, 2), st(403));
-  s.allow(2, 1);
+  const code = s.allow(2, 1);
+  assert.throws(() => s.start(2, 'x@y.example'), st(403), 'not without the code');
+  assert.throws(() => s.unblock(2, 'AAAA-AAAA'), st(401));
+  s.unblock(2, code);
+  assert.throws(() => s.unblock(2, code), st(401), 'once');
   assert.ok(s.start(2, 'x@y.example').secret);
 });
 test('a set-up begun before the reset can’t be finished after it', () => {
@@ -106,7 +110,8 @@ test('the server command lets a sole owner start again, and touches nobody else'
   assert.equal(fs.existsSync(`${file}.typo`), false);
   assert.equal(run('Owner@example.test').status, 0);
   assert.deepEqual(db.prepare('SELECT user_id FROM second_steps').all(), [{ user_id: other }]);
-  assert.deepEqual(db.prepare('SELECT user_id FROM second_step_blocks').all(), [{ user_id: other }]);
+  assert.deepEqual(db.prepare('SELECT user_id FROM second_step_blocks ORDER BY user_id').all(), [{ user_id: 1 }, { user_id: other }], 'the code it printed is needed too');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM second_step_codes').get().n, 1);
   assert.deepEqual(db.prepare('SELECT user_id FROM sessions').all(), [{ user_id: other }], 'signed out everywhere');
   db.close();
 });

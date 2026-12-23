@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS second_step_sessions (
   token_hash TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE,
   at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS second_step_codes (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS second_step_blocks (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   at INTEGER NOT NULL
@@ -43,6 +48,15 @@ export function codeAt(secret, counter) {
   c.writeBigUInt64BE(BigInt(counter));
   const h = crypto.createHmac('sha1', secret).update(c).digest();
   return String((h.readUInt32BE(h[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+}
+
+// Blocks setting it up until the person types a code an owner (or the server command) gave them another way.
+// The password alone is never enough: whoever has the lost phone may have that too.
+export function blockWithCode(db, userId, now = Date.now()) {
+  const code = base32(crypto.randomBytes(5));
+  db.prepare('INSERT OR REPLACE INTO second_step_blocks VALUES (?, ?)').run(userId, now);
+  db.prepare('INSERT OR REPLACE INTO second_step_codes VALUES (?, ?, ?)').run(userId, sha(code), now + 24 * 3600_000);
+  return code.match(/.{4}/g).join('-');
 }
 
 export function createSecondStep({ db, box, now = Date.now, issuer = 'TechTeamUp' }) {
@@ -91,6 +105,18 @@ export function createSecondStep({ db, box, now = Date.now, issuer = 'TechTeamUp
     // Another owner, or the server command (by = null), after checking it really is them.
     allow(userId, by) {
       if (by === userId) throw refuse('Somebody else has to do this for you.', 403);
+      return blockWithCode(db, userId, now());
+    },
+    // The code they were given lifts the block, once.
+    unblock(userId, code) {
+      const recent = (tries.get(userId) || []).filter((t) => t > now() - 15 * 60_000);
+      if (recent.length >= 5) throw refuse('Too many wrong codes. Try again in 15 minutes.', 429);
+      const said = String(code || '').replace(/[\s-]/g, '').toUpperCase();
+      if (!db.prepare('DELETE FROM second_step_codes WHERE user_id = ? AND code_hash = ? AND expires_at > ?').run(userId, sha(said), now()).changes) {
+        tries.set(userId, [...recent, now()]);
+        throw refuse('That code isn’t right, or it has run out. Ask an owner for a new one.', 401);
+      }
+      tries.delete(userId);
       db.prepare('DELETE FROM second_step_blocks WHERE user_id = ?').run(userId);
     },
     // again: after a mistyped code, the key already on screen stays the one to use.
@@ -125,11 +151,12 @@ export function createSecondStep({ db, box, now = Date.now, issuer = 'TechTeamUp
     // A lost phone with no spare codes: another owner clears it, never the person themselves.
     clear(userId, by) {
       if (by === userId) throw refuse('Somebody else has to do this for you.', 403);
-      db.transaction(() => {
+      return db.transaction(() => {
         for (const t of ['second_steps', 'second_step_spares']) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
         db.prepare('DELETE FROM second_step_sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE user_id = ?)').run(userId);
         // Signed out everywhere: left signed in, the lost phone could set the step up again and approve.
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+        return blockWithCode(db, userId, now());
       })();
     },
   };

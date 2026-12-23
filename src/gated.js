@@ -16,6 +16,9 @@ export const KINDS = {
   stock: 'Stock changes',
   deletion: 'Deletions',
   message: 'Messages outside the business',
+  // A form, payment or sign-in the agent's own browser was stopped from sending. What it is can't be known
+  // from the outside, so it never goes ahead under a written permission.
+  web: 'Sending on a website',
 };
 
 export const GATED_SCHEMA = `
@@ -160,10 +163,30 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   };
   const get = (id) => db.prepare('SELECT * FROM gated_requests WHERE id = ?').get(Number(id));
 
+  // One the server comes with (the assistant's browser): its address and key are the server's, set at start.
+  const builtIns = new Set();
+  function builtIn({ name, baseUrl, headers, actions }) {
+    const acts = JSON.stringify(checkActions(actions));
+    const old = db.prepare('SELECT * FROM gated_systems WHERE name = ?').get(name);
+    builtIns.add(name);
+    let same = false;
+    try {
+      same = !!old && !old.off_at && old.base_url === baseUrl && old.actions === acts && canonical(box.open(old.secret)) === canonical(headers);
+    } catch {
+      // sealed with another key: saved again below
+    }
+    if (same) return;
+    if (old) db.prepare('UPDATE gated_systems SET base_url = ?, secret = ?, actions = ?, version = version + 1, off_at = NULL WHERE id = ?').run(baseUrl, box.seal(headers), acts, old.id);
+    else db.prepare('INSERT INTO gated_systems (name, base_url, secret, actions) VALUES (?, ?, ?, ?)').run(name, baseUrl, box.seal(headers), acts);
+    write({ event: 'system set', system: name, actions: JSON.parse(acts), by: null, name: 'this server' });
+  }
+  const mayKind = (user, kind) => !!user && (isOwner(user) || !!db.prepare('SELECT 1 FROM gated_approvers WHERE user_id = ? AND kind = ?').get(user.id, kind));
+
   // ---- what an owner sets (never the assistant: no tool reaches these) ----
   function saveSystem(user, session, { name, baseUrl, headers, actions }) {
     owner(user, session);
     if (!/^[\w][\w .&'-]{0,59}$/.test(name || '')) throw refuse('Give the system a short name.', 400);
+    if (builtIns.has(name)) throw refuse('That name is taken by one that comes with the server.', 400);
     const u = new URL(baseUrl);
     if (u.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(u.hostname)) throw refuse('The address must start with https://.', 400);
     const acts = checkActions(actions);
@@ -192,6 +215,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     const acts = s ? JSON.parse(s.actions) : {};
     const a = Object.hasOwn(acts, action) ? acts[action] : null;
     if (!a) throw refuse('Choose one of the actions.', 400);
+    if (a.kind === 'web') throw refuse('What the browser sends is always checked by a person.', 400);
     if (String(words || '').trim().length < 10) throw refuse('Put in what the client wrote, and when.', 400);
     if (!(Number.isSafeInteger(perDay) && perDay > 0)) throw refuse('Say the most times a day.', 400);
     if (a.amount && !(Number.isSafeInteger(penceDay) && penceDay > 0)) throw refuse('Say the most it can come to in a day.', 400);
@@ -214,6 +238,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   function permitFor(r) {
     const { version, details } = JSON.parse(r.detail);
     if (view(r).doneBefore) return null;
+    if (r.kind === 'web') return null;
     for (const p of db.prepare('SELECT * FROM gated_permits WHERE system_id = ? AND action = ? AND ended_at IS NULL AND ends_at > ? ORDER BY id').all(r.system_id, r.action, now())) {
       if (p.version !== version) continue;
       if (!Object.entries(JSON.parse(p.fixed)).every(([f, v]) => details[f] === v)) continue;
@@ -356,11 +381,11 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   const waiting = (taskId) => db.prepare("SELECT * FROM gated_requests WHERE task_id = ? AND status = 'waiting' ORDER BY id").all(taskId).map(view);
   const canAsk = () => db.prepare('SELECT name, actions FROM gated_systems WHERE off_at IS NULL ORDER BY name').all().map((s) => ({ system: s.name, actions: Object.fromEntries(Object.entries(JSON.parse(s.actions)).map(([k, a]) => [k, { label: a.label, kind: a.kind, details: a.fields }])) }));
   const everyWaiting = () => db.prepare("SELECT * FROM gated_requests WHERE status = 'waiting' ORDER BY id").all().map(view);
-  const systems = () => db.prepare('SELECT name, base_url, actions FROM gated_systems WHERE off_at IS NULL ORDER BY name').all().map((s) => ({ name: s.name, address: s.base_url, actions: JSON.parse(s.actions) }));
+  const systems = () => db.prepare('SELECT name, base_url, actions FROM gated_systems WHERE off_at IS NULL ORDER BY name').all().map((s) => ({ name: s.name, builtIn: builtIns.has(s.name), address: s.base_url, actions: JSON.parse(s.actions) }));
   const approvers = () => db.prepare('SELECT * FROM gated_approvers ORDER BY user_id, kind').all();
   const permits = () => db.prepare('SELECT p.*, s.name system FROM gated_permits p JOIN gated_systems s ON s.id = p.system_id WHERE p.ended_at IS NULL AND p.ends_at > ? ORDER BY p.id').all(now());
   const recent = (n = 50) => db.prepare('SELECT * FROM gated_log ORDER BY id DESC LIMIT ?').all(n);
   // Who may approve this one, so the right people are told.
   const mayApprove = (id, users) => users.filter((u) => !whyNot(u, get(id)));
-  return { record: write, mayApprove, everyWaiting, systems, systemOff, approvers, permits, permit, endPermit, tryPermit, recent, canAsk, saveSystem, setApprover, whyNot: (user, id) => whyNot(user, get(id)), request, withdraw, approve, decline, waiting, view: (id) => view(get(id)), brokenAt, history: () => db.prepare('SELECT * FROM gated_log ORDER BY id').all() };
+  return { builtIn, mayKind, record: write, mayApprove, everyWaiting, systems, systemOff, approvers, permits, permit, endPermit, tryPermit, recent, canAsk, saveSystem, setApprover, whyNot: (user, id) => whyNot(user, get(id)), request, withdraw, approve, decline, waiting, view: (id) => view(get(id)), brokenAt, history: () => db.prepare('SELECT * FROM gated_log ORDER BY id').all() };
 }
