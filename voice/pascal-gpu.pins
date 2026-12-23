@@ -6,4 +6,6 @@
 torch==2.6.0+cu124
 torchaudio==2.6.0+cu124
 pocket-tts==4.0.1
+# tokenizers 1.0 dropped a call pocket-tts 4.0.1 makes at start (get_vocab_size), and it sets no limit itself.
+tokenizers>=0.21,<1
 numpy>=2.5.5,<3
