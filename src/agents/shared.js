@@ -33,23 +33,45 @@ export function causeOf(e) {
   return code && !msg.includes(code) ? `${code}: ${msg}` : msg;
 }
 
+// An outage longer than this is no routine restart. Measured on a live install over two months: planned
+// stops (updates, nightly database upkeep) and network drops were over within 562 s; what ran past
+// 15 minutes was a gateway that would not start, or upkeep with a backlog.
+export const LONG_OUTAGE_MS = 15 * 60_000;
+
+// Which outage a logged line is about: { name, long, kind }, or null when it is not one of
+// createOutage's. The call that happened to fail last never counts: the kind is what went wrong
+// (the service answering 502/503/504, no answer from its host, else the error code). A failure of no
+// known shape is its own kind in its own words, so an unusual one is never filed with the everyday ones.
+export function outageOf(message) {
+  const m = /^(.{1,60}?) (unreachable for|still unreachable after) \d+s \(last error: ([\s\S]*)/.exec(String(message || ''));
+  if (!m) return null;
+  const last = m[3];
+  const kind = / -> 50[234]\b/.test(last) ? 'server error'
+    : /time(?:d )?out|TIMEDOUT|aborted|EHOST(?:UNREACH|DOWN)|ENET(?:UNREACH|DOWN)|n(?:o|ot) answer|not finish connecting/i.test(last) ? 'no answer'
+      : /\b(?:E[A-Z]{4,}|[A-Z]+(?:_[A-Z]+)+)\b/.exec(last)?.[0] || last;
+  return { name: m[1], long: m[2] !== 'unreachable for', kind };
+}
+
 // One outage, one entry (any agent or service the app calls): failures within graceMs of the last good answer (a planned restart takes
-// a few seconds) are no error at all; a longer one is logged once when it passes graceMs, and its
-// end once as a plain log line.
-export function createOutage({ name = 'The agent', log = console, graceMs = 60_000, now = Date.now } = {}) {
+// a few seconds) are no error at all; a longer one is logged once when it passes graceMs, once more
+// if it passes longMs, and its end once as a plain log line. The error log groups these by outageOf.
+export function createOutage({ name = 'The agent', log = console, graceMs = 60_000, longMs = LONG_OUTAGE_MS, now = Date.now } = {}) {
   let since = null;
   let lastOk = 0;
   let last = null;
   let reported = false;
+  let reportedLong = false;
   const secs = () => Math.round((now() - since) / 1000);
   return {
     down(err, startedAt = now()) {
       const from = Math.max(startedAt, lastOk);
       since = since == null ? from : Math.min(since, from);
       last = err;
-      if (!reported && now() - since >= graceMs) {
+      const long = now() - since >= longMs;
+      if (long ? !reportedLong : !reported && now() - since >= graceMs) {
         reported = true;
-        log.error(`${name} unreachable for ${secs()}s (last error: ${err?.message || err})`);
+        reportedLong = long;
+        log.error(`${name} ${long ? 'still unreachable after' : 'unreachable for'} ${secs()}s (last error: ${err?.message || err})`);
       }
     },
     up() {
@@ -59,6 +81,7 @@ export function createOutage({ name = 'The agent', log = console, graceMs = 60_0
       since = null;
       last = null;
       reported = false;
+      reportedLong = false;
     },
     state: () => ({ down: since != null, since, reported, last: last?.message || null }),
   };
