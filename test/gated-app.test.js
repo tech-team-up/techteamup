@@ -297,3 +297,38 @@ test('with teams on, someone who only runs the settings can’t open, change or 
   assert.equal((await me.form(`/approve/${r.id}`, yes(r))).status, 303);
   assert.equal(x.did.length, 1);
 });
+
+test('after the second step you land on a page of this app, whatever address was asked for', async (t) => {
+  const x = await rig(t);
+  const me = await x.login('owner@example.test');
+  const evil = ['https://evil.example', '//evil.example', '///evil.example', '/\\evil.example', '\\\\evil.example', '/\\/evil.example', '/%2Fevil.example', '/%5Cevil.example', '/.//evil.example', '/..//evil.example', '/x/..//evil.example', '/\t/evil.example', '/\n/evil.example', '\t//evil.example', ' //evil.example', '/x\r\nLocation: https://evil.example', '//evil.example\n', '/@evil.example', '//evil.example@x', '/\u2215/evil.example', 'javascript:alert(1)', 'data:text/html,x', '/"><script>alert(1)</script>', 'evil.example', '/' + 'a'.repeat(5000)];
+  const queries = evil.map((v) => new URLSearchParams({ next: v }).toString());
+  queries.push('next=/&next=//evil.example', 'next=//evil.example&next=/', 'next[]=//evil.example', 'next[toString]=x', 'next[0]=//evil.example', '__proto__[next]=//evil.example', '');
+  // As a browser reads it: the address is worked out from the page it is on.
+  const here = (to, q) => assert.equal(new URL(to, `${x.base}/second-step`).origin, x.base, `${q} went to ${to}`);
+  const links = async (r, q) => {
+    assert.ok(r.status < 500, `${q} gave ${r.status}`);
+    const html = await r.text();
+    assert.ok(!html.includes('<script>alert'), q);
+    const to = [...html.split('Second sign-in step</h1>')[1].split('</section>')[0].matchAll(/class="btn primary" href="([^"]*)"|name="next" value="([^"]*)"/g)].map((m) => m[1] ?? m[2]);
+    for (const v of to) here(v.replace(/&amp;/g, '&'), q);
+    return to.length;
+  };
+  const code = () => {
+    x.db.prepare('UPDATE second_steps SET last_counter = 0').run();
+    return codeAt(secret, Math.floor(Date.now() / 30_000));
+  };
+  const html = await (await me.get('/second-step')).text();
+  const secret = unbase(/ga-key">([^<]+)/.exec(html)[1].replace(/ /g, ''));
+  // The page with the spare codes links on to it too.
+  assert.equal(await links(await me.form('/second-step', { code: code(), next: '//evil.example' }), 'spare codes'), 1);
+  const other = await x.login('owner@example.test');
+  for (const q of queries) {
+    assert.equal(await links(await me.get(`/second-step?${q}`), q), 1, 'Carry on');
+    assert.equal(await links(await other.get(`/second-step?${q}`), q), 1, 'the code form');
+    const r = await me.form('/second-step', `${q}&code=${code()}`);
+    assert.equal(r.status, 303, q);
+    here(r.headers.get('location'), q);
+  }
+  for (const to of ['/approve/3', '/admin/approvals', '/t/SC-1?tab=files&x=1']) assert.equal((await me.form('/second-step', { code: code(), next: to })).headers.get('location'), to);
+});
