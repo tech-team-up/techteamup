@@ -22,6 +22,7 @@
 // since completed while it read none: that agent runs on a provider the page doesn't list.
 //
 // The state is kept in meta so a restart remembers it.
+import { isStopped } from './bridge.js';
 
 // Hermes' own words for a run refused for want of an account (agent/turn_failure_copy.py and the
 // provider auth errors under it), plus the same from other agents' CLIs. Never a rate limit.
@@ -95,7 +96,7 @@ export function createAiReady({ db = null, accounts = null, log = console, now =
     if (lastCount) clear();
   }
   // Reads the agent's accounts (when the install can). A reading that fails (the command broke)
-  // changes nothing: it says nothing about the accounts.
+  // changes nothing: it says nothing about the accounts. One cut off by the app's own stop is no fault.
   async function check() {
     if (!readable()) return missing();
     if (checking) return checking;
@@ -103,7 +104,7 @@ export function createAiReady({ db = null, accounts = null, log = console, now =
       try {
         seen(await src.status());
       } catch (e) {
-        log.error?.(`AI accounts: couldn't read them (${e.message})`);
+        if (!isStopped(e)) log.error?.(`AI accounts: couldn't read them (${e.message})`);
       }
       return missing();
     })().finally(() => (checking = null));
@@ -115,6 +116,7 @@ export function createAiReady({ db = null, accounts = null, log = console, now =
     if (stopped || !state) return;
     const retryDue = now() - lastRetry >= retryMs;
     void (readable() ? check() : Promise.resolve()).then(() => {
+      if (stopped) return;
       if (state && retryDue) {
         lastRetry = now();
         for (const fn of retryFns) {

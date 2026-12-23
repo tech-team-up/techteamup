@@ -1,5 +1,5 @@
 import { spawn } from './spawner.js'; // never from the app itself
-import { runSsh } from './bridge.js';
+import { describeEnd, endError, isStopped, runSsh } from './bridge.js';
 
 // Real names for linked files: a Google Doc, Sheet, Slides, Form or Drive link shows
 // its file's own name on its chip, and a YouTube link its video's title, instead of "Google Doc"
@@ -19,7 +19,7 @@ const BATCH = 40;
 export function sshDriveNames({ host, key, timeoutSec = 15, spawnImpl = spawn }) {
   return async (ids) => {
     const { out, end } = await runSsh(spawnImpl, ['-i', key, '-o', 'BatchMode=yes', '-o', `ConnectTimeout=${timeoutSec}`, host, `titles ${ids.join(' ')}`], { timeoutMs: (timeoutSec + 60) * 1000, timeoutSec: timeoutSec + 60 });
-    if (end.code !== 0) throw new Error(`file names host answered ${end.code ?? end.signal ?? 'nothing'}`);
+    if (end.code !== 0) throw await endError(`file names host answered ${describeEnd(end)}`, end);
     return JSON.parse(out.toString('utf8'));
   };
 }
@@ -69,6 +69,7 @@ export function createLinkNames({ db, drive = null, youtube = null, now = () => 
         try {
           got = (await read(part)) || {};
         } catch (e) {
+          if (isStopped(e)) return changed; // the app's own restart killed the read: asked again on the next view
           log.error?.(`link names (${type}): ${e.message}`);
         }
         for (const id of part) {
