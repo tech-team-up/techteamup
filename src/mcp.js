@@ -310,7 +310,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
   }));
 
   // A test task is hidden from the owner, so no tool call may put the assistant to work on
-  // it (pt1201-02): it is filed without a start, and a message, note or resume from a tool is refused.
+  // it (pt1201-02): it is filed without a start, and a message, note, resume or handover from a tool is refused.
   // Only the check's own signed-in browser (the owner's login, in the test view) drives it.
   const noToolRunOnTest = (ref) => {
     const t = getTask(db, ref);
@@ -329,7 +329,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
       start: z.boolean().optional().default(true),
       notify: z.boolean().optional().default(true).describe('false = file it quietly: its status changes send no alert unless a later task_update passes notify=true. Use when filing work after the fact.'),
       ask: z.string().optional().describe('Only when filing from the "Ask" box: the ask id its instructions give. Leave out everywhere else.'),
-      test: z.boolean().optional().default(false).describe(`true = a throwaway task for an automated live check (title starting "Test:"): it never shows in ${names.owner}'s lists, counts or badges and never alerts them, so it never starts and a tool call can't message, note or resume it; a browser the check signs in with sees it after GET /tests/view?on=1. Close it when the check ends (review, then the owner Approve route).`),
+      test: z.boolean().optional().default(false).describe(`true = a throwaway task for an automated live check (title starting "Test:"): it never shows in ${names.owner}'s lists, counts or badges and never alerts them, so it never starts, is never reviewed, and a tool call can't message, note, resume or hand it over; a browser the check signs in with sees it after GET /tests/view?on=1. Nothing else closes it, so close it yourself in the same check: review, then the owner Approve route, then task_get to read back done.`),
       priority: z.enum(['high', 'normal', 'low']).optional().describe(`How important the task is when the limit of tasks running at once is reached: high goes first, low waits behind the rest. Set it only when ${names.owner} says how important it is; default normal.`),
       goal: z.union([z.string(), z.number()]).optional().describe('The goal this work serves: the id of an active goal of its workspace or the group (strategy_get lists them, also in your instructions), or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). Every task and routine has one.'),
       owner: z.string().optional().describe('Who owns it, only when someone other than the usual owner should: a person (name or email). The owner gets its Needs you cards and approves it to Done. Leave out: the workspace default (or whoever asked in the Ask box).'),
@@ -396,6 +396,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
     },
   }, wrap('task_update', (a) => {
     const { priority, goal, estimate_minutes, steps_done, steps_total, ...rest } = a;
+    if (a.worker) noToolRunOnTest(a.ref); // a handover starts a turn with its brief
     const estimate = [estimate_minutes, steps_done, steps_total].some((x) => x != null);
     // Checked before anything else is saved, so a refused estimate leaves the whole update unapplied.
     if (estimate_minutes != null && !estimateOk(estimate_minutes)) throw new Error(estimateRefusal(estimate_minutes, names.owner));
