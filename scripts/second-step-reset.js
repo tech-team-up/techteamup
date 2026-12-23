@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openDb } from '../src/db.js';
+import { blockWithCode } from '../src/secondstep.js';
 
 const i = process.argv.indexOf('--email');
 const email = i > 0 ? process.argv[i + 1] : '';
@@ -38,10 +39,11 @@ if (!user) {
   console.error(`Nobody here signs in as ${email}.`);
   process.exit(1);
 }
-db.transaction(() => {
+const code = db.transaction(() => {
   for (const t of ['second_steps', 'second_step_spares', 'second_step_blocks']) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(user.id);
   db.prepare('DELETE FROM second_step_sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE user_id = ?)').run(user.id);
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id); // a lost phone still signed in could set it up again
+  return blockWithCode(db, user.id);
 })();
 db.close();
-console.log(`Done. ${email} is signed out everywhere and can set up the second sign-in step again after signing in.`);
+console.log(`Done. ${email} is signed out everywhere and can set up the second sign-in step again after signing in, with this code (24 hours, once): ${code}`);

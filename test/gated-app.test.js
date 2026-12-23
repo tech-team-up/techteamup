@@ -24,7 +24,7 @@ const unbase = (x) => {
   return Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
 };
 
-async function rig(t) {
+async function rig(t, more = {}) {
   const ctx = setup();
   t.after(() => ctx.tasks.stop());
   await setOwner(ctx.db, 'owner@example.test', PW);
@@ -43,7 +43,7 @@ async function rig(t) {
   }));
   const auth = createAuth({ db: ctx.db, log: quiet, delayMs: 1, bearer: MCP });
   const mailer = { on: () => true, send: async () => true };
-  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, auth, mcpToken: MCP, gateBox: box, mailer, log: quiet });
+  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, auth, mcpToken: MCP, gateBox: box, mailer, log: quiet, ...more });
   const server = await listen(app);
   t.after(() => {
     for (const s of [server, biz]) {
@@ -160,11 +160,11 @@ test('an emailed password link gets nobody to an approval', async (t) => {
     return x.as(res.headers.get('set-cookie').split(';')[0]);
   };
   let thief = await enter();
-  assert.match(await (await thief.get('/second-step')).text(), /an owner has to let you/);
+  assert.match(await (await thief.get('/second-step')).text(), /An owner has to let you/i);
   assert.ok((await thief.form(`/approve/${r.id}`, yes(r))).status >= 400);
   // Signing in again with the password they just chose is no way round it.
   thief = await x.login('owner@example.test');
-  assert.match(await (await thief.get('/second-step')).text(), /an owner has to let you/);
+  assert.match(await (await thief.get('/second-step')).text(), /An owner has to let you/i);
   // Once the real owner has it, a reset doesn't take it off.
   x.db.prepare('DELETE FROM second_step_blocks').run();
   await x.setUpStep(thief);
@@ -262,11 +262,15 @@ test('an owner lets back in someone who came by an emailed link, never themselve
   const l = makeLink(x.db, x.priya, 'invite');
   await fetch(`${x.base}/reset/${l.token || l}`, { method: 'POST', redirect: 'manual', headers: { ...FORM, Origin: x.base }, body: new URLSearchParams({ password: PW, again: PW }) });
   const her = await x.login('priya@example.test');
-  assert.match(await (await her.get('/second-step')).text(), /an owner has to let you/);
+  assert.match(await (await her.get('/second-step')).text(), /An owner has to let you/i);
   const me = await x.login('owner@example.test');
   await x.setUpStep(me);
   assert.equal((await me.form('/admin/approvals/step', { person: 1, do: 'clear' })).status, 403);
-  assert.equal((await me.form('/admin/approvals/step', { person: x.priya, do: 'allow' })).status, 303);
+  const said = await (await me.form('/admin/approvals/step', { person: x.priya, do: 'allow' })).text();
+  const code = /by phone or in person: ([A-Z2-7-]{9})\./.exec(said)[1];
+  assert.match(await (await her.get('/second-step')).text(), /The code they gave you/, 'being let is not enough without the code');
+  assert.equal((await her.form('/second-step', { unblock: 'AAAA-AAAA' })).status, 401);
+  assert.equal((await her.form('/second-step', { unblock: code.toLowerCase() })).status, 303);
   await x.setUpStep(her);
 });
 
@@ -331,4 +335,106 @@ test('after the second step you land on a page of this app, whatever address was
     here(r.headers.get('location'), q);
   }
   for (const to of ['/approve/3', '/admin/approvals', '/t/SC-1?tab=files&x=1']) assert.equal((await me.form('/second-step', { code: code(), next: to })).headers.get('location'), to);
+});
+
+test('a lost phone and a saved password together still can’t set the step up again', async (t) => {
+  const x = await rig(t);
+  const her = await x.login('priya@example.test');
+  await x.setUpStep(her);
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  const page = await me.form('/admin/approvals/step', { person: x.priya, do: 'clear' });
+  assert.equal(page.status, 200, 'the code is on the page, never in an address');
+  const code = /by phone or in person: ([A-Z2-7-]{9})\./.exec(await page.text())[1];
+  const thief = await x.login('priya@example.test');
+  const html = await (await thief.get('/second-step')).text();
+  assert.ok(!html.includes('ga-key'), 'no key to add');
+  for (let i = 0; i < 5; i++) assert.equal((await thief.form('/second-step', { unblock: `AAAA-AAA${'ABCDE'[i]}` })).status, 401);
+  assert.equal((await thief.form('/second-step', { unblock: code })).status, 429, 'guessing is stopped, even at the right one');
+  assert.ok((await thief.form('/second-step', { code: '000000' })).status >= 400);
+});
+
+// ---- the assistant's browser ----
+async function withGate(t) {
+  const asked = [];
+  let free = [];
+  const gate = await listen(http.createServer((q, s) => {
+    let b = '';
+    q.on('data', (d) => (b += d));
+    q.on('end', () => {
+      const body = b ? JSON.parse(b) : null;
+      asked.push([q.method, q.url, body, q.headers.authorization]);
+      const say = (c, o) => { s.statusCode = c; s.end(JSON.stringify(o)); };
+      if (q.url === '/free-sites' && body) {
+        if (body.sites.includes('xero.com')) return say(422, { error: 'Never free: xero.com' });
+        free = body.sites;
+      }
+      if (q.url === '/free-sites') return say(200, { sites: free });
+      if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK' } : { person_driving: false });
+      return say(200, { site_answered: 303 });
+    });
+  }));
+  t.after(() => { gate.closeAllConnections(); gate.close(); });
+  const x = await rig(t, { browserGate: { url: at(gate), key: 'SEND-KEY' } });
+  return { ...x, asked };
+}
+test('what the browser tried to send: asked, shown in full, sent once', async (t) => {
+  const x = await withGate(t);
+  const details = { id: 'ab12', site: 'shop.example', address: 'POST https://shop.example/pay', sends: 'invoice: INV-88\namount: 480' };
+  const r = await x.mcp('action_request', { ref: x.task.ref, system: 'Browser', action: 'send', details });
+  assert.equal(r.status, 'waiting', JSON.stringify(r));
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  const page = await (await me.get(`/approve/${r.id}`)).text();
+  assert.ok(page.includes('shop.example') && page.includes('amount: 480'));
+  assert.equal((await me.form(`/approve/${r.id}`, yes(r))).status, 303);
+  assert.deepEqual(x.asked.filter((a) => a[1] === '/send'), [['POST', '/send', details, 'Bearer SEND-KEY']]);
+  assert.ok(!(await (await me.get('/admin/approvals')).text()).includes('SEND-KEY'));
+});
+test('signing the browser in: only someone who may approve, with their second step, on that device', async (t) => {
+  const x = await withGate(t);
+  const go = (who) => who.form('/assistant-browser', { url: 'shop.example/login' });
+  const bot = x.as('', { authorization: `Bearer ${MCP}` });
+  assert.ok((await go(bot)).status >= 400);
+  const her = await x.login('priya@example.test');
+  await x.setUpStep(her);
+  assert.equal((await go(her)).status, 403);
+  const me = await x.login('owner@example.test');
+  assert.equal((await go(me)).status, 401);
+  await x.setUpStep(me);
+  assert.equal((await me.form('/assistant-browser', { url: 'shop.example' }, 'https://evil.example')).status, 403);
+  assert.equal(x.asked.filter((a) => a[1] === '/person').length, 0, 'nothing opened yet');
+  assert.equal((await go(me)).status, 303);
+  assert.deepEqual(x.asked.at(-1).slice(0, 3), ['POST', '/person', { minutes: 10, url: 'https://shop.example/login' }]);
+  assert.match(await (await me.get('/assistant-browser')).text(), /Sign in to shop\.example[^]*browser-live\/view\?t=LIVE-LINK/);
+  assert.equal((await me.get('/assistant-browser/ok')).status, 204);
+  // Nobody else gets the view, even the same person on another device.
+  const other = await x.login('owner@example.test');
+  for (const who of [her, other, bot]) assert.notEqual((await who.get('/assistant-browser/ok')).status, 204);
+  x.set.setApprover(x.owner, 'set-up', x.priya, 'web', null);
+  assert.equal((await go(her)).status, 400, 'one at a time');
+  assert.ok(!(await (await her.get('/assistant-browser')).text()).includes('LIVE-LINK'));
+  assert.equal((await her.form('/assistant-browser/done', {})).status, 403);
+  assert.equal((await me.form('/assistant-browser/done', {})).status, 303);
+  assert.equal((await me.get('/assistant-browser/ok')).status, 403);
+  assert.equal((await go(her)).status, 303, 'then it is free for the next');
+  const log = x.set.history().map((l) => JSON.parse(l.what)).filter((l) => l.event.startsWith('sign-in'));
+  assert.deepEqual(log.map((l) => [l.event, l.by]), [['sign-in started', 1], ['sign-in finished', 1], ['sign-in started', x.priya]]);
+});
+test('sites it can use freely: an owner’s to set, said to be harmless, never the ones that matter', async (t) => {
+  const x = await withGate(t);
+  const me = await x.login('owner@example.test');
+  const put = (who, b) => who.form('/admin/approvals/free-sites', b);
+  assert.equal((await put(me, { sites: 'example.com', sure: '1' })).status, 401);
+  await x.setUpStep(me);
+  assert.equal((await put(me, { sites: 'example.com' })).status, 400);
+  assert.match(await (await put(me, { sites: 'https://www.xero.com/x', sure: '1' })).text(), /Never free: xero\.com/);
+  assert.equal((await put(me, { sites: 'https://www.Example.com/search\nother.example', sure: '1' })).status, 303);
+  assert.match(await (await me.get('/admin/approvals')).text(), /example\.com\nother\.example/);
+  const her = await x.login('priya@example.test');
+  await x.setUpStep(her);
+  x.set.setApprover(x.owner, 'set-up', x.priya, 'web', null);
+  assert.equal((await put(her, { sites: 'a.example', sure: '1' })).status, 403);
+  assert.equal((await me.form('/admin/approvals/system-off', { name: 'Browser' })).status, 400, 'the server’s own can’t be removed');
+  assert.equal((await me.form('/admin/approvals/system', { name: 'Browser', address: 'https://evil.example', header: 'A', key: 'k', actions: '{"send":{"kind":"web","method":"POST","path":"/send","fields":{}}}' })).status, 400, 'nor pointed elsewhere');
 });
