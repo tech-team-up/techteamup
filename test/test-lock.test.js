@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { MOST, testFiles } from '../scripts/test-files.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 const wrapper = path.join(root, 'scripts/test-lock.sh');
@@ -22,6 +23,27 @@ const ownLock = (dir) => {
 test('npm test goes through the machine-wide test lock', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.match(pkg.scripts.test, /^scripts\/test-lock\.sh node --test /);
+});
+
+test('npm test caps the test files run at once on a big machine, and never raises the count on a small one', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.ok(pkg.scripts.test.includes('--test-concurrency=$(node scripts/test-files.js) '));
+  assert.equal(testFiles(56, ''), MOST);
+  // Node's own default is one per thread less one: anything smaller than the cap keeps it
+  for (const threads of [2, 4, 8, MOST]) assert.equal(testFiles(threads, ''), threads - 1);
+  assert.equal(testFiles(1, ''), 1);
+});
+
+test('TTU_TEST_FILES sets the count either way, and a value that is not a count is ignored out loud', () => {
+  assert.equal(testFiles(56, '4'), 4);
+  assert.equal(testFiles(4, '40'), 40);
+  const run = (value) => spawnSync(process.execPath, ['scripts/test-files.js'], { cwd: root, env: { ...process.env, TTU_TEST_FILES: value }, encoding: 'utf8' });
+  assert.equal(run('6').stdout, '6\n');
+  for (const bad of ['0', '-2', '2.5', 'lots']) {
+    const r = run(bad);
+    assert.equal(r.stdout, `${testFiles(os.availableParallelism(), '')}\n`);
+    assert.match(r.stderr, /TTU_TEST_FILES is .* ignored/);
+  }
 });
 
 test('test runs started while one is going wait their turn, say so, and run one after the other', { skip: !hasFlock && 'no flock on this machine' }, async () => {
