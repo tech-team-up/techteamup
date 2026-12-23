@@ -58,6 +58,9 @@ test('Ask box browser: HTTP 502 recovery, process death, ambiguous create, cance
     await page.click('form.ask .send');
     return (await (await response).json()).id;
   };
+  // The asks' own runs and sessions (each task then has its own).
+  const asked = () => [...runs.keys()].filter((k) => k.startsWith('ask-')).length;
+  const talks = () => [...sessions.keys()].filter((k) => k.startsWith('ttu-ask-')).length;
   const row = (id) => db.prepare('SELECT * FROM asks WHERE id = ?').get(id);
   const text = 'TEST recovery\nOwner text must remain exact.';
   const id = await submit(text);
@@ -67,16 +70,16 @@ test('Ask box browser: HTTP 502 recovery, process death, ambiguous create, cance
   assert.equal(await page.locator('.ask-msg.is-failed').count(), 0);
   await kill(); mode = 'up'; await launch();
   await until(() => row(id).status === 'done', 5000);
-  await page.waitForSelector('.ask-msg.is-answer', { timeout: 15000 });
-  assert.equal(row(id).text, text); assert.equal(runs.size, 1); assert.equal([...runs.values()][0].input, text);
-  assert.equal(sessions.size, 1);
+  await page.waitForSelector('.ask-msg.is-task a[data-task="SYS-1"]', { timeout: 15000 });
+  assert.equal(row(id).text, text); assert.equal(asked(), 1); assert.equal([...runs.values()][0].input, text);
+  assert.equal(talks(), 1);
 
   mode = 'ambiguous'; const uncertain = await submit('TEST ambiguous create');
   await until(() => mode === 'down'); await tick(50);
   assert.equal(row(uncertain).status, 'running');
-  const size = sessions.size; await kill(); mode = 'up'; await launch();
+  const size = talks(); await kill(); mode = 'up'; await launch();
   await until(() => row(uncertain).status === 'done', 5000);
-  assert.equal(sessions.size, size); assert.equal(runs.size, 2);
+  assert.equal(talks(), size); assert.equal(asked(), 2);
 
   mode = 'down'; const cancel = await submit('TEST cancel outage');
   await tick(100);
@@ -84,13 +87,14 @@ test('Ask box browser: HTTP 502 recovery, process death, ambiguous create, cance
   await card.locator('.ask-cancel').click();
   await until(() => row(cancel).status === 'cancelled');
   mode = 'up'; await kill(); await launch(); await tick(100);
-  assert.equal(runs.size, 2); assert.equal(row(cancel).status, 'cancelled');
+  assert.equal(asked(), 2); assert.equal(row(cancel).status, 'cancelled');
 
   mode = 'start-down'; const start = await submit('TEST start outage'); await tick(500);
   assert.equal(row(start).status, 'running'); mode = 'up';
-  await until(() => row(start).status === 'done', 5000); assert.equal(runs.size, 3);
+  await until(() => row(start).status === 'done', 5000); assert.equal(asked(), 3);
   mode = 'bad'; const bad = await submit('TEST permanent refusal');
-  await until(() => row(bad).status === 'failed');
-  assert.equal(runs.size, 3);
-  console.log(JSON.stringify({ proof: 'real form + HTTP stub + SIGKILL restart', asks: 5, completed: 3, cancelled: 1, permanentFailure: 1, sessions: sessions.size, uniqueRuns: runs.size }));
+  await until(() => row(bad).status === 'done');
+  assert.equal(db.prepare('SELECT request FROM tasks WHERE ref = ?').get(row(bad).ref).request, 'TEST permanent refusal', 'refused for good: the words are a task all the same');
+  assert.equal(asked(), 3);
+  console.log(JSON.stringify({ proof: 'real form + HTTP stub + SIGKILL restart', asks: 5, completed: 3, cancelled: 1, refusedButKept: 1, sessions: talks(), uniqueRuns: asked() }));
 });

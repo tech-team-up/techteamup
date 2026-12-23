@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isUnreachable } from './agents/shared.js';
-import { askThread, getTask, tagList } from './db.js';
+import { getTask, tagList } from './db.js';
 import { listProjects } from './projects.js';
 import { names } from './names.js';
 import { installRules, withImages } from './tasks.js';
@@ -15,37 +15,36 @@ import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, runFailure } from '.
 import { isNoAiAccount } from './aiready.js';
 
 
-// "Ask the assistant anything" on home: an intake run in its own Hermes session. It is tasks only:
-// everything asked becomes a new task, or goes into the existing task it belongs to (task_message
-// with ask=, which reopens a finished one), and the page then opens that task. There is no
-// quick-answer lane; an intake that answers anyway (a model slip) still has its reply shown, kept
-// and searchable.
-// Nothing typed is ever lost: when the intake can't take it (the agent has no AI account, or its run
-// failed), the app files the words as a task itself (tasks.fileAsk). With no AI account the task
-// waits for one, saying so plainly, and starts by itself once one is connected (aiready.js).
+// "Ask the assistant anything" on home. It is tasks only, and nobody waits for it: sending makes the
+// task there and then (tasks.holdAsk) and the page shows a link to it. An intake run in its own Hermes
+// session then works out, in the background, where it belongs: it files that same task under its
+// workspace, project, title and brief (task_create with ask=), or puts the words into the existing
+// task they continue (task_message with ask=, which reopens a finished one), and the link leads there.
+// There is no quick-answer lane.
+// Nothing typed is ever lost: when the intake can't take it (the agent has no AI account, its run
+// failed, or it replied without filing anything), the app files the task itself (tasks.fileAsk). With
+// no AI account the task waits for one, saying so plainly, and starts by itself once one is connected
+// (aiready.js).
 // Files sent with the ask are shown to the intake, then go to the task it files: they show
 // with the request and the task's first run gets them (images inline).
 //
 // Asks live in the database (table asks), not in memory: the Hermes run carries on while the
 // app restarts for a release, so on start-up every ask still going is picked up again and ends
-// in its true outcome (the task it filed or the answer), and the page can always look it up.
+// in its true outcome (the task it became), and the page can always look it up.
 // They are kept for good (only a cancelled one is forgotten): every ask, and any answer one got,
 // stays findable in search and on the Asks page (/asks/<id> opens one conversation).
 //
 // The owner can cancel an ask while it is going (a typo, a change of mind): its run is stopped
-// and the ask ends as cancelled, so it is never picked up again. If the intake had already filed
-// a task before the stop landed, the cancel says so (that task is real and stays).
+// and the ask ends as cancelled with its task gone, so it is never picked up again. If the intake had
+// already filed it before the stop landed, the cancel says so (that task is real and stays).
 
 // asker: a member who asked (null: the owner or another admin). Their words are never called the
 // owner's, and big picture (strategy, an admin's) is neither shown nor recorded for them.
-export function intakeInstructions(baseUrl, { files = false, strategies = [], askId = null, catalogue = '', reply = false, asker = null } = {}) {
+export function intakeInstructions(baseUrl, { files = false, strategies = [], askId = null, catalogue = '', asker = null } = {}) {
   const { owner, assistant } = names;
   const who = asker || owner;
   return [
     asker ? `${asker}, a member of the team (not ${owner}), typed this into the "Ask ${assistant} anything" box in TechTeamUp.` : `${owner} typed this into the "Ask ${assistant} anything" box in TechTeamUp.`,
-    reply
-      ? `It is ${who}'s reply to your last answer in this conversation (above): it continues that exchange, so read it in that light. TechTeamUp puts the earlier question(s) and answer(s) into the task word for word, so the brief need only say what to do now with any context that is not in them.`
-      : '',
     `The Ask box is tasks only: everything typed here becomes a task, or goes into the existing task it belongs to. Never answer it here, however quick the question: a quick question is a task too, and the answer is given in that task. Do not do the work here; it runs in the task.`,
     `A new task: file it straight away with ONE call to the TechTeamUp task_create tool (through tool_call when it is deferred; you do not need tool_describe, tags_list or projects_list first: its arguments and the current brands, types of work and projects are below). Arguments: brand (one brand below), tags (1-2 types of work below; any client, event or site goes in project), project (one of that brand's projects below, a new name for a new client, event, site or ongoing responsibility, or leave out for a one-off), title (short), brief (the full request with any context needed), request (${who}'s words exactly), start=${files ? 'false' : 'true'}${askId ? `, ask="${askId}"` : ''}. Reuse these names exactly; only call tags_list or projects_list if you genuinely need more detail than this. Then reply with just the task ref, e.g. SC-14.`,
     files
@@ -121,8 +120,8 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   // One ask as the Asks page shows it.
   const card = (a) => {
     const n = JSON.parse(a.files || '[]').length;
-    const ref = a.ref || a.filed_ref || null;
-    const state = a.status === 'running' ? 'waiting' : a.status === 'failed' ? 'failed' : a.answer ? 'answer' : ref ? 'filed' : 'failed';
+    const ref = a.ref || a.filed_ref || tasks?.askTask?.(a.id)?.ref || null;
+    const state = a.status === 'running' && !ref ? 'waiting' : a.status === 'failed' ? 'failed' : a.answer ? 'answer' : ref ? 'filed' : 'failed';
     return { id: a.id, text: a.text || '', label: n ? (n === 1 ? '1 file' : `${n} files`) : '', started: a.started, ended: a.ended_at || null, thread: a.session_id || a.id, state, answer: a.answer || null, ref, title: a.title || null, error: a.error || null };
   };
   const finish = (ask, fields) => save(ask.id, { ...fields, ended_at: Date.now() });
@@ -219,7 +218,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     } catch {
       // unreadable: made afresh
     }
-    const rules = was?.key === key && typeof was.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member && !(teamsOn(db) && isOwner(db, member.id) && placeOf(ask) && ownersOnly(db, member.id, placeOf(ask))) ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member, agent, place: placeOf(ask) }), reply: !!ask.parent_id, asker: member?.label || null }), installRules({ people: { worker: { agent } } }), limitedRunRules(db, agent, names.owner), member ? (placeOf(ask) ? teamRunRules(db, ask.runKey.token, member, placeOf(ask)) : memberRunRules(ask.runKey.token, member.label, names.owner)) : ''].filter(Boolean).join('\n');
+    const rules = was?.key === key && typeof was.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member && !(teamsOn(db) && isOwner(db, member.id) && placeOf(ask) && ownersOnly(db, member.id, placeOf(ask))) ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member, agent, place: placeOf(ask) }), asker: member?.label || null }), installRules({ people: { worker: { agent } } }), limitedRunRules(db, agent, names.owner), member ? (placeOf(ask) ? teamRunRules(db, ask.runKey.token, member, placeOf(ask)) : memberRunRules(ask.runKey.token, member.label, names.owner)) : ''].filter(Boolean).join('\n');
     if (!member) {
       ask.sent_rules = JSON.stringify({ key, rules });
       save(ask.id, { sent_rules: ask.sent_rules });
@@ -344,13 +343,10 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
         const ref = findFiledRef(db, r.output, ask.started) || filedRef(ask.id);
         if (ref) {
           // Keep the owner's own words on the task so it opens with "Your request".
-          if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
-          keepThread(ask, ref);
-          save(ask.id, { ref });
-          if (att) await handOver(ref, ask, att);
-          finish(ask, { status: 'done', title: getTask(db, ref)?.title || '' });
+          await settle(ask, ref, att);
         } else {
-          finish(ask, { status: 'done', answer: String(r.output || '').trim() || `${askAgent(ask).name} had nothing to add.` });
+          log.log(`ask ${ask.id}: the intake replied without filing it; filing it as it was typed`);
+          await fileItself(ask, att, false);
         }
         return;
       }
@@ -375,14 +371,12 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
         const filed = await filedBefore(ask).catch(() => null);
         if (stopped || ask.cancelled) return;
         if (filed) {
-          if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, filed);
-          keepThread(ask, filed);
-          save(ask.id, { ref: filed });
-          if (att) await handOver(filed, ask, att);
-          finish(ask, { status: 'done', title: getTask(db, filed)?.title || '' });
+          await settle(ask, filed, att);
         } else await fileItself(ask, att, noAi);
       } catch (e2) {
         log.error(`ask ${ask.id}: filing it as a task failed too: ${e2.message}`);
+        const kept = tasks?.keepAsk?.(ask.id, e2.message);
+        if (kept) return finish(ask, { status: 'done', ref: kept, title: getTask(db, kept)?.title || '' });
         const name = who?.name || 'No agent';
         finish(ask, { status: 'failed', error: noAi ? `${name} has no AI account connected yet, and this couldn't be kept as a task (${e2.message}).` : `${name} couldn't take this, and it couldn't be kept as a task (${e2.message}).` });
       }
@@ -394,24 +388,24 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  // A reply that became a task: the task shows the exchange it continued (tasks.js linkAsk does
-  // this, and the brief, when the intake files with ask=; this covers a task found from its reply).
-  const keepThread = (ask, ref) => {
-    if (!ask.parent_id) return;
-    const thread = askThread(db, ask.parent_id);
-    if (thread.length) db.prepare('UPDATE tasks SET request_thread = ? WHERE ref = ? AND request_thread IS NULL').run(JSON.stringify(thread), ref);
-  };
+  // The task the words ended up in: it keeps them as its request, and gets the files.
+  async function settle(ask, ref, att) {
+    if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
+    save(ask.id, { ref });
+    tasks?.landAsk?.(ask.id, ref); // an intake that filed a task without naming the ask
+    if (att) await handOver(ref, ask, att);
+    finish(ask, { status: 'done', title: getTask(db, ref)?.title || '' });
+  }
   // The task this ask's intake filed with task_create(ask=...), known the moment it was filed.
   const filedRef = (id) => db.prepare('SELECT filed_ref FROM asks WHERE id = ?').get(id)?.filed_ref || null;
 
-  // The app files the ask itself (tasks.fileAsk) when the intake can't: no AI account (it waits
-  // for one) or the intake failed (it starts). Files go with it: shown with the request, and given
+  // The app files the ask itself (tasks.fileAsk) when the intake didn't: no AI account (it waits
+  // for one), or the intake failed or filed nothing (it starts). Files go with it: shown with the request, and given
   // to its first run (with no account, listed in its brief for when it starts).
   async function fileItself(ask, att, noAi) {
     if (!tasks?.fileAsk) throw new Error('no task service to file it in');
     const ref = await tasks.fileAsk({ text: ask.text, userId: ask.user_id, place: placeOf(ask), askId: ask.id, noAi, start: !att, extra: noAi && att?.text ? att.text : '' });
     if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
-    keepThread(ask, ref);
     save(ask.id, { ref });
     if (att && !noAi) await handOver(ref, ask, att);
     else if (att) claim(ask.files, getTask(db, ref).id, 'request');
@@ -436,6 +430,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     const ask = live.get(row.id) || row;
     ask.cancelled = true;
     finish(ask, { status: 'cancelled' });
+    tasks?.dropAsk?.(ask.id);
     // Still waiting for a run slot: it never started, so ending the wait is the whole cancel.
     ask.abort?.abort();
     // The run may be starting this moment: wait briefly for its id so it can be stopped.
@@ -448,7 +443,6 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     const ref = await filedBefore(ask);
     if (ref) {
       if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
-      keepThread(ask, ref);
       finish(ask, { status: 'done', ref, title: getTask(db, ref)?.title || '' });
       log.log(`ask cancelled after it filed ${ref}`);
     }
@@ -456,28 +450,29 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   }
 
   const api = {
-    // replyTo: the ask whose answer this replies to. The reply runs in that ask's session, so the
-    // assistant has the whole exchange, and a task it files carries the exchange (askThread).
-    start(text, { files = [], replyTo = null, id = null, userId = null, team = null, own = null } = {}) {
+    // The words are saved with their task (tasks.holdAsk) before this returns; the rest is background.
+    // id: chosen by the caller, so the same send twice is one ask.
+    start(text, { files = [], id = null, userId = null, team = null, own = null } = {}) {
       const body = String(text || '').trim();
       if (!body && !files.length) throw new Error('text is required.');
-      let parent = null;
-      if (replyTo) {
-        parent = db.prepare('SELECT id, session_id, status, answer, team_id, own, user_id FROM asks WHERE id = ?').get(String(replyTo));
-        if (!parent || !parent.session_id || parent.status !== 'done' || !parent.answer) throw Object.assign(new Error('That answer can no longer be replied to. Ask again in the box.'), { status: 404 });
-        // One turn at a time in a conversation: a reply already going in it answers first.
-        if (db.prepare("SELECT 1 FROM asks WHERE session_id = ? AND status = 'running'").get(parent.session_id)) throw Object.assign(new Error(`${askAgent(parent).name} is still answering your last reply.`), { status: 409 });
-      }
+      if (id && db.prepare('SELECT 1 FROM asks WHERE id = ?').get(String(id))) return String(id);
       // Only cancelled asks are ever forgotten (the owner withdrew them). Every question and its
       // answer stays: the Asks page and search find it long after its card was closed.
       db.prepare("DELETE FROM asks WHERE status = 'cancelled' AND started < ?").run(Date.now() - keepMs);
-      // Teams on: who it is for is settled before anything is sent (a reply stays where it was).
-      const at = asksWho(db) ? askPlace(db, userId ?? accountOwnerId(db), parent?.team_id != null ? { team: parent.team_id, own: !!parent.own } : { team, own }) : null;
+      // Teams on: who it is for is settled before anything is sent.
+      const at = asksWho(db) ? askPlace(db, userId ?? accountOwnerId(db), { team, own }) : null;
       if (at && !teamAgent(db, at.team)) throw Object.assign(new Error('That team has its own assistant, which isn\'t set up yet: a company owner does that in Admin settings, Teams.'), { status: 409 });
       if (at && memberOf(db, userId) && !mayUseAgent(db, memberOf(db, userId), askAgent({ user_id: userId, team_id: at.team }).id)) throw Object.assign(new Error("You can't use the assistant: a company owner can allow it in Admin settings, People."), { status: 403 });
-      const ask = { id: id ? String(id) : crypto.randomUUID(), text: body, files, started: Date.now(), status: 'running', session_id: parent?.session_id || null, run_id: null, parent_id: parent?.id || null, user_id: userId, team_id: at?.team ?? null, own: at ? (at.own ? 1 : 0) : null };
+      const ask = { id: id ? String(id) : crypto.randomUUID(), text: body, files, started: Date.now(), status: 'running', session_id: null, run_id: null, user_id: userId, team_id: at?.team ?? null, own: at ? (at.own ? 1 : 0) : null };
       // Who asked: the task it files is theirs.
-      db.prepare('INSERT INTO asks (id, text, files, started, status, session_id, parent_id, user_id, team_id, own) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(ask.id, ask.text, JSON.stringify(files), ask.started, ask.status, ask.session_id, ask.parent_id, userId, ask.team_id, ask.own);
+      const taskId = db.transaction(() => {
+        db.prepare('INSERT INTO asks (id, text, files, started, status, user_id, team_id, own) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(ask.id, ask.text, JSON.stringify(files), ask.started, ask.status, userId, ask.team_id, ask.own);
+        return tasks?.holdAsk?.({ id: ask.id, text: ask.text, userId, place: placeOf(ask) }) ?? null;
+      })();
+      if (taskId) {
+        claim(files, taskId, 'request');
+        tasks.changed(taskId);
+      }
       run(ask);
       return ask.id;
     },
@@ -507,15 +502,21 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     get(id) {
       const a = db.prepare('SELECT * FROM asks WHERE id = ?').get(String(id));
       if (!a) return null;
-      // Filed by the intake while its run is still closing: shown as filed at once, so the page
-      // opens the task now rather than after the intake's closing reply.
-      if (a.status === 'running' && (a.filed_ref || a.ref)) {
-        const ref = a.filed_ref || a.ref;
-        return { status: 'filed', ref, title: a.title || getTask(db, ref)?.title || null, answer: null, error: null };
-      }
-      // A filed task normally has no answer; one that has (big picture recorded too) is shown as
-      // an answer, with the task linked in it.
-      return { status: a.status, ref: (!a.answer && a.ref) || null, title: a.title || null, answer: a.answer || null, ...(a.answer && a.ref ? { task: a.ref } : {}), error: a.error || null, ...(a.status === 'running' && a.note ? { note: a.note } : {}) };
+      // Its task: the one made when it was sent, then the one it was filed as or went into.
+      const ref = a.filed_ref || a.ref || tasks?.askTask?.(a.id)?.ref || null;
+      const task = ref ? getTask(db, ref) : null;
+      // Filed by the intake while its run is still closing: shown as filed at once.
+      const status = a.status === 'running' && (a.filed_ref || a.ref) ? 'filed' : a.status;
+      return {
+        status,
+        ref: (!a.answer && ref) || null,
+        title: task?.title || a.title || null,
+        answer: a.answer || null,
+        error: a.error || null,
+        // The words went into a task that was there before them.
+        ...(task && task.created_at < a.started ? { joined: true } : {}),
+        ...(status === 'running' && a.note ? { note: a.note } : {}),
+      };
     },
     cancel,
     // Every conversation in the Ask box, newest first (the Asks page): `limit` conversations, each

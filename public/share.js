@@ -250,10 +250,10 @@ async function init() {
     if (left) return;
     left = true;
     if (out.ask) {
-      // The inbox shows the ask's card, read and filed as one sent from the Ask box.
+      // The inbox shows the ask's card, linking to its task, as for one sent from the Ask box.
       try {
         const keep = JSON.parse(localStorage.getItem('asks') || '[]');
-        keep.push({ id: out.ask, text: rec.text || '', label: rec.files.length === 1 ? rec.files[0].name : rec.files.length ? `${rec.files.length} files` : '', started: Date.now(), thread: `share-${rec.id}` });
+        keep.push({ id: out.ask, text: rec.text || '', label: rec.files.length === 1 ? rec.files[0].name : rec.files.length ? `${rec.files.length} files` : '', started: Date.now(), state: 'task' });
         localStorage.setItem('asks', JSON.stringify(keep));
       } catch {
         // the ask is filed all the same; it shows in the list once it is a task

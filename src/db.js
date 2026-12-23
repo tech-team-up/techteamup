@@ -491,11 +491,16 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   addColumn('tasks', 'line_key', 'REAL');
   // The Ask box ask whose intake filed a task, as soon as task_create(ask=...) files it (ask.js).
   addColumn('asks', 'filed_ref', 'TEXT');
-  // A reply in the Ask box: the ask whose answer it replies to (it runs in that ask's session).
   // Teams on: the team chosen for an ask, and whether it is private (teams.js askPlace).
   addColumn('asks', 'team_id', 'INTEGER');
   addColumn('asks', 'own', 'INTEGER');
-  addColumn('asks', 'parent_id', 'TEXT');
+  // A task made the moment its words were sent from the Ask box, while the intake works out where it
+  // belongs: that ask's id (tasks.js holdAsk). NULL once it is filed.
+  addColumn('tasks', 'sorting', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS tasks_sorting ON tasks(sorting) WHERE sorting IS NOT NULL');
+  // The ref such a task had until it was filed, and the task it is now, so its link keeps working.
+  db.exec('CREATE TABLE IF NOT EXISTS moved_refs (ref TEXT PRIMARY KEY COLLATE NOCASE, task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE)');
+  db.exec('CREATE INDEX IF NOT EXISTS moved_refs_task ON moved_refs(task_id)');
   // Shown on the Ask card while it waits for Claude (rate-limited).
   addColumn('asks', 'note', 'TEXT');
   // The rules an ask's start was last sent with, {key, rules} (ask.js startAsk): a start resumed
@@ -823,7 +828,8 @@ function newBrandKey(db, name) {
   let base = (words.length > 1 ? words.map((w) => w[0]).join('') : words[0] || 'B').slice(0, 4);
   if (base.length < 2) base = (words[0] || 'BR').slice(0, 3);
   let key = base;
-  for (let i = 2; db.prepare('SELECT 1 FROM brands WHERE key = ?').get(key); i++) key = `${base.slice(0, 3)}${i}`;
+  // ASK is the Ask box's own, for a task not yet filed in a workspace (tasks.js holdAsk).
+  for (let i = 2; key === 'ASK' || db.prepare('SELECT 1 FROM brands WHERE key = ?').get(key); i++) key = `${base.slice(0, 3)}${i}`;
   return key;
 }
 
@@ -1195,25 +1201,6 @@ export function needsCounts(db, user = viewer()) {
   return { total: total + urgent, urgent, byTag: Object.fromEntries(rows.map((r) => [r.slug, r.n])) };
 }
 
-// The exchange a reply in the Ask box continues: every earlier question and answer in its
-// thread, oldest first, as [{who: 'owner'|'assistant', text}]. Empty for a first ask.
-export function askThread(db, id) {
-  const out = [];
-  const seen = new Set();
-  let a = id ? db.prepare('SELECT id, text, answer, parent_id FROM asks WHERE id = ?').get(String(id)) : null;
-  while (a && !seen.has(a.id)) {
-    seen.add(a.id);
-    out.unshift(...[a.text && { who: 'owner', text: a.text }, a.answer && { who: 'assistant', text: a.answer }].filter(Boolean));
-    a = a.parent_id ? db.prepare('SELECT id, text, answer, parent_id FROM asks WHERE id = ?').get(a.parent_id) : null;
-  }
-  return out;
-}
-
-// The earlier exchange written out for a brief, word for word.
-export function threadText(thread, { owner, assistant }) {
-  return thread.map((m) => `${m.who === 'owner' ? owner : assistant}: ${m.text}`).join('\n\n');
-}
-
 // With the task's standing approvals (grants.js), so the task page can show them.
 const withGrants = (db, t) => (t ? Object.assign(t, { grants: activeGrants(db, t.id) }) : t);
 
@@ -1242,7 +1229,12 @@ function setupTaskText(db) {
 }
 
 export function getTask(db, ref) {
-  return withGrants(db, withTags(db.prepare(`${TASK_SELECT} WHERE t.ref = ? COLLATE NOCASE`).get(String(ref || '').trim())));
+  const r = String(ref || '').trim();
+  const row = db.prepare(`${TASK_SELECT} WHERE t.ref = ? COLLATE NOCASE`).get(r);
+  if (row) return withGrants(db, withTags(row));
+  // The ref it had while the Ask box was still filing it.
+  const moved = r && db.prepare('SELECT task_id FROM moved_refs WHERE ref = ?').get(r);
+  return moved ? getTaskById(db, moved.task_id) : withGrants(db, withTags(undefined));
 }
 
 // Just a task's title by ref, for turning refs in text into titles (views.js noRefs). It runs for

@@ -11,9 +11,9 @@ import Database from 'better-sqlite3';
 import { chromium } from 'playwright-core';
 import { until } from './helpers.js';
 
-// The Ask box is tasks only, through the real page and server: a quick question becomes a task that
-// opens, words about an existing task go into it (reopening it), and an answer from before is still
-// found by search and opens on the Asks page.
+// The Ask box is tasks only, through the real page and server: a quick question becomes a task, words
+// about an existing task go into it (reopening it), the card links to each, and an answer from before is
+// still found by search and opens on the Asks page.
 test('Ask box tasks only: a new task, an existing task revived, and old answers found by search', { timeout: 90000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ask-tasks-only-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -82,22 +82,23 @@ test('Ask box tasks only: a new task, an existing task revived, and old answers 
     await page.click('form.ask .send');
   };
 
-  // 1. A quick question is a task: the card goes and the task opens beside the list.
+  // 1. A quick question is a task, and its card links to it.
   await send(desk, 'The first shop had no big kite. Where else in town?');
   const kite = await (async () => { let r; await until(() => (r = db.prepare("SELECT ref FROM tasks WHERE title = 'Where to buy a big kite'").get()), 20000); return r.ref; })();
-  // It opens beside the list, or (not on the tab on show) its card links to it.
-  const opened = (ref) => desk.waitForFunction((r) => document.querySelector(`#detail [data-task-root][data-ref="${r}"]`) || [...document.querySelectorAll('.ask-out .ask-msg a[data-task]')].some((a) => a.dataset.task === r), ref, { timeout: 15000 });
-  await opened(kite);
-  assert.equal(await desk.locator('.ask-out .ask-msg.is-answer').count(), 0);
+  const linked = async (ref) => {
+    await desk.waitForSelector(`.ask-out .ask-open[data-task="${ref}"]`, { timeout: 15000 });
+    assert.equal(await desk.locator('#detail [data-task-root]').count(), 0, 'nothing opens by itself');
+  };
+  await linked(kite);
   assert.equal(db.prepare("SELECT answer FROM asks WHERE text LIKE 'The first shop%'").get().answer, null, 'no quick answer');
 
-  // 2. Words about an existing, finished task go into it and revive it; the ask opens it.
+  // 2. Words about an existing, finished task go into it and revive it; the card links to it.
   await send(desk, 'The banner reprint needs the new logo too');
   await until(() => db.prepare("SELECT 1 FROM asks WHERE text LIKE 'The banner reprint%' AND status = 'done'").get(), 20000);
   assert.equal(db.prepare("SELECT ref FROM asks WHERE text LIKE 'The banner reprint%'").get().ref, existing);
   assert.notEqual(db.prepare('SELECT status FROM tasks WHERE ref = ?').get(existing).status, 'done', 'the finished task is revived');
-  await opened(existing);
-  assert.equal(await desk.locator('.ask-out .ask-msg.is-answer').count(), 0);
+  await linked(existing);
+  assert.match(await desk.locator('.ask-out .ask-msg').last().innerText(), /Added to Banner reprint/);
   assert.equal(db.prepare('SELECT count(*) n FROM tasks').get().n, 2, 'no extra task was made');
 
   // 3. The old answer: search finds it and opens its conversation, on a computer and on a phone.

@@ -21,7 +21,7 @@ const ASSISTANT = document.documentElement.dataset.assistant || 'Assistant';
 
 export function initTask(root) {
   initCall(root);
-  const ref = root.dataset.ref;
+  let ref = root.dataset.ref;
   const part = (name) => root.querySelector(`[data-part="${name}"]`);
   const top = part('top');
   const thread = part('thread');
@@ -428,6 +428,24 @@ export function initTask(root) {
     return refreshing;
   }
 
+  // The task was on screen while the Ask box was still filing it. Filed: it is this same task under
+  // its own ref, so the page carries on. Put into another task (other): that one opens, with anything
+  // being written here. Taken back (no ref): there is nothing to show.
+  function moved({ ref: to, title, other }) {
+    const from = ref;
+    if (to === from) return; // heard again as the stream reconnected
+    if (to) composer?.rekey(`draft:${to}`);
+    if (other) return void document.dispatchEvent(new CustomEvent('open-task', { detail: { ref: to } }));
+    if (to) {
+      ref = to;
+      root.dataset.ref = to;
+      if (form) form.action = `/t/${encodeURIComponent(to)}/message`;
+      for (const el of root.querySelectorAll('[data-upload]')) el.dataset.upload = `/t/${encodeURIComponent(to)}/upload`;
+      Promise.resolve(refreshing).then(refresh);
+    }
+    document.dispatchEvent(new CustomEvent('task-moved', { detail: { from, to: to || '', title } }));
+  }
+
   let connected = 0;
   const es = liveStream(`/t/${encodeURIComponent(ref)}/live`);
   es.onmessage = (m) => {
@@ -463,6 +481,8 @@ export function initTask(root) {
       Promise.resolve(refreshing).then(refresh);
     } else if (msg.type === 'event') {
       keepDown(() => onEvent(msg.ev));
+    } else if (msg.type === 'moved') {
+      moved(msg);
     } else if (msg.type === 'run_end') {
       runSince = 0;
       // A refresh already in flight may predate the end; refresh again after it.

@@ -1328,7 +1328,6 @@ export function laterHtml(items = []) {
 export function askBox() {
   return `<div class="ask-wrap"><div class="ask-out" aria-live="polite"></div>
   <form class="ask" method="post" action="/ask">
-    <div class="ask-to" hidden><span class="ask-to-l">Replying to <b></b></span><button type="button" class="ask-to-x" aria-label="Stop replying">×</button></div>
     <div class="attach-list" data-viewer-scope hidden></div>
     ${viewer()?.teams?.ask() || ''}<label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/ask/upload"></label>
     <textarea name="text" rows="1" placeholder="${names.several ? 'Ask anything…' : `Ask ${esc(names.assistant)} anything…`}" aria-label="${names.several ? 'Ask anything' : `Ask ${esc(names.assistant)} anything`}" autocomplete="off"></textarea>
@@ -1832,7 +1831,10 @@ function earlierChecksEntry(ref, w, ts) {
 // " · 18:05" after a one-line row's words.
 const sep = (ms) => (ms ? ` · ${timeTag(ms, { cls: 'tm' })}` : '');
 
-// The exchange a task filed from an Ask box reply continued (tasks.request_thread).
+// Under the request of a task the Ask box is still filing: what is happening to it.
+export const sortingHtml = (line) => `<li class="t-sys t-note"><i class="spin"></i> ${esc(line)}</li>`;
+
+// The exchange a task filed from an Ask box reply continued, when the box had replies (tasks.request_thread).
 function parseThread(t) {
   if (Array.isArray(t)) return t;
   try {

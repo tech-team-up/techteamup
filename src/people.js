@@ -456,7 +456,8 @@ export function scopeFor(db, user) {
   // Chats (the Group chat, workspace, project, routine and process chats) are an admin's: never a
   // member's, whichever workspace they carry.
   return {
-    sql: `(t.status IS NOT 'chat' AND (t.brand_id IN (SELECT CAST(value AS INTEGER) FROM access WHERE user_id = ? AND kind = 'workspace')
+    // A task the Ask box is still filing has no workspace of its own yet: only its owner sees it.
+    sql: `(t.status IS NOT 'chat' AND ((t.sorting IS NULL AND t.brand_id IN (SELECT CAST(value AS INTEGER) FROM access WHERE user_id = ? AND kind = 'workspace'))
       OR t.owner_id = ? OR t.worker = ? OR EXISTS (SELECT 1 FROM task_watchers w WHERE w.task_id = t.id AND w.user_id = ?)
       OR ${viaProcess('t.task_type_id', id)} OR ${viaProcess('t.ref', id)}))`,
     args: [id, id, `user:${id}`, id],

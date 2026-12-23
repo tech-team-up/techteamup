@@ -56,10 +56,10 @@ document.addEventListener('click', (e) => {
   sel.focus();
 });
 
-// Nothing is sent before it is known who it is for (a reply stays where its conversation is).
+// Nothing is sent before it is known who it is for.
 const waits = () => {
   const d = $('form.ask .tm-to');
-  return d && !('chosen' in d.dataset) && $('form.ask .ask-to')?.hidden !== false ? d : null;
+  return d && !('chosen' in d.dataset) ? d : null;
 };
 document.addEventListener('submit', (e) => {
   if (!e.target.matches?.('form.ask')) return;

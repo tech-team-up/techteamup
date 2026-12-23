@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS urgent_asks (
   doing TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS urgent_open ON urgent_asks(status, expires_at);
+CREATE INDEX IF NOT EXISTS urgent_task ON urgent_asks(task_id);
 `;
 
 export const KINDS = ['code', 'confirm'];

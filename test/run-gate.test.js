@@ -39,19 +39,20 @@ function fakeApi({ full = () => false, answer = 'Tuesday.' } = {}) {
   return { fetchImpl, posts, seen };
 }
 
-test('an owner ask is not lost when Hermes stays full past the old retry budget: it waits and is answered', { timeout: 5000 }, async () => {
+test('an owner ask is not lost when Hermes stays full past the old retry budget: it waits and is taken', { timeout: 5000 }, async () => {
   const db = openDb(':memory:');
   importSeed(db, seed);
   let refusals = 12; // more than the old five retries
   const api = fakeApi({ full: () => refusals-- > 0 });
   const adapter = createHermes({ url: 'http://hermes.test', key: 'k', fetchImpl: api.fetchImpl, log: quiet, ...FAST });
   const errors = [];
-  const ask = createAsk({ db, adapter, baseUrl: 'https://app.test', log: { log() {}, error: (m) => errors.push(m) }, pollMs: 5 });
+  const filed = [];
+  const ask = createAsk({ db, adapter, tasks: { fileAsk: async (a) => (filed.push(a.text), 'SC-1') }, baseUrl: 'https://app.test', log: { log() {}, error: (m) => errors.push(m) }, pollMs: 5 });
   const id = ask.start('What day is it?');
   assert.equal(ask.get(id).status, 'running');
   await until(() => ask.get(id).status !== 'running', 4000);
   assert.equal(ask.get(id).status, 'done');
-  assert.equal(ask.get(id).answer, 'Tuesday.');
+  assert.deepEqual(filed, ['What day is it?']);
   assert.deepEqual(errors, []);
 });
 

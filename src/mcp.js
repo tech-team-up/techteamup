@@ -248,6 +248,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
   server.registerTool = (name, cfg, handler) =>
     (limited && !LIMITED_TOOLS.has(name)) ? null : register(name, { ...cfg, inputSchema: { ...(cfg.inputSchema || {}), run: RUN_ARG } }, async (args = {}, extra) => {
       const { run, ...rest } = args || {};
+      // The owner's words, made a task a moment ago and not yet filed (tasks.js holdAsk): it gets its
+      // place and ref from the Ask box's own run, so no tool works on it before then.
+      if (typeof rest.ref === 'string' && getTask(db, rest.ref)?.sorting) return fail(new Error(`${rest.ref} was just typed in the Ask box and is still being filed: it gets its own ref in a moment. Nothing was done.`));
       let scope = bearerScope;
       if (run != null && run !== '') {
         const s = runKey(run);
@@ -694,7 +697,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
     const viewer = extra?.scope ? person(db, extra.scope.userId) : null;
     // A limited agent's list is drawn from its own workspaces, not cut from everyone's newest 50.
     const args = { ...taskListArgs(db, a), ...(extra?.agent ? { scope: agentScopeFor(db, extra.agent) } : {}) };
-    return withTests(true, () => listTasks(db, args).filter((t) => (!extra?.common || commonSees(db, t.id)) && (!viewer || (teamsOn(db) ? runSees(db, viewer.id, runAt(extra.scope), t.id) : canSee(db, viewer, t))) && (!extra?.agent || agentCanSee(db, extra.agent, t))).map((t) => tasks.publicTask(t)));
+    return withTests(true, () => listTasks(db, args).filter((t) => !t.sorting && (!extra?.common || commonSees(db, t.id)) && (!viewer || (teamsOn(db) ? runSees(db, viewer.id, runAt(extra.scope), t.id) : canSee(db, viewer, t))) && (!extra?.agent || agentCanSee(db, extra.agent, t))).map((t) => tasks.publicTask(t)));
   }));
 
   server.registerTool('task_type_set', {

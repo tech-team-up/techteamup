@@ -140,9 +140,9 @@ test('an ask whose intake run Hermes lost is asked again in the same session, ne
   assert.deepEqual(adapter.resolved.map((r) => r.id), ['run_1']);
   assert.equal(adapter.runs[1].sessionId, adapter.runs[0].sessionId);
   assert.equal(ask.get(id).status, 'running');
-  adapter.status.run_2 = { status: 'completed', output: 'Monday.' };
+  adapter.status.run_2 = { status: 'completed', output: (await tasks.create({ brand: 'SC', title: 'Filed', brief: 'b', start: false, ask: id })).ref };
   await until(() => ask.get(id)?.status === 'done');
-  assert.equal(ask.get(id).answer, 'Monday.');
+  assert.equal(ask.get(id).ref, 'SC-1');
 });
 
 // When Hermes restarts while an Ask is being answered, it ends the going turn as 'cancelled' (no
@@ -166,9 +166,9 @@ test('an ask whose run a Hermes restart cancelled is asked again, never failed',
   assert.equal(ask.get(id).status, 'running', 'the restart does not fail the ask');
   assert.equal(adapter.runs[1].sessionId, adapter.runs[0].sessionId, 'asked again in the same conversation');
   assert.equal(adapter.runs[1].input, adapter.runs[0].input, 'the owner\'s own words go again');
-  adapter.status.run_2 = { status: 'completed', output: 'Done, kept it general.' };
+  adapter.status.run_2 = { status: 'completed', output: (await tasks.create({ brand: 'SC', title: 'Filed', brief: 'b', start: false, ask: id })).ref };
   await until(() => ask.get(id)?.status === 'done');
-  assert.equal(ask.get(id).answer, 'Done, kept it general.');
+  assert.equal(ask.get(id).ref, 'SC-1');
 });
 
 test('an ask whose run a clean shutdown marked interrupted is asked again', async (t) => {
@@ -181,7 +181,7 @@ test('an ask whose run a clean shutdown marked interrupted is asked again', asyn
   adapter.status.run_1 = { status: 'interrupted', error: 'Gateway shutdown interrupted the run.' };
   await until(() => adapter.runs.length === 2 || ask.get(id)?.status !== 'running');
   assert.equal(ask.get(id).status, 'running');
-  adapter.status.run_2 = { status: 'completed', output: 'Done.' };
+  adapter.status.run_2 = { status: 'completed', output: (await tasks.create({ brand: 'SC', title: 'Filed', brief: 'b', start: false, ask: id })).ref };
   await until(() => ask.get(id)?.status === 'done');
 });
 

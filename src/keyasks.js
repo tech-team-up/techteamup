@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS key_asks (
   given_by INTEGER
 );
 CREATE INDEX IF NOT EXISTS key_asks_open ON key_asks(status, task_id);
+CREATE INDEX IF NOT EXISTS key_asks_task ON key_asks(task_id);
 -- One row per agent and key name (agent: the agents table's key, 'main' or 'a<id>').
 CREATE TABLE IF NOT EXISTS agent_keys_held (
   agent TEXT NOT NULL DEFAULT 'main',

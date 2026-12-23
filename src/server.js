@@ -1637,6 +1637,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     kept.push(...v.pastEntries(endedCards(db, task.id), shown, resolve));
     // A project's or workspace's chat: that work's cards in its conversation (chatcards.js).
     if (task.status === 'chat') kept.push(...v.chatEntries(chatCards(db, chatScope(db, task)), taskOptions));
+    if (task.sorting) kept.push({ ts: Date.now(), html: v.sortingHtml(tasks.currentStep(task.id)) });
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
     return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
@@ -1750,6 +1751,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       return out;
     };
     const send = (msg) => res.write(`data: ${JSON.stringify(withHtml(msg))}\n\n`);
+    // Filed or put into another task before this page was listening: it goes there now.
+    if (task.ref.toUpperCase() !== String(req.params.ref).trim().toUpperCase()) send({ type: 'moved', ref: task.ref, title: task.title, other: true });
     const live = tasks.liveEvents(task.id);
     // A run shown from its transcript (partial) is in the thread already: the live area only says it goes.
     if (live?.partial) send({ type: 'replay', runId: live.runId, partial: true, startedAt: live.startedAt || null, events: [] });
@@ -2573,9 +2576,11 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (req.user && !(teamsOn(db) && asksWho(db)) && !mayUseAgent(db, req.user, mainAgent(db).id) && !readyAgents(db, req.user).length) return res.status(403).json({ error: `You can't use ${mainAgent(db).name}: an admin can allow it on the People page.` });
     try {
       const ids = ownUploads(req, Array.isArray(req.body.files) ? req.body.files.filter((x) => typeof x === 'string').slice(0, 20) : []);
-      const replyTo = typeof req.body.reply_to === 'string' && req.body.reply_to ? req.body.reply_to : null;
-      if (replyTo && member() && db.prepare('SELECT user_id FROM asks WHERE id = ?').get(replyTo)?.user_id !== viewerId()) return res.status(404).json({ error: 'That answer can no longer be replied to. Ask again in the box.' });
-      res.json({ id: ask.start(req.body.text, { files: ids, replyTo, userId: req.user?.id ?? null, ...teamAsked(req.body) }) });
+      // The page chooses the id, so words sent again (the answer was lost, or a reload cut it off) are one ask.
+      const id = typeof req.body.id === 'string' && /^[\w-]{16,64}$/.test(req.body.id) ? req.body.id : null;
+      if (id && ask.get(id) && db.prepare('SELECT user_id FROM asks WHERE id = ?').get(id).user_id !== (req.user?.id ?? null)) return res.status(409).json({ error: 'Send that again.' });
+      const got = ask.start(req.body.text, { files: ids, id, userId: req.user?.id ?? null, ...teamAsked(req.body) });
+      res.json({ id: got, ...ask.get(got) });
     } catch (e) {
       res.status(e.status || 400).json({ error: e.message });
     }

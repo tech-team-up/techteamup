@@ -30,10 +30,10 @@ test('ask session-create 502 stays pending and automatically recovers without lo
   unavailable = false;
   await until(() => adapter.runs.length === 1);
   assert.equal(adapter.runs[0].input, text);
-  adapter.status[adapter.runs[0].id] = { status: 'completed', output: 'Recovered' };
+  adapter.status[adapter.runs[0].id] = { status: 'completed', output: (await c.tasks.create({ brand: 'SC', title: 'Filed', brief: 'b', start: false, ask: id })).ref };
   await until(() => ask.get(id).status === 'done');
-  assert.equal(adapter.sessions.length, 1);
-  assert.equal(ask.get(id).answer, 'Recovered');
+  assert.equal(adapter.sessions.filter((s) => /^ttu-ask-/.test(s.id ?? s)).length, 1);
+  assert.equal(getTask(db, ask.get(id).ref).request, text);
 });
 
 test('ask run-start outage retries same key and session; a permanent refusal still keeps the words as a task', async (t) => {

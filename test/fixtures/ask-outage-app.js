@@ -8,6 +8,6 @@ const db = openDb(process.env.TEST_DB);
 importSeed(db, seed);
 const adapter = createHermes({ url: process.env.TEST_HERMES, key: 'test', log: quiet, retryBaseMs: 5 });
 const tasks = createTaskService({ db, adapter, baseUrl: 'http://test', log: quiet, telegram: { send: async () => {} } });
-const ask = createAsk({ db, adapter, baseUrl: 'http://test', log: quiet, pollMs: 10, retryMs: 20 });
+const ask = createAsk({ db, adapter, tasks, baseUrl: 'http://test', log: quiet, pollMs: 10, retryMs: 20 });
 ask.resume();
 const server = createApp({ db, adapter, tasks, ask, log: quiet, mcpToken: 'test' }).listen(Number(process.env.TEST_PORT || 0), '127.0.0.1', () => process.send({ port: server.address().port }));
