@@ -470,9 +470,11 @@ export function wsMarks(tags, { hide = [], skip = null } = {}) {
 // (filterLink, a tag on a task, a /?tags= link), so the menu never fills up with them.
 const menuTags = (all, active) => all.filter((t) => active.includes(t.slug) || (t.kind === 'brand' && t.tasks + t.routines > 0));
 // Every tag to filter by, as its own page. On a computer it sits by the list; on a phone it ends the
-// workspace row. base: the list it filters.
+// workspace row. base: the list it filters. Left out when there is only workspaces to pick (tags: the
+// ones this person sees; a member sees no types of work).
 const filterHref = (base, slugs) => `/tags${tagQuery(slugs)}${slugs.length ? '&' : '?'}from=${encodeURIComponent(base)}`;
-export const filterLink = (active = [], base = '/') => `<a class="filter-link" href="${filterHref(base, active.map((t) => t.slug))}">${I.filter}<span>Filter</span></a>`;
+const canFilter = (tags) => tags.some((t) => t.kind !== 'brand' && t.tasks + t.routines > 0);
+export const filterLink = (tags, active = [], base = '/') => (canFilter(tags) ? `<a class="filter-link" href="${filterHref(base, active.map((t) => t.slug))}">${I.filter}<span>Filter</span></a>` : '');
 
 const swatch = (t) => (t.kind === 'brand' ? mono(t.brand_key || t.name) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`);
 const xMark = '<span class="x" aria-hidden="true">×</span>';
@@ -503,7 +505,7 @@ function chipRow(nav, filter) {
     return `<a href="${withQuery(filter.base, toggled(active, t.slug))}" class="chip k-${esc(t.kind)}${on ? ' on' : ''}"${on ? ` aria-label="Remove the ${esc(t.name)} filter"` : ''}>${t.kind === 'brand' ? workspaceIcon(t.brand_key || t.name, { size: 'sm' }) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`}${esc(t.name)}${count(nav.counts.byTag[t.slug], t.slug)}${on ? xMark : ''}</a>`;
   };
   const ordered = [...shown.filter((t) => active.includes(t.slug)), ...shown.filter((t) => !active.includes(t.slug))];
-  const more = `<a href="${filterHref(filter.base, active)}" class="chip more">${I.filter}Filter</a>`;
+  const more = canFilter(nav.tags) ? `<a href="${filterHref(filter.base, active)}" class="chip more">${I.filter}Filter</a>` : '';
   return `<nav class="chips" aria-label="Filter by tag"><div class="chips-in"><a href="${filter.base}" class="chip${active.length ? '' : ' on'}">All</a>${ordered.map(chip).join('')}${more}</div></nav>`;
 }
 
@@ -2013,7 +2015,7 @@ const routinesHref = (slugs, status) => {
 };
 
 // Grouped by each routine's brand; the other tags show on the row. Tabs above filter by state.
-export function routinesPage({ groups, active = [], status = 'active' }) {
+export function routinesPage({ groups, tags = [], active = [], status = 'active' }) {
   const cur = routineTab(status);
   const slugs = active.map((t) => t.slug);
   const keyed = groups.map((g) => ({ ...g, types: g.types.map((tt) => ({ tt, st: routineState(tt) })) }));
@@ -2028,7 +2030,7 @@ export function routinesPage({ groups, active = [], status = 'active' }) {
     const body = shown.length ? routineGroups(shown, active) : `<p class="empty tab-empty">${active.length ? (k === 'all' ? 'No routines with these tags.' : 'None with these tags.') : empty}</p>`;
     return `<section class="tabpanel" role="tabpanel" id="rpanel-${k}" data-rpanel="${k}" aria-labelledby="rtab-${k}"${k === cur ? '' : ' hidden'}>${body}</section>`;
   }).join('');
-  return `<div class="widepage">${filterBar(active, '/routines')}<div class="head-row"><h1 class="headline">Routines</h1>${filterLink(active, '/routines')}</div>${counts.all ? `<div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Routines by status" data-rtabs>${tabs}</nav></div>${panels}` : `<p class="empty">${active.length ? 'No routines with these tags.' : 'No routines yet.'}</p>`}</div>`;
+  return `<div class="widepage">${filterBar(active, '/routines')}<div class="head-row"><h1 class="headline">Routines</h1>${filterLink(tags, active, '/routines')}</div>${counts.all ? `<div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Routines by status" data-rtabs>${tabs}</nav></div>${panels}` : `<p class="empty">${active.length ? 'No routines with these tags.' : 'No routines yet.'}</p>`}</div>`;
 }
 
 function routineGroups(groups, active) {
@@ -3381,7 +3383,7 @@ const processesHref = (slugs, tab) => {
 
 // The Processes page: the systems map (pillars > functions > processes), the gaps, and the work in
 // no process.
-export function processesPage({ map, active = [], tab = 'map' }) {
+export function processesPage({ map, tags = [], active = [], tab = 'map' }) {
   const cur = processTab(tab);
   const slugs = active.map((t) => t.slug);
   const top = map.pillars.flatMap((pl) => pl.functions.flatMap((f) => f.processes));
@@ -3455,7 +3457,7 @@ export function processesPage({ map, active = [], tab = 'map' }) {
   ]
     .map(([k, body]) => `<section class="tabpanel" role="tabpanel" id="ppanel-${k}" data-rpanel="${k}" aria-labelledby="ptab-${k}"${k === cur ? '' : ' hidden'}>${body()}</section>`)
     .join('');
-  return `<div class="widepage processes">${filterBar(active, '/processes')}<div class="head-row"><h1 class="headline">Processes</h1>${filterLink(active, '/processes')}</div><div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Processes" data-rtabs>${tabs}</nav></div>${panels}</div>`;
+  return `<div class="widepage processes">${filterBar(active, '/processes')}<div class="head-row"><h1 class="headline">Processes</h1>${filterLink(tags, active, '/processes')}</div><div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Processes" data-rtabs>${tabs}</nav></div>${panels}</div>`;
 }
 
 // Every part of the trail opens something: the pillar and the function open the systems

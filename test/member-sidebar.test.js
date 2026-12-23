@@ -17,7 +17,7 @@ test('for a member the sidebar workspaces filter the list, and the admin-only wo
   const sam = await addPerson(ctx.db, { email: 'sam@example.test', name: 'Sam', role: 'member', password: PW });
   savePerson(ctx.db, sam, { access: { workspace: ctx.db.prepare('SELECT id FROM brands').all().map((b) => String(b.id)) } });
   const brand = ctx.db.prepare('SELECT key FROM brands ORDER BY id LIMIT 1').get().key;
-  await ctx.tasks.create({ brand, title: 'Something to list', brief: 'x', start: false, notify: false });
+  await ctx.tasks.create({ brand, tags: ['SEO'], title: 'Something to list', brief: 'x', start: false, notify: false });
   const auth = createAuth({ db: ctx.db, log: quiet, delayMs: 1 });
   const a = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, auth, mcpToken: 'mcp-test', urgentToken: 'u', log: quiet });
   const server = await new Promise((r) => {
@@ -46,6 +46,12 @@ test('for a member the sidebar workspaces filter the list, and the admin-only wo
   const home = (await page('/', member)).text;
   assert.doesNotMatch(home, /href="\/w\//, 'no link to a page the member may not open');
   assert.match(home, /<a href="\/\?tags=[a-z0-9-]+" class="nav-item tag-item">/, 'the workspace filters the list instead');
+
+  // Types of work are the account's own: a member's pages don't list them, so there is no Filter either.
+  assert.match(ownerHome, /class="filter-link"/);
+  assert.doesNotMatch(home, /class="filter-link"|class="chip more"/);
+  assert.match((await page('/tags', owner)).text, />SEO</);
+  assert.doesNotMatch((await page('/tags', member)).text, />SEO</);
 
   const refused = await page('/w/group', member);
   assert.equal(refused.status, 403);
