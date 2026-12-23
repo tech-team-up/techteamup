@@ -17,8 +17,9 @@ import { closestNames, isGroupWord, lookupProject, nameList } from './lookup.js'
 import { brandNames, forStaff, getStrategy, listStrategies, PART_MAX, PROJECT_NOT_BRAND, RULE_MAX, setRule, setStrategy, STEP_MAX, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand } from './strategy.js';
 import { GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
 import { appClock } from './clock.js';
-import { agentCanSee, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
+import { agentById, agentCanSee, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
 import { runKey } from './runscope.js';
+import { getSkill, listSkills, saveSkill, SKILL_ABOUT_MAX, SKILL_NAME_MAX } from './teamuse.js';
 import { allOwners, commonSees, commonTeams, isOwner as companyOwner, isPrivate, ownersOnly, runSees, runStarts, runTeams, runWrites, teamsOn } from './teams.js';
 import { inView, projectInView, withProjectScope } from './projectscope.js';
 import { agentGate, LIMITED_TOOLS, limitedCaller, trimResult } from './agentscope.js';
@@ -590,6 +591,34 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
     }));
   }
 
+  if (teamsOn(db)) {
+    // How a team does its work (teamuse.js). Read with the run's reach, saved to its task's own team.
+    const as = (extra) => ({ uid: extra?.scope?.userId ?? null, at: extra?.scope ? runAt(extra.scope) : null, agent: extra?.agent || null });
+    // A no is an answer here too, never an error (see said above).
+    const asked = (fn) => (a, extra) => {
+      try {
+        return fn(a, as(extra));
+      } catch (e) {
+        if (e.status) return { refused: e.message };
+        throw e;
+      }
+    };
+    server.registerTool('team_skill_list', {
+      description: 'The team skills this work may use: how the team (and the teams that share with it) does a job, by name with when to use each. Look here before starting work a team may have done before.',
+      inputSchema: {},
+    }, wrap('team_skill_list', asked((a, who) => listSkills(db, who))));
+    server.registerTool('team_skill_get', {
+      description: 'Read one team skill in full, by its name.',
+      inputSchema: { name: z.string(), team: z.string().optional().describe('Only when two teams have one of the same name') },
+    }, wrap('team_skill_get', asked((a, who) => getSkill(db, who, a))));
+    server.registerTool('team_skill_save', {
+      description: "Save how a job is done as a skill of this task's own team, or change one (same name; what it said before is kept). Use this, not your own skill files, for anything a team would want done the same way next time. Everyone in the team can read it, so it can't be saved from a private task. Write steps that hold next time, never this job's own names, figures or passwords.",
+      inputSchema: { name: z.string().describe(`${SKILL_NAME_MAX} characters at most`), about: z.string().describe(`One line on when to use it, ${SKILL_ABOUT_MAX} characters at most`), body: z.string().describe('The steps'), team: z.string().optional().describe('Only for work with no run key: the team it is for') },
+    }, wrap('team_skill_save', asked((a, who) => saveSkill(db, who, a))));
+  }
+
+  // Keys go to the agent that asks: an added agent's own settings, else the main agent's.
+  const keyAgent = (extra) => (extra?.agent || (caller != null ? agentById(db, caller) : null))?.key || 'main';
   if (keyAsks) {
     server.registerTool('key_request', {
       description: `Ask for a key, token or password your work needs (an app or API token, an API key, a service password), so it is added to your own settings (environment) under name. A person types it on a secure page of its own: it goes straight into your settings, you are restarted to load it, and it is never shown to you, never stored in TechTeamUp and never passes through a task, note, card, chat or email. Never ask anyone to paste a key, token or password in chat, a message, a note or an email: always use this. After asking, set the task Needs you (needs = which key to add and where they find it; the task page shows an "Add it securely" button) and end your turn: once it is added the task gets a note and a new turn, and you read it from your environment as name (your terminal and tools get it only where your own setup passes it through). Returns {id, name, status, page}; status "open" until given. A one-time sign-in code sent to a phone is urgent_ask instead, and a website login is your own password vault's job. keys_list shows the names you already have.`,
@@ -599,18 +628,18 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
         label: z.string().describe('One short line the person sees: what it is and where they find it, e.g. "Your Linnworks application token (Linnworks > Apps > My applications)"'),
         why: z.string().optional().describe('One line on what it is for, shown on the page'),
       },
-    }, wrap('key_request', (a) => {
+    }, wrap('key_request', (a, extra) => {
       const t = getTask(db, a.ref);
       if (!t) throw new Error(`No task ${a.ref}.`);
-      return keyAsks.pub(keyAsks.ask({ taskId: t.id, name: a.name, label: a.label, why: a.why }), t.ref);
+      return keyAsks.pub(keyAsks.ask({ taskId: t.id, name: a.name, label: a.label, why: a.why, agent: keyAgent(extra) }), t.ref);
     }));
     server.registerTool('keys_list', {
       description: 'The keys already in your settings (names, what each is, when it was saved: never the values), and the key requests still waiting for someone. configured false means this install cannot hand keys to you yet.',
       inputSchema: {},
-    }, wrap('keys_list', () => ({
-      configured: keyAsks.configured(),
-      keys: keyAsks.names().map((n) => ({ name: n.name, label: n.label, saved_at: new Date(n.set_at).toISOString() })),
-      waiting: keyAsks.openAll().map((k) => keyAsks.pub(k, k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null)),
+    }, wrap('keys_list', (a, extra) => ({
+      configured: keyAsks.configured(keyAgent(extra)),
+      keys: keyAsks.names(keyAgent(extra)).map((n) => ({ name: n.name, label: n.label, saved_at: new Date(n.set_at).toISOString() })),
+      waiting: keyAsks.openAll(keyAgent(extra)).map((k) => keyAsks.pub(k, k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null)),
     })));
   }
   if (urgent) {

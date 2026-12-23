@@ -671,7 +671,7 @@ export function holdMenuItem(h) {
 export function setupStrip(s, active = '') {
   if (!s) return '';
   // One line, the whole of it the link to Admin settings > AI accounts.
-  const ai = s.ai && active !== 'admin' ? `<a class="setup-strip is-ai" role="status" href="/admin/ai-accounts"><span>Connect an AI account so ${esc(names.assistant)} can start work</span><span class="go" aria-hidden="true">›</span></a>` : '';
+  const ai = s.ai && active !== 'admin' ? `<a class="setup-strip is-ai" role="status" href="/admin/ai-accounts${s.aiFor && s.aiFor.key !== 'main' ? `?agent=${esc(s.aiFor.key)}` : ''}"><span>Connect an AI account so ${esc(s.aiFor?.name || names.assistant)} can start work</span><span class="go" aria-hidden="true">›</span></a>` : '';
   if (s.steps === false) return ai;
   return `${ai}<div class="setup-strip" role="status"><span>Setup isn't finished yet, ${s.left === 1 ? 'one step' : `${s.left} steps`} to go.</span><a class="btn link" href="/setup">Carry on</a><form method="post" action="/setup/done"><button class="btn link">Hide</button></form></div>`;
 }
@@ -2635,29 +2635,31 @@ function keyAskRow(t) {
 }
 
 // The page a person gives the agent a key on (GET/POST /keys/:id).
-export function keyAskPage({ k, task = null, configured = true, done = false, error = '' }) {
+export function keyAskPage({ k, task = null, configured = true, done = false, error = '', agentName = names.assistant }) {
   const back = task ? `<p class="set-note"><a href="/t/${esc(task.ref)}">Back to ${esc(task.title)}</a></p>` : '<p class="set-note"><a href="/admin/keys">Back to Agent keys</a></p>';
-  const head = `<h1 class="headline">Give ${esc(names.assistant)} a key</h1>`;
-  if (done || k.status === 'given') return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-msg set-ok" role="status">${esc(names.assistant)} has it: ${esc(k.name)} is in its settings. Nobody else can see it, and it isn't kept in TechTeamUp.</p>${back}</section></div>`;
+  const head = `<h1 class="headline">Give ${esc(agentName)} a key</h1>`;
+  if (done || k.status === 'given') return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-msg set-ok" role="status">${esc(agentName)} has it: ${esc(k.name)} is in its settings. Nobody else can see it, and it isn't kept in TechTeamUp.</p>${back}</section></div>`;
   if (k.status !== 'open') return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-note">This request was cancelled, so nothing is needed here.</p>${back}</section></div>`;
-  if (!configured) return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-msg set-err" role="alert">This install can't hand keys to ${esc(names.assistant)} yet: an admin needs to set that up first. Please don't send the key in chat or email instead.</p>${back}</section></div>`;
+  if (!configured) return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-msg set-err" role="alert">This install can't hand keys to ${esc(agentName)} yet: an admin needs to set that up first. Please don't send the key in chat or email instead.</p>${back}</section></div>`;
   const msg = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : '';
   return `<div class="widepage set-form"><form method="post" action="/keys/${k.id}" class="set-card" autocomplete="off">${head}${msg}
     <p>${esc(k.label)}</p>${k.why ? `<p class="set-note">Why it's needed: ${esc(k.why)}</p>` : ''}
     <label class="set-field">The key<input name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false" autofocus></label>
-    <p class="set-note">It goes straight into ${esc(names.assistant)}'s own settings on your server as ${esc(k.name)}. It never appears in a task, a chat or an email, it isn't stored in TechTeamUp, and nobody can read it back here. To change it later, an admin replaces it in Admin settings &gt; Agent keys.</p>
+    <p class="set-note">It goes straight into ${esc(agentName)}'s own settings on your server as ${esc(k.name)}. It never appears in a task, a chat or an email, it isn't stored in TechTeamUp, and nobody can read it back here. To change it later, an admin replaces it in Admin settings &gt; Agent keys.</p>
     <div class="set-acts"><button class="btn primary">Send it securely</button></div>
   </form>${task ? `<form method="post" action="/keys/${k.id}/cancel" class="set-acts"><button class="btn link">Not now: cancel this request</button></form>` : ''}${back}</div>`;
 }
 
 // Admin settings > Agent keys: what the agent holds (names only) and the requests still open.
-export function agentKeysPage({ configured, keys = [], open = [] }) {
-  if (!configured) return `<section class="set-card"><h2 class="sec-h">Agent keys</h2><p class="set-note">Keys your ${esc(names.assistant)} needs (an app token, an API key) are typed on a secure page and go straight into its own settings, never through a chat. This install isn't set up to hand keys over yet: set AGENT_KEYS_DELIVER to the command that saves a key for your agent (see the security notes in the TechTeamUp docs).</p></section>`;
-  const rows = keys.length ? `<ul class="key-list">${keys.map((x) => `<li><form method="post" action="/admin/keys/remove" class="key-row" data-confirm="Remove ${esc(x.name)} from ${esc(names.assistant)}'s settings? Anything that uses it stops working."><span><b>${esc(x.name)}</b>${x.label ? ` · ${esc(x.label)}` : ''}<span class="set-note"> · saved ${esc(clock(x.set_at))}${x.by ? ` by ${esc(x.by)}` : ''}</span></span><input type="hidden" name="name" value="${esc(x.name)}"><button class="btn link">Remove</button></form></li>`).join('')}</ul>` : `<p class="set-note">None yet.</p>`;
+// Whose settings a page shows, when there is more than one agent it can show.
+const agentTabs = (agents, active, href) => (agents.length > 1 ? `<nav class="agent-tabs" aria-label="Agent">${agents.map((a) => `<a class="btn ${a.key === active ? 'primary' : 'secondary'}" href="${href}?agent=${esc(a.key)}"${a.key === active ? ' aria-current="page"' : ''}>${esc(a.name)}</a>`).join('')}</nav>` : '');
+export function agentKeysPage({ configured, keys = [], open = [], agent = { key: 'main', name: names.assistant }, agents = [] }) {
+  if (!configured) return `<section class="set-card"><h2 class="sec-h">Agent keys</h2><p class="set-note">Keys your ${esc(agent.name)} needs (an app token, an API key) are typed on a secure page and go straight into its own settings, never through a chat. This install isn't set up to hand keys over yet: set AGENT_KEYS_DELIVER to the command that saves a key for your agent (see the security notes in the TechTeamUp docs).</p></section>`;
+  const rows = keys.length ? `<ul class="key-list">${keys.map((x) => `<li><form method="post" action="/admin/keys/remove" class="key-row" data-confirm="Remove ${esc(x.name)} from ${esc(agent.name)}'s settings? Anything that uses it stops working."><span><b>${esc(x.name)}</b>${x.label ? ` · ${esc(x.label)}` : ''}<span class="set-note"> · saved ${esc(clock(x.set_at))}${x.by ? ` by ${esc(x.by)}` : ''}</span></span><input type="hidden" name="agent" value="${esc(agent.key)}"><input type="hidden" name="name" value="${esc(x.name)}"><button class="btn link">Remove</button></form></li>`).join('')}</ul>` : `<p class="set-note">None yet.</p>`;
   const asks = open.length ? `<section class="set-card"><h2 class="sec-h">Asked for</h2><ul class="key-list">${open.map((k) => `<li><span><b>${esc(k.name)}</b> · ${esc(k.label)}</span> <a class="btn secondary" href="/keys/${k.id}">Add it securely</a></li>`).join('')}</ul></section>` : '';
-  return `${asks}<section class="set-card"><h2 class="sec-h">Keys ${esc(names.assistant)} has</h2><p class="set-note">Only the names are shown. The keys themselves are in ${esc(names.assistant)}'s own settings on your server and can't be read back here.</p>${rows}</section>
-  <form method="post" action="/admin/keys" class="set-card" autocomplete="off"><h2 class="sec-h">Add or replace a key</h2>
-    <label class="set-field">Name<input name="name" required pattern="[A-Z][A-Z0-9_]{1,63}" maxlength="64" placeholder="LINNWORKS_TOKEN" spellcheck="false" autocomplete="off"><span class="set-note">The setting ${esc(names.assistant)} reads it from: capital letters, digits and _.</span></label>
+  return `${agentTabs(agents, agent.key, '/admin/keys')}${asks}<section class="set-card"><h2 class="sec-h">Keys ${esc(agent.name)} has</h2><p class="set-note">Only the names are shown. The keys themselves are in ${esc(agent.name)}'s own settings on your server and can't be read back here.</p>${rows}</section>
+  <form method="post" action="/admin/keys" class="set-card" autocomplete="off"><h2 class="sec-h">Add or replace a key</h2><input type="hidden" name="agent" value="${esc(agent.key)}">${agents.length > 1 ? `<p class="set-note">This key goes to ${esc(agent.name)} alone. Anyone who may use ${esc(agent.name)} can ask it to use the key, so give each key to the agent whose people should have it.</p>` : ''}
+    <label class="set-field">Name<input name="name" required pattern="[A-Z][A-Z0-9_]{1,63}" maxlength="64" placeholder="LINNWORKS_TOKEN" spellcheck="false" autocomplete="off"><span class="set-note">The setting ${esc(agent.name)} reads it from: capital letters, digits and _.</span></label>
     <label class="set-field">What it is<input name="label" maxlength="120" placeholder="Linnworks application token" autocomplete="off"></label>
     <label class="set-field">The key<input name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false"></label>
     <div class="set-acts"><button class="btn primary">Save it securely</button></div>
@@ -2735,7 +2737,14 @@ function aiMemory(memory, { claude, codex, apiKeyClaude }) {
   // The general line only where it holds, never beside 'can't recall'.
   return `<section class="set-card" id="memory"><div class="ai-head"><h2 class="sec-h">Memory</h2>${pill}</div>${body}${s || memory.state !== 'none' ? about : ''}</section>`;
 }
-export function aiAccountsPage({ configured, accounts = null, error = '', signIn = null, memory = null, providers }) {
+// agent: whose accounts (an agent's key), agents: every agent it can show. Each form carries it.
+export function aiAccountsPage({ agent = 'main', agents = [], ...opts }) {
+  const body = aiAccountsBody(opts);
+  const other = agent === 'main' ? null : agents.find((a) => a.key === 'main');
+  const note = other ? `<p class="set-note admin-lead">${esc(names.assistant)} signs in for itself, so it never shares ${esc(other.name)}'s sign-in. A Claude account can be signed in to both. A ChatGPT account signed in here is signed out of ${esc(other.name)}, so use a different ChatGPT account or an OpenAI API key.</p>` : '';
+  return agentTabs(agents, agent, '/admin/ai-accounts') + note + (agent === 'main' ? body : body.replace(/action="(\/admin\/ai-accounts[^"?]*)"/g, `action="$1?agent=${esc(agent)}"`));
+}
+function aiAccountsBody({ configured, accounts = null, error = '', signIn = null, memory = null, providers }) {
   if (!configured) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-note">Connect ${esc(names.assistant)}'s own Claude and ChatGPT accounts here, by signing in on their own pages. This install isn't set up for that yet: set AI_ACCOUNTS_COMMAND to the command that connects accounts for your agent (see the security notes in the TechTeamUp docs).</p></section>`;
   if (!accounts) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-msg set-err" role="alert">${esc(error || `Couldn't read ${names.assistant}'s accounts.`)}</p></section>`;
   const claude = accounts.anthropic || [];
@@ -2850,7 +2859,7 @@ function agentAccess(a, workspaces, members) {
 // fresh: a key just replaced ({ kind: 'mcp' } shows the instruction open, { kind: 'urgent', key }).
 // kinds: the kinds of agent the app can work with ({ id, name }), for the main agent's switch and
 // Add an agent; selfJoin: the kind ids the app gives the workspace's tools itself (nothing to send).
-export function agentsPage({ workspaces = [], agents, people, conns, join = '', keys = null, fresh = null, canAdd = false, kinds = [], selfJoin = [] }) {
+export function agentsPage({ uses = () => '', workspaces = [], agents, people, conns, join = '', keys = null, fresh = null, canAdd = false, kinds = [], selfJoin = [] }) {
   const several = agents.length > 1;
   const mainA = agents.find((a) => a.main) || agents[0];
   const kindName = (k) => kinds.find((x) => x.id === k)?.name || k || '';
@@ -2883,10 +2892,10 @@ export function agentsPage({ workspaces = [], agents, people, conns, join = '', 
     const switcher = a.main && kinds.length > 1 ? `<details class="svc-off agent-switch"><summary class="btn link">Use another kind of agent</summary><form method="post" action="/admin/agents/main/kind" class="agent-kind" data-confirm="Switch ${esc(a.name)} to another kind of agent? TechTeamUp restarts on it and this connection is cleared, so you connect the new one next. Open tasks carry on with the new agent from their notes."><label class="set-field">Which agent${kindSelect(a.kind)}</label><button class="btn secondary">Switch</button></form></details>` : '';
     const extra = state + controls + switcher;
     const members = people.filter((p) => p.role !== 'admin');
-    const access = a.main ? '' : agentAccess(a, workspaces, members);
+    const access = (a.main ? '' : agentAccess(a, workspaces, members)) + uses(a);
     const who = `<form method="post" action="/admin/agents/${a.id}/people" class="agent-people"><fieldset class="set-group"><legend>Who may use ${esc(a.name)}</legend>
-      <p class="set-note">Admins may use every agent.${members.length ? '' : ' There are no members yet: add people on the People tab.'}</p>
-      ${members.length ? `<div class="ppl-checks">${members.map((p) => `<label class="set-check"><input type="checkbox" name="person" value="${p.id}"${p.agents.includes(a.id) ? ' checked' : ''}><span>${esc(p.label)}${agentLimit(a)}</span></label>`).join('')}</div><div class="set-acts"><button class="btn secondary">Save</button></div>` : ''}
+      <p class="set-note">Admins may use every agent.${a.main && a.private ? ` ${esc(a.name)} is private, so members can't be ticked here.` : members.length ? '' : ' There are no members yet: add people on the People tab.'}</p>
+      ${members.length && !(a.main && a.private) ? `<div class="ppl-checks">${members.map((p) => `<label class="set-check"><input type="checkbox" name="person" value="${p.id}"${p.agents.includes(a.id) ? ' checked' : ''}><span>${esc(p.label)}${agentLimit(a)}</span></label>`).join('')}</div><div class="set-acts"><button class="btn secondary">Save</button></div>` : ''}
     </fieldset></form>`;
     // Its name, and the rules this install gives it with every run as well as the app's own.
     const about = `<form method="post" action="/admin/agents/${a.id}/about" class="agent-about"><fieldset class="set-group"><legend>Name and rules</legend>

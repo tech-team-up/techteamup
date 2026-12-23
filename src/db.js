@@ -9,6 +9,7 @@ import { holdCheckAt } from './pause.js';
 import { setupRuns } from './runs.js';
 import { setupLinkCodes, setupRunLinks } from './links.js';
 import { setupRunTasks } from './runtasks.js';
+import { setupTeamUse } from './teamuse.js';
 import { setupTeams, teamsOn } from './teams.js';
 import { setupPeople, accountOwnerId, scopeFor } from './people.js';
 import { migrateQuiet } from './quiet.js';
@@ -607,6 +608,7 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // People, access, and each task's owner, worker and watchers (people.js).
   setupPeople(db);
   setupTeams(db);
+  setupTeamUse(db);
   // Each person's own settings: the account owner's old quiet hours move into theirs.
   migrateQuiet(db);
   // Connections to outside services and agents, keys sealed (connections.js).

@@ -19,7 +19,7 @@ const VOICE = 'voice-key-for-tests';
 // key of their own instead of the login.
 const OPEN = [/^\/login$/, /^\/account-deleted$/, /^\/forgot$/, /^\/reset\//, /^\/api\/version$/, /^\/healthz$/, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/];
 const KEYED = {
-  mcp: [/^\/mcp$/, /^\/api\/slots\/(routine|helpers|status)/, /^\/api\/urgent/, /^\/files\//],
+  mcp: [/^\/mcp$/, /^\/api\/agent\/may$/, /^\/api\/slots\/(routine|helpers|status)/, /^\/api\/urgent/, /^\/files\//],
   urgent: [/^\/api\/urgent/],
   voice: [/^\/api\/voice\//],
 };

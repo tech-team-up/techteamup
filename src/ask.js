@@ -151,7 +151,9 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
       return readyAgents(db, member).find((x) => !agentWorkspaces(db, x) || agentWorkspaces(db, x).has(Number(ask.team_id))) || a;
     }
     if (!member || mayUseAgent(db, member, main.id)) return main;
-    return readyAgents(db, member)[0] || main;
+    const mine = readyAgents(db, member)[0];
+    if (mine) return mine;
+    return main;
   }
   const placeOf = (ask) => (ask.team_id != null && teamsOn(db) ? { team: ask.team_id, own: !!ask.own } : null);
   async function newSession(title, id, agent = null) {
@@ -263,7 +265,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
       att = ask.files.length ? await attachments(ask.files) : null;
       // No AI account connected (aiready.js): the intake can't run, so the app files the words
       // itself and the task waits for an account, rather than a run Hermes refuses.
-      if (!ask.run_id && tasks?.aiMissing?.() && askAgent(ask).id === mainAgent(db).id) {
+      if (!ask.run_id && tasks?.aiMissing?.(askAgent(ask).id)) {
         ask.selfFiling = true;
         return await fileItself(ask, att, true);
       }
@@ -356,12 +358,18 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
       if (stopped || ask.cancelled) return;
       // Nothing typed is ever lost: the words become a task whatever stopped the intake. With no
       // AI account the task waits for one; otherwise it starts like any other.
-      // Only the main agent's account is the one Admin settings > AI accounts connects.
-      const noAi = isNoAiAccount(e.message) && askAgent(ask).id === mainAgent(db).id;
+      let who = null;
+      try {
+        who = askAgent(ask);
+      } catch {
+        // no agent for them: said below
+      }
+      const ready = who && (who.id === mainAgent(db).id ? tasks?.aiReady : tasks?.aiReadyOf?.(who.id));
+      const noAi = isNoAiAccount(e.message) && !!who && (who.id === mainAgent(db).id || !!ready);
       // No AI account yet is an expected state, as for a task's run (tasks.js), not a fault to fix.
-      if (isNoAiAccount(e.message)) log.log(`ask ${ask.id}: ${askAgent(ask).name} has no AI account to work with (${e.message})`);
+      if (isNoAiAccount(e.message)) log.log(`ask ${ask.id}: ${who?.name || 'the agent'} has no AI account to work with (${e.message})`);
       else log.error(`ask failed: ${e.message}`);
-      if (noAi) tasks?.aiReady?.failed(e.message);
+      if (noAi) ready?.failed(e.message);
       try {
         if (ask.selfFiling) throw e; // it was the app's own filing that failed
         const filed = await filedBefore(ask).catch(() => null);
@@ -375,7 +383,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
         } else await fileItself(ask, att, noAi);
       } catch (e2) {
         log.error(`ask ${ask.id}: filing it as a task failed too: ${e2.message}`);
-        const name = askAgent(ask).name;
+        const name = who?.name || 'No agent';
         finish(ask, { status: 'failed', error: noAi ? `${name} has no AI account connected yet, and this couldn't be kept as a task (${e2.message}).` : `${name} couldn't take this, and it couldn't be kept as a task (${e2.message}).` });
       }
     } finally {

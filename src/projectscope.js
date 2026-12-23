@@ -22,3 +22,6 @@ export const projectInView = (p) => {
 };
 // The project itself when it is in view, else null.
 export const inView = (p) => (projectInView(p) ? p : null);
+// Work of the app's own that starts inside such a call (a card for the admins) is not the caller's:
+// it runs with every workspace in view.
+export const outsideScope = (fn) => store.exit(fn);
