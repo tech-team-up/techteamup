@@ -78,7 +78,7 @@ import { createUsageReporter } from './usagereport.js';
 import { createWalSync } from './walsync.js';
 import { prepareRamDb, leaveRamDb } from './ramdb.js';
 import { PERIODS, tokenUsagePage } from './tokenviews.js';
-import { appStopping, markStopping } from './bridge.js';
+import { appStopping, isStopped, markStopping } from './bridge.js';
 import { createLabeller } from './labeller.js';
 import * as v from './views.js';
 import { appPages, appVersionOf, createRelay, forgetPerson, forgetSession, nativeDevices, registerDevice } from './nativeapp.js';
@@ -811,7 +811,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.get('/healthz', (req, res) => {
     const up = Math.round(process.uptime());
     res.set('Cache-Control', 'no-store');
-    if (appStopping()) return res.status(503).json({ ok: false, stopping: true, up });
+    if (appStopping()) {
+      res.locals.errorRecorded = true; // the right answer while stopping, not a fault
+      return res.status(503).json({ ok: false, stopping: true, up });
+    }
     res.json({ ok: true, up });
   });
 
@@ -3528,6 +3531,12 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const signIn = signInId ? aiAccounts.get(signInId) : null;
     page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, memory, providers: AI_PROVIDERS, agent: key, agents: [{ key: 'main', name: mainAgent(db)?.name }, ...aiAdded().map((x) => ({ key: x.key, name: x.agent.name }))] }), msg) });
   };
+  // An action that failed says why. One cut off by the app's own stop is answered the same, but is no
+  // fault to record.
+  const aiFailed = (res, e, signInId = '') => {
+    if (isStopped(e)) res.locals.errorRecorded = true;
+    return aiPage(res, { error: e.message }, signInId, e.status || 400);
+  };
   const aiDone = (s) => (s.state === 'done' ? { ok: `${s.name} is connected${s.label && !/-oauth-\d+$/.test(s.label) ? ` (${s.label})` : ''}. ${names.assistant} uses it from now on.${s.sameAccount ? ' This is the same account as one already connected, so the older sign-in stops working: disconnect it.' : ''}` } : s.state === 'failed' ? { error: s.why } : s.state === 'cancelled' ? { ok: 'The sign-in was cancelled.' } : {});
   app.get('/admin/ai-accounts', async (req, res) => {
     if (adminOnly(req, res)) return;
@@ -3548,7 +3557,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       const s = await res.locals.ai.accounts.start(String(req.body?.provider || ''));
       res.redirect(303, aiTo(res, `signin=${s.id}`));
     } catch (e) {
-      await aiPage(res, { error: e.message }, '', e.status || 400);
+      await aiFailed(res, e);
     }
   });
   app.post('/admin/ai-accounts/signin/:id/code', express.urlencoded({ extended: false, limit: '8kb' }), async (req, res) => {
@@ -3560,7 +3569,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       const s = await res.locals.ai.accounts.code(req.params.id, code);
       res.redirect(303, aiTo(res, `signin=${s.id}`));
     } catch (e) {
-      await aiPage(res, { error: e.message }, e.status === 410 ? '' : req.params.id, e.status || 400);
+      await aiFailed(res, e, e.status === 410 ? '' : req.params.id);
     }
   });
   app.post('/admin/ai-accounts/signin/:id/cancel', (req, res) => {
@@ -3579,7 +3588,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       await res.locals.ai.accounts.addKey(provider, value);
       res.redirect(303, aiTo(res, `ok=${encodeURIComponent(`The ${AI_PROVIDERS[provider].key} is saved in ${names.assistant}'s settings.`)}`));
     } catch (e) {
-      await aiPage(res, { error: e.message }, '', e.status || 400);
+      await aiFailed(res, e);
     }
   });
   // Memory's own ChatGPT sign-in (aiaccounts.js, memory*): start, the address pasted back, cancel, disconnect.
@@ -3591,7 +3600,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       await res.locals.ai.accounts.memoryStart();
       res.redirect(303, aiTo(res, '', '#memory'));
     } catch (e) {
-      await aiPage(res, { error: e.message }, '', e.status || 400);
+      await aiFailed(res, e);
     }
   });
   app.post('/admin/ai-accounts/memory/finish', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
@@ -3603,7 +3612,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       const m = await res.locals.ai.accounts.memoryFinish(address);
       res.redirect(303, aiTo(res, `ok=${encodeURIComponent(memoryOk(m))}`, '#memory'));
     } catch (e) {
-      await aiPage(res, { error: e.message }, '', e.status || 400);
+      await aiFailed(res, e);
     }
   });
   app.post('/admin/ai-accounts/memory/cancel', (req, res) => {
@@ -3619,7 +3628,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       const m = await res.locals.ai.accounts.memoryRemove();
       res.redirect(303, aiTo(res, `ok=${encodeURIComponent(memoryOk(m))}`, '#memory'));
     } catch (e) {
-      await aiPage(res, { error: e.message }, '', e.status || 400);
+      await aiFailed(res, e);
     }
   });
   app.post('/admin/ai-accounts/remove', express.urlencoded({ extended: false }), async (req, res) => {
@@ -3629,7 +3638,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       await res.locals.ai.accounts.remove(String(req.body?.provider || ''), String(req.body?.id || ''));
       res.redirect(303, aiTo(res, 'ok=Disconnected.'));
     } catch (e) {
-      await aiPage(res, { error: e.message }, '', e.status || 400);
+      await aiFailed(res, e);
     }
   });
 

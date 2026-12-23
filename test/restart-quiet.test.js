@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { markStopping, resetStopping } from '../src/bridge.js';
 import { sshProcsReader } from '../src/procs.js';
 import { sshRunsReader, createRunSync } from '../src/runs.js';
-import { sshLedgerReader, createTokenUse } from '../src/tokens.js';
+import { sshLedgerReader, createTokenUse, setupTokenUse } from '../src/tokens.js';
 import { sshUsageReader, createUsage } from '../src/usage.js';
 import { sshLabelComplete } from '../src/agents/hermes/labels.js';
 import { createWorkers } from '../src/workers.js';
@@ -73,6 +73,76 @@ test('a restart with a runs read in flight records nothing; a real host failure 
   assert.equal(await p, null);
   assert.deepEqual(errors, []);
 });
+
+// One pass of the runs sync reads the host up to four times: jobs, runs, prices (a model in use and
+// prices due), outcomes. Every read before `at` answers normally; `how` ends that one.
+const STOPS = {
+  'the signal': (c) => restart(c),
+  'exit 255': (c) => restart(c, { code: 255 }),
+  'the process helper going first': (c) => {
+    c.emit('error', Object.assign(new Error('the process helper stopped'), { helperGone: true }));
+    c.emit('close', null, 'SIGKILL');
+    setTimeout(markStopping, 50);
+  },
+};
+function runsWorld({ model = true, ...reader } = {}) {
+  const { db } = setup();
+  if (model) {
+    setupTokenUse(db);
+    db.prepare("INSERT INTO token_daily (day, session_id, kind, aux_task, tag, model, provider, account, run_kind, src) VALUES ('2026-01-05', 's1', 'main', '', '', 'model-a', '', '', '', 'ledger')").run();
+  }
+  const base = fakeSpawn();
+  const asked = [];
+  const w = { at: '', how: null };
+  const answers = { jobs: { agents: {} }, runs: { now: Date.now() / 1000, sessions: [], agents: {} }, prices: { prices: { 'model-a': [1, 2, 3, 4] } }, outcomes: { outcomes: [] } };
+  const spawnImpl = (cmd, args) => {
+    const c = base.spawnImpl();
+    const verb = args.find((a) => Object.hasOwn(answers, a));
+    asked.push(verb);
+    setImmediate(() => (verb === w.at ? w.how(c) : c.end({ code: 0, stdout: JSON.stringify(answers[verb]) })));
+    return c;
+  };
+  const { errors, log } = recorder();
+  let told = 0;
+  const sync = createRunSync({ db, read: sshRunsReader({ host: 'agent@agent-host', key: '/k', spawnImpl, ...reader }), log, onChange: () => told++ });
+  return { db, sync, errors, asked, told: () => told, end: (at, how) => Object.assign(w, { at, how }) };
+}
+
+for (const [at, logged, before] of [
+  ['prices', 'model prices', ['jobs', 'runs', 'prices']],
+  ['outcomes', 'routine outcomes', ['jobs', 'runs', 'prices', 'outcomes']],
+]) {
+  test(`a restart landing on the ${at} read of the runs sync records nothing and ends the pass there`, async (t) => {
+    t.after(resetStopping);
+    for (const [name, how] of Object.entries(STOPS)) {
+      resetStopping();
+      const w = runsWorld();
+      w.end(at, how);
+      assert.equal(await w.sync.syncAll(), null, `${name}: not a good sync`);
+      assert.deepEqual(w.errors, [], name);
+      assert.deepEqual(w.asked, before, `${name}: nothing read after the stop`);
+      assert.equal(w.told(), 0, `${name}: nothing announced`);
+      assert.deepEqual(w.sync.status(), { at: null, failing: false, agentErrors: [] }, name);
+    }
+  });
+
+  test(`a failed ${at} read while the app runs is still an error, and the runs still count`, async (t) => {
+    t.after(resetStopping);
+    const w = runsWorld();
+    w.end(at, (c) => c.end({ code: 1, stderr: 'bridge: bad request\n' }));
+    assert.ok(await w.sync.syncAll());
+    assert.deepEqual(w.errors, [`${logged}: runs host answered exit 1 (bridge: bad request)`]);
+    assert.equal(w.asked.at(-1), 'outcomes', 'the reads after it still ran');
+    assert.equal(w.told(), 1);
+    assert.ok(w.sync.status().at);
+    // No answer in time (the reader's own limit, cut to 20 ms here).
+    const slow = runsWorld({ timeoutSec: -159.98 });
+    slow.end(at, () => {});
+    assert.ok(await slow.sync.syncAll());
+    assert.equal(slow.errors.length, 1);
+    assert.match(slow.errors[0], new RegExp(`^${logged}: runs host answered no answer within`));
+  });
+}
 
 test('a restart with ledger reads in flight records nothing, for the main agent and the team agents', async (t) => {
   t.after(resetStopping);

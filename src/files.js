@@ -649,13 +649,16 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
         const dur = Number(probe.stdout.trim()) || null;
         if (dur) db.prepare('UPDATE files SET duration = ? WHERE id = ?').run(dur, f.id);
         const ff = await runCmd('ffmpeg', ['-y', '-v', 'error', '-ss', String(Math.min(1, (dur || 2) / 2)), '-i', src, '-frames:v', '1', frame]);
-        if (!fs.existsSync(frame)) return ff.code === -1 ? null : unreadable(ff.stderr.trim().split('\n')[0]?.slice(0, 120) || 'no frame');
+        // Cut off (code -1): what it wrote so far may be half a picture, which says nothing about the file.
+        if (ff.code === -1) return fs.rmSync(frame, { force: true }), null;
+        if (!fs.existsSync(frame)) return unreadable(ff.stderr.trim().split('\n')[0]?.slice(0, 120) || 'no frame');
         await sharp(frame).resize(640, 640, { fit: 'inside' }).webp({ quality: 78 }).toFile(out);
         fs.rmSync(frame, { force: true });
       } else {
         const base = `${out}-p`;
         const pp = await runCmd('pdftoppm', ['-png', '-f', '1', '-l', '1', '-scale-to', '640', '-singlefile', src, base]);
-        if (!fs.existsSync(`${base}.png`)) return pp.code === -1 ? null : unreadable(pp.stderr.trim().split('\n')[0]?.slice(0, 120) || 'no page');
+        if (pp.code === -1) return fs.rmSync(`${base}.png`, { force: true }), null;
+        if (!fs.existsSync(`${base}.png`)) return unreadable(pp.stderr.trim().split('\n')[0]?.slice(0, 120) || 'no page');
         await sharp(`${base}.png`).webp({ quality: 78 }).toFile(out);
         fs.rmSync(`${base}.png`, { force: true });
       }
@@ -692,7 +695,8 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     if (pageJobs.has(out)) return pageJobs.get(out);
     const job = (async () => {
       const base = `${out}-p`;
-      await runCmd('pdftoppm', ['-png', '-f', String(n), '-l', String(n), '-scale-to', '1600', '-singlefile', await local(f), base]);
+      const pp = await runCmd('pdftoppm', ['-png', '-f', String(n), '-l', String(n), '-scale-to', '1600', '-singlefile', await local(f), base]);
+      if (pp.code === -1) return fs.rmSync(`${base}.png`, { force: true }), null; // cut off, perhaps half way through the page
       if (!fs.existsSync(`${base}.png`)) return null;
       const sharp = await loadSharp();
       // Whole or not at all (see thumb): another request may find the page file while it's written.

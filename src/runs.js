@@ -632,9 +632,14 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
     try {
       const j = await syncAgentJobs(changed);
       const r = await syncRuns(changed);
-      // Prices failing never holds up the runs: the page shows the models it could not price.
-      await syncPrices().catch((e) => log.error(`model prices: ${e.message}`));
-      await syncOutcomes(changed).catch((e) => log.error(`routine outcomes: ${e.message}`));
+      // Prices or outcomes failing never holds up the runs: the page shows the models it could not
+      // price. The app itself stopping ends the pass there, as it does on the reads above.
+      const aside = (what) => (e) => {
+        if (isStopped(e)) throw e;
+        log.error(`${what}: ${e.message}`);
+      };
+      await syncPrices().catch(aside('model prices'));
+      await syncOutcomes(changed).catch(aside('routine outcomes'));
       // Routine runs as tasks (runtasks.js), from what was just read.
       try {
         r.runTasks = syncRunTasks(db);
