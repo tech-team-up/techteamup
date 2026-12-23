@@ -1,0 +1,15 @@
+# Team guard for Hermes
+
+Keeps teams apart on one Hermes agent that several TechTeamUp teams share. Before every use of a connected account (an MCP server) or the web, it asks TechTeamUp whether this conversation's team may, and refuses the tools that read other conversations or change what every team shares. Anything but a clear yes is a no.
+
+Install, as the agent's user:
+
+```
+cp -r scripts/hermes-team-guard ~/.hermes/plugins/ttu-team-guard
+hermes plugins enable ttu-team-guard
+hermes gateway restart
+```
+
+Where you can, make the folder root's, so the agent can't change it. It uses the `techteamup` MCP server's address and `TECHTEAMUP_MCP_TOKEN` from the agent's own settings. A company owner then chooses who uses each account in Admin settings › Agents.
+
+Use it with these Hermes settings, which close what TechTeamUp can't see: `agent.disabled_toolsets: [session_search, cronjob, kanban, browser, computer_use]`, `terminal.backend: docker`, `terminal.container_persistent: false` and `terminal.docker_network: false`. Leave the `memory` tool group on, since switching it off also stops recall from a memory plugin. The guard refuses the shared notes itself.
