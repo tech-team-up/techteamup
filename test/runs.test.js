@@ -16,8 +16,10 @@ setAccountAliases({ claude_code: 'alex@example.com', 'claude-backup': 'backup1@e
 // prints: sessions with their parent, root, job and usage per provider/account.
 
 const NOW = Date.now() / 1000;
+// Ten minutes ago, or now just after midnight, when ten minutes ago is yesterday and not in 'today'.
+const STARTED = ukDay(NOW - 600) === ukDay(NOW) ? NOW - 600 : NOW;
 const u = (provider, account, inTok, cost, extra = {}) => ({ provider, model: provider === 'codex' ? 'gpt-6-astra' : 'claude-opus-5-5', account, aux: '', in: inTok, out: 0, cr: 0, cw: 0, cost, ...extra });
-const sess = (id, o = {}) => ({ id, agent: 'main', source: 'cron', title: id, parent: null, root: id, job: null, started: NOW - 600, ended: null, active: NOW - 30, msgs: 4, usage: [], ...o });
+const sess = (id, o = {}) => ({ id, agent: 'main', source: 'cron', title: id, parent: null, root: id, job: null, started: STARTED, ended: null, active: NOW - 30, msgs: 4, usage: [], ...o });
 
 function fakeHost(state) {
   return async (cmd) => {
@@ -377,7 +379,7 @@ test('routine outcomes: skipped checks counted not listed, what each run reporte
   const codyId = db.prepare("SELECT id FROM task_types WHERE cron_job_id = 'cole:feed00000001'").get().id;
   const cole = await (await fetch(`${base2}/type/${codyId}`)).text();
   assert.match(cole, /<b class="warn-t">1<\/b> failed/);
-  assert.match(cole, /Last failure \d\d:\d\d: exit 1: token expired/);
+  assert.match(cole, /Last failure (?:Yesterday )?\d\d:\d\d: exit 1: token expired/);
   assert.match(cole, /class="pill rs-failed"><i><\/i>Failed/);
   const list = await (await fetch(`${base2}/routines`)).text();
   assert.match(list, /woke 2 of 3 · 1 reported/); // as first read (the list caches 30s)
