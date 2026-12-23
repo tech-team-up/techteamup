@@ -11,6 +11,7 @@ import { setupLinkCodes, setupRunLinks } from './links.js';
 import { setupRunTasks } from './runtasks.js';
 import { setupTeamUse } from './teamuse.js';
 import { setupTeams, teamsOn } from './teams.js';
+import { setupPersonSet } from './personset.js';
 import { setupPeople, accountOwnerId, scopeFor } from './people.js';
 import { migrateQuiet } from './quiet.js';
 import { CONNECTIONS_SCHEMA } from './connections.js';
@@ -614,6 +615,7 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   setupPeople(db);
   setupTeams(db);
   setupTeamUse(db);
+  setupPersonSet(db);
   // Each person's own settings: the account owner's old quiet hours move into theirs.
   migrateQuiet(db);
   // Connections to outside services and agents, keys sealed (connections.js).
@@ -673,13 +675,13 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // task without reading its row and stops at the limit. Through tasks_status/tasks_updated a tag
   // list read and priced every task with the tag (18 MB from disk for Systems) and a done list read
   // every done row to see whether it was a routine run.
-  // test sits there too: lists leave test tasks out without reading their rows.
+  // test and deleted_at sit there too: lists leave those tasks out without reading their rows.
   for (const name of ['tasks_list', 'tasks_by_status']) {
     const cols = db.prepare(`PRAGMA index_info(${name})`).all().map((c) => c.name);
-    if (cols.length && !cols.includes('test')) db.exec(`DROP INDEX ${name}`);
+    if (cols.length && !cols.includes('deleted_at')) db.exec(`DROP INDEX ${name}`);
   }
-  db.exec(`CREATE INDEX IF NOT EXISTS tasks_list ON tasks(updated_at, status, run_key, task_type_id, test);
-    CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks(status, updated_at, run_key, task_type_id, test);`);
+  db.exec(`CREATE INDEX IF NOT EXISTS tasks_list ON tasks(updated_at, status, run_key, task_type_id, test, deleted_at);
+    CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks(status, updated_at, run_key, task_type_id, test, deleted_at);`);
   // A task page adds up what its attached scheduled checks used since they were attached (taskUsage).
   // Carrying tokens and cost, the sum reads the index alone: through runs_job it read every run's row
   // (usage detail included), 15 MB from disk for one busy routine's 8,200 runs on each refresh.
@@ -870,6 +872,7 @@ export function findTag(db, s) {
   return t && (t.brand_id == null || brandInView(t.brand_id)) ? t : null;
 }
 
+export const uniqueTagSlug = (db, name, selfId) => uniqueSlug(db, name, selfId);
 function uniqueSlug(db, name, selfId = 0) {
   const base = slugify(name) || 'tag';
   let slug = base;
@@ -957,7 +960,7 @@ export function resolveTags(db, list, { create = true, kind = 'ref' } = {}) {
 // Every tag with how much uses it: brands in their order, then work and references, most used first.
 export function tagList(db) {
   return db
-    .prepare(`SELECT tg.*, b.key AS brand_key, b.sort AS brand_sort, b.aliases AS brand_aliases, b.icon AS brand_icon, b.colour AS brand_colour,
+    .prepare(`SELECT tg.*, b.key AS brand_key, b.sort AS brand_sort, b.aliases AS brand_aliases, b.icon AS brand_icon, b.colour AS brand_colour, b.archived_at,
       (SELECT COUNT(*) FROM task_tags x WHERE x.tag_id = tg.id) AS tasks,
       (SELECT COUNT(*) FROM type_tags y WHERE y.tag_id = tg.id) AS routines
       FROM tags tg LEFT JOIN brands b ON b.id = tg.brand_id
@@ -1028,6 +1031,7 @@ function tagInfo(db, t) {
 }
 
 // A brand's other names, the whole list ([] clears). Each must not already name another brand.
+export const setAliases = (db, brandId, list) => db.prepare('UPDATE brands SET aliases = ? WHERE id = ?').run(JSON.stringify(list), brandId);
 function setBrandAliases(db, tag, aliases) {
   if (!tag.brand_id) throw new Error(`Only brands have other names; ${tag.name} is a type of work.`);
   const list = (Array.isArray(aliases) ? aliases : String(aliases).split(','))
@@ -1236,6 +1240,9 @@ export function getTask(db, ref) {
   const moved = r && db.prepare('SELECT task_id FROM moved_refs WHERE ref = ?').get(r);
   return moved ? getTaskById(db, moved.task_id) : withGrants(db, withTags(undefined));
 }
+
+// A deleted task (manage.js) by its ref: what its page needs to offer it back. Null for any other.
+export const deletedTask = (db, ref) => db.prepare('SELECT ref, title, deleted_at FROM tasks WHERE ref = ? COLLATE NOCASE AND deleted_at IS NOT NULL').get(String(ref || '').trim()) || null;
 
 // Just a task's title by ref, for turning refs in text into titles (views.js noRefs). It runs for
 // every ref on every page, so it reads one column through the ref index, never the full task row with

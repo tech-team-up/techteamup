@@ -7,6 +7,7 @@ import { clickToggles, keyToggles, syncContext } from './context.js';
 import { initUsage } from './usage.js';
 import { initFloats, place } from './float.js';
 import { initTabsFit } from './tabsfit.js';
+import './manage.js';
 import { timed, timedFresh } from './net.js';
 import { closeOnPop, onThumbInLink, onViewerClick } from './viewer.js';
 import { editorHtml, fileRefs, laterPost, sure } from './later.js';

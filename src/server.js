@@ -14,7 +14,7 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { cleanTagName, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
@@ -52,6 +52,8 @@ import { agentName as displayAgent, createRoutineCost, loadAccountAliases, creat
 import { createReview, parkedOn } from './stale.js';
 import { isSnoozed } from './snooze.js';
 import { isPaused } from './pause.js';
+import { createManage, DELETED_DAYS, putAway, sideProjects } from './manage.js';
+import { deletedTaskPage, putAwayPage } from './manageviews.js';
 import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenProject } from './projects.js';
 import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
@@ -84,7 +86,7 @@ import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
-import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount } from './people.js';
+import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule } from './people.js';
 import { captureConsole, createErrorLog } from './errors.js';
 import { createStallWatch, createWaitSampler } from './stall.js';
 import Database from 'better-sqlite3';
@@ -465,7 +467,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   const viewerId = () => viewer()?.id ?? null;
   const tagsFor = () => {
     const ws = visibleWorkspaces(db, viewer());
-    return ws ? tagList(db).filter((t) => t.kind === 'brand' && ws.has(t.brand_id)) : tagList(db);
+    const live = tagList(db).filter((t) => !t.archived_at);
+    return ws ? live.filter((t) => t.kind === 'brand' && ws.has(t.brand_id)) : live;
   };
   // The quick setup's state (firstrun.js): the strip above an admin's pages until it is finished.
   const setupCfg = { dataDir: path.join(ROOT, 'data'), addressFixed: true, joinHelp: null, ...(setup || {}) };
@@ -506,7 +509,9 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       return { name: a.name, ref: agentCallRef.get(a.id) || null };
     });
   };
-  const nav = () => ({ hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), help: help?.enabled ? { voice: !!voiceTyped() } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
+  // The sidebar's projects, which workspaces are unfolded on this device, and whether this person may change them.
+  const sideOf = (req) => (member() ? null : { projects: sideProjects(db), open: new Set(String((req && cookieOf(req, cookieName('ttu_open'))) || '').split('.').map(Number)), change: true });
+  const nav = (req = null) => ({ side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), help: help?.enabled ? { voice: !!voiceTyped() } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -523,7 +528,16 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       next();
     });
   }
-  const page = (res, opts) => res.type('html').send(v.layout({ nav: opts.setupPage ? { ...nav(), setup: null } : nav(), ...opts }));
+  const page = (res, opts) => res.type('html').send(v.layout({ nav: opts.setupPage ? { ...nav(res.req), setup: null } : nav(res.req), ...opts }));
+  // A deleted task: its page offers to put it back, and nothing else reaches it.
+  app.param('ref', (req, res, next, ref) => {
+    const t = deletedTask(db, ref);
+    if (!t) return next();
+    // Someone who may not see it is answered as for any task that isn't theirs (below), never told its title.
+    if (req.user && !canSee(db, req.user, getTask(db, ref))) return next();
+    if (req.method === 'GET' && req.accepts(['html', 'json']) === 'html' && req.path === `/t/${req.params.ref}`) return page(res, { title: t.title, page: 'wide', wide: deletedTaskPage(t) });
+    return res.status(410).json({ error: 'That task was deleted.' });
+  });
   // What a member may reach: their tasks (each checked by app.param('ref')), the files on
   // them, search over them, the Ask box, notifications and their urgent requests. Everything else
   // (the overview, routines, processes, usage, runs, settings, people) is an admin's.
@@ -533,7 +547,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status|private|open)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
     ['PUT', /^\/t\/[^/]+\/upload$/], ['DELETE', /^\/uploads\/[^/]+$/],
     ['GET', /^\/files\/(meta|[^/]+(\/(thumb|pages|page\/\d+))?)$/],
-    ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
+    ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
@@ -1212,8 +1226,14 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     // A task waiting in line goes in the In line section whatever its status.
     const lineTasks = all.filter((t) => placeOf(t));
     const processes = projectProcesses(db, row.id);
-    return { p, open, done: done.filter((t) => !placeOf(t)), routines, processes, strategy: getStrategy(db, row.brand_id), placeOf, lineRoutines: lineRoutines(), lineTasks };
+    return { p, open, done: done.filter((t) => !placeOf(t)), routines, processes, strategy: getStrategy(db, row.brand_id), addTo: row.status === 'finished' || row.archived_at ? null : addToOf(row), fresh: !db.prepare('SELECT 1 FROM task_runs r JOIN tasks t ON t.id = r.task_id WHERE t.ref = ?').get(`CHAT-${row.id}`), placeOf, lineRoutines: lineRoutines(), lineTasks };
   }
+  // Who a task typed into a project goes to: its workspace's usual worker, and everyone it could be.
+  const addToOf = (row) => {
+    const r = workspaceRule(db, row.brand_id) || {};
+    const usual = r.default_worker || (r.assign_to === 'person' ? `user:${r.default_owner_id || accountOwnerId(db)}` : `agent:${mainAgent(db)?.id}`);
+    return { people: listPeople(db), agents: listAgents(db), usual };
+  };
   // The header of a chat: its project at a glance, or the big picture.
   const chatTop = (chat) => {
     if (processIdOfChat(chat)) {
@@ -1294,8 +1314,16 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.get('/projects/:slug', async (req, res) => {
     const row = getProjectBySlug(db, req.params.slug);
     if (!row) return missing(res, 'No such project.');
-    const chat = await tasks.ensureChat(row);
-    page(res, { title: row.name, page: 'task', active: row.brand_slug ? `ws:${row.brand_slug}` : 'overview', list: projectList(row.slug), detail: await chatDetail(chat) });
+    if (row.slug !== req.params.slug) return res.redirect(302, `/projects/${row.slug}`);
+    // While the assistant is out of reach the page still opens, with everything but the chat.
+    let detail;
+    try {
+      detail = await chatDetail(await tasks.ensureChat(row));
+    } catch (e) {
+      errors?.record({ source: 'server', kind: 'hermes', message: `Project chat not opened: ${e.message}`, stack: e.stack, where: 'project page' });
+      detail = `<header class="task-top">${chatTop({ project: row, status: 'chat' })}</header><div class="pane-empty"><p>The chat can't open while ${v.esc(names.assistant)} is out of reach. Reload to try again.</p></div>`;
+    }
+    page(res, { title: row.name, page: 'task', active: row.brand_slug ? `ws:${row.brand_slug}` : 'overview', project: row.slug, list: projectList(row.slug), detail });
   });
   // The owner's answers on a project ready for review: Approve (Finished) or Not finished / Reopen.
   const projectAnswer = (fn) => (req, res) => {
@@ -1307,6 +1335,20 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   };
   app.post('/projects/:slug/approve', projectAnswer(approveProject));
   app.post('/projects/:slug/reopen', projectAnswer(reopenProject));
+
+  // Managing things where they are seen (manage.js): the menu for one thing, a change, its Undo.
+  const manage = createManage({ db, tasks });
+  const manages = (fn) => async (req, res) => {
+    try {
+      res.set('Cache-Control', 'no-store').json(await fn(req));
+    } catch (e) {
+      res.status(e.status || 400).json({ error: e.message });
+    }
+  };
+  app.get('/manage', manages((req) => manage.menu(req.user, req.query.m)));
+  app.post('/manage', express.json({ limit: '32kb' }), manages((req) => manage.act(req.user, req.body || {})));
+  app.post('/manage/undo', express.json({ limit: '4kb' }), manages((req) => manage.undo(req.user, req.body?.id)));
+  app.get('/archive', (req, res) => page(res, { title: 'Archived and deleted', page: 'wide', wide: putAwayPage(putAway(db, req.user), { when: v.when, days: DELETED_DAYS }) }));
 
   // Every tag, behind Filter on the lists.
   app.get('/tags', (req, res) => {
@@ -4405,6 +4447,8 @@ async function main() {
     };
     sweepUploads();
     setInterval(sweepUploads, 15 * 60_000).unref();
+    // Tasks deleted 30 days ago go for good.
+    setInterval(() => tasks.purge(DELETED_DAYS), 60 * 60_000).unref();
   }
   // Linked Google files show their own names: asked of the agent's host over ssh with
   // its own read-only key (DOCNAMES_SSH_KEY; host defaults to FILES_SSH_HOST); YouTube titles

@@ -1,3 +1,5 @@
+import { addButton, addTaskRow, moreButton, sideWorkspace } from './manageviews.js';
+import { cookieName } from './cookies.js';
 import { workspaceIcon, workspaceColour } from './workspaces.js';
 import { inApp } from './nativeapp.js';
 import { AFFILIATE_NOTE, RECOMMENDED } from './recommended.js';
@@ -429,6 +431,13 @@ const brandPill = (t, link) => {
   const style = ` style="--ws:${workspaceColour(wsKey(t))}"`;
   return link ? `<a class="tag k-brand"${style} href="/${tagQuery([t.slug])}">${inner}</a>` : `<span class="tag k-brand"${style}>${inner}</span>`;
 };
+// A task's pills where its lead can change them: the project opens the list to move it, + Tag its tags.
+const changeablePills = (t) => {
+  const [p] = pillsOf(t).filter((x) => x.kind === 'project');
+  const pick = (step, cls, inner, label) => `<button type="button" class="tag ${cls}" data-pick="task:${esc(t.ref)}" data-step="${step}" aria-haspopup="menu"${label ? ` aria-label="${esc(label)}"` : ''}>${inner}</button>`;
+  return `${tagPills(pillsOf(t).filter((x) => x.kind !== 'project'), { link: true })}${pick('move', p ? 'k-ref' : 'mi-tag', p ? esc(p.name) : `${PLUS_ICON}Project`, p ? `Project: ${p.name}. Move it` : 'Put it in a project')}${pick('tags', 'mi-tag', `${PLUS_ICON}Tag`, 'Change its tags')}`;
+};
+const PLUS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 export const tagPill = (t, { link = false } = {}) =>
   t.kind === 'brand'
     ? brandPill(t, link)
@@ -468,7 +477,7 @@ export function wsMarks(tags, { hide = [], skip = null } = {}) {
 
 // The menu lists workspaces only. Types of work stay on the tasks and are filtered from the lists
 // (filterLink, a tag on a task, a /?tags= link), so the menu never fills up with them.
-const menuTags = (all, active) => all.filter((t) => active.includes(t.slug) || (t.kind === 'brand' && t.tasks + t.routines > 0));
+const menuTags = (all, active) => all.filter((t) => active.includes(t.slug) || t.kind === 'brand');
 // Every tag to filter by, as its own page. On a computer it sits by the list; on a phone it ends the
 // workspace row. base: the list it filters. Left out when there is only workspaces to pick (tags: the
 // ones this person sees; a member sees no types of work).
@@ -479,7 +488,7 @@ export const filterLink = (tags, active = [], base = '/') => (canFilter(tags) ? 
 const swatch = (t) => (t.kind === 'brand' ? mono(t.brand_key || t.name) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`);
 const xMark = '<span class="x" aria-hidden="true">×</span>';
 
-function sideTags(nav, filter, page = '') {
+function sideTags(nav, filter, page = '', project = '') {
   const active = filter.active.map((t) => t.slug);
   // A member can't open a workspace's page (admins only), so for them a workspace filters the list like any tag.
   const member = nav.role === 'member';
@@ -487,12 +496,19 @@ function sideTags(nav, filter, page = '') {
   if (!list.length) return '';
   const item = (t) => {
     // A workspace opens its own page; its tasks are the Tasks tab there.
-    if (!member) return `<a href="/w/${esc(t.slug)}" class="nav-item tag-item ws-item${page === `ws:${t.slug}` ? ' on' : ''}">${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag[t.slug], t.slug)}</a>`;
+    if (!member) {
+      const projects = nav.side?.projects.get(t.brand_id) || [];
+      const here = page === `ws:${t.slug}`;
+      const link = `<a href="/w/${esc(t.slug)}" class="nav-item tag-item ws-item${here && !project ? ' on' : ''}">${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag?.[t.slug], t.slug)}</a>`;
+      return sideWorkspace(t, link, { projects, open: nav.side?.open.has(t.brand_id) || projects.some((p) => p.slug === project), page: project ? `project:${project}` : '', change: !!nav.side?.change });
+    }
     const on = active.includes(t.slug);
-    return `<a href="${withQuery(filter.base, toggled(active, t.slug))}" class="nav-item tag-item${on ? ' on' : ''}"${on ? ` title="Remove the ${esc(t.name)} filter"` : ''}>${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag[t.slug], t.slug)}${on ? xMark : ''}</a>`;
+    const link = `<a href="${withQuery(filter.base, toggled(active, t.slug))}" class="nav-item tag-item${on ? ' on' : ''}"${on ? ` title="Remove the ${esc(t.name)} filter"` : ''}>${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag?.[t.slug], t.slug)}${on ? xMark : ''}</a>`;
+    return link;
   };
-  const group = member ? '' : `<a href="/w/group" class="nav-item tag-item ws-item${page === 'ws:group' ? ' on' : ''}">${workspaceIcon(WS_GROUP_KEY)}<span class="nav-label">Group</span></a>`;
-  return `<div class="side-h">${KIND_LABELS.brand}</div><nav class="side-nav">${group}${list.map(item).join('')}</nav>`;
+  const group = member ? '' : `<div class="mi-row"><a href="/w/group" class="nav-item tag-item ws-item${page === 'ws:group' ? ' on' : ''}">${workspaceIcon(WS_GROUP_KEY)}<span class="nav-label">Group</span></a></div>`;
+  const change = !!nav.side?.change;
+  return `<div class="side-h${change ? ' mi-h' : ''}">${KIND_LABELS.brand}${change ? addButton('workspace', 'New workspace') : ''}</div><nav class="side-nav">${group}<div class="side-nav"${change ? ' data-order="workspace"' : ''}>${list.map(item).join('')}</div></nav>`;
 }
 
 // The phone's row over a list: the workspaces, and any other tag only while it is filtering, so the
@@ -502,7 +518,7 @@ function chipRow(nav, filter) {
   const shown = menuTags(nav.tags, active);
   const chip = (t) => {
     const on = active.includes(t.slug);
-    return `<a href="${withQuery(filter.base, toggled(active, t.slug))}" class="chip k-${esc(t.kind)}${on ? ' on' : ''}"${on ? ` aria-label="Remove the ${esc(t.name)} filter"` : ''}>${t.kind === 'brand' ? workspaceIcon(t.brand_key || t.name, { size: 'sm' }) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`}${esc(t.name)}${count(nav.counts.byTag[t.slug], t.slug)}${on ? xMark : ''}</a>`;
+    return `<a href="${withQuery(filter.base, toggled(active, t.slug))}" class="chip k-${esc(t.kind)}${on ? ' on' : ''}"${on ? ` aria-label="Remove the ${esc(t.name)} filter"` : ''}>${t.kind === 'brand' ? workspaceIcon(t.brand_key || t.name, { size: 'sm' }) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`}${esc(t.name)}${count(nav.counts.byTag?.[t.slug], t.slug)}${on ? xMark : ''}</a>`;
   };
   const ordered = [...shown.filter((t) => active.includes(t.slug)), ...shown.filter((t) => !active.includes(t.slug))];
   const more = canFilter(nav.tags) ? `<a href="${filterHref(filter.base, active)}" class="chip more">${I.filter}Filter</a>` : '';
@@ -524,10 +540,10 @@ export function tagsPage({ tags, active, base }) {
     const list = tags.filter((t) => t.kind === kind && (kind === 'brand' || t.tasks + t.routines > 0 || slugs.includes(t.slug)));
     if (!list.length) return '';
     return `<section class="sec"><h2 class="sec-h">${KIND_LABELS[kind]}</h2><div class="tag-cloud">${list
-      .map((t) => `<a href="${withQuery(base, toggled(slugs, t.slug))}" class="chip k-${esc(t.kind)}${slugs.includes(t.slug) ? ' on' : ''}">${t.kind === 'brand' ? workspaceIcon(t.brand_key || t.name, { size: 'sm' }) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`}${esc(t.name)}<span class="n">${t.tasks}</span>${slugs.includes(t.slug) ? xMark : ''}</a>`)
+      .map((t) => `${t.kind === 'work' ? `<span class="mi-chip" data-m="tag:${t.id}">` : ''}<a href="${withQuery(base, toggled(slugs, t.slug))}" class="chip k-${esc(t.kind)}${slugs.includes(t.slug) ? ' on' : ''}">${t.kind === 'brand' ? workspaceIcon(t.brand_key || t.name, { size: 'sm' }) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`}${esc(t.name)}<span class="n">${t.tasks}</span>${slugs.includes(t.slug) ? xMark : ''}</a>${t.kind === 'work' ? `${moreButton(`tag:${t.id}`, t.name)}</span>` : ''}`)
       .join('')}</div></section>`;
   });
-  return `<div class="widepage"><div class="crumb"><a href="${withQuery(base, slugs)}">${base === '/routines' ? 'Routines' : base.startsWith('/processes') ? 'Processes' : base === '/search' ? 'Search' : 'Tasks'}</a></div><h1 class="headline">Filter by tag</h1>${groups.join('')}</div>`;
+  return `<div class="widepage tags-page"><div class="crumb"><a href="${withQuery(base, slugs)}">${base === '/routines' ? 'Routines' : base.startsWith('/processes') ? 'Processes' : base === '/search' ? 'Search' : 'Tasks'}</a></div><h1 class="headline">Filter by tag</h1>${groups.join('')}</div>`;
 }
 
 // --- Model usage left (the small indicator above Account) ---------------------------------
@@ -699,7 +715,7 @@ const CHANGE_SERVER_MENU = '<button type="button" class="menu-link" data-change-
 // Which server this is, above the sign-in form (the app has no address bar to show it).
 const CHANGE_SERVER_LOGIN = '<p class="login-at" data-change-server hidden><span data-server-host></span><button type="button" class="link-btn" aria-label="Change server">Change</button></p>';
 const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false) => {
-  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
+  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
   if (!items) return '';
   const label = signedIn ? 'Account' : 'Menu';
   return `<details class="account-menu"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span></summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
@@ -737,7 +753,7 @@ const areaMenu = (active, nav, q) => {
   return `<details class="area-menu"><summary aria-label="Go to: ${here ? `${here.label} (on screen)` : 'Tasks, Overview, Chats and more'}"><span class="area-here">${here ? here.label : 'Menu'}</span>${I.chevron}</summary><div class="menu" role="group" aria-label="Areas">${links}</div></details>`;
 };
 
-export function layout({ title, page, nav, list = '', detail = '', wide = '', chips = false, active = '', filter = { active: [], base: '/' } }) {
+export function layout({ title, page, nav, list = '', detail = '', wide = '', chips = false, active = '', project = '', filter = { active: [], base: '/' } }) {
   const q = tagQuery(filter.active.map((t) => t.slug));
   const chipsHtml = chips ? chipRow(nav, filter) : '';
   // Signed in: the tab title opens with what needs the owner and the usage left.
@@ -768,14 +784,14 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
 <link rel="stylesheet" href="${asset('app.css')}">
 </head><body class="p-${esc(page)}">
 <div class="app${wide ? ' is-wide' : ''}">
-  <aside class="side">
+  <aside class="side" data-open-cookie="${esc(cookieName('ttu_open'))}">
     <i class="brand-bars" aria-hidden="true"></i>
     <div class="side-top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><button type="button" class="side-toggle" data-side-toggle aria-label="Hide the sidebar" title="Hide the sidebar">${I.panel}</button></div>
     <nav class="side-nav main-nav">
       ${mainAreas(nav, q).map((a) => `<a href="${a.href}" class="nav-item${active === a.key ? ' on' : ''}">${a.icon}<span class="nav-label">${a.label}</span>${a.extra}</a>`).join('\n      ')}
       ${nav.role === 'member' ? '' : allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc((nav.calls || [])[0]?.name || names.assistant)}</span>`)}
     </nav>
-    ${sideTags(nav, filter, active)}
+    ${sideTags(nav, filter, active, project)}
     <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.help ? helpButton() : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role)}</div>
   </aside>
   <div class="col-resize" data-resize="side" role="separator" aria-orientation="vertical" aria-label="Sidebar width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>
@@ -1462,6 +1478,8 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
     summaryLog(shown),
   ].join('');
   // Someone looking who isn't its owner (or an admin) sees what waits on the owner, without the owner's buttons.
+  // Whoever may change it does so here: its title, project, tags, and the rest from its menu (manage.js).
+  const mine = t.status !== 'chat' && (people ? !!people.canChange : !member);
   const otherOwner = people && !people.canChange && (t.status === 'needs_you' || t.status === 'review') ? people.owner?.label || names.owner : '';
   if (otherOwner) {
     const what = t.status === 'review' ? `Sent to ${otherOwner} for review` : `Waiting for ${otherOwner}`;
@@ -1476,12 +1494,12 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   }
   return `<div class="task-head"${running ? ' data-running' : ''}>
     <a class="back" href="${esc(back)}" aria-label="Back to Tasks">${I.back}</a>
-    <nav class="crumb task-tags" aria-label="Tags">${tagPills(pillsOf(t), { link: true })}${
+    <nav class="crumb task-tags" aria-label="Tags">${mine ? changeablePills(t) : tagPills(pillsOf(t), { link: true })}${
       t.task_type_id ? `<a class="type-link" href="${esc(routineHref({ id: t.task_type_id, link_code: t.type_code, name: t.type_name }))}">${I.routines}<span>${esc(noRefs(t.type_name))}</span></a>` : ''
     }</nav>
-    ${member ? '' : `<button type="button" class="call-btn${callsOn() ? '' : ' call-off'}" ${callAttrs()} data-who="${esc(names.assistant)}" aria-label="Call ${esc(names.assistant)}${callsOn() ? '' : ' (not set up yet)'}">${I.phone}<span>Call</span></button>`}${hasFiles ? `<a class="files-link" href="/t/${esc(t.ref)}/files" aria-label="Files">${I.files}<span>Files</span></a>` : ''}${usagePop(usage, { pushRight: false })}
+    ${member ? '' : `<button type="button" class="call-btn${callsOn() ? '' : ' call-off'}" ${callAttrs()} data-who="${esc(names.assistant)}" aria-label="Call ${esc(names.assistant)}${callsOn() ? '' : ' (not set up yet)'}">${I.phone}<span>Call</span></button>`}${hasFiles ? `<a class="files-link" href="/t/${esc(t.ref)}/files" aria-label="Files">${I.files}<span>Files</span></a>` : ''}${usagePop(usage, { pushRight: false })}${mine ? moreButton(`task:${t.ref}`, 'this task', 'big') : ''}
   </div>
-  <div class="title-row"><h1 title="${esc(t.title)}">${esc(t.title)}</h1>${t.status === 'working' || t.status === 'review' ? '' : pill(t.status)}</div>
+  <div class="title-row"><h1 title="${esc(t.title)}"${mine ? ` data-title="task:${esc(t.ref)}"` : ''}>${esc(t.title)}</h1>${t.status === 'working' || t.status === 'review' ? '' : pill(t.status)}</div>
   ${peopleRow(t, people)}
   ${personMove(t, people)}
   ${progressPane(t)}
@@ -3008,7 +3026,7 @@ export function projectRow(p, { selected = '', nowMs = Date.now() } = {}) {
   const kind = projectKind(p, nowMs);
   const next = p.coming?.[0];
   const foot = [next ? `<span class="ov-next">${esc(comingWhen(next, nowMs))} · ${esc(shortLabel(next.label))}</span>` : '', needsPill(p.needs)].filter(Boolean).join('');
-  return `<a class="row ov-p${selected === p.slug ? ' sel' : ''}${p.status === 'review' ? ' ov-review' : ''}" href="/projects/${esc(p.slug)}" data-project="${esc(p.slug)}"><span class="row-body"><span class="ov-top"><span class="row-title">${esc(p.name)}</span>${
+  return `<a class="row ov-p${selected === p.slug ? ' sel' : ''}${p.status === 'review' ? ' ov-review' : ''}" href="/projects/${esc(p.slug)}" data-project="${esc(p.slug)}"${p.id && p.name !== 'Other' ? ` data-m="project:${p.id}"` : ''}><span class="row-body"><span class="ov-top"><span class="row-title">${esc(p.name)}</span>${
     kind ? `<span class="ov-kind">${esc(kind)}</span>` : ''
   }</span><span class="row-line">${esc(plainText(stateLine(p)))}</span>${foot ? `<span class="ov-foot">${foot}</span>` : ''}</span></a>`;
 }
@@ -3137,7 +3155,7 @@ const pageRow = (t, opts) => taskRow(t, opts).replace(/ data-task="[^"]*"/, '');
 // The header of a project's chat: the project at a glance (title, kind, its state, and one line of
 // what it holds), with the detail (what it is for, dates, what needs the owner, tasks, routines,
 // finished work) one tap away, so the conversation keeps the room.
-export function projectChatTop({ p, open = [], done = [], routines = [], processes = [], strategy = null, placeOf = () => null, lineRoutines = [], lineTasks = [], nowMs = Date.now() }) {
+export function projectChatTop({ p, open = [], done = [], routines = [], processes = [], strategy = null, addTo = null, fresh = false, placeOf = () => null, lineRoutines = [], lineTasks = [], nowMs = Date.now() }) {
   const kind = projectKind(p, nowMs);
   const brandLink = p.brand_slug ? `<a href="/w/${esc(p.brand_slug)}">${esc(p.brand_name)}</a>` : `<span>${esc(p.brand_name)}</span>`;
   const review =
@@ -3171,7 +3189,7 @@ export function projectChatTop({ p, open = [], done = [], routines = [], process
     strategy ? `<div class="proj-strat">${strategyBox(strategy, { label: `${p.brand_name} strategy`, open: true })}</div>` : '',
     sec('Coming up', rows(p.coming.map((it) => comingRow(it, nowMs, { withProject: false })))),
     sec(`${I.alert}Needs you`, rows(needs.map((t) => pageRow(t, { pillShown: true }))), 'proj-needs'),
-    sec(`Open tasks${others.length ? ` (${others.length})` : ''}`, rows(others.map((t) => pageRow(t, { pillShown: true })))),
+    sec(`Open tasks${others.length ? ` (${others.length})` : ''}`, `${addTo ? addTaskRow(p, addTo) : ''}${rows(others.map((t) => pageRow(t, { pillShown: true })))}`),
     (() => {
       // This project's routine runs waiting in the line go among its tasks at their place.
       const items = [...queued.map((t) => ({ position: placeOf(t).position, html: pageRow(t, { place: placeOf(t) }) })), ...mine.map((w) => ({ position: w.position, html: routineLineRow(w) }))].sort((a, b) => a.position - b.position);
@@ -3182,9 +3200,9 @@ export function projectChatTop({ p, open = [], done = [], routines = [], process
     sec(`${I.done}Finished recently`, rows(done.map((t) => pageRow(t, {}))), 'done-sec'),
   ].join('');
   return `<div class="task-head"><a class="back" href="${p.brand_slug ? `/w/${esc(p.brand_slug)}` : '/overview'}" aria-label="Back to ${esc(p.brand_name)}">${I.back}</a><nav class="crumb"><a href="/overview">Overview</a><span>/</span>${brandLink}</nav></div>
-  <div class="title-row"><h1 title="${esc(p.name)}">${esc(p.name)}</h1>${kind ? `<span class="ov-kind big">${esc(kind)}</span>` : ''}</div>
+  <div class="title-row"><h1 title="${esc(p.name)}"${p.name === 'Other' ? '' : ` data-title="project:${p.id}"`}>${esc(p.name)}</h1>${kind ? `<span class="ov-kind big">${esc(kind)}</span>` : ''}${p.name === 'Other' ? '' : moreButton(`project:${p.id}`, p.name, 'big')}</div>
   ${review}
-  <details class="know k-chat"><summary><span class="know-line"><span class="g-state">${esc(p.state || 'No state written yet')}</span><span class="g-line">${glance}</span></span>${I.chevron}</summary><div class="know-full proj-flow">${detail || '<p class="empty">Nothing in this project yet.</p>'}</div></details>`;
+  <details class="know k-chat"${fresh ? ' open' : ''}><summary><span class="know-line"><span class="g-state">${esc(p.state || 'No state written yet')}</span><span class="g-line">${glance}</span></span>${I.chevron}</summary><div class="know-full proj-flow">${detail || '<p class="empty">Nothing in this project yet.</p>'}</div></details>`;
 }
 
 // --- Dashboard and workspaces -----------------------------------------------------------
@@ -3269,7 +3287,7 @@ export function dashboardHtml(d) {
   const review = d.review.length
     ? `<section class="sec dash-sec"><h2 class="sec-h">${I.done}Projects ready for your review</h2><div class="rows">${d.review.map((p) => projectRow(p, { nowMs })).join('')}</div></section>`
     : '';
-  const cards = `<section class="sec dash-sec"><h2 class="sec-h">Workspaces</h2><div class="ws-cards">${[d.group, ...d.workspaces].map((w) => wsCard(w, nowMs)).join('')}</div></section>`;
+  const cards = `<section class="sec dash-sec"><h2 class="sec-h mi-h">Workspaces${addButton('workspace', 'New workspace')}</h2><div class="ws-cards">${[d.group, ...d.workspaces].map((w) => wsCard(w, nowMs)).join('')}</div></section>`;
   const coming = `<section class="sec dash-sec"><h2 class="sec-h">Coming up <span class="sec-n">next ${DASH_HOURS} hours</span></h2>${
     d.coming.length ? `<div class="rows">${d.coming.map((it) => comingRow(it, nowMs)).join('')}</div>` : '<p class="empty">Nothing dated in the next two days.</p>'
   }<p class="sec-links"><a href="/?tab=upcoming">Repeating routines</a></p></section>`;
@@ -3292,10 +3310,10 @@ export function workspaceColumn(w, { selected = '' } = {}) {
     : '';
   const body = w.group
     ? `<section class="sec ov-sec"><h2 class="sec-h">Workspaces</h2><div class="rows">${w.workspaces.map((x) => `<a class="row ws-row" href="${wsHref(x)}"><span class="ws-row-ic">${wsIcon(x)}</span><span class="row-body"><span class="row-title">${esc(x.name)}</span><span class="row-line">${esc(wsLine(x) || 'No strategy written yet')}</span></span>${needsPill(x.needs)}</a>`).join('')}</div></section>`
-    : `<section class="sec ov-sec"><h2 class="sec-h">Projects</h2>${w.projects.length ? `<div class="rows">${w.projects.map((p) => projectRow(p, { selected, nowMs })).join('')}</div>` : '<p class="empty">No projects yet.</p>'}</section>`;
+    : `<section class="sec ov-sec"><h2 class="sec-h mi-h">Projects${addButton('project', `New project in ${w.name}`, w.id)}</h2>${w.projects.length ? `<div class="rows">${w.projects.map((p) => projectRow(p, { selected, nowMs })).join('')}</div>` : '<p class="empty">No projects yet.</p>'}</section>`;
   const gaps = w.gaps?.length ? `<section class="sec ov-sec"><h2 class="sec-h">Process gaps</h2><div class="rows">${w.gaps.map(gapRow).join('')}</div></section>` : '';
   const finished = w.finished?.length ? `<details class="fold ov-fin"><summary>Finished (${w.finished.length})${I.chevron}</summary><div class="rows">${w.finished.map((p) => projectRow(p, { selected, nowMs })).join('')}</div></details>` : '';
-  return `<div class="overview workspace" data-ws="${esc(w.slug)}"><nav class="crumb"><a href="/overview">Overview</a></nav><h1 class="headline ws-head">${wsIcon(w)}<span>${esc(w.name)}</span></h1>${tabs}${chat}${strat}${review}${coming}${body}${gaps}${finished}</div>`;
+  return `<div class="overview workspace" data-ws="${esc(w.slug)}"><nav class="crumb"><a href="/overview">Overview</a></nav>${w.group ? `<h1 class="headline ws-head">${wsIcon(w)}<span>${esc(w.name)}</span></h1>` : `<div class="ws-headline"><h1 class="headline ws-head">${wsIcon(w)}<span class="mi-name">${esc(w.name)}</span></h1>${moreButton(`workspace:${w.id}`, w.name, 'big')}</div>`}${tabs}${chat}${strat}${review}${coming}${body}${gaps}${finished}</div>`;
 }
 
 // The header of a workspace's chat: the workspace at a glance.

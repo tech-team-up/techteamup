@@ -1,3 +1,4 @@
+import { isHidden } from './testview.js';
 import * as webpush from 'web-push';
 import { alertText, needsLine } from './telegram.js';
 import { mailBody } from './mail.js';
@@ -55,7 +56,7 @@ export const FORCED_TAG = 'user_visible_auto_notification';
 // What a notification is about still needs the owner: the task is on Needs you or Ready for
 // review, and not snoozed or paused.
 export function stillWanted(task, at = Date.now()) {
-  return !!task && !task.test && (task.status === 'needs_you' || task.status === 'review') && !isSnoozed(task, at) && !isPaused(task);
+  return !!task && !isHidden(task) && (task.status === 'needs_you' || task.status === 'review') && !isSnoozed(task, at) && !isPaused(task);
 }
 
 // An urgent request's notification (tag urgent-<id>) stays while the request is open and in time.
@@ -507,7 +508,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
     // alerts they can turn off; 'follow' is a task they watch (follow() picked who). Their own quiet
     // hours keep their phones silent; Telegram as their setting says.
     async tell(task, line, ids, kind = 'messages') {
-      if (task?.test || !ids?.length) return 0;
+      if (isHidden(task) || !ids?.length) return 0;
       const n = (db.prepare('SELECT COUNT(*) AS n FROM push_shown WHERE tag LIKE ?').get(`msg-${task.ref}-%`)?.n || 0) + 1;
       const tag = `msg-${task.ref}-${Date.now().toString(36)}${n}`;
       const body = JSON.stringify({ title: task.title, body: plainText(line).slice(0, 180), url: `/t/${task.ref}`, tag, actions: [], open: openTagsNow() });
@@ -541,7 +542,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
     // Watchers follow a task as closely as they chose. by = who made the change (never
     // told of their own). event: 'update' | 'status' | 'done'; line = what to say (default from the task).
     async follow(task, event, { by = null, line = '' } = {}) {
-      if (!task || task.test || task.status === 'chat') return 0;
+      if (!task || isHidden(task) || task.status === 'chat') return 0;
       const who = watchersOf(db, task.id).map((p) => p.id).filter((id) => id !== by && (FOLLOWS[readPrefs(db, id).follow] || FOLLOWS.status).includes(event));
       if (!who.length) return 0;
       const say = line || (event === 'done' ? `Done: ${task.summary || task.result || ''}` : event === 'status' ? `${STATUS_WORD[task.status] || task.status}${task.status === 'needs_you' ? ` ${ownerName(task)}` : ''}: ${task.status === 'needs_you' ? needsLine(task) : task.summary || ''}` : task.summary || '');
@@ -616,7 +617,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
     quietTick,
     async alert(task) {
       // A test task an automated check drives never reaches the owner's devices.
-      if (task?.test) {
+      if (isHidden(task)) {
         log.log(`test task ${task.ref}: no alert`);
         return 'test';
       }

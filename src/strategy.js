@@ -159,7 +159,7 @@ function replaceRules(db, brandId, list, at) {
 }
 
 // The brands a strategy can be for, read live (the descriptions and refusals list these).
-export const brandNames = (db) => db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all().filter((r) => brandInView(r.id)).map((r) => r.name);
+export const brandNames = (db) => db.prepare('SELECT id, name FROM brands WHERE archived_at IS NULL ORDER BY sort, id').all().filter((r) => brandInView(r.id)).map((r) => r.name);
 
 // The refusal for a name that is not a brand, the same from every tool that takes one: the live
 // brands, and what to do when it is a project.

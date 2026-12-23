@@ -9,6 +9,7 @@ A task workspace for an AI agent (an adapter for Hermes Agent ships; others plug
   - `src/tasks.js`: task logic, runs and safety nets.
   - `src/mcp.js`: MCP tools for the assistant.
   - `src/workers.js`: sub-tasks.
+  - `src/manage.js` + `public/manage.js`: what people change where they see it, with Undo (docs/internals.md, Managing things where they are seen). `src/personset.js` keeps what a person set from the assistant's changes.
   - `src/cronsync.js`: scheduled jobs.
   - `src/timeline.js`: turns a transcript into steps.
   - `src/views.js`: HTML.

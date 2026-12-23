@@ -1,3 +1,4 @@
+import { isHidden } from './testview.js';
 import { appClock, zoned } from './clock.js';
 // One in-app review mechanism, formerly the quiet-Working stale check.
 // Eligibility uses an independent review clock: touching a summary or running a watcher is
@@ -138,7 +139,7 @@ export function dueReason(db, task, { now = Date.now() } = {}) {
   if (!task || task.status === 'done' || task.status === 'chat') return null;
   // A test task is hidden from the owner: nobody ever approves or answers it, so it would be due for
   // ever, and it does no work of its own (tasks.js startRun).
-  if (task.test) return null;
+  if (isHidden(task)) return null;
   // Still being filed from the Ask box: its intake has it (ask.js), so there is no work to review yet.
   if (task.sorting) return null;
   // Worked by a person: reviews are agent turns, and a person's task has none.

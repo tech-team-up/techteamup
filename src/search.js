@@ -398,13 +398,14 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
     }
     if (!taskMark) taskAllAt = now;
     const rows = db
-      .prepare(`SELECT t.id, t.ref, t.title, t.status, t.updated_at, t.run_key, b.key AS brand FROM tasks t INDEXED BY tasks_list LEFT JOIN brands b ON b.id = t.brand_id
+      .prepare(`SELECT t.id, t.ref, t.title, t.status, t.updated_at, t.run_key, t.deleted_at, b.key AS brand FROM tasks t INDEXED BY tasks_list LEFT JOIN brands b ON b.id = t.brand_id
         WHERE t.updated_at >= ? ORDER BY t.updated_at`)
       .all(taskMark);
     for (const r of rows) {
       const key = `t${r.id}`;
-      if (r.status === 'chat') {
+      if (r.status === 'chat' || r.deleted_at) {
         cat.delete(key);
+        if (r.updated_at > taskMark) taskMark = r.updated_at;
         continue;
       }
       refs.set(String(r.ref).toLowerCase(), key);
@@ -533,7 +534,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
   // Recently opened tasks, for the empty box.
   function recent(limit) {
     return db
-      .prepare("SELECT t.id, t.ref, t.title, t.status, t.updated_at, t.summary, b.key AS brand FROM tasks t INDEXED BY tasks_seen LEFT JOIN brands b ON b.id = t.brand_id WHERE t.seen_at IS NOT NULL AND t.run_key IS NULL AND t.status != 'chat' ORDER BY t.seen_at DESC LIMIT ?")
+      .prepare("SELECT t.id, t.ref, t.title, t.status, t.updated_at, t.summary, b.key AS brand FROM tasks t INDEXED BY tasks_seen LEFT JOIN brands b ON b.id = t.brand_id WHERE t.seen_at IS NOT NULL AND t.run_key IS NULL AND t.status != 'chat' AND t.deleted_at IS NULL ORDER BY t.seen_at DESC LIMIT ?")
       .all(limit)
       .map((r) => ({ kind: 'task', ref: r.ref, title: r.title, url: `/t/${r.ref}`, status: r.status, label: STATUS_LABELS[r.status] || r.status, brand: r.brand, at: r.updated_at, line: plain(r.summary), hl: [] }));
   }
@@ -597,6 +598,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
     }
 
     ph.titles = performance.now() - t0;
+    const gone = new Set(db.prepare('SELECT id FROM tasks WHERE deleted_at IS NOT NULL').all().map((t) => t.id));
     // 3. Text: every word, else any word when every word finds nothing at all.
     const hits = [];
     for (const mode of ['all', 'any']) {
@@ -614,6 +616,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
     for (const h of hits) {
       const key = h.task_id != null ? `t${h.task_id}` : h.kind === KINDS.project ? `p${h.src}` : h.kind === KINDS.process ? `c${h.src}` : h.kind === KINDS.routine ? `r${h.src}` : h.kind === KINDS.ask ? `a${h.src}` : null;
       // An ask that became no task (a plain answer) is a result of its own: it opens on the Asks page.
+      if (h.task_id != null && gone.has(h.task_id)) continue;
       const e = key && (key[0] === 'a' ? askEntry(h.src) : cat.get(key));
       if (!e) continue; // a chat, or something deleted since
       const rel = bestR < 0 ? h.r / bestR : 0; // 1 = the best match

@@ -10,5 +10,7 @@ const view = new AsyncLocalStorage();
 export const TESTS_COOKIE = 'ttu_tests';
 export const showTests = () => view.getStore()?.tests === true;
 export const withTests = (on, fn) => view.run({ tests: !!on }, fn);
-// The SQL that leaves test tasks out (alias = the tasks table's alias), or nothing in a test view.
-export const notTest = (alias = 't') => (showTests() ? '1 = 1' : `COALESCE(${alias}.test, 0) = 0`);
+// The SQL that leaves test and deleted tasks out (alias = the tasks table's alias), or nothing in a test view.
+export const notTest = (alias = 't') => `${showTests() ? '1 = 1' : `COALESCE(${alias}.test, 0) = 0`} AND ${alias}.deleted_at IS NULL`;
+// A task nothing may start, tell anyone about or list: a test task, or one a person deleted (manage.js).
+export const isHidden = (t) => !!(t?.test || t?.deleted_at);

@@ -207,12 +207,12 @@ test('the menu lists workspaces only, on a computer and a phone; tags are filter
   await tasks.create({ brand: 'SC', tags: ['SEO'], title: 'Sample SEO task', brief: 'b', start: false });
   const get = async (p) => (await fetch(`${base}${p}`)).text();
   const cut = (html, from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
-  const side = (html) => cut(html, '<aside class="side">', '</aside>');
+  const side = (html) => cut(html, '<aside class="side"', '</aside>');
   const row = (html) => cut(html, '<nav class="chips"', '</nav>');
   for (const p of ['/', '/routines', '/processes', '/?tags=seo']) {
     const s = side(await get(p));
     assert.match(s, />Sample Co</, `${p}: the workspaces stay`);
-    assert.equal(s.split('class="side-h"').length - 1, 1, `${p}: one heading, Workspaces, and no empty one`);
+    assert.equal(s.split('class="side-h').length - 1, 1, `${p}: one heading, Workspaces, and no empty one`);
     assert.doesNotMatch(s, />(SEO|Content|Work|References|More)</, `${p}: no tags, their headings or More`);
   }
   assert.doesNotMatch(row(await get('/')), /k-work|>More</, 'nor in the phone row');

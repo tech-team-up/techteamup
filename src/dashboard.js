@@ -9,7 +9,7 @@
 // (its strategy), its projects, its processes and what is coming up, with its own chat beside it.
 // Big picture thinking belongs to a company, so it lives on that company's page rather than in one
 // chat for everything. Everything here is read live when a page is drawn; nothing is stored.
-import { needsCounts, statusCounts, doneSince } from './db.js';
+import { needsCounts, statusCounts, doneSince, brandAliases, slugify } from './db.js';
 import { GROUP, getStrategy } from './strategy.js';
 import { CUT_RUN, processGaps } from './processes.js';
 import { metGoalsOf, unlinkedWork } from './goals.js';
@@ -23,8 +23,9 @@ const HOUR = 3600000;
 export const COMING_HOURS = 48;
 
 // Every workspace in its order, with the tag its tasks carry.
-export function workspaces(db) {
-  return db.prepare("SELECT b.id, b.key, b.name, b.sort, tg.slug FROM brands b JOIN tags tg ON tg.brand_id = b.id AND tg.kind = 'brand' ORDER BY b.sort, b.id").all();
+export const workspaces = (db) => everyWorkspace(db).filter((w) => !w.archived_at);
+function everyWorkspace(db) {
+  return db.prepare("SELECT b.id, b.key, b.name, b.sort, b.aliases, b.archived_at, tg.slug FROM brands b JOIN tags tg ON tg.brand_id = b.id AND tg.kind = 'brand' ORDER BY b.sort, b.id").all();
 }
 
 export const groupWorkspace = () => ({ id: GROUP, key: GROUP_KEY, name: GROUP_NAME, slug: GROUP_SLUG, group: true });
@@ -34,9 +35,11 @@ export function findWorkspace(db, s) {
   const k = String(s ?? '').trim().toLowerCase();
   if (!k) return null;
   if (k === GROUP_SLUG || k === GROUP_KEY.toLowerCase()) return groupWorkspace();
-  return workspaces(db).find((w) => w.slug === k || w.key.toLowerCase() === k || w.name.toLowerCase() === k) || null;
+  const all = everyWorkspace(db);
+  // Its old names too, so a link from before a rename still opens it.
+  return all.find((w) => w.slug === k || w.key.toLowerCase() === k || w.name.toLowerCase() === k) || all.find((w) => brandAliases(w).some((a) => slugify(a) === k)) || null;
 }
-export const workspaceById = (db, id) => (id === GROUP ? groupWorkspace() : workspaces(db).find((w) => w.id === id) || null);
+export const workspaceById = (db, id) => (id === GROUP ? groupWorkspace() : everyWorkspace(db).find((w) => w.id === id) || null);
 export const workspaceHref = (w, { chat = false } = {}) => `/w/${w.slug}${chat ? '/chat' : ''}`;
 
 // Open = needs the owner, ready for review, working or waiting: the dashboard's four figures, so a

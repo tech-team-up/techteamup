@@ -212,6 +212,23 @@ Projects: every project date (`project_date`: events, deadlines, dates promised 
 
 Feedback for learning: every Needs you question is recorded quietly with how the owner answered it, classified in code from the answering message: `accepted` (tapped the action or an option; positive), `replied` (wrote back instead of using the buttons; mildly negative, the reply is kept), `took_over` ("I'll do it"; neutral), `answered` (a question with no buttons, answered in words; neutral) or `superseded` (the task moved on without an answer). `feedback_list(since, unreviewed_only)` returns them with the question, what was offered and the next steps in the task after the answer; `feedback_mark_reviewed(ids, note)` closes them after the assistant's review. Nothing about this shows in the UI.
 
+### Managing things where they are seen
+
+People add, rename, move, order, tag, finish, archive and delete workspaces, projects, tasks and types of work themselves, on the page where they see them. `src/manage.js` holds it all and `public/manage.js` draws it.
+
+- **One menu.** `GET /manage?m=<kind>:<id>` (`task:HC-1`, `workspace:3`, `project:12`, `tag:7`) answers with the entries this person may use on that thing, so who may do what is decided once, on the server. It opens from the `...` beside a name (`moreButton`, src/manageviews.js), or a right-click on anything with `data-m` or `data-task`. A type of work has its menu on the Tags page. `+` (`addButton`) adds a workspace or project with its name typed in place; a project page has a row to add a task (`addTaskRow`). A task's title is edited by clicking it, and its project's label opens the list to move it, with a way to open the project at the top.
+- **Undo, not "are you sure".** `POST /manage` makes a change and answers with a line and an undo id; `POST /manage/undo` runs it. Undos are closures in memory, one person's own, kept 10 minutes, and gone with a restart.
+- **What a person sets stays** (`person_set`, src/personset.js): a name, a look, a task's project, a tag put on or taken off, a project's workspace. `tag_set` and `project_set` refuse to change one and say why. `task_update` applies the rest of the update and answers `kept_as_set` (`keepOnTask`, src/mcp.js).
+- **Who may.** An admin (with teams on, a company owner) changes anything. A member changes the tasks they lead, moves them only within workspaces they can put work in, and uses tags that exist. `/manage` answers a task someone can't see as not found.
+- **Moving a task** to another workspace's project takes it there whole (`moveHome`: `brand_id`, its workspace tag, and a goal of the workspace it left is dropped), and it keeps its ref and link. Moving a project moves its tasks and routines.
+- **Old names keep working.** A rename puts the old name in the workspace's or project's other names, so old links open it (`findWorkspace`, `getProjectBySlug`) and the agent still finds it.
+- **Mark as done** (`finish`, src/tasks.js) stops work still going, as Pause does, then closes the task. Undo puts back its status, question and answers so far, and work that was stopped carries on.
+- **Archive** (`archived_at` on brands and projects) is refused while there is open work or a live routine, so nothing goes on out of sight. An archived workspace takes no new tasks.
+- **Delete** (`tasks.deleted_at`) hides a task everywhere (`notTest`, `isHidden` in src/testview.js), stops its work and refuses every tool call on it. Account > Archived and deleted (`/archive`) puts it back. After 30 days `deleteForGood` (src/purge.js) removes it with everything that hangs off it. The agent's own chat stays with the agent.
+- **The sidebar** shows each workspace's projects folded under it (`sideWorkspace`); which are open is this device's own (cookie `ttu_open`). Dragging, or Alt with an arrow key, changes the order for everyone (`brands.sort`, `projects.sort`).
+- With no agent to reach, a project page still opens and only its chat is missing.
+- Tests: `test/manage.test.js`, `test/manage-browser.test.js`.
+
 ### Chats: working from a project's chat
 
 Sidebar > Chats (`/chats`, `/chats/group`, `/chats/w/<workspace>`, `/chats/p/<project>`) lists the Group, each workspace and, under it, the projects whose chat has been used (its row's `updated_at` moved past `created_at`) or that hold something needing the owner. Each row has how many of its tasks need the owner (questions and work to review, snoozed and paused left out) and a dot when a card was raised, work was sent for review or a task finished after its chat was last opened (`seen_at`). Opening one keeps the list beside it; it refreshes through `/live-list` like the others. Code: src/chatcards.js (`chatsList`, `cameBack`), views.js `chatsColumn`.

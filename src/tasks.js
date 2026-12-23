@@ -1,4 +1,6 @@
 import { dueReason, isReview, lastReview } from './stale.js';
+import { isHidden } from './testview.js';
+import { deleteForGood } from './purge.js';
 import crypto from 'node:crypto';
 import { HOLD_VIA, endHold, holdExempt, holdInstructions, holdUntil, migrateUsageHold, saveHold, workHold } from './workhold.js';
 import { EventEmitter } from 'node:events';
@@ -746,7 +748,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     // A test task is hidden from the owner, so the app never puts the agent to work on it by itself
     // (a review, its brief, a worker ending, a delay or a restart), whatever led here. Words typed in
     // the check's own signed-in browser run, and so does what follows directly from that turn.
-    if (kind !== 'message' && kind !== 'pause' && !follows && getTaskById(db, task.id)?.test) {
+    if (kind !== 'message' && kind !== 'pause' && !follows && isHidden(getTaskById(db, task.id))) {
       db.prepare('UPDATE tasks SET start_pending = 0, turn_pending = NULL WHERE id = ?').run(task.id);
       log.log?.(`${task.ref} is a test task: no ${kind} turn`);
       return null;
@@ -1494,7 +1496,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   async function estimateSweep() {
     if (workHold(db)) return [];
     const asked = [];
-    const rows = db.prepare("SELECT id, ref FROM tasks WHERE status = 'working' AND COALESCE(paused_at, 0) = 0 AND COALESCE(test, 0) = 0 AND ref NOT LIKE 'RUN-%'").all();
+    const rows = db.prepare("SELECT id, ref FROM tasks WHERE status = 'working' AND COALESCE(paused_at, 0) = 0 AND COALESCE(test, 0) = 0 AND deleted_at IS NULL AND ref NOT LIKE 'RUN-%'").all();
     for (const { id, ref } of rows) {
       const t = getTaskById(db, id);
       if (!estimates.wantsEstimate(t) || activeRun(id) || t.start_pending || t.turn_pending) continue;
@@ -1602,7 +1604,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (!task.session_id) return false;
       try {
         if (await startQueued(task)) return true; // the owner's waiting message goes first; the results are in the session for it
-        if (task.test) return false; // startRun gives it no turn: not a wake-up, so real tasks keep their share of them
+        if (isHidden(task)) return false; // startRun gives it no turn: not a wake-up, so real tasks keep their share of them
         await startRun(task, info.kind === 'results' || info.kind === 'early' ? 'results' : 'worker', resumeText(task, info));
         if (info.kind === 'review_held') db.prepare('UPDATE workers SET review_held_at = NULL WHERE task_id = ?').run(taskId);
         return true;
@@ -1726,6 +1728,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     // Check everything before a ref is allocated, so a failed create never uses one up.
     const b = findBrand(db, brand);
     if (!b) throw unknownBrand(db, brand);
+    if (b.archived_at) throw new Error(`${b.name} is archived, so nothing new goes in it. Use one of the live workspaces, or ask ${names.owner} to put it back (Account > Archived and deleted).`);
     // Who owns, works and watches it: as given, else the workspace's defaults.
     const ownerP = owner != null && owner !== '' ? findPerson(db, owner) : null;
     if (owner != null && owner !== '' && !ownerP) throw new Error(`No person called "${owner}".`);
@@ -2132,6 +2135,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   function update(ref, args = {}) {
     const task = getTask(db, ref);
     if (!task) throw new Error(`No task ${ref}.`);
+    if (task.deleted_at) throw new Error(`${task.ref} was deleted by a person, so nothing about it changes. Stop any work on it.`);
     if (isChat(task) && processIdOfChat(task)) throw new Error(`${task.ref} is the chat for the process "${String(task.title).replace(/ \(process chat\)$/, '')}", not a task, so it has no status. Change the process with process_set and file work as tasks with task_create.`);
     if (isChat(task)) throw new Error(`${task.ref} is ${task.task_type_id ? `the chat for the routine "${task.type_name}"` : task.project ? `the chat for the project "${task.project.name}"` : 'a workspace chat (or the Group chat)'}, not a task, so it has no status. Keep the project current with project_set and project_date, and file work as tasks with task_create(project=...).`);
     checkHomeBrand(task, args.remove_tags);
@@ -2610,7 +2614,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       // The app's own "run failed" notices are not questions from the assistant.
       if (next === 'needs_you' && !system) recordAsked(db, fresh);
       else if (task.status === 'needs_you') recordSuperseded(db, task.id, { status: next === 'needs_you' ? 'replaced' : next });
-      if (notify === true && task.notify === 0 && !task.test) db.prepare('UPDATE tasks SET notify = 1 WHERE id = ?').run(task.id);
+      if (notify === true && task.notify === 0 && !isHidden(task)) db.prepare('UPDATE tasks SET notify = 1 WHERE id = ?').run(task.id);
       // A snooze lasts while the task stays as it was snoozed; a new status ends it (and alerts as usual).
       const snoozed = isSnoozed(task);
       if (task.snoozed_until && next !== task.status) db.prepare('UPDATE tasks SET snoozed_until = NULL WHERE id = ?').run(task.id);
@@ -2622,14 +2626,14 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (wantAlert && alertable && !(snoozed && next === task.status) && (next !== task.status || (next === 'needs_you' && fields.needs !== task.needs))) alert(fresh);
     // Watchers follow it as closely as they chose: a new status, or a new summary.
     const followEvent = next === 'done' && task.status !== 'done' ? 'done' : next !== task.status ? 'status' : summary != null && String(summary) !== String(task.summary || '') ? 'update' : null;
-    if (followEvent && notifier?.follow && !task.test) notifier.follow(fresh, followEvent, { by: viewer()?.id ?? null }).catch((e) => log.error(`follow ${task.ref}: ${e.message}`));
+    if (followEvent && notifier?.follow && !isHidden(task)) notifier.follow(fresh, followEvent, { by: viewer()?.id ?? null }).catch((e) => log.error(`follow ${task.ref}: ${e.message}`));
     emit(task.id, { type: 'task' });
     return { ...publicTask(fresh), ...(created.length ? { new_tags: created } : {}), ...(wait?.checkMoved ? { check_at_moved: wait.checkMoved } : {}), ...(wait?.sinceMoved ? { waiting_since_moved: wait.sinceMoved } : {}), ...(wait?.withdraw ? { question_withdrawn: `${wait.withdraw.what}, settled: ${wait.withdraw.reason}. Logged on the task.` } : {}), ...(moved ? { moved_to_working: moved } : {}) };
   }
 
   function alert(task) {
     // A test task an automated check drives never reaches the owner.
-    if (task?.test) return;
+    if (isHidden(task)) return;
     if (notifier) notifier.alert(task).catch((e) => log.error(`alert ${task.ref}: ${e.message}`));
     else telegram.send(alertText(task, baseOf()));
   }
@@ -2672,7 +2676,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // A short push to some people about a task (a new task for them, a message, a handover). The
   // author never gets their own news.
   function tell(task, line, ids, authorId = null) {
-    if (task?.test) return;
+    if (isHidden(task)) return;
     const to = [...new Set(ids)].filter((id) => id != null && id !== authorId);
     if (to.length && notifier?.tell) notifier.tell(task, line, to).catch((e) => log.error(`tell ${task.ref}: ${e.message}`));
   }
@@ -2766,7 +2770,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const name = (author && person(db, author.id)?.label) || via || names.assistant;
     tell(task, `${name}: ${body}`.slice(0, 180), [w.id, ownerIdOf(db, task)], author?.id);
     // Watchers hear of it if they follow every update.
-    if (notifier?.follow && !task.test) notifier.follow(getTaskById(db, task.id), 'update', { by: author?.id ?? null, line: `${name}: ${body}`.slice(0, 180) }).catch((e) => log.error(`follow ${task.ref}: ${e.message}`));
+    if (notifier?.follow && !isHidden(task)) notifier.follow(getTaskById(db, task.id), 'update', { by: author?.id ?? null, line: `${name}: ${body}`.slice(0, 180) }).catch((e) => log.error(`follow ${task.ref}: ${e.message}`));
     touch(task.id);
     emit(task.id, { type: 'task' });
     return { ref: task.ref, queued: false, kept: true };
@@ -2817,7 +2821,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     // the assistant on a Done task. The owner's own message still goes (it reopens the task).
     if (waitingTurnKind.get(task.id) !== 'message') dropWaitingTurn(task.id, 'done');
     emit(task.id, { type: 'task' });
-    if (notifier?.follow && !task.test) notifier.follow(getTaskById(db, task.id), 'done', { by: viewer()?.id ?? null }).catch((e) => log.error(`follow ${task.ref}: ${e.message}`));
+    if (notifier?.follow && !isHidden(task)) notifier.follow(getTaskById(db, task.id), 'done', { by: viewer()?.id ?? null }).catch((e) => log.error(`follow ${task.ref}: ${e.message}`));
   }
 
   // The owner's Stop on a standing approval (task page).
@@ -3071,6 +3075,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   async function resumeTask(ref, { via = 'owner' } = {}) {
     const task = getTask(db, ref);
     if (!task) throw new Error(`No task ${ref}.`);
+    if (task.deleted_at) throw new Error(`${task.ref} was deleted by a person, so it doesn't carry on.`);
     if (!isPaused(task)) {
       if (task.global_held_since && ['owner', 'assistant'].includes(via)) {
         const r = runNow(ref);
@@ -3761,6 +3766,75 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return publicTask(getTask(db, ref));
   }
 
+  // --- What a person changes on a task where they see it (manage.js) ---------------------------------
+  function rename(ref, title) {
+    const task = getTask(db, ref);
+    const full = String(title).replace(/\s+/g, ' ').trim();
+    const short = full.length > TITLE_MAX ? `${full.slice(0, TITLE_MAX - 1).trimEnd()}…` : full;
+    db.prepare('UPDATE tasks SET title = ?, updated_at = ? WHERE id = ?').run(short, now(), task.id);
+    if (task.session_id) adapter.renameSession?.(task.session_id, clip(`${task.ref} ${short}`, 100))?.catch?.(() => {});
+    emit(task.id, { type: 'task' });
+  }
+  const touched = (id) => emit(id, { type: 'task' });
+
+  const STATE = ['status', 'needs', 'options', 'context', 'action', 'browser_url', 'check_at', 'needs_at', 'snoozed_until', 'seen_at', 'done_at', 'updated_at', 'paused_at', 'paused_until', 'paused_note', 'hold_check_at', 'hold_asked_at'];
+  // Everything about where a task stands, and how to put it back exactly.
+  function standing(id) {
+    const was = db.prepare(`SELECT ${STATE.join(', ')} FROM tasks WHERE id = ?`).get(id);
+    const parts = [['question_sets', 'task_id = ?'], ['questions', 'set_id IN (SELECT id FROM question_sets WHERE task_id = ?)'], ['decisions', 'task_id = ?'], ['grants', 'task_id = ?']].map(([table, where]) => [table, db.prepare(`SELECT * FROM ${table} WHERE ${where}`).all(id)]);
+    return () => db.transaction(() => {
+      db.prepare(`UPDATE tasks SET ${STATE.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...STATE.map((c) => was[c]), id);
+      for (const [table, rows] of parts) for (const r of rows) {
+        const cols = Object.keys(r).filter((c) => c !== 'id');
+        db.prepare(`UPDATE ${table} SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map((c) => r[c]), r.id);
+      }
+    })();
+  }
+
+  // Undo answers at once; the work picks up behind it, once what the pause was stopping has stopped.
+  const carryOnSoon = (ref) => void resumeTask(ref).catch((e) => log.error(`carry on ${ref}: ${e.message}`));
+
+  // Done by a person's own hand, whatever it was: work still going on it is stopped first, as Pause
+  // stops it. Returns how to undo it: it stands as it did, and work that was stopped carries on.
+  function finish(ref) {
+    const task = getTask(db, ref);
+    if (task.status === 'done') return () => {};
+    const stop = !isPaused(task) && (task.status === 'working' || activeRun(task.id) || liveWorkers(task.id).length || liveChecks(task.id).length);
+    if (stop) pause(ref, { note: 'Marked as done' });
+    const back = standing(task.id);
+    close(getTask(db, ref));
+    const tidy = () => db.prepare("UPDATE tasks SET paused_at = NULL, paused_until = NULL, paused_note = NULL, hold_check_at = NULL, hold_asked_at = NULL WHERE id = ? AND status = 'done' AND deleted_at IS NULL").run(task.id);
+    const job = pausing.get(task.id);
+    if (job) job.finally(tidy);
+    else tidy();
+    return async () => {
+      back();
+      emit(task.id, { type: 'task' });
+      if (stop) carryOnSoon(ref);
+    };
+  }
+
+  // Deleted: out of every list, nothing runs or alerts for it, and it can be put back for 30 days.
+  function remove(ref) {
+    const task = getTask(db, ref);
+    if (task.deleted_at) return;
+    const stop = task.status !== 'done' && !isPaused(task);
+    if (stop) pause(ref, { note: 'Deleted' });
+    const t = getTaskById(db, task.id);
+    db.prepare('UPDATE tasks SET deleted_at = ?, updated_at = ?, deleted_back = ?, paused_until = NULL, hold_check_at = NULL WHERE id = ?')
+      .run(now(), now(), JSON.stringify({ stop, paused_until: stop ? null : t.paused_until, hold_check_at: stop ? null : t.hold_check_at }), task.id);
+    emit(task.id, { type: 'task' });
+  }
+  async function restore(ref) {
+    const task = getTask(db, ref);
+    if (!task?.deleted_at) return;
+    const b = JSON.parse(task.deleted_back || '{}');
+    db.prepare('UPDATE tasks SET deleted_at = NULL, updated_at = ?, deleted_back = NULL, paused_until = ?, hold_check_at = ? WHERE id = ?').run(now(), b.paused_until ?? null, b.hold_check_at ?? null, task.id);
+    emit(task.id, { type: 'task' });
+    if (b.stop) carryOnSoon(ref);
+  }
+  const purge = (days, at = now()) => deleteForGood(db, db.prepare('SELECT id FROM tasks WHERE deleted_at < ?').all(at - days * 86400_000).map((t) => t.id), log);
+
   // The owner moved a waiting task one place up or down the line.
   function moveInLine(ref, dir) {
     const task = getTask(db, ref);
@@ -4258,5 +4332,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return out.ref;
   }
 
-  return { aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

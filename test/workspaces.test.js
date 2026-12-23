@@ -27,7 +27,7 @@ test('the sidebar heading reads Workspaces, each with its icon and colour', asyn
   tagSet(db, { name: 'HC', icon: 'utensils', colour: '#15803D' });
   tagSet(db, { name: 'LL', icon: '', colour: '' });
   const html = await (await fetch(`${base}/`)).text();
-  assert.match(html, /<div class="side-h">Workspaces<\/div>/);
+  assert.match(html, /<div class="side-h mi-h">Workspaces<button[^>]*data-add="workspace"/);
   assert.doesNotMatch(html, />Brands</);
   assert.match(html, /<span class="ws-icon" style="--ws:#db2777" aria-hidden="true"><svg[^>]*><path d="M2 3h20"\/>/);
   assert.match(html, /style="--ws:#15803d"/);
