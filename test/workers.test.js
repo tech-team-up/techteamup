@@ -156,14 +156,13 @@ test('Claude Code hand-over and local-command text never read as a request', () 
   assert.equal(items[0].label, 'Picked up after a long conversation');
 });
 
-test('a finished scheduled check says when it ran; Now lines are plain text without a trailing colon', async () => {
+test('a finished scheduled check says when it ran; Now lines are plain text without a trailing colon', async (tc) => {
+  // Midday: a check that began before midnight is shown with its day, so just after midnight the card reads differently.
+  tc.mock.timers.enable({ apis: ['Date'], now: new Date().setUTCHours(12, 0, 0, 0) });
   const { workerCard } = await import('../src/views.js');
-  // Earlier today (UK), so the card shows clock times only, whatever day the tests run.
   const hm = (ms) => new Date(ms).toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
-  const day = (ms) => new Date(ms).toLocaleDateString('en-GB', { timeZone: 'Europe/London' });
-  let t = Date.now() - (Date.now() % 60000) - 66 * 60000;
-  if (day(t) !== day(Date.now())) t += 66 * 60000 - 60000; // just after midnight: keep both ends today
-  const end = Math.min(t + 66 * 60000, Date.now());
+  const end = Date.now();
+  const t = end - 66 * 60000;
   const done = workerCard('SYS-12', { n: 2, kind: 'cron_job', status: 'finished', title: 'Check', started_at: t, ended_at: end });
   assert.match(done, new RegExp(`Ran ${hm(t)} to ${hm(end)}<`));
   assert.doesNotMatch(done, /Watching/);
