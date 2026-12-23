@@ -22,6 +22,9 @@ test('recommended services: shown on the cards that need a particular service, n
   // Affiliate links (Emailit, ElevenLabs) are marked and explained; the others are plain links.
   assert.match(card('voice'), /href="https:\/\/try\.elevenlabs\.io\/1eucvdb6n24c" target="_blank" rel="sponsored noopener">ElevenLabs<\/a> <span class="svc-ours">our link<\/span>[\s\S]*small commission/);
   assert.match(card('email'), /small commission, at no extra cost to you/);
+  // ElevenLabs' affiliate terms: a disclosure beside the link and its trademark line, on that card only.
+  assert.match(card('voice'), /independent affiliate of ElevenLabs and may receive compensation for referrals[\s\S]*ElevenLabs, Inc\. Used with permission\. TechTeamUp is not sponsored by/);
+  assert.doesNotMatch(card('email'), /ElevenLabs/);
   assert.doesNotMatch(card('transcribe'), /our link|commission/);
   for (const r of Object.values(RECOMMENDED)) for (const x of r.list) assert.match(x.url, /^https:\/\//);
 });

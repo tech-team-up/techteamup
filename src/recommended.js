@@ -6,6 +6,8 @@
 // commission when someone signs up through them, which helps fund TechTeamUp, and are marked as such
 // (one line on the card says so, and the link carries rel="sponsored"). Recommend a service on its
 // merits; whether it pays us never decides what is listed.
+//
+// legal: a trademark line the service's affiliate terms ask for, word for word, shown under the list.
 export const RECOMMENDED = Object.freeze({
   email: {
     note: 'Any SMTP account works, including a mailbox you already have, such as Google Workspace or Microsoft 365.',
@@ -23,7 +25,7 @@ export const RECOMMENDED = Object.freeze({
     list: [
       { name: 'Claude', url: 'https://claude.com/', why: 'The model the call talks with, through a Claude login on the machine or an Anthropic API key.', ours: true, affiliate: false },
       { name: 'Deepgram', url: 'https://deepgram.com/', why: 'Hears the caller, typing up what they say as they speak.', ours: true, affiliate: false },
-      { name: 'ElevenLabs', url: 'https://try.elevenlabs.io/1eucvdb6n24c', why: 'The voice the agent speaks with.', ours: true, affiliate: true },
+      { name: 'ElevenLabs', url: 'https://try.elevenlabs.io/1eucvdb6n24c', why: 'The voice the agent speaks with. TechTeamUp is an independent affiliate of ElevenLabs and may receive compensation for referrals.', ours: true, affiliate: true, legal: 'ElevenLabs and the ElevenLabs logo are registered trademarks or trademarks of ElevenLabs, Inc. Used with permission. TechTeamUp is not sponsored by, endorsed by, or affiliated with ElevenLabs except as an independent participant in the ElevenLabs Creator Affiliate Program.' },
     ],
   },
 });
