@@ -53,6 +53,11 @@ test('for a member the sidebar workspaces filter the list, and the admin-only wo
   assert.match((await page('/tags', owner)).text, />SEO</);
   assert.doesNotMatch((await page('/tags', member)).text, />SEO</);
 
+  // Someone who sees no workspace has nothing to pick, so the phone gets no row at all.
+  savePerson(ctx.db, sam, { access: { workspace: [] } });
+  assert.doesNotMatch((await page('/', member)).text, /class="chips"/);
+  savePerson(ctx.db, sam, { access: { workspace: ctx.db.prepare('SELECT id FROM brands').all().map((b) => String(b.id)) } });
+
   const refused = await page('/w/group', member);
   assert.equal(refused.status, 403);
   assert.match(refused.text, /<h1 class="headline">Not for you<\/h1>/);

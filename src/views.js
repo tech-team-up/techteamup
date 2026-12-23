@@ -506,6 +506,7 @@ function chipRow(nav, filter) {
   };
   const ordered = [...shown.filter((t) => active.includes(t.slug)), ...shown.filter((t) => !active.includes(t.slug))];
   const more = canFilter(nav.tags) ? `<a href="${filterHref(filter.base, active)}" class="chip more">${I.filter}Filter</a>` : '';
+  if (!shown.length && !more) return ''; // nothing to pick: no row with a lone All
   return `<nav class="chips" aria-label="Filter by tag"><div class="chips-in"><a href="${filter.base}" class="chip${active.length ? '' : ' on'}">All</a>${ordered.map(chip).join('')}${more}</div></nav>`;
 }
 
