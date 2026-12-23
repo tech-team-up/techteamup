@@ -127,6 +127,8 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
     if (memorySignIn && now() - memorySignIn.startedAt > t.signIn) memorySignIn = null;
     return memorySignIn ? { url: memorySignIn.url, startedAt: memorySignIn.startedAt, checking: memoryBusy } : null;
   };
+  // An action whose command failed: 502, marked when it was only the app's own stop (bridge.js).
+  const failed = (message, end, status = 502) => endError(message, end, { make: (m) => bad(m, status) });
   const memoryOf = (ev) => ({ state: ev.state, account: String(ev.account || '').slice(0, 120) });
 
   const pub = (s) => (s ? { id: s.id, provider: s.provider, name: AI_PROVIDERS[s.provider].name, state: s.state, url: s.url || '', code: s.code || '', needsCode: !!s.needsCode, why: s.why || '', label: s.label || '', sameAccount: !!s.sameAccount, startedAt: s.startedAt } : null);
@@ -146,7 +148,7 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
       if (!configured()) throw notReady();
       const r = await runCommand(argv, ['status'], { timeoutMs: t.status }).done;
       const ev = r.events.find((e) => e.event === 'status');
-      if (r.code !== 0 || !ev || typeof ev.accounts !== 'object') throw await endError(`Couldn't read the agent's accounts: ${said(r, r.why || 'the command failed')}.`, r.end, { make: (m) => bad(m, 502) });
+      if (r.code !== 0 || !ev || typeof ev.accounts !== 'object') throw await failed(`Couldn't read the agent's accounts: ${said(r, r.why || 'the command failed')}.`, r.end);
       const out = {};
       for (const p of Object.keys(AI_PROVIDERS)) {
         out[p] = (Array.isArray(ev.accounts[p]) ? ev.accounts[p] : [])
@@ -185,6 +187,7 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
       });
       s.child = run.child;
       s.done = run.done.then((r) => {
+        s.how = r.end;
         const ok = r.code === 0 && r.events.some((e) => e.event === 'done');
         const fin = r.events.find((e) => e.event === 'done');
         if (ok) end(s, 'done', { label: String(fin.label || '').slice(0, 80), sameAccount: !!fin.same_account });
@@ -199,7 +202,7 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
       await ready;
       clearTimeout(timer);
       if (!s.url && !s.endedAt) await s.done;
-      if (s.state === 'failed' && !s.url) throw bad(s.why || "The sign-in didn't start.", 502);
+      if (s.state === 'failed' && !s.url) throw await failed(s.why || "The sign-in didn't start.", s.how);
       log.log?.(`AI accounts: ${AI_PROVIDERS[provider].name} sign-in started`);
       return pub(s);
     },
@@ -236,7 +239,7 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
       if (!v) throw bad('Type or paste the key.');
       if (v.length > VALUE_MAX || /[\r\n\0]/.test(v)) throw bad('A key is one line: paste it again without line breaks.');
       const r = await runCommand(argv, ['key', provider], { input: v, timeoutMs: t.finish }).done;
-      if (r.code !== 0 || !r.events.some((e) => e.event === 'done')) throw bad(`The key was not saved: ${said(r, r.why || 'the command failed')}`, r.code === 2 ? 400 : 502);
+      if (r.code !== 0 || !r.events.some((e) => e.event === 'done')) throw await failed(`The key was not saved: ${said(r, r.why || 'the command failed')}`, r.end, r.code === 2 ? 400 : 502);
       log.log?.(`AI accounts: ${AI_PROVIDERS[provider].key} added`);
     },
     // Memory: null when the command doesn't do memory (the page then shows nothing about it), else
@@ -254,7 +257,7 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
       if (memoryPending()) return memoryPending();
       const r = await runCommand(argv, ['memory', 'start'], { timeoutMs: t.start }).done;
       const ev = r.events.find((e) => e.event === 'link');
-      if (r.code !== 0 || !ev) throw bad(said(r, r.why ? `The memory sign-in didn't start: ${r.why}.` : "The memory sign-in didn't start."), 502);
+      if (r.code !== 0 || !ev) throw await failed(said(r, r.why ? `The memory sign-in didn't start: ${r.why}.` : "The memory sign-in didn't start."), r.end);
       const url = String(ev.url || '');
       if (!MEMORY_LINK.test(url)) throw bad("The memory sign-in didn't start: the sign-in link wasn't OpenAI's.", 502);
       memorySignIn = { url, startedAt: now() };
@@ -279,7 +282,7 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
       memorySignIn = null;
       if (r.code !== 0 || !ev) {
         log.log?.('AI accounts: memory sign-in failed');
-        throw bad(said(r, r.why ? `Memory wasn't connected: ${r.why}. Start again.` : "Memory wasn't connected. Start again."), 502);
+        throw await failed(said(r, r.why ? `Memory wasn't connected: ${r.why}. Start again.` : "Memory wasn't connected. Start again."), r.end);
       }
       log.log?.('AI accounts: memory sign-in done');
       return memoryOf({ state: MEMORY_STATES.includes(ev.state) ? ev.state : 'chatgpt', account: ev.account });
@@ -291,7 +294,7 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
       if (!configured()) throw notReady();
       const r = await runCommand(argv, ['memory', 'remove'], { timeoutMs: t.finish }).done;
       const ev = r.events.find((e) => e.event === 'done');
-      if (r.code !== 0 || !ev) throw bad(`Memory was not disconnected: ${said(r, r.why || 'the command failed')}`, 502);
+      if (r.code !== 0 || !ev) throw await failed(`Memory was not disconnected: ${said(r, r.why || 'the command failed')}`, r.end);
       memorySignIn = null;
       log.log?.('AI accounts: memory disconnected from ChatGPT');
       return memoryOf({ state: MEMORY_STATES.includes(ev.state) ? ev.state : 'none', account: '' });
@@ -300,7 +303,7 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
       if (!configured()) throw notReady();
       if (!AI_PROVIDERS[provider] || !/^[A-Za-z0-9]{1,32}$/.test(String(id || ''))) throw bad('No such account.');
       const r = await runCommand(argv, ['remove', provider, String(id)], { timeoutMs: t.status }).done;
-      if (r.code !== 0 && r.code !== 4) throw bad(`It was not disconnected: ${said(r, r.why || 'the command failed')}`, 502);
+      if (r.code !== 0 && r.code !== 4) throw await failed(`It was not disconnected: ${said(r, r.why || 'the command failed')}`, r.end);
       log.log?.(`AI accounts: a ${AI_PROVIDERS[provider].name} account was disconnected`);
     },
   };

@@ -20,6 +20,8 @@ import { getTask, openDb } from '../src/db.js';
 import { createFiles } from '../src/files.js';
 import { createLabeller } from '../src/labeller.js';
 import { createLinkNames, sshDriveNames } from '../src/linknames.js';
+import { createErrorLog } from '../src/errors.js';
+import { createApp } from '../src/server.js';
 import { spawn, startSpawner } from '../src/spawner.js';
 import { setup, until } from './helpers.js';
 
@@ -36,11 +38,12 @@ const scratch = (t) => {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
-// A program that says it has started (a file) and then never ends by itself.
+// A program that says it has started (a file) and then does not end during a test. Killing the helper
+// outright leaves it running, so it gives up after a minute rather than staying for ever.
 const hanging = (dir) => {
   const started = path.join(dir, 'started');
   const script = path.join(dir, 'hang.mjs');
-  fs.writeFileSync(script, `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(started)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`);
+  fs.writeFileSync(script, `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(started)}, String(process.pid));\nsetTimeout(() => {}, 60_000);\n`);
   return { argv: [process.execPath, script], up: () => until(() => fs.existsSync(started) && fs.readFileSync(started, 'utf8')), pid: () => Number(fs.readFileSync(started, 'utf8')) };
 };
 
@@ -297,4 +300,85 @@ test("a video's thumbnail cut off by the stop is made next time, not remembered 
   setTimeout(markStopping, 50);
   assert.equal(await made, null);
   assert.equal(fs.existsSync(marker), false);
+});
+
+// A stop can also land while the picture is being written: half a file is there, and reading it fails.
+for (const kind of ['video', 'pdf']) {
+  test(`half a ${kind} picture left by the stop is neither an error nor a mark against the file`, async (t) => {
+    t.after(resetStopping);
+    const dir = scratch(t);
+    const bin = path.join(dir, 'bin');
+    fs.mkdirSync(bin);
+    const started = path.join(dir, 'started');
+    // The last argument is where the picture goes (pdftoppm adds .png); a PNG's first bytes, then no more.
+    const half = (ext) => `#!/bin/sh\nfor o; do :; done\nprintf '\\211PNG\\r\\n\\032\\n\\000\\000\\000\\rIHDR' > "$o${ext}"\necho $$ > ${started}\nexec sleep 30\n`;
+    fs.writeFileSync(path.join(bin, 'ffprobe'), '#!/bin/sh\necho 4\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'pdfinfo'), '#!/bin/sh\necho "Pages: 2"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'ffmpeg'), half(''), { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'pdftoppm'), half('.png'), { mode: 0o755 });
+    const PATH = process.env.PATH;
+    process.env.PATH = `${bin}:${PATH}`;
+    t.after(() => (process.env.PATH = PATH));
+    startSpawner()?.kill('SIGKILL'); // the next one starts with this PATH
+    await wait(50);
+    const db = openDb(':memory:');
+    const { errors, log } = recorder();
+    const files = createFiles({ db, dir: path.join(dir, 'files'), log });
+    const src = path.join(dir, `f.${kind}`);
+    fs.writeFileSync(src, 'bytes');
+    db.prepare("INSERT INTO files (id, source, path, cached, name, mime, kind, size, status, created_at) VALUES ('f1', 'upload', ?, ?, 'f', 'x/y', ?, 5, 'ok', ?)").run(src, src, kind, Date.now());
+    const cut = async (job) => {
+      await until(() => fs.existsSync(started) && fs.readFileSync(started, 'utf8').trim());
+      process.kill(Number(fs.readFileSync(started, 'utf8')), 'SIGTERM');
+      setTimeout(markStopping, 50);
+      assert.equal(await job, null);
+      fs.rmSync(started);
+      resetStopping();
+    };
+    await cut(files.thumb(files.row('f1')));
+    assert.equal(fs.existsSync(path.join(dir, 'files', 'thumbs', 'f1.webp.unreadable')), false);
+    if (kind === 'pdf') await cut(files.pdfPage(files.row('f1'), 1));
+    assert.deepEqual(errors, []);
+    const left = ['thumbs', 'pages'].flatMap((d) => (fs.existsSync(path.join(dir, 'files', d)) ? fs.readdirSync(path.join(dir, 'files', d)) : []));
+    assert.deepEqual(left, [], 'no half pictures left behind');
+  });
+}
+
+// Every answer of 500 or more is recorded; one given because the app is stopping is not a fault.
+test("an AI account action or a health check answered during the app's own stop is not recorded", async (t) => {
+  t.after(resetStopping);
+  const c = setup();
+  t.after(() => c.tasks.stop());
+  const { log } = recorder();
+  const errors = createErrorLog({ db: c.db });
+  const cmd = hanging(scratch(t));
+  // The page behind a failed action reads the accounts again: that read just fails here.
+  fs.writeFileSync(cmd.argv[1], `if (process.argv.includes('status')) process.exit(1);\n${fs.readFileSync(cmd.argv[1], 'utf8').replace(/^(import .*)\n/, '')}`.replace(/^/, "import fs from 'node:fs';\n"));
+  const started = path.join(path.dirname(cmd.argv[1]), 'started');
+  const app = (command) => createApp({ ...c, errors, log, aiAccounts: createAiAccounts({ command, log }) });
+  const serve = async (a) => {
+    const server = await new Promise((r) => { const s = a.listen(0, '127.0.0.1', () => r(s)); });
+    t.after(() => server.close());
+    return `http://127.0.0.1:${server.address().port}`;
+  };
+  const recorded = () => c.db.prepare('SELECT message FROM error_groups ORDER BY id').all().map((r) => r.message);
+  const post = (url, action, body) => fetch(`${url}/admin/ai-accounts/${action}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
+  const url = await serve(app(cmd.argv));
+  for (const [action, body] of [['key', { provider: 'anthropic', value: 'sk-test' }], ['remove', { provider: 'anthropic', id: 'a1' }], ['connect', { provider: 'openai-codex' }], ['memory/connect', {}], ['memory/remove', {}]]) {
+    resetStopping();
+    fs.rmSync(started, { force: true });
+    const answer = post(url, action, body);
+    await cmd.up();
+    markStopping();
+    startSpawner().kill('SIGTERM');
+    assert.equal((await answer).status, 502, action);
+    assert.deepEqual(recorded(), [], action);
+  }
+  assert.equal((await fetch(`${url}/healthz`)).status, 503);
+  assert.deepEqual(recorded(), []);
+  // The same action failing while the app runs is still recorded.
+  resetStopping();
+  assert.equal((await post(await serve(app(['false'])), 'key', { provider: 'anthropic', value: 'sk-test' })).status, 502);
+  await until(() => recorded().length);
+  assert.deepEqual(recorded(), ['POST /admin/ai-accounts/key answered 502']);
 });
