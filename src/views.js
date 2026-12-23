@@ -1454,8 +1454,8 @@ const drawerBar = (label, icon, sub = '') =>
 const asideMark = (t) => (t.aside_at && t.aside_at >= (t.needs_at || 0) ? ' data-aside' : '');
 export const hasDrawer = (t) => t.status === 'review' || isDecision(t);
 
-// member: the viewer is a member, who can't pause, delay, reprioritise or start a task's run (the server refuses them),
-// so those controls aren't shown to them.
+// member: the viewer is a member (or, with teams on, an admin who isn't a company owner), who can't pause, delay,
+// reprioritise, start a task's run or call about it (the server refuses them), so those controls aren't shown to them.
 export function taskTop(t, { running, options, hasFiles = false, back = '/', usage = null, slot = null, workers = [], resolve = null, people = null, shown = null, member = false }) {
   const dFiles = decisionFiles(t, resolve);
   const line = t.status === 'needs_you' ? t.needs : t.status === 'done' ? t.result || t.summary : doneExceptLine(t) || t.summary;
@@ -1485,7 +1485,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
     <nav class="crumb task-tags" aria-label="Tags">${tagPills(pillsOf(t), { link: true })}${
       t.task_type_id ? `<a class="type-link" href="${esc(routineHref({ id: t.task_type_id, link_code: t.type_code, name: t.type_name }))}">${I.routines}<span>${esc(noRefs(t.type_name))}</span></a>` : ''
     }</nav>
-    <button type="button" class="call-btn${callsOn() ? '' : ' call-off'}" ${callAttrs()} data-who="${esc(names.assistant)}" aria-label="Call ${esc(names.assistant)}${callsOn() ? '' : ' (not set up yet)'}">${I.phone}<span>Call</span></button>${hasFiles ? `<a class="files-link" href="/t/${esc(t.ref)}/files" aria-label="Files">${I.files}<span>Files</span></a>` : ''}${usagePop(usage, { pushRight: false })}
+    ${member ? '' : `<button type="button" class="call-btn${callsOn() ? '' : ' call-off'}" ${callAttrs()} data-who="${esc(names.assistant)}" aria-label="Call ${esc(names.assistant)}${callsOn() ? '' : ' (not set up yet)'}">${I.phone}<span>Call</span></button>`}${hasFiles ? `<a class="files-link" href="/t/${esc(t.ref)}/files" aria-label="Files">${I.files}<span>Files</span></a>` : ''}${usagePop(usage, { pushRight: false })}
   </div>
   <div class="title-row"><h1 title="${esc(t.title)}">${esc(t.title)}</h1>${t.status === 'working' || t.status === 'review' ? '' : pill(t.status)}</div>
   ${peopleRow(t, people)}

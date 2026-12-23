@@ -18,7 +18,7 @@ test('a call brings up only what everyone who reads its task may know, and only 
   const team = Object.fromEntries(T.allTeams(db).map((x) => [x.name, x.brand_id]));
   const add = async (k, role) => Number(await addPerson(db, { email: `${k}@example.test`, name: k, role, password: PW }));
   const [fin, ops] = [await add('fin', 'member'), await add('ops', 'member')];
-  await add('settings', 'admin');
+  const settings = await add('settings', 'admin');
   T.setPeople(db, team.Finance, [fin], 1);
   T.setPeople(db, team.Operations, [ops], 1);
   const mk = async (brand, title, owner, isPrivate = false) => db.prepare('SELECT * FROM tasks WHERE ref = ?').get((await tasks.create({ brand, title, brief: 'b', start: false, owner: String(owner), isPrivate })).ref);
@@ -48,8 +48,9 @@ test('a call brings up only what everyone who reads its task may know, and only 
   assert.deepEqual((await get('/api/voice/lookup?q=zebra')).tasks, [], 'no call named');
   assert.deepEqual((await get(`/api/voice/lookup?q=zebra&call=${voice.start(mine.id)}`)).tasks.map((x) => x.title), ['Zebra plan'], 'a call from nobody known');
 
+  const login = async (who) => (await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', headers: { Origin: base, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ email: `${who}@example.test`, password: PW, next: '/' }) })).headers.get('set-cookie').split(';')[0];
   const ring = async (who, ref) => {
-    const cookie = (await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', headers: { Origin: base, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ email: `${who}@example.test`, password: PW, next: '/' }) })).headers.get('set-cookie').split(';')[0];
+    const cookie = await login(who);
     return new Promise((r) => {
       const q = http.request(`${base}/t/${ref}/call`, { headers: { Cookie: cookie, Origin: base, Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': 'x', 'Sec-WebSocket-Version': '13' } });
       q.on('response', (x) => (x.resume(), r(x.statusCode)));
@@ -61,4 +62,14 @@ test('a call brings up only what everyone who reads its task may know, and only 
   assert.equal(await ring('owner', secret.ref), 404, 'a private task they haven\'t opened');
   assert.equal(await ring('settings', inFin.ref), 403, 'an admin who isn\'t a company owner');
   assert.equal(await ring('fin', inFin.ref), 403);
+
+  // The task page offers Call only to someone whose call is let through.
+  T.setPeople(db, team.Finance, [fin, settings], 1);
+  const offered = async (who) => {
+    const cookie = await login(who);
+    const r = await fetch(`${base}/t/${inFin.ref}`, { headers: { Cookie: cookie, Accept: 'text/html' } });
+    assert.equal(r.status, 200, who);
+    return (await r.text()).includes('class="call-btn');
+  };
+  assert.deepEqual([await offered('owner'), await offered('settings'), await offered('fin')], [true, false, false]);
 });
