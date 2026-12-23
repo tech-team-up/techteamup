@@ -1,6 +1,6 @@
 # The call voice (voice/tts_pocket.py) in its own virtualenv, voice/.venv-pocket: Pocket TTS on the
 # current PyTorch. setup.sh installs it: the CUDA build with a current NVIDIA GPU, the CPU build of the
 # same version without one, and pascal-gpu.pins (PyTorch 2.6) on an older Pascal card.
-torch==2.15.0
+torch==2.16.0
 pocket-tts==4.0.1
 numpy>=2.5.5,<3
