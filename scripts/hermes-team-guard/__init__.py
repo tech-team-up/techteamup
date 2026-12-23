@@ -34,6 +34,8 @@ SHARED = {
 }
 # The web is asked about like an account, as an address can carry words out. Every team has it until an owner says otherwise.
 WEB = {"web_search", "web_extract", "browser_exec", "web_crawl"}
+# A browser can press any button and send any form, so where the settings switch it off this refuses it by name too.
+BROWSER_OFF = "The browser is switched off here, as it could send things without a person's yes. Read pages with web_extract, and use action_request for anything that changes or sends something."
 NO_ANSWER = "TechTeamUp didn't answer whether this team may use that account, so nothing was done. Try again shortly, or tell the person."
 
 _parents: dict[str, str] = {}
@@ -105,6 +107,10 @@ def check(tool_name: str, session_id: str = "", args: Any = None) -> Optional[st
         if not app or app == "execute":  # a batch: each call in it comes through here by its own name
             return None
         return _may(session_id, app)
+    if name.startswith("browser_") or name == "computer_use":
+        from hermes_cli.config import load_config_readonly  # noqa: PLC0415
+        if "browser" in ((load_config_readonly().get("agent") or {}).get("disabled_toolsets") or []):
+            return BROWSER_OFF
     if name in WEB:
         return _may(session_id, "web")
     if name.startswith(MCP_PREFIX):

@@ -3178,3 +3178,25 @@ a.mi-i:hover { text-decoration: none; }
   .mi-add input { flex-basis: 100%; font-size: 16px; }
   .mi-add select { flex: 1; max-width: none; font-size: 16px; }
 }
+
+/* Actions only a person can set off (gatedroutes.js): every detail is read before the button. */
+.ga-list { margin: 16px 0; display: grid; gap: 0; }
+.ga-row { display: grid; grid-template-columns: minmax(90px, 30%) 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line, currentColor); }
+.ga-row dt { opacity: .75; }
+.ga-row dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ga-key { font-size: 1.1rem; font-weight: 600; overflow-wrap: anywhere; user-select: all; }
+.ga-spares { columns: 2; padding-left: 18px; }
+.ga-amount { font-size: 1.7rem; font-weight: 700; margin: 0 0 8px; }
+.ga-code { max-width: 260px; border-color: var(--line-strong); }
+.ga-said { overflow-wrap: anywhere; }
+.ga-qr { width: 190px; background: #fff; border-radius: 8px; margin: 12px 0; }
+.ga-qr svg { display: block; width: 100%; height: auto; }
+.ga-form { display: grid; gap: 12px; margin-top: 14px; }
+.ga-more summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+.ga-log { padding-left: 0; list-style: none; display: grid; gap: 10px; }
+.ga-log li { border-top: 1px solid var(--line); padding-top: 10px; overflow-wrap: anywhere; }
+.ga-log .set-note { display: block; }
+.ga-tick { display: flex; gap: 8px; align-items: center; min-height: 32px; }
+.key-row > span > .set-note { display: block; margin-top: 2px; }
+.ga-form input, .ga-form select, .ga-form textarea { border-color: var(--line-strong); }
+.ga-tick input { width: 22px; height: 22px; accent-color: var(--accent, #0aa); }

@@ -12,10 +12,10 @@ import { UPKEEP } from './goals.js';
 
 // The tools a limited agent has. Everything else (strategy and rules, routines, processes, holds,
 // errors, estimates, feedback, tags, and keys, which go to the main agent's settings) acts on the whole account and stays with admins and the main agent.
-export const LIMITED_TOOLS = new Set(['tags_list', 'projects_list', 'strategy_get', 'task_create', 'task_update', 'task_get', 'task_list', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'urgent_wait', 'urgent_cancel', 'key_request', 'keys_list', 'team_skill_list', 'team_skill_get', 'team_skill_save']);
+export const LIMITED_TOOLS = new Set(['tags_list', 'projects_list', 'strategy_get', 'task_create', 'task_update', 'task_get', 'task_list', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'urgent_wait', 'urgent_cancel', 'key_request', 'action_request', 'keys_list', 'team_skill_list', 'team_skill_get', 'team_skill_save']);
 // Tools that read one task; the others naming a task (ref) change it.
 const READ_TOOLS = new Set(['task_get']);
-const REF_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'key_request']);
+const REF_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'key_request', 'action_request']);
 const HELPER_KINDS = new Set(['hermes_subagent', 'hermes_session']);
 
 // The agent whose limit a call is under: the caller's, or the one a member's run key was given to.

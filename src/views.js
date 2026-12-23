@@ -1,3 +1,4 @@
+import { waitingRows } from './gatedroutes.js';
 import { addButton, addTaskRow, moreButton, sideWorkspace } from './manageviews.js';
 import { cookieName } from './cookies.js';
 import { workspaceIcon, workspaceColour } from './workspaces.js';
@@ -1507,7 +1508,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${progressPane(t)}
   ${member ? '' : pauseForm(t)}
   ${grantsRow(t)}
-  ${keyAskRow(t)}
+  ${gatedRow(t)}${keyAskRow(t)}
   ${member ? '' : slotRow(t, slot)}
   ${t.status === 'done' ? '' : workerStrip(t.ref, workers)}
   ${
@@ -2620,6 +2621,7 @@ export const ADMIN_TABS = [
   ['new-tasks', 'New tasks', '/admin/new-tasks'],
   ['connections', 'Connections', '/admin/connections'],
   ['keys', 'Agent keys', '/admin/keys'],
+  ['approvals', 'Approvals', '/admin/approvals'],
   ['ai-accounts', 'AI accounts', '/admin/ai-accounts'],
   ['general', 'Time and language', '/admin/general'],
   ['estimates', 'Estimates', '/admin/estimates'],
@@ -2644,6 +2646,7 @@ export function generalPage({ clock: c, zones, memberGb = '2' }) {
 }
 // Keys the agent asked for on this task (keyasks.js): each opens its own secure page. The value is
 // typed there, never in the message box.
+const gatedRow = (t) => (t.status === 'done' ? '' : waitingRows(t.gated));
 function keyAskRow(t) {
   const ks = t.status === 'done' ? [] : t.key_asks || [];
   if (!ks.length) return '';

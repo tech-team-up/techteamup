@@ -19,6 +19,9 @@ g._on_subagent_start(parent_session_id='fin', child_session_id='helper'); g._on_
 out = {k: g._on_pre_tool_call(tool_name=t, args={}, session_id=sid) is None for k, t, sid in [
   ('fin', 'mcp__xero__bills', 'fin'), ('helper', 'mcp__xero__bills', 'deep'), ('ops', 'mcp__xero__bills', 'ops'), ('unknown', 'mcp__other__x', 'fin'), ('connector', 'connectors__gmail__send', 'fin'),
   ('own', 'mcp__techteamup__task_get', 'ops'), ('web', 'web_extract', 'ops'), ('web fin', 'web_extract', 'fin'), ('history', 'session_search', 'fin'), ('notes', 'memory', 'fin'), ('skills', 'skill_manage', 'fin'), ('plain', 'read_file', 'ops')]}
+out['browser on'] = g._on_pre_tool_call(tool_name='browser_exec', args={}, session_id='fin') is None
+cfg.load_config_readonly = lambda: {'mcp_servers': {'techteamup': {'url': url}}, 'agent': {'disabled_toolsets': ['browser']}}
+out['browser off'] = g._on_pre_tool_call(tool_name='browser_exec', args={}, session_id='fin') is None
 print(json.dumps(out))
 `;
 const run = (url) => new Promise((resolve) => {
@@ -43,9 +46,9 @@ test('the Hermes team guard: only a clear yes from TechTeamUp lets an account be
   });
   t.after(() => s.close());
   const url = `http://127.0.0.1:${s.address().port}/mcp`;
-  assert.deepEqual(await run(url), { fin: true, helper: true, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': true, history: false, notes: false, skills: false, plain: true });
+  assert.deepEqual(await run(url), { fin: true, helper: true, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': true, history: false, notes: false, skills: false, plain: true, 'browser on': true, 'browser off': false });
   assert.deepEqual(asked[0], ['/api/agent/may', 'Bearer key']);
-  const shut = { fin: false, helper: false, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': false, history: false, notes: false, skills: false, plain: true };
+  const shut = { fin: false, helper: false, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': false, history: false, notes: false, skills: false, plain: true, 'browser on': false, 'browser off': false };
   for (const odd of ['', 'not json', '{"ok":"yes"}', '{"ok":1}', '[]']) {
     answer = () => odd;
     assert.deepEqual(await run(url), shut, `answer ${odd}`);

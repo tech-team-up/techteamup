@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import { base32, codeAt, createSecondStep } from '../src/secondstep.js';
+import { createSecretBox } from '../src/secretbox.js';
+
+function rig() {
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1),(2); CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER); INSERT INTO sessions VALUES ('one',1),('two',1),('hers',2)");
+  const t = { at: 1_800_000_000_000 };
+  const s = createSecondStep({ db, box: createSecretBox(Buffer.alloc(32, 7)), now: () => t.at });
+  const secrets = {};
+  const unbase = (x) => Buffer.from([...x].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('').match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const setUp = (id, session) => { secrets[id] = unbase(s.start(id, 'a@b.example').secret); return s.confirm(id, session, code(id)); };
+  const code = (id) => codeAt(secrets[id], Math.floor(t.at / 30_000));
+  return { db, s, t, code, setUp };
+}
+const st = (n) => (e) => e.status === n;
+
+test('codes match the published standard', () => {
+  const k = Buffer.from('12345678901234567890');
+  assert.equal(codeAt(k, 1), '287082');
+  assert.equal(codeAt(k, 37037036), '081804');
+  assert.equal(base32(Buffer.from('foobar')), 'MZXW6YTBOI');
+});
+test('asked once on each device, and only for that person', () => {
+  const { s, t, code, setUp } = rig();
+  assert.equal(s.passed(1, 'one'), false);
+  assert.equal(setUp(1, 'one').length, 8);
+  assert.equal(s.passed(1, 'one'), true);
+  assert.equal(s.passed(1, 'two'), false);
+  assert.equal(s.passed(2, 'one'), false);
+  t.at += 60_000;
+  s.pass(1, 'two', code(1));
+  assert.equal(s.passed(1, 'two'), true);
+});
+test('a code works once, and guessing is stopped', () => {
+  const { s, code, setUp } = rig();
+  setUp(1, 'one');
+  assert.throws(() => s.pass(1, 'two', code(1)), st(401), 'the code used to set it up');
+  for (let i = 0; i < 4; i++) assert.throws(() => s.pass(1, 'two', '12345'), st(401));
+  assert.throws(() => s.pass(1, 'two', code(1)), st(429));
+});
+test('a spare code works once', () => {
+  const { s, db, setUp } = rig();
+  const [spare] = setUp(1, 'one');
+  s.pass(1, 'two', spare.toLowerCase());
+  assert.throws(() => s.pass(1, 'two', spare), st(401));
+  assert.ok(!JSON.stringify(db.prepare('SELECT * FROM second_step_spares').all()).includes(spare));
+});
+test('a password reset by email gets nobody past it', () => {
+  const { s, db, t, code, setUp } = rig();
+  setUp(1, 'one');
+  s.resetByEmail(1);
+  db.exec("DELETE FROM sessions WHERE user_id = 1; INSERT INTO sessions VALUES ('intruder',1)");
+  assert.equal(s.passed(1, 'intruder'), false);
+  assert.throws(() => s.start(1, 'a@b.example'), st(409));
+  assert.throws(() => s.clear(1, 1), st(403));
+  t.at += 60_000;
+  s.pass(1, 'intruder', code(1)); // the real person, with their phone
+});
+test('nor can it be used to set the step up first', () => {
+  const { s } = rig();
+  s.resetByEmail(2);
+  assert.throws(() => s.start(2, 'x@y.example'), st(403));
+  assert.throws(() => s.confirm(2, 'hers', '000000'), st(403));
+  assert.throws(() => s.allow(2, 2), st(403));
+  s.allow(2, 1);
+  assert.ok(s.start(2, 'x@y.example').secret);
+});
+test('a set-up begun before the reset can’t be finished after it', () => {
+  const { s } = rig();
+  s.start(2, 'x@y.example');
+  s.resetByEmail(2);
+  assert.throws(() => s.confirm(2, 'hers', '000000'), st(403));
+});
