@@ -850,7 +850,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // The Runs tab's period (Today / 7 days), remembered like the tab so live refreshes keep it.
   const periodOf = (p) => (p === '7d' ? '7d' : 'today');
   const periodFrom = (req) => periodOf(String(req.query.period || cookieOf(req, cookieName(PERIOD_COOKIE)) || ''));
-  const inboxColumn = (selected, active = [], tab, period) => `${v.searchBox()}${inbox(selected, active, tab, periodOf(period))}`;
+  const inboxColumn = (selected, active = [], tab, period) => `<div class="find-row">${v.searchBox()}${v.filterLink(tagsFor(), active)}</div>${inbox(selected, active, tab, periodOf(period))}`;
 
   // The Runs tab: what is running now on every agent, and what used what in the period.
   // With a tag filter, only the tasks and routines with those tags (runs tied to neither drop out).
@@ -1140,7 +1140,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       if (!g || g.brand.slug !== t.brand.slug) groups.push((g = { brand: t.brand, types: [] }));
       g.types.push(t);
     }
-    page(res, { title: 'Routines', page: 'wide', active: 'routines', chips: true, filter: { active, base: '/routines' }, wide: v.routinesPage({ groups, active, status: String(req.query.status || '') }) });
+    page(res, { title: 'Routines', page: 'wide', active: 'routines', chips: true, filter: { active, base: '/routines' }, wide: v.routinesPage({ groups, tags: tagsFor(), active, status: String(req.query.status || '') }) });
   });
 
   // Processes: the standard processes on Tamer Shahin's structure (pillars > functions >
@@ -1153,7 +1153,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.get('/processes', (req, res) => {
     const active = activeTags(req.query.tags);
     const map = systemsMap(db, { brandIds: brandIdsOf(active) });
-    page(res, { title: 'Processes', page: 'wide', active: 'processes', chips: true, filter: { active, base: '/processes' }, wide: v.processesPage({ map, active, tab: String(req.query.tab || '') }) });
+    page(res, { title: 'Processes', page: 'wide', active: 'processes', chips: true, filter: { active, base: '/processes' }, wide: v.processesPage({ map, tags: tagsFor(), active, tab: String(req.query.tab || '') }) });
   });
   // A process: its map with where each project stands; its chat beside it on a computer (on a
   // phone, from the Chat row).
@@ -1308,11 +1308,12 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.post('/projects/:slug/approve', projectAnswer(approveProject));
   app.post('/projects/:slug/reopen', projectAnswer(reopenProject));
 
-  // Every tag, for the phone's "More".
+  // Every tag, behind Filter on the lists.
   app.get('/tags', (req, res) => {
     const active = activeTags(req.query.tags);
-    const base = ['/routines', '/search'].includes(req.query.from) ? req.query.from : '/';
-    page(res, { title: 'Tags', page: 'wide', active: base === '/routines' ? 'routines' : 'inbox', filter: { active, base }, wide: v.tagsPage({ tags: tagList(db), active, base }) });
+    const from = String(req.query.from || '');
+    const base = ['/routines', '/search', '/processes'].includes(from) || /^\/processes\/[a-z0-9-]+$/.test(from) ? from : '/';
+    page(res, { title: 'Filter by tag', page: 'wide', active: base === '/routines' ? 'routines' : base.startsWith('/processes') ? 'processes' : 'inbox', filter: { active, base }, wide: v.tagsPage({ tags: tagsFor(), active, base }) });
   });
 
   const DRIVE_KIND = { 'application/vnd.google-apps.document': 'gdoc', 'application/vnd.google-apps.spreadsheet': 'gsheet', 'application/vnd.google-apps.presentation': 'gslides', 'application/vnd.google-apps.form': 'gform', 'application/pdf': 'pdflink' };

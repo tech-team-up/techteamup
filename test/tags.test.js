@@ -202,6 +202,31 @@ test('pages filter by tags from the URL; links keep the filter', async (t) => {
   assert.match(none, /href="\/static\/v\/dev\/app\.css"/); // from the build's folder, so a new release is fetched at once
 });
 
+test('the menu lists workspaces only, on a computer and a phone; tags are filtered from the lists', async (t) => {
+  const { base, tasks } = await serve(t);
+  await tasks.create({ brand: 'SC', tags: ['SEO'], title: 'Sample SEO task', brief: 'b', start: false });
+  const get = async (p) => (await fetch(`${base}${p}`)).text();
+  const cut = (html, from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+  const side = (html) => cut(html, '<aside class="side">', '</aside>');
+  const row = (html) => cut(html, '<nav class="chips"', '</nav>');
+  for (const p of ['/', '/routines', '/processes', '/?tags=seo']) {
+    const s = side(await get(p));
+    assert.match(s, />Sample Co</, `${p}: the workspaces stay`);
+    assert.equal(s.split('class="side-h"').length - 1, 1, `${p}: one heading, Workspaces, and no empty one`);
+    assert.doesNotMatch(s, />(SEO|Content|Work|References|More)</, `${p}: no tags, their headings or More`);
+  }
+  assert.doesNotMatch(row(await get('/')), /k-work|>More</, 'nor in the phone row');
+  // While a tag filters, the phone row shows it, so it can be taken off there.
+  assert.match(row(await get('/?tags=seo')), /href="\/" class="chip k-work on" aria-label="Remove the SEO filter"/);
+  // Filter opens every tag, for the list it was opened from.
+  assert.match(await get('/'), /class="filter-link" href="\/tags\?from=%2F"/);
+  assert.match(await get('/?tags=seo'), /class="filter-link" href="\/tags\?tags=seo&from=%2F"/);
+  assert.match(await get('/routines'), /class="filter-link" href="\/tags\?from=%2Froutines"/);
+  assert.match(await get('/tags?from=/'), /href="\/\?tags=seo" class="chip k-work"/);
+  assert.match(await get('/tags?from=/processes'), /href="\/processes\?tags=seo" class="chip k-work"/);
+  assert.doesNotMatch(await get('/tags?from=//evil.example'), /evil/);
+});
+
 test('compact pills: home brand, then work and references, then other brands', async () => {
   const { tagPills } = await import('../src/views.js');
   const t = (name, kind) => ({ name, kind, slug: name.toLowerCase() });
