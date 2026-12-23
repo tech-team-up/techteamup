@@ -8,6 +8,7 @@
 // Nothing here takes a yes from words, a call, a relayed message or the assistant's own key: approve()
 // needs the person's login session, and the caller (server.js) gets that from the cookie alone.
 import crypto from 'node:crypto';
+import { hide, hideIn, carriesLogin } from './recordsecrets.js';
 
 export const KINDS = {
   payment: 'Payments',
@@ -130,11 +131,24 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   // Cut off while acting: it may or may not have happened. Never tried again by itself.
   for (const r of db.prepare("SELECT * FROM gated_requests WHERE status = 'doing'").all()) finish(r, 'unknown', 'The app stopped while this was being done. Check the system itself before asking again.');
 
+  // The keys it holds: in the values of the headers they are sent in.
+  function keys() {
+    return db.prepare("SELECT secret FROM gated_systems WHERE secret <> ''").all().flatMap((s) => {
+    try {
+      return Object.values(box.open(s.secret)).map((v) => String(v).replace(/^(Bearer|Basic) /i, ''));
+    } catch {
+      return [];
+    }
+  }).sort((a, b) => b.length - a.length);
+  }
+
+  // Written for good and copied elsewhere, so without passwords or keys. The hash still stands for every detail.
   function write(what) {
+    const held = keys();
     const row = db.transaction(() => {
       const prev = db.prepare('SELECT seal FROM gated_log ORDER BY id DESC LIMIT 1').get()?.seal || '';
       const at = now();
-      const text = canonical(what);
+      const text = canonical(hideIn(what, held));
       const seal = sha(`${prev}\n${at}\n${text}`);
       const id = Number(db.prepare('INSERT INTO gated_log (at, what, prev, seal) VALUES (?, ?, ?, ?)').run(at, text, prev, seal).lastInsertRowid);
       return { id, at, what: text, prev, seal };
@@ -152,9 +166,10 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     }
     return null;
   }
-  function finish(r, status, outcome) {
-    db.prepare('UPDATE gated_requests SET status = ?, outcome = ? WHERE id = ?').run(status, String(outcome).slice(0, 2000), r.id);
-    write({ event: status, request: r.id, task: r.task_id, hash: r.hash, by: r.answered_by, outcome: String(outcome).slice(0, 2000) });
+  function finish(r, status, answer) {
+    const outcome = hide(answer, keys()).slice(0, 2000);
+    db.prepare('UPDATE gated_requests SET status = ?, outcome = ? WHERE id = ?').run(status, outcome, r.id);
+    write({ event: status, request: r.id, task: r.task_id, hash: r.hash, by: r.answered_by, outcome });
   }
   const owner = (user, session) => {
     if (!user || !isOwner(user)) throw refuse('Only an owner sets this.');
@@ -281,11 +296,14 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     const extra = Object.keys(given).filter((k) => !Object.hasOwn(a.fields, k));
     if (extra.length) throw refuse(`Not details of this action: ${extra.join(', ')}.`, 400);
     const d = {};
+    const held = keys();
     for (const [f, type] of Object.entries(a.fields)) {
       const v = given[f];
       if (type !== 'text' ? !(typeof v === 'number' && Number.isFinite(v)) : !(typeof v === 'string' && v.trim())) throw refuse(`${f} is missing or isn't ${type !== 'text' ? 'a number' : 'text'}.`, 400);
       d[f] = v;
     }
+    const login = Object.keys(d).find((f) => a.fields[f] === 'text' && carriesLogin(f, d[f], held));
+    if (login) throw refuse(`${login} has a password, a sign-in code, a key or a card number in it. Those never go in an approval. Leave it out, or ask a person to do this step themselves.`, 400);
     const pence = a.amount ? toPence(d[a.amount]) : null;
     if (a.amount && pence == null) throw refuse(`${a.amount} isn't an amount.`, 400);
     const detail = { system: s.name, version: s.version, action, label: a.label, details: d };
