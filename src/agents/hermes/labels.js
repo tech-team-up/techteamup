@@ -24,7 +24,7 @@ export function sshLabelComplete({ host, key, model, provider, timeoutSec = 300,
   return async (system, user) => {
     const input = JSON.stringify({ system, user, ...(model ? { model } : {}), ...(provider ? { provider } : {}) });
     const { out, end } = await runSsh(spawnImpl, ['-i', key, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', host, 'label'], { stdio: ['pipe', 'pipe', 'pipe'], input, timeoutMs: timeoutSec * 1000, timeoutSec });
-    if (end.error) throw unavailable(end.error.message);
+    if (end.error) throw await endError(end.error.message, end, { make: unavailable });
     if (end.timedOut) throw unavailable(`no answer from the label bridge within ${timeoutSec}s`);
     let d;
     try {

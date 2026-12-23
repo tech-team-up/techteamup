@@ -1,5 +1,6 @@
 import { grownTranscriptSoon, groupSteps, shorten } from './timeline.js';
 import { isSessionGone, isUnreachable } from './agents/shared.js';
+import { isNoAiAccount } from './aiready.js';
 
 // The label model couldn't answer at all (as opposed to answering badly): the provider refused or
 // failed, Hermes is down or didn't answer in time, or Hermes is at its concurrent-run cap (429).
@@ -72,7 +73,8 @@ export function parseLabels(text, calls) {
   return out;
 }
 
-export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_000, backoffMs = 60_000, onLabelled = () => {} }) {
+// noAccount: whether the agent has no AI account connected at all (aiready.js prompt).
+export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_000, backoffMs = 60_000, onLabelled = () => {}, noAccount = () => false }) {
   const queue = [];
   const queued = new Set();
   const failedAt = new Map();
@@ -83,8 +85,10 @@ export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_0
   // in time) is an outage, not bad output: the whole queue waits, and is tried again once after
   // backoffMs, doubling up to retryMs, the wait a session gets after a real failure. One line
   // when it starts, one error only if it outlasts retryMs (shorter than one retry, nobody would
-  // notice), and one line when labels come back.
-  const pause = { since: null, wait: 0, timer: null, reported: false };
+  // notice), and one line when labels come back. A new install with no AI account connected yet is
+  // not an outage to fix: that wait gets a normal line. Refused for want of an account while one is
+  // connected (the label model's own provider has none) is a fault like any other.
+  const pause = { since: null, wait: 0, timer: null, reported: false, waiting: false };
   const secs = () => Math.round((Date.now() - pause.since) / 1000);
 
   function paused(e) {
@@ -94,7 +98,11 @@ export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_0
       pause.wait = backoffMs;
       log.log(`step labels paused: ${why}`);
     } else pause.wait = Math.min(pause.wait * 2, Math.max(retryMs, backoffMs));
-    if (!pause.reported && Date.now() - pause.since >= retryMs) {
+    const over = !pause.reported && Date.now() - pause.since >= retryMs;
+    if (over && isNoAiAccount(e.message) && noAccount()) {
+      if (!pause.waiting) log.log('step labels still paused: no AI account is connected yet');
+      pause.waiting = true;
+    } else if (over) {
       pause.reported = true;
       log.error(`step labels paused for ${secs()}s: ${why}`);
     }
@@ -111,6 +119,7 @@ export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_0
     log.log(`step labels resumed after ${secs()}s`);
     pause.since = null;
     pause.reported = false;
+    pause.waiting = false;
   }
 
   const stored = (sessionId) => db.prepare('SELECT first_call_id, last_call_id, label FROM step_labels WHERE session_id = ? ORDER BY id').all(sessionId);

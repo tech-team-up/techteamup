@@ -344,11 +344,13 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
       }
     } catch (e) {
       if (stopped || ask.cancelled) return;
-      log.error(`ask failed: ${e.message}`);
       // Nothing typed is ever lost: the words become a task whatever stopped the intake. With no
       // AI account the task waits for one; otherwise it starts like any other.
       // Only the main agent's account is the one Admin settings > AI accounts connects.
       const noAi = isNoAiAccount(e.message) && askAgent(ask).id === mainAgent(db).id;
+      // No AI account yet is an expected state, as for a task's run (tasks.js), not a fault to fix.
+      if (isNoAiAccount(e.message)) log.log(`ask ${ask.id}: ${askAgent(ask).name} has no AI account to work with (${e.message})`);
+      else log.error(`ask failed: ${e.message}`);
       if (noAi) tasks?.aiReady?.failed(e.message);
       try {
         if (ask.selfFiling) throw e; // it was the app's own filing that failed

@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 // How an ssh bridge call ended, read the same way by every bridge on the agent's host (procs,
-// runs, token ledger, usage, step labels).
+// runs, token ledger, usage, step labels, file names), and by the programs run on this machine
+// whose failure would otherwise be logged or remembered (AI accounts, thumbnails).
 //
 // A release restarts the app with `systemctl --user restart techteamup`: systemd sends SIGTERM to
 // the whole service, the ssh children of any bridge call still in flight included. ssh killed
@@ -44,8 +45,9 @@ export const reasonOf = (stderr) =>
     .trim()
     .slice(0, 160);
 
-// Could this ending be the service being stopped? Never our own timeout kill.
-export const maybeStopped = ({ code, signal, stderr, timedOut }) => !timedOut && (STOP_SIGNALS.has(signal) || (code === 255 && !reasonOf(stderr)));
+// Could this ending be the service being stopped? Never our own timeout kill. The stop also ends the
+// helper that starts the app's programs (spawner.js), which cuts off whatever it was running.
+export const maybeStopped = ({ code, signal, stderr, timedOut, error }) => !timedOut && (!!error?.helperGone || STOP_SIGNALS.has(signal) || (code === 255 && !reasonOf(stderr)));
 
 // "exit 255 (ssh: connect to host x port 22: Connection timed out)", "ended by SIGTERM",
 // "no answer within 20s".
@@ -58,10 +60,16 @@ export function describeEnd({ code, signal, stderr, timedOut, timeoutSec, error 
 
 // The Error for a failed call, `stopped` set when the app is stopping. Resolves (never rejects).
 export async function endError(message, end, { graceMs = STOP_GRACE_MS, make = (m) => new Error(m) } = {}) {
-  if (!stopping && maybeStopped(end)) await new Promise((r) => setTimeout(r, graceMs));
+  const cut = await cutByStop(end, { graceMs });
   const e = make(message);
-  if (stopping) e.stopped = true;
+  if (cut) e.stopped = true;
   return e;
+}
+
+// Whether a program that ended badly was cut off by the app's own stop (for callers with no Error to make).
+export async function cutByStop(end, { graceMs = STOP_GRACE_MS } = {}) {
+  if (!stopping && maybeStopped(end)) await new Promise((r) => setTimeout(r, graceMs));
+  return stopping;
 }
 
 // For callers: a failure that is only the app stopping is not logged.

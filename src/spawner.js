@@ -43,7 +43,8 @@ export function startSpawner() {
   const gone = () => {
     if (helper === h) helper = null;
     // Whatever it was running is ended with it (spawnerchild.js kills them on disconnect).
-    for (const c of live.values()) if (c._via === h) c._fail(new Error('the process helper stopped'));
+    // helperGone: the program was cut off, not refused a start (bridge.js: the app's own stop, or a fault).
+    for (const c of live.values()) if (c._via === h) c._fail(Object.assign(new Error('the process helper stopped'), { helperGone: true }));
   };
   h.on('exit', gone);
   h.on('error', gone);

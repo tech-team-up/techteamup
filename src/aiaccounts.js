@@ -16,6 +16,7 @@
 // the person copies that address back and it goes to `memory finish` on standard input. A command
 // that doesn't answer `memory status` (any other install) shows no memory section at all.
 import crypto from 'node:crypto';
+import { endError } from './bridge.js';
 import { spawn } from './spawner.js';
 
 export const AI_PROVIDERS = {
@@ -48,7 +49,8 @@ export const commandArgv = (s) => String(s ?? '').trim().split(/\s+/).filter(Boo
 const commandEnv = () => ({ PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', ...(process.env.HOME ? { HOME: process.env.HOME } : {}), ...(process.env.USER ? { USER: process.env.USER } : {}) });
 
 // Runs the command and reads its JSON lines. onEvent sees each one as it arrives. Its standard error
-// is never read, so nothing the agent's tooling prints can reach a page or the app's log.
+// is never read, so nothing the agent's tooling prints can reach a page or the app's log. `end` is how
+// it ended, for bridge.js to tell the app's own stop from a fault.
 function runCommand(argv, args, { input = null, keepOpen = false, onEvent = () => {}, timeoutMs }) {
   let child;
   const events = [];
@@ -65,14 +67,14 @@ function runCommand(argv, args, { input = null, keepOpen = false, onEvent = () =
     try {
       child = spawn(argv[0], [...argv.slice(1), ...args], { stdio: ['pipe', 'pipe', 'ignore'], env: commandEnv() });
     } catch (e) {
-      return finish({ code: null, why: `the AI accounts command could not start (${e.code || 'error'})` });
+      return finish({ code: null, why: `the AI accounts command could not start (${e.code || 'error'})`, end: { error: e } });
     }
     const timer = setTimeout(() => {
       child.kill('SIGTERM');
       setTimeout(() => child.kill('SIGKILL'), 5000).unref?.();
-      finish({ code: null, why: 'the AI accounts command took too long' });
+      finish({ code: null, why: 'the AI accounts command took too long', end: { timedOut: true } });
     }, timeoutMs);
-    child.on('error', (e) => finish({ code: null, why: `the AI accounts command could not start (${e.code || 'error'})` }));
+    child.on('error', (e) => finish({ code: null, why: e.helperGone ? 'the AI accounts command was cut off' : `the AI accounts command could not start (${e.code || 'error'})`, end: { error: e } }));
     child.stdout.on('data', (d) => {
       size += d.length;
       if (size > OUT_MAX) return child.kill('SIGTERM');
@@ -94,7 +96,7 @@ function runCommand(argv, args, { input = null, keepOpen = false, onEvent = () =
         }
       }
     });
-    child.on('close', (code) => finish({ code }));
+    child.on('close', (code, signal) => finish({ code, end: { code, signal } }));
     child.stdin.on('error', () => {});
     // One line in at most (a key, or later a code), then the input closes, so the command never waits on it.
     if (input != null) child.stdin.end(`${input}\n`);
@@ -141,7 +143,7 @@ export function createAiAccounts({ command = null, log = console, now = () => Da
       if (!configured()) throw notReady();
       const r = await runCommand(argv, ['status'], { timeoutMs: t.status }).done;
       const ev = r.events.find((e) => e.event === 'status');
-      if (r.code !== 0 || !ev || typeof ev.accounts !== 'object') throw bad(`Couldn't read the agent's accounts: ${said(r, r.why || 'the command failed')}.`, 502);
+      if (r.code !== 0 || !ev || typeof ev.accounts !== 'object') throw await endError(`Couldn't read the agent's accounts: ${said(r, r.why || 'the command failed')}.`, r.end, { make: (m) => bad(m, 502) });
       const out = {};
       for (const p of Object.keys(AI_PROVIDERS)) {
         out[p] = (Array.isArray(ev.accounts[p]) ? ev.accounts[p] : [])

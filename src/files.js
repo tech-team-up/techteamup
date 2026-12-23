@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runSsh } from './bridge.js';
+import { cutByStop, runSsh } from './bridge.js';
 
 // Files in tasks: detected in what the assistant wrote and what its tools returned,
 // fetched lazily from where the assistant runs (over SSH, or the local disk), cached
@@ -279,6 +279,8 @@ export const stripAttachmentLines = (text) =>
 
 // ---- Where files come from -------------------------------------------------------
 
+// code -1: it never ran to an end of its own (it couldn't start, or the app's own stop cut it off), so
+// the file is not judged by it.
 const runCmd = (cmd, args, { out } = {}) =>
   new Promise((resolve) => {
     const p = spawn(cmd, args, { stdio: ['ignore', out ? 'pipe' : 'pipe', 'pipe'] });
@@ -287,7 +289,7 @@ const runCmd = (cmd, args, { out } = {}) =>
     if (out) p.stdout.pipe(out);
     else p.stdout.on('data', (d) => (stdout += d));
     p.stderr.on('data', (d) => (stderr += d));
-    p.on('close', (code) => resolve({ code, stdout, stderr }));
+    p.on('close', async (code, signal) => resolve({ code: code !== 0 && (await cutByStop({ code, signal, stderr })) ? -1 : code, stdout, stderr }));
     p.on('error', (e) => resolve({ code: -1, stdout: '', stderr: e.message }));
   });
 

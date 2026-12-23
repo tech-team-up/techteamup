@@ -4016,7 +4016,7 @@ async function main() {
     const run = db.prepare('SELECT cron_job_id FROM cron_runs WHERE session_id = ?').get(sid);
     if (run) tasks.routinesChanged([run.cron_job_id]);
   };
-  const labeller = createLabeller({ db, adapter, onLabelled: (sid) => labelled(sid) });
+  const labeller = createLabeller({ db, adapter, onLabelled: (sid) => labelled(sid), noAccount: () => aiReady.prompt() });
   // Telegram alerts: the bot from Connections; each person's chat from their My settings.
   const telegram = createTelegram({ token: () => connections.config('telegram')?.bot_token, chatId: () => readPrefs(db, null).telegram.chat });
   const baseUrl = () => names.baseUrl;
@@ -4278,13 +4278,14 @@ async function main() {
   });
   voice.attach(server);
   const shutdown = () => {
-    // First: ssh bridge calls killed by this stop are the restart, not host faults.
+    // First: programs killed by this stop (ssh bridge calls, the AI accounts command) are the restart, not faults.
     markStopping();
     stoppingDb = true;
     // A debugger left attached (a live profile) makes Node wait for it to disconnect before it can
     // exit, so a release restart hung 90 s until systemd killed it: close it first.
     closeInspector();
     stalls.stop();
+    aiReady.stop();
     voice.stop();
     voiceSends.stop();
     transcriber.stop();
