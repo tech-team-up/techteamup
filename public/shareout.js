@@ -105,7 +105,7 @@
       const json = { 'Content-Type': 'application/json', Accept: 'application/json' };
       let out;
       if (rec.target.ask) {
-        const d = await answer(await call('/ask', { method: 'POST', headers: json, body: JSON.stringify({ text: rec.text || '', files: ids }) }));
+        const d = await answer(await call('/ask', { method: 'POST', headers: json, body: JSON.stringify({ text: rec.text || '', files: ids, ...(rec.target.team ? { team: Number(rec.target.team) } : {}) }) }));
         out = { ask: d.id };
       } else {
         const ref = rec.target.ref;

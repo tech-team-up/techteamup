@@ -96,13 +96,13 @@ async function init() {
   }
   function pick(next) {
     choice = next;
-    for (const b of root.querySelectorAll('.share-opt')) b.setAttribute('aria-selected', String(next ? (next.ask ? b.hasAttribute('data-ask') : b.dataset.ref === next.ref) : false));
+    for (const b of root.querySelectorAll('.share-opt')) b.setAttribute('aria-selected', String(next ? (next.ask ? b.hasAttribute('data-ask') && (b.dataset.team || '') === (next.team || '') : b.dataset.ref === next.ref) : false));
     ready();
   }
   root.querySelector('.share-list').addEventListener('click', (e) => {
     const b = e.target.closest('.share-opt');
     if (!b || sending) return;
-    pick(b.hasAttribute('data-ask') ? { ask: true } : { ref: b.dataset.ref, title: b.dataset.title });
+    pick(b.hasAttribute('data-ask') ? { ask: true, team: b.dataset.team || '' } : { ref: b.dataset.ref, title: b.dataset.title });
   });
 
   // Recent tasks: this phone's last copy at once, then the server's.
@@ -188,7 +188,7 @@ async function init() {
 
   // A share the owner already sent while offline is still waiting: it shows as waiting.
   if (rec.target) {
-    pick(rec.target.ask ? { ask: true } : { ref: rec.target.ref, title: rec.target.title || rec.target.ref });
+    pick(rec.target.ask ? { ask: true, team: rec.target.team || '' } : { ref: rec.target.ref, title: rec.target.title || rec.target.ref });
     if (!root.querySelector(`.share-opt[aria-selected="true"]`) && rec.target.ref) {
       recent.tasks = [{ ref: rec.target.ref, title: rec.target.title || rec.target.ref, status: '', label: '', brand: '' }, ...recent.tasks.filter((t) => t.ref !== rec.target.ref)];
       showTasks();
@@ -200,7 +200,7 @@ async function init() {
   btn.addEventListener('click', () => {
     if (btn.disabled) return;
     rec.text = box.value;
-    rec.target = choice.ask ? { ask: true } : { ref: choice.ref, title: choice.title };
+    rec.target = choice.ask ? { ask: true, team: choice.team || '' } : { ref: choice.ref, title: choice.title };
     rec.error = null;
     go();
   });

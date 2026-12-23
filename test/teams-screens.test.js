@@ -1,0 +1,136 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/server.js';
+import { addPerson, createAuth, setOwner } from '../src/auth.js';
+import { ensureTag } from '../src/db.js';
+import * as T from '../src/teams.js';
+import { quiet, setup } from './helpers.js';
+
+const PW = 'correct horse battery staple';
+
+// A small company: an owner, a second owner, someone who runs the settings (an admin who isn't an
+// owner), and two people in Finance.
+async function start(t, { on = true } = {}) {
+  const ctx = setup();
+  const { db, tasks } = ctx;
+  await setOwner(db, 'owner@example.test', PW);
+  const told = [];
+  const notifier = { tell: async () => 0, follow: async () => 0, privateOpened: async (task, x) => told.push({ ref: task.ref, ...x }) };
+  const id = {};
+  for (const [k, role] of [['second', 'admin'], ['settings', 'admin'], ['clerk', 'member'], ['lead', 'member']]) id[k] = Number(await addPerson(db, { email: `${k}@example.test`, name: k, role, password: PW }));
+  if (on) {
+    T.startTeams(db, 'departments', (n) => ensureTag(db, n, 'brand').brand_id, 1);
+    T.setStanding(db, id.settings, null, 1);
+  }
+  const team = Object.fromEntries(T.allTeams(db).map((x) => [x.name, x.brand_id]));
+  if (on) {
+    T.setPeople(db, team['Company-wide'], [], 1);
+    T.setPeople(db, team.Finance, [id.clerk, id.lead], 1);
+  }
+  const app = createApp({ db, tasks, notifier, adapter: ctx.adapter, auth: createAuth({ db, log: quiet, delayMs: 1 }), mcpToken: 'k', urgentToken: 'u', log: quiet });
+  const server = await new Promise((r) => {
+    const s = app.listen(0, '127.0.0.1', () => r(s));
+  });
+  t.after(() => {
+    tasks.stop();
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const form = (o) => new URLSearchParams(Object.entries(o).flatMap(([k, v]) => [].concat(v).map((x) => [k, String(x)])));
+  const as = async (who) => {
+    const send = (path, body, cookie = '') => fetch(base + path, { method: body ? 'POST' : 'GET', redirect: 'manual', headers: { Origin: base, Accept: 'text/html', ...(cookie ? { Cookie: cookie } : {}) }, ...(body ? { body: form(body) } : {}) });
+    const cookie = (await send('/login', { email: `${who}@example.test`, password: PW, next: '/' })).headers.get('set-cookie').split(';')[0];
+    return async (path, body) => {
+      const r = await send(path, body, cookie);
+      return { status: r.status, text: await r.text(), to: r.headers.get('location') };
+    };
+  };
+  return { ...ctx, id, team, as, told };
+}
+
+test('someone who runs the settings has no way to what a team keeps to itself', async (t) => {
+  const { db, tasks, id, team, as } = await start(t);
+  const { ref } = await tasks.create({ brand: 'Finance', title: 'Zebra budget', brief: 'b', start: false, owner: String(id.lead) });
+  const go = await as('settings');
+  assert.equal((await go(`/t/${ref}`)).status, 404);
+  const before = JSON.stringify([T.peopleIn(db, team.Finance), T.ownerIds(db)]);
+  for (const [path, body] of [
+    [`/admin/teams/${team.Finance}`, { name: 'Finance', people: id.settings, entry: 'open', new_tasks: 'team', owner_view: 'all', own_agent: 0 }],
+    ['/admin/teams/new', { name: 'Mine', people: id.settings }],
+    [`/people/${id.settings}`, { name: 'settings', role: 'admin', teams_shown: 1, standing: 'owner', team: team.Finance }],
+    ['/people/1', { name: 'Not the owner', role: 'member' }],
+    ['/people/1/password', { password: 'another long password' }],
+    [`/people/${id.lead}/password`, { password: 'another long password' }],
+    ['/people/1/remove', {}],
+    [`/people/${id.second}/remove`, {}],
+    ['/admin/agents/key', {}],
+    ['/admin/agents/new', { name: 'Mine' }],
+    ['/ADMIN/connections/email', { host: 'mail.example.test' }],
+    ['/setup/name', { name: 'x' }],
+  ]) {
+    const r = await go(path, body);
+    assert.ok(r.status >= 400 || path === `/people/${id.settings}`, `${path}: ${r.status}`);
+  }
+  assert.equal(JSON.stringify([T.peopleIn(db, team.Finance), T.ownerIds(db)]), before);
+  assert.equal((await go(`/t/${ref}`)).status, 404);
+  assert.ok(!(await go('/admin/teams?view=people')).text.includes('Zebra budget'), 'who sees what names only tasks the reader may see');
+  await as('lead'); // their password still works
+});
+
+test('an owner opens a private task by giving a reason, and its lead is told', async (t) => {
+  const { db, tasks, id, as, told } = await start(t);
+  const { ref } = await tasks.create({ brand: 'Finance', title: 'Zebra review', brief: 'b', start: false, owner: String(id.lead), isPrivate: true });
+  const owner = await as('owner');
+  const shut = await owner(`/t/${ref}`);
+  assert.match(shut.text, /This task is private to lead/);
+  assert.ok(!shut.text.includes('Zebra'));
+  assert.equal((await owner(`/t/${ref}/message`, { text: 'hello' })).status, 404);
+  assert.equal((await owner(`/t/${ref}/open`, { reason: ' ' })).status, 400);
+  assert.equal((await owner(`/t/${ref}/open`, { reason: 'Cover' })).to, `/t/${ref}`);
+  assert.deepEqual(told, [{ ref, by: 1, why: 'Cover' }]);
+  assert.match((await owner(`/t/${ref}`)).text, /Zebra review/);
+  assert.match((await (await as('second'))(`/t/${ref}`)).text, /private to lead/, 'one owner opening it opens it for nobody else');
+  const clerk = await as('clerk');
+  assert.equal((await clerk(`/t/${ref}`)).status, 404);
+  assert.equal((await clerk(`/t/${ref}/private`, { on: 0 })).status, 404);
+  const lead = await as('lead');
+  assert.match((await lead(`/t/${ref}`)).text, /Reason given: Cover/);
+  await lead(`/t/${ref}/private`, { on: 0 });
+  assert.equal((await clerk(`/t/${ref}`)).status, 200);
+  assert.equal(T.isPrivate(db, db.prepare('SELECT id FROM tasks WHERE ref = ?').get(ref).id), false);
+});
+
+test('an owner sets up a team from the screen, and a mistake says why', async (t) => {
+  const { db, id, team, as } = await start(t);
+  const go = await as('owner');
+  const add = await go('/admin/teams/new', { name: 'Payroll', parent_id: team.Finance, people: ['', id.clerk], entry: 'hidden', new_tasks: 'private', owner_view: 'none', own_agent: 0 });
+  assert.equal(add.status, 303);
+  const made = T.allTeams(db).find((x) => x.name === 'Payroll');
+  assert.deepEqual([made.parent_id, made.entry, made.new_tasks, made.owner_view, T.peopleIn(db, made.brand_id)], [team.Finance, 'hidden', 'private', 'none', [id.clerk]]);
+  const round = await go(`/admin/teams/${team.Finance}`, { name: 'Finance', parent_id: made.brand_id, people: id.lead, entry: 'closed', new_tasks: 'team', owner_view: 'logged', own_agent: 0 });
+  assert.equal(round.status, 400);
+  assert.match(round.text, /can&#39;t be part of itself/);
+  assert.deepEqual(T.peopleIn(db, team.Finance), [id.clerk, id.lead], 'nothing of it was saved');
+  assert.match((await go('/admin/teams/new', { name: 'Finance' })).text, /already something called Finance/);
+  assert.equal((await go(`/admin/teams/${made.brand_id}/remove`, {})).status, 303);
+  assert.equal(T.team(db, made.brand_id), null);
+});
+
+test('an ask says who it is for before anything is sent', async (t) => {
+  const { db, id, team } = await start(t);
+  assert.throws(() => T.askPlace(db, 1, {}), /Choose who this is for/);
+  assert.deepEqual(T.askPlace(db, id.clerk, {}), { team: team.Finance, own: false }, 'in one team: that one');
+  assert.throws(() => T.askPlace(db, id.clerk, { team: team.Sales }), /can't start work/);
+  assert.throws(() => T.askPlace(db, id.settings, {}), /aren't in a team yet/);
+});
+
+test('teams off: the screen offers to start, and changes nothing until then', async (t) => {
+  const { db, as } = await start(t, { on: false });
+  const go = await as('owner');
+  assert.match((await go('/admin/teams')).text, /How is the company set up/);
+  assert.equal(T.teamsOn(db), false);
+  assert.equal((await go('/admin/teams/start', { start: 'keep' })).status, 303);
+  assert.equal(T.teamsOn(db), true);
+  assert.deepEqual(T.allTeams(db).length, db.prepare('SELECT COUNT(*) AS n FROM brands').get().n);
+});

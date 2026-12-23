@@ -6,8 +6,10 @@ import { listProjects } from './projects.js';
 import { names } from './names.js';
 import { installRules, withImages } from './tasks.js';
 import { accountOwnerId, agentWorkspaces, isLimited, mainAgent, mayUseAgent, memoryAuthor, readyAgents, visibleWorkspaces } from './people.js';
+import { askPlace, asksWho, isOwner, memoryPlace, ownersOnly, teamsOn } from './teams.js';
+import { teamAgent } from './people.js';
 import { limitedRunRules } from './agentscope.js';
-import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunRules } from './runscope.js';
+import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunRules, teamRunRules } from './runscope.js';
 import { listStrategies, strategyBlock, strategyRule } from './strategy.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, runFailure } from './ratelimit.js';
 import { isNoAiAccount } from './aiready.js';
@@ -63,13 +65,13 @@ export function intakeInstructions(baseUrl, { files = false, strategies = [], as
 // instead of first loading the tool and listing tags and projects (each a model round trip).
 // member: a member's ask lists projects only of the workspaces they see.
 // agent: a limited agent's intake names only its own workspaces.
-export function intakeCatalogue(db, { member = null, agent = null } = {}) {
+export function intakeCatalogue(db, { member = null, agent = null, place = null } = {}) {
   const tags = tagList(db);
   const its = isLimited(agent) ? agentWorkspaces(db, agent) : null;
-  const brands = tags.filter((t) => t.kind === 'brand' && (!its || its.has(t.brand_id))).map((t) => t.name);
+  const brands = tags.filter((t) => t.kind === 'brand' && (!its || its.has(t.brand_id)) && (!place || t.brand_id === place.team)).map((t) => t.name);
   const work = tags.filter((t) => t.kind === 'work').map((t) => t.name);
   const theirs = member ? visibleWorkspaces(db, member) : null;
-  const ids = its && theirs ? new Set([...its].filter((id) => theirs.has(id))) : its || theirs;
+  const ids = place ? new Set([place.team]) : its && theirs ? new Set([...its].filter((id) => theirs.has(id))) : its || theirs;
   const seen = ids ? new Set(db.prepare('SELECT id, name FROM brands').all().filter((b) => ids.has(b.id)).map((b) => b.name)) : null;
   const byBrand = new Map();
   for (const p of listProjects(db)) {
@@ -138,12 +140,15 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   // Session titles must be unique in Hermes; the same question asked again gets "(2)" and so on.
   // Which agent answers the Ask box: the main agent, or for a member who may not use it, the first
   // agent they may use. (With one agent: always the main agent, as before.)
+  // With teams on, the agent of the team chosen for it: a team with its own never shares its words.
   function askAgent(ask) {
     const main = mainAgent(db);
+    if (ask.team_id != null && teamsOn(db)) return teamAgent(db, ask.team_id) || main;
     const member = memberOf(db, ask.user_id);
     if (!member || mayUseAgent(db, member, main.id)) return main;
     return readyAgents(db, member)[0] || main;
   }
+  const placeOf = (ask) => (ask.team_id != null && teamsOn(db) ? { team: ask.team_id, own: !!ask.own } : null);
   async function newSession(title, id, agent = null) {
     for (let n = 1; ; n++) {
       try {
@@ -197,7 +202,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     const member = memberOf(db, ask.user_id);
     endRunKey(ask.runKey?.token);
     const agent = askAgent(ask);
-    ask.runKey = member ? issueRunKey(db, member.id, { askId: ask.id, agentId: agent.id }) : null;
+    ask.runKey = member ? issueRunKey(db, member.id, { askId: ask.id, agentId: agent.id, place: placeOf(ask) }) : null;
     // Sent before an app restart under this key: the same rules again (they carry the live
     // catalogue and strategies, and Hermes refuses a changed request under a key it took). A
     // member's rules carry a run key a restart ended, so theirs are made afresh.
@@ -207,14 +212,14 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     } catch {
       // unreadable: made afresh
     }
-    const rules = was?.key === key && typeof was.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member, agent }), reply: !!ask.parent_id, asker: member?.label || null }), installRules({ people: { worker: { agent } } }), limitedRunRules(db, agent, names.owner), member ? memberRunRules(ask.runKey.token, member.label, names.owner) : ''].filter(Boolean).join('\n');
+    const rules = was?.key === key && typeof was.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member && !(teamsOn(db) && isOwner(db, member.id) && placeOf(ask) && ownersOnly(db, member.id, placeOf(ask))) ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member, agent, place: placeOf(ask) }), reply: !!ask.parent_id, asker: member?.label || null }), installRules({ people: { worker: { agent } } }), limitedRunRules(db, agent, names.owner), member ? (placeOf(ask) ? teamRunRules(db, ask.runKey.token, member, placeOf(ask)) : memberRunRules(ask.runKey.token, member.label, names.owner)) : ''].filter(Boolean).join('\n');
     if (!member) {
       ask.sent_rules = JSON.stringify({ key, rules });
       save(ask.id, { sent_rules: ask.sent_rules });
     }
     try {
       // Filed in the agent's memory under the person who asked (a scheduled ask is the owner's).
-      const author = memoryAuthor(db, ask.user_id ?? accountOwnerId(db));
+      const author = (member && placeOf(ask) && memoryPlace(db, member.id, placeOf(ask))) || memoryAuthor(db, ask.user_id ?? accountOwnerId(db));
       ask.run_id = await startup(ask, () => adapter.startRun({ ...(ask.runKey ? { scope: ask.runKey } : {}), input, sessionId: ask.session_id, instructions: rules, idempotencyKey: key, priority: 'owner', signal: ask.abort.signal, ...(author ? { author } : {}) }));
     } catch (e) {
       // Hermes already holds a start under this key with another request (a member's rules made
@@ -391,7 +396,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   // to its first run (with no account, listed in its brief for when it starts).
   async function fileItself(ask, att, noAi) {
     if (!tasks?.fileAsk) throw new Error('no task service to file it in');
-    const ref = await tasks.fileAsk({ text: ask.text, userId: ask.user_id, askId: ask.id, noAi, start: !att, extra: noAi && att?.text ? att.text : '' });
+    const ref = await tasks.fileAsk({ text: ask.text, userId: ask.user_id, place: placeOf(ask), askId: ask.id, noAi, start: !att, extra: noAi && att?.text ? att.text : '' });
     if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
     keepThread(ask, ref);
     save(ask.id, { ref });
@@ -440,12 +445,12 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   const api = {
     // replyTo: the ask whose answer this replies to. The reply runs in that ask's session, so the
     // assistant has the whole exchange, and a task it files carries the exchange (askThread).
-    start(text, { files = [], replyTo = null, id = null, userId = null } = {}) {
+    start(text, { files = [], replyTo = null, id = null, userId = null, team = null, own = null } = {}) {
       const body = String(text || '').trim();
       if (!body && !files.length) throw new Error('text is required.');
       let parent = null;
       if (replyTo) {
-        parent = db.prepare('SELECT id, session_id, status, answer FROM asks WHERE id = ?').get(String(replyTo));
+        parent = db.prepare('SELECT id, session_id, status, answer, team_id, own, user_id FROM asks WHERE id = ?').get(String(replyTo));
         if (!parent || !parent.session_id || parent.status !== 'done' || !parent.answer) throw Object.assign(new Error('That answer can no longer be replied to. Ask again in the box.'), { status: 404 });
         // One turn at a time in a conversation: a reply already going in it answers first.
         if (db.prepare("SELECT 1 FROM asks WHERE session_id = ? AND status = 'running'").get(parent.session_id)) throw Object.assign(new Error(`${askAgent(parent).name} is still answering your last reply.`), { status: 409 });
@@ -453,9 +458,12 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
       // Only cancelled asks are ever forgotten (the owner withdrew them). Every question and its
       // answer stays: the Asks page and search find it long after its card was closed.
       db.prepare("DELETE FROM asks WHERE status = 'cancelled' AND started < ?").run(Date.now() - keepMs);
-      const ask = { id: id ? String(id) : crypto.randomUUID(), text: body, files, started: Date.now(), status: 'running', session_id: parent?.session_id || null, run_id: null, parent_id: parent?.id || null, user_id: userId };
+      // Teams on: who it is for is settled before anything is sent (a reply stays where it was).
+      const at = asksWho(db) ? askPlace(db, userId ?? accountOwnerId(db), parent?.team_id != null ? { team: parent.team_id, own: !!parent.own } : { team, own }) : null;
+      if (at && !teamAgent(db, at.team)) throw Object.assign(new Error('That team has its own assistant, which isn\'t set up yet: a company owner does that in Admin settings, Teams.'), { status: 409 });
+      const ask = { id: id ? String(id) : crypto.randomUUID(), text: body, files, started: Date.now(), status: 'running', session_id: parent?.session_id || null, run_id: null, parent_id: parent?.id || null, user_id: userId, team_id: at?.team ?? null, own: at ? (at.own ? 1 : 0) : null };
       // Who asked: the task it files is theirs.
-      db.prepare('INSERT INTO asks (id, text, files, started, status, session_id, parent_id, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(ask.id, ask.text, JSON.stringify(files), ask.started, ask.status, ask.session_id, ask.parent_id, userId);
+      db.prepare('INSERT INTO asks (id, text, files, started, status, session_id, parent_id, user_id, team_id, own) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(ask.id, ask.text, JSON.stringify(files), ask.started, ask.status, ask.session_id, ask.parent_id, userId, ask.team_id, ask.own);
       run(ask);
       return ask.id;
     },

@@ -19,6 +19,7 @@ import { GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, r
 import { appClock } from './clock.js';
 import { agentCanSee, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
 import { runKey } from './runscope.js';
+import { allOwners, commonSees, commonTeams, isOwner as companyOwner, isPrivate, ownersOnly, runSees, runStarts, runTeams, runWrites, teamsOn } from './teams.js';
 import { inView, projectInView, withProjectScope } from './projectscope.js';
 import { agentGate, LIMITED_TOOLS, limitedCaller, trimResult } from './agentscope.js';
 import { optionsRule } from './questions.js';
@@ -95,7 +96,7 @@ export function taskListArgs(db, a = {}) {
 // it belongs), but projects only of the workspaces they see, and no counts or routines: those are
 // the whole account's (projects_list, which has the same detail, is an admin's).
 // workspaces: a limited agent's, the same view of them.
-export function tagsByKind(db, { member = null, workspaces = null } = {}) {
+export function tagsByKind(db, { member = null, workspaces = null, only = false } = {}) {
   const theirs = member ? visibleWorkspaces(db, member) : null;
   const seen = theirs && workspaces ? new Set([...workspaces].filter((id) => theirs.has(id))) : workspaces || theirs;
   if (seen) {
@@ -103,7 +104,7 @@ export function tagsByKind(db, { member = null, workspaces = null } = {}) {
     const visible = new Set(brands.filter((b) => seen.has(b.id)).map((b) => b.name));
     const tags = tagList(db);
     return {
-      brands: tags.filter((t) => t.kind === 'brand').map((t) => ({ name: t.name, ...(t.brand_key ? { key: t.brand_key } : {}) })),
+      brands: tags.filter((t) => t.kind === 'brand' && (!only || visible.has(t.name))).map((t) => ({ name: t.name, ...(t.brand_key ? { key: t.brand_key } : {}) })),
       work: tags.filter((t) => t.kind === 'work').map((t) => ({ name: t.name })),
       projects: listProjects(db).filter((p) => visible.has(p.brand)).map((p) => ({ name: p.name, brand: p.brand })),
     };
@@ -125,6 +126,8 @@ export function tagsByKind(db, { member = null, workspaces = null } = {}) {
 export const TAGGING = `You tag every task: its brand (one of the brand tags; Personal or Systems when it is not for a business) and 1-2 types of work (e.g. SEO, Web design, Social media, Email, Finance, Hosting, Hiring, App build, Ads, Content, Admin). Reuse existing tags (tags_list) rather than making near-duplicates; short Title Case names. Every task and routine also belongs to one project: the client, event, site or ongoing responsibility it is part of (e.g. Spring Trade Show 2027, Harbour Coffee website, Sample Co SEO and content). Reuse projects (projects_list); one-off tasks go in the brand's Other. Keep each project current with project_set (its one-line state) and project_date (dates that matter).`;
 
 export const filingRule = () => `TechTeamUp is ${names.owner}'s task list. When ${names.owner} asks you for real work in any chat (Telegram, Discord or elsewhere), file it with task_create (start=true) with its brand and tags instead of doing it in the chat; the work then runs in the task's own session. ${TAGGING} Reply in the chat with one short line naming the task by its title, with its link (refs are internal; don't show them). When ${names.owner} follows up about an existing task in a chat, pass it on with task_message. When ${names.owner} asks to pause, hold or delay a task, call task_pause (whole task) at once so its work actually stops; if only part of it is to be held, pass the words on with task_message, which cuts the task's going turn short so they land straight away. Keep chat replies high level and point to the task for detail. Quick questions that need no work can be answered directly. When ${names.owner} states standing direction for a business or the whole group (what it is for, its goals, the standard its work is judged by, meant to guide future work), that is big picture: record it with strategy_set (merged into what strategy_get shows, their words verbatim as owner_words), not only in your own memory; TechTeamUp's Overview is its one home and every run in that business is given it.`;
+
+const narrower = (a, b) => (b ? new Set([...a].filter((x) => b.has(x))) : a);
 
 const tagsParam = z.union([z.array(z.string()), z.string()]);
 
@@ -150,24 +153,36 @@ export const ACCOUNT_TOOLS = new Set(['estimates_report', 'tag_set', 'work_hold'
 const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'key_request']);
 const RUN_ARG = z.string().optional().describe('The run key, when this run\'s rules give one: pass it on every call of that run.');
 
+// Where a run is, for the teams rule: its task, or the place chosen for the ask it is filing.
+const runAt = (scope) => scope.taskId ?? scope.place ?? null;
+
 // Checks a call made with a member's run key before it runs. Throws the refusal.
 export function memberGate(db, name, scope, a = {}) {
   const viewer = person(db, scope.userId);
   if (!viewer) throw new Error('This run\'s person no longer has a login: nothing was done.');
-  if (isAdmin(viewer)) return viewer;
+  const teams = teamsOn(db);
+  if (isAdmin(viewer) && !teams) return viewer;
+  // With teams on, a run reads only what everyone who can read its task may read (teams.js runSees).
+  const sees = (t) => (teams ? runSees(db, viewer.id, runAt(scope), t.id) : canSee(db, viewer, t));
   const who = viewer.label;
-  if (ACCOUNT_TOOLS.has(name)) throw new Error(`${name} is not available in this run: it is for ${who}, a member, and that tool is an admin's. Nothing was done; tell ${who} an admin can do it.`);
+  if (teams && ACCOUNT_TOOLS.has(name) && companyOwner(db, viewer.id)) {
+    if (ownersOnly(db, viewer.id, runAt(scope))) return viewer;
+    throw new Error(`${name} covers the whole company, and people who aren't owners can read this task, so it can't be used here. Nothing was done; ${who} can ask in the Group chat or a team's chat, which only owners read.`);
+  }
+  if (ACCOUNT_TOOLS.has(name)) throw new Error(`${name} is not available in this run: it is for ${who}${teams ? '' : ', a member'}, and that tool is an admin's. Nothing was done; tell ${who} an admin can do it.`);
   const notFound = (ref) => new Error(`No task ${ref}.`);
   if (TASK_TOOLS.has(name)) {
     if (name === 'urgent_ask' && !a.ref) throw new Error(`In a run for ${who}, an urgent request names their task (ref).`);
     const t = getTask(db, a.ref);
-    if (!t || !canSee(db, viewer, t)) throw notFound(a.ref);
+    if (!t || !sees(t)) throw notFound(a.ref);
+    // What a run knows goes only where everyone may have it (reading a task is checked above).
+    if (teams && name !== 'task_get' && !runWrites(db, viewer.id, runAt(scope), t.id)) throw new Error(`More people can read ${t.ref} than the work this run is for, so this run can't write on it. Nothing was done; ${who} can write there themselves.`);
     // Owner, worker and watchers are the task owner's to change.
     if (name === 'task_update' && ['owner', 'worker', 'add_watchers', 'remove_watchers'].some((k) => a[k] != null && a[k] !== '') && ownerIdOf(db, t) !== viewer.id) throw new Error(`Only the task's owner changes its owner, worker or watchers, and ${who} does not own ${t.ref}. Nothing was done.`);
   }
   if (name === 'urgent_wait' || name === 'urgent_cancel') {
     const row = db.prepare('SELECT t.id FROM urgent_asks u JOIN tasks t ON t.id = u.task_id WHERE u.id = ?').get(Number(a.id));
-    if (!row || !canSee(db, viewer, { id: row.id })) throw new Error(`No urgent request ${a.id}.`);
+    if (!row || !sees({ id: row.id })) throw new Error(`No urgent request ${a.id}.`);
   }
   // A worker handed over must be an agent they may use (or a person).
   if ((name === 'task_update' || name === 'task_create') && a.worker != null && a.worker !== '') {
@@ -179,6 +194,17 @@ export function memberGate(db, name, scope, a = {}) {
     }
     if (w?.type === 'agent' && !mayUseAgent(db, viewer, w.id)) throw new Error(`${who} may not use that agent. Nothing was done.`);
   }
+  if (teams && name === 'task_create') {
+    const at = runAt(scope);
+    // An ask is filed in the team chosen for it, whatever the run names.
+    if (at != null && typeof at === 'object') Object.assign(a, { brand: db.prepare('SELECT name FROM brands WHERE id = ?').get(at.team)?.name, isPrivate: !!at.own });
+    else {
+      const b = findBrand(db, a.brand);
+      const own = at != null && isPrivate(db, at);
+      if (!b || !runStarts(db, viewer.id, at, b.id, own)) throw new Error(`A task can't be started there from this run. Nothing was done; ${who} can start it from the Ask box, choosing the team.`);
+      if (own) a.isPrivate = true; // from private work: private too
+    }
+  }
   if (name === 'task_create') {
     const others = [].concat(a.watchers || []).filter((w) => String(w).trim() && findPerson(db, w)?.id !== viewer.id);
     if (others.length) throw new Error(`In a run for ${who}, a new task is theirs alone: leave watchers out (its owner adds them in the app). Nothing was done.`);
@@ -186,6 +212,22 @@ export function memberGate(db, name, scope, a = {}) {
   }
   return viewer;
 }
+
+// Work with no person behind it, once staff share the app (teams on): the account key alone files work and
+// leaves notes, and reads only what everyone with a login reads. (Every run the app starts carries a key.)
+const COMMON_TOOLS = new Set(['task_create', 'task_note', 'task_get', 'task_list', 'tags_list']);
+export function commonGate(db, name, a = {}) {
+  if (!COMMON_TOOLS.has(name)) throw new Error(`${name} works only with the run key in this run's rules (run). Nothing was done.`);
+  // A note goes in without anything coming back; reading needs a task everyone sees.
+  if (name === 'task_get') {
+    const t = getTask(db, a.ref);
+    if (!t || !commonSees(db, t.id)) throw new Error(`No task ${a.ref}.`);
+  }
+}
+
+// A refusal by who may see what is an answer, not a fault: said as an error, some agents stop using these
+// tools for everybody for a while after a few (Hermes pauses a server after three).
+const said = (e) => ({ content: [{ type: 'text', text: JSON.stringify({ refused: e.message }, null, 2) }] });
 
 function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
   const server = new McpServer({ name: 'techteamup', version: '1.0.0' }, { instructions: filingRule() });
@@ -208,7 +250,20 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
         scope = s;
       }
       const agent = limited || limitedCaller(db, { caller, scope });
-      if (!scope && !agent) return handler(rest, extra);
+      const teams = teamsOn(db);
+      if (!scope && !agent) {
+        if (!teams || allOwners(db)) return handler(rest, extra);
+        try {
+          commonGate(db, name, rest);
+        } catch (e) {
+          log.log(`mcp ${name} refused without a run key: ${e.message}`);
+          return said(e);
+        }
+        return withProjectScope(commonTeams(db), () => handler(rest, { ...(extra || {}), common: true }), { brands: name !== 'task_create' });
+      }
+      // With teams on, an added agent's key is not enough by itself: it reads through the run it is used
+      // in, whose person and task decide what that is. (The main agent's account key is checked below.)
+      if (!scope && teams && !allOwners(db)) return said(new Error('This key works only together with the run key in this run\'s rules (run). Nothing was done.'));
       let viewer = null;
       let given = rest;
       try {
@@ -217,14 +272,14 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
         if (agent) given = await agentGate(db, name, agent, rest, { adapter, member: scope ? viewer : null });
       } catch (e) {
         log.log(`mcp ${name} refused ${agent ? `for limited agent ${agent.id}` : 'in a member run'}: ${e.message}`);
-        return fail(e);
+        return teams ? said(e) : fail(e);
       }
       // Projects are named and found only in the workspaces this person sees (projectscope.js), and a
       // limited agent's own: both when both apply. A limited agent isn't told other workspaces' names.
-      const theirs = viewer ? visibleWorkspaces(db, viewer) : null;
+      const theirs = viewer ? (teamsOn(db) ? runTeams(db, viewer.id, runAt(scope)) : visibleWorkspaces(db, viewer)) : null;
       const its = agent ? agentWorkspaces(db, agent) : null;
       const seen = theirs && its ? new Set([...its].filter((id) => theirs.has(id))) : its || theirs;
-      const r = await withProjectScope(seen, () => handler(given, { ...(extra || {}), ...(scope ? { scope } : {}), agent }), { brands: !!agent });
+      const r = await withProjectScope(seen, () => handler(given, { ...(extra || {}), ...(scope ? { scope } : {}), agent }), { brands: !!agent || (!!scope && teamsOn(db)) });
       return agent ? trimResult(db, agent, r) : r;
     });
   // The assistant can't set Done: only the owner does, by approving work that is ready for review.
@@ -234,7 +289,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
   server.registerTool('tags_list', {
     description: `List the tags that group the work, by kind: brands (with their ref keys), types of work, and references (clients, events, sites), each with how many tasks and routines carry it, most used first. routines_to_tag lists routines (scheduled jobs) with no type of work yet: tag them with task_type_set. ${TAGGING}`,
     inputSchema: {},
-  }, wrap('tags_list', (a, extra) => tagsByKind(db, { member: extra?.scope ? person(db, extra.scope.userId) : null, workspaces: extra?.agent ? agentWorkspaces(db, extra.agent) : null })));
+  }, wrap('tags_list', (a, extra) => tagsByKind(db, { member: extra?.scope ? person(db, extra.scope.userId) : null, workspaces: extra?.common ? commonTeams(db) : extra?.scope && teamsOn(db) ? narrower(runTeams(db, extra.scope.userId, runAt(extra.scope)), extra.agent ? agentWorkspaces(db, extra.agent) : null) : extra?.agent ? agentWorkspaces(db, extra.agent) : null, only: teamsOn(db) })));
 
   server.registerTool('tag_set', {
     description: `Manage a tag (you own the tags; ${names.owner} never edits them). Make a new one (name + kind), change its kind, rename it (rename_to) or fold a near-duplicate into another (merge_into: its tasks and routines move over), or give a brand its other names (aliases). A brand that is the home brand of tasks can't be merged or turned into another kind (their refs use it). References nothing uses any more disappear by themselves; brands and types of work stay.`,
@@ -601,7 +656,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
     const viewer = extra?.scope ? person(db, extra.scope.userId) : null;
     // A limited agent's list is drawn from its own workspaces, not cut from everyone's newest 50.
     const args = { ...taskListArgs(db, a), ...(extra?.agent ? { scope: agentScopeFor(db, extra.agent) } : {}) };
-    return withTests(true, () => listTasks(db, args).filter((t) => (!viewer || canSee(db, viewer, t)) && (!extra?.agent || agentCanSee(db, extra.agent, t))).map((t) => tasks.publicTask(t)));
+    return withTests(true, () => listTasks(db, args).filter((t) => (!extra?.common || commonSees(db, t.id)) && (!viewer || (teamsOn(db) ? runSees(db, viewer.id, runAt(extra.scope), t.id) : canSee(db, viewer, t))) && (!extra?.agent || agentCanSee(db, extra.agent, t))).map((t) => tasks.publicTask(t)));
   }));
 
   server.registerTool('task_type_set', {

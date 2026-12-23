@@ -4,6 +4,8 @@
 // exactly what the task's message box (or the Ask box) sends. The service worker takes a share in
 // and keeps it on the device until it has gone (public/sw.js, public/shareout.js, public/share.js).
 import { STATUS_LABELS } from './db.js';
+import { scopeFor } from './people.js';
+import { viewer } from './viewer.js';
 import { workspaceIcon } from './workspaces.js';
 
 // What the share menu may hand over. Android only lists the app for files every one of which is
@@ -55,10 +57,11 @@ export function shareTasks(db, q = '', { limit = q ? 40 : 150 } = {}) {
   const words = String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
   const like = (w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const match = words.map(() => "(t.title LIKE ? ESCAPE '\\' OR t.ref LIKE ? ESCAPE '\\')").join(' AND ');
+  const sc = scopeFor(db, viewer());
   const rows = db
     .prepare(`SELECT t.ref, t.title, t.status, b.key AS brand FROM tasks t INDEXED BY tasks_updated JOIN brands b ON b.id = t.brand_id
-      WHERE t.status != 'chat' AND t.run_key IS NULL${match ? ` AND ${match}` : ''} ORDER BY t.updated_at DESC LIMIT ?`)
-    .all(...words.flatMap((w) => [like(w), like(w)]), limit);
+      WHERE t.status != 'chat' AND t.run_key IS NULL${match ? ` AND ${match}` : ''}${sc ? ` AND ${sc.sql}` : ''} ORDER BY t.updated_at DESC LIMIT ?`)
+    .all(...words.flatMap((w) => [like(w), like(w)]), ...(sc?.args || []), limit);
   const icons = {};
   for (const r of rows) icons[r.brand] ??= workspaceIcon(r.brand);
   return { tasks: rows.map((r) => ({ ref: r.ref, title: r.title, status: r.status, label: STATUS_LABELS[r.status] || r.status, brand: r.brand })), icons };

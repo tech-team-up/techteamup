@@ -9,6 +9,7 @@ import { readQuiet, isQuiet, isPhone, heldRefs, setHeld, summaryRefs, setSummary
 import { readPrefs } from './prefs.js';
 import { accountOwnerId, canSee, ownerIdOf, person, watchersOf } from './people.js';
 import { nativeDevices, sendToDevice } from './nativeapp.js';
+import { ownerIds, teamsOn } from './teams.js';
 
 // The one notification that tells someone what was held during their quiet hours (one per person:
 // the account owner's is tagged quiet-summary, anyone else's quiet-summary-<id>).
@@ -182,8 +183,8 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
   // devices); for a member, only tasks they may see, urgent requests that are theirs and their own
   // summary, so a device never learns of work hidden from them.
   function visibleTags(tags, userId) {
-    const u = userId == null ? null : person(db, userId);
-    if (!u || u.role !== 'member') return tags;
+    const u = userId == null ? (teamsOn(db) ? person(db, accountOwnerId(db)) : null) : person(db, userId);
+    if (!u || (u.role !== 'member' && !teamsOn(db))) return tags;
     const urgentOwner = db.prepare('SELECT t.owner_id FROM urgent_asks u LEFT JOIN tasks t ON t.id = u.task_id WHERE u.id = ?');
     const taskId = db.prepare('SELECT id FROM tasks WHERE ref = ? COLLATE NOCASE');
     return tags.filter((tag) => {
@@ -526,6 +527,16 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
         if (to) await email(to, { subject: plainText(task.title), heading: plainText(task.title), line: plainText(line), url: `/t/${task.ref}`, label: 'Open the task' }, `${task.ref} note -> person ${id ?? 'owner'}`);
       }
       return sent;
+    },
+    // A company owner opened someone's private task: its lead is told by whom and why, and so are the
+    // other owners, without its title (they can't read it).
+    async privateOpened(task, { by, why }) {
+      const who = person(db, by)?.label || 'A company owner';
+      const lead = task.owner_id ?? accountOwnerId(db);
+      const line = `${who} opened this private task. Reason given: ${why}`;
+      if (lead !== by) await this.tell(task, line, [lead], 'opened');
+      const others = ownerIds(db).filter((id) => id !== by && id !== lead);
+      if (others.length) await this.tell({ ...task, title: `A private task of ${person(db, lead)?.label || 'one person'}'s` }, `${who} opened it. Reason given: ${why}`, others, 'opened');
     },
     // Watchers follow a task as closely as they chose. by = who made the change (never
     // told of their own). event: 'update' | 'status' | 'done'; line = what to say (default from the task).

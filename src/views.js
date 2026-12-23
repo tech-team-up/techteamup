@@ -20,6 +20,7 @@ import { appClock, zoned, localeDate, localeNumber, localeTime } from './clock.j
 import { nonceAttr } from './csp.js';
 import { scoreProgress } from './goals.js';
 import { weekStart } from './dashboard.js';
+import { viewer } from './viewer.js';
 
 
 export function esc(s) {
@@ -793,7 +794,7 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
 ${nav.signedIn ? holdDialog(nav.hold) : ''}
 ${callsOn() ? '' : callOffDialog(nav.role)}${callPickDialog(nav)}
 <p class="conn" hidden>Reconnecting…</p>
-<script type="module" src="${asset('app.js')}"></script>
+<script type="module" src="${asset('app.js')}"></script>${viewer()?.teams || page === 'wide' ? `<script type="module" src="${asset('teams.js')}"></script>` : ''}
 ${nav.help ? `<script type="module" src="${asset('help.js')}" data-voice="${nav.help.voice ? 1 : 0}"></script>` : ''}
 ${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="${names.several ? "It goes straight in as a task, with the page you're on." : `It goes straight to ${esc(names.assistant)} as a task, with the page you're on.`}" data-accent="var(--primary, #06748a)"></script>` : ''}
 </body></html>`;
@@ -1329,7 +1330,7 @@ export function askBox() {
   <form class="ask" method="post" action="/ask">
     <div class="ask-to" hidden><span class="ask-to-l">Replying to <b></b></span><button type="button" class="ask-to-x" aria-label="Stop replying">×</button></div>
     <div class="attach-list" data-viewer-scope hidden></div>
-    <label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/ask/upload"></label>
+    ${viewer()?.teams?.ask() || ''}<label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/ask/upload"></label>
     <textarea name="text" rows="1" placeholder="${names.several ? 'Ask anything…' : `Ask ${esc(names.assistant)} anything…`}" aria-label="${names.several ? 'Ask anything' : `Ask ${esc(names.assistant)} anything`}" autocomplete="off"></textarea>
     ${laterControl()}<button type="button" class="mic" aria-label="Record a voice note" title="Record a voice note">${I.mic}</button><button class="send" aria-label="Send">${I.send}</button>
   </form></div>`;
@@ -2248,7 +2249,7 @@ export function sharePage(data = null) {
 <p class="share-note" role="status" hidden></p>
 <div class="search share-find">${I.search}<input type="search" placeholder="Find a task" aria-label="Find a task" autocomplete="off" enterkeyhint="search"></div>
 <div class="share-list" role="listbox" aria-label="Send to">
-<button type="button" class="share-opt share-new" role="option" aria-selected="false" data-ask><span class="so-plus">${PLUS}</span><span class="so-t"><span class="so-name">New ask</span></span><span class="so-mark">${CHECK_MARK}</span></button>
+${((c) => (c?.length > 1 ? c : [null]))(viewer()?.teams?.choices()).map((t) => `<button type="button" class="share-opt share-new" role="option" aria-selected="false" data-ask${t ? ` data-team="${t.id}"` : ''}><span class="so-plus">${PLUS}</span><span class="so-t"><span class="so-name">New ask${t ? ` for ${esc(t.name)}` : ''}</span></span><span class="so-mark">${CHECK_MARK}</span></button>`).join('')}
 <div class="share-tasks"></div>
 </div>
 <div class="share-bar"><button type="button" class="btn primary share-send" disabled><span>Pick a task</span></button></div>
@@ -2440,14 +2441,14 @@ export function peopleRow(t, people) {
   const watchBtn = isOwner || isWorker ? '' : `<form method="post" action="/t/${esc(t.ref)}/people" class="ppl-watch"><input type="hidden" name="watch" value="${watching ? 0 : 1}"><button class="btn link">${watching ? 'Stop watching' : 'Watch'}</button></form>`;
   const change = canChange
     ? `<details class="ppl-change"><summary class="btn link">Change people</summary><form method="post" action="/t/${esc(t.ref)}/people" class="ppl-form">
-      <label>Owner<select name="owner">${people.people.map((p) => personOption(p, owner?.id)).join('')}</select></label>
-      <label>Worker<select name="worker"><optgroup label="Agents">${people.agents.map((a) => `<option value="agent:${a.id}"${worker.key === `agent:${a.id}` ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup><optgroup label="People">${people.people.map((p) => `<option value="user:${p.id}"${worker.key === `user:${p.id}` ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}</optgroup></select></label>
+      <label>Lead<select name="owner">${people.people.map((p) => personOption(p, owner?.id)).join('')}</select></label>
+      <label>Working on it<select name="worker"><optgroup label="Agents">${people.agents.map((a) => `<option value="agent:${a.id}"${worker.key === `agent:${a.id}` ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup><optgroup label="People">${people.people.map((p) => `<option value="user:${p.id}"${worker.key === `user:${p.id}` ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}</optgroup></select></label>
       <label>Add a watcher<select name="add_watchers"><option value="">Nobody</option>${people.people.filter((p) => p.id !== owner?.id && !watchers.some((w) => w.id === p.id)).map((p) => personOption(p)).join('')}</select></label>
       ${watchers.length ? `<label>Stop someone watching<select name="remove_watchers"><option value="">Nobody</option>${watchers.map((p) => personOption(p)).join('')}</select></label>` : ''}
       <button class="btn primary">Save</button></form></details>`
     : '';
   const watchList = watchers.length ? `<span class="ppl-bit">Watching <b>${watchers.map((w) => esc(w.label)).join(', ')}</b></span>` : '';
-  return `<div class="task-people" data-part="people"><span class="ppl-bit">Owner <b>${esc(owner?.label || names.owner)}</b></span><span class="ppl-bit">Worker <b>${esc(worker.name)}</b></span>${watchList}${watchBtn}${change}</div>`;
+  return `<div class="task-people" data-part="people"><span class="ppl-bit">Lead <b>${esc(owner?.label || names.owner)}</b></span><span class="ppl-bit">Working on it <b>${esc(worker.name)}</b></span>${watchList}${people.sees || ''}${watchBtn}${change}</div>`;
 }
 
 // The person working a task moves it on: a question for its owner, or ready for their review.
@@ -2479,14 +2480,14 @@ const agentLimit = (a) => (a.ruleLimited && !a.reach ? `<span class="agent-limit
 // People and access (admins): who can sign in, what each person sees and which agents they may use,
 // and who each workspace's new tasks go to.
 const ASSIGN_WORDS = { agent: 'An agent', person: 'A person', both: 'An agent or a person' };
-export function peoplePage({ people, agents, brands, processes, functions, me, error = '', mailOn = false, sent = null }) {
+export function peoplePage({ teams = null, people, agents, brands, processes, functions, me, error = '', mailOn = false, sent = null }) {
   const sentTo = sent ? people.find((p) => p.id === sent) : null;
   const err = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : sentTo ? `<p class="set-msg set-ok" role="status">Emailed ${esc(sentTo.email)} a link to set a new password.</p>` : '';
   const ownerP = people.find((p) => p.is_owner);
   const byFn = new Map();
   for (const pr of processes) byFn.set(pr.function, [...(byFn.get(pr.function) || []), pr]);
   const personCard = (p) => {
-    const sees = p.role === 'admin'
+    const sees = teams ? teams(p) : p.role === 'admin'
       ? '<p class="set-note">Admins see every workspace and may use every agent.</p>'
       : `<fieldset class="set-group"><legend>Workspaces they see</legend><div class="ppl-checks">${brands.map((b) => `<label class="set-check"><input type="checkbox" name="workspace" value="${b.id}"${p.access.workspace.includes(String(b.id)) ? ' checked' : ''}><span>${esc(b.name)}</span></label>`).join('')}</div></fieldset>
         <details class="ppl-procs"${p.access.process.length || p.access.function.length ? ' open' : ''}><summary>Processes and departments they see${p.access.process.length + p.access.function.length ? ` (${p.access.process.length + p.access.function.length})` : ''}</summary>${functions.filter((fn) => byFn.has(fn.key)).map((fn) => `<fieldset class="set-group"><legend><label class="set-check"><input type="checkbox" name="function" value="${esc(fn.key)}"${p.access.function.includes(fn.key) ? ' checked' : ''}><span>All of ${esc(fn.name)}</span></label></legend><div class="ppl-checks">${byFn.get(fn.key).map((pr) => `<label class="set-check"><input type="checkbox" name="process" value="${pr.id}"${p.access.process.includes(String(pr.id)) ? ' checked' : ''}><span>${esc(pr.name)}</span></label>`).join('')}</div></fieldset>`).join('')}</details>
@@ -2506,11 +2507,11 @@ export function peoplePage({ people, agents, brands, processes, functions, me, e
   };
   return `${err}
   <section class="set-card"><h2 class="sec-h">Add a person</h2>
-    <form method="post" action="/people" class="ppl-line ppl-add"><label>Name<input name="name" maxlength="60" required></label><label>Email<input type="email" name="email" required autocomplete="off"></label>${mailOn ? '<label><span>Password <i>(optional)</i></span><input type="password" name="password" minlength="12" autocomplete="new-password" placeholder="Leave blank to email an invite"></label>' : '<label>Password<input type="password" name="password" minlength="12" required autocomplete="new-password"></label>'}<label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>${agents.map((a) => `<label class="set-check"><input type="checkbox" name="agent" value="${a.id}"><span>May use ${esc(a.name)}${agentLimit(a)}</span></label>`).join('')}<button class="btn primary">Add</button></form>
-    <p class="set-note">${mailOn ? 'Leave the password blank and they get an email with a link to set their own (it works for a week). If you set one, share it with them yourself.' : 'Share the email and password with them yourself. Connect Email (Admin settings, Connections) to invite people by email instead.'} A member sees only what you tick on their card, and uses no agent until you allow one.</p>
+    <form method="post" action="/people" class="ppl-line ppl-add"><label>Name<input name="name" maxlength="60" required></label><label>Email<input type="email" name="email" required autocomplete="off"></label>${mailOn ? '<label><span>Password <i>(optional)</i></span><input type="password" name="password" minlength="12" autocomplete="new-password" placeholder="Leave blank to email an invite"></label>' : '<label>Password<input type="password" name="password" minlength="12" required autocomplete="new-password"></label>'}<label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>${teams ? '' : agents.map((a) => `<label class="set-check"><input type="checkbox" name="agent" value="${a.id}"><span>May use ${esc(a.name)}${agentLimit(a)}</span></label>`).join('')}<button class="btn primary">Add</button></form>
+    <p class="set-note">${mailOn ? 'Leave the password blank and they get an email with a link to set their own (it works for a week). If you set one, share it with them yourself.' : 'Share the email and password with them yourself. Connect Email (Admin settings, Connections) to invite people by email instead.'}${teams ? ' They see nothing until a company owner puts them in a team.' : ' A member sees only what you tick on their card, and uses no agent until you allow one.'}</p>
   </section>
   ${people.map(personCard).join('')}
-  <p class="set-note">Who each workspace's new tasks go to is on the <a href="/admin/new-tasks">New tasks</a> tab.</p>`;
+  ${teams ? '' : '<p class="set-note">Who each workspace\'s new tasks go to is on the <a href="/admin/new-tasks">New tasks</a> tab.</p>'}`;
 }
 
 export function notFound(what, heading = 'Not found') {
@@ -2598,6 +2599,7 @@ export function deleteAccountPage({ blocked = '', error = '' } = {}) {
 // --- Admin settings: people and access, agents, new tasks, connections ----------------------
 export const ADMIN_TABS = [
   ['people', 'People', '/admin/people'],
+  ['teams', 'Teams', '/admin/teams'],
   ['agents', 'Agents', '/admin/agents'],
   ['new-tasks', 'New tasks', '/admin/new-tasks'],
   ['connections', 'Connections', '/admin/connections'],
@@ -2752,7 +2754,7 @@ export function aiAccountsPage({ configured, accounts = null, error = '', signIn
   <script type="module" src="${asset('aiaccounts.js')}"></script>`;
 }
 export function adminShell(active, body, { error = '', ok = '' } = {}) {
-  const tabs = ADMIN_TABS.map(([k, l, href]) => `<a class="tab" href="${href}"${k === active ? ' aria-selected="true" aria-current="page"' : ''}><span class="tab-l" data-l="${esc(l)}">${esc(l)}</span></a>`).join('');
+  const tabs = ADMIN_TABS.filter(([k]) => k !== 'new-tasks' || !viewer()?.teams).map(([k, l, href]) => `<a class="tab" href="${href}"${k === active ? ' aria-selected="true" aria-current="page"' : ''}><span class="tab-l" data-l="${esc(l)}">${esc(l)}</span></a>`).join('');
   const msg = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ok ? `<p class="set-msg set-ok" role="status">${esc(ok)}</p>` : '';
   return `<div class="widepage admin-page"><h1 class="headline">Admin settings</h1>
   <div class="tabs-fit"><nav class="tabs admin-tabs" aria-label="Admin settings">${tabs}</nav></div>${msg}

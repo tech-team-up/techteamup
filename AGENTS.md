@@ -14,6 +14,7 @@ A task workspace for an AI agent (an adapter for Hermes Agent ships; others plug
   - `src/views.js`: HTML.
   - `src/auth.js`: login.
   - `src/people.js` + `src/viewer.js`: people, access, each task's owner, worker and watchers, and who is looking in a request (https://techteamup.com/docs/people-and-access/).
+  - `src/teams.js` + `src/teamsviews.js`: teams, the one rule for who sees what once they are switched on, and its screens (docs/internals.md, Teams). A new page, list, search or tool that shows tasks asks `scopeFor`/`canSee`, never the role.
   - `src/notify.js`: alerts.
   - `src/names.js` + `src/clock.js`: the owner's and the agent's names (from the database) and the install's time zone, its short name and reply language (Admin settings > Time and language).
   - `src/errors.js` + `public/errors.js`: the app's own errors (server and browser), grouped in its database; shown at /errors, reviewed with the errors_list / errors_mark MCP tools.

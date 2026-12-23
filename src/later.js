@@ -57,6 +57,8 @@ export function setupLater(db) {
     seen INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS later_due ON later(status, due_at);`);
+  // Who wrote it (null: the account's owner), and with teams on the team it is for.
+  for (const [c, def] of [['user_id', 'INTEGER'], ['team_id', 'INTEGER'], ['own', 'INTEGER']]) if (!db.prepare("SELECT 1 FROM pragma_table_info('later') WHERE name = ?").get(c)) db.exec(`ALTER TABLE later ADD COLUMN ${c} ${def}`);
 }
 
 export function createLater({ db, ask = null, tasks = null, attachments = async () => null, claim = () => {}, discard = () => {}, onChange = () => {}, log = console, everyMs = 15_000 }) {
@@ -79,7 +81,7 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
     return out;
   };
 
-  function add({ kind = 'ask', ref = null, text = '', files = [], at, nowMs = Date.now() }) {
+  function add({ kind = 'ask', ref = null, text = '', files = [], at, userId = null, place = null, nowMs = Date.now() }) {
     if (!['ask', 'message'].includes(kind)) throw Object.assign(new Error('kind must be ask or message.'), { status: 400 });
     const body = String(text || '').trim();
     const list = (Array.isArray(files) ? files : []).filter((f) => f && typeof f.id === 'string').slice(0, 20).map((f) => ({ id: f.id, name: String(f.name || 'file').slice(0, 200), kind: String(f.kind || 'file').slice(0, 20) }));
@@ -92,7 +94,7 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
     }
     const due = sendAt(at, nowMs);
     const id = crypto.randomUUID();
-    db.prepare('INSERT INTO later (id, kind, task_id, text, files, due_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, kind, taskId, body, JSON.stringify(list), due, nowMs);
+    db.prepare('INSERT INTO later (id, kind, task_id, text, files, due_at, created_at, user_id, team_id, own) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, kind, taskId, body, JSON.stringify(list), due, nowMs, userId, place?.team ?? null, place ? (place.own ? 1 : 0) : null);
     const r = row(id);
     log.log?.(`send later: ${kind}${ref ? ` ${ref}` : ''} held until ${new Date(due).toISOString()}`);
     changed(r);
@@ -141,7 +143,7 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
         if (!ask) throw new Error('The Ask box is not available.');
         // The ask's id comes from this one, so a restart mid-send finds it rather than asking twice.
         const askId = `later-${r.id}`;
-        if (!db.prepare('SELECT 1 FROM asks WHERE id = ?').get(askId)) ask.start(r.text, { files: ids, id: askId });
+        if (!db.prepare('SELECT 1 FROM asks WHERE id = ?').get(askId)) ask.start(r.text, { files: ids, id: askId, userId: r.user_id ?? null, team: r.team_id ?? null, own: r.own == null ? null : !!r.own });
         db.prepare("UPDATE later SET status = 'sent', ask_id = ? WHERE id = ?").run(askId, r.id);
       } else {
         const t = getTaskById(db, r.task_id);
