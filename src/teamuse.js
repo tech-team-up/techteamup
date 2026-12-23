@@ -1,0 +1,171 @@
+// What an agent may use for a team, once teams are on (teams.js decides who reads what):
+//
+// - Team skills: how a team does its work, saved from its tasks and read only where that team's work is
+//   read. They are kept here and not in the agent's own skill files, because an agent shows every file's
+//   name to everybody it works for.
+// - Connections: the agent's connected accounts (its MCP servers). An owner says which teams may use each.
+//   One nobody has set yet is used only in work that company owners alone read. A guard in the agent asks
+//   here before every such call (server.js /api/agent/may), so it never rests on what the agent decides.
+import { POOL_SCHEMA } from './agents/pool.js';
+import { agentWorkspaces, isMainAgent, ownerIdOf } from './people.js';
+import { allOwners, mustBeOwner, noteChange, ownersOnly, runTeams, team, teachesTeam, teamsOn } from './teams.js';
+
+const bad = (message, status = 400) => Object.assign(new Error(message), { status });
+const line = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+export const SKILL_NAME_MAX = 60;
+export const SKILL_ABOUT_MAX = 200;
+export const SKILL_BODY_MAX = 20_000;
+export const USES = ['owners', 'everyone', 'teams'];
+
+export function setupTeamUse(db) {
+  db.exec(POOL_SCHEMA); // which agent holds a conversation (workOf)
+  db.exec(`CREATE TABLE IF NOT EXISTS team_skills (
+    id INTEGER PRIMARY KEY,
+    brand_id INTEGER NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+    name TEXT NOT NULL COLLATE NOCASE,
+    about TEXT NOT NULL,
+    body TEXT NOT NULL,
+    from_ref TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    UNIQUE (brand_id, name)
+  );
+  -- What a skill said before each change, so a bad save can be put right.
+  CREATE TABLE IF NOT EXISTS team_skill_past (id INTEGER PRIMARY KEY, brand_id INTEGER NOT NULL REFERENCES brands(id) ON DELETE CASCADE, name TEXT NOT NULL, about TEXT NOT NULL, body TEXT NOT NULL, from_ref TEXT NOT NULL, ended_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS agent_connections (
+    agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    used_by TEXT NOT NULL DEFAULT 'owners' CHECK (used_by IN ('owners', 'everyone', 'teams')),
+    seen_at INTEGER NOT NULL,
+    PRIMARY KEY (agent_id, name)
+  );
+  CREATE TABLE IF NOT EXISTS agent_connection_teams (
+    agent_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    brand_id INTEGER NOT NULL REFERENCES teams(brand_id) ON DELETE CASCADE,
+    PRIMARY KEY (agent_id, name, brand_id),
+    FOREIGN KEY (agent_id, name) REFERENCES agent_connections(agent_id, name) ON DELETE CASCADE
+  );`);
+}
+
+// --- Team skills -----------------------------------------------------------------------------------
+// The teams whose skills a run reads. at: its task's id, or the place chosen for an ask ({ team, own }).
+function readable(db, { uid = null, at = null, agent = null } = {}) {
+  if (!teamsOn(db)) throw bad('Team skills need teams, and they are not switched on.');
+  const ids = uid == null ? null : runTeams(db, uid, at);
+  const its = agent ? agentWorkspaces(db, agent) : null;
+  return { has: (id) => (!ids || ids.has(id)) && (!its || its.has(id)) };
+}
+const COLS = 'SELECT s.*, b.name AS team FROM team_skills s JOIN brands b ON b.id = s.brand_id';
+const pub = (s, body = false) => ({ team: s.team, name: s.name, about: s.about, updated_at: new Date(s.updated_at).toISOString(), ...(body ? { body: s.body, from_task: s.from_ref || null } : {}) });
+
+export const skillsOf = (db, brandId) => db.prepare(`${COLS} WHERE s.brand_id = ? ORDER BY s.name`).all(brandId);
+export function listSkills(db, who) {
+  const ok = readable(db, who);
+  return db.prepare(`${COLS} ORDER BY b.sort, b.id, s.name`).all().filter((s) => ok.has(s.brand_id)).map((s) => pub(s));
+}
+export function getSkill(db, who, { name, team: t = null }) {
+  const ok = readable(db, who);
+  const all = db.prepare(`${COLS} WHERE s.name = ? ORDER BY b.sort, b.id`).all(line(name)).filter((s) => ok.has(s.brand_id) && (!t || s.team.toLowerCase() === line(t).toLowerCase()));
+  // Two teams can each have one of the same name: the task's own team's first.
+  const home = who.at == null ? null : typeof who.at === 'object' ? Number(who.at.team) : db.prepare('SELECT brand_id FROM tasks WHERE id = ?').get(who.at)?.brand_id;
+  const s = all.find((x) => x.brand_id === home) || all[0];
+  if (!s) throw bad(`No team skill called "${line(name)}" here.`, 404);
+  return pub(s, true);
+}
+// Where a run may save: its task's own team, and only when everyone who will read the skill can read the
+// task it was learned on (so nothing private, or shared with fewer people, is taught to the whole team).
+function saveTo(db, { uid = null, at = null, agent = null }, named) {
+  if (!teamsOn(db)) throw bad('Team skills need teams, and they are not switched on.');
+  if (uid == null) {
+    const b = db.prepare('SELECT b.id FROM brands b JOIN teams t ON t.brand_id = b.id WHERE b.name = ? COLLATE NOCASE OR b.key = ? COLLATE NOCASE').get(line(named), line(named));
+    if (!b) throw bad('Say which team it is for (team).');
+    return b.id;
+  }
+  const id = teachesTeam(db, uid, at);
+  if (id == null) throw bad('This work is read by fewer people than the team, so what was learned on it can\'t be saved as a team skill.', 403);
+  const its = agent ? agentWorkspaces(db, agent) : null;
+  if (its && !its.has(id)) throw bad('That team is not one of yours.', 403);
+  return id;
+}
+const keepPast = (db, s) => db.prepare('INSERT INTO team_skill_past (brand_id, name, about, body, from_ref, ended_at) VALUES (?, ?, ?, ?, ?, ?)').run(s.brand_id, s.name, s.about, s.body, s.from_ref, Date.now());
+export function saveSkill(db, who, { name, about, body, team: named = null }) {
+  const n = line(name);
+  const a = line(about);
+  const text = String(body ?? '').trim();
+  if (!n || n.length > SKILL_NAME_MAX) throw bad(`name is ${SKILL_NAME_MAX} characters at most.`);
+  if (!a || a.length > SKILL_ABOUT_MAX) throw bad(`about is one line on when to use it, ${SKILL_ABOUT_MAX} characters at most.`);
+  if (!text || text.length > SKILL_BODY_MAX) throw bad(`body is the steps, ${SKILL_BODY_MAX} characters at most.`);
+  const id = saveTo(db, who, named);
+  const ref = typeof who.at === 'number' ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(who.at)?.ref || '' : '';
+  return db.transaction(() => {
+    const old = db.prepare('SELECT * FROM team_skills WHERE brand_id = ? AND name = ?').get(id, n);
+    if (old) keepPast(db, old);
+    db.prepare(`INSERT INTO team_skills (brand_id, name, about, body, from_ref, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(brand_id, name) DO UPDATE SET about = excluded.about, body = excluded.body, from_ref = excluded.from_ref, updated_at = excluded.updated_at`).run(id, n, a, text, ref, Date.now());
+    return { ...pub(db.prepare(`${COLS} WHERE s.brand_id = ? AND s.name = ?`).get(id, n)), saved: old ? 'changed' : 'new' };
+  })();
+}
+// An owner takes one away on the team's page.
+export function removeSkill(db, id, by) {
+  mustBeOwner(db, by);
+  const s = db.prepare(`${COLS} WHERE s.id = ?`).get(Number(id));
+  if (!s) throw bad('That skill has gone.', 404);
+  db.transaction(() => {
+    keepPast(db, s);
+    db.prepare('DELETE FROM team_skills WHERE id = ?').run(s.id);
+    noteChange(db, by, `${s.team}: skill removed, ${s.name}`);
+  })();
+  return s;
+}
+
+// --- Connections -----------------------------------------------------------------------------------
+// The web: every team's until an owner limits it. (Pages it opens can carry words out in their address.)
+export const WEB = 'web';
+export const CONNECTION_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+export function listConnections(db, agentId) {
+  return db.prepare('SELECT * FROM agent_connections WHERE agent_id = ? ORDER BY name').all(agentId).map((c) => ({ ...c, teams: db.prepare('SELECT brand_id FROM agent_connection_teams WHERE agent_id = ? AND name = ?').all(agentId, c.name).map((r) => r.brand_id) }));
+}
+export function sawConnections(db, agentId, names) {
+  const add = db.prepare('INSERT INTO agent_connections (agent_id, name, seen_at, used_by) VALUES (?, ?, ?, ?) ON CONFLICT(agent_id, name) DO UPDATE SET seen_at = excluded.seen_at');
+  for (const n of new Set([].concat(names ?? []).map(String))) if (CONNECTION_RE.test(n)) add.run(agentId, n, Date.now(), n === WEB ? 'everyone' : 'owners');
+}
+export function setConnection(db, agentId, name, { used_by, teams = [] }, by) {
+  mustBeOwner(db, by);
+  if (!USES.includes(used_by)) throw bad('Choose who uses it.');
+  if (!db.prepare('SELECT 1 FROM agent_connections WHERE agent_id = ? AND name = ?').get(agentId, name)) throw bad('No such connection.', 404);
+  const ids = used_by === 'teams' ? [...new Set([].concat(teams).map(Number))].filter((x) => team(db, x)) : [];
+  if (used_by === 'teams' && !ids.length) throw bad('Tick at least one team.');
+  db.transaction(() => {
+    db.prepare('UPDATE agent_connections SET used_by = ? WHERE agent_id = ? AND name = ?').run(used_by, agentId, name);
+    db.prepare('DELETE FROM agent_connection_teams WHERE agent_id = ? AND name = ?').run(agentId, name);
+    for (const x of ids) db.prepare('INSERT INTO agent_connection_teams (agent_id, name, brand_id) VALUES (?, ?, ?)').run(agentId, name, x);
+    noteChange(db, by, `Connection ${name}: used by ${used_by === 'teams' ? ids.map((x) => team(db, x).name).join(', ') : used_by === 'everyone' ? 'every team' : 'company owners only'}`);
+  })();
+}
+
+// The work a conversation of an agent's is for: { uid, at, home }, or null (a scheduled job, a chat outside
+// the app). Only a conversation this agent holds counts.
+export function workOf(db, agent, sessionId) {
+  const sid = String(sessionId ?? '');
+  if (!sid) return null;
+  const holder = db.prepare('SELECT agent_id FROM agent_sessions WHERE session_id = ?').get(sid)?.agent_id;
+  if (holder != null ? holder !== agent.id : !isMainAgent(agent)) return null;
+  const t = db.prepare('SELECT * FROM tasks WHERE session_id = ? LIMIT 1').get(sid);
+  if (t) return { uid: ownerIdOf(db, t), at: t.id, home: t.brand_id };
+  const a = db.prepare('SELECT user_id, team_id, own FROM asks WHERE session_id = ? ORDER BY started DESC LIMIT 1').get(sid);
+  if (a?.team_id != null) return { uid: a.user_id ?? db.prepare('SELECT owner_user_id AS id FROM accounts WHERE id = 1').get()?.id, at: { team: a.team_id, own: !!a.own }, home: a.team_id };
+  return null;
+}
+// Whether a conversation may use a connection. A refusal says why, for the agent to pass on.
+export function mayUse(db, agent, sessionId, name) {
+  if (!teamsOn(db) || allOwners(db)) return { ok: true };
+  if (!CONNECTION_RE.test(String(name))) return { ok: false, why: 'No such connection.' };
+  const c = db.prepare('SELECT used_by FROM agent_connections WHERE agent_id = ? AND name = ?').get(agent.id, name);
+  if (!c) sawConnections(db, agent.id, name);
+  if (!c && name === WEB) return { ok: true };
+  if (c?.used_by === 'everyone') return { ok: true };
+  const w = workOf(db, agent, sessionId);
+  if (c?.used_by === 'teams' && w && db.prepare('SELECT 1 FROM agent_connection_teams WHERE agent_id = ? AND name = ? AND brand_id = ?').get(agent.id, name, w.home)) return { ok: true };
+  if (w && ownersOnly(db, w.uid, w.at)) return { ok: true };
+  return { ok: false, why: `${name} isn't connected for this team. A company owner chooses who uses it in Admin settings, Agents. Nothing was done; don't look for another way to reach it.` };
+}

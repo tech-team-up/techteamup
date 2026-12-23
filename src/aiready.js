@@ -29,12 +29,15 @@ import { isStopped } from './bridge.js';
 export const NO_AI_ACCOUNT = /couldn't connect to the AI model service|\bno [a-z]+ credentials (?:found|configured)|\/login to sign in|auth_permanent|not logged in to (?:claude|codex|chatgpt)|no (?:ai )?provider (?:is )?configured|please run \/login/i;
 export const isNoAiAccount = (...texts) => texts.some((t) => t != null && NO_AI_ACCOUNT.test(String(t)));
 
-const KEY = 'ai_missing';
-const ELSEWHERE = 'ai_elsewhere'; // a run completed while the accounts page read no account
+const KEY_OF = (agent) => `ai_missing${agent ? `:${agent}` : ''}`;
+const ELSEWHERE_OF = (agent) => `ai_elsewhere${agent ? `:${agent}` : ''}`; // a run completed while the accounts page read no account
 export const CHECK_MS = 60_000; // while missing: read the accounts again
 export const RETRY_MS = 5 * 60_000; // while missing: try the oldest waiting task again
 
-export function createAiReady({ db = null, accounts = null, log = console, now = Date.now, checkMs = CHECK_MS, retryMs = RETRY_MS } = {}) {
+// agent: an added agent's key (its state is kept apart); left out for the main agent.
+export function createAiReady({ db = null, agent = null, accounts = null, log = console, now = Date.now, checkMs = CHECK_MS, retryMs = RETRY_MS } = {}) {
+  const KEY = KEY_OF(agent);
+  const ELSEWHERE = ELSEWHERE_OF(agent);
   const read = (key) => {
     try {
       return JSON.parse(db?.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value || 'null');

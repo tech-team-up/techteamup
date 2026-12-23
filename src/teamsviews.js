@@ -3,6 +3,7 @@
 import * as T from './teams.js';
 import { appClock, formatter } from './clock.js';
 import { listAgents, teamAgent } from './people.js';
+import { skillsOf } from './teamuse.js';
 import { workspaceIcon } from './workspaces.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -148,7 +149,25 @@ function panel(db, t, { all, people, kids, own }) {
     <div class="tm-three"><label>New tasks go to<select name="assign_to">${[['agent', 'The assistant'], ['person', 'A person in the team'], ['both', 'Either, chosen each time']].map(([v, l]) => opt(v, l, b.assign_to || 'both')).join('')}</select></label>
     <label>Done by, unless the task says<select name="default_worker">${opt('', 'The shared assistant', b.default_worker)}${agents.map((a) => opt(`agent:${a.id}`, a.name, b.default_worker)).join('')}${people.filter((p) => inn.includes(p.id)).map((p) => opt(`user:${p.id}`, p.name, b.default_worker)).join('')}</select></label>
     <label>Led by, unless the task says<select name="default_owner">${opt('', 'Whoever asks', b.default_owner_id ?? '')}${people.map((p) => opt(p.id, p.name, b.default_owner_id ?? '')).join('')}</select></label></div>`}</fieldset>
+  ${fresh ? '' : skillsBlock(db, t, own)}
   <div class="set-acts tm-save"><button class="btn primary">${fresh ? 'Add the team' : 'Save changes'}</button>${fresh || !own ? '' : `<details class="tm-rm"><summary class="btn link danger">Remove this team</summary>${block ? `<p class="set-note">${esc(block)}</p>` : `<button class="btn secondary danger" formnovalidate formaction="/admin/teams/${t.brand_id}/remove">Yes, remove ${esc(t.name)}</button>`}</details>`}</div></fieldset></form>`;
+}
+
+// How the team does its jobs, as saved from its work (teamuse.js). Its text shows only to someone who may
+// read the team's work, so an admin who runs the settings sees none of it.
+function skillsBlock(db, t, own) {
+  if (!own) return '';
+  const all = skillsOf(db, t.brand_id);
+  return `<fieldset><legend>Skills</legend><p class="set-note">How ${esc(t.name)} does its jobs. The assistant saves these from the team's shared tasks, and uses them only where the team's work can be seen.</p>${all.length ? `<div class="tm-skills">${all.map((s) => `<details class="tm-skill"><summary><span><b>${esc(s.name)}</b><small>${esc(s.about)}</small></span>${IC.down}</summary><pre>${esc(s.body)}</pre><button class="btn link danger" formnovalidate formaction="/admin/teams/skills/${s.id}/remove">Remove this skill</button></details>`).join('')}</div>` : '<p class="set-note">None yet.</p>'}</fieldset>`;
+}
+
+// Which teams use each of an agent's connected accounts, on its card in Admin settings > Agents.
+export function connectionsCard(db, me, agent, list) {
+  if (!me || !T.teamsOn(db) || T.allOwners(db) || !list.length) return '';
+  const own = T.isOwner(db, me.id);
+  const teams = T.allTeams(db);
+  const one = (c) => `<form method="post" action="/admin/agents/${agent.id}/connection-use" class="tm-conn"><fieldset class="tm-all"${own ? '' : ' disabled'}><input type="hidden" name="name" value="${esc(c.name)}"><b>${c.name === 'web' ? 'The web (searching and opening pages)' : esc(c.name)}</b><div class="tm-radios">${[['owners', 'Company owners only'], ['everyone', 'Every team'], ['teams', 'These teams']].map(([v, l]) => `<label class="tm-radio"><input type="radio" name="used_by" value="${v}"${c.used_by === v ? ' checked' : ''}><span><b>${l}</b></span></label>`).join('')}</div><div class="tm-checks tm-connt">${teams.map((t) => `<label><input type="checkbox" name="team" value="${t.brand_id}"${c.teams.includes(t.brand_id) ? ' checked' : ''}><span>${esc(t.name)}</span></label>`).join('')}</div><button class="btn secondary">Save</button></fieldset></form>`;
+  return `<section class="agent-access tm-conns"><h3 class="sec-h">Who uses its connected accounts</h3><p class="set-note">Each account works only on tasks of the teams you choose. A new one starts with company owners only, and the web with every team.</p>${list.map(one).join('')}</section>`;
 }
 
 function seePage(db, me, as, all, people, kids) {

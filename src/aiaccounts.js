@@ -18,6 +18,7 @@
 import crypto from 'node:crypto';
 import { endError } from './bridge.js';
 import { spawn } from './spawner.js';
+import { agentArgs } from './agentcommand.js';
 
 export const AI_PROVIDERS = {
   anthropic: { name: 'Claude', signIn: 'Sign in with Claude', key: 'Anthropic API key', keyHint: 'sk-ant-…' },
@@ -111,8 +112,10 @@ const said = (r, fallback) => {
   return typeof why === 'string' && why.length < 300 ? why : fallback;
 };
 
-export function createAiAccounts({ command = null, log = console, now = () => Date.now(), timeouts = {} } = {}) {
-  const argv = Array.isArray(command) ? command : commandArgv(command);
+// agent: the added agent it is for (agentcommand.js); the main agent's otherwise.
+export function createAiAccounts({ command = null, agent = null, log = console, now = () => Date.now(), timeouts = {} } = {}) {
+  const base = Array.isArray(command) ? command : commandArgv(command);
+  const argv = base.length ? [...base, ...agentArgs(agent)] : base;
   const configured = () => argv.length > 0;
   const t = { status: STATUS_TIMEOUT_MS, start: START_TIMEOUT_MS, finish: FINISH_TIMEOUT_MS, signIn: SIGN_IN_MS, ...timeouts };
   const notReady = () => bad("This install can't connect AI accounts yet: set AI_ACCOUNTS_COMMAND (see the security notes in the TechTeamUp docs).", 409);

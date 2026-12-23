@@ -10,6 +10,7 @@ import { callMoney } from './views.js';
 import { parsedTranscript } from './timeline.js';
 import { getProcess, processIdOfChat } from './processes.js';
 import { appClock } from './clock.js';
+import { allOwners, isOwner, personSees, runSees, teamsOn } from './teams.js';
 
 // Voice calls with the assistant on a task. The call itself (turn detection, speech to
 // text, the quick voice model and its voice) runs in the app's own voice service beside it
@@ -76,6 +77,8 @@ export function migrateCalls(db) {
   // approval the voice asked the owner to confirm aloud: JSON { ref, at }.
   if (!db.prepare('PRAGMA table_info(calls)').all().some((c) => c.name === 'named')) db.exec('ALTER TABLE calls ADD COLUMN named TEXT');
   if (!db.prepare('PRAGMA table_info(calls)').all().some((c) => c.name === 'approve_ask')) db.exec('ALTER TABLE calls ADD COLUMN approve_ask TEXT');
+  // Who is on the call (null: from before it was kept).
+  if (!db.prepare('PRAGMA table_info(calls)').all().some((c) => c.name === 'user_id')) db.exec('ALTER TABLE calls ADD COLUMN user_id INTEGER');
   db.exec('CREATE INDEX IF NOT EXISTS call_lines_call ON call_lines(call_id)');
 }
 
@@ -102,13 +105,14 @@ export function repliesSince(messages, since) {
 // look one up or send to it (it never says refs aloud).
 const OVERVIEW_LIMITS = { needs_you: 25, review: 15, working: 25, waiting: 15 };
 const line = (t) => ({ ref: t.ref, title: t.title, summary: clip(String(t.summary || '').trim(), 300) });
-export function overviewOf(db, chat, nowMs = Date.now()) {
+// sees: which tasks may be told on this call (teams on).
+export function overviewOf(db, chat, nowMs = Date.now(), sees = () => true) {
   // A process chat is about a standard process, which runs across projects: all the work.
   const proc = processIdOfChat(chat) ? getProcess(db, processIdOfChat(chat)) : null;
   const project = proc ? null : chat.project?.name || null;
   const out = { scope: proc ? `the process "${proc.name}", across the projects it runs on` : project ? `the project "${project}"` : 'all the work, across every business' };
   for (const [status, limit] of Object.entries(OVERVIEW_LIMITS)) {
-    const rows = listTasks(db, { status, ...(project ? { project } : {}), runs: false, snoozed: status === 'needs_you' ? false : undefined, limit });
+    const rows = listTasks(db, { status, ...(project ? { project } : {}), runs: false, snoozed: status === 'needs_you' ? false : undefined, limit }).filter(sees);
     out[status] = rows.map((t) => ({
       ...line(t),
       ...(status === 'needs_you' ? { needs: clip(String(t.needs || ''), 300), options: taskOptions(t), action: t.action || '' } : {}),
@@ -117,7 +121,7 @@ export function overviewOf(db, chat, nowMs = Date.now()) {
   }
   const day = 86_400_000;
   out.done_recently = listTasks(db, { status: 'done', ...(project ? { project } : {}), runs: false, limit: 40 })
-    .filter((t) => (t.updated_at || 0) > nowMs - day)
+    .filter((t) => (t.updated_at || 0) > nowMs - day && sees(t))
     .slice(0, 12)
     .map(line);
   return out;
@@ -125,15 +129,15 @@ export function overviewOf(db, chat, nowMs = Date.now()) {
 
 // Tasks matching what the owner called them on the call ("the Harbour Coffee quote"): every word
 // counts, the title most. Open work first, then anything done in the last fortnight.
-export function lookUp(db, query, { limit = 3, nowMs = Date.now() } = {}) {
+export function lookUp(db, query, { limit = 3, nowMs = Date.now(), sees = () => true } = {}) {
   const words = String(query || '').toLowerCase().match(/[a-z0-9]+/g)?.filter((w) => w.length > 2 && !STOP.has(w)) || [];
   if (!words.length) return [];
   const ref = String(query).match(/\b[A-Z]{2,6}-\d+\b/)?.[0];
   if (ref) {
     const t = getTask(db, ref);
-    if (t && t.status !== 'chat') return [t];
+    if (t && t.status !== 'chat') return sees(t) ? [t] : [];
   }
-  const pool = listTasks(db, { runs: false, limit: 600 }).filter((t) => t.status !== 'done' || (t.updated_at || 0) > nowMs - 14 * 86_400_000);
+  const pool = listTasks(db, { runs: false, limit: 600 }).filter((t) => sees(t)).filter((t) => t.status !== 'done' || (t.updated_at || 0) > nowMs - 14 * 86_400_000);
   const score = (t) => {
     const title = String(t.title || '').toLowerCase();
     const rest = `${t.summary || ''} ${t.brief || ''} ${t.project?.name || ''}`.toLowerCase();
@@ -270,9 +274,20 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
   // The call's own task, the tasks its context listed (a chat's overview), and tasks the owner named
   // on the call (a look-up on it) or it already acted on: the quick voice sends to and acts on
   // those only, so words in a task read out on the call can't steer it to another one.
+  // What a call may bring up, once teams are on: its words are kept on its own task, so only what
+  // everyone who reads that task may read, for the person calling (teams.js runSees).
+  const reach = (callId, own) => {
+    if (!teamsOn(db) || allOwners(db)) return () => true;
+    if (!callId && !own) return () => false;
+    const c = callId ? db.prepare('SELECT * FROM calls WHERE id = ?').get(Number(callId)) : db.prepare('SELECT * FROM calls WHERE task_id = ? AND ended_at IS NULL ORDER BY id DESC LIMIT 1').get(own.id);
+    const task = own || (c && getTaskById(db, c.task_id));
+    if (!c || !task || c.task_id !== task.id || c.user_id == null) return (t) => !!own && t.id === own.id;
+    return (t) => runSees(db, c.user_id, task.id, t.id);
+  };
   const namedOnCall = (callId, own, t) => {
     const c = callId ? db.prepare('SELECT * FROM calls WHERE id = ?').get(Number(callId)) : null;
-    const ok = c && c.task_id === own.id && (JSON.parse(c.named || '[]').includes(t.ref) || JSON.parse(c.touched || '[]').includes(t.id) || (own.status === 'chat' && JSON.stringify(overviewOf(db, own)).includes(`"ref":"${t.ref}"`)));
+    const ok = c && c.task_id === own.id && (JSON.parse(c.named || '[]').includes(t.ref) || JSON.parse(c.touched || '[]').includes(t.id) || (own.status === 'chat' && JSON.stringify(overviewOf(db, own, now(), reach(callId, own))).includes(`"ref":"${t.ref}"`)));
+    if (ok && !reach(callId, own)(t)) throw Object.assign(new Error('That task can\'t be used on this call.'), { status: 403 });
     if (!ok) throw Object.assign(new Error(`"${t.title}" was not named on this call: look it up with what ${names.owner} called it first, or ask which task they mean.`), { status: 403 });
   };
   // Approving makes a task Done, so the owner says yes aloud first: the voice's first try is
@@ -318,7 +333,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
   };
   const messagesOf = async (t) => (t.session_id ? adapter.messages(t.session_id).catch(() => []) : []);
 
-  const start = (taskId) => Number(db.prepare('INSERT INTO calls (task_id, started_at) VALUES (?, ?)').run(taskId, now()).lastInsertRowid);
+  const start = (taskId, userId = null) => Number(db.prepare('INSERT INTO calls (task_id, started_at, user_id) VALUES (?, ?, ?)').run(taskId, now(), userId).lastInsertRowid);
   const end = (id) => {
     const c = db.prepare('SELECT * FROM calls WHERE id = ?').get(id);
     if (!c || c.ended_at) return;
@@ -339,14 +354,14 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
     // The task and its recent conversation, for the start of a call.
     app.get('/api/voice/:ref/context', api(async (req) => {
       const t = taskOf(req.params.ref);
-      return { ...stateOf(db, t), ref: t.ref, thread: conversation(await messagesOf(t)), ...(t.status === 'chat' ? { overview: overviewOf(db, t) } : {}), names: { owner: names.owner, assistant: names.assistant }, clock: { zone: appClock.zone, label: appClock.label, language: appClock.language } };
+      return { ...stateOf(db, t), ref: t.ref, thread: conversation(await messagesOf(t)), ...(t.status === 'chat' ? { overview: overviewOf(db, t, now(), reach(req.query.call, t)) } : {}), names: { owner: names.owner, assistant: names.assistant }, clock: { zone: appClock.zone, label: appClock.label, language: appClock.language } };
     }));
     // Tasks matching what the owner called them, with where each stands; the best match also with
     // the latest of its conversation, so the voice can talk about it straight away.
     app.get('/api/voice/lookup', api(async (req) => {
-      const found = lookUp(db, req.query.q);
       // On a call: these are now named on it, so the voice may send to or act on them.
       const c = req.query.call ? db.prepare('SELECT * FROM calls WHERE id = ?').get(Number(req.query.call)) : null;
+      const found = lookUp(db, req.query.q, { sees: reach(c?.id, c ? getTaskById(db, c.task_id) : null) });
       if (c && found.length) db.prepare('UPDATE calls SET named = ? WHERE id = ?').run(JSON.stringify([...new Set([...JSON.parse(c.named || '[]'), ...found.map((t) => t.ref)])].slice(-100)), c.id);
       return { tasks: await Promise.all(found.map(async (t, i) => ({ ref: t.ref, ...stateOf(db, t), ...(i === 0 ? { thread: conversation(await messagesOf(t), { limit: 6 }) } : {}) }))) };
     }));
@@ -356,7 +371,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
     // with its task's title and where it now stands.
     app.get('/api/voice/:ref/replies', api(async (req) => {
       const t = taskOf(req.params.ref);
-      const others = String(req.query.also || '').split(',').filter(Boolean).slice(0, 40).map((r) => getTask(db, r)).filter((x) => x && x.id !== t.id);
+      const others = String(req.query.also || '').split(',').filter(Boolean).slice(0, 40).map((r) => getTask(db, r)).filter((x) => x && x.id !== t.id && reach(req.query.call, t)(x));
       const watched = [t, ...others];
       const since = Number(req.query.since) || now();
       const waitMs = Math.min(30, Math.max(0, Number(req.query.wait) || 0)) * 1000;
@@ -382,7 +397,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
         replies = await collect();
       }
       const fresh = getTaskById(db, t.id);
-      return { replies, task: stateOf(db, fresh), context: replies.length ? { ...stateOf(db, fresh), ref: fresh.ref, thread: conversation(await messagesOf(fresh)), ...(fresh.status === 'chat' ? { overview: overviewOf(db, fresh) } : {}) } : null };
+      return { replies, task: stateOf(db, fresh), context: replies.length ? { ...stateOf(db, fresh), ref: fresh.ref, thread: conversation(await messagesOf(fresh)), ...(fresh.status === 'chat' ? { overview: overviewOf(db, fresh, now(), reach(req.query.call, fresh)) } : {}) } : null };
     }));
     // The owner's request from the call, to the task as their message: a normal run starts, or it
     // goes into the turn already going at its next step (the owner steers work from the
@@ -527,6 +542,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
     if (!isOn()) return refuse(503, 'Service Unavailable');
     const { url: serviceUrl, token: serviceToken } = cfg();
     const target = new URL(serviceUrl);
+    let who = null;
     if (auth) {
       const s = auth.session(req);
       if (!s || !auth.sameOrigin(req)) return refuse(401, 'Unauthorized');
@@ -534,14 +550,20 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
       // own key (it can look up, message, answer and approve any task), so a member's call would
       // reach work they can't see. New calls and resumed ones alike.
       if ((s.role || 'admin') !== 'admin') return refuse(403, 'Forbidden');
+      who = s.user_id;
     }
     const task = getTask(db, m[1]);
     if (!task) return refuse(404, 'Not Found');
+    // With teams on, a company owner's: an admin who isn't one only runs the settings. And never a task
+    // they haven't opened (someone's private one).
+    if (who != null && teamsOn(db) && !isOwner(db, who)) return refuse(403, 'Forbidden');
+    if (who != null && teamsOn(db) && !personSees(db, who, task.id)) return refuse(404, 'Not Found');
     const back = Number(u.searchParams.get('resume')) || 0;
     const prev = back ? db.prepare('SELECT * FROM calls WHERE id = ? AND task_id = ?').get(back, task.id) : null;
+    if (prev && prev.user_id != null && who != null && prev.user_id !== who) return refuse(403, 'Forbidden');
     const resumed = !!prev && (!prev.ended_at || prev.ended_at > now() - RESUME_MS);
     if (resumed && prev.ended_at) db.prepare('UPDATE calls SET ended_at = NULL WHERE id = ?').run(prev.id);
-    const id = resumed ? prev.id : start(task.id);
+    const id = resumed ? prev.id : start(task.id, who);
     let open = false;
     const up = voiceSocket(target, () => {
       open = true;

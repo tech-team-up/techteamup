@@ -2587,6 +2587,7 @@ html.pal-open { overflow: hidden; }
 .agent-people .set-acts, .agent-access .set-acts, .agent-about .set-acts { margin-top: 14px; }
 .agent-about, .agent-access { margin-bottom: 20px; }
 .agent-access .agent-ws { padding-left: 28px; }
+.agent-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* Quick setup after a new install (src/setupviews.js) */
 .p-setup .login { max-width: 420px; }
@@ -3080,3 +3081,9 @@ a.tm-node:hover { background: var(--sunken); }
 .tm-rm { flex: 1 1 auto; } .tm-rm summary { list-style: none; cursor: pointer; display: inline-flex; } .tm-rm summary::-webkit-details-marker { display: none; } .tm-rm[open] > :last-child { margin-top: 8px; }
 .tm-panel fieldset[disabled] input[name=name], .tm-all[disabled] input { background: var(--sunken); color: var(--muted); } .tm-all[disabled] .tm-radio:has(:checked) b { font-weight: 700; }
 .ppl-person .ppl-checks + .set-field { margin-top: 14px; }
+
+.tm-skills { display: flex; flex-direction: column; } .tm-skill { border-top: 1px solid var(--line); } .tm-skill summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; min-height: 44px; cursor: pointer; list-style: none; } .tm-skill summary::-webkit-details-marker { display: none; } .tm-skill summary span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; } .tm-skill small { color: var(--muted); font-size: 13px; font-weight: 400; } .tm-skill pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; background: var(--sunken); border-radius: var(--r-sm); padding: 12px; margin: 0 0 8px; }
+.tm-conns { display: flex; flex-direction: column; gap: 12px; } .tm-conn { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; } .tm-conn:not(:has(input[value=teams]:checked)) .tm-connt { display: none; } .tm-conn .btn { align-self: flex-start; }
+.tm-connt { padding-left: 28px; } .tm-conns > .sec-h { font-size: 17px; margin: 0; } .tm-conn b { font-size: 14px; }
+.tm-panel fieldset:has(> .tm-skills) { margin-top: 16px; } .tm-panel fieldset:has(> .tm-skills) > legend { font-size: 17px; } .tm-skill b { font-size: 14px; } .tm-skill summary svg { transition: transform .15s; flex: none; } .tm-skill[open] summary svg { transform: rotate(180deg); }
+.ppl-person .set-field + .set-check { margin-top: 14px; }

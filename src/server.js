@@ -20,7 +20,8 @@ import { createLater } from './later.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
 import { runKey } from './runscope.js';
 import { askPlace, asksWho, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
-import { askTeam, askTeams, lockedPage, personTeams, seesBit, teamsPage } from './teamsviews.js';
+import { listConnections, mayUse, removeSkill, sawConnections, setConnection } from './teamuse.js';
+import { askTeam, askTeams, connectionsCard, lockedPage, personTeams, seesBit, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
 import { createHelp, DEFAULT_RELAY } from './help.js';
 import { checkRuns, createWorkers } from './workers.js';
@@ -34,6 +35,7 @@ import { createMailer, mailBody } from './mail.js';
 import { createSecretBox, loadMasterKey } from './secretbox.js';
 import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
 import { createKeyAsks } from './keyasks.js';
+import { commandAgents } from './agentcommand.js';
 import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
@@ -326,13 +328,13 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
   // Urgent requests; main() passes the one its timers run, tests get their own.
   keyAsks = keyAsks || createKeyAsks({ db, deliver: null, log });
-  aiAccounts = aiAccounts || createAiAccounts({ command: null, log });
+  const mainAccounts = aiAccounts || createAiAccounts({ command: null, log });
   urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
   const app = express();
   app.disable('x-powered-by');
@@ -473,11 +475,14 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // ai: the agent has no AI account to work with (aiready.js), shown before the setup's own line
   // and kept until one is connected, even once the setup is finished or hidden.
   const aiOf = () => aiReady || tasks?.aiReady || null;
+  // Added agents whose accounts the install's command connects too (AGENT_COMMANDS_FOR): key -> { accounts, ready }.
+  const aiAdded = () => [...(aiAgents || new Map())].map(([key, x]) => ({ key, agent: listAgents(db).find((a) => a.key === key), ...x })).filter((x) => x.agent);
   const setupNav = () => {
     const s = setupNow();
     const steps = !(s.done || !s.left);
-    const ai = !!aiOf()?.prompt?.();
-    return steps || ai ? { ...s, steps, ai } : null;
+    const lacking = [aiOf()?.prompt?.() ? { name: mainAgent(db)?.name, key: 'main' } : null, ...aiAdded().filter((x) => x.ready?.prompt?.()).map((x) => ({ name: x.agent.name, key: x.key }))].filter(Boolean);
+    const ai = lacking.length > 0;
+    return steps || ai ? { ...s, steps, ai, aiFor: lacking[0] || null } : null;
   };
   // The agents' keys as they are now: an admin can replace either in Admin settings > Agents
   // (agentkeys.js), and the old one stops working at once.
@@ -755,6 +760,22 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     }
     next();
   }, mcpHandler({ db, tasks, workers, urgent, keyAsks, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  // The guard in an agent asks before each use of a connected account (teamuse.js mayUse), with the key it
+  // already has for the tools above. Anything but a clear yes is a no there.
+  app.post('/api/agent/may', express.json({ limit: '16kb' }), (req, res) => {
+    const key = (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
+    const account = String(typeof mcpKey === 'function' ? mcpKey() : mcpKey || '');
+    const same = (x, y) => x.length === y.length && crypto.timingSafeEqual(Buffer.from(x), Buffer.from(y));
+    const id = key && account && same(key, account) ? mainAgent(db)?.id : key ? agentOfKey(db, key) : null;
+    const agent = id == null ? null : agentById(db, typeof id === 'object' ? id.id : id);
+    if (!agent) return res.status(401).json({ ok: false, why: 'Unknown key.' });
+    const b = req.body || {};
+    if (Array.isArray(b.seen)) sawConnections(db, agent.id, b.seen.slice(0, 100));
+    if (b.name == null) return res.json({ ok: true });
+    const r = mayUse(db, agent, b.session, String(b.name));
+    if (!r.ok) log.log?.(`connection ${String(b.name).slice(0, 64)} refused for a conversation of agent ${agent.id}`);
+    res.json(r);
+  });
 
   app.get('/api/version', (req, res) => res.json({ version, started: STARTED_AT }));
   // Model usage left on the account the assistant runs on now (signed in only; no tokens).
@@ -3085,6 +3106,22 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     }, req.user.id);
     return '/admin/teams';
   }));
+  app.post('/admin/teams/skills/:id/remove', teamForms, (req, res) => teamForm(req, res, () => {
+    const was = removeSkill(db, Number(req.params.id), req.user.id);
+    return `/admin/teams?team=${was.brand_id}&removed=1#team`;
+  }));
+  app.post('/admin/agents/:id/connection-use', teamForms, (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      const a = agentById(db, req.params.id);
+      if (!a) throw new Error('No such agent.');
+      if (!req.user) throw new Error('Sign in first.');
+      setConnection(db, a.id, String(req.body?.name || ''), { used_by: String(req.body?.used_by || ''), teams: list(req.body?.team) }, req.user.id);
+      res.redirect(303, `/admin/agents?ok=${encodeURIComponent('Saved.')}#agent-${a.id}`);
+    } catch (e) {
+      agentsPage(res.status(e.status || 400), { error: e.message });
+    }
+  });
   app.post('/admin/teams/:id/remove', teamForms, (req, res) => teamForm(req, res, () => {
     removeTeam(db, Number(req.params.id), req.user.id);
     return '/admin/teams?removed=1';
@@ -3250,7 +3287,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     }
     return out;
   };
-  const agentsPage = (res, { error = '', ok = '', fresh = null } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', v.agentsPage({ workspaces: db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all(), agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
+  const agentsPage = (res, { error = '', ok = '', fresh = null } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', v.agentsPage({ uses: (a) => connectionsCard(db, viewer(), a, listConnections(db, a.id)), workspaces: db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all(), agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
   // An added agent's own join instruction, with its own key (shown the one time it is issued).
   const agentJoin = (key, kind) => joinInstruction({ baseUrl: names.baseUrl, token: key, joinHelp: joinHelpOf(kind) });
   // Add an agent: its name (and kind, when the app has adapters for more than one). It gets its own
@@ -3338,7 +3375,9 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (task ? !canSee(db, req.user || viewer(), task) : req.user && !isAdmin(req.user)) return { k: null, task: null };
     return { k, task };
   };
-  const keyPage = (res, opts, status = 200) => res.status(status).set('Cache-Control', 'no-store').type('html').send(v.layout({ nav: nav(), title: 'Give your agent a key', page: 'wide', wide: v.keyAskPage({ configured: keyAsks.configured(), ...opts }) }));
+  // The agent a key asked for goes to: the one that asked, and no other.
+  const keyOwner = (k) => (k?.agent && k.agent !== 'main' ? listAgents(db).find((a) => a.key === k.agent)?.name : mainAgent(db)?.name) || names.assistant;
+  const keyPage = (res, opts, status = 200) => res.status(status).set('Cache-Control', 'no-store').type('html').send(v.layout({ nav: nav(), title: 'Give your agent a key', page: 'wide', wide: v.keyAskPage({ configured: keyAsks.configured(opts.k?.agent || 'main'), agentName: keyOwner(opts.k), ...opts }) }));
   app.get('/keys/:id', (req, res) => {
     const { k, task } = keyAskFor(req);
     if (!k) return refuse(req, res, 'No such key request.', 404);
@@ -3352,7 +3391,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (req.body) req.body.value = undefined;
     try {
       await keyAsks.give(k.id, value, { by: req.user?.id ?? null });
-      if (task) tasks.note(task.ref, `${k.name} (${k.label}) was added to ${names.assistant}'s settings by ${req.user ? person(db, req.user.id)?.label || 'a person' : names.owner} through the secure key page. The value was not shown to anyone and is not stored in TechTeamUp; ${names.assistant} restarts to load it, so carry on with the work that needed it.`, { source: 'Key for the agent' });
+      if (task) tasks.note(task.ref, `${k.name} (${k.label}) was added to ${keyOwner(k)}'s settings by ${req.user ? person(db, req.user.id)?.label || 'a person' : names.owner} through the secure key page. The value was not shown to anyone and is not stored in TechTeamUp; ${keyOwner(k)} restarts to load it, so carry on with the work that needed it.`, { source: 'Key for the agent' });
       tasks.hub?.emit('any', { type: 'task', ref: task?.ref });
       keyPage(res, { k: keyAsks.get(k.id), task, done: true });
     } catch (e) {
@@ -3369,39 +3408,60 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     res.redirect(303, task ? `/t/${task.ref}` : '/admin/keys');
   });
   // Admin settings > Agent keys: the names the agent has (never the values), add or replace one, remove one.
-  const keysPage = (res, msg = {}, status = 200) => page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('keys', v.agentKeysPage({ configured: keyAsks.configured(), keys: keyAsks.names().map((n) => ({ ...n, by: n.set_by ? person(db, n.set_by)?.label || '' : '' })), open: keyAsks.openAll().map((k) => ({ ...k, ref: k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null })) }), msg) });
-  app.get('/admin/keys', (req, res) => adminOnly(req, res) || keysPage(res, { ok: String(req.query.ok || '').slice(0, 200) }));
+  // Several agents: ?agent=<its key> says whose keys, and the forms carry it.
+  const keyAgents = () => listAgents(db).filter((a) => keyAsks.configured(isMainAgent(a) ? 'main' : a.key));
+  const keysOf = (k) => (k && k !== 'main' ? keyAgents().find((a) => a.key === k) : null) || mainAgent(db);
+  const keyWord = (a) => (isMainAgent(a) ? 'main' : a.key);
+  const keysPage = (res, msg = {}, status = 200, who = keysOf(null)) => page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('keys', v.agentKeysPage({ configured: keyAsks.configured(), agent: { key: keyWord(who), name: who.name }, agents: keyAgents().map((a) => ({ key: keyWord(a), name: a.name })), keys: keyAsks.names(keyWord(who)).map((n) => ({ ...n, by: n.set_by ? person(db, n.set_by)?.label || '' : '' })), open: keyAsks.openAll(keyWord(who)).map((k) => ({ ...k, ref: k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null })) }), msg) });
+  app.get('/admin/keys', (req, res) => adminOnly(req, res) || keysPage(res, { ok: String(req.query.ok || '').slice(0, 200) }, 200, keysOf(String(req.query.agent || ''))));
   app.post('/admin/keys', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
     const name = String(req.body?.name || '').trim();
+    const who = keysOf(String(req.body?.agent || ''));
+    if (String(req.body?.agent || 'main') !== keyWord(who)) return refuse(req, res, 'No such agent.', 404);
     const value = typeof req.body?.value === 'string' ? req.body.value : '';
     if (req.body) req.body.value = undefined;
     try {
-      const closed = await keyAsks.set({ name, label: req.body?.label, value, by: req.user?.id ?? null });
+      const closed = await keyAsks.set({ name, label: req.body?.label, value, by: req.user?.id ?? null, agent: keyWord(who) });
       for (const c of closed) {
         const ref = c.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(c.task_id)?.ref : null;
-        if (ref) tasks.note(ref, `${name} was added to ${names.assistant}'s settings in Admin settings > Agent keys. The value was not shown to anyone and is not stored in TechTeamUp; ${names.assistant} restarts to load it, so carry on with the work that needed it.`, { source: 'Key for the agent' });
+        if (ref) tasks.note(ref, `${name} was added to ${who.name}'s settings in Admin settings > Agent keys. The value was not shown to anyone and is not stored in TechTeamUp; ${who.name} restarts to load it, so carry on with the work that needed it.`, { source: 'Key for the agent' });
       }
-      res.redirect(303, `/admin/keys?ok=${encodeURIComponent(`${name} is saved in ${names.assistant}'s settings.`)}`);
+      res.redirect(303, `/admin/keys?agent=${keyWord(who)}&ok=${encodeURIComponent(`${name} is saved in ${who.name}'s settings.`)}`);
     } catch (e) {
-      keysPage(res, { error: e.message }, e.status || 400);
+      keysPage(res, { error: e.message }, e.status || 400, who);
     }
   });
   app.post('/admin/keys/remove', express.urlencoded({ extended: false }), async (req, res) => {
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
     const name = String(req.body?.name || '').trim();
+    const who = keysOf(String(req.body?.agent || ''));
+    if (String(req.body?.agent || 'main') !== keyWord(who)) return refuse(req, res, 'No such agent.', 404);
     try {
-      await keyAsks.remove(name);
-      res.redirect(303, `/admin/keys?ok=${encodeURIComponent(`${name} is removed from ${names.assistant}'s settings.`)}`);
+      await keyAsks.remove(name, keyWord(who));
+      res.redirect(303, `/admin/keys?agent=${keyWord(who)}&ok=${encodeURIComponent(`${name} is removed from ${who.name}'s settings.`)}`);
     } catch (e) {
-      keysPage(res, { error: e.message }, e.status || 400);
+      keysPage(res, { error: e.message }, e.status || 400, who);
     }
   });  // Admin settings > AI accounts (aiaccounts.js): the agent's own Claude and ChatGPT accounts. Sign-ins
   // run on the agent's server through AI_ACCOUNTS_COMMAND; a pasted code or an API key goes straight to
   // that command and is never kept, logged or shown.
+  // Several agents: ?agent=<its key> says whose accounts; the page and every form on it carry it.
+  app.use('/admin/ai-accounts', (req, res, next) => {
+    const x = aiAdded().find((y) => y.key === String(req.query.agent || ''));
+    if (req.query.agent && !x && req.query.agent !== 'main') return res.redirect(303, '/admin/ai-accounts');
+    res.locals.ai = x ? { key: x.key, accounts: x.accounts, ready: x.ready } : { key: 'main', accounts: mainAccounts, ready: aiOf() };
+    return withAgentName(x ? x.agent.name : mainAgent(db)?.name || names.assistant, next);
+  });
+  const aiTo = (res, q = '', hash = '') => {
+    const key = res.locals.ai.key;
+    const qs = [key === 'main' ? '' : `agent=${key}`, q].filter(Boolean).join('&');
+    return `/admin/ai-accounts${qs ? `?${qs}` : ''}${hash}`;
+  };
   const aiPage = async (res, msg = {}, signInId = '', status = 200) => {
+    const { accounts: aiAccounts, ready, key } = res.locals.ai;
     let accounts = null;
     let error = '';
     let memory = null;
@@ -3411,25 +3471,25 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       try {
         accounts = await aiAccounts.status();
         // A connect (or a disconnect) shows here first: work waiting for an account starts at once.
-        aiOf()?.seen?.(accounts);
+        ready?.seen?.(accounts);
       } catch (e) {
         error = e.message;
       }
       memory = (await mem) || null;
     }
     const signIn = signInId ? aiAccounts.get(signInId) : null;
-    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, memory, providers: AI_PROVIDERS }), msg) });
+    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, memory, providers: AI_PROVIDERS, agent: key, agents: [{ key: 'main', name: mainAgent(db)?.name }, ...aiAdded().map((x) => ({ key: x.key, name: x.agent.name }))] }), msg) });
   };
   const aiDone = (s) => (s.state === 'done' ? { ok: `${s.name} is connected${s.label && !/-oauth-\d+$/.test(s.label) ? ` (${s.label})` : ''}. ${names.assistant} uses it from now on.${s.sameAccount ? ' This is the same account as one already connected, so the older sign-in stops working: disconnect it.' : ''}` } : s.state === 'failed' ? { error: s.why } : s.state === 'cancelled' ? { ok: 'The sign-in was cancelled.' } : {});
   app.get('/admin/ai-accounts', async (req, res) => {
     if (adminOnly(req, res)) return;
     const id = String(req.query.signin || '').slice(0, 64);
-    const s = id ? aiAccounts.get(id) : null;
+    const s = id ? res.locals.ai.accounts.get(id) : null;
     await aiPage(res, s ? aiDone(s) : { ok: String(req.query.ok || '').slice(0, 300), error: String(req.query.error || '').slice(0, 300) }, s ? id : '');
   });
   app.get('/admin/ai-accounts/signin/:id', (req, res) => {
     if (adminOnly(req, res)) return;
-    const s = aiAccounts.get(req.params.id);
+    const s = res.locals.ai.accounts.get(req.params.id);
     if (!s) return res.status(404).set('Cache-Control', 'no-store').json({ state: 'gone' });
     res.set('Cache-Control', 'no-store').json({ state: s.state });
   });
@@ -3437,8 +3497,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
     try {
-      const s = await aiAccounts.start(String(req.body?.provider || ''));
-      res.redirect(303, `/admin/ai-accounts?signin=${s.id}`);
+      const s = await res.locals.ai.accounts.start(String(req.body?.provider || ''));
+      res.redirect(303, aiTo(res, `signin=${s.id}`));
     } catch (e) {
       await aiPage(res, { error: e.message }, '', e.status || 400);
     }
@@ -3449,8 +3509,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const code = typeof req.body?.code === 'string' ? req.body.code : '';
     if (req.body) req.body.code = undefined;
     try {
-      const s = await aiAccounts.code(req.params.id, code);
-      res.redirect(303, `/admin/ai-accounts?signin=${s.id}`);
+      const s = await res.locals.ai.accounts.code(req.params.id, code);
+      res.redirect(303, aiTo(res, `signin=${s.id}`));
     } catch (e) {
       await aiPage(res, { error: e.message }, e.status === 410 ? '' : req.params.id, e.status || 400);
     }
@@ -3458,8 +3518,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.post('/admin/ai-accounts/signin/:id/cancel', (req, res) => {
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
-    aiAccounts.cancel(req.params.id);
-    res.redirect(303, '/admin/ai-accounts?ok=The+sign-in+was+cancelled.');
+    res.locals.ai.accounts.cancel(req.params.id);
+    res.redirect(303, aiTo(res, 'ok=The+sign-in+was+cancelled.'));
   });
   app.post('/admin/ai-accounts/key', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
     if (adminOnly(req, res)) return;
@@ -3468,8 +3528,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const value = typeof req.body?.value === 'string' ? req.body.value : '';
     if (req.body) req.body.value = undefined;
     try {
-      await aiAccounts.addKey(provider, value);
-      res.redirect(303, `/admin/ai-accounts?ok=${encodeURIComponent(`The ${AI_PROVIDERS[provider].key} is saved in ${names.assistant}'s settings.`)}`);
+      await res.locals.ai.accounts.addKey(provider, value);
+      res.redirect(303, aiTo(res, `ok=${encodeURIComponent(`The ${AI_PROVIDERS[provider].key} is saved in ${names.assistant}'s settings.`)}`));
     } catch (e) {
       await aiPage(res, { error: e.message }, '', e.status || 400);
     }
@@ -3480,8 +3540,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
     try {
-      await aiAccounts.memoryStart();
-      res.redirect(303, '/admin/ai-accounts#memory');
+      await res.locals.ai.accounts.memoryStart();
+      res.redirect(303, aiTo(res, '', '#memory'));
     } catch (e) {
       await aiPage(res, { error: e.message }, '', e.status || 400);
     }
@@ -3492,8 +3552,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const address = typeof req.body?.address === 'string' ? req.body.address : '';
     if (req.body) req.body.address = undefined;
     try {
-      const m = await aiAccounts.memoryFinish(address);
-      res.redirect(303, `/admin/ai-accounts?ok=${encodeURIComponent(memoryOk(m))}#memory`);
+      const m = await res.locals.ai.accounts.memoryFinish(address);
+      res.redirect(303, aiTo(res, `ok=${encodeURIComponent(memoryOk(m))}`, '#memory'));
     } catch (e) {
       await aiPage(res, { error: e.message }, '', e.status || 400);
     }
@@ -3501,15 +3561,15 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.post('/admin/ai-accounts/memory/cancel', (req, res) => {
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
-    aiAccounts.memoryCancel();
-    res.redirect(303, '/admin/ai-accounts?ok=The+sign-in+was+cancelled.#memory');
+    res.locals.ai.accounts.memoryCancel();
+    res.redirect(303, aiTo(res, 'ok=The+sign-in+was+cancelled.', '#memory'));
   });
   app.post('/admin/ai-accounts/memory/remove', async (req, res) => {
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
     try {
-      const m = await aiAccounts.memoryRemove();
-      res.redirect(303, `/admin/ai-accounts?ok=${encodeURIComponent(memoryOk(m))}#memory`);
+      const m = await res.locals.ai.accounts.memoryRemove();
+      res.redirect(303, aiTo(res, `ok=${encodeURIComponent(memoryOk(m))}`, '#memory'));
     } catch (e) {
       await aiPage(res, { error: e.message }, '', e.status || 400);
     }
@@ -3518,8 +3578,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
     try {
-      await aiAccounts.remove(String(req.body?.provider || ''), String(req.body?.id || ''));
-      res.redirect(303, '/admin/ai-accounts?ok=Disconnected.');
+      await res.locals.ai.accounts.remove(String(req.body?.provider || ''), String(req.body?.id || ''));
+      res.redirect(303, aiTo(res, 'ok=Disconnected.'));
     } catch (e) {
       await aiPage(res, { error: e.message }, '', e.status || 400);
     }
@@ -4194,7 +4254,15 @@ async function main() {
   // Whether the agent has an AI account to work with (aiready.js): read from Admin settings > AI
   // accounts once that is made below.
   const aiReady = createAiReady({ db, log: console });
-  const tasks = createTaskService({ aiReady, db, adapter, telegram, notifier, baseUrl, onRunEnd, workersRunning, slotsOn: env.RUN_SLOTS !== 'off', estimateSweepOn: env.ESTIMATE_SWEEP !== 'off', usage: () => usage?.peek() || null, onRunEvent: (taskId, ev) => workers?.fromEvent(taskId, ev), images: async (ids) => (await files.attachments(ids, names.baseUrl))?.images || [], errors });
+  // The same for each added agent the install's command serves (AGENT_COMMANDS_FOR).
+  const aiAgents = new Map(commandAgents(env.AGENT_COMMANDS_FOR).map((key) => [key, { ready: createAiReady({ db, agent: key, log: console }), accounts: createAiAccounts({ command: env.AI_ACCOUNTS_COMMAND || '', agent: key, log: console }) }]));
+  const aiReadyOf = (agentId) => aiAgents.get(agentById(db, agentId)?.key)?.ready || null;
+  const tasks = createTaskService({ aiReady, aiReadyOf, db, adapter, telegram, notifier, baseUrl, onRunEnd, workersRunning, slotsOn: env.RUN_SLOTS !== 'off', estimateSweepOn: env.ESTIMATE_SWEEP !== 'off', usage: () => usage?.peek() || null, onRunEvent: (taskId, ev) => workers?.fromEvent(taskId, ev), images: async (ids) => (await files.attachments(ids, names.baseUrl))?.images || [], errors });
+  for (const [key, x] of aiAgents) {
+    const id = () => listAgents(db).find((a) => a.key === key)?.id ?? -1;
+    x.ready.onConnected(() => tasks.aiConnected(id()));
+    x.ready.onRetry(() => tasks.aiRetry(id()));
+  }
   // Urgent requests: pushed through the notifier; an answer no agent call collected goes to
   // its task's own session as the owner's message, which resumes the task.
   const urgent = createUrgent({ db, notifier, changed: () => tasks.hub.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
@@ -4284,11 +4352,15 @@ async function main() {
   // The agents' keys: the MCP key and the helper key, either replaceable in Admin settings > Agents.
   const agentKeys = createAgentKeys({ dir: dataDir, db, mcp: secrets.mcpToken, urgent: env.URGENT_TOKEN || '', log: console });
   // Keys for the agent: AGENT_KEYS_DELIVER is the command that puts a key into the agent's settings (keyasks.js).
-  const keyAsks = createKeyAsks({ db, deliver: env.AGENT_KEYS_DELIVER || '', log: console });
+  const keyAsks = createKeyAsks({ db, deliver: env.AGENT_KEYS_DELIVER || '', agents: commandAgents(env.AGENT_COMMANDS_FOR), log: console });
   // AI accounts: AI_ACCOUNTS_COMMAND is the command that signs the agent in to Claude and ChatGPT (aiaccounts.js).
   const aiAccounts = createAiAccounts({ command: env.AI_ACCOUNTS_COMMAND || '', log: console });
   aiReady.use(aiAccounts);
   if (background) aiReady.start();
+  for (const x of aiAgents.values()) {
+    x.ready.use(x.accounts);
+    if (background) x.ready.start();
+  }
   // A replaced MCP key reaches an agent that joins the workspace itself at once.
   const reissue = agentKeys.reissue;
   agentKeys.reissue = (which) => {
@@ -4410,7 +4482,7 @@ async function main() {
     ['Google file names', 'DOCNAMES_SSH_KEY', 'The real names on Google Docs and Sheets links in tasks.', !!(docNamesHost && env.DOCNAMES_SSH_KEY)],
     ['Lean step labels', 'LABEL_SSH_KEY', 'Steps worded through a lighter call, using fewer tokens.', !!(agentEnv.LABEL_SSH_HOST || agentEnv.FILES_SSH_HOST) && !!env.LABEL_SSH_KEY],
   ].map(([name, key, what, on]) => ({ name, key, what, on }));
-  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.

@@ -93,6 +93,7 @@ const nameOf = (db, uid) => {
 };
 const teamName = (db, id) => db.prepare('SELECT name FROM brands WHERE id = ?').get(id)?.name || '';
 const note = (db, by, what) => db.prepare('INSERT INTO team_log (user_id, who, what, created_at) VALUES (?, ?, ?, ?)').run(by ?? null, nameOf(db, by), what, now());
+export const noteChange = note;
 export const teamLog = (db, limit = 100) => db.prepare('SELECT * FROM team_log ORDER BY id DESC LIMIT ?').all(limit);
 
 // --- Reading the structure -------------------------------------------------------------------------
@@ -269,6 +270,16 @@ export function runSees(db, uid, forTask, id) {
   const t = taskRow(db, id);
   if (!runTeams(db, uid, forTask).has(t.brand_id)) return false;
   return readersOf(db, forTask, uid).every((u) => personSees(db, u, id));
+}
+
+// The team a run may teach (its task's own), when everyone who would read the skill reads the task too;
+// null when fewer people read the task than the team (private work, or work moved away from its person).
+export function teachesTeam(db, uid, at) {
+  if (at == null) return null;
+  const home = isPlace(at) ? Number(at.team) : taskRow(db, at)?.brand_id;
+  if (home == null || (!isPlace(at) && !personSees(db, uid, at))) return null;
+  const here = new Set(readers(db, uid, at));
+  return everyone(db).filter((u) => personReach(db, u).has(home)).every((u) => here.has(u)) ? home : null;
 }
 
 // Whether a run may write on a task: everyone who reads it must be able to read where the run is, or what
