@@ -36,6 +36,7 @@ When the agent needs you, you see exactly what it needs with everything required
 
 - **Inbox**: what needs you first, then the work in progress, then what was finished.
 - **Approvals and questions**: one-tap answers, approve an action with its full context in front of you, or several decisions asked one at a time.
+- **Actions that need a person's yes**: put payments, orders, price changes and deletions in another system behind a tap. TechTeamUp holds the key, the agent can only ask, and an owner chooses who can approve what. Give the agent read-only access of its own, as it can still act with any other key or signed-in browser it has ([approvals](https://techteamup.com/docs/approvals/)).
 - **Routines**: your agent's scheduled jobs, with every run that did something kept as a task (for agents with a scheduler TechTeamUp can read, Hermes Agent today).
 - **Chats**: each project's and workspace's chat in one list, with what needs you in each. Its tasks' questions show in the chat as the same cards, answered there, and a task opens beside the chat on a computer.
 - **Overview, projects and processes**: every workspace's projects, what's coming up, and each recurring process drawn as a map with its gaps.
@@ -116,7 +117,7 @@ Everything is at [techteamup.com/docs](https://techteamup.com/docs/).
 
 - [Install](https://techteamup.com/docs/install/) and [connect your agent](https://techteamup.com/docs/connect-your-agent/)
 - [How it works](https://techteamup.com/docs/how-it-works/), with tasks, answers, routines, alerts, Hold all work and Send later
-- [People and access](https://techteamup.com/docs/people-and-access/) and [settings and connections](https://techteamup.com/docs/settings-and-connections/)
+- [People and access](https://techteamup.com/docs/people-and-access/), [approvals](https://techteamup.com/docs/approvals/) and [settings and connections](https://techteamup.com/docs/settings-and-connections/)
 - [Security and HTTPS](https://techteamup.com/docs/security/) and [updating and backups](https://techteamup.com/docs/updating/)
 - [Agent adapters](https://techteamup.com/docs/agent-adapters/), how each agent is connected and how to add another
 
