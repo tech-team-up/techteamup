@@ -16,7 +16,7 @@ export const sideRow = (m, link, tools, cls = '') => `<div class="mi-row${cls ? 
 export function sideWorkspace(t, link, { projects = [], open = false, page = '', change = false } = {}) {
   const twist = projects.length ? `<button type="button" class="mi-tw" data-fold="${t.brand_id}" aria-expanded="${open}" aria-label="${esc(t.name)} projects">${TWIST}</button>` : '';
   const kid = (p) => {
-    const a = `<a href="/projects/${esc(p.slug)}" class="nav-item tag-item mi-sub${page === `project:${p.slug}` ? ' on' : ''}"><span class="nav-label">${esc(p.name)}</span></a>`;
+    const a = `<a href="/projects/${esc(p.slug)}" class="nav-item tag-item mi-sub${page === `project:${p.slug}` ? ' on' : ''}"><span class="nav-label" title="${esc(p.name)}">${esc(p.name)}</span></a>`;
     return change ? sideRow(`project:${p.id}`, a, moreButton(`project:${p.id}`, p.name)) : `<div class="mi-row">${a}</div>`;
   };
   const row = change ? sideRow(`workspace:${t.brand_id}`, `${twist}${link}`, `${addButton('project', `New project in ${t.name}`, t.brand_id)}${moreButton(`workspace:${t.brand_id}`, t.name)}`) : `<div class="mi-row">${twist}${link}</div>`;
