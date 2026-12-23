@@ -60,6 +60,13 @@ test('a password reset by email gets nobody past it', () => {
   t.at += 60_000;
   s.pass(1, 'intruder', code(1)); // the real person, with their phone
 });
+test('a lost phone still signed in can’t set it up again', () => {
+  const { s, db, setUp } = rig();
+  setUp(1, 'one');
+  s.clear(1, 2);
+  assert.deepEqual(db.prepare('SELECT token_hash FROM sessions').all(), [{ token_hash: 'hers' }], 'signed out everywhere, nobody else');
+  assert.equal(s.passed(1, 'one'), false);
+});
 test('nor can it be used to set the step up first', () => {
   const { s } = rig();
   s.resetByEmail(2);
@@ -90,6 +97,7 @@ test('the server command lets a sole owner start again, and touches nobody else'
   for (const id of [1, other]) {
     db.prepare("INSERT INTO second_steps (user_id, secret, confirmed_at) VALUES (?, 'x', 1)").run(id);
     db.prepare('INSERT INTO second_step_blocks VALUES (?, 1)').run(id);
+    db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, 1, 2)').run(`s${id}`, id);
   }
   const script = new URL('../scripts/second-step-reset.js', import.meta.url).pathname;
   const run = (email, dbPath = file) => spawnSync(process.execPath, [script, '--email', email], { env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
@@ -99,5 +107,6 @@ test('the server command lets a sole owner start again, and touches nobody else'
   assert.equal(run('Owner@example.test').status, 0);
   assert.deepEqual(db.prepare('SELECT user_id FROM second_steps').all(), [{ user_id: other }]);
   assert.deepEqual(db.prepare('SELECT user_id FROM second_step_blocks').all(), [{ user_id: other }]);
+  assert.deepEqual(db.prepare('SELECT user_id FROM sessions').all(), [{ user_id: other }], 'signed out everywhere');
   db.close();
 });

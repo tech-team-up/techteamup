@@ -128,6 +128,8 @@ export function createSecondStep({ db, box, now = Date.now, issuer = 'TechTeamUp
       db.transaction(() => {
         for (const t of ['second_steps', 'second_step_spares']) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
         db.prepare('DELETE FROM second_step_sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE user_id = ?)').run(userId);
+        // Signed out everywhere: left signed in, the lost phone could set the step up again and approve.
+        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
       })();
     },
   };
