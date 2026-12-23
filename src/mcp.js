@@ -694,11 +694,11 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
         action: z.string().optional().describe('The action, as listed'),
         details: z.record(z.string(), z.union([z.string(), z.number()])).optional().describe('Every detail the action takes, exactly as it should be done'),
       },
-    }, wrap('action_request', async (a) => {
+    }, wrap('action_request', async (a, extra) => {
       const t = getTask(db, a.ref);
       if (!t) throw new Error(`No task ${a.ref}.`);
-      if (!a.system) return { can_ask: gate.canAsk(), waiting: gate.waiting(t.id) };
-      const r = gate.request({ taskId: t.id, system: a.system, action: a.action, details: a.details });
+      if (!a.system) return { can_ask: gate.canAsk(keyAgent(extra)), waiting: gate.waiting(t.id) };
+      const r = gate.request({ taskId: t.id, system: a.system, action: a.action, details: a.details, agent: keyAgent(extra) });
       const done = await gate.tryPermit(r.id);
       if (done) return { ...done, next: done.status === 'done' ? 'It went ahead under a written permission and is done. Never ask for it again.' : 'It went ahead under a written permission, but the system did not confirm it. Do not ask again: tell the person to check there.' };
       gate.asked?.(t, r);

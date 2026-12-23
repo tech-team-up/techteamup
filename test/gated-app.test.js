@@ -440,3 +440,76 @@ test('sites it can use freely: an owner’s to set, said to be harmless, never t
   assert.equal((await me.form('/admin/approvals/system-off', { name: 'Browser' })).status, 400, 'the server’s own can’t be removed');
   assert.equal((await me.form('/admin/approvals/system', { name: 'Browser', address: 'https://evil.example', header: 'A', key: 'k', actions: '{"send":{"kind":"web","method":"POST","path":"/send","fields":{}}}' })).status, 400, 'nor pointed elsewhere');
 });
+
+test('two agents, a browser each: neither can ask for, open or free the other’s', async (t) => {
+  const { addAgent, saveAgentAccess } = await import('../src/people.js');
+  const { issueAgentKey } = await import('../src/agentkeys.js');
+  const seen = { main: [], a2: [] };
+  const gates = [];
+  for (const k of ['main', 'a2']) {
+    const s = await listen(http.createServer((q, r) => {
+      let b = '';
+      q.on('data', (d) => (b += d));
+      q.on('end', () => {
+        seen[k].push([q.url, b ? JSON.parse(b) : null, q.headers.authorization]);
+        r.end(JSON.stringify(q.url === '/person' ? { until: Math.floor(Date.now() / 1000) + 600, live: `/browser-live/${k === 'main' ? '' : 'a2/'}view?t=${k}-LIVE` } : { sites: [`${k}.example`] }));
+      });
+    }));
+    t.after(() => { s.closeAllConnections(); s.close(); });
+    gates.push({ agent: k, url: at(s), key: `${k}-SEND` });
+  }
+  const x = await rig(t, { browserGate: gates });
+  const a = addAgent(x.db, { name: 'Work assistant', kind: 'hermes' });
+  assert.equal(a.key, 'a2');
+  saveAgentAccess(x.db, a.id, { limited: true, workspaces: [x.db.prepare("SELECT id FROM brands WHERE key = 'SC'").get().id] });
+  x.db.prepare('INSERT OR REPLACE INTO connections (key, settings, updated_at) VALUES (?, ?, ?)').run('agent:a2', '{}', Date.now());
+  const key = issueAgentKey(x.db, a.id);
+  const its = async (args) => {
+    const r = await fetch(`${x.base}/mcp`, { method: 'POST', headers: { ...MCP_HEADERS, authorization: `Bearer ${key}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'action_request', arguments: args } }) });
+    const said = await r.text();
+    const text = JSON.parse(said.startsWith('{') ? said : said.split('\n').find((l) => l.startsWith('data:')).slice(5)).result.content[0].text;
+    return text.startsWith('{') ? JSON.parse(text) : { error: text };
+  };
+  const mine = await x.mcp('task_create', { brand: 'SC', title: 'Its own', brief: 'x', start: false, notify: false, worker: 'Work assistant' });
+  const d = { id: 'ab12', site: 'shop.example', address: 'POST https://shop.example/pay', sends: 'amount: 480' };
+  // Each is told of one browser, its own, under the same name.
+  assert.deepEqual((await its({ ref: mine.ref })).can_ask.map((s) => s.system).sort(), ['Books', 'Browser']);
+  assert.deepEqual((await x.mcp('action_request', { ref: x.task.ref })).can_ask.map((s) => s.system).sort(), ['Books', 'Browser']);
+  assert.match((await x.mcp('action_request', { ref: x.task.ref, system: 'Browser a2', action: 'send', details: d })).error, /No system called/);
+  const r = await its({ ref: mine.ref, system: 'Browser', action: 'send', details: d });
+  const other = await x.mcp('action_request', { ref: x.task.ref, system: 'Browser', action: 'send', details: d });
+  assert.deepEqual([r.status, other.status], ['waiting', 'waiting']);
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  assert.match(await (await me.get(`/approve/${r.id}`)).text(), /Work assistant is asking/);
+  assert.equal((await me.form(`/approve/${r.id}`, yes(r))).status, 303);
+  const sent = (k) => seen[k].filter((s) => s[0] === '/send');
+  assert.deepEqual(sent('a2'), [['/send', d, 'Bearer a2-SEND']]);
+  assert.deepEqual(sent('main'), [], 'released from its own browser only');
+  await me.form(`/approve/${other.id}`, yes(other));
+  assert.equal(sent('main').length, 1);
+  assert.equal(sent('a2').length, 1);
+  // A person signs one in: the other's view stays shut.
+  assert.equal((await me.form('/assistant-browser', { agent: 'a2', url: 'shop.example' })).headers.get('location'), '/assistant-browser?agent=a2');
+  assert.match(await (await me.get('/assistant-browser?agent=a2')).text(), /browser-live\/a2\/view\?t=a2-LIVE/);
+  assert.ok(!(await (await me.get('/assistant-browser')).text()).includes('LIVE'));
+  assert.equal((await me.get('/assistant-browser/ok?agent=a2')).status, 204);
+  assert.equal((await me.get('/assistant-browser/ok')).status, 403);
+  assert.equal((await me.get('/assistant-browser/ok?agent=a3')).status, 403);
+  assert.equal((await me.form('/assistant-browser/done', {})).status, 403);
+  assert.equal(seen.main.filter((s) => s[0] === '/person').length, 0);
+  assert.equal((await me.form('/assistant-browser/done', { agent: 'a2' })).status, 303);
+  // Free sites are set for one at a time, and the page says whose each is.
+  assert.equal((await me.form('/admin/approvals/free-sites', { agent: 'a2', sites: 'help.example', sure: '1' })).status, 303);
+  assert.equal(seen.main.filter((s) => s[1]?.sites).length, 0);
+  assert.equal((await me.form('/admin/approvals/free-sites', { agent: 'a9', sites: 'help.example', sure: '1' })).status, 400);
+  const page = await (await me.get('/admin/approvals')).text();
+  assert.match(page, /Work assistant’s browser/);
+  assert.ok(page.includes('main.example') && page.includes('a2.example') && !page.includes('-SEND'));
+});
+
+test('which agents have a browser comes from the settings, a whole pair each', async () => {
+  const { browserGates } = await import('../src/agentcommand.js');
+  assert.deepEqual(browserGates({}), []);
+  assert.deepEqual(browserGates({ BROWSER_GATE_URL: 'http://127.0.0.1:1/', BROWSER_GATE_KEY: 'k', BROWSER_GATE_URL_A2: 'http://127.0.0.1:2', BROWSER_GATE_KEY_A2: 'j', BROWSER_GATE_URL_A3: 'http://127.0.0.1:3', BROWSER_GATE_URL_X: 'x', BROWSER_GATE_KEY_X: 'x' }), [{ agent: 'main', url: 'http://127.0.0.1:1', key: 'k' }, { agent: 'a2', url: 'http://127.0.0.1:2', key: 'j' }]);
+});

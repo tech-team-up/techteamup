@@ -9,3 +9,15 @@ export const agentArgs = (agent) => {
   if (!AGENT_KEY.test(agent)) throw new Error('No such agent.');
   return ['--agent', agent];
 };
+
+// The web gates in front of agents' own browsers: BROWSER_GATE_URL and BROWSER_GATE_KEY for the main agent's,
+// the same with _A2 (its key in capitals) for an added agent's.
+export function browserGates(env) {
+  const out = [];
+  for (const k of Object.keys(env).sort()) {
+    const m = /^BROWSER_GATE_URL(?:_(A[1-9]\d{0,8}))?$/.exec(k);
+    const key = m && env[m[1] ? `BROWSER_GATE_KEY_${m[1]}` : 'BROWSER_GATE_KEY'];
+    if (key && env[k]) out.push({ agent: m[1] ? m[1].toLowerCase() : 'main', url: env[k].replace(/\/$/, ''), key });
+  }
+  return out;
+}
