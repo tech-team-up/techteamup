@@ -7,7 +7,7 @@ import { names } from './names.js';
 import { installRules, withImages } from './tasks.js';
 import { accountOwnerId, agentWorkspaces, isLimited, mainAgent, mayUseAgent, memoryAuthor, readyAgents, visibleWorkspaces } from './people.js';
 import { askPlace, asksWho, isOwner, memoryPlace, ownersOnly, teamsOn } from './teams.js';
-import { teamAgent } from './people.js';
+import { teamAgent, walledFrom } from './people.js';
 import { limitedRunRules } from './agentscope.js';
 import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunRules, teamRunRules } from './runscope.js';
 import { listStrategies, strategyBlock, strategyRule } from './strategy.js';
@@ -143,8 +143,13 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   // With teams on, the agent of the team chosen for it: a team with its own never shares its words.
   function askAgent(ask) {
     const main = mainAgent(db);
-    if (ask.team_id != null && teamsOn(db)) return teamAgent(db, ask.team_id) || main;
     const member = memberOf(db, ask.user_id);
+    if (ask.team_id != null && teamsOn(db)) {
+      const a = teamAgent(db, ask.team_id) || main;
+      if (!member || mayUseAgent(db, member, a.id) || walledFrom(db, ask.team_id, main)) return a;
+      // Not that one: another they may use that covers the team, else none (start refuses it).
+      return readyAgents(db, member).find((x) => !agentWorkspaces(db, x) || agentWorkspaces(db, x).has(Number(ask.team_id))) || a;
+    }
     if (!member || mayUseAgent(db, member, main.id)) return main;
     return readyAgents(db, member)[0] || main;
   }
@@ -461,6 +466,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
       // Teams on: who it is for is settled before anything is sent (a reply stays where it was).
       const at = asksWho(db) ? askPlace(db, userId ?? accountOwnerId(db), parent?.team_id != null ? { team: parent.team_id, own: !!parent.own } : { team, own }) : null;
       if (at && !teamAgent(db, at.team)) throw Object.assign(new Error('That team has its own assistant, which isn\'t set up yet: a company owner does that in Admin settings, Teams.'), { status: 409 });
+      if (at && memberOf(db, userId) && !mayUseAgent(db, memberOf(db, userId), askAgent({ user_id: userId, team_id: at.team }).id)) throw Object.assign(new Error("You can't use the assistant: a company owner can allow it in Admin settings, People."), { status: 403 });
       const ask = { id: id ? String(id) : crypto.randomUUID(), text: body, files, started: Date.now(), status: 'running', session_id: parent?.session_id || null, run_id: null, parent_id: parent?.id || null, user_id: userId, team_id: at?.team ?? null, own: at ? (at.own ? 1 : 0) : null };
       // Who asked: the task it files is theirs.
       db.prepare('INSERT INTO asks (id, text, files, started, status, session_id, parent_id, user_id, team_id, own) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(ask.id, ask.text, JSON.stringify(files), ask.started, ask.status, ask.session_id, ask.parent_id, userId, ask.team_id, ask.own);

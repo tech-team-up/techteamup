@@ -174,12 +174,21 @@ function seePage(db, me, as, all, people, kids) {
   <section class="set-card tm-tasks"><h2 class="tm-h">${total ? `All ${n(total, 'task')} they can open` : 'No tasks they can open'}</h2><ul>${rows.map((x) => (me && T.personSees(db, me.id, x.id) ? `<li>${tile(db, x.brand_id)}<span>${esc(x.title)}</span></li>` : `<li>${IC.lock}<span>A task you can't see</span></li>`)).join('')}</ul>${total > rows.length ? `<p class="set-note">The ${rows.length} most recent are shown.</p>` : ''}</section></div>`;
 }
 
+// Work they see besides their teams' (processes and departments given before teams were on), to untick.
+function also(db, uid) {
+  const rows = T.isOwner(db, uid) ? [] : T.processAccess(db, uid);
+  if (!rows.length) return '';
+  const label = (r) => (r.kind === 'function' ? `${r.value} department` : db.prepare('SELECT name FROM processes WHERE id = ?').get(Number(r.value))?.name || 'A process that has gone');
+  return `<div class="ppl-checks"><span class="set-note">Also sees the work of${T.isOutside(db, uid) ? ' (not while from outside)' : ''}</span>${rows.map((r) => `<label class="set-check"><input type="checkbox" name="also" value="${esc(`${r.kind}:${r.value}`)}" checked><span>${esc(label(r))}</span></label>`).join('')}</div>`;
+}
+
 // A person's teams and standing, on their card in Admin settings > People.
 export function personTeams(db, p, me) {
   const mine = T.teamsOf(db, p.id);
   const st = T.standing(db, p.id) || '';
   const own = !!me && T.isOwner(db, me.id);
   return `<fieldset class="set-group"${own ? '' : ' disabled'}><legend>Teams they're in</legend><input type="hidden" name="teams_shown" value="1"><div class="ppl-checks">${T.allTeams(db).map((t) => `<label class="set-check"><input type="checkbox" name="team" value="${t.brand_id}"${mine.includes(t.brand_id) ? ' checked' : ''}><span>${esc(t.name)}</span></label>`).join('')}</div>
-  <label class="set-field">In the company<select name="standing">${opt('', 'Staff', st)}${opt('outside', 'From outside: sees only their teams', st)}${opt('owner', 'Company owner: sees all shared work and changes teams', st)}</select></label></fieldset>
+  <label class="set-field">In the company<select name="standing">${opt('', 'Staff', st)}${opt('outside', 'From outside: sees only their teams', st)}${opt('owner', 'Company owner: sees all shared work and changes teams', st)}</select></label>
+  <label class="set-check"><input type="checkbox" name="may_use_agent" value="1"${T.agentOff(db, p.id) ? '' : ' checked'}><span>May use their teams' assistant</span></label>${also(db, p.id)}</fieldset>
   <p class="set-note">${own ? `<a href="/admin/teams?view=people&as=${p.id}">See exactly what they can open</a>` : 'Only a company owner changes teams.'}</p>`;
 }
