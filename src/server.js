@@ -342,7 +342,9 @@ export function createApp({ gateBox = null, gateShip = null, trustProxy = 'loopb
   // Actions only a person can set off, and the second sign-in step they need (gated.js, secondstep.js).
   const gBox = gateBox || createSecretBox(crypto.randomBytes(32));
   const second = createSecondStep({ db, box: gBox });
-  const gate = createGate({ db, box: gBox, isOwner: (u) => isAdmin(u), person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, log });
+  // With teams on, someone who only runs the settings is not an owner: they approve nothing and set none of this.
+  const gateOwner = (u) => isAdmin(u) && (!teamsOn(db) || companyOwner(db, u.id));
+  const gate = createGate({ db, box: gBox, isOwner: gateOwner, person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, log });
   const mainAccounts = aiAccounts || createAiAccounts({ command: null, log });
   urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
   const app = express();
@@ -651,7 +653,7 @@ export function createApp({ gateBox = null, gateShip = null, trustProxy = 'loopb
     // Settings that would let whoever runs the app reach what a team keeps to itself (the agents and their
     // keys, the app's own email, which carries sign-in links) are a company owner's to change.
     app.use((req, res, next) => {
-      if (req.method !== 'GET' && req.method !== 'HEAD' && req.user?.runsSettings && /^\/(admin\/(agents|keys|ai-accounts|connections|teams)|setup)(\/|$)/i.test(req.path)) return refuse(req, res, 'Only a company owner can change this.');
+      if (req.method !== 'GET' && req.method !== 'HEAD' && req.user?.runsSettings && /^\/(admin\/(agents|keys|ai-accounts|approvals|connections|teams)|setup)(\/|$)/i.test(req.path)) return refuse(req, res, 'Only a company owner can change this.');
       if (req.user && teamsOn(db)) {
         const who = req.user;
         req.user = { ...who, teams: { ask: () => askTeam(db, who), choices: () => askTeams(db, who) } };
@@ -3435,10 +3437,12 @@ export function createApp({ gateBox = null, gateShip = null, trustProxy = 'loopb
     told?.catch?.((e) => log.error(`approval alert: ${e.message}`));
   };
   gatedRoutes(app, {
-    gate, second, auth, sameSite: (req) => sameSite(req), adminOnly,
+    gate, second, auth, sameSite: (req) => sameSite(req),
+    // Reading it is an owner's too: the record holds the details of requests on tasks others can't open.
+    adminOnly: (req, res) => adminOnly(req, res) || (gateOwner(req.user) ? null : refuse(req, res, 'Only a company owner can open this.')),
     layout: ({ title, wide }, res) => v.layout({ nav: nav(res.req), title, page: 'wide', wide }),
     adminShell: (body, msg) => v.adminShell('approvals', body, msg),
-    people: () => listPeople(db).filter((p) => p.email).map((p) => ({ id: p.id, name: p.label || p.name || p.email, owner: isAdmin(p) })),
+    people: () => listPeople(db).filter((p) => p.email).map((p) => ({ id: p.id, name: p.label || p.name || p.email, owner: gateOwner(p) })),
     taskOf: (id) => getTaskById(db, id),
     canSee: (u, task) => canSee(db, u, task),
     nameOf: someone,

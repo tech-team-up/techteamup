@@ -75,3 +75,29 @@ test('a set-up begun before the reset can’t be finished after it', () => {
   s.resetByEmail(2);
   assert.throws(() => s.confirm(2, 'hers', '000000'), st(403));
 });
+
+test('the server command lets a sole owner start again, and touches nobody else', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const { openDb } = await import('../src/db.js');
+  const { addPerson, setOwner } = await import('../src/auth.js');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-step-')), 'x.db');
+  const db = openDb(file);
+  await setOwner(db, 'owner@example.test', 'a long enough password');
+  const other = await addPerson(db, { email: 'priya@example.test', name: 'Priya', role: 'member', password: 'a long enough password' });
+  for (const id of [1, other]) {
+    db.prepare("INSERT INTO second_steps (user_id, secret, confirmed_at) VALUES (?, 'x', 1)").run(id);
+    db.prepare('INSERT INTO second_step_blocks VALUES (?, 1)').run(id);
+  }
+  const script = new URL('../scripts/second-step-reset.js', import.meta.url).pathname;
+  const run = (email, dbPath = file) => spawnSync(process.execPath, [script, '--email', email], { env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
+  assert.equal(run('nobody@example.test').status, 1);
+  assert.equal(run('owner@example.test', `${file}.typo`).status, 1);
+  assert.equal(fs.existsSync(`${file}.typo`), false);
+  assert.equal(run('Owner@example.test').status, 0);
+  assert.deepEqual(db.prepare('SELECT user_id FROM second_steps').all(), [{ user_id: other }]);
+  assert.deepEqual(db.prepare('SELECT user_id FROM second_step_blocks').all(), [{ user_id: other }]);
+  db.close();
+});
