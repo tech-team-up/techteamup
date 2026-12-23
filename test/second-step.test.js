@@ -80,6 +80,21 @@ test('nor can it be used to set the step up first', () => {
   assert.throws(() => s.unblock(2, code), st(401), 'once');
   assert.ok(s.start(2, 'x@y.example').secret);
 });
+test('My settings offers it only while it is theirs to finish', () => {
+  const { s, t, setUp } = rig();
+  assert.equal(s.unfinished(2), false, 'nothing asked of them');
+  s.resetByEmail(2);
+  assert.equal(s.unfinished(2), false, 'no code to use yet');
+  s.allow(2, 1);
+  assert.equal(s.unfinished(2), true);
+  t.at += 25 * 3600_000;
+  assert.equal(s.unfinished(2), false, 'the code has run out');
+  s.unblock(2, s.allow(2, 1));
+  s.start(2, 'x@y.example');
+  assert.equal(s.unfinished(2), true, 'left half way');
+  setUp(1, 'one');
+  assert.equal(s.unfinished(1), false, 'done');
+});
 test('a set-up begun before the reset can’t be finished after it', () => {
   const { s } = rig();
   s.start(2, 'x@y.example');

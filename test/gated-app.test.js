@@ -269,6 +269,8 @@ test('an owner lets back in someone who came by an emailed link, never themselve
   const said = await (await me.form('/admin/approvals/step', { person: x.priya, do: 'allow' })).text();
   const code = /by phone or in person: ([A-Z2-7-]{9})\./.exec(said)[1];
   assert.match(await (await her.get('/second-step')).text(), /The code they gave you/, 'being let is not enough without the code');
+  const settings = await (await her.get('/settings')).text();
+  assert.match(settings, /href="\/second-step\?next=\/settings"/, 'My settings has the way in');
   assert.equal((await her.form('/second-step', { unblock: 'AAAA-AAAA' })).status, 401);
   assert.equal((await her.form('/second-step', { unblock: code.toLowerCase() })).status, 303);
   await x.setUpStep(her);

@@ -2934,7 +2934,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const prefs = opts.prefs || readPrefs(db, meId());
     const mine = (s) => (s.user_id ?? accountOwnerId(db)) === (meId() ?? accountOwnerId(db));
     const devices = [...db.prepare('SELECT device, user_id FROM push_subs').all(), ...nativeDevices(db)].filter(mine);
-    return v.settingsPage({ me, prefs, quietNow: isQuiet(prefs.quiet), telegramOn: !!connections.config('telegram'), emailOn: !!connections.config('email'), kinds: ALERT_KINDS, whens: TELEGRAM_WHEN, follows: FOLLOW, devices, admin: !viewer() || isAdmin(viewer()), ...opts });
+    return v.settingsPage({ me, prefs, quietNow: isQuiet(prefs.quiet), telegramOn: !!connections.config('telegram'), emailOn: !!connections.config('email'), kinds: ALERT_KINDS, whens: TELEGRAM_WHEN, follows: FOLLOW, devices, admin: !viewer() || isAdmin(viewer()), stepOpen: !!viewer() && second.unfinished(viewer().id), ...opts });
   };
   const settingsFrom = (b = {}) => ({
     quiet: { on: b.on === '1', days: [].concat(b.days ?? []).map(Number), start: String(b.start || ''), end: String(b.end || ''), summary: b.summary === '1' },

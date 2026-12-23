@@ -2545,7 +2545,7 @@ const errorRow = (g, withPill = true) =>
 
 // My settings (quiet hours and everything a person decides for themselves): name,
 // which alerts reach them and how, quiet hours, and how closely they follow tasks they watch.
-export function settingsPage({ me = null, prefs, quietNow = false, saved = false, tested = '', error = '', telegramOn = false, emailOn = false, kinds = {}, whens = {}, follows = {}, devices = [], admin = false }) {
+export function settingsPage({ me = null, prefs, quietNow = false, saved = false, tested = '', error = '', telegramOn = false, emailOn = false, kinds = {}, whens = {}, follows = {}, devices = [], admin = false, stepOpen = false }) {
   const quiet = prefs.quiet;
   const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
     .map((d, i) => `<label class="set-day"><input type="checkbox" name="days" value="${i + 1}"${quiet.days.includes(i + 1) ? ' checked' : ''}><span>${d}</span></label>`)
@@ -2566,6 +2566,7 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
     ? `<fieldset class="set-group"><legend>Email${me?.email ? ` (to ${esc(me.email)})` : ''}</legend><div class="set-radios">${radios('email_when', whens, emailWhen)}</div></fieldset>`
     : `<p class="set-note set-off">Email alerts are off for everyone: ${admin ? '<a href="/admin/connections#c-email">connect Email</a> in Admin settings to use them' : 'an admin connects Email in Admin settings to turn them on'}.</p><input type="hidden" name="email_when" value="${esc(emailWhen)}">`;
   return `<div class="widepage"><h1 class="headline">My settings</h1>
+  ${stepOpen ? '<section class="set-card set-step" aria-labelledby="set-step-h"><h2 class="sec-h" id="set-step-h">Second sign-in step</h2><p class="set-note">You need this before you can approve payments, orders and the like. Have your code ready if an owner gave you one.</p><div class="set-acts"><a class="btn primary" href="/second-step?next=/settings">Set it up</a></div></section>' : ''}
   <form method="post" action="/settings" class="set-form my-settings"><input type="hidden" name="my" value="1">
     ${me ? `<section class="set-card" aria-labelledby="set-me-h"><h2 class="sec-h" id="set-me-h">You</h2>
       <label class="set-field">Your name<input name="name" value="${esc(me.name || me.label || '')}" maxlength="60" autocomplete="name"></label>

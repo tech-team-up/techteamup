@@ -102,6 +102,8 @@ export function createSecondStep({ db, box, now = Date.now, issuer = 'TechTeamUp
       if (!has(userId)) db.prepare('INSERT OR REPLACE INTO second_step_blocks VALUES (?, ?)').run(userId, now());
     },
     mayStart: (userId) => !db.prepare('SELECT 1 FROM second_step_blocks WHERE user_id = ?').get(userId),
+    // Theirs to finish: a code they were given that still works, or a set-up begun and left. My settings links to it.
+    unfinished: (userId) => !has(userId) && (!!row(userId) || !!db.prepare('SELECT 1 FROM second_step_codes WHERE user_id = ? AND expires_at > ?').get(userId, now())),
     // Another owner, or the server command (by = null), after checking it really is them.
     allow(userId, by) {
       if (by === userId) throw refuse('Somebody else has to do this for you.', 403);
