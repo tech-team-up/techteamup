@@ -246,6 +246,7 @@ button.icon-btn[data-call] svg { width: 20px; height: 20px; fill: none; stroke: 
 .chip:last-child { margin-right: 28px; }
 .chip .x, .nav-item .x { font-size: 17px; line-height: 1; margin-left: 2px; opacity: 0.85; }
 .chip.more { color: var(--muted); }
+.chip.more svg { width: 16px; height: 16px; }
 .chip .n { color: var(--muted); font-size: 12.5px; font-weight: 500; }
 .chip.on .n { color: inherit; opacity: 0.8; }
 
@@ -416,7 +417,8 @@ code { font: 13.5px var(--mono); background: var(--line-2); padding: 1px 4px; bo
 .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; color: var(--muted); }
 .search input { width: 100%; height: 42px; padding: 0 12px 0 38px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); font: inherit; color: var(--ink); }
 .search input::placeholder { color: var(--muted); }
-[data-live-list] > .search { display: none; }
+/* A phone has the search in its top bar and Filter at the end of the workspace row. */
+.find-row, .filter-link { display: none; }
 .p-list .listpage .search { display: block; }
 
 /* Rows and cards ----------------------------------------------------------- */
@@ -834,7 +836,7 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
   :root[data-side='hidden'] .side-top { flex-direction: column; gap: 6px; }
   :root[data-side='hidden'] .side .logo { padding: 0; }
   :root[data-side='hidden'] .side .word, :root[data-side='hidden'] .side .nav-label, :root[data-side='hidden'] .side .account-label,
-  :root[data-side='hidden'] .side > .side-h, :root[data-side='hidden'] .side > .side-nav:not(.main-nav), :root[data-side='hidden'] .side > .side-more { display: none; }
+  :root[data-side='hidden'] .side > .side-h, :root[data-side='hidden'] .side > .side-nav:not(.main-nav) { display: none; }
   :root[data-side='hidden'] .main-nav .nav-item { position: relative; justify-content: center; width: 44px; height: 40px; padding: 0; }
   :root[data-side='hidden'] .main-nav .count { position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 4px; font-size: 11px; line-height: 17px; }
   :root[data-side='hidden'] .side-foot .account-menu > summary { padding: 0 12px; }
@@ -862,13 +864,8 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
   .side .logo { padding-bottom: 8px; }
   .tag-item { padding-top: 4px; padding-bottom: 4px; }
   .side-foot { padding-top: 8px; }
-  .tag-item .sw { margin: 0 6px 0 7px; }
   .tag-item .x { margin-left: auto; }
   .tag-item .count + .x { margin-left: 2px; }
-  .side-more > summary { list-style: none; cursor: pointer; color: var(--muted); margin-top: 2px; padding-top: 4px; padding-bottom: 4px; }
-  .side-more > summary::-webkit-details-marker { display: none; }
-  .side-more > summary .chev { width: 16px; height: 16px; margin-left: auto; transition: transform 0.15s; }
-  .side-more[open] > summary .chev { transform: rotate(180deg); }
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 14px; font-size: 14px; color: var(--muted); }
   .filters .chip { padding: 3px 8px 3px 11px; font-size: 13.5px; }
   .filters .clear { margin-left: 4px; color: var(--muted); }
@@ -877,7 +874,13 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
     .side-foot .account-menu > summary { color: var(--muted); font-size: 14px; }
   .col-list { display: flex; flex-direction: column; padding: 20px 20px 0; border-right: 1px solid var(--line); overflow-y: auto; background: var(--bg); }
   .p-task .col-list { display: flex; }
-  [data-live-list] > .search { display: block; }
+  .find-row { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; }
+  .find-row .search { flex: 1; min-width: 0; margin: 0; }
+  .filter-link { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 42px; padding: 0 10px; border-radius: var(--r-sm); color: var(--muted); font-size: 14px; font-weight: 500; }
+  .filter-link:hover { background: var(--line-2); color: var(--ink); text-decoration: none; }
+  .filter-link svg { width: 18px; height: 18px; }
+  .head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 14px; }
+  .head-row .headline { margin: 0; }
   .p-list .listpage .search:not(.find-box) { display: none; }
   .col-list .headline { font-size: 22px; margin-bottom: 16px; }
   .p-home .col-list { padding-bottom: 0; }

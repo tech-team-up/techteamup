@@ -850,7 +850,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // The Runs tab's period (Today / 7 days), remembered like the tab so live refreshes keep it.
   const periodOf = (p) => (p === '7d' ? '7d' : 'today');
   const periodFrom = (req) => periodOf(String(req.query.period || cookieOf(req, cookieName(PERIOD_COOKIE)) || ''));
-  const inboxColumn = (selected, active = [], tab, period) => `${v.searchBox()}${inbox(selected, active, tab, periodOf(period))}`;
+  const inboxColumn = (selected, active = [], tab, period) => `<div class="find-row">${v.searchBox()}${v.filterLink(active)}</div>${inbox(selected, active, tab, periodOf(period))}`;
 
   // The Runs tab: what is running now on every agent, and what used what in the period.
   // With a tag filter, only the tasks and routines with those tags (runs tied to neither drop out).
@@ -1308,11 +1308,12 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.post('/projects/:slug/approve', projectAnswer(approveProject));
   app.post('/projects/:slug/reopen', projectAnswer(reopenProject));
 
-  // Every tag, for the phone's "More".
+  // Every tag, behind Filter on the lists.
   app.get('/tags', (req, res) => {
     const active = activeTags(req.query.tags);
-    const base = ['/routines', '/search'].includes(req.query.from) ? req.query.from : '/';
-    page(res, { title: 'Tags', page: 'wide', active: base === '/routines' ? 'routines' : 'inbox', filter: { active, base }, wide: v.tagsPage({ tags: tagList(db), active, base }) });
+    const from = String(req.query.from || '');
+    const base = ['/routines', '/search', '/processes'].includes(from) || /^\/processes\/[a-z0-9-]+$/.test(from) ? from : '/';
+    page(res, { title: 'Filter by tag', page: 'wide', active: base === '/routines' ? 'routines' : base.startsWith('/processes') ? 'processes' : 'inbox', filter: { active, base }, wide: v.tagsPage({ tags: tagList(db), active, base }) });
   });
 
   const DRIVE_KIND = { 'application/vnd.google-apps.document': 'gdoc', 'application/vnd.google-apps.spreadsheet': 'gsheet', 'application/vnd.google-apps.presentation': 'gslides', 'application/vnd.google-apps.form': 'gform', 'application/pdf': 'pdflink' };

@@ -406,6 +406,7 @@ const I = {
   chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 5.5h15a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H10l-4.5 3.5v-3.5h-1a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z"/><path d="M8 10h8M8 13h5"/></svg>',
   usage: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m5.5 10V4M15 20v-7m5.5 7V8"/></svg>',
   overview: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>',
+  filter: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>',
   panel: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg>',
   hold: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10 8.8v6.4M14 8.8v6.4"/></svg>',
 };
@@ -465,54 +466,44 @@ export function wsMarks(tags, { hide = [], skip = null } = {}) {
   return `<span class="ws-marks" title="${esc(list.map((t) => t.name).join(', '))}">${list.map((t) => workspaceIcon(wsKey(t), { size: 'xs' })).join('')}</span>`;
 }
 
-const SHOW = { work: 4, ref: 4 }; // the rest of the long tail sits behind "More"
-// The filter list: the brands, then the most used types of work and references.
-// Tags nothing uses are left out; the ones in the current filter always show.
-function tagGroups(all, active) {
-  const on = new Set(active);
-  const used = all.filter((t) => t.tasks + t.routines > 0 || on.has(t.slug));
-  const shown = [];
-  const rest = [];
-  for (const kind of ['brand', 'work', 'ref']) {
-    const list = used.filter((t) => t.kind === kind);
-    const n = SHOW[kind] ?? list.length;
-    list.forEach((t, i) => (i < n || on.has(t.slug) ? shown : rest).push(t));
-  }
-  return { shown, rest };
-}
+// The menu lists workspaces only. Types of work stay on the tasks and are filtered from the lists
+// (filterLink, a tag on a task, a /?tags= link), so the menu never fills up with them.
+const menuTags = (all, active) => all.filter((t) => active.includes(t.slug) || (t.kind === 'brand' && t.tasks + t.routines > 0));
+// Every tag to filter by, as its own page. On a computer it sits by the list; on a phone it ends the
+// workspace row. base: the list it filters.
+const filterHref = (base, slugs) => `/tags${tagQuery(slugs)}${slugs.length ? '&' : '?'}from=${encodeURIComponent(base)}`;
+export const filterLink = (active = [], base = '/') => `<a class="filter-link" href="${filterHref(base, active.map((t) => t.slug))}">${I.filter}<span>Filter</span></a>`;
 
 const swatch = (t) => (t.kind === 'brand' ? mono(t.brand_key || t.name) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`);
 const xMark = '<span class="x" aria-hidden="true">×</span>';
 
 function sideTags(nav, filter, page = '') {
   const active = filter.active.map((t) => t.slug);
-  const { shown, rest } = tagGroups(nav.tags, active);
   // A member can't open a workspace's page (admins only), so for them a workspace filters the list like any tag.
   const member = nav.role === 'member';
+  const list = menuTags(nav.tags, active).filter((t) => t.kind === 'brand');
+  if (!list.length) return '';
   const item = (t) => {
     // A workspace opens its own page; its tasks are the Tasks tab there.
-    if (t.kind === 'brand' && !member) return `<a href="/w/${esc(t.slug)}" class="nav-item tag-item ws-item${page === `ws:${t.slug}` ? ' on' : ''}">${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag[t.slug], t.slug)}</a>`;
+    if (!member) return `<a href="/w/${esc(t.slug)}" class="nav-item tag-item ws-item${page === `ws:${t.slug}` ? ' on' : ''}">${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag[t.slug], t.slug)}</a>`;
     const on = active.includes(t.slug);
     return `<a href="${withQuery(filter.base, toggled(active, t.slug))}" class="nav-item tag-item${on ? ' on' : ''}"${on ? ` title="Remove the ${esc(t.name)} filter"` : ''}>${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag[t.slug], t.slug)}${on ? xMark : ''}</a>`;
   };
   const group = member ? '' : `<a href="/w/group" class="nav-item tag-item ws-item${page === 'ws:group' ? ' on' : ''}">${workspaceIcon(WS_GROUP_KEY)}<span class="nav-label">Group</span></a>`;
-  const section = (kind, list) => (list.length ? `<div class="side-h">${KIND_LABELS[kind]}</div><nav class="side-nav">${kind === 'brand' ? group : ''}${list.map(item).join('')}</nav>` : '');
-  const groups = ['brand', 'work', 'ref'].map((k) => section(k, shown.filter((t) => t.kind === k))).join('');
-  const more = rest.length
-    ? `<details class="side-more"><summary class="nav-item"><span class="nav-label">More</span>${I.chevron}</summary>${['work', 'ref'].map((k) => section(k, rest.filter((t) => t.kind === k))).join('')}</details>`
-    : '';
-  return groups + more;
+  return `<div class="side-h">${KIND_LABELS.brand}</div><nav class="side-nav">${group}${list.map(item).join('')}</nav>`;
 }
 
+// The phone's row over a list: the workspaces, and any other tag only while it is filtering, so the
+// filter in force is always in view and one tap takes it off.
 function chipRow(nav, filter) {
   const active = filter.active.map((t) => t.slug);
-  const { shown, rest } = tagGroups(nav.tags, active);
+  const shown = menuTags(nav.tags, active);
   const chip = (t) => {
     const on = active.includes(t.slug);
     return `<a href="${withQuery(filter.base, toggled(active, t.slug))}" class="chip k-${esc(t.kind)}${on ? ' on' : ''}"${on ? ` aria-label="Remove the ${esc(t.name)} filter"` : ''}>${t.kind === 'brand' ? workspaceIcon(t.brand_key || t.name, { size: 'sm' }) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`}${esc(t.name)}${count(nav.counts.byTag[t.slug], t.slug)}${on ? xMark : ''}</a>`;
   };
   const ordered = [...shown.filter((t) => active.includes(t.slug)), ...shown.filter((t) => !active.includes(t.slug))];
-  const more = rest.length ? `<a href="/tags${tagQuery(active)}${active.length ? '&' : '?'}from=${encodeURIComponent(filter.base)}" class="chip more">More</a>` : '';
+  const more = `<a href="${filterHref(filter.base, active)}" class="chip more">${I.filter}Filter</a>`;
   return `<nav class="chips" aria-label="Filter by tag"><div class="chips-in"><a href="${filter.base}" class="chip${active.length ? '' : ' on'}">All</a>${ordered.map(chip).join('')}${more}</div></nav>`;
 }
 
@@ -523,7 +514,7 @@ export function filterBar(active, base = '/') {
   return `<div class="filters"><span>Showing</span>${active.map((t) => `<a class="chip on" href="${withQuery(base, toggled(slugs, t.slug))}" aria-label="Remove the ${esc(t.name)} filter">${esc(t.name)}${xMark}</a>`).join('')}<a class="clear" href="${base}">Clear</a></div>`;
 }
 
-// Every tag, for the phone's "More": tap one to add it to the filter.
+// Every tag, behind Filter: tap one to add it to the filter.
 export function tagsPage({ tags, active, base }) {
   const slugs = active.map((t) => t.slug);
   const groups = ['brand', 'work', 'ref'].map((kind) => {
@@ -533,7 +524,7 @@ export function tagsPage({ tags, active, base }) {
       .map((t) => `<a href="${withQuery(base, toggled(slugs, t.slug))}" class="chip k-${esc(t.kind)}${slugs.includes(t.slug) ? ' on' : ''}">${t.kind === 'brand' ? workspaceIcon(t.brand_key || t.name, { size: 'sm' }) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`}${esc(t.name)}<span class="n">${t.tasks}</span>${slugs.includes(t.slug) ? xMark : ''}</a>`)
       .join('')}</div></section>`;
   });
-  return `<div class="widepage"><div class="crumb"><a href="${withQuery(base, slugs)}">${base === '/routines' ? 'Routines' : 'Tasks'}</a></div><h1 class="headline">Tags</h1>${groups.join('')}</div>`;
+  return `<div class="widepage"><div class="crumb"><a href="${withQuery(base, slugs)}">${base === '/routines' ? 'Routines' : base.startsWith('/processes') ? 'Processes' : base === '/search' ? 'Search' : 'Tasks'}</a></div><h1 class="headline">Filter by tag</h1>${groups.join('')}</div>`;
 }
 
 // --- Model usage left (the small indicator above Account) ---------------------------------
@@ -2037,7 +2028,7 @@ export function routinesPage({ groups, active = [], status = 'active' }) {
     const body = shown.length ? routineGroups(shown, active) : `<p class="empty tab-empty">${active.length ? (k === 'all' ? 'No routines with these tags.' : 'None with these tags.') : empty}</p>`;
     return `<section class="tabpanel" role="tabpanel" id="rpanel-${k}" data-rpanel="${k}" aria-labelledby="rtab-${k}"${k === cur ? '' : ' hidden'}>${body}</section>`;
   }).join('');
-  return `<div class="widepage">${filterBar(active, '/routines')}<h1 class="headline">Routines</h1>${counts.all ? `<div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Routines by status" data-rtabs>${tabs}</nav></div>${panels}` : `<p class="empty">${active.length ? 'No routines with these tags.' : 'No routines yet.'}</p>`}</div>`;
+  return `<div class="widepage">${filterBar(active, '/routines')}<div class="head-row"><h1 class="headline">Routines</h1>${filterLink(active, '/routines')}</div>${counts.all ? `<div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Routines by status" data-rtabs>${tabs}</nav></div>${panels}` : `<p class="empty">${active.length ? 'No routines with these tags.' : 'No routines yet.'}</p>`}</div>`;
 }
 
 function routineGroups(groups, active) {
@@ -3464,7 +3455,7 @@ export function processesPage({ map, active = [], tab = 'map' }) {
   ]
     .map(([k, body]) => `<section class="tabpanel" role="tabpanel" id="ppanel-${k}" data-rpanel="${k}" aria-labelledby="ptab-${k}"${k === cur ? '' : ' hidden'}>${body()}</section>`)
     .join('');
-  return `<div class="widepage processes">${filterBar(active, '/processes')}<h1 class="headline">Processes</h1><div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Processes" data-rtabs>${tabs}</nav></div>${panels}</div>`;
+  return `<div class="widepage processes">${filterBar(active, '/processes')}<div class="head-row"><h1 class="headline">Processes</h1>${filterLink(active, '/processes')}</div><div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Processes" data-rtabs>${tabs}</nav></div>${panels}</div>`;
 }
 
 // Every part of the trail opens something: the pillar and the function open the systems
