@@ -208,7 +208,7 @@ test('the Overview is a dashboard; each workspace page lists its projects with s
   assert.match(inbox.text, /href="\/overview" class="nav-item"/);
   assert.match(inbox.text, /data-inbox/);
   // A task's own pills show its project (not Other).
-  assert.match((await html(base, '/t/HC-1')).text, /<a class="tag k-ref" href="\/projects\/shop">Shop<\/a>/);
+  assert.match((await html(base, '/t/HC-1')).text, /<button type="button" class="tag k-ref" data-pick="task:HC-1" data-step="move"[^>]*>Shop<\/button>/);
   assert.doesNotMatch((await html(base, '/t/SC-1')).text, /class="tag k-ref"[^>]*>Other</);
 });
 
@@ -219,11 +219,11 @@ test('a project page shows what it is for, what needs the owner, open tasks and 
   await tasks.create({ brand: 'HC', project: 'Spring Show 2026', title: 'Billing tab', brief: 'b', start: false });
   tasks.update('HC-2', { status: 'needs_you', needs: 'Approve the email' });
   let page = (await html(base, '/projects/spring-show-2026')).text;
-  assert.match(page, /<h1 title="Spring Show 2026">Spring Show 2026<\/h1>/);
+  assert.match(page, /<h1 title="Spring Show 2026" data-title="project:\d+">Spring Show 2026<\/h1>/);
   assert.match(page, /Food safety review of Spring Show exhibitors\./);
   assert.match(page, /<span class="g-state">Waiting on Morgan<\/span>/);
   assert.match(page, /2 open tasks · <b class="g-needs">1 needs you<\/b>/);
-  assert.match(page, /<details class="know k-chat">/); // the detail is one tap away; the chat has the room
+  assert.match(page, /<details class="know k-chat" open>/); // nothing said in its chat yet, so the detail is open
   assert.match(page, /Needs you<\/h2>.*Billing tab.*Open tasks \(1\)<\/h2>.*Reply to Morgan/s);
   const head = page.slice(page.indexOf('data-task-root'), page.indexOf('class="task-scroll"'));
   assert.doesNotMatch(head, /data-task="/); // rows open the task page itself

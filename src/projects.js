@@ -360,7 +360,7 @@ export function listProjects(db, { brand, include_finished = false } = {}) {
   const b = brand ? findBrand(db, brand) : null;
   if (brand && !b) throw unknownBrand(db, brand);
   return db
-    .prepare(`SELECT p.id FROM projects p JOIN brands b ON b.id = p.brand_id WHERE (? IS NULL OR p.brand_id = ?) AND (? OR p.status != 'finished') ORDER BY b.sort, p.name = '${OTHER}', p.name COLLATE NOCASE`)
+    .prepare(`SELECT p.id FROM projects p JOIN brands b ON b.id = p.brand_id WHERE (? IS NULL OR p.brand_id = ?) AND (? OR p.status != 'finished') AND p.archived_at IS NULL AND b.archived_at IS NULL ORDER BY b.sort, p.name = '${OTHER}', p.name COLLATE NOCASE`)
     .all(b?.id ?? null, b?.id ?? null, include_finished ? 1 : 0)
     .map((r) => projectInfo(db, r.id));
 }
@@ -371,7 +371,7 @@ export function listProjects(db, { brand, include_finished = false } = {}) {
 // task of its project like any other, so the project's count matches what it lists.
 export function overview(db, { nowMs = now(), line = [] } = {}) {
   const today = ukToday(nowMs);
-  const projects = db.prepare('SELECT p.*, b.name AS brand_name, b.key AS brand_key, b.sort AS brand_sort, tg.slug AS brand_slug FROM projects p JOIN brands b ON b.id = p.brand_id LEFT JOIN tags tg ON tg.brand_id = b.id').all();
+  const projects = db.prepare('SELECT p.*, b.name AS brand_name, b.key AS brand_key, b.sort AS brand_sort, tg.slug AS brand_slug FROM projects p JOIN brands b ON b.id = p.brand_id LEFT JOIN tags tg ON tg.brand_id = b.id WHERE p.archived_at IS NULL AND b.archived_at IS NULL').all();
   const byId = new Map(projects.map((p) => [p.id, { ...p, open: 0, needs: 0, routines: 0, coming: [] }]));
   for (const r of db.prepare(`SELECT x.project_id AS id, COUNT(*) AS open, SUM(t.status IN ('needs_you', 'review') AND NOT ${SNOOZED}) AS needs FROM task_projects x JOIN tasks t ON t.id = x.task_id WHERE t.status IN ${OPEN} AND ${notTest()} GROUP BY x.project_id`).all(nowMs)) {
     const p = byId.get(r.id);
@@ -446,7 +446,13 @@ export function overview(db, { nowMs = now(), line = [] } = {}) {
 export const projectReviewCount = (db) => db.prepare("SELECT COUNT(*) AS n FROM projects WHERE status = 'review'").get().n;
 
 export function getProjectBySlug(db, slug) {
-  return db.prepare('SELECT p.*, b.name AS brand_name, b.key AS brand_key, tg.slug AS brand_slug FROM projects p JOIN brands b ON b.id = p.brand_id LEFT JOIN tags tg ON tg.brand_id = b.id WHERE p.slug = ?').get(String(slug || '')) || null;
+  const read = (where, v) => db.prepare(`SELECT p.*, b.name AS brand_name, b.key AS brand_key, tg.slug AS brand_slug FROM projects p JOIN brands b ON b.id = p.brand_id LEFT JOIN tags tg ON tg.brand_id = b.id WHERE ${where}`).get(v) || null;
+  const s = String(slug || '');
+  const found = read('p.slug = ?', s);
+  if (found || !s) return found;
+  // An old name, so a link from before a rename still opens it.
+  const was = db.prepare("SELECT id, aliases FROM projects WHERE aliases != '[]'").all().find((p) => projectAliases(p).some((a) => slugify(a) === s));
+  return was ? read('p.id = ?', was.id) : null;
 }
 
 // Each brand's tag (for links back to the brand's tasks).

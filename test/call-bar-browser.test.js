@@ -294,6 +294,12 @@ for (const [name, device] of Object.entries(devices)) {
       for (const l of await inFrame.locator('a[href^="/projects"]').all()) if (await l.isVisible()) return l;
       return null;
     };
+    // On a task, its project's label opens the list with the way to it at the top.
+    const label = inFrame.locator('.task-tags [data-step="move"]:visible');
+    if (!(await proj()) && (await label.count())) {
+      await tap(label.first());
+      await inFrame.locator('.mi-m a[href^="/projects"]').waitFor({ timeout: 10000 });
+    }
     let pl = await proj();
     if (!pl) {
       await toOverview();

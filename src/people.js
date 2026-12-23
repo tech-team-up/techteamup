@@ -577,7 +577,7 @@ export function resolveWorker(db, s) {
   throw new Error(`No person or agent called "${v}". People: ${listPeople(db).map((x) => x.label).join(', ') || 'none'}. Agents: ${listAgents(db).map((x) => x.name).join(', ')}.`);
 }
 
-function workspaceRule(db, brandId) {
+export function workspaceRule(db, brandId) {
   return db.prepare('SELECT id, name, assign_to, default_owner_id, default_worker FROM brands WHERE id = ?').get(brandId);
 }
 

@@ -10,6 +10,7 @@ import { names } from './names.js';
 import { HOME_BRAND_RULE, isRoutineSource, NEEDS_MAX, openQuestionRule, OWN_WORKER_RULE, SETTLED_MAX, WAITING_ON_MAX, DONE_EXCEPT_MAX } from './tasks.js';
 import { brandAliases, brandTag, defaultBrand, findBrand, findTag, genericName, getTask, listTasks, SEARCH_MIN, normaliseStatus, parseTags, resolveTags, setTags, STATUSES, tagList, tagSet, TYPE_TAGS_SQL } from './db.js';
 import { fromAskBox, inAppChatVia, sameQuestion } from './chatcards.js';
+import { keepPersonSet, personSet } from './personset.js';
 import { fileType, findProject, listProjects, projectDate, projectOf, projectSet, splitTagNames } from './projects.js';
 import { addJob } from './cronsync.js';
 import { FUNCTIONS, listProcesses, mainWho, processLink, processRun, processSet, whoChoices } from './processes.js';
@@ -48,6 +49,33 @@ const wrap = (name, fn) => async (args, extra) => {
 };
 
 // A tool call's arguments for the log: short, and anything token-like masked.
+// A person's own choices on a task (its project, a tag put on or taken off) are left out of an
+// assistant's update; the rest of it still goes in. kept names what was left alone.
+function keepOnTask(db, ref, args) {
+  const t = getTask(db, ref);
+  if (!t) return { given: args, kept: [] };
+  const given = { ...args };
+  const kept = new Set();
+  if (personSet(db, 'task', t.id, 'project')) {
+    const same = given.project && findProject(db, given.project)?.id === projectOf(db, 'task', t.id)?.id;
+    if (given.project && !same) kept.add('its project');
+    delete given.project;
+  }
+  for (const k of ['add_tags', 'remove_tags']) {
+    if (given[k] == null) continue;
+    const list = (Array.isArray(given[k]) ? given[k] : String(given[k]).split(',')).map((x) => String(x).trim()).filter(Boolean);
+    given[k] = list.filter((n) => {
+      const g = findTag(db, n);
+      // A name that is no tag files the task into a project of that name.
+      if (!g && personSet(db, 'task', t.id, 'project')) return void kept.add('its project');
+      if (!g || !personSet(db, 'task', t.id, `tag:${g.id}`)) return true;
+      kept.add(`the tag ${g.name}`);
+      return false;
+    });
+  }
+  return { given, kept: [...kept] };
+}
+
 export function argsLine(args) {
   const clean = (x) => (typeof x === 'string' ? x.slice(0, 80).replace(/[A-Za-z0-9_-]{32,}/g, '[redacted]') : Array.isArray(x) ? x.slice(0, 10).map(clean) : x);
   return JSON.stringify(Object.fromEntries(Object.entries(args || {}).map(([k, x]) => [k, clean(x)])));
@@ -304,7 +332,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
   }, wrap('tags_list', (a, extra) => tagsByKind(db, { member: extra?.scope ? person(db, extra.scope.userId) : null, workspaces: extra?.common ? commonTeams(db) : extra?.scope && teamsOn(db) ? narrower(runTeams(db, extra.scope.userId, runAt(extra.scope)), extra.agent ? agentWorkspaces(db, extra.agent) : null) : extra?.agent ? agentWorkspaces(db, extra.agent) : null, only: teamsOn(db) })));
 
   server.registerTool('tag_set', {
-    description: `Manage a tag (you own the tags; ${names.owner} never edits them). Make a new one (name + kind), change its kind, rename it (rename_to) or fold a near-duplicate into another (merge_into: its tasks and routines move over), or give a brand its other names (aliases). A brand that is the home brand of tasks can't be merged or turned into another kind (their refs use it). References nothing uses any more disappear by themselves; brands and types of work stay.`,
+    description: `Manage a tag. You keep the tags tidy, and people also change them themselves: what a person set by hand (a name, an icon, a colour) is refused here and stays. Make a new one (name + kind), change its kind, rename it (rename_to) or fold a near-duplicate into another (merge_into: its tasks and routines move over), or give a brand its other names (aliases). A brand that is the home brand of tasks can't be merged or turned into another kind (their refs use it). References nothing uses any more disappear by themselves; brands and types of work stay.`,
     inputSchema: {
       name: z.string().describe('The tag (name, or a brand key)'),
       kind: z.enum(['brand', 'work', 'ref']).optional().describe('brand = a business (or Personal / Systems); work = a type of work. (ref is gone: clients, events and sites are projects; use project_set.)'),
@@ -316,6 +344,14 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
     },
   }, wrap('tag_set', (a) => {
     if (a.kind === 'ref') throw new Error(`Clients, events and sites are projects now, not tags: use project_set(name="${a.name}", brand=...).`);
+    const g = findTag(db, a.name);
+    if (g) {
+      const [kind, id] = g.brand_id ? ['workspace', g.brand_id] : ['tag', g.id];
+      keepPersonSet(db, [
+        ...(a.rename_to || a.merge_into || (a.kind && a.kind !== g.kind) ? [[kind, id, 'name', `the name ${g.name}`]] : []),
+        ...(a.icon != null || a.colour != null ? [[kind, id, 'look', `${g.name}'s icon and colour`]] : []),
+      ]);
+    }
     const r = tagSet(db, a);
     tasks.broadcast?.('tags');
     return r;
@@ -326,6 +362,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
   // Only the check's own signed-in browser (the owner's login, in the test view) drives it.
   const noToolRunOnTest = (ref) => {
     const t = getTask(db, ref);
+    if (t?.deleted_at) throw new Error(`${t.ref} was deleted by a person, so nothing more happens on it. Stop any work on it. Nothing was sent.`);
     if (t?.test) throw new Error(`${t.ref} is a test task (an automated check): it is hidden from ${names.owner}, so a tool call never puts the assistant to work on it. Only the check's own signed-in browser drives it. File real work as a normal task. Nothing was sent.`);
   };
   server.registerTool('task_create', {
@@ -437,7 +474,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
       const r = tasks.setPriority(a.ref, priority);
       if (!more()) return withEstimate(r);
     }
-    return withEstimate(tasks.update(a.ref, checkReview(db, rest)));
+    const { given, kept } = keepOnTask(db, a.ref, rest);
+    const r = tasks.update(a.ref, checkReview(db, given));
+    return withEstimate(kept.length ? { ...r, kept_as_set: `${kept.join(' and ')} stayed as a person set ${kept.length === 1 ? 'it' : 'them'} by hand; the rest of the update was applied.` } : r);
   }));
 
   server.registerTool('estimates_report', {
@@ -761,7 +800,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
   }, wrap('projects_list', (a) => listProjects(db, a).filter((p) => projectInView(findProject(db, p.slug)))));
 
   server.registerTool('project_set', {
-    description: `Make or change a project (you own them; ${names.owner} never maintains them, but may tell you to rename, merge or split one). ${names.owner} sees every project on its workspace's page with its one-line state, whether it needs them and its next date, so keep state current in plain words (e.g. "Waiting on Jordan for sheet access"). Ongoing (a client's monthly work, a site's SEO) or time-bound (an event, a launch: give ends_on). purpose = what it is for and who it is for, one or two plain sentences. When a time-bound project's work is done and nothing is scheduled for it, send it for review: status "review" with result; ${names.owner} approves it to Finished (you can't). An ongoing one ends only when ${names.owner} ends it. merge_into folds a duplicate into another (its tasks, routines and dates move). aliases = the other names it goes by: every site, company or client it covers, by name and web address, so tools that read by name (strategy_get, processes_list) find it by any of them.`,
+    description: `Make or change a project. You keep them current, and people also add, rename, move and archive them themselves: what a person set by hand (its name, its workspace) is refused here and stays. ${names.owner} sees every project on its workspace's page with its one-line state, whether it needs them and its next date, so keep state current in plain words (e.g. "Waiting on Jordan for sheet access"). Ongoing (a client's monthly work, a site's SEO) or time-bound (an event, a launch: give ends_on). purpose = what it is for and who it is for, one or two plain sentences. When a time-bound project's work is done and nothing is scheduled for it, send it for review: status "review" with result; ${names.owner} approves it to Finished (you can't). An ongoing one ends only when ${names.owner} ends it. merge_into folds a duplicate into another (its tasks, routines and dates move). aliases = the other names it goes by: every site, company or client it covers, by name and web address, so tools that read by name (strategy_get, processes_list) find it by any of them.`,
     inputSchema: {
       name: z.string().describe('The project (name or slug)'),
       brand: z.string().optional().describe(`Its brand, one of ${brandNames(db).join(', ')} (name or key). Needed to make a new one, or to move it.`),
@@ -776,6 +815,15 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
       aliases: tagsParam.optional().describe('The other names the project goes by: each site, company or client it covers, by its name and its web address (e.g. ["Riverside Bakery", "riversidebakery.co.uk"]), the whole list ([] clears). A name that is a brand\'s or another project\'s is refused.'),
     },
   }, wrap('project_set', (a) => {
+    const p = findProject(db, a.name, a.brand ? findBrand(db, a.brand)?.id : null) || findProject(db, a.name);
+    if (p) {
+      const to = a.brand ? findBrand(db, a.brand)?.id : null;
+      keepPersonSet(db, [
+        ...(a.rename_to || a.merge_into ? [['project', p.id, 'name', `the name ${p.name}`]] : []),
+        ...(a.merge_into || (to && to !== p.brand_id) ? [['project', p.id, 'workspace', `where ${p.name} goes`]] : []),
+      ]);
+      if (p.archived_at) throw new Error(`${p.name} was archived by a person, so it stays as it is. They can put it back from Account > Archived and deleted.`);
+    }
     const r = projectSet(db, a);
     if (r.sent_for_review) tasks.projectAlert?.(r);
     tasks.broadcast?.('projects');
