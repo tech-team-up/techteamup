@@ -54,7 +54,7 @@ for (const [w, h] of [[448, 998], [360, 640]]) test(`typing in the live browser 
   await page.route('https://www.browserbase.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>live view</p>' }));
   await page.goto(`${base}/t/${tk.ref}`, { waitUntil: 'networkidle' });
   await pageSettled(page);
-  if (await page.evaluate(() => document.querySelector('.task').classList.contains('drawer-open'))) await page.tap('.task > .drawer-close');
+  if (await page.evaluate(() => document.querySelector('.task').classList.contains('drawer-open'))) await page.tap('.drawer-foot > .drawer-close');
   await pageSettled(page);
   assert.equal(await onTop(page, '.task-top .drawer-bar'), 'ok', 'folded bar on screen');
   await page.tap('.lb-type input');
