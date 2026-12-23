@@ -9,6 +9,7 @@ import { holdCheckAt } from './pause.js';
 import { setupRuns } from './runs.js';
 import { setupLinkCodes, setupRunLinks } from './links.js';
 import { setupRunTasks } from './runtasks.js';
+import { setupTeams, teamsOn } from './teams.js';
 import { setupPeople, accountOwnerId, scopeFor } from './people.js';
 import { migrateQuiet } from './quiet.js';
 import { CONNECTIONS_SCHEMA } from './connections.js';
@@ -490,6 +491,9 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // The Ask box ask whose intake filed a task, as soon as task_create(ask=...) files it (ask.js).
   addColumn('asks', 'filed_ref', 'TEXT');
   // A reply in the Ask box: the ask whose answer it replies to (it runs in that ask's session).
+  // Teams on: the team chosen for an ask, and whether it is private (teams.js askPlace).
+  addColumn('asks', 'team_id', 'INTEGER');
+  addColumn('asks', 'own', 'INTEGER');
   addColumn('asks', 'parent_id', 'TEXT');
   // Shown on the Ask card while it waits for Claude (rate-limited).
   addColumn('asks', 'note', 'TEXT');
@@ -602,6 +606,7 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   setupRunTasks(db);
   // People, access, and each task's owner, worker and watchers (people.js).
   setupPeople(db);
+  setupTeams(db);
   // Each person's own settings: the account owner's old quiet hours move into theirs.
   migrateQuiet(db);
   // Connections to outside services and agents, keys sealed (connections.js).
@@ -823,6 +828,8 @@ function newBrandKey(db, name) {
 function createBrand(db, name) {
   const sort = db.prepare('SELECT COALESCE(MAX(sort), -1) + 1 AS s FROM brands').get().s;
   const info = db.prepare('INSERT INTO brands (key, name, sort) VALUES (?, ?, ?)').run(newBrandKey(db, name), name, sort);
+  // Teams on: a new workspace is a team nobody but the owners is in, until they put people in it.
+  if (teamsOn(db)) db.prepare('INSERT OR IGNORE INTO teams (brand_id) VALUES (?)').run(info.lastInsertRowid);
   return db.prepare('SELECT * FROM brands WHERE id = ?').get(info.lastInsertRowid);
 }
 

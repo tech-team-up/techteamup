@@ -1,0 +1,426 @@
+[
+ {
+  "name": "One small firm, no departments",
+  "teams": {
+   "company": {}
+  },
+  "people": {
+   "founder": {
+    "owner": 1,
+    "in": [
+     "company"
+    ]
+   },
+   "assistant": {
+    "in": [
+     "company"
+    ]
+   },
+   "helper": {
+    "in": [
+     "company"
+    ]
+   }
+  },
+  "expect": {
+   "assistant": [
+    "company"
+   ],
+   "helper": [
+    "company"
+   ]
+  }
+ },
+ {
+  "name": "Departments with teams inside",
+  "teams": {
+   "company": {
+    "share_down": 1
+   },
+   "finance": {
+    "parent": "company"
+   },
+   "payroll": {
+    "parent": "finance",
+    "entry": "hidden"
+   },
+   "sales": {
+    "parent": "company"
+   },
+   "sales-north": {
+    "parent": "sales",
+    "share_up": 1
+   }
+  },
+  "people": {
+   "md": {
+    "owner": 1,
+    "in": []
+   },
+   "fin-lead": {
+    "in": [
+     "finance"
+    ]
+   },
+   "pay-clerk": {
+    "in": [
+     "payroll"
+    ]
+   },
+   "sales-lead": {
+    "in": [
+     "sales"
+    ]
+   },
+   "north-rep": {
+    "in": [
+     "sales-north"
+    ]
+   },
+   "it-admin": {
+    "in": [
+     "company"
+    ],
+    "admin": 1
+   }
+  },
+  "expect": {
+   "fin-lead": [
+    "company",
+    "finance"
+   ],
+   "pay-clerk": [
+    "company",
+    "payroll"
+   ],
+   "sales-lead": [
+    "company",
+    "sales",
+    "sales-north"
+   ],
+   "north-rep": [
+    "company",
+    "sales-north"
+   ],
+   "it-admin": [
+    "company"
+   ]
+  }
+ },
+ {
+  "name": "Group of companies",
+  "teams": {
+   "group": {
+    "share_down": 1
+   },
+   "co-a": {
+    "parent": "group",
+    "share_down": 1
+   },
+   "co-a-ops": {
+    "parent": "co-a"
+   },
+   "co-b": {
+    "parent": "group"
+   },
+   "co-b-ops": {
+    "parent": "co-b",
+    "share_up": 1
+   }
+  },
+  "people": {
+   "owner-1": {
+    "owner": 1,
+    "in": [
+     "group"
+    ]
+   },
+   "owner-2": {
+    "owner": 1,
+    "in": [
+     "co-a"
+    ]
+   },
+   "a-ops": {
+    "in": [
+     "co-a-ops"
+    ]
+   },
+   "b-boss": {
+    "in": [
+     "co-b"
+    ]
+   },
+   "b-ops": {
+    "in": [
+     "co-b-ops"
+    ]
+   }
+  },
+  "expect": {
+   "a-ops": [
+    "group",
+    "co-a",
+    "co-a-ops"
+   ],
+   "b-boss": [
+    "group",
+    "co-b",
+    "co-b-ops"
+   ],
+   "b-ops": [
+    "group",
+    "co-b-ops"
+   ]
+  }
+ },
+ {
+  "name": "Branches with a shared service",
+  "teams": {
+   "firm": {},
+   "branch-1": {
+    "parent": "firm"
+   },
+   "branch-2": {
+    "parent": "firm"
+   },
+   "branch-3": {
+    "parent": "firm"
+   },
+   "rota-desk": {
+    "parent": "firm"
+   }
+  },
+  "shares": [
+   [
+    "branch-1",
+    "rota-desk"
+   ],
+   [
+    "branch-2",
+    "rota-desk"
+   ]
+  ],
+  "people": {
+   "boss": {
+    "owner": 1,
+    "in": []
+   },
+   "b1": {
+    "in": [
+     "branch-1"
+    ]
+   },
+   "b3": {
+    "in": [
+     "branch-3"
+    ]
+   },
+   "area-mgr": {
+    "in": [
+     "branch-1",
+     "branch-2"
+    ]
+   },
+   "rota": {
+    "in": [
+     "rota-desk"
+    ]
+   }
+  },
+  "expect": {
+   "b1": [
+    "branch-1"
+   ],
+   "b3": [
+    "branch-3"
+   ],
+   "area-mgr": [
+    "branch-1",
+    "branch-2"
+   ],
+   "rota": [
+    "branch-1",
+    "branch-2",
+    "rota-desk"
+   ]
+  }
+ },
+ {
+  "name": "Projects across disciplines",
+  "teams": {
+   "studio": {
+    "entry": "open"
+   },
+   "design": {
+    "parent": "studio"
+   },
+   "build": {
+    "parent": "studio"
+   },
+   "project-x": {
+    "parent": "studio"
+   },
+   "project-y": {
+    "parent": "studio",
+    "entry": "hidden",
+    "new_tasks": "private"
+   }
+  },
+  "shares": [
+   [
+    "design",
+    "project-x"
+   ]
+  ],
+  "people": {
+   "partner": {
+    "owner": 1,
+    "in": []
+   },
+   "designer": {
+    "in": [
+     "design",
+     "project-x",
+     "project-y"
+    ]
+   },
+   "builder": {
+    "in": [
+     "build",
+     "project-x"
+    ]
+   },
+   "newbie": {
+    "in": []
+   }
+  },
+  "expect": {
+   "designer": [
+    "studio",
+    "design",
+    "project-x",
+    "project-y"
+   ],
+   "builder": [
+    "studio",
+    "build",
+    "project-x",
+    "design"
+   ],
+   "newbie": [
+    "studio"
+   ]
+  }
+ },
+ {
+  "name": "Agency with clients and an outsider",
+  "teams": {
+   "agency": {
+    "entry": "open"
+   },
+   "client-1": {
+    "entry": "hidden"
+   },
+   "client-2": {
+    "entry": "hidden"
+   },
+   "books": {}
+  },
+  "shares": [
+   [
+    "client-2",
+    "books"
+   ]
+  ],
+  "people": {
+   "director": {
+    "owner": 1,
+    "in": []
+   },
+   "exec-1": {
+    "in": [
+     "client-1"
+    ]
+   },
+   "exec-2": {
+    "in": [
+     "client-2"
+    ]
+   },
+   "accountant": {
+    "in": [
+     "books"
+    ],
+    "outsider": 1
+   },
+   "bookkeeper": {
+    "in": [
+     "books"
+    ]
+   }
+  },
+  "expect": {
+   "exec-1": [
+    "agency",
+    "client-1"
+   ],
+   "exec-2": [
+    "agency",
+    "client-2"
+   ],
+   "accountant": [
+    "books"
+   ],
+   "bookkeeper": [
+    "agency",
+    "books",
+    "client-2"
+   ]
+  }
+ },
+ {
+  "name": "Owners kept out of one team's private tasks",
+  "teams": {
+   "charity": {
+    "owner_view": "all"
+   },
+   "concerns": {
+    "owner_view": "none",
+    "entry": "hidden",
+    "new_tasks": "private"
+   },
+   "trustees": {}
+  },
+  "people": {
+   "chair": {
+    "owner": 1,
+    "in": [
+     "trustees"
+    ]
+   },
+   "trustee-2": {
+    "owner": 1,
+    "in": []
+   },
+   "worker": {
+    "in": [
+     "charity"
+    ]
+   },
+   "listener": {
+    "in": [
+     "concerns"
+    ]
+   }
+  },
+  "expect": {
+   "worker": [
+    "charity"
+   ],
+   "listener": [
+    "concerns"
+   ]
+  }
+ }
+]

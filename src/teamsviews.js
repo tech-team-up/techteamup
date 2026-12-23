@@ -1,0 +1,185 @@
+// The teams screens (teams.js holds the rule): who can see a task, an owner opening a private one, the
+// team chosen in the Ask box, and Admin settings > Teams.
+import * as T from './teams.js';
+import { appClock, formatter } from './clock.js';
+import { listAgents, teamAgent } from './people.js';
+import { workspaceIcon } from './workspaces.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const n = (x, one, many = `${one}s`) => `${x} ${x === 1 ? one : many}`;
+const pp = (x) => n(x, 'person', 'people');
+const svg = (p) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const IC = {
+  lock: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
+  eye: svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>'),
+  down: svg('<path d="m7 10 5 5 5-5"/>'),
+  tick: svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+};
+const tile = (db, id) => workspaceIcon(db.prepare('SELECT key FROM brands WHERE id = ?').get(id)?.key);
+const peopleOf = (db) => db.prepare('SELECT id, name, email FROM users WHERE deleted_at IS NULL ORDER BY id').all().map((p) => ({ ...p, name: p.name || p.email.split('@')[0] }));
+const readers = (db, id, people = peopleOf(db)) => people.filter((p) => T.personReach(db, p.id).has(id));
+const accountOwner = (db) => db.prepare('SELECT owner_user_id AS id FROM accounts WHERE id = 1').get()?.id;
+const leadOf = (db, t) => t.owner_id ?? accountOwner(db);
+
+// --- Who can see a task ----------------------------------------------------------------------------
+export function seesBit(db, t, me) {
+  if (!me || !T.teamsOn(db)) return '';
+  const who = T.audience(db, t.id);
+  const people = peopleOf(db).filter((p) => who.includes(p.id));
+  const own = T.isPrivate(db, t.id);
+  const lead = leadOf(db, t);
+  const mine = lead === me.id;
+  const tm = T.team(db, t.brand_id);
+  const leadName = peopleOf(db).find((p) => p.id === lead)?.name || 'one person';
+  const label = own ? (people.length <= 1 ? (mine ? 'Private to you' : `Private to ${leadName}`) : `Private, seen by ${people.length}`) : `Seen by ${tm.name}, ${pp(people.length)}`;
+  const opens = own ? T.opensOf(db, t.id) : [];
+  const rule = { logged: "A company owner can open it only by giving a reason, and you'll be told.", all: 'Company owners can see it.', none: 'Nobody else can open it.' }[tm.owner_view];
+  return `<span class="tm-sees"><button type="button" class="tm-seesb" popovertarget="tm-sees-pop">${own ? IC.lock : IC.eye}<span>${esc(label)}</span>${IC.down}</button><div class="tm-pop" id="tm-sees-pop" popover><h2>Who can see this</h2>
+  <ul class="tm-names">${people.map((p) => `<li>${esc(p.name)}${p.id === me.id ? '<span>You</span>' : T.isOwner(db, p.id) ? '<span>Company owner</span>' : p.id === lead ? '<span>Lead</span>' : ''}</li>`).join('')}</ul>
+  ${opens.map((o) => `<p class="set-note">${esc(o.who)} opened it. Reason given: ${esc(o.reason)}</p>`).join('')}
+  ${own && mine ? `<p class="set-note">${rule}</p>` : ''}
+  ${mine ? `<form method="post" action="/t/${esc(t.ref)}/private"><input type="hidden" name="on" value="${own ? 0 : 1}"><button class="btn secondary">${own ? `Share with ${esc(tm.name)}` : 'Make it private'}</button></form>` : ''}</div></span>`;
+}
+
+// A private task a company owner may open by giving a reason. It says whose it is and which team it is
+// in, never what it is.
+export function lockedPage(db, t, { error = '' } = {}) {
+  const lead = peopleOf(db).find((p) => p.id === leadOf(db, t))?.name || 'one person';
+  return `<div class="widepage"><section class="set-card tm-locked"><span class="tm-lock">${IC.lock}</span><h1 class="headline">This task is private to ${esc(lead)}</h1><p>It's in ${esc(T.team(db, t.brand_id)?.name)}. You can open it because you're a company owner.</p>
+  ${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}<form method="post" action="/t/${esc(t.ref)}/open"><label>Your reason for opening it<textarea name="reason" rows="2" required maxlength="${T.REASON_MAX}"></textarea></label><p class="set-note">${esc(lead)} and the other owners will see this reason.</p><div class="set-acts"><button class="btn primary">Open the task</button><a class="btn secondary" href="/">Leave it closed</a></div></form></section></div>`;
+}
+
+// --- Choosing the team before sending ----------------------------------------------------------------
+const seenLine = (db, t, people) => (t.new_tasks === 'private' ? 'Only you, until you share it' : `${pp(readers(db, t.brand_id, people).length)} will see it`);
+export function askTeam(db, me) {
+  if (!me || !T.asksWho(db)) return '';
+  const mine = T.startsIn(db, me.id);
+  if (!mine.length) return '';
+  const people = peopleOf(db);
+  const one = mine.length === 1 ? mine[0] : null;
+  const row = (t) => `<label class="tm-to-o"><input type="radio" name="team" value="${t.brand_id}"${one ? ' checked' : ''}>${tile(db, t.brand_id)}<span><b>${esc(t.name)}</b><small>${seenLine(db, t, people)}</small></span><i>${IC.tick}</i></label>`;
+  return `<div class="tm-to"${one ? ' data-chosen' : ''}><button type="button" class="tm-tob" popovertarget="tm-to-pop"><span class="tm-to-l">${one ? `${tile(db, one.brand_id)}<b>${esc(one.name)}</b><small>${seenLine(db, one, people)}</small>` : '<b>Who is this for?</b>'}</span>${IC.down}</button>
+  <div class="tm-to-menu" id="tm-to-pop" popover role="group" aria-label="Who is this for"><h2 class="tm-to-h">Who is this for?</h2><div class="tm-to-list">${mine.map(row).join('')}</div><label class="tm-to-o tm-to-me"><input type="checkbox" name="private" value="1"><span class="tm-to-ic">${IC.lock}</span><span><b>Keep this one private</b><small>Filed in the team, but only you can see it</small></span><em class="tm-sw"></em></label></div></div>`;
+}
+// The Share page's choices of a team for a new ask: [{ id, name }].
+export const askTeams = (db, me) => (me && T.asksWho(db) ? T.startsIn(db, me.id).map((t) => ({ id: t.brand_id, name: t.name })) : []);
+
+// --- First time: how the company is set up ----------------------------------------------------------
+const pic = (rows) => {
+  const w = 132;
+  const y = [8, 38, 68].map((v) => v + (3 - rows.length) * 15);
+  const boxes = [];
+  const lines = [];
+  const at = (c, i) => {
+    const bw = c > 3 ? 24 : 30;
+    const gap = (w - c * bw) / (c + 1);
+    return { x: gap + i * (bw + gap), bw };
+  };
+  rows.forEach((c, r) => {
+    for (let i = 0; i < c; i++) {
+      const { x, bw } = at(c, i);
+      boxes.push(`<rect x="${x}" y="${y[r]}" width="${bw}" height="16" rx="4" class="l${r}"/>`);
+      if (!r) continue;
+      const up = at(rows[r - 1], Math.min(rows[r - 1] - 1, Math.floor((i * rows[r - 1]) / c)));
+      lines.push(`<path d="M${up.x + up.bw / 2} ${y[r - 1] + 16}V${y[r] - 7}H${x + bw / 2}V${y[r]}"/>`);
+    }
+  });
+  return `<svg class="tm-pic" viewBox="0 0 132 92" aria-hidden="true">${lines.join('')}${boxes.join('')}</svg>`;
+};
+const SHAPES = [['one', 'One team', 'Everyone works together', [1]], ['departments', 'Departments', 'Such as sales, finance and operations', [1, 3]], ['companies', 'Several companies', 'Each with its own departments', [1, 2, 4]], ['branches', 'Branches', 'Shops, depots or sites', [1, 4]], ['projects', 'Projects', 'People move between them', [1, 2]], ['clients', 'Clients', 'Each client kept apart', [3]]];
+function startPage(db, me) {
+  if (!me || me.role !== 'admin') return '';
+  const has = db.prepare("SELECT 1 FROM tasks WHERE status != 'chat' LIMIT 1").get();
+  const b = db.prepare('SELECT COUNT(*) AS n FROM brands').get().n;
+  const card = ([k, t, s, r], on) => `<label class="tm-startc"><input type="radio" name="start" value="${k}"${on ? ' checked' : ''}>${pic(r)}<b>${t}</b><span>${s}</span></label>`;
+  const cards = [...(has ? [card(['keep', 'What you have now', `Your ${n(b, 'workspace')} ${b === 1 ? 'becomes a team' : 'become teams'}`, [Math.min(b, 4)]], true)] : []), ...SHAPES.map((x) => card(x, !has && x[0] === 'departments'))];
+  return `<form class="tm-start" method="post" action="/admin/teams/start"><h2 class="tm-h">How is the company set up?</h2><p class="set-note">${has ? 'Everyone keeps seeing exactly what they see now. ' : ''}This adds a starting set of teams. You can rename, move or remove any of them.</p><div class="tm-starts">${cards.join('')}</div><div class="set-acts"><button class="btn primary">${has ? 'Use teams' : 'Create these teams'}</button>${has ? '' : '<button class="btn secondary" name="skip" value="1">Skip, I\'ll add my own</button>'}</div></form>`;
+}
+
+// --- Teams -----------------------------------------------------------------------------------------
+const radios = (name, cur, opts) => `<div class="tm-radios">${opts.map(([v, l, s]) => `<label class="tm-radio"><input type="radio" name="${name}" value="${v}"${String(cur) === String(v) ? ' checked' : ''}><span><b>${l}</b>${s ? `<small>${s}</small>` : ''}</span></label>`).join('')}</div>`;
+const opt = (v, l, cur) => `<option value="${esc(v)}"${String(cur) === String(v) ? ' selected' : ''}>${esc(l)}</option>`;
+
+export function teamsPage(db, { me = null, as = null, sel = null, view = '', draft = null } = {}) {
+  if (!T.teamsOn(db)) return startPage(db, me);
+  const all = T.allTeams(db);
+  const ids = new Set(all.map((t) => t.brand_id));
+  const people = peopleOf(db);
+  const kids = (p) => all.filter((t) => (ids.has(t.parent_id) ? t.parent_id : null) === p);
+  const own = !!me && T.isOwner(db, me.id);
+  const seg = [['', 'Structure'], ['people', 'Who sees what'], ...(own ? [['changes', 'Changes']] : [])];
+  const tabs = `<div class="tm-top"><nav class="tm-seg" aria-label="View">${seg.map(([k, l]) => `<a href="/admin/teams${k ? `?view=${k}` : ''}"${view === k ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</nav>${own && !view ? `<a class="btn secondary tm-add" href="/admin/teams?team=new#team">${IC.plus}Add a team</a>` : ''}</div>`;
+  if (view === 'people') return `<div class="tm-page">${tabs}${seePage(db, me, as, all, people, kids)}</div>`;
+  if (view === 'changes' && own) {
+    const at = (ms) => formatter('en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+    return `<div class="tm-page">${tabs}<section class="set-card"><ul class="tm-log">${T.teamLog(db, 200).map((l) => `<li><span>${esc(l.what)}</span><small>${esc([l.who, at(l.created_at)].filter(Boolean).join(', '))}</small></li>`).join('')}</ul></section></div>`;
+  }
+  const cur = sel === 'new' ? { brand_id: 'new', name: '', ...T.TEAM_DEFAULTS, ...(draft || {}) } : T.team(db, sel) ? { ...T.team(db, sel), ...(draft || {}) } : null;
+  const facts = (t) => [t.entry === 'open' ? 'Open to everyone' : t.entry === 'hidden' ? 'Hidden' : '', t.own_agent ? (teamAgent(db, t.brand_id) ? 'Own assistant' : 'Own assistant not set up') : ''].filter(Boolean);
+  const node = (t) => `<li><a class="tm-node" href="/admin/teams?team=${t.brand_id}#team"${cur?.brand_id === t.brand_id ? ' aria-current="true"' : ''}>${tile(db, t.brand_id)}<span class="tm-nm"><b>${esc(t.name)}</b><small>${[pp(T.peopleIn(db, t.brand_id).length), ...facts(t)].join(' · ')}</small></span></a>${kids(t.brand_id).length ? `<ul>${kids(t.brand_id).map(node).join('')}</ul>` : ''}</li>`;
+  return `<div class="tm-page${cur ? ' has-sel' : ''}">${tabs}<div class="tm-grid${cur ? ' has-sel' : ''}"><section class="set-card tm-tree" aria-label="Structure"><ul>${kids(null).map(node).join('')}</ul></section>${cur ? panel(db, cur, { all, people, kids, own }) : "<section class=\"set-card tm-empty\"><p>Choose a team to see who's in it and change its settings.</p></section>"}</div></div>`;
+}
+
+function panel(db, t, { all, people, kids, own }) {
+  const fresh = t.brand_id === 'new';
+  const inn = fresh ? [] : T.peopleIn(db, t.brand_id);
+  const parent = all.find((x) => x.brand_id === t.parent_id);
+  const under = fresh ? [] : kids(t.brand_id);
+  const shares = fresh ? [] : T.sharesOf(db, t.brand_id);
+  const see = fresh ? [] : readers(db, t.brand_id, people);
+  const priv = fresh || !own ? [] : db.prepare("SELECT x.ref, x.owner_id FROM private_tasks p CROSS JOIN tasks x ON x.id = p.task_id WHERE x.brand_id = ? AND x.status != 'done' ORDER BY x.updated_at DESC LIMIT 20").all(t.brand_id);
+  const b = fresh ? null : db.prepare('SELECT assign_to, default_owner_id, default_worker FROM brands WHERE id = ?').get(t.brand_id);
+  const why = (p) => (inn.includes(p.id) ? 'In the team' : T.isOwner(db, p.id) ? 'Company owner' : t.entry === 'open' ? 'Open to everyone' : `Through ${esc(all.find((x) => T.teamsOf(db, p.id).includes(x.brand_id) && T.teamReach(db, x.brand_id, all).has(t.brand_id))?.name || 'sharing')}`);
+  const count = shares.length + t.share_up + t.share_down;
+  const others = all.filter((x) => x.brand_id !== t.brand_id && x.brand_id !== t.parent_id && x.parent_id !== t.brand_id && (x.entry !== 'hidden' || own));
+  const block = fresh ? '' : T.removeBlock(db, t.brand_id);
+  const agents = listAgents(db).filter((a) => a.key !== 'main');
+  return `<form method="post" action="/admin/teams/${t.brand_id}" class="set-card tm-panel" id="team"><fieldset class="tm-all"${own ? '' : ' disabled'}><div class="tm-ph"><a class="tm-back" href="/admin/teams">← All teams</a><h2 class="tm-h">${fresh ? 'New team' : `${tile(db, t.brand_id)}${esc(t.name)}`}</h2>${own ? '' : '<p class="set-note">Only a company owner can change this.</p>'}</div>
+  <div class="tm-two"><label>Name<input name="name" value="${esc(t.name)}" maxlength="40" required autocomplete="off"></label><label>Part of<select name="parent_id">${opt('', 'Nothing, it stands alone', t.parent_id ?? '')}${all.filter((x) => x.brand_id !== t.brand_id).map((x) => opt(x.brand_id, x.name, t.parent_id)).join('')}</select></label></div>
+  <fieldset><legend>People in this team</legend><ul class="tm-people">${people.filter((p) => inn.includes(p.id)).map((p) => `<li><input type="hidden" name="people" value="${p.id}">${esc(p.name)}${own ? `<button type="button" data-out aria-label="Remove ${esc(p.name)}">×</button>` : ''}</li>`).join('')}${own ? `<li class="tm-addp"><select name="people" aria-label="Add someone"><option value="">Add someone</option>${people.filter((p) => !inn.includes(p.id)).map((p) => opt(p.id, p.name)).join('')}</select></li>` : ''}</ul></fieldset>
+  <fieldset><legend>Who can see this team's work</legend>${radios('entry', t.entry, [['closed', 'This team'], ['open', 'Everyone in the company'], ['hidden', 'This team, and hide it from other staff']])}
+    ${parent || under.length || others.length ? `<details class="tm-more"><summary>Share with other teams${count ? ` (${count})` : ''}${IC.down}</summary><div class="tm-checks">${parent ? `<label><input type="checkbox" name="share_up" value="1"${t.share_up ? ' checked' : ''}><span>${esc(parent.name)}<small>The team above</small></span></label>` : ''}${under.length ? `<label><input type="checkbox" name="share_down" value="1"${t.share_down ? ' checked' : ''}><span>Every team inside it<small>${under.map((x) => esc(x.name)).join(', ')}</small></span></label>` : ''}${others.map((x) => `<label><input type="checkbox" name="share_to" value="${x.brand_id}"${shares.includes(x.brand_id) ? ' checked' : ''}><span>${esc(x.name)}</span></label>`).join('')}</div></details>` : ''}
+    ${fresh ? '' : `<div class="tm-now"><b>${IC.eye}${pp(see.length)} can see it now</b><ul>${[...see].sort((x, y) => inn.includes(y.id) - inn.includes(x.id)).map((p) => `<li>${esc(p.name)}<span>${why(p)}</span></li>`).join('')}</ul></div>`}</fieldset>
+  <div class="tm-two"><fieldset><legend>New tasks start</legend>${radios('new_tasks', t.new_tasks, [['team', 'Shared with the team'], ['private', 'Private to whoever asks']])}</fieldset>
+  <fieldset><legend>Private tasks and company owners</legend>${radios('owner_view', t.owner_view, [['logged', 'Owners can open one with a reason'], ['all', 'Owners can see them all'], ['none', "Owners can't open them"]])}${priv.length && t.owner_view !== 'none' ? `<b class="tm-privh">${n(priv.length, 'private task')} here now</b><ul class="tm-priv">${priv.map((x) => `<li>${IC.lock}<span>${esc(people.find((p) => p.id === leadOf(db, x))?.name || '')}</span><a href="/t/${esc(x.ref)}">Open</a></li>`).join('')}</ul>` : ''}</fieldset></div>
+  <fieldset><legend>Who does its work</legend>${radios('own_agent', t.own_agent, [[0, 'The shared assistant'], [1, 'Its own assistant, walled off from every other team', 'Separate history, memory and keys. It needs its own AI sign-in and room on the server.']])}
+    ${fresh ? '' : `${t.own_agent && !teamAgent(db, t.brand_id) ? `<p class="set-msg set-err">Its assistant isn't set up yet, so its work waits. Add one in <a href="/admin/agents">Agents</a>, limit it to ${esc(t.name)} only, then choose it below.</p>` : ''}
+    <div class="tm-three"><label>New tasks go to<select name="assign_to">${[['agent', 'The assistant'], ['person', 'A person in the team'], ['both', 'Either, chosen each time']].map(([v, l]) => opt(v, l, b.assign_to || 'both')).join('')}</select></label>
+    <label>Done by, unless the task says<select name="default_worker">${opt('', 'The shared assistant', b.default_worker)}${agents.map((a) => opt(`agent:${a.id}`, a.name, b.default_worker)).join('')}${people.filter((p) => inn.includes(p.id)).map((p) => opt(`user:${p.id}`, p.name, b.default_worker)).join('')}</select></label>
+    <label>Led by, unless the task says<select name="default_owner">${opt('', 'Whoever asks', b.default_owner_id ?? '')}${people.map((p) => opt(p.id, p.name, b.default_owner_id ?? '')).join('')}</select></label></div>`}</fieldset>
+  <div class="set-acts tm-save"><button class="btn primary">${fresh ? 'Add the team' : 'Save changes'}</button>${fresh || !own ? '' : `<details class="tm-rm"><summary class="btn link danger">Remove this team</summary>${block ? `<p class="set-note">${esc(block)}</p>` : `<button class="btn secondary danger" formnovalidate formaction="/admin/teams/${t.brand_id}/remove">Yes, remove ${esc(t.name)}</button>`}</details>`}</div></fieldset></form>`;
+}
+
+function seePage(db, me, as, all, people, kids) {
+  const who = people.find((p) => p.id === as) || people.find((p) => !T.isOwner(db, p.id)) || people[0];
+  const reach = T.personReach(db, who.id, all);
+  const mine = T.teamsOf(db, who.id);
+  const own = T.isOwner(db, who.id);
+  const out = T.isOutside(db, who.id);
+  const names = mine.map((m) => all.find((t) => t.brand_id === m)?.name).filter(Boolean).join(', ');
+  const role = own ? 'Company owner' : out ? `From outside the company${names ? `, in ${names}` : ''}` : names || 'Not in a team yet';
+  const why = (t) => (mine.includes(t.brand_id) ? 'In this team' : own ? 'Company owner' : t.entry === 'open' && !out ? 'Open to everyone' : `Shared through ${all.find((x) => mine.includes(x.brand_id) && T.teamReach(db, x.brand_id, all).has(t.brand_id))?.name || 'another team'}`);
+  const node = (t) => {
+    const ok = reach.has(t.brand_id);
+    return `<li><div class="tm-node tm-st${ok ? '' : ' no'}">${tile(db, t.brand_id)}<span class="tm-nm"><b>${esc(t.name)}</b><small>${ok ? esc(why(t)) : t.entry === 'hidden' ? 'Hidden from them' : ''}</small></span><span class="tm-yn">${ok ? `${IC.tick}Can see` : "Can't see"}</span></div>${kids(t.brand_id).length ? `<ul>${kids(t.brand_id).map(node).join('')}</ul>` : ''}</li>`;
+  };
+  // Their tasks, named only as far as the person looking may read them.
+  const s = T.teamScope(db, who.id);
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM tasks t WHERE t.status != 'chat' AND ${s.sql}`).get(...s.args).n;
+  const rows = db.prepare(`SELECT t.id, t.title, t.brand_id FROM tasks t WHERE t.status != 'chat' AND ${s.sql} ORDER BY t.updated_at DESC LIMIT 50`).all(...s.args);
+  return `<div class="tm-grid tm-see"><section class="set-card tm-wholist" aria-label="People">${people.map((p) => `<a href="/admin/teams?view=people&as=${p.id}"${p.id === who.id ? ' aria-current="true"' : ''}>${esc(p.name)}</a>`).join('')}</section>
+  <form class="tm-whosel" method="get" action="/admin/teams"><input type="hidden" name="view" value="people"><label>Person<select name="as">${people.map((p) => opt(p.id, p.name, who.id)).join('')}</select></label><button class="btn secondary">Show</button></form>
+  <section class="set-card tm-tree tm-seet"><h2 class="tm-h">${esc(who.name)}<small>${esc(role)}</small></h2><ul>${kids(null).map(node).join('')}</ul></section>
+  <section class="set-card tm-tasks"><h2 class="tm-h">${total ? `All ${n(total, 'task')} they can open` : 'No tasks they can open'}</h2><ul>${rows.map((x) => (me && T.personSees(db, me.id, x.id) ? `<li>${tile(db, x.brand_id)}<span>${esc(x.title)}</span></li>` : `<li>${IC.lock}<span>A task you can't see</span></li>`)).join('')}</ul>${total > rows.length ? `<p class="set-note">The ${rows.length} most recent are shown.</p>` : ''}</section></div>`;
+}
+
+// A person's teams and standing, on their card in Admin settings > People.
+export function personTeams(db, p, me) {
+  const mine = T.teamsOf(db, p.id);
+  const st = T.standing(db, p.id) || '';
+  const own = !!me && T.isOwner(db, me.id);
+  return `<fieldset class="set-group"${own ? '' : ' disabled'}><legend>Teams they're in</legend><input type="hidden" name="teams_shown" value="1"><div class="ppl-checks">${T.allTeams(db).map((t) => `<label class="set-check"><input type="checkbox" name="team" value="${t.brand_id}"${mine.includes(t.brand_id) ? ' checked' : ''}><span>${esc(t.name)}</span></label>`).join('')}</div>
+  <label class="set-field">In the company<select name="standing">${opt('', 'Staff', st)}${opt('outside', 'From outside: sees only their teams', st)}${opt('owner', 'Company owner: sees all shared work and changes teams', st)}</select></label></fieldset>
+  <p class="set-note">${own ? `<a href="/admin/teams?view=people&as=${p.id}">See exactly what they can open</a>` : 'Only a company owner changes teams.'}</p>`;
+}

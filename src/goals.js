@@ -1,4 +1,6 @@
 import { brandInView } from './projectscope.js';
+import { scopeFor } from './people.js';
+import { viewer } from './viewer.js';
 import { appClock, localeDate } from './clock.js';
 // Goals and the scorecard: each workspace's strategy, top down, the way Dr Tamer Shahin,
 // EOS and OKRs lay it out. Values, vision and the strategy itself (its few choices) are words on the
@@ -285,8 +287,9 @@ export const goalLabel = (db, id) => (id == null ? null : id === UPKEEP ? UPKEEP
 
 // The open tasks and live routines of a workspace (its brand tag) that serve no goal yet.
 export function unlinkedWork(db, brandId) {
+  const see = scopeFor(db, viewer());
   const tasks = db.prepare(`SELECT t.ref, t.title, t.status FROM tasks t
-    WHERE t.brand_id = ? AND t.goal_id IS NULL AND t.status NOT IN ('done', 'chat') AND t.ref NOT LIKE 'RUN-%' AND t.ref NOT LIKE 'TEST-%' ORDER BY t.updated_at DESC`).all(brandId);
+    WHERE t.brand_id = ? AND t.goal_id IS NULL AND t.status NOT IN ('done', 'chat') AND t.ref NOT LIKE 'RUN-%' AND t.ref NOT LIKE 'TEST-%'${see ? ` AND ${see.sql}` : ''} ORDER BY t.updated_at DESC`).all(brandId, ...(see?.args || []));
   const routines = db.prepare(`SELECT tt.id, tt.name FROM task_types tt JOIN type_tags y ON y.type_id = tt.id JOIN tags tg ON tg.id = y.tag_id AND tg.kind = 'brand'
     WHERE tg.brand_id = ? AND tt.goal_id IS NULL AND tt.enabled = 1 GROUP BY tt.id ORDER BY tt.name`).all(brandId);
   return { tasks, routines };

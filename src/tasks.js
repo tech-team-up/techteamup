@@ -29,12 +29,13 @@ import { GROUP } from './strategy.js';
 import { answersText, cancelOpen, cleanQuestions, createSet, optionsRefusal, optionsRule, finishSet, itemAt, itemsOf, latestSet, moveTo, nextPos, openSet, recordItemAnswer, setForAgent, skipItem } from './questions.js';
 import { cutRunTasks } from './runtasks.js';
 import { heldNote, heldWait, holdWait } from './heldwait.js';
-import { accountOwnerId, addTaskMessage, findPerson, agentWorkspaces, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
+import { walledFrom, accountOwnerId, addTaskMessage, findPerson, agentWorkspaces, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
 import { viewer } from './viewer.js';
 import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantTap, SCOPES, useGrant } from './grants.js';
 import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeString, localeTime } from './clock.js';
-import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunRules, scopeOfRun } from './runscope.js';
+import { memoryPlace, ownersOnly, runTeams, setPrivate, team as teamRow, teamsOn } from './teams.js';
+import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunRules, teamRunRules, scopeOfRun } from './runscope.js';
 import { isNoAiAccount } from './aiready.js';
 import { limitedRunRules } from './agentscope.js';
 
@@ -794,14 +795,18 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const reach = agentWorkspaces(db, agent);
       // Checked last thing before the turn goes, whatever led here: a limited agent never takes work
       // from outside its workspaces.
+      // A team with its own agent never has its words given to another one, whatever led here.
+      if (teamsOn(db) && workerOf(db, nowTask).type === 'agent' && walledFrom(db, nowTask.brand_id, agent)) throw new Error(`${teamRow(db, nowTask.brand_id).name} has its own assistant, which isn't ready: a company owner connects it in Admin settings, Agents.`);
       if (reach && !isChat(nowTask) && !reach.has(nowTask.brand_id)) throw new Error(`${agent.name} is limited to other workspaces: hand the task to another agent.`);
       runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null }) : null;
-      const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${memberRunRules(runKey.token, member.label, names.owner)}` : ''}`;
+      const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${teamsOn(db) ? teamRunRules(db, runKey.token, member, task.id) : memberRunRules(runKey.token, member.label, names.owner)}` : ''}`;
       // Staff's work (a member's run, or a limited agent's) is given its workspaces' working rules, never
       // the owner's strategy, goals or figures, nor the whole group's.
-      const theirs = member ? visibleWorkspaces(db, member) : null;
-      const inReach = (list) => (member || reach ? forStaff(list, reach && theirs ? new Set([...reach].filter((id) => theirs.has(id))) : reach || theirs) : list);
-      const goalOf = (id) => (id && (member || reach) && !(reach || theirs)?.has(db.prepare('SELECT brand_id FROM goals WHERE id = ?').get(id)?.brand_id) ? null : id);
+      // With teams on that goes for everyone, unless only company owners read the task.
+      const whole = !reach && !!member && teamsOn(db) && ownersOnly(db, member.id, task.id);
+      const theirs = member ? (teamsOn(db) ? runTeams(db, member.id, task.id) : visibleWorkspaces(db, member)) : null;
+      const inReach = (list) => ((member || reach) && !whole ? forStaff(list, reach && theirs ? new Set([...reach].filter((id) => theirs.has(id))) : reach || theirs) : list);
+      const goalOf = (id) => (id && (member || reach) && !whole && !(reach || theirs)?.has(db.prepare('SELECT brand_id FROM goals WHERE id = ?').get(id)?.brand_id) ? null : id);
       // A keyed start's request is written down just before it goes (run_sent): after an app restart
       // the same key goes with exactly the same request, because Hermes refuses a changed one (409).
       // A member's run is never replayed: its rules carry a run key that a restart ends (runscope.js),
@@ -810,7 +815,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         const again = !runKey && idem && sent?.key === idem && sent.sessionId === sessionId && typeof sent.instructions === 'string' ? sent : null;
         const words = again && again.input !== undefined ? again.input : input;
         const instructions = again ? again.instructions : runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: inReach(strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP })), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, goalOf((getTaskById(db, task.id) || task).goal_id ?? null)), hold: workHold(db), estimateHint: hintOf() }) + memberRules + note;
-        const writer = again ? again.author ?? null : author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
+        const writer = again ? again.author ?? null : (member && !appWritten(kind) && author !== APP_AUTHOR && memoryPlace(db, member.id, task.id)) || author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
         if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(runKey ? {} : { instructions }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
         return adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input: words, sessionId, instructions, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
       };
@@ -1702,7 +1707,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // Answers as soon as the task is saved: its Hermes session (id chosen here) and first run start
   // in the background, written down first (session_pending, start_pending) so a restart finishes
   // them (resume). ask = the Ask box ask whose intake is filing this: the ask shows the task at once.
-  async function create({ brand, tags, project, title, brief, task_type, request, notify = true, start = true, ask = null, priority = 'normal', test = false, owner = null, worker = null, watchers = null, by = null, caller = null }) {
+  async function create({ brand, tags, project, title, brief, task_type, request, notify = true, start = true, ask = null, priority = 'normal', test = false, owner = null, worker = null, watchers = null, by = null, caller = null, isPrivate = null }) {
     // Check everything before a ref is allocated, so a failed create never uses one up.
     const b = findBrand(db, brand);
     if (!b) throw unknownBrand(db, brand);
@@ -1749,6 +1754,8 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       const info = db.prepare('INSERT INTO tasks (ref, brand_id, task_type_id, title, brief, request, status, session_id, session_pending, start_pending, notify, priority, test, owner_id, worker, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(r, b.id, typeId, short, fullBrief, String(request || '').trim(), 'working', sessionId, starting ? 1 : 0, notify === false || test ? 0 : 1, prio, test ? 1 : 0, roles.owner_id, roles.worker, now(), now());
       addTags(db, 'task', info.lastInsertRowid, all);
+      // A team's own setting, unless the person chose when they asked.
+      if (teamsOn(db) && (isPrivate ?? teamRow(db, b.id)?.new_tasks === 'private')) setPrivate(db, info.lastInsertRowid, true, by?.id ?? roles.owner_id ?? accountOwnerId(db));
       for (const p of watchList) if (p.id !== (roles.owner_id ?? accountOwnerId(db))) db.prepare('INSERT OR IGNORE INTO task_watchers (task_id, user_id, created_at) VALUES (?, ?, ?)').run(info.lastInsertRowid, p.id, now());
       fileTask(db, info.lastInsertRowid, b.id, projectName);
       if (typeId) fileType(db, typeId, projectName || null);
@@ -4110,9 +4117,9 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // (no AI account, or the intake failed), so nothing typed is ever lost. It goes in the asker's
   // first workspace (a member's: one they see), titled from their words; the agent can re-file it
   // properly in its first turn. noAi: it waits for an account instead of starting.
-  async function fileAsk({ text = '', userId = null, askId = null, noAi = false, start = true, extra = '' }) {
+  async function fileAsk({ text = '', userId = null, place = null, askId = null, noAi = false, start = true, extra = '' }) {
     const member = memberOf(db, userId);
-    const b = homeWorkspace(member);
+    const b = place ? db.prepare('SELECT * FROM brands WHERE id = ?').get(place.team) : homeWorkspace(member);
     const words = String(text || '').replace(/\s+/g, ' ').trim();
     const title = words ? (words.length > 80 ? `${words.slice(0, 79).trimEnd()}…` : words) : 'Files from the Ask box';
     const who = member ? member.label : names.owner;
@@ -4122,7 +4129,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       String(text || '').trim(),
       extra,
     ].filter((x, i) => i < 2 || x).join('\n');
-    const out = await create({ brand: b.name, title, brief, request: words, start: start && !noAi, ask: askId, ...(member ? { owner: String(member.id) } : {}) });
+    const out = await create({ brand: b.name, title, brief, request: words, start: start && !noAi, ask: askId, ...(place ? { isPrivate: place.own } : {}), ...(member ? { owner: String(member.id) } : {}) });
     if (noAi) aiWait(getTask(db, out.ref), 'start');
     return out.ref;
   }

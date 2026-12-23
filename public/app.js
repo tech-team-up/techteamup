@@ -1397,10 +1397,10 @@ if (ask) {
     c.state = 'sending';
     render(c);
     try {
-      const r = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text: c.text, files: c.fileIds, ...(c.replyTo ? { reply_to: c.replyTo } : {}) }) });
+      const r = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text: c.text, files: c.fileIds, ...(c.team ? { team: c.team, ...(c.own ? { private: true } : {}) } : {}), ...(c.replyTo ? { reply_to: c.replyTo } : {}) }) });
       const d = await r.json();
       // A reply refused for a reason worth reading (its answer has gone, or the last reply is still going).
-      if (r.status === 404 || r.status === 409) c.error = d.error;
+      if ([400, 403, 404, 409].includes(r.status)) c.error = d.error;
       if (!r.ok) throw new Error(d.error);
       if (c.cancelled) return withdraw(Object.assign(c, { id: d.id }));
       Object.assign(c, { id: d.id, state: 'waiting', started: Date.now() });
@@ -1448,6 +1448,11 @@ if (ask) {
   const wrap = ask.closest('.ask-wrap');
   if (wrap) new ResizeObserver(() => document.documentElement.style.setProperty('--ask-h', `${Math.ceil(wrap.offsetHeight)}px`)).observe(wrap);
 
+  // Teams on: who this ask is for, as chosen in the box (teams.js asks before anything is sent).
+  const teamPicked = () => {
+    const t = Number(ask.querySelector('input[name=team]:checked')?.value) || null;
+    return t ? { team: t, ...(ask.querySelector('.tm-to-me input')?.checked ? { private: true } : {}) } : {};
+  };
   const composer = initComposer(ask, {
     draftKey: 'draft:ask',
     dropZone: ask.closest('.col-list') || ask,
@@ -1455,14 +1460,14 @@ if (ask) {
     // Send later: held on the server (any device sees it) until its time, as a card above the box.
     onLater: async (text, files, at) => {
       if (replyTarget) throw new Error('Send this reply now, or leave reply mode to schedule a new request.');
-      const { ok, d } = await laterPost('/later', { kind: 'ask', text, files: fileRefs(files), at });
+      const { ok, d } = await laterPost('/later', { kind: 'ask', text, files: fileRefs(files), at, ...teamPicked() });
       if (!ok) throw new Error(d.error || 'Could not hold it. Try again.');
       showLater(d.item);
     },
     onSend: (text, files) => {
       const to = replyTarget && cards.includes(replyTarget) ? replyTarget : null;
       replyTo(null);
-      send(addCard({ text, label: fileLabel(files), files, fileIds: files.map((f) => f.id), state: 'sending', ...(to ? { replyTo: to.id, thread: to.thread } : {}) }));
+      send(addCard({ text, label: fileLabel(files), files, fileIds: files.map((f) => f.id), state: 'sending', ...(to ? {} : ((t) => ({ team: t.team, own: t.private }))(teamPicked())), ...(to ? { replyTo: to.id, thread: to.thread } : {}) }));
     },
   });
   toBar?.querySelector('.ask-to-x')?.addEventListener('click', () => {

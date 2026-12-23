@@ -14,10 +14,12 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { cleanTagName, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
+import { askPlace, asksWho, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setStanding, startTeams, allTeams, peopleIn, team as teamRow } from './teams.js';
+import { askTeam, askTeams, lockedPage, personTeams, seesBit, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
 import { createHelp, DEFAULT_RELAY } from './help.js';
 import { checkRuns, createWorkers } from './workers.js';
@@ -522,7 +524,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   const MEMBER_ROUTES = [
     ['GET', /^\/$/], ['GET', /^\/inbox$/], ['GET', /^\/live-list$/], ['GET', /^\/events$/], ['GET', /^\/api\/tab$/],
     ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial|calls\/[^/]+|\d+\/calls\/[^/]+))?$/],
-    ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
+    ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status|private|open)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
     ['PUT', /^\/t\/[^/]+\/upload$/], ['DELETE', /^\/uploads\/[^/]+$/],
     ['GET', /^\/files\/(meta|[^/]+(\/(thumb|pages|page\/\d+))?)$/],
     ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
@@ -609,6 +611,24 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // login page and installed app need to load.
   if (auth) {
     app.use(auth.middleware);
+    // With teams on, an admin who isn't a company owner runs the settings, and everywhere else sees what
+    // any person in their teams sees.
+    app.use((req, res, next) => {
+      if (req.user?.role === 'admin' && teamsOn(db) && !companyOwner(db, req.user.id)) {
+        req.user = { ...req.user, runsSettings: true, role: /^\/(admin|people|setup)(\/|$)/i.test(req.path) ? 'admin' : 'member' };
+      }
+      next();
+    });
+    // Settings that would let whoever runs the app reach what a team keeps to itself (the agents and their
+    // keys, the app's own email, which carries sign-in links) are a company owner's to change.
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD' && req.user?.runsSettings && /^\/(admin\/(agents|keys|ai-accounts|connections|teams)|setup)(\/|$)/i.test(req.path)) return refuse(req, res, 'Only a company owner can change this.');
+      if (req.user && teamsOn(db)) {
+        const who = req.user;
+        req.user = { ...who, teams: { ask: () => askTeam(db, who), choices: () => askTeams(db, who) } };
+      }
+      next();
+    });
     // Who is looking, for every list, count and badge in this request (viewer.js).
     app.use((req, res, next) => withViewer(req.user || null, next));
     // A member who may use one agent of several: the app names that agent for them (the Ask box goes to it).
@@ -626,9 +646,14 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     });
     // Any task by its ref: a member sees only the ones they may (people.js canSee).
     app.param('ref', (req, res, next, ref) => {
-      if (req.user?.role !== 'member') return next();
+      if (req.user?.role !== 'member' && !(req.user && teamsOn(db))) return next();
       const t = getTask(db, ref);
       if (t && canSee(db, req.user, t)) return next();
+      // A company owner may open someone's private task by giving a reason (the page asks for it).
+      if (t && req.user && teamsOn(db) && mayOpenPrivate(db, req.user.id, t.id) && ((req.method === 'POST' && /\/open$/.test(req.path)) || (req.method === 'GET' && req.path === `/t/${req.params.ref}` && req.accepts(['html', 'json']) === 'html'))) {
+        req.lockedTask = t;
+        return next();
+      }
       if (req.method === 'GET' && req.accepts(['html', 'json']) === 'html') return missing(res, `No task ${ref}.`);
       return res.status(404).json({ error: `No task ${ref}.` });
     });
@@ -1492,12 +1517,13 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (task.status === 'chat') return null;
     const p = taskPeople(db, task);
     const all = listPeople(db);
-    if (all.length < 2 && !p.watchers.length && !severalAgents(db)) return null;
+    if (all.length < 2 && !p.watchers.length && !severalAgents(db) && !(viewer() && teamsOn(db))) return null;
     const me = viewer();
     const myId = me?.id ?? accountOwnerId(db);
     return {
       ...p,
       me: myId,
+      sees: seesBit(db, task, me),
       canChange: !me || isAdmin(me) || p.owner?.id === me.id,
       watching: p.watchers.some((w) => w.id === myId),
       isOwner: p.owner?.id === myId,
@@ -1595,6 +1621,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   }
 
   app.get('/t/:ref', async (req, res) => {
+    if (req.lockedTask) return page(res, { title: 'Private task', page: 'wide', active: 'tasks', wide: lockedPage(db, req.lockedTask) });
     const task = getTask(db, req.params.ref);
     if (!task) return missing(res, `No task ${req.params.ref}.`);
     const active = activeTags(req.query.tags);
@@ -2283,7 +2310,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       if (!a) return false;
       if (isLimited(a)) return f.task_id != null && agentCanSee(db, a, getTaskById(db, f.task_id));
     }
-    if (isAdmin(req.user)) return true;
+    if (isAdmin(req.user) && !(req.user && teamsOn(db))) return true;
     if (f.source === 'upload' && f.uploaded_by != null && f.uploaded_by === req.user.id) return true;
     const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
     return !!t && canSee(db, req.user, t);
@@ -2497,16 +2524,18 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   });
   app.get('/account-deleted', (req, res) => res.type('html').send(v.accountDeletedPage()));
 
+  // Who an ask is for (teams on): the team, and private or not when the person said.
+  const teamAsked = (b) => ({ team: b?.team ?? null, own: b?.private == null || b.private === '' ? null : b.private === true || String(b.private) === '1' });
   app.post('/ask', express.urlencoded({ extended: false }), express.json(), (req, res) => {
     if (!ask) return res.status(503).json({ error: 'Ask is not available' });
     // The Ask box goes to the main agent, or for a member who may not use it to an agent they may use
     // (ask.js askAgent); a member allowed none can't use it. What it files is theirs.
-    if (req.user && !mayUseAgent(db, req.user, mainAgent(db).id) && !readyAgents(db, req.user).length) return res.status(403).json({ error: `You can't use ${mainAgent(db).name}: an admin can allow it on the People page.` });
+    if (req.user && !teamsOn(db) && !mayUseAgent(db, req.user, mainAgent(db).id) && !readyAgents(db, req.user).length) return res.status(403).json({ error: `You can't use ${mainAgent(db).name}: an admin can allow it on the People page.` });
     try {
       const ids = ownUploads(req, Array.isArray(req.body.files) ? req.body.files.filter((x) => typeof x === 'string').slice(0, 20) : []);
       const replyTo = typeof req.body.reply_to === 'string' && req.body.reply_to ? req.body.reply_to : null;
       if (replyTo && member() && db.prepare('SELECT user_id FROM asks WHERE id = ?').get(replyTo)?.user_id !== viewerId()) return res.status(404).json({ error: 'That answer can no longer be replied to. Ask again in the box.' });
-      res.json({ id: ask.start(req.body.text, { files: ids, replyTo, userId: req.user?.id ?? null }) });
+      res.json({ id: ask.start(req.body.text, { files: ids, replyTo, userId: req.user?.id ?? null, ...teamAsked(req.body) }) });
     } catch (e) {
       res.status(e.status || 400).json({ error: e.message });
     }
@@ -2549,7 +2578,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (!later) return res.status(503).json({ error: 'Send later is not available' });
     try {
       const b = req.body || {};
-      const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: b.files, at: b.at });
+      const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: b.files, at: b.at, userId: req.user?.id ?? null, place: b.kind !== 'message' && req.user && asksWho(db) ? askPlace(db, req.user.id, teamAsked(b)) : null });
       const t = item.ref ? getTask(db, item.ref) : null;
       res.json({ item, ...(t ? { later: v.laterHtml(later.forTask(t.id)) } : {}) });
     } catch (e) {
@@ -2932,6 +2961,27 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // --- People ---------------------------------------------------------------------------
   // Owner, worker and watchers on a task. Its owner or an admin changes who owns and works it and
   // who watches; anyone who can see it may watch it themselves (watch=1 / watch=0).
+  // Who sees a task is its lead's to change: private to them, or shared with its team.
+  app.post('/t/:ref/private', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+    const t = getTask(db, req.params.ref);
+    if (!t || !req.user || !teamsOn(db)) return refuse(req, res, 'Not available here.', 404);
+    if (ownerIdOf(db, t) !== req.user.id) return refuse(req, res, 'Only the person leading a task changes who sees it.');
+    setPrivate(db, t.id, String(req.body?.on) === '1', req.user.id);
+    tasks.broadcast?.('task');
+    if (wantsJsonOf(req)) return res.json({ ok: true });
+    res.redirect(303, `/t/${t.ref}`);
+  });
+  // A company owner opening someone's private task: the reason is kept, and its lead is told.
+  app.post('/t/:ref/open', express.urlencoded({ extended: false }), (req, res) => {
+    if (!req.lockedTask) return refuse(req, res, "This task can't be opened.");
+    try {
+      const why = openPrivate(db, req.user.id, req.lockedTask.id, req.body?.reason);
+      notifier?.privateOpened?.(getTaskById(db, req.lockedTask.id), { by: req.user.id, why })?.catch?.((e) => log.error(`private task opened: ${e.message}`));
+      res.redirect(303, `/t/${req.lockedTask.ref}`);
+    } catch (e) {
+      res.status(e.status || 400).type('html').send(v.layout({ nav: nav(), title: 'Private task', page: 'wide', wide: lockedPage(db, req.lockedTask, { error: e.message }) }));
+    }
+  });
   app.post('/t/:ref/people', express.urlencoded({ extended: false }), express.json(), (req, res) => {
     const task = getTask(db, req.params.ref);
     if (!task) return missing(res, `No task ${req.params.ref}.`);
@@ -2976,7 +3026,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   const peoplePage = (res, { error = '', added = null, sent = null } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
     const processes = db.prepare('SELECT id, name, function FROM processes WHERE parent_id IS NULL ORDER BY function, pos, name').all();
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, added, mailOn: !!mailer?.on, sent })) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ teams: viewer() && teamsOn(db) ? (p) => personTeams(db, p, viewer()) : null, people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, added, mailOn: !!mailer?.on, sent })) });
   };
   const newTasksPage = (res, { error = '' } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
@@ -2987,7 +3037,61 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   // Admin settings: one place with tabs. People keeps its old address as a redirect.
   app.get('/admin', (req, res) => adminOnly(req, res) || res.redirect(302, '/admin/people'));
   app.get('/admin/people', (req, res) => adminOnly(req, res) || peoplePage(res, { sent: Number(req.query.sent) || null }));
-  app.get('/admin/new-tasks', (req, res) => adminOnly(req, res) || newTasksPage(res));
+  // Teams: who sees what (teams.js holds the rule, teamsviews.js the screens).
+  const teamsScreen = (req, res, o = {}, msg = {}) => page(res, { title: 'Teams', page: 'wide', active: 'admin', wide: v.adminShell('teams', teamsPage(db, { me: req.user, ...o }), msg) });
+  app.get('/admin/teams', (req, res) => {
+    if (adminOnly(req, res)) return;
+    const q = req.query;
+    teamsScreen(req, res, { as: Number(q.as) || null, sel: q.team === 'new' ? 'new' : Number(q.team) || null, view: ['people', 'changes'].includes(q.view) ? q.view : '' }, { ok: q.saved ? 'Saved.' : q.removed ? 'Removed.' : '' });
+  });
+  const teamForm = (req, res, fn, draft = null) => {
+    if (adminOnly(req, res)) return;
+    if (!req.user) return refuse(req, res, 'Sign in first.');
+    try {
+      const to = db.transaction(() => fn(req.body || {}))();
+      tasks.changed?.();
+      tasks.broadcast?.('tags');
+      res.redirect(303, to);
+    } catch (e) {
+      res.status(e.status || 400);
+      teamsScreen(req, res, draft ? draft(req.body || {}) : {}, { error: e.message });
+    }
+  };
+  const teamForms = express.urlencoded({ extended: false });
+  app.post('/admin/teams/start', teamForms, (req, res) => teamForm(req, res, (b) => {
+    if (teamsOn(db)) return '/admin/teams';
+    startTeams(db, b.skip ? 'keep' : String(b.start || ''), (name) => {
+      const t = findTag(db, name);
+      return ensureTag(db, t && t.kind !== 'brand' ? `${name} team` : name, 'brand').brand_id;
+    }, req.user.id);
+    return '/admin/teams';
+  }));
+  app.post('/admin/teams/:id/remove', teamForms, (req, res) => teamForm(req, res, () => {
+    removeTeam(db, Number(req.params.id), req.user.id);
+    return '/admin/teams?removed=1';
+  }, () => ({ sel: Number(req.params.id) })));
+  app.post('/admin/teams/:id', teamForms, (req, res) => teamForm(req, res, (b) => {
+    mustBeOwner(db, req.user.id);
+    if (!teamsOn(db)) throw new Error('Switch teams on first.');
+    const name = cleanTagName(b.name);
+    if (!name) throw new Error('Give the team a name.');
+    const fresh = req.params.id === 'new';
+    let id = Number(req.params.id);
+    if (fresh) {
+      if (findTag(db, name)) throw new Error(`There is already something called ${name}. Choose another name.`);
+      id = ensureTag(db, name, 'brand').brand_id;
+    } else {
+      const old = teamRow(db, id);
+      if (!old) throw Object.assign(new Error('That team has gone.'), { status: 404 });
+      if (name !== old.name) tagSet(db, { name: old.name, rename_to: name });
+    }
+    saveTeam(db, id, { parent_id: b.parent_id || null, entry: b.entry, new_tasks: b.new_tasks, owner_view: b.owner_view, own_agent: b.own_agent, share_up: b.share_up ? 1 : 0, share_down: b.share_down ? 1 : 0 }, req.user.id);
+    setPeople(db, id, list(b.people), req.user.id);
+    setShares(db, id, list(b.share_to), req.user.id);
+    if (!fresh) saveWorkspaceRule(db, id, { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: b.default_worker || '' });
+    return `/admin/teams?team=${id}&saved=1#team`;
+  }, (b) => ({ sel: req.params.id === 'new' ? 'new' : Number(req.params.id), draft: { name: String(b.name || '') } })));
+  app.get('/admin/new-tasks', (req, res) => adminOnly(req, res) || (teamsOn(db) ? res.redirect(302, '/admin/teams') : newTasksPage(res)));
   // How well task estimates have matched what happened (estimates.js report).
   app.get('/admin/estimates', (req, res) => adminOnly(req, res) || page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('estimates', v.estimatesPage(tasks.estimates.report({ days: [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30 }))) }));
   const generalPage = (res, { error = '', ok = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('general', v.generalPage({ clock: appClock, zones: zoneList(), memberGb: getMeta(db, 'upload_cap_member_gb') ?? String(DEFAULT_MEMBER_UPLOAD_GB) }), { error, ok }) });
@@ -3031,11 +3135,29 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     }
   });
   const list = (x) => [].concat(x ?? []).map(String).filter(Boolean);
+  // With teams on, whoever runs the settings can't change an owner's login: it would be a way to become one.
+  const ownersOnlyFor = (req, id) => {
+    if (teamsOn(db) && companyOwner(db, id)) mustBeOwner(db, req.user?.id);
+  };
   app.post('/people/:id', express.urlencoded({ extended: false }), (req, res) => {
     if (adminOnly(req, res)) return;
     try {
       const b = req.body || {};
-      savePerson(db, Number(req.params.id), { name: b.name, role: b.role, access: { workspace: list(b.workspace), process: list(b.process), function: list(b.function) }, agents: list(b.agent).map(Number) });
+      const id = Number(req.params.id);
+      if (teamsOn(db)) {
+        ownersOnlyFor(req, id);
+        db.transaction(() => {
+          savePerson(db, id, { name: b.name, role: b.role });
+          if (!b.teams_shown || !companyOwner(db, req.user?.id)) return;
+          setStanding(db, id, String(b.standing || '') || null, req.user.id);
+          const want = list(b.team).map(Number);
+          for (const t of allTeams(db)) {
+            const inn = peopleIn(db, t.brand_id);
+            if (want.includes(t.brand_id) !== inn.includes(id)) setPeople(db, t.brand_id, want.includes(t.brand_id) ? [...inn, id] : inn.filter((u) => u !== id), req.user.id);
+          }
+        })();
+        tasks.changed?.();
+      } else savePerson(db, id, { name: b.name, role: b.role, access: { workspace: list(b.workspace), process: list(b.process), function: list(b.function) }, agents: list(b.agent).map(Number) });
       res.redirect(303, `/admin/people#p${Number(req.params.id)}`);
     } catch (e) {
       res.status(400);
@@ -3045,7 +3167,10 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   app.post('/people/:id/password', express.urlencoded({ extended: false }), async (req, res) => {
     if (adminOnly(req, res)) return;
     try {
+      // Knowing someone's password is reading as them, so with teams on it is an owner's to set, and recorded.
+      if (teamsOn(db) && Number(req.params.id) !== req.user?.id) mustBeOwner(db, req.user?.id);
       await setPassword(db, Number(req.params.id), req.body?.password);
+      if (Number(req.params.id) !== req.user?.id) recordPerson(db, Number(req.params.id), 'was given a new password', req.user?.id);
       res.redirect(303, `/admin/people#p${Number(req.params.id)}`);
     } catch (e) {
       res.status(400);
@@ -3068,6 +3193,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (adminOnly(req, res)) return;
     try {
       if (Number(req.params.id) === req.user?.id) throw new Error('You cannot remove yourself.');
+      ownersOnlyFor(req, Number(req.params.id));
+      recordPerson(db, Number(req.params.id), 'was removed, and the tasks they led passed to the account owner', req.user?.id);
       removePerson(db, Number(req.params.id));
       tasks.changed?.();
       res.redirect(303, '/admin/people');
@@ -3706,13 +3833,15 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
 
   // A member's search finds only the tasks they may see: no projects, processes, routines or pages.
   function mineOnly(out) {
-    if (!member()) return out;
+    const teams = !!viewer() && teamsOn(db);
+    if (!member() && !teams) return out;
     const ok = (r) => {
       if (r.kind === 'ask') return db.prepare('SELECT user_id FROM asks WHERE id = ?').get(String(r.ask))?.user_id === viewerId();
       const t = r.ref && getTask(db, r.ref);
+      if (!r.ref && !member()) return true; // an owner's projects, processes, routines and pages
       return !!t && canSee(db, viewer(), t);
     };
-    return { ...out, results: out.results.filter(ok), pages: [] };
+    return { ...out, results: out.results.filter(ok), pages: member() ? [] : out.pages };
   }
   app.get('/api/search', (req, res) => {
     const q = String(req.query.q || '').slice(0, 200);

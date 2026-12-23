@@ -15,6 +15,10 @@
 //
 // Every person, agent and workspace belongs to an account, so a hosted install can keep each
 // customer's data apart later (decision 9). One install is one account today (id 1).
+//
+// Once an owner switches teams on (teams.js), who sees what is decided there; the functions below stay
+// the one place everything asks.
+import { personReach, team, teamScope, teamsOf, teamsOn } from './teams.js';
 
 export const ROLES = ['admin', 'member'];
 export const ROLE_LABELS = { admin: 'Admin', member: 'Member' };
@@ -446,6 +450,7 @@ export const isAdmin = (user) => !user || user.role === 'admin';
 // --- What a person may see ---------------------------------------------------------------------------
 // null = everything (an admin, or the app itself). Otherwise a SQL condition on tasks t.
 export function scopeFor(db, user) {
+  if (user?.id != null && teamsOn(db)) return teamScope(db, user.id);
   if (isAdmin(user)) return null;
   const id = user.id;
   const viaProcess = (col) => `${col} IN (SELECT l.${col === 't.task_type_id' ? 'type_id' : 'task_ref'} FROM step_links l JOIN process_steps s ON s.id = l.step_id JOIN processes p ON p.id = s.process_id
@@ -469,12 +474,30 @@ export function canSee(db, user, task) {
 
 // The workspaces a person sees (brand ids), null = all.
 export function visibleWorkspaces(db, user) {
+  if (user?.id != null && teamsOn(db)) return personReach(db, user.id);
   if (isAdmin(user)) return null;
   return new Set(db.prepare("SELECT CAST(value AS INTEGER) AS id FROM access WHERE user_id = ? AND kind = 'workspace'").all(user.id).map((r) => r.id));
 }
 
+// The agent that does a team's work: its own (walled off: limited to that team), or the main one. null: it
+// has its own, but none is set up yet, and its work waits rather than going to another.
+export function teamAgent(db, brandId) {
+  if (!team(db, brandId)?.own_agent) return mainAgent(db);
+  const w = parseWorker(workspaceRule(db, brandId)?.default_worker);
+  const a = w?.type === 'agent' ? agentById(db, w.id) : null;
+  return a && !walledFrom(db, brandId, a) ? a : null;
+}
+// Whether a team keeps its work from this agent: it has its own, and this isn't one limited to it alone.
+export function walledFrom(db, brandId, agent) {
+  if (!team(db, brandId)?.own_agent) return false;
+  const ids = agent ? agentWorkspaces(db, agent) : null;
+  return !(ids && ids.size === 1 && ids.has(Number(brandId)));
+}
+
 export function mayUseAgent(db, user, agentId) {
   if (isAdmin(user)) return !!agentById(db, agentId);
+  // Being in a team gives its people the use of its agent.
+  if (user?.id != null && teamsOn(db) && teamsOf(db, user.id).some((b) => teamAgent(db, b)?.id === Number(agentId))) return true;
   return !!db.prepare('SELECT 1 FROM user_agents WHERE user_id = ? AND agent_id = ?').get(user.id, agentId);
 }
 
@@ -581,6 +604,13 @@ export function newTaskRoles(db, brandId, { owner = null, worker = null, by = nu
   if (w && worker) checkAgentReady(db, w);
   else if (w && parseWorker(w)?.type === 'agent' && !agentReady(db, agentById(db, parseWorker(w).id))) w = null;
   const main = mainAgent(db);
+  // A team with its own agent: that agent or a person, never another (kept as its worker even before it is
+  // ready, so the work waits for it).
+  if (teamsOn(db) && team(db, brandId)?.own_agent && parseWorker(w)?.type !== 'person') {
+    const own = teamAgent(db, brandId);
+    if (!own) throw Object.assign(new Error(`${team(db, brandId).name} has its own assistant, which isn't set up yet: a company owner does that in Admin settings, Teams.`), { status: 400 });
+    return { owner_id: ownerId != null && ownerId !== accountOwnerId(db) ? ownerId : null, worker: `agent:${own.id}` };
+  }
   // A member's task with no worker named never lands on an agent they may not use (their words would
   // reach it, and they couldn't write on it): one they may use takes it, a ready one first.
   if (!worker && parseWorker(w)?.type !== 'person') {

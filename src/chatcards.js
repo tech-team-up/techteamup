@@ -15,6 +15,8 @@ import { notTest } from './testview.js';
 import { workspaceById, workspaceIdOfChat, workspaces } from './dashboard.js';
 import { processIdOfChat } from './processes.js';
 import { GROUP } from './strategy.js';
+import { scopeFor } from './people.js';
+import { viewer } from './viewer.js';
 
 // How many earlier entries (answered cards, finished tasks) a chat carries: its newest ones. The
 // conversation itself holds the full record; each task keeps its own history in full.
@@ -34,16 +36,20 @@ export function chatScope(db, chat) {
 }
 
 // SQL for "task t is in this chat's work" (alias t).
-export function scopeSql(scope) {
-  return scope.kind === 'project'
+export function scopeSql(db, scope) {
+  // Only what the person looking may see (null = all of it).
+  const see = scopeFor(db, viewer());
+  const own = see ? ` AND ${see.sql}` : '';
+  const its = scope.kind === 'project'
     ? { sql: 't.id IN (SELECT task_id FROM task_projects WHERE project_id = ?)', args: [scope.id] }
     : { sql: "EXISTS (SELECT 1 FROM task_tags x JOIN tags g ON g.id = x.tag_id AND g.kind = 'brand' WHERE x.task_id = t.id AND g.brand_id = ?)", args: [scope.id] };
+  return { sql: `(${its.sql}${own})`, args: [...its.args, ...(see?.args || [])] };
 }
 
 // Whether a task is in this chat's work.
 export function inScope(db, scope, taskId) {
   if (!scope) return false;
-  const s = scopeSql(scope);
+  const s = scopeSql(db, scope);
   return !!db.prepare(`SELECT 1 FROM tasks t WHERE t.id = ? AND t.status != 'chat' AND ${s.sql}`).get(taskId, ...s.args);
 }
 
@@ -56,7 +62,7 @@ export function chatCards(db, scope, { me = null } = {}) {
   const open = ['needs_you', 'review']
     .flatMap((status) => listTasks(db, { ...where, status, snoozed: false, ...mine, limit: 50 }))
     .sort((a, b) => (a.status === b.status ? openedAt(a) - openedAt(b) : a.status === 'needs_you' ? -1 : 1));
-  const s = scopeSql(scope);
+  const s = scopeSql(db, scope);
   const ended = db
     .prepare(`SELECT d.id, d.task_id, d.asked_at, d.needs, d.context, d.action, d.options, d.outcome, d.answer, d.reply, d.via, d.answered_at, d.ended_status, t.ref, t.title
       FROM decisions d JOIN tasks t ON t.id = d.task_id
@@ -80,7 +86,7 @@ const openedAt = (t) => t.needs_at || t.updated_at || 0;
 // sent for review or finished. Drives the dot on a chat in the Chats list.
 export function cameBack(db, scope, seenAt) {
   if (!scope) return false;
-  const s = scopeSql(scope);
+  const s = scopeSql(db, scope);
   const since = Math.max(seenAt || 0, scope.since || 0);
   return !!db
     .prepare(`SELECT 1 FROM tasks t WHERE ${s.sql} AND ${notTest()} AND (
