@@ -166,7 +166,9 @@ async function wired() {
   return { ...ctx, pushes, sent, notifier, tasks, setToken: (t) => (token = t) };
 }
 
-test('alerts follow each owner\'s own choices: which, Telegram, quiet hours', async () => {
+test('alerts follow each owner\'s own choices: which, Telegram, quiet hours', async (tc) => {
+  // Midday: her working hours below are the first minute of the day, so the test failed when run in it.
+  tc.mock.timers.enable({ apis: ['Date'], now: new Date().setUTCHours(12, 0, 0, 0) });
   const w = await wired();
   const { db, kate, tasks, notifier, pushes, sent } = w;
   // Kate owns a task, turned review alerts off, uses Telegram always, and is in her quiet hours.

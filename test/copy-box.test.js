@@ -128,7 +128,12 @@ test('drag the handle to resize the email box on a desktop; a phone shows it in 
   assert.ok(!long.full && long.h > 300, `the long one opens about 16 lines tall (${long.h})`);
   // Drag the long one's handle down 200px with the mouse.
   const handle = page.locator('.copybox').nth(0).locator('.copy-grip');
-  let b = await handle.boundingBox();
+  // The card scrolls under its answers, which stay in view: scroll to the handle first, as a person does.
+  const grab = async () => {
+    await handle.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    return handle.boundingBox();
+  };
+  let b = await grab();
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await page.mouse.down();
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 100, { steps: 5 });
@@ -139,7 +144,7 @@ test('drag the handle to resize the email box on a desktop; a phone shows it in 
   const saved = await page.evaluate(() => localStorage.getItem('copyH'));
   assert.equal(Number(saved), Math.round(after));
   // Up again, shorter than it started.
-  b = await handle.boundingBox();
+  b = await grab();
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await page.mouse.down();
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 - 400, { steps: 8 });
@@ -151,7 +156,7 @@ test('drag the handle to resize the email box on a desktop; a phone shows it in 
   await handle.dblclick();
   assert.ok(Math.abs((await sizes(page))[0].h - long.h) < 2, 'double-click again: standard height');
   // The height chosen is kept for the next page (themeBoot, before first paint).
-  b = await handle.boundingBox();
+  b = await grab();
   await page.mouse.move(b.x + 5, b.y + 5);
   await page.mouse.down();
   await page.mouse.move(b.x + 5, b.y + 155, { steps: 5 });
