@@ -1,5 +1,5 @@
 import { setAccountAliases } from '../src/runs.js';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { accountName, createRunSync, outcomesByJob, jobKey, liveRuns, resolveOwners, resolveOwnersSoon, routineUsage, runTree, taskUsage, ukDay, usageByAccount, usageByOwner, setupRuns } from '../src/runs.js';
@@ -15,6 +15,8 @@ setAccountAliases({ claude_code: 'alex@example.com', 'claude-backup': 'backup1@e
 // The host's runs bridge (bridges/ttu_runs_serve.py) is faked here with what it
 // prints: sessions with their parent, root, job and usage per provider/account.
 
+// The whole file runs at midday: its runs began minutes ago, which just after UK midnight is yesterday.
+mock.timers.enable({ apis: ['Date'], now: new Date().setUTCHours(12, 0, 0, 123) });
 const NOW = Date.now() / 1000;
 const u = (provider, account, inTok, cost, extra = {}) => ({ provider, model: provider === 'codex' ? 'gpt-6-astra' : 'claude-opus-5-5', account, aux: '', in: inTok, out: 0, cr: 0, cw: 0, cost, ...extra });
 const sess = (id, o = {}) => ({ id, agent: 'main', source: 'cron', title: id, parent: null, root: id, job: null, started: NOW - 600, ended: null, active: NOW - 30, msgs: 4, usage: [], ...o });
