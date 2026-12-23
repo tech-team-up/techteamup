@@ -35,6 +35,9 @@ import { createMailer, mailBody } from './mail.js';
 import { createSecretBox, loadMasterKey } from './secretbox.js';
 import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
 import { createKeyAsks } from './keyasks.js';
+import { createGate } from './gated.js';
+import { createSecondStep } from './secondstep.js';
+import { gatedRoutes, money } from './gatedroutes.js';
 import { commandAgents } from './agentcommand.js';
 import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
@@ -92,7 +95,7 @@ import { createStallWatch, createWaitSampler } from './stall.js';
 import Database from 'better-sqlite3';
 import inspector from 'node:inspector';
 import { isSelfAgent, selfAgent, setSelfAgent } from './self.js';
-import { appClock, loadClock, saveClock, zoneList } from './clock.js';
+import { appClock, loadClock, localeString, saveClock, zoneList } from './clock.js';
 import { agentOfKey, createAgentKeys, issueAgentKey } from './agentkeys.js';
 import { plainHttpFromOutside } from './plainhttp.js';
 import { cspMiddleware, OPENER_POLICY, PERMISSIONS_POLICY } from './csp.js';
@@ -330,12 +333,16 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
   // Urgent requests; main() passes the one its timers run, tests get their own.
   keyAsks = keyAsks || createKeyAsks({ db, deliver: null, log });
+  // Actions only a person can set off, and the second sign-in step they need (gated.js, secondstep.js).
+  const gBox = gateBox || createSecretBox(crypto.randomBytes(32));
+  const second = createSecondStep({ db, box: gBox });
+  const gate = createGate({ db, box: gBox, isOwner: (u) => isAdmin(u), person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, log });
   const mainAccounts = aiAccounts || createAiAccounts({ command: null, log });
   urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
   const app = express();
@@ -549,6 +556,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     ['GET', /^\/files\/(meta|[^/]+(\/(thumb|pages|page\/\d+))?)$/],
     ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
+    // Whether they may approve it is asked in gated.js, every time.
+    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['POST', /^\/second-step$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
@@ -721,6 +730,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       const link = linkOf(db, req.params.token);
       if (String(req.body?.password || '') !== String(req.body?.again || '')) return res.status(400).type('html').send(v.resetPage({ token: req.params.token, email: link?.email || '', invite: link?.kind === 'invite', expired: !link, error: 'The two passwords are not the same.' }));
       const r = await auth.useLink(req, res, req.params.token, req.body?.password);
+      if (r.ok && link) second.resetByEmail(link.user_id); // an invite too: whoever reads that mailbox could have opened it
       if (r.ok) return res.redirect(303, '/');
       res.status(r.status).type('html').send(v.resetPage({ token: req.params.token, email: link?.email || '', invite: link?.kind === 'invite', expired: !linkOf(db, req.params.token), error: r.error }));
     });
@@ -773,7 +783,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, gate, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
   // The guard in an agent asks before each use of a connected account (teamuse.js mayUse), with the key it
   // already has for the tools above. Anything but a clear yes is a no there.
   app.post('/api/agent/may', express.json({ limit: '16kb' }), (req, res) => {
@@ -1685,6 +1695,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (task.status === 'chat') kept.push(...v.chatEntries(chatCards(db, chatScope(db, task)), taskOptions));
     if (task.sorting) kept.push({ ts: Date.now(), html: v.sortingHtml(tasks.currentStep(task.id)) });
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
+    task.gated = gate.waiting(task.id);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
     return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
   }
@@ -3414,6 +3425,33 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
   });
   app.post('/admin/agents/main/kind', express.urlencoded({ extended: false }), (req, res) => switchKind(req, res, '/admin/agents'));
   app.get('/admin/agents', (req, res) => adminOnly(req, res) || agentsPage(res, { ok: String(req.query.ok || '').slice(0, 300), error: String(req.query.error || '').slice(0, 300) }));
+  const someone = (id) => person(db, id)?.label || 'Someone';
+  // Asked: the task says it needs a person, and whoever may approve it is told on their devices.
+  gate.asked = (task, r) => {
+    const what = `${r.label}${r.pence != null ? ` · ${money(r.pence)}` : ''}`;
+    tasks.update(task.ref, { status: 'needs_you', needs: `Check and approve: ${what}`.slice(0, 290), context: `Open "Check and approve" on this task to see exactly what would be done. Nothing happens until someone who can approve it taps yes there. A yes typed or said anywhere else doesn't count.`, system: true });
+    const can = gate.mayApprove(r.id, listPeople(db).filter((p) => p.role !== 'system')).map((p) => p.id);
+    const told = notifier?.tell?.({ ...task, title: 'Waiting for your yes' }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
+    told?.catch?.((e) => log.error(`approval alert: ${e.message}`));
+  };
+  gatedRoutes(app, {
+    gate, second, auth, sameSite: (req) => sameSite(req), adminOnly,
+    layout: ({ title, wide }, res) => v.layout({ nav: nav(res.req), title, page: 'wide', wide }),
+    adminShell: (body, msg) => v.adminShell('approvals', body, msg),
+    people: () => listPeople(db).filter((p) => p.email).map((p) => ({ id: p.id, name: p.label || p.name || p.email, owner: isAdmin(p) })),
+    taskOf: (id) => getTaskById(db, id),
+    canSee: (u, task) => canSee(db, u, task),
+    nameOf: someone,
+    assistant: () => names.assistant,
+    when: (ms) => localeString(ms, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    tell: (task, r, who) => {
+      if (!task) return;
+      if (!gate.waiting(task.id).length && getTaskById(db, task.id)?.status === 'needs_you') tasks.update(task.ref, { status: 'working', system: true });
+      const care = r.status === 'unknown' ? 'It may have gone through, so never ask for it again until a person has checked the system.' : r.status === 'done' ? 'It is done, so never ask for it again.' : 'It was not done.';
+      Promise.resolve(tasks.note(task.ref, `${who} answered request ${r.id} (${r.label}). Result: ${r.status}. ${r.outcome || ''} ${care}`.trim(), { source: 'Approvals', act: true })).catch((e) => log.error(`approval note: ${e.message}`));
+      tasks.hub?.emit('any', { type: 'task', ref: task.ref });
+    },
+  });
   // Keys for the agent (keyasks.js). The agent asks for one on a task; a person who can see the task
   // types it on its own page, and it goes straight to the agent's settings. The value is never kept,
   // logged or shown, and never reaches the task's conversation: the task only gets a note naming the key.
@@ -4541,7 +4579,11 @@ async function main() {
     ['Google file names', 'DOCNAMES_SSH_KEY', 'The real names on Google Docs and Sheets links in tasks.', !!(docNamesHost && env.DOCNAMES_SSH_KEY)],
     ['Lean step labels', 'LABEL_SSH_KEY', 'Steps worded through a lighter call, using fewer tokens.', !!(agentEnv.LABEL_SSH_HOST || agentEnv.FILES_SSH_HOST) && !!env.LABEL_SSH_KEY],
   ].map(([name, key, what, on]) => ({ name, key, what, on }));
-  const app = createApp({ trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  // The approvals record, a line at a time beside the database, for a copy kept off this server
+  // (APPROVALS_LOG names another place; "off" writes none).
+  const approvalsFile = env.APPROVALS_LOG || path.join(dataDir, 'approvals.jsonl');
+  const gateShip = approvalsFile === 'off' ? null : (row) => fs.promises.appendFile(approvalsFile, `${JSON.stringify(row)}\n`, { mode: 0o600 });
+  const app = createApp({ gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.
