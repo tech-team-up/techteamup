@@ -18,7 +18,8 @@ import { cleanTagName, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, 
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
-import { askPlace, asksWho, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setStanding, startTeams, allTeams, peopleIn, team as teamRow } from './teams.js';
+import { runKey } from './runscope.js';
+import { askPlace, asksWho, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
 import { askTeam, askTeams, lockedPage, personTeams, seesBit, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
 import { createHelp, DEFAULT_RELAY } from './help.js';
@@ -2298,13 +2299,31 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     const w = t ? workerOf(db, t) : null;
     return w?.type === 'agent' && isLimited(w.agent);
   };
+  const filesOfAsk = (id) => {
+    try {
+      return JSON.parse(db.prepare('SELECT files FROM asks WHERE id = ?').get(id)?.files || '[]');
+    } catch {
+      return [];
+    }
+  };
   // Who may open a file: an admin, the agent with the account's MCP key (it works for the whole
   // account) and the app itself open every file. A member opens a file on a task they can see
   // (people.js canSee, the rule every task page uses), or an upload of their own. Anything else
   // answers as if the file did not exist.
   // A limited agent's key opens only files on tasks in its own workspaces.
+  // With teams on, a run opens files with its own key and gets what its task's readers may read. An agent's
+  // standing key alone opens only what everyone with a login may see (as its tools do: mcp.js commonGate).
   const mayOpenFile = (req, f) => {
     if (!f) return true;
+    if (req.runScope) {
+      const s = req.runScope;
+      const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
+      if (s.askId != null && f.source === 'upload' && filesOfAsk(s.askId).includes(f.id)) return true;
+      if (!t) return false;
+      if (s.agentId != null && !agentCanSee(db, agentById(db, s.agentId), t)) return false;
+      return teamsOn(db) ? runSees(db, s.userId, s.taskId ?? s.place ?? null, t.id) : canSee(db, person(db, s.userId), t);
+    }
+    if (!req.user && teamsOn(db) && !allOwners(db) && (f.task_id == null || !commonSees(db, f.task_id))) return false;
     if (req.agentId != null) {
       const a = agentById(db, req.agentId);
       if (!a) return false;
@@ -2530,7 +2549,7 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
     if (!ask) return res.status(503).json({ error: 'Ask is not available' });
     // The Ask box goes to the main agent, or for a member who may not use it to an agent they may use
     // (ask.js askAgent); a member allowed none can't use it. What it files is theirs.
-    if (req.user && !teamsOn(db) && !mayUseAgent(db, req.user, mainAgent(db).id) && !readyAgents(db, req.user).length) return res.status(403).json({ error: `You can't use ${mainAgent(db).name}: an admin can allow it on the People page.` });
+    if (req.user && !(teamsOn(db) && asksWho(db)) && !mayUseAgent(db, req.user, mainAgent(db).id) && !readyAgents(db, req.user).length) return res.status(403).json({ error: `You can't use ${mainAgent(db).name}: an admin can allow it on the People page.` });
     try {
       const ids = ownUploads(req, Array.isArray(req.body.files) ? req.body.files.filter((x) => typeof x === 'string').slice(0, 20) : []);
       const replyTo = typeof req.body.reply_to === 'string' && req.body.reply_to ? req.body.reply_to : null;
@@ -3150,6 +3169,8 @@ export function createApp({ trustProxy = 'loopback', voice = null, voiceSends = 
           savePerson(db, id, { name: b.name, role: b.role });
           if (!b.teams_shown || !companyOwner(db, req.user?.id)) return;
           setStanding(db, id, String(b.standing || '') || null, req.user.id);
+          setAgentOff(db, id, !b.may_use_agent && String(b.standing || '') !== 'owner', req.user.id);
+          keepProcessAccess(db, id, list(b.also), req.user.id);
           const want = list(b.team).map(Number);
           for (const t of allTeams(db)) {
             const inn = peopleIn(db, t.brand_id);
@@ -4276,7 +4297,7 @@ async function main() {
     return k;
   };
   // Changes must come from the app's public address when one is set (scheme included).
-  const auth = createAuth({ db, bearer: agentKeys.mcp, agentBearer: (t) => agentOfKey(db, t), publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
+  const auth = createAuth({ db, bearer: agentKeys.mcp, agentBearer: (t) => agentOfKey(db, t), runBearer: (t) => runKey(t), publicOrigin: () => (baseUrlOf(db, env).from === 'default' ? null : names.baseUrl) });
   // Files from where the assistant runs: the Agent's files connection (over SSH, or folders on this
   // machine when the app runs where the agent does).
   // The Agent's files connection, read at each use (it can change while the app runs); one fetcher

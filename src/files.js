@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { cutByStop, runSsh } from './bridge.js';
+import { allOwners, teamsOn } from './teams.js';
 
 // Files in tasks: detected in what the assistant wrote and what its tools returned,
 // fetched lazily from where the assistant runs (over SSH, or the local disk), cached
@@ -811,7 +812,7 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
   const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
   const len = (s) => (s ? `, ${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '');
   function fileLine(f, baseUrl) {
-    return `- ${f.name} (${f.mime}, ${kb(f.size)}${len(f.duration)}): ${baseUrl}/files/${f.id} (GET with your TechTeamUp MCP Bearer token)${spoken(f)}`;
+    return `- ${f.name} (${f.mime}, ${kb(f.size)}${len(f.duration)}): ${baseUrl}/files/${f.id} (GET with ${teamsOn(db) && !allOwners(db) ? "this run's key (run) as the Bearer token" : 'your TechTeamUp MCP Bearer token'})${spoken(f)}`;
   }
   // One file's line as it reads now (put in place of the one written while it was typed up).
   const lineFor = (id, baseUrl) => {

@@ -16,6 +16,8 @@
 // - someone from outside the company reads only the teams they were put in.
 // A run of an agent reads less than its person: only what everyone who can read its task may read
 // (runSees), so nothing one person knows is carried into a task others read.
+import { agentOffBefore } from './people.js';
+
 const now = () => Date.now();
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -66,6 +68,8 @@ CREATE TABLE IF NOT EXISTS private_opens (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS private_opens_task ON private_opens(task_id, user_id);
+-- Someone in a team who may not use its shared agent (an owner's choice on their card).
+CREATE TABLE IF NOT EXISTS team_agent_off (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE);
 -- Every change to who sees what. Names are kept as words, so the record outlives a removed person or team.
 CREATE TABLE IF NOT EXISTS team_log (id INTEGER PRIMARY KEY, user_id INTEGER, who TEXT NOT NULL DEFAULT '', what TEXT NOT NULL, created_at INTEGER NOT NULL);
 `;
@@ -143,6 +147,27 @@ export const startsIn = (db, uid, all = allTeams(db)) => (isOwner(db, uid) ? all
 const list = (ids) => [...ids].map(Number).filter(Number.isInteger).join(', ') || '-1';
 const accountOwner = (db) => Number(db.prepare('SELECT owner_user_id FROM accounts WHERE id = 1').get()?.owner_user_id ?? 0);
 
+// The tasks linked to the processes, and the departments of processes, someone was given (access kinds
+// process and function). An owner gives these to staff besides their teams. col: t.ref or t.task_type_id.
+export const viaProcess = (col, uid) => `${col} IN (SELECT l.${col === 't.task_type_id' ? 'type_id' : 'task_ref'} FROM step_links l JOIN process_steps s ON s.id = l.step_id JOIN processes p ON p.id = s.process_id
+      WHERE p.id IN (SELECT CAST(value AS INTEGER) FROM access WHERE user_id = ${Number(uid)} AND kind = 'process') OR p.function IN (SELECT value FROM access WHERE user_id = ${Number(uid)} AND kind = 'function'))`;
+export const processAccess = (db, uid) => db.prepare("SELECT kind, value FROM access WHERE user_id = ? AND kind IN ('process', 'function') ORDER BY kind, value").all(uid);
+export const agentOff = (db, uid) => !!db.prepare('SELECT 1 FROM team_agent_off WHERE user_id = ?').get(uid);
+export function setAgentOff(db, uid, off, by = null) {
+  mustBeOwner(db, by);
+  if (agentOff(db, uid) === !!off) return;
+  db.prepare(off ? 'INSERT INTO team_agent_off (user_id) VALUES (?)' : 'DELETE FROM team_agent_off WHERE user_id = ?').run(uid);
+  note(db, by, `${nameOf(db, uid)} ${off ? 'can no longer use' : 'can use'} their teams' assistant`);
+}
+// Keeps only these of the process access someone has (kind:value words). More is not given here.
+export function keepProcessAccess(db, uid, keep, by = null) {
+  mustBeOwner(db, by);
+  for (const r of processAccess(db, uid)) if (!keep.includes(`${r.kind}:${r.value}`)) {
+    db.prepare('DELETE FROM access WHERE user_id = ? AND kind = ? AND value = ?').run(uid, r.kind, r.value);
+    note(db, by, `${nameOf(db, uid)} no longer sees the work of a ${r.kind === 'function' ? 'department' : 'process'}`);
+  }
+}
+
 // The rule as a condition on tasks t. A chat of a team is read with the team; the Group chat (no team
 // of its own, whole = its marker) and process chats are the owners'.
 export function teamScope(db, uid) {
@@ -153,9 +178,12 @@ export function teamScope(db, uid) {
     ? `OR t.brand_id IN (SELECT brand_id FROM teams WHERE owner_view = 'all')
       OR (t.brand_id IN (SELECT brand_id FROM teams WHERE owner_view = 'logged') AND EXISTS (SELECT 1 FROM private_opens o WHERE o.task_id = t.id AND o.user_id = ${id}))`
     : '';
+  const given = !own && !isOutside(db, id) && processAccess(db, id).length
+    ? `OR (NOT EXISTS (SELECT 1 FROM private_tasks y WHERE y.task_id = t.id) AND (${viaProcess('t.task_type_id', id)} OR ${viaProcess('t.ref', id)}))`
+    : '';
   return {
     sql: `(${own ? '1' : "t.status IS NOT 'chat'"} AND ((t.brand_id IN (${seen}) AND (NOT EXISTS (SELECT 1 FROM private_tasks x WHERE x.task_id = t.id) ${opened}))
-      OR COALESCE(t.owner_id, ${accountOwner(db)}) = ? OR t.worker = ? OR EXISTS (SELECT 1 FROM task_watchers w WHERE w.task_id = t.id AND w.user_id = ?)))`,
+      OR COALESCE(t.owner_id, ${accountOwner(db)}) = ? OR t.worker = ? OR EXISTS (SELECT 1 FROM task_watchers w WHERE w.task_id = t.id AND w.user_id = ?) ${given}))`,
     args: [id, `user:${id}`, id],
   };
 }
@@ -351,7 +379,8 @@ export function setStanding(db, uid, value = null, by = null) {
 }
 
 // Switching on: nobody's view changes. Off again: people.js decides as before (the structure is kept).
-export function switchOn(db, by = null) {
+// off(uid, brandIds): whether someone may not use every agent of these workspaces now (people.js); that stays so.
+export function switchOn(db, by = null, off = agentOffBefore) {
   if (teamsOn(db)) return;
   db.transaction(() => {
     for (const b of db.prepare('SELECT id FROM brands ORDER BY sort, id').all()) db.prepare('INSERT OR IGNORE INTO teams (brand_id) VALUES (?)').run(b.id);
@@ -359,6 +388,7 @@ export function switchOn(db, by = null) {
       JOIN users u ON u.id = a.user_id WHERE a.kind = 'workspace' AND u.role != 'admin' AND u.deleted_at IS NULL`).run();
     db.prepare("INSERT OR IGNORE INTO team_standing (user_id, standing) SELECT id, 'owner' FROM users WHERE role = 'admin' AND deleted_at IS NULL").run();
     db.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value = '1'").run(ON);
+    for (const u of db.prepare("SELECT id FROM users WHERE role != 'admin' AND deleted_at IS NULL").all()) if (off(db, u.id, teamsOf(db, u.id))) db.prepare('INSERT OR IGNORE INTO team_agent_off (user_id) VALUES (?)').run(u.id);
     note(db, by, 'Teams switched on');
   })();
 }

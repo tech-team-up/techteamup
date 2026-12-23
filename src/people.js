@@ -18,7 +18,7 @@
 //
 // Once an owner switches teams on (teams.js), who sees what is decided there; the functions below stay
 // the one place everything asks.
-import { personReach, team, teamScope, teamsOf, teamsOn } from './teams.js';
+import { agentOff, personReach, team, teamScope, teamsOf, teamsOn, viaProcess } from './teams.js';
 
 export const ROLES = ['admin', 'member'];
 export const ROLE_LABELS = { admin: 'Admin', member: 'Member' };
@@ -453,15 +453,13 @@ export function scopeFor(db, user) {
   if (user?.id != null && teamsOn(db)) return teamScope(db, user.id);
   if (isAdmin(user)) return null;
   const id = user.id;
-  const viaProcess = (col) => `${col} IN (SELECT l.${col === 't.task_type_id' ? 'type_id' : 'task_ref'} FROM step_links l JOIN process_steps s ON s.id = l.step_id JOIN processes p ON p.id = s.process_id
-      WHERE p.id IN (SELECT CAST(value AS INTEGER) FROM access WHERE user_id = ? AND kind = 'process') OR p.function IN (SELECT value FROM access WHERE user_id = ? AND kind = 'function'))`;
   // Chats (the Group chat, workspace, project, routine and process chats) are an admin's: never a
   // member's, whichever workspace they carry.
   return {
     sql: `(t.status IS NOT 'chat' AND (t.brand_id IN (SELECT CAST(value AS INTEGER) FROM access WHERE user_id = ? AND kind = 'workspace')
       OR t.owner_id = ? OR t.worker = ? OR EXISTS (SELECT 1 FROM task_watchers w WHERE w.task_id = t.id AND w.user_id = ?)
-      OR ${viaProcess('t.task_type_id')} OR ${viaProcess('t.ref')}))`,
-    args: [id, id, `user:${id}`, id, id, id, id, id],
+      OR ${viaProcess('t.task_type_id', id)} OR ${viaProcess('t.ref', id)}))`,
+    args: [id, id, `user:${id}`, id],
   };
 }
 
@@ -494,10 +492,15 @@ export function walledFrom(db, brandId, agent) {
   return !(ids && ids.size === 1 && ids.has(Number(brandId)));
 }
 
+// Before teams are switched on: whether someone may not use the agent some of their workspaces' work goes to.
+export const agentOffBefore = (db, uid, brandIds) => {
+  const may = (id) => !!db.prepare('SELECT 1 FROM user_agents WHERE user_id = ? AND agent_id = ?').get(uid, id);
+  return brandIds.length ? !may(mainAgent(db).id) : !db.prepare('SELECT 1 FROM user_agents WHERE user_id = ?').get(uid);
+};
 export function mayUseAgent(db, user, agentId) {
   if (isAdmin(user)) return !!agentById(db, agentId);
   // Being in a team gives its people the use of its agent.
-  if (user?.id != null && teamsOn(db) && teamsOf(db, user.id).some((b) => teamAgent(db, b)?.id === Number(agentId))) return true;
+  if (user?.id != null && teamsOn(db) && !agentOff(db, user.id) && teamsOf(db, user.id).some((b) => teamAgent(db, b)?.id === Number(agentId))) return true;
   return !!db.prepare('SELECT 1 FROM user_agents WHERE user_id = ? AND agent_id = ?').get(user.id, agentId);
 }
 

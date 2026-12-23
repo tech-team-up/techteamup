@@ -217,6 +217,7 @@ export function memberGate(db, name, scope, a = {}) {
 // leaves notes, and reads only what everyone with a login reads. (Every run the app starts carries a key.)
 const COMMON_TOOLS = new Set(['task_create', 'task_note', 'task_get', 'task_list', 'tags_list']);
 export function commonGate(db, name, a = {}) {
+  if (name === 'work_hold' && a.hold == null) return; // read only: whether work is held (holdOnly)
   if (!COMMON_TOOLS.has(name)) throw new Error(`${name} works only with the run key in this run's rules (run). Nothing was done.`);
   // A note goes in without anything coming back; reading needs a task everyone sees.
   if (name === 'task_get') {
@@ -224,6 +225,12 @@ export function commonGate(db, name, a = {}) {
     if (!t || !commonSees(db, t.id)) throw new Error(`No task ${a.ref}.`);
   }
 }
+
+// Whether all work is on hold and until when, without the tasks it stopped.
+const holdOnly = (r) => {
+  const v = JSON.parse(r.content[0].text);
+  return ok(Object.fromEntries(Object.entries(v).filter(([k, x]) => ['on', 'hold', 'held', 'since', 'until'].includes(k) && typeof x !== 'object')));
+};
 
 // A refusal by who may see what is an answer, not a fault: said as an error, some agents stop using these
 // tools for everybody for a while after a few (Hermes pauses a server after three).
@@ -259,6 +266,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, errors
           log.log(`mcp ${name} refused without a run key: ${e.message}`);
           return said(e);
         }
+        if (name === 'work_hold') return holdOnly(await handler({}, extra));
         return withProjectScope(commonTeams(db), () => handler(rest, { ...(extra || {}), common: true }), { brands: name !== 'task_create' });
       }
       // With teams on, an added agent's key is not enough by itself: it reads through the run it is used
