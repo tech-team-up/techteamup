@@ -16,7 +16,7 @@ Every model file the service downloads is checked against the SHA-256 it had whe
 
 ## PyTorch on a Pascal card
 
-`requirements-pocket.txt` installs the current PyTorch (`torch==2.15.0`; Pocket needs no torchaudio), its CUDA build with a current NVIDIA GPU and its CPU build without one. PyTorch 2.6 with CUDA 12.4 is the last build that still runs on an older Pascal GPU (compute capability 6.x, e.g. a GTX 1060), so `setup.sh` installs `pascal-gpu.pins` (`torch==2.6.0+cu124`) instead only when `nvidia-smi` reports such a card.
+`requirements-pocket.txt` installs the current PyTorch (`torch==2.16.0`; Pocket needs no torchaudio), its CUDA build with a current NVIDIA GPU and its CPU build without one. PyTorch 2.6 with CUDA 12.4 is the last build that still runs on an older Pascal GPU (compute capability 6.x, e.g. a GTX 1060), so `setup.sh` installs `pascal-gpu.pins` (`torch==2.6.0+cu124`) instead only when `nvidia-smi` reports such a card.
 
 On that one case, PyTorch 2.6 is an accepted risk of an optional part:
 
