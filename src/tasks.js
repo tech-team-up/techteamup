@@ -734,8 +734,17 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // the app's own turns are APP_AUTHOR and a start or message is the person's who sent it (by), else
   // the task owner's (they wrote or asked for the brief).
   // sent: the request this key was sent with before an app restart (run_sent): sent again as it was.
-  async function startRun(task, kind, input, { onWait = null, onSend = null, signal: given = null, idempotencyKey = null, author = null, keepTurn = false, restartCut = false, by = null, sent = null } = {}) {
+  // follows: the turn follows directly from one that just ended (nextAfterRun), so a test task gets it.
+  async function startRun(task, kind, input, { onWait = null, onSend = null, signal: given = null, idempotencyKey = null, author = null, keepTurn = false, restartCut = false, follows = false, by = null, sent = null } = {}) {
     if (kind !== 'pause' && isPaused(getTaskById(db, task.id))) throw pausedError(task);
+    // A test task is hidden from the owner, so the app never puts the agent to work on it by itself
+    // (a review, its brief, a worker ending, a delay or a restart), whatever led here. Words typed in
+    // the check's own signed-in browser run, and so does what follows directly from that turn.
+    if (kind !== 'message' && kind !== 'pause' && !follows && getTaskById(db, task.id)?.test) {
+      db.prepare('UPDATE tasks SET start_pending = 0, turn_pending = NULL WHERE id = ?').run(task.id);
+      log.log?.(`${task.ref} is a test task: no ${kind} turn`);
+      return null;
+    }
     // A task a person works has no agent turns: what is said on it stays on the task.
     if (kind !== 'pause' && personWorked(db, getTaskById(db, task.id) || task)) {
       log.log?.(`${task.ref} is worked by a person: no ${kind} turn for the agent`);
@@ -1385,7 +1394,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (await startQueued(task)) return;
       if (limited && part && !isReview(kind)) {
         if (kind === 'start') db.prepare('UPDATE tasks SET start_pending = 0 WHERE id = ?').run(task.id);
-        await startRun(task, 'continue', LIMITED_PART_RAN);
+        await startRun(task, 'continue', LIMITED_PART_RAN, { follows: true });
         return;
       }
       if (limited && !isReview(kind) && kind !== 'message') {
@@ -1393,7 +1402,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         if (kind === 'start') {
           db.prepare('UPDATE tasks SET start_pending = 1 WHERE id = ?').run(task.id);
           await startRun(task, 'start', input || task.brief);
-        } else await startRun(task, input ? kind : 'continue', input || LIMITED_CARRY_ON);
+        } else await startRun(task, input ? kind : 'continue', input || LIMITED_CARRY_ON, { follows: true });
         return;
       }
       // A chat has no status to put right: a failed run gets one more go, otherwise it waits for the owner.
@@ -1415,7 +1424,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         // unless restarts keep taking every carry-on in a row.
         const restarts = kind === 'continue' ? restartCarries(task.id) : 0;
         if (kind !== 'continue' || (restarts && restarts <= RESTART_CARRY_MAX)) {
-          await startRun(task, 'continue', `[TechTeamUp] The previous run ended with ${why}; continue the task.`, { restartCut: status === 'interrupted' && BY_RESTART.has(error) && !isReview(kind) });
+          await startRun(task, 'continue', `[TechTeamUp] The previous run ended with ${why}; continue the task.`, { restartCut: status === 'interrupted' && BY_RESTART.has(error) && !isReview(kind), follows: true });
         } else if (restarts) {
           update(task.ref, { status: 'needs_you', needs: `${agentName(task)} restarted during ${restarts} carry-on turns in a row, so ${agentName(task)} stopped carrying on by itself. Carry on, or close it?`, system: true });
         } else {
@@ -1435,7 +1444,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (status === 'completed' && task.status === 'working') {
         const going = await workerGoing(taskId);
         if (kind !== 'nudge' && !going && !scheduledContinuation(taskId)) {
-          await startRun(task, 'nudge', `[TechTeamUp] Your last turn on ${task.ref} ended with the task still marked Working and nothing running. Set the correct status now with task_update (needs_you with needs, also for a finished stage that needs ${names.owner}'s go-ahead for the next; waiting; or review with next_step "nothing", result and purpose once the whole request is finished), or carry on if there is more to do.`);
+          await startRun(task, 'nudge', `[TechTeamUp] Your last turn on ${task.ref} ended with the task still marked Working and nothing running. Set the correct status now with task_update (needs_you with needs, also for a finished stage that needs ${names.owner}'s go-ahead for the next; waiting; or review with next_step "nothing", result and purpose once the whole request is finished), or carry on if there is more to do.`, { follows: true });
         } else if (going && kind !== 'estimate') {
           // Work still going (helpers, workers) but no word from the agent on how long: ask it once.
           await askEstimate(task);
@@ -1583,6 +1592,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (!task.session_id) return false;
       try {
         if (await startQueued(task)) return true; // the owner's waiting message goes first; the results are in the session for it
+        if (task.test) return false; // startRun gives it no turn: not a wake-up, so real tasks keep their share of them
         await startRun(task, info.kind === 'results' || info.kind === 'early' ? 'results' : 'worker', resumeText(task, info));
         if (info.kind === 'review_held') db.prepare('UPDATE workers SET review_held_at = NULL WHERE task_id = ?').run(taskId);
         return true;
@@ -3937,8 +3947,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
 
   function requestReviews() {
     const requested = now();
-    const rows = db.prepare("SELECT ref, title FROM tasks WHERE status IN ('working','waiting')").all();
-    db.prepare("UPDATE tasks SET review_requested_at = ? WHERE status IN ('working','waiting')").run(requested);
+    const rows = db.prepare("SELECT ref, title FROM tasks WHERE status IN ('working','waiting') AND COALESCE(test, 0) = 0").all();
+    db.prepare("UPDATE tasks SET review_requested_at = ? WHERE status IN ('working','waiting') AND COALESCE(test, 0) = 0").run(requested);
     hub.emit('review_requested');
     return { requested_at: new Date(requested).toISOString(), tasks: rows };
   }

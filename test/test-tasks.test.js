@@ -77,7 +77,7 @@ test("approving a task to Done drops the app's own turn still waiting in line; t
   const next = await tasks.create({ brand: 'Systems', title: 'Real work behind it', brief: '', start: false });
   tasks.update(probe.ref, { status: 'review', result: 'Test finished', purpose: 'Test only', next_step: 'nothing' });
   // The app's nudge for the test task joins the line first, then real work.
-  const nudge = tasks.startRun(getTask(db, probe.ref), 'nudge', '[TechTeamUp] set the status');
+  const nudge = tasks.startRun(getTask(db, probe.ref), 'nudge', '[TechTeamUp] set the status', { follows: true });
   const work = tasks.startRun(getTask(db, next.ref), 'continue', '[TechTeamUp] carry on');
   await until(() => tasks.slots.queue().length === 2);
   assert.ok(getTask(db, probe.ref).turn_pending, 'nudge written down while it waits');
