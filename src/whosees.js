@@ -5,7 +5,7 @@
 // at the top of Needs you, a notification, and a page asking who can see it and which assistant works on it.
 // Saving that page, or the workspace's own settings, answers it. A person making one is asked as they make it.
 import * as T from './teams.js';
-import { agentWorkspaces, agentsToGive, isMainAgent, saveAgentAccess, saveWorkspaceRule } from './people.js';
+import { agentWorkspaces, agentsToGive, isMainAgent, ownTakesTasks, saveAgentAccess, saveWorkspaceRule } from './people.js';
 import { workspaceIcon } from './workspaces.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -56,7 +56,7 @@ export function assistantField(db, { staff = null, cur } = {}) {
     const kept = at.some((w) => people.some((p) => !T.personReach(db, p.id).has(w.brand_id)));
     return `Also works in ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}.${kept ? ' People here could see the names of skills it learned there.' : ''}`;
   };
-  return `<fieldset data-assist data-staff="${forStaff}"><legend>Which assistant works here</legend><div class="tm-radios">${radio('agent', 'main', main.name, "Works everywhere, including on owners' own work.", on === 'main')}${given.map((a) => radio('agent', a.id, a.name, also(a), on === String(a.id))).join('')}</div></fieldset>`;
+  return `<fieldset data-assist data-staff="${forStaff}" data-owners="${peopleOf(db).filter((p) => T.isOwner(db, p.id)).map((p) => p.id).join(',')}" data-down="${T.allTeams(db).filter((w) => w.share_down).map((w) => w.brand_id).join(',')}"><legend>Which assistant works here</legend><div class="tm-radios">${radio('agent', 'main', main.name, "Works everywhere, including on owners' own work.", on === 'main')}${given.map((a) => radio('agent', a.id, a.name, also(a), on === String(a.id))).join('')}</div></fieldset>`;
 }
 // The assistant chosen there, or an error to show: never the main one because nothing was sent.
 export function chosenAssistant(db, given) {
@@ -101,6 +101,7 @@ export function answerWho(db, id, b, by) {
     T.setPeople(db, id, people, by);
     const own_agent = giveAssistant(db, id, agent);
     T.saveTeam(db, id, { entry: { owners: 'hidden', some: 'closed', all: 'open' }[b.who], own_agent }, by);
+    ownTakesTasks(db, id);
     return { text: `${T.team(db, id).name} is seen by ${whoSees(db, id).words}.`, agent: agent?.name };
   })();
 }

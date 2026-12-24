@@ -31,7 +31,7 @@ import { GROUP } from './strategy.js';
 import { answersText, cancelOpen, cleanQuestions, createSet, optionsRefusal, optionsRule, finishSet, itemAt, itemsOf, latestSet, moveTo, nextPos, openSet, recordItemAnswer, setForAgent, skipItem } from './questions.js';
 import { cutRunTasks } from './runtasks.js';
 import { heldNote, heldWait, holdWait } from './heldwait.js';
-import { allWorkChat, walledFrom, accountOwnerId, addTaskMessage, findPerson, agentWorkspaces, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
+import { allWorkChat, ownTakesTask, walledFrom, accountOwnerId, addTaskMessage, findPerson, agentWorkspaces, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
 import { outsideScope } from './projectscope.js';
 import { viewer } from './viewer.js';
 import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantTap, SCOPES, useGrant } from './grants.js';
@@ -770,6 +770,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       log.log?.(`${task.ref} is a test task: no ${kind} turn`);
       return null;
     }
+    // A finished task from before its workspace had its own agent goes to that one with its next turn.
+    if (kind !== 'pause') ownTakesTask(db, task.id);
     // A task a person works has no agent turns: what is said on it stays on the task.
     if (kind !== 'pause' && personWorked(db, getTaskById(db, task.id) || task)) {
       log.log?.(`${task.ref} is worked by a person: no ${kind} turn for the agent`);
@@ -834,7 +836,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       // Checked last thing before the turn goes, whatever led here: a limited agent never takes work
       // from outside its workspaces.
       // A team with its own agent never has its words given to another one, whatever led here.
-      if (teamsOn(db) && workerOf(db, nowTask).type === 'agent' && !allWorkChat(nowTask) && walledFrom(db, nowTask.brand_id, agent)) throw new Error(`${teamRow(db, nowTask.brand_id).name} has its own assistant, which isn't ready: a company owner connects it in Admin settings, Agents.`);
+      if (teamsOn(db) && workerOf(db, nowTask).type === 'agent' && !allWorkChat(db, nowTask) && walledFrom(db, nowTask.brand_id, agent)) throw new Error(`${teamRow(db, nowTask.brand_id).name} has its own assistant, which isn't ready: a company owner connects it in Admin settings, Agents.`);
       if (reach && !isChat(nowTask) && !reach.has(nowTask.brand_id)) throw new Error(`${agent.name} is limited to other workspaces: hand the task to another agent.`);
       runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null }) : null;
       const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${teamsOn(db) ? teamRunRules({ sharing: sharesByDefault(db) }) : memberRunRules(names.owner)}` : ''}`;

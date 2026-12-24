@@ -131,10 +131,10 @@ export function teamsPage(db, { me = null, as = null, sel = null, view = '', dra
 
 function panel(db, t, { all, people, kids, own, skillFiles }) {
   const fresh = t.brand_id === 'new';
-  const inn = fresh ? [] : T.peopleIn(db, t.brand_id);
+  const inn = t.people || (fresh ? [] : T.peopleIn(db, t.brand_id));
   const parent = all.find((x) => x.brand_id === t.parent_id);
   const under = fresh ? [] : kids(t.brand_id);
-  const shares = fresh ? [] : T.sharesOf(db, t.brand_id);
+  const shares = t.share_to || (fresh ? [] : T.sharesOf(db, t.brand_id));
   const see = fresh ? [] : readers(db, t.brand_id, people);
   const priv = fresh || !own ? [] : db.prepare("SELECT x.ref, x.owner_id FROM private_tasks p CROSS JOIN tasks x ON x.id = p.task_id WHERE x.brand_id = ? AND x.status != 'done' ORDER BY x.updated_at DESC LIMIT 20").all(t.brand_id);
   const b = fresh ? null : db.prepare('SELECT assign_to, default_owner_id, default_worker FROM brands WHERE id = ?').get(t.brand_id);
@@ -153,7 +153,7 @@ function panel(db, t, { all, people, kids, own, skillFiles }) {
     ${fresh ? '' : `<div class="tm-now"><b>${IC.eye}${pp(see.length)} can see it now</b><ul>${[...see].sort((x, y) => inn.includes(y.id) - inn.includes(x.id)).map((p) => `<li>${esc(p.name)}<span>${why(p)}</span></li>`).join('')}</ul></div>`}</fieldset>
   <div class="tm-two"><fieldset><legend>New tasks start</legend>${radios('new_tasks', t.new_tasks, [['team', 'Shared with the people in it'], ['private', 'Private to whoever asks']])}</fieldset>
   <fieldset><legend>Private tasks and company owners</legend>${radios('owner_view', t.owner_view, [['logged', 'Owners can open one with a reason'], ['all', 'Owners can see them all'], ['none', "Owners can't open them"]])}${priv.length && t.owner_view !== 'none' ? `<b class="tm-privh">${n(priv.length, 'private task')} here now</b><ul class="tm-priv">${priv.map((x) => `<li>${IC.lock}<span>${esc(people.find((p) => p.id === leadOf(db, x))?.name || '')}</span><a href="/t/${esc(x.ref)}">Open</a></li>`).join('')}</ul>` : ''}</fieldset></div>
-  ${fresh && agentsToGive(db).length > 1 ? assistantField(db, { staff: true }) : `<fieldset><legend>Who does its work</legend>${radios('own_agent', t.own_agent, [[0, 'The shared assistant'], [1, 'Its own assistant, not the shared one', `Separate history, memory and keys, working only in the workspaces you give it. ${T.sharesByDefault(db) ? 'It can still read the tasks and files open to the whole company. ' : ''}It needs its own AI sign-in and room on the server.`]])}
+  ${fresh && agentsToGive(db).length > 1 ? assistantField(db, { staff: t.entry === 'open', cur: t.agent }) : `<fieldset><legend>Who does its work</legend>${radios('own_agent', t.own_agent, [[0, 'The shared assistant'], [1, 'Its own assistant, not the shared one', `Separate history, memory and keys, working only in the workspaces you give it. ${T.sharesByDefault(db) ? 'It can still read the tasks and files open to the whole company. ' : ''}It needs its own AI sign-in and room on the server.`]])}
     ${fresh ? '' : `${t.own_agent && !teamAgent(db, t.brand_id) ? `<p class="set-msg set-err">Its assistant isn't set up yet, so its work waits. Add one in <a href="/admin/agents">Agents</a>, limit it to ${esc(t.name)}, then choose it below.</p>` : ''}
     <div class="tm-three"><label>New tasks go to<select name="assign_to">${[['agent', 'The assistant'], ['person', 'A person in the workspace'], ['both', 'Either, chosen each time']].map(([v, l]) => opt(v, l, b.assign_to || 'both')).join('')}</select></label>
     <label>Done by, unless the task says<select name="default_worker">${opt('', 'The shared assistant', b.default_worker)}${agents.map((a) => opt(`agent:${a.id}`, a.name, b.default_worker)).join('')}${people.filter((p) => inn.includes(p.id)).map((p) => opt(`user:${p.id}`, p.name, b.default_worker)).join('')}</select></label>
