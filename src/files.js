@@ -56,7 +56,7 @@ export const AGENT_TASK_MAX = 1024 ** 3;
 // Calls a minute: an agent's own, and wrong keys from one address before nothing more is looked up for it.
 export const BOX_CALLS_MAX = 300;
 export const BOX_WRONG_MAX = 20;
-const TEXTS = ['txt', 'md', 'json', 'tsv', 'xml'];
+const TEXTS = ['txt', 'md', 'json', 'tsv', 'xml', 'py'];
 export const handsOver = (name) => !!EXT_KIND[extOf(name)] || TEXTS.includes(extOf(name));
 // Absolute paths to media/document files in running text (MEDIA:/path lines included). No spaces.
 const PATH_RE = new RegExp(`(?:^|[\\s"'\`(=:,\\[])(\\/(?:[\\w.@+~-]+\\/)*[\\w.@+~-]+\\.(?:${EXTS}))(?=$|[\\s"'\`)\\],;:!?]|\\.(?:\\s|$))`, 'gim');
@@ -869,7 +869,7 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     return n;
   }
 
-  return { latestImages, forPath, pathRow, saveUpload, uploadsUsed, sweepUnsent, row, check, local, thumb, pdfPages, pdfPage, attachments, lineFor, claim, requestFiles, discard, transcriber,
+  return { dir, latestImages, forPath, pathRow, saveUpload, uploadsUsed, sweepUnsent, row, check, local, thumb, pdfPages, pdfPage, attachments, lineFor, claim, requestFiles, discard, transcriber,
     get enabled() {
       return !!fetcherNow();
     },

@@ -172,6 +172,14 @@ function skillsBlock(db, t, own) {
   return `<fieldset><legend>Skills</legend><p class="set-note">${itself ? 'Saved here before. The assistant now keeps what it learns with its own skills, so new ones don\'t show here.' : `How jobs are done in ${esc(t.name)}. The assistant saves these from its shared tasks, and uses them only where its work can be seen.`}</p>${all.length ? `<div class="tm-skills">${all.map((s) => `<details class="tm-skill"><summary><span><b>${esc(s.name)}</b><small>${esc(s.about)}</small></span>${IC.down}</summary><pre>${esc(s.body)}</pre><button class="btn link danger" formnovalidate formaction="/admin/teams/skills/${s.id}/remove">Remove this skill</button></details>`).join('')}</div>` : '<p class="set-note">None yet.</p>'}</fieldset>`;
 }
 
+const size = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+export function skillCheckPage({ d, files, seal, task, who = '', assistant, error = '' }) {
+  const said = d.ended_at ? `<p class="set-msg ${d.saved ? 'set-ok' : ''}" role="status">${d.saved ? `Saved${who ? ` by ${esc(who)}` : ''}.` : who ? `${esc(who)} said not to save it.` : 'A newer one took its place.'}</p>` : '';
+  const one = (f) => `<li><details class="tm-skill"${f.text != null ? '' : ' open'}><summary><span><b>${esc(f.name)}</b><small>${size(f.size)}</small></span>${IC.down}</summary>${f.text != null ? `<pre>${esc(f.text)}</pre>` : `<p class="set-note">${f.ok ? 'Open it on your own device to look inside.' : 'This file can’t be read any more.'}</p>`}${f.ok ? `<a class="btn secondary" href="/skill-check/${d.id}/file/${f.id}">Download</a>` : ''}</details></li>`;
+  return `<div class="widepage set-form"><section class="set-card"><h1 class="headline">${esc(d.name)}</h1><p>${esc(assistant)} wants to save this so ${esc(d.team)} gets the job done the same way each time.${task ? ` It came from <a href="/t/${esc(task.ref)}">${esc(task.title)}</a>.` : ''}</p><p>Check nothing here surprises you. It will follow these steps and use these files on later tasks.</p>
+    <h2 class="sec-h">When it’s used</h2><p>${esc(d.about)}</p><h2 class="sec-h">Steps</h2><pre class="tm-steps">${esc(d.body)}</pre>${files.length ? `<h2 class="sec-h">Files</h2><ul class="tm-skills tm-files">${files.map(one).join('')}</ul>` : ''}${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}${said || `<form method="post" action="/skill-check/${d.id}"><input type="hidden" name="seal" value="${esc(seal)}"><div class="set-acts"><button class="btn primary" name="answer" value="yes">Save the skill</button><button class="btn secondary" name="answer" value="no">Don’t save it</button></div></form>`}</section></div>`;
+}
+
 // Which teams use each of an agent's connected accounts, on its card in Admin settings > Agents.
 export function connectionsCard(db, me, agent, list) {
   if (!me || !T.teamsOn(db) || T.allOwners(db) || !list.length) return '';

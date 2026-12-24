@@ -3303,6 +3303,9 @@ a.mi-i:hover { text-decoration: none; }
 .key-row > span > .set-note { display: block; margin-top: 2px; }
 .ga-form input, .ga-form select, .ga-form textarea { border-color: var(--line-strong); }
 .ga-tick input { flex: none; margin: 0; }
+.tm-steps { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.tm-files { list-style: none; margin: 0; padding: 0; }
+.tm-files .tm-skill > .btn { margin: 10px 0 16px; }
 .grant-row > .btn { flex: none; white-space: nowrap; }
 .ga-choice > details { flex: 1; min-width: 0; }
 .ga-choice summary { display: flex; gap: 10px; align-items: baseline; cursor: pointer; list-style: none; }
