@@ -91,6 +91,7 @@ import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
 import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule } from './people.js';
 import { captureConsole, createErrorLog } from './errors.js';
+import { operatorSocket } from './operator.js';
 import { createStallWatch, createWaitSampler } from './stall.js';
 import Database from 'better-sqlite3';
 import inspector from 'node:inspector';
@@ -4620,6 +4621,7 @@ async function main() {
     if (code) console.log(setupLogLine({ baseUrl: names.baseUrl, file: path.join(dataDir, 'setup-code') }));
   });
   voice.attach(server);
+  const operator = env.OPERATOR_SOCKET ? operatorSocket({ file: env.OPERATOR_SOCKET, errors, changed: () => tasks.broadcast?.('errors') }) : null;
   const shutdown = () => {
     // First: programs killed by this stop (ssh bridge calls, the AI accounts command) are the restart, not faults.
     markStopping();
@@ -4640,6 +4642,7 @@ async function main() {
     ask.stop();
     later.stop();
     tokens.stop();
+    operator?.close();
     server.close(() => {
       walSync.stop().finally(() => {
         db.close();
