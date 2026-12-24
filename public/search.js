@@ -174,10 +174,16 @@ function build() {
   });
 }
 
+// The last words searched for, kept for this tab: opened again, the box has them and their results, all
+// selected, so typing starts afresh.
+const lastWords = () => { try { return sessionStorage.getItem('q') || ''; } catch { return ''; } };
 export function openSearch(words = '') {
-  if (!dlg) build();
+  if (!dlg) {
+    build();
+    dlg.addEventListener('close', () => { try { sessionStorage.setItem('q', box.input.value.trim()); } catch { /* private mode */ } });
+  }
   if (!dlg.open) {
-    box.input.value = words;
+    box.input.value = words || lastWords();
     dlg.showModal();
     document.documentElement.classList.add('pal-open');
     if (!wide()) {

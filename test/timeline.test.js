@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { argsPreview, buildTimeline, groupSteps, parseTranscript, readResult } from '../src/timeline.js';
 import { cronRunState } from '../src/cronsync.js';
 import { jobIdFromSession } from '../src/agents/hermes/index.js';
-import { plainText, richText, threadHtml as timelineHtml } from '../src/views.js';
+import { plainText, richText, threadHtml as timelineHtml, stepWhy } from '../src/views.js';
 
 const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
 
@@ -39,6 +39,7 @@ test('builds owner, assistant, plain steps (with results) and hidden preambles i
   // A failed step says why, under its line.
   assert.equal(items[2].reason, 'Exited with code 1: HTTP/2 500');
   assert.match(html, /<span class="st-why">Exited with code 1: HTTP\/2 500<\/span>/);
+  assert.equal(stepWhy("NameError: name 'x' is not defined"), "That try didn't work", 'a program error stays inside the step');
 });
 
 test('a step is failed only when its last action failed; a search that finds nothing is not a failure', () => {

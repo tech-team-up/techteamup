@@ -295,7 +295,8 @@ export function initTask(root) {
     if (s.error && s.reason) {
       const why = document.createElement('span');
       why.className = 'st-why';
-      why.textContent = s.reason;
+      // A program's own error stays inside the step, as src/views.js stepWhy has it.
+      why.textContent = /^\s*(Traceback|[A-Za-z_.]*(Error|Exception)\b\s*:)/.test(s.reason) ? "That try didn't work" : s.reason;
       label.appendChild(why);
     }
   }

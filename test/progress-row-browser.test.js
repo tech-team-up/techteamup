@@ -79,6 +79,6 @@ test('a Working row puts the ring beside the percent, after the time left', asyn
     }
     assert.equal(new Set(got.map((g) => Math.round(g.time.l))).size, 1, `${name}: every row's time starts at the same place`);
     assert.equal(new Set(got.map((g) => Math.round(g.nextLeft))).size, 1, `${name}: what follows the time lines up row to row`);
-    assert.deepEqual(got.map((g) => g.pct?.text ?? null), ['19%', '96%', '99%', '40%', null], name);
+    assert.deepEqual(got.map((g) => g.pct?.text ?? null), ['19%', '96%', null, '40%', null], name);
   }
 });

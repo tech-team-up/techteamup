@@ -1,6 +1,7 @@
 // A routine's schedule in plain words ("Weekdays at 07:20"), never the timer code. The time shown is the
 // next run's on the install's clock where it runs once on its days, since the code is in the host's.
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const nums = (f, lo, hi) => {
   if (f === '*') return null;
   const out = new Set();
@@ -30,7 +31,9 @@ export function scheduleWords(schedule, time = '') {
   const f = s.split(/\s+/);
   if (f.length !== 5) return s;
   const [min, hour, dom, mon, dow] = [nums(f[0], 0, 59), nums(f[1], 0, 23), nums(f[2], 1, 31), nums(f[3], 1, 12), nums(f[4], 0, 7)];
-  if ([min, hour, dom, mon, dow].includes(undefined) || mon) return s;
+  if ([min, hour, dom, mon, dow].includes(undefined)) return s;
+  // Certain months only: a day in each ("On 4 January"), and anything odder as it is written.
+  if (mon) return dom && !dow && hour?.length === 1 && min?.length === 1 ? `Every year on ${and(mon.flatMap((m) => dom.map((d) => `${d} ${MONTHS[m - 1]}`)))}${time ? ` at ${time}` : ''}` : s;
   const wd = dow && [...new Set(dow.map((d) => d % 7))].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
   const all = !wd || wd.length === 7;
   const weekdays = !all && wd.length === 5 && !wd.includes(0) && !wd.includes(6);
@@ -47,13 +50,4 @@ export function scheduleWords(schedule, time = '') {
   const even = !min || min.every((m, i) => !i || m - min[i - 1] === gap);
   const often = even ? (gap === 1 ? 'Every minute' : `Every ${gap} minutes`) : 'Several times an hour';
   return `${often}${hour && hour.length < 20 ? ' in part of the day' : ''}${on}`;
-}
-
-// Every day or oftener (weekdays count), so its next run is no news; a weekly, monthly or one-off run is.
-export function runsOften(schedule) {
-  const s = String(schedule || '').trim();
-  if (/^every /i.test(s)) return true;
-  const f = s.split(/\s+/);
-  if (f.length !== 5 || f[2] !== '*' || f[3] !== '*') return false;
-  return (nums(f[4], 0, 7) || [0, 1, 2, 3, 4, 5, 6]).length >= 5;
 }

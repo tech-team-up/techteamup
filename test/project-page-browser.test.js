@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
 import { projectSet } from '../src/projects.js';
 import { quiet, setup } from './helpers.js';
-import { threadHtml } from '../src/views.js';
+import { threadHtml, whatLines } from '../src/views.js';
 
 // A project in a real browser: it opens at its own name, a task opened from it takes the chat's place
 // while the project stays, and Back, Close, a reload and the phone's back arrow all return to it. A
@@ -82,6 +82,7 @@ test('on a computer a project opens at its name and stays while its tasks open b
   // Its Tasks open on a list with something in it, and the number on the tab is what the lists hold.
   await page.goto(`${base}/?tags=harbour-coffee`);
   assert.ok((await page.locator('.tabpanel:not([hidden]) a.row').count()) > 0);
+  assert.equal(await page.locator('[data-tab=open]').getAttribute('aria-selected'), 'true');
   assert.equal(await page.locator('.place-tabs [aria-current] .tab-n').innerText(), '3');
   assert.deepEqual(errors, []);
 });
@@ -109,4 +110,41 @@ test("the assistant's lists show as lists, every item, and the words around them
   assert.equal(said('Three things:\n- one\n- two\n  - inner\n- three\nThen - a dash.'), 'Three things:\n<span class="li">one</span><span class="li">two</span><span class="li li-2">inner</span><span class="li">three</span>Then - a dash.');
   assert.equal(said('- one\n\n- two\n\nAfter'), '<span class="li">one</span><span class="li">two</span>\nAfter');
   assert.match(said('See [the plan](https://example.com/plan) now'), /See <a href="https:\/\/example\.com\/plan"[^>]*>the plan<\/a> now/);
+});
+
+test('everything open is one list, reached from Needs you, and a long card keeps its answer in view on a phone', { timeout: 120000 }, async (t) => {
+  const { ctx, page, errors, base } = await start(t, { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
+  const [a, b] = ctx.db.prepare('SELECT ref FROM tasks ORDER BY id LIMIT 2').all().map((r) => r.ref);
+  const text = Array.from({ length: 40 }, (_, i) => `Line ${i} of what a yes will do, in enough words to wrap on a phone.`).join('\n\n');
+  ctx.db.prepare("UPDATE tasks SET status = 'needs_you', needs = 'Send it?', action = 'Send the quote', context = ? WHERE ref = ?").run(text, a);
+  ctx.db.prepare("UPDATE tasks SET status = 'waiting' WHERE ref = ?").run(b);
+  await page.goto(`${base}/?tab=needs_you`);
+  await page.locator('.all-open a').tap();
+  await until(async () => (await at(page)) === '/?tab=open', 'the open list');
+  assert.deepEqual(await page.locator('[data-panel=open] > h3').allInnerTexts(), ['Needs you · 1', 'Working · 1', 'Waiting · 1']);
+  assert.equal(await page.locator('[data-panel=open] a.row, [data-panel=open] .card').count(), 3);
+  assert.match(await page.locator('[data-panel=open] .card-what').innerText(), /Line 0 of what a yes will do/);
+  // On one workspace the list stays through a live refresh.
+  await page.goto(`${base}/?tags=harbour-coffee&tab=open`);
+  ctx.db.prepare("UPDATE tasks SET title = 'Get a fourth quote' WHERE ref = ?").run(b);
+  // Said again until the page is listening.
+  await until(async () => ctx.tasks.hub.emit('any', {}) && (await page.locator('[data-panel=open]').innerText()).includes('Get a fourth quote'), 'the refreshed list');
+  assert.equal(await page.locator('[data-panel=open] a.row, [data-panel=open] .card').count(), 3);
+  await page.goto(`${base}/t/${a}`);
+  // Folded, the card is a bar to tap; on a first visit it may already be open.
+  if (await page.locator('.drawer-bar').isVisible()) await page.locator('.drawer-bar').tap();
+  const answer = page.locator('.task-top .decide-box > .answer');
+  await until(async () => {
+    const box = await answer.boundingBox();
+    return box && box.y > 0 && box.y + box.height <= 915;
+  }, 'the answer on screen, the card unscrolled');
+  assert.deepEqual(errors, []);
+});
+
+test('a card says what a yes does: who an email goes to, its subject and how it starts', () => {
+  const html = whatLines({ action: 'Send the email', context: 'Ready to go.\n\nTo: sam@example.com\nSubject: Your quote\n\n```Email\nHi Sam,\n\nPlease go ahead.\n```' });
+  assert.match(html, /To sam@example\.com/);
+  assert.match(html, /Your quote/);
+  assert.match(html, /Hi Sam, Please go ahead\./);
+  assert.equal(whatLines({ action: 'Send it', context: '' }), '');
 });

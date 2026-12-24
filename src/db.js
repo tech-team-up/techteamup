@@ -1009,6 +1009,14 @@ export function brandTags(db) {
 // Whether any type of work or reference is in use, so there is something to filter by.
 export const tagsInUse = (db) => !!db.prepare("SELECT 1 FROM tags tg WHERE tg.kind != 'brand' AND (EXISTS (SELECT 1 FROM task_tags x WHERE x.tag_id = tg.id) OR EXISTS (SELECT 1 FROM type_tags y WHERE y.tag_id = tg.id)) LIMIT 1").get();
 
+// How many open tasks carry each tag (tag id -> count), test and held ones left out as the lists do.
+export function openTagCounts(db) {
+  const f = scopeFor(db, viewer());
+  return new Map(db.prepare(`SELECT tt.tag_id AS id, COUNT(*) AS n FROM tasks t JOIN task_tags tt ON tt.task_id = t.id
+    WHERE t.status IN ('needs_you', 'review', 'working', 'waiting') AND NOT (${SNOOZED_SQL}) AND ${notTest()}${f ? ` AND ${f.sql}` : ''} GROUP BY tt.tag_id`)
+    .all(Date.now(), ...(f ? f.args : [])).map((r) => [r.id, r.n]));
+}
+
 // Change a tag: create it, change its kind, rename it, or merge it into another.
 export function tagSet(db, { name, kind, rename_to, merge_into, aliases, icon, colour }) {
   const look = { ...(icon != null ? { icon: checkIcon(icon) } : {}), ...(colour != null ? { colour: checkColour(colour) } : {}) };

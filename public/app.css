@@ -3428,3 +3428,45 @@ a.mi-i:hover { text-decoration: none; }
 .ppl-line label:has(> input[type='checkbox']), .ppl-form label:has(> input[type='checkbox']) { flex-direction: row; align-items: center; gap: 10px; }
 .ws-goals-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
 .tm-share { max-width: 760px; } .tm-share p { margin: 0 0 12px; }
+.all-open { margin: 14px 2px; }
+/* Settings run past the screen: Save stays in reach. */
+.set-form.my-settings > .set-acts { position: sticky; bottom: 0; z-index: 3; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--bg); }
+/* Phones, the open card: its answer stays at the foot of the screen however long the card is. */
+@media (max-width: 1099px) {
+  .task.drawer-open > .task-top > .decide-box > .answer:not(.q) { position: sticky; bottom: -14px; z-index: 5; margin: 0 -12px; padding: 10px 12px 14px; background: var(--act-amber); box-shadow: 0 -1px 0 var(--line); }
+  .task.drawer-open > .task-top > .decide-box.k-review > .answer:not(.q) { background: var(--act-cyan); }
+  .task.drawer-open > .task-top:has(> .decide-box > .answer:not(.q)) { scroll-padding-bottom: 130px; }
+}
+@media (max-width: 1099px) {
+  .task.drawer-open > .task-top > .decide-box > .answer:not(.q)::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 28px; background: linear-gradient(to top, var(--act-amber), transparent); pointer-events: none; }
+  .task.drawer-open > .task-top > .decide-box.k-review > .answer:not(.q)::before { background: linear-gradient(to top, var(--act-cyan), transparent); }
+}
+.tags-note { margin-bottom: 18px; }
+.card-what { display: flex; flex-direction: column; gap: 2px; margin: 8px 0 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--sunken); color: var(--ink-2); font-size: 14px; line-height: 1.45; }
+.card-what b { font-weight: 600; color: var(--ink); }
+.card-what > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+/* The tabs of the whole Tasks list stay as it scrolls. */
+@media (min-width: 1100px) {
+  .col-list:not(:has(.place-head)) .tabs-fit { position: sticky; top: -20px; z-index: 5; padding-top: 16px; background: var(--bg); }
+  .col-list:not(:has(.place-head)) [data-panel='upcoming'] .up-day { top: 52px; }
+}
+/* With All open there are seven tabs: in a list too narrow for one row, four and three. */
+.tabs-fit .tabs[data-fit='wrap']:has(.tab-open) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+/* A card's text never holds on to the mouse wheel: the header it sits in is what scrolls. */
+.task-top .decide-card .context, .task-top .decide-card .context:not(.all) .ctx-body { overscroll-behavior: auto; }
+.task-top .decide-card .context:not(.all) { overflow: clip; }
+/* More of the card below the pinned answer: said in words, a tap away. */
+.read-more { display: none; }
+.task-top > .decide-box > .answer.more-below > .read-more { display: inline-flex; position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 3; align-items: center; gap: 4px; min-height: 32px; padding: 5px 14px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); color: var(--link); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.read-more svg { width: 14px; height: 14px; }
+@media (pointer: coarse) { .task-top > .decide-box > .answer.more-below > .read-more { min-height: 40px; } }
+/* Every full page starts at the same edge as a workspace or project. */
+@media (min-width: 1100px) { .col-wide:not(:has(.place-head)) { padding-left: 32px; padding-right: 32px; } .p-overview:not(.p-own) .col-list { padding-left: 32px; padding-right: 32px; } }
+/* Behind it the text fades out whole, so the button never sits on words being read. */
+.task-top > .decide-box > .answer.more-below:not(.q)::before { height: 68px; background: linear-gradient(to top, var(--act-amber) 62%, transparent); }
+.task-top > .decide-box.k-review > .answer.more-below:not(.q)::before { background: linear-gradient(to top, var(--act-cyan) 62%, transparent); }
+@media (min-width: 1100px) { .col-list:has(.place-head) > .push-cta { margin-top: 14px; } }
+@media (max-width: 1099px) {
+  .task.drawer-open > .task-top > .decide-box > .answer.more-below:not(.q)::before { height: 96px; background: linear-gradient(to top, var(--act-amber) 60%, transparent); }
+  .task.drawer-open > .task-top > .decide-box.k-review > .answer.more-below:not(.q)::before { background: linear-gradient(to top, var(--act-cyan) 60%, transparent); }
+}
