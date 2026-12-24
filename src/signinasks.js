@@ -1,0 +1,39 @@
+// An agent asking a person to sign its browser in to a site, from the task it is for. It asks for nothing but
+// their time: the person types the login in the live view (gatedroutes.js), and the agent never sees it.
+const MOST = 300;
+export function createSignInAsks({ db, now = Date.now }) {
+  db.exec(`CREATE TABLE IF NOT EXISTS sign_in_asks (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    agent TEXT NOT NULL,
+    url TEXT NOT NULL,
+    why TEXT NOT NULL,
+    asked_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    ended_by INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS sign_in_asks_task ON sign_in_asks(task_id, ended_at);`);
+  const bad = (m) => Object.assign(new Error(m), { status: 400 });
+  const view = (r) => r && { id: r.id, taskId: r.task_id, agent: r.agent, url: r.url, site: new URL(r.url).hostname, why: r.why, askedAt: r.asked_at, open: r.ended_at == null };
+  function ask({ taskId, agent, url, why }) {
+    let u;
+    try {
+      u = new URL(/^[a-z]+:\/\//i.test(String(url)) ? url : `https://${url}`);
+    } catch {
+      throw bad('Give the address of the page it signs in at.');
+    }
+    // A name before an @, or one made of look-alike letters, could show the person a site it isn't.
+    if (u.protocol !== 'https:' || u.username || u.password || !u.hostname.includes('.') || /(^|\.)xn--/.test(u.hostname) || u.href.length > 500) throw bad('Give an ordinary https:// address.');
+    const w = String(why || '').replace(/\s+/g, ' ').trim();
+    if (!w || w.length > MOST) throw bad(`Say in one line what it is for, ${MOST} characters at most.`);
+    // One at a time for a task and browser: a new one takes the last one's place.
+    return db.transaction(() => {
+      db.prepare('UPDATE sign_in_asks SET ended_at = ? WHERE task_id = ? AND agent = ? AND ended_at IS NULL').run(now(), taskId, agent);
+      return view(db.prepare('SELECT * FROM sign_in_asks WHERE id = ?').get(db.prepare('INSERT INTO sign_in_asks (task_id, agent, url, why, asked_at) VALUES (?, ?, ?, ?, ?)').run(taskId, agent, u.href, w, now()).lastInsertRowid));
+    })();
+  }
+  const get = (id) => view(db.prepare('SELECT * FROM sign_in_asks WHERE id = ?').get(Number(id)));
+  const openOn = (taskId) => db.prepare('SELECT * FROM sign_in_asks WHERE task_id = ? AND ended_at IS NULL ORDER BY id').all(taskId).map(view);
+  const end = (id, by) => db.prepare('UPDATE sign_in_asks SET ended_at = ?, ended_by = ? WHERE id = ? AND ended_at IS NULL').run(now(), by, Number(id)).changes > 0;
+  return { ask, get, openOn, end };
+}

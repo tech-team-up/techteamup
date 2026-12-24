@@ -217,23 +217,27 @@ test('an owner sets it all up on the page, and only with their second step', asy
   assert.equal(x.db.prepare('SELECT COUNT(*) n FROM gated_approvers').get().n, 1);
 });
 
-test('a written permission set on the page lets the assistant’s request go ahead, inside its limits only', async (t) => {
+test('an owner chooses what goes ahead without asking; payments can’t be chosen', async (t) => {
   const x = await rig(t);
   const me = await x.login('owner@example.test');
+  const set = (b, who = me) => who.form('/admin/approvals/choice', { system: 'Books', ...b });
+  assert.equal((await set({ kind: 'message', mode: 'go', per_day: '2' })).status, 401, 'no second step yet');
   await x.setUpStep(me);
-  const ends = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
-  const page = await (await me.get('/admin/approvals')).text();
-  assert.match(page, /value="Books\/buy"/);
-  assert.doesNotMatch(page, /value="Books\/pay"/, 'a payment is not offered');
-  assert.equal((await me.form('/admin/approvals/permit', { action: 'Books/pay', words: 'Alex wrote on 2 January, pay up to £500', most: 'amount = 500', per_day: '1', pence_day: '500', ends })).status, 400);
-  const buy = (d = {}) => x.mcp('action_request', { ref: x.task.ref, system: 'Books', action: 'buy', details: { invoice: 'INV-88', amount: 480, ...d } });
-  const res = await me.form('/admin/approvals/permit', { action: 'Books/buy', words: 'Alex wrote on 2 January, order up to £500', most: 'amount = 500', per_day: '1', pence_day: '500', ends });
-  assert.equal(res.status, 303, await res.text());
-  assert.equal((await buy()).status, 'done');
-  assert.equal(x.did.length, 1);
-  assert.equal((await buy({ invoice: 'INV-91', amount: 12600 })).status, 'waiting');
-  assert.equal(x.did.length, 1);
-  assert.match(await (await me.get('/admin/approvals')).text(), /Went ahead under a written permission/);
+  assert.equal((await set({ kind: 'payment', mode: 'go', per_day: '2' })).status, 400);
+  assert.equal((await x.ask()).status, 'waiting');
+  const actions = JSON.stringify({ order: { kind: 'order', label: 'Place an order', method: 'POST', path: '/orders', amount: 'total', fields: { sku: 'text', total: 'money' } } });
+  assert.equal((await me.form('/admin/approvals/system', { name: 'Shop', address: 'https://shop.example', header: 'Authorization', key: 'SHOP-KEY', actions })).status, 303);
+  const html = await (await me.get('/admin/approvals')).text();
+  assert.match(html, /Books, payments<\/b><span class="set-note">Always asks\. This one can’t be changed/);
+  assert.match(html, /Shop, orders<\/b><span class="set-note">Always asks</);
+  assert.equal((await set({ system: 'Shop', kind: 'order', mode: 'over', each: '£250', per_day: '3' })).status, 303);
+  assert.match(await (await me.get('/admin/approvals')).text(), /Asks above £250\.00, up to 3 a day[\s\S]*Asking switched off[\s\S]*by Owner|Asks above £250\.00, up to 3 a day[\s\S]*Asking switched off/);
+  const her = await x.login('priya@example.test');
+  await x.setUpStep(her);
+  assert.equal((await set({ system: 'Shop', kind: 'order', mode: 'go', per_day: '9' }, her)).status, 403);
+  const bot = x.as('', { authorization: `Bearer ${MCP}` });
+  assert.ok((await set({ system: 'Shop', kind: 'order', mode: 'go', per_day: '9' }, bot)).status >= 400);
+  assert.deepEqual(x.db.prepare('SELECT mode, each_pence FROM gated_choices WHERE ended_at IS NULL').all(), [{ mode: 'over', each_pence: 25000 }]);
 });
 
 test('asking puts the task in Needs you; answering it carries on', async (t) => {
@@ -380,7 +384,7 @@ async function withGate(t) {
       asked.push([q.method, q.url, body, q.headers.authorization]);
       const say = (c, o) => { s.statusCode = c; s.end(JSON.stringify(o)); };
       if (q.url === '/free-sites' && body) {
-        if (body.sites.includes('xero.com')) return say(422, { error: 'Never free: xero.com' });
+        if (body.sites.some((s) => s === 'paypal.com')) return say(422, { error: 'Never free: paypal.com' });
         free = body.sites;
       }
       if (q.url === '/free-sites') return say(200, { sites: free });
@@ -435,14 +439,14 @@ test('signing the browser in: only someone who may approve, with their second st
   const log = x.set.history().map((l) => JSON.parse(l.what)).filter((l) => l.event.startsWith('sign-in'));
   assert.deepEqual(log.map((l) => [l.event, l.by]), [['sign-in started', 1], ['sign-in finished', 1], ['sign-in started', x.priya]]);
 });
-test('sites it can use freely: an owner’s to set, said to be harmless, never the ones that matter', async (t) => {
+test('sites it can use freely: an owner’s to set, with the risk said, never banks or payment companies', async (t) => {
   const x = await withGate(t);
   const me = await x.login('owner@example.test');
   const put = (who, b) => who.form('/admin/approvals/free-sites', b);
   assert.equal((await put(me, { sites: 'example.com', sure: '1' })).status, 401);
   await x.setUpStep(me);
   assert.equal((await put(me, { sites: 'example.com' })).status, 400);
-  assert.match(await (await put(me, { sites: 'https://www.xero.com/x', sure: '1' })).text(), /Never free: xero\.com/);
+  assert.match(await (await put(me, { sites: 'https://www.paypal.com/x', sure: '1' })).text(), /Never free: paypal\.com/);
   assert.equal((await put(me, { sites: 'https://www.Example.com/search\nother.example', sure: '1' })).status, 303);
   assert.match(await (await me.get('/admin/approvals')).text(), /example\.com\nother\.example/);
   const her = await x.login('priya@example.test');
@@ -567,4 +571,53 @@ test('where approvals aren’t used, adding an admin asks for no code', async (t
   x.set.systemOff(x.owner, 'set-up', 'Books');
   const me = await x.login('owner@example.test');
   assert.equal((await me.form('/people', { name: 'Extra', email: 'extra@example.test', role: 'admin', password: PW })).status, 303);
+});
+
+test('the assistant asks on the task for its browser to be signed in; whoever may do it does, and it carries on', async (t) => {
+  const x = await withGate(t);
+  const ask = (url, why = 'To read today’s open orders.') => x.mcp('browser_sign_in', { ref: x.task.ref, url, why });
+  for (const bad of ['http://shop.example', 'javascript:alert(1)', 'https://xero.com@evil.example/', 'https://xn--pple-43d.com/', 'https://localhost/', 'nonsense here']) assert.ok((await ask(bad)).error, bad);
+  assert.ok((await ask('https://shop.example/', ' ')).error, 'it says what for');
+  const r = await ask('https://login.shop.example/in?x=1');
+  assert.equal(r.site, 'login.shop.example', JSON.stringify(r));
+  assert.equal(x.asked.filter((a) => a[1] === '/person').length, 0, 'asking opens nothing');
+  const row = x.db.prepare('SELECT * FROM sign_in_asks WHERE ended_at IS NULL').get();
+  const at = `/assistant-browser?ask=${row.id}`;
+  const me = await x.login('owner@example.test');
+  const page = await (await me.get(`/t/${x.task.ref}`)).text();
+  assert.ok(page.includes(at) && page.includes('Sign the browser in to login.shop.example'));
+  // The second step first, and back to the same ask.
+  assert.equal(decodeURIComponent((await me.get(at)).headers.get('location')), `/second-step?next=${at}`);
+  await x.setUpStep(me);
+  assert.match(await (await me.get(at)).text(), /Only carry on if login\.shop\.example is where you normally sign in/);
+  // Someone who may not is told so, and the assistant's own key gets nowhere.
+  const her = await x.login('priya@example.test');
+  await x.setUpStep(her);
+  const no = await her.get(at);
+  assert.equal(no.status, 403);
+  assert.match(await no.text(), /Someone else needs to do this/);
+  assert.equal((await her.form('/assistant-browser', { ask: row.id, url: 'https://shop.example' })).status, 403);
+  const bot = x.as('', { authorization: `Bearer ${MCP}` });
+  assert.ok((await bot.form('/assistant-browser', { ask: row.id })).status >= 400);
+  // Let in by an owner, she does it: at the address asked for, whatever the form says.
+  x.set.setApprover(x.owner, 'set-up', x.priya, 'web', null);
+  assert.equal((await her.form('/assistant-browser', { ask: row.id, url: 'https://evil.example' })).status, 303);
+  assert.deepEqual(x.asked.at(-1).slice(0, 3), ['POST', '/person', { minutes: 10, url: 'https://login.shop.example/in?x=1' }]);
+  const done = await her.form('/assistant-browser/done', { ask: row.id });
+  assert.equal(done.headers.get('location'), `/t/${x.task.ref}`);
+  const after = x.db.prepare('SELECT * FROM sign_in_asks WHERE id = ?').get(row.id);
+  assert.equal(after.ended_by, x.priya);
+  assert.ok(!(await (await me.get(`/t/${x.task.ref}`)).text()).includes(at), 'the button goes');
+  assert.equal(x.db.prepare('SELECT status FROM tasks WHERE ref = ?').get(x.task.ref).status, 'working');
+  assert.equal((await her.get(at)).status, 200, 'an ended ask is only the ordinary page');
+  // A new ask takes the last one's place.
+  await ask('https://a.example/');
+  await ask('https://b.example/');
+  assert.deepEqual(x.db.prepare('SELECT url FROM sign_in_asks WHERE ended_at IS NULL').all(), [{ url: 'https://b.example/' }]);
+});
+
+test('no browser, no tool to ask with', async (t) => {
+  const x = await rig(t);
+  const names = (await x.rpc('tools/list', {})).result.tools.map((y) => y.name);
+  assert.ok(names.includes('action_request') && !names.includes('browser_sign_in'));
 });

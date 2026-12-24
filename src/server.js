@@ -38,6 +38,7 @@ import { createSecretBox, loadMasterKey } from './secretbox.js';
 import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
 import { createKeyAsks } from './keyasks.js';
 import { createGate, recordFile } from './gated.js';
+import { createSignInAsks } from './signinasks.js';
 import { createSecondStep } from './secondstep.js';
 import { gatedRoutes, money } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
@@ -348,6 +349,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   const second = createSecondStep({ db, box: gBox });
   // With teams on, someone who only runs the settings is not an owner: they approve nothing and set none of this.
   const gateOwner = (u) => isAdmin(u) && (!teamsOn(db) || companyOwner(db, u.id));
+  const signIns = createSignInAsks({ db });
   const gate = createGate({ db, box: gBox, isOwner: gateOwner, person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, log });
   const mainAccounts = aiAccounts || createAiAccounts({ command: null, log });
   urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
@@ -801,7 +803,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, gate, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, gate, signIns, hasBrowser: (k) => browsers.has(k), repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
   // The guard in an agent asks before each use of a connected account (teamuse.js mayUse), with the key it
   // already has for the tools above. Anything but a clear yes is a no there.
   app.post('/api/agent/may', express.json({ limit: '16kb' }), (req, res) => {
@@ -1888,6 +1890,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     if (task.sorting) kept.push({ ts: Date.now(), html: v.sortingHtml(tasks.currentStep(task.id)) });
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
+    task.signIns = signIns.openOn(task.id);
     task.repeats_html = repeatsHtml(task);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
     return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
@@ -3658,6 +3661,14 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   app.get('/admin/agents', (req, res) => adminOnly(req, res) || agentsPage(res, { ok: String(req.query.ok || '').slice(0, 300), error: String(req.query.error || '').slice(0, 300) }));
   const someone = (id) => person(db, id)?.label || 'Someone';
   // Asked: the task says it needs a person, and whoever may approve it is told on their devices.
+  // The assistant asked for its browser to be signed in: the people who may do it are told.
+  signIns.asked = (task, a) => {
+    const what = `Sign the browser in to ${a.site}`;
+    tasks.update(task.ref, { status: 'needs_you', needs: what, context: `${a.why}\n\nPress Sign in on this task. You type the login yourself in the assistant's browser, and it can't see it.`, system: true });
+    const can = listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => p.id);
+    const told = notifier?.tell?.({ ...task, title: 'Sign in for the assistant' }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
+    told?.catch?.((e) => log.error(`sign-in alert: ${e.message}`));
+  };
   gate.asked = (task, r) => {
     const what = `${r.label}${r.pence != null ? ` · ${money(r.pence)}` : ''}`;
     tasks.update(task.ref, { status: 'needs_you', needs: `Check and approve: ${what}`.slice(0, 290), context: `Open "Check and approve" on this task to see exactly what would be done. Nothing happens until someone who can approve it taps yes there. A yes typed or said anywhere else doesn't count.`, system: true });
@@ -3681,6 +3692,13 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   }
   gatedRoutes(app, {
     browsers,
+    signIns,
+    signedIn: (task, a, who) => {
+      if (!task) return;
+      if (!gate.waiting(task.id).length && getTaskById(db, task.id)?.status === 'needs_you') tasks.update(task.ref, { status: 'working', system: true });
+      Promise.resolve(tasks.note(task.ref, `${who} finished in your browser at ${a.site}. Open it there and check you are signed in, then carry on. If you aren't, say so plainly and don't ask again straight away.`, { source: 'Browser sign-in', act: true })).catch((e) => log.error(`sign-in note: ${e.message}`));
+      tasks.hub?.emit('any', { type: 'task', ref: task.ref });
+    },
     gate, second, auth, sameSite: (req) => sameSite(req),
     // Reading it is an owner's too: the record holds the details of requests on tasks others can't open.
     adminOnly: (req, res) => adminOnly(req, res) || (gateOwner(req.user) ? null : refuse(req, res, 'Only a company owner can open this.')),

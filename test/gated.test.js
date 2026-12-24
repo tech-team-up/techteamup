@@ -10,7 +10,6 @@ import { createSecretBox } from '../src/secretbox.js';
 const owner = { id: 1, name: 'Owner', admin: true };
 const staff = { id: 2, name: 'Staff' };
 const PAY = { pay: { kind: 'payment', label: 'Pay an invoice', method: 'POST', path: '/invoices/{invoice}/pay', amount: 'amount', fields: { invoice: 'text', amount: 'number', account: 'text' } }, email: { kind: 'message', method: 'POST', path: '/mail', fields: { to: 'text', body: 'text' } } };
-const ORDER = { ...PAY, pay: { ...PAY.pay, kind: 'order' } };
 function rig({ send, steps = new Set(['good']), ship, actions = PAY } = {}) {
   const db = new Database(':memory:');
   db.exec('CREATE TABLE users (id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1),(2)');
@@ -161,56 +160,105 @@ test('declining does nothing and closes it', async () => {
   assert.equal(sent.length, 0);
 });
 
-// --- written permissions, and the settings themselves ---
+// --- what an owner lets go ahead without asking, and the settings themselves ---
 const DAY = 86_400_000;
-const permitted = (g, more = {}) => g.permit(owner, 'good', { system: 'Books', action: 'pay', words: 'Alex wrote on 2 Jan: pay Hollis up to £500', fixed: { account: '11-22-33' }, most: { amount: 500 }, perDay: 2, penceDay: 90000, endsAt: Date.now() + 30 * DAY, ...more });
-
-test('without a written permission nothing goes ahead by itself', async () => {
-  const { g, sent, ask } = rig({ actions: ORDER });
-  assert.equal(await g.tryPermit(ask().id), null);
+const SHOP = { ...PAY, order: { kind: 'order', label: 'Place an order', method: 'POST', path: '/orders', amount: 'total', fields: { sku: 'text', total: 'money' } }, note: { kind: 'message', label: 'Send a note', method: 'POST', path: '/notes', fields: { to: 'text' } } };
+function shop(o = {}) {
+  const clock = { t: Date.UTC(2026, 11, 28, 9) };
+  const x = rig(o);
+  const g = createGate({ ...x.opts, now: () => clock.t });
+  g.saveSystem(owner, 'good', { name: 'Books', baseUrl: 'https://books.example', actions: SHOP });
+  const go = (action, details, taskId = 9) => g.tryPermit(g.request({ taskId, system: 'Books', action, details }).id);
+  const choose = (kind, mode, more = {}, who = owner, session = 'good') => g.setChoice(who, session, { system: 'Books', kind, mode, perDay: 5, ...more });
+  const log = () => g.history().map((l) => JSON.parse(l.what));
+  return { ...x, g, clock, go, choose, log };
+}
+test('everything asks until an owner chooses otherwise', async () => {
+  const { sent, go } = shop();
+  assert.equal(await go('order', { sku: 'CUP', total: 1 }), null);
+  assert.equal(await go('note', { to: 'a' }), null);
   assert.equal(sent.length, 0);
 });
-test('a written permission covers exactly what it says, and stops at its limits', async () => {
-  const { g, sent, ask } = rig({ actions: ORDER });
-  permitted(g);
-  assert.equal((await g.tryPermit(ask({ invoice: 'A' }).id)).status, 'done');
-  assert.equal(await g.tryPermit(ask({ invoice: 'B', account: '20-44-51' }).id), null, 'another account');
-  assert.equal(await g.tryPermit(ask({ invoice: 'C', amount: 500.01 }).id), null, 'over the most for one');
-  assert.equal(await g.tryPermit(ask({ invoice: 'D', amount: 421 }).id), null, 'over the most for a day');
-  assert.equal((await g.tryPermit(ask({ invoice: 'E', amount: 1 }).id)).status, 'done');
-  assert.equal(await g.tryPermit(ask({ invoice: 'F', amount: 1 }).id), null, 'over the times a day');
-  assert.equal(sent.length, 2);
+test('payments and what the browser sends always ask, whatever is chosen or was written before', async () => {
+  const { db, g, sent, go, choose, opts, log } = shop();
+  for (const mode of ['go', 'over']) assert.throws(() => choose('payment', mode, { eachPence: 100 }), code(400));
+  assert.throws(() => choose('web', 'go'), code(400));
+  choose('order', 'go');
+  choose('message', 'go');
+  assert.equal(await go('pay', { invoice: 'A', amount: 1, account: 'x' }), null);
+  // Forced into the database, it still asks.
+  const sys = db.prepare("SELECT id, version FROM gated_systems WHERE name = 'Books'").get();
+  db.prepare("INSERT INTO gated_choices (system_id, kind, mode, per_day, version, made_by, made_at) VALUES (?, 'payment', 'go', 9, ?, 1, 1)").run(sys.id, sys.version);
+  const old = (action) => db.prepare("INSERT INTO gated_permits (system_id, action, words, per_day, version, made_by, made_at, ends_at) VALUES (?, ?, 'from before', 9, ?, 1, 1, ?)").run(sys.id, action, sys.version, Date.UTC(2027, 5, 1));
+  old('pay');
+  assert.equal(await go('pay', { invoice: 'B', amount: 1, account: 'x' }), null);
+  assert.equal(sent.length, 0);
+  // An old one for a payment ends when the app next starts, and the record says so. Others run on to their end.
+  old('note');
+  const again = createGate({ ...opts, now: () => Date.UTC(2026, 11, 28, 10) });
+  assert.deepEqual(again.permits().map((p) => p.action), ['note']);
+  assert.equal(log().at(-1).why, 'Payments always ask');
+  assert.equal(g.brokenAt(), null);
 });
-test('a repeat always goes to a person, even with a permission', async () => {
-  const { g, sent, ask } = rig({ actions: ORDER });
-  permitted(g, { perDay: 9 });
-  await g.tryPermit(ask().id);
-  assert.equal(await g.tryPermit(ask().id), null);
+test('ask above a limit: at it goes, over it asks, and no amount asks', async () => {
+  const { sent, go, choose } = shop();
+  assert.throws(() => choose('message', 'over', { eachPence: 500 }), code(400), 'a message has no amount');
+  for (const bad of [{ eachPence: null }, { eachPence: 0 }, { eachPence: 1.5 }, { eachPence: 500, perDay: 0 }, { eachPence: 500, perDay: null }]) assert.throws(() => choose('order', 'over', bad), code(400), JSON.stringify(bad));
+  choose('order', 'over', { eachPence: 50000 });
+  assert.equal((await go('order', { sku: 'A', total: 500 })).status, 'done');
+  assert.equal(await go('order', { sku: 'B', total: 500.01 }), null);
+  assert.equal(await go('note', { to: 'a' }), null, 'another kind still asks');
   assert.equal(sent.length, 1);
 });
-test('one that fails still uses up the limit', async () => {
-  const { g, ask } = rig({ actions: ORDER, send: async () => new Response('', { status: 502 }) });
-  permitted(g, { perDay: 1 });
-  assert.equal((await g.tryPermit(ask({ invoice: 'A' }).id)).status, 'unknown');
-  assert.equal(await g.tryPermit(ask({ invoice: 'B' }).id), null);
+test('go ahead: up to its times a day, the same thing asks the same day but not next week', async () => {
+  const { clock, sent, go, choose } = shop();
+  choose('order', 'go', { perDay: 2 });
+  assert.equal((await go('order', { sku: 'A', total: 5 })).status, 'done');
+  assert.equal(await go('order', { sku: 'A', total: 5 }), null, 'twice in a day');
+  assert.equal((await go('order', { sku: 'B', total: 5 })).status, 'done');
+  assert.equal(await go('order', { sku: 'C', total: 5 }), null, 'over the times a day');
+  clock.t += 7 * DAY;
+  assert.equal((await go('order', { sku: 'A', total: 5 })).status, 'done', 'the regular Monday order');
+  assert.equal(sent.length, 3);
 });
-test('a permission ends when told, on its date, and when the system changes', async () => {
-  const { g, ask } = rig({ actions: ORDER });
-  const id = permitted(g);
-  g.endPermit(owner, 'good', id);
-  assert.equal(await g.tryPermit(ask({ invoice: 'A' }).id), null);
-  permitted(g);
-  g.saveSystem(owner, 'good', { name: 'Books', baseUrl: 'https://books.example', actions: ORDER });
-  assert.equal(await g.tryPermit(ask({ invoice: 'B' }).id), null);
+test('one that fails still uses up the day', async () => {
+  const { go, choose } = shop({ send: async () => new Response('', { status: 502 }) });
+  choose('order', 'go', { perDay: 1 });
+  assert.equal((await go('order', { sku: 'A', total: 5 })).status, 'unknown');
+  assert.equal(await go('order', { sku: 'B', total: 5 }), null);
 });
-test('a permission must say the words, every limit and an end', () => {
-  const { g } = rig({ actions: ORDER });
-  for (const bad of [{ words: '' }, { most: {} }, { perDay: 0 }, { penceDay: null }, { endsAt: Date.now() - 1 }, { endsAt: Date.now() + 900 * DAY }, { fixed: { nope: 'x' } }, { action: 'other' }]) assert.throws(() => permitted(g, bad), code(400), JSON.stringify(bad));
+test('switched back on it asks at once, and a changed system asks until it is chosen again', async () => {
+  const { g, go, choose } = shop();
+  choose('order', 'go');
+  choose('order', 'ask');
+  assert.equal(await go('order', { sku: 'A', total: 5 }), null);
+  choose('order', 'go');
+  g.saveSystem(owner, 'good', { name: 'Books', baseUrl: 'https://books.example', actions: SHOP });
+  assert.equal(await go('order', { sku: 'B', total: 5 }), null);
+  assert.deepEqual(g.choices(), []);
+});
+test('only an owner with their second step chooses, and the record says who switched what off or on, and when', async () => {
+  const { g, clock, go, choose, log } = shop();
+  assert.throws(() => choose('order', 'go', {}, staff), code(403));
+  assert.throws(() => choose('order', 'go', {}, owner, 'bad'));
+  assert.equal(log().filter((w) => /^asking/.test(w.event)).length, 0);
+  choose('order', 'over', { eachPence: 2500 });
+  const id = g.choices()[0].id;
+  await go('order', { sku: 'A', total: 5 });
+  clock.t += 60_000;
+  choose('order', 'ask');
+  const [off, , on] = [log().find((w) => w.event === 'asking switched off'), 0, log().find((w) => w.event === 'asking switched on')];
+  assert.deepEqual([off.system, off.kind, off.mode, off.eachPence, off.perDay, off.was, off.by, off.name], ['Books', 'order', 'over', 2500, 5, { mode: 'ask' }, 1, 'Owner']);
+  assert.deepEqual([on.kind, on.was, on.by], ['order', { mode: 'over', eachPence: 2500, perDay: 5 }, 1]);
+  assert.deepEqual([log().find((w) => w.event === 'went ahead without asking').choice, log().find((w) => w.event === 'went ahead without asking').setBy], [id, 1]);
+  const at = g.history().filter((l) => /asking switched/.test(l.what)).map((l) => l.at);
+  assert.equal(at[1] - at[0], 60_000);
+  assert.equal(g.brokenAt(), null);
 });
 test('every setting needs an owner and their second step', () => {
   const { g } = rig();
   for (const [u, s, n] of [[staff, 'good', 403], [owner, null, 401], [owner, 'password only', 401]]) {
-    assert.throws(() => g.permit(u, s, {}), code(n));
+    assert.throws(() => g.setChoice(u, s, {}), code(n));
     assert.throws(() => g.endPermit(u, s, 1), code(n));
     assert.throws(() => g.setApprover(u, s, 2, 'payment', null), code(n));
     assert.throws(() => g.systemOff(u, s, 'Books'), code(n));
@@ -232,27 +280,18 @@ test('a money detail is a number with a limit, like any other', () => {
   g.saveSystem(owner, 'good', { name: 'Shop', baseUrl: 'https://shop.example', headers: { a: 'b' }, actions: { price: { kind: 'price', method: 'POST', path: '/p', fields: { sku: 'text', price: 'money' } } } });
   assert.throws(() => g.request({ taskId: 1, system: 'Shop', action: 'price', details: { sku: 'K', price: '22.49' } }), code(400));
   assert.equal(g.request({ taskId: 1, system: 'Shop', action: 'price', details: { sku: 'K', price: 22.49 } }).fields.price, 'money');
-  assert.throws(() => g.permit(owner, 'good', { system: 'Shop', action: 'price', words: 'Alex wrote it on 2 Jan', perDay: 1, endsAt: Date.now() + DAY }), code(400));
+  assert.throws(() => g.setChoice(owner, 'good', { system: 'Shop', kind: 'price', mode: 'over', eachPence: 500, perDay: 1 }), code(400), 'no field is named as its amount');
 });
 
-test('what a browser would send always goes to a person, whatever is written down', async () => {
+test('what a browser would send always goes to a person, whatever is chosen', async () => {
   const { g, sent } = rig();
   g.saveSystem(owner, 'good', { name: 'Browser', baseUrl: 'http://127.0.0.1:8791', headers: { a: 'b' }, actions: { send: { kind: 'web', label: 'Send this on a website', method: 'POST', path: '/send', fields: { id: 'text', site: 'text', address: 'text', sends: 'text' } } } });
-  assert.throws(() => g.permit(owner, 'good', { system: 'Browser', action: 'send', words: 'Alex wrote it on 2 Jan', perDay: 9, endsAt: Date.now() + DAY }), code(400));
+  assert.throws(() => g.setChoice(owner, 'good', { system: 'Browser', kind: 'web', mode: 'go', perDay: 9 }), code(400));
   const r = g.request({ taskId: 1, system: 'Browser', action: 'send', details: { id: 'ab', site: 'shop.example', address: 'POST https://shop.example/pay', sends: 'amount: 480' } });
   assert.equal(await g.tryPermit(r.id), null);
   assert.equal(sent.length, 0);
   assert.equal((await g.approve(yes(r))).status, 'done');
   assert.deepEqual(JSON.parse(sent[0].body), { id: 'ab', site: 'shop.example', address: 'POST https://shop.example/pay', sends: 'amount: 480' });
-});
-
-test('a payment always asks: it can have no permission, and one made earlier is not used', async () => {
-  const { db, g, sent, ask } = rig();
-  assert.throws(() => permitted(g), code(400));
-  // As a permission written before this rule would be.
-  db.prepare('INSERT INTO gated_permits (system_id, action, words, fixed, most, per_day, pence_day, version, made_by, made_at, ends_at) VALUES (1, ?, ?, ?, ?, 9, 90000, 1, 1, ?, ?)').run('pay', 'Alex wrote on 2 Jan', '{}', '{"amount":500}', Date.now(), Date.now() + DAY);
-  assert.equal(await g.tryPermit(ask().id), null);
-  assert.equal(sent.length, 0);
 });
 
 test('an answer that sends you elsewhere may have gone through, so it is never called a failure', async () => {

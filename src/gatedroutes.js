@@ -26,7 +26,7 @@ export function approvalPage({ r, task, assistant, why = null, needCode = false,
   const names = web ? { sends: 'What the page sends', address: 'Goes to', id: 'Reference' } : {};
   const rows = Object.entries(r.details).sort((x, y) => order(x[0]) - order(y[0])).map(([k, v]) => `<div class="ga-row"><dt>${esc(names[k] || nice(k))}</dt><dd>${esc(val(k, v))}</dd></div>`).join('');
   const again = r.doneBefore && r.status === 'waiting' ? `<p class="set-msg set-err" role="alert">The same thing already went ahead on ${esc(when(r.doneBefore))}. Check this isn’t a repeat.</p>` : '';
-  const by = r.permit ? 'A written permission' : who;
+  const by = r.choice ? 'It went ahead without asking, as an owner chose' : r.permit ? 'A written permission' : who;
   let form;
   if (r.status !== 'waiting') form = `<p class="set-msg ${r.status === 'done' ? 'set-ok' : 'set-err'}" role="status">${SAID[r.status]}.${by ? ` ${esc(by)}, ${esc(when(r.answeredAt))}.` : ''}</p>${r.outcome ? `<details class="ga-more"><summary>What ${esc(r.system)} answered</summary><p class="set-note ga-said">${esc(r.outcome)}</p></details>` : ''}${task ? `<div class="set-acts"><a class="btn secondary" href="/t/${esc(task.ref)}">Back to the task</a></div>` : ''}`;
   else if (why) form = errLine(why);
@@ -58,19 +58,22 @@ export function secondStepPage({ setup = null, spares = null, blocked = false, o
 const rowOf = (r) => `<div class="grant-row"><span class="grant-text"><span class="gseg">${esc(r.label)}${r.pence != null ? ` · ${money(r.pence)}` : ''}</span></span><a class="btn primary" href="/approve/${r.id}">Check and approve</a></div>`;
 // On the task: what waits for a person's yes.
 export const waitingRows = (list) => (list || []).map(rowOf).join('');
+export const signInRows = (list) => (list || []).map((a) => `<div class="grant-row"><span class="grant-text"><span class="gseg">Sign the browser in to ${esc(a.site)}</span></span><a class="btn primary" href="/assistant-browser?ask=${a.id}">Sign in</a></div>`).join('');
 
-const LOG_WORDS = { asked: 'Asked', approved: 'Approved', declined: 'Turned down', done: 'Done', failed: 'Refused by the system', unknown: 'Unclear', replaced: 'Taken back', 'went ahead under a permission': 'Went ahead under a written permission', 'system set': 'System set up', 'system removed': 'System removed', 'approver set': 'Who can approve changed', 'sign-in started': 'Took over the assistant’s browser', 'sign-in finished': 'Gave the browser back', 'free sites set': 'Sites it can use without asking', 'permission given': 'Written permission added', 'permission ended': 'Written permission ended', 'second step cleared': 'Second sign-in step cleared', 'second step allowed': 'Second sign-in step allowed' };
+const LOG_WORDS = { asked: 'Asked', approved: 'Approved', declined: 'Turned down', done: 'Done', failed: 'Refused by the system', unknown: 'Unclear', replaced: 'Taken back', 'went ahead under a permission': 'Went ahead under a written permission', 'system set': 'System set up', 'system removed': 'System removed', 'approver set': 'Who can approve changed', 'sign-in started': 'Took over the assistant’s browser', 'sign-in finished': 'Gave the browser back', 'free sites set': 'Sites it can use without asking', 'asking switched off': 'Asking switched off', 'asking switched on': 'Asking switched back on', 'went ahead without asking': 'Went ahead without asking', 'permission given': 'Written permission added', 'permission ended': 'Written permission ended', 'second step cleared': 'Second sign-in step cleared', 'second step allowed': 'Second sign-in step allowed' };
 // An agent's own browser, where the server has one (BROWSER_GATE_URL). agent: whose (its key); name is said when
 // there is more than one.
-export function browserCard({ agent = 'main', name = '', sites, owner, error = '' }) {
-  const whose = `<input type="hidden" name="agent" value="${esc(agent)}">`;
-  return `<section class="set-card" id="browser${agent === 'main' ? '' : `-${esc(agent)}`}"><h2 class="sec-h">${name ? `${esc(name)}’s browser` : 'The assistant’s browser'}</h2><p class="set-note">It can open and read any page. Anything it would send, like a form or a payment, waits for a yes${owner ? ', except on sites you list below' : ''}.</p>${errLine(error)}
+export function browserCard({ agent = 'main', name = '', sites, owner, error = '', ask = null, asker = '', task = null }) {
+  const whose = `<input type="hidden" name="agent" value="${esc(agent)}">${ask ? `<input type="hidden" name="ask" value="${ask.id}">` : ''}`;
+  // Asked for on a task: the site is said plainly, because a page only looks like the site it claims to be.
+  if (ask) return `<section class="set-card"><h1 class="headline">Sign in to ${esc(ask.site)}</h1><p>${esc(asker)} needs this${task ? ` for <a href="/t/${esc(task.ref)}">${esc(task.title)}</a>` : ''}. ${esc(ask.why)}</p><p>Only carry on if ${esc(ask.site)} is where you normally sign in. You type the password yourself and the assistant can’t see it, but afterwards it can use that login to read.</p>${errLine(error)}<form method="post" action="/assistant-browser" class="ga-form">${whose}<input type="hidden" name="url" value="${esc(ask.url)}"><div class="set-acts"><button class="btn primary">Open ${esc(ask.site)}</button></div></form></section>`;
+  return `<section class="set-card" id="browser${agent === 'main' ? '' : `-${esc(agent)}`}"><h2 class="sec-h">${name ? `${esc(name)}’s browser` : 'The assistant’s browser'}</h2><p class="set-note">It can open and read most websites. Anything it would send, like a form or a payment, waits for a yes${owner ? ', except on sites you list below' : ''}.</p>${errLine(error)}
     <form method="post" action="/assistant-browser" class="ga-form">${whose}<label class="set-field">Sign the browser in to a site<input name="url" required maxlength="500" inputmode="url" placeholder="https://"><span class="set-note">You type the password yourself. The assistant can’t see it.</span></label><div class="set-acts"><button class="btn primary">Open the site</button></div></form>
-    ${owner ? `<details class="ga-more"><summary>Sites it can use without asking</summary><form method="post" action="/admin/approvals/free-sites" class="ga-form">${whose}<label class="set-field">One site per line<textarea name="sites" rows="4" maxlength="5000" spellcheck="false" placeholder="example.com">${esc((sites || []).join('\n'))}</textarea></label><label class="ga-tick"><input type="checkbox" name="sure" value="1" required> I’ve checked none of these handles money, prices, orders, stock or email</label><div class="set-acts"><button class="btn primary">Save</button></div></form></details>` : ''}</section>`;
+    ${owner ? `<details class="ga-more"><summary>Sites it can use without asking</summary><form method="post" action="/admin/approvals/free-sites" class="ga-form">${whose}<label class="set-field">One site per line<textarea name="sites" rows="4" maxlength="5000" spellcheck="false" placeholder="example.com">${esc((sites || []).join('\n'))}</textarea></label><p>On a site listed here it can change prices, place orders, send messages and delete things, and nobody checks first. A payment it can recognise still asks, but not every site makes that clear, so an order on a saved card could go through. A page or email with hidden instructions could also trick it. You’re responsible for what it does there. Banks and payment companies can’t be listed. Take a site off to have it ask again.</p><label class="ga-tick"><input type="checkbox" name="sure" value="1" required> I’m happy for it to do anything on these sites without asking</label><div class="set-acts"><button class="btn primary">Save</button></div></form></details>` : ''}</section>`;
 }
 export const signInPage = ({ agent = 'main', live, site = '', until, when }) => `<div class="widepage set-form"><section class="set-card"><h1 class="headline">Sign in${site ? ` to ${esc(site)}` : ' below'}</h1><p class="set-note">Tap a box in the page, then type in the bar under it. Check the address above the page before you type a password. The assistant can’t use its browser until you finish. This closes by itself at ${esc(when(until * 1000))}.</p><iframe class="ga-live" src="${esc(live)}" title="The assistant’s browser"></iframe><form method="post" action="/assistant-browser/done"><input type="hidden" name="agent" value="${esc(agent)}"><div class="set-acts"><button class="btn primary">I’ve finished</button></div></form></section></div>`;
 
-export function settingsPage({ passed, on, browser = '', systems = [], people = [], approvers = [], permits = [], log = [], broken = null, when = String }) {
+export function settingsPage({ passed, on, browser = '', systems = [], people = [], approvers = [], permits = [], choices = [], log = [], broken = null, when = String }) {
   if (!passed) return `<section class="set-card"><h2 class="sec-h">Approvals</h2><p>${on ? 'Confirm it’s you on this device to see and change these.' : 'Set up your second sign-in step first. It takes a minute.'}</p><div class="set-acts"><a class="btn primary" href="/second-step?next=/admin/approvals">${on ? 'Confirm it’s me' : 'Set it up'}</a></div></section>`;
   const nameOf = (id) => people.find((p) => p.id === id)?.name || 'Someone';
   const kindOpts = Object.entries(KINDS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
@@ -82,7 +85,15 @@ export function settingsPage({ passed, on, browser = '', systems = [], people = 
     const lim = [...Object.entries(JSON.parse(p.fixed)).map(([k, v]) => `${nice(k)} is ${v}`), ...Object.entries(JSON.parse(p.most)).map(([k, v]) => `${nice(k)} up to ${v}`), `${p.per_day} a day`, ...(p.pence_day ? [`${money(p.pence_day)} a day in all`] : []), `until ${when(p.ends_at)}`];
     return `<li class="key-row"><span><b>${esc(label(p.system, p.action))}</b><span class="set-note">${esc(lim.join(', '))}</span><span class="set-note">“${esc(p.words)}”</span></span><form method="post" action="/admin/approvals/permit-end"><input type="hidden" name="id" value="${p.id}"><button class="btn secondary">End it</button></form></li>`;
   }).join('');
-  const acts = systems.flatMap((s) => Object.entries(s.actions).filter(([, a]) => !ALWAYS_ASK.includes(a.kind)).map(([k, a]) => `<option value="${esc(`${s.name}/${k}`)}">${esc(a.label)} (${esc(s.name)})</option>`)).join('');
+  const says = (c) => (!c ? 'Always asks' : c.mode === 'over' ? `Asks above ${money(c.each_pence)}, up to ${c.per_day} a day` : `Goes ahead and tells you, up to ${c.per_day} a day`);
+  const rows = systems.filter((s) => !s.builtIn).flatMap((s) => [...new Set(Object.values(s.actions).map((a) => a.kind))].map((kind) => {
+    const c = choices.find((x) => x.system === s.name && x.kind === kind);
+    const head = `<b>${esc(s.name)}, ${esc(KINDS[kind].toLowerCase())}</b><span class="set-note">${esc(ALWAYS_ASK.includes(kind) ? 'Always asks. This one can’t be changed.' : says(c))}</span>`;
+    if (ALWAYS_ASK.includes(kind)) return `<li class="key-row"><span>${head}</span></li>`;
+    const amount = Object.values(s.actions).some((a) => a.kind === kind && a.amount);
+    const pick = (v, l) => `<label class="ga-tick"><input type="radio" name="mode" value="${v}"${(c?.mode || 'ask') === v ? ' checked' : ''}> ${l}</label>`;
+    return `<li class="key-row ga-choice"><details><summary><span>${head}</span></summary><form method="post" action="/admin/approvals/choice" class="ga-form"><input type="hidden" name="system" value="${esc(s.name)}"><input type="hidden" name="kind" value="${esc(kind)}">${pick('ask', 'Always ask')}${amount ? `${pick('over', 'Ask above this amount')}<label class="set-field ga-under">Amount for each one, in £<input name="each" class="ga-code" inputmode="decimal" maxlength="15" value="${c?.each_pence ? c.each_pence / 100 : ''}"></label>` : ''}${pick('go', 'Go ahead and tell me')}<label class="set-field">Most times a day without asking<input name="per_day" class="ga-code" inputmode="numeric" maxlength="6" value="${c?.per_day || ''}"></label><p>Without asking, a mistake can repeat until someone notices, up to that many times a day. What goes ahead is shown on its task and in the record below. You’re responsible for actions you’ve switched asking off for. Switch it back to Always ask here at any time.</p><div class="set-acts"><button class="btn primary">Save</button></div></form></details></li>`;
+  })).join('');
   const steps = people.map((p) => `<li class="key-row"><span><b>${esc(p.name)}</b><span class="set-note">${p.step ? 'On' : p.blocked ? 'Waiting for you to let them set it up' : 'Not set up'}</span></span>${p.me ? '' : p.step ? `<form method="post" action="/admin/approvals/step" data-confirm="Only do this once you’ve spoken to ${esc(p.name)}. It signs them out everywhere. Clear it?"><input type="hidden" name="person" value="${p.id}"><button class="btn secondary" name="do" value="clear">Lost their phone</button></form>` : p.blocked ? `<form method="post" action="/admin/approvals/step" data-confirm="Only do this once you’ve spoken to ${esc(p.name)}. Let them?"><input type="hidden" name="person" value="${p.id}"><button class="btn secondary" name="do" value="allow">Let them</button></form>` : ''}</li>`).join('');
   const lines = log.map((l) => {
     const w = JSON.parse(l.what);
@@ -91,24 +102,15 @@ export function settingsPage({ passed, on, browser = '', systems = [], people = 
   }).join('');
   return `<section class="set-card"><h2 class="sec-h">Who can approve</h2><p class="set-note">Owners can approve everything. Add anyone else here.</p>${who ? `<ul class="key-list">${who}</ul>` : ''}
     ${staff.length ? `<form method="post" action="/admin/approvals/approver" class="ga-form"><label class="set-field">Person<select name="person">${staff.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><label class="set-field">Can approve<select name="kind">${kindOpts}</select></label><label class="set-field">Limit for each one, in £<input name="max" class="ga-code" inputmode="decimal" maxlength="15"></label><label class="ga-tick"><input type="checkbox" name="any" value="1"> No limit, any amount</label><div class="set-acts"><button class="btn primary">Add this person</button></div></form>` : ''}</section>
-  <section class="set-card"><h2 class="sec-h">Can go ahead without asking</h2><p class="set-note">Only what you’ve agreed in writing, and never a payment. The same action with the same details twice, or anything over a limit, still asks.</p>${pos ? `<ul class="key-list">${pos}</ul>` : '<p>Nothing yet, so every action needs a person’s yes.</p>'}
-    ${acts ? `<details class="ga-more"><summary>Add one</summary><form method="post" action="/admin/approvals/permit" class="ga-form"><label class="set-field">Action<select name="action">${acts}</select></label><label class="set-field">What was agreed, who wrote it and when<textarea name="words" rows="3" required maxlength="2000"></textarea></label><label class="set-field">Only when these are exactly<textarea name="fixed" rows="2" maxlength="1000" placeholder="supplier = Hollis Freight"></textarea><span class="set-note">One per line. Leave blank for any.</span></label><label class="set-field">The most for each number<textarea name="most" rows="2" maxlength="1000" placeholder="amount = 500"></textarea></label><label class="set-field">Most times in 24 hours<input name="per_day" inputmode="numeric" required maxlength="6"></label><label class="set-field">Most in all in 24 hours, in £<input name="pence_day" inputmode="decimal" maxlength="15"><span class="set-note">Needed when it has an amount.</span></label><label class="set-field">Ends on<input name="ends" type="date" required></label><div class="set-acts"><button class="btn primary">Add it</button></div></form></details>` : ''}</section>
+  <section class="set-card"><h2 class="sec-h">What it asks about</h2><p class="set-note">Payments always ask. The same thing twice in a day asks too.</p>${rows ? `<ul class="key-list">${rows}</ul>` : '<p>No systems are set up yet, so there’s nothing to choose.</p>'}${pos ? `<h3 class="set-h3">Written permissions</h3><ul class="key-list">${pos}</ul>` : ''}</section>
   <section class="set-card"><h2 class="sec-h">Second sign-in step</h2><p class="set-note">Everyone who approves needs one. They’re asked to set it up the first time they open something to approve.</p><ul class="key-list">${steps}</ul></section>
-  <section class="set-card"><h2 class="sec-h">Systems</h2><p class="set-note">The key saved here is used only after someone approves, or under a written permission above. The assistant never sees it, and needs its own read-only key.</p>${sys ? `<ul class="key-list">${sys}</ul>` : ''}
+  <section class="set-card"><h2 class="sec-h">Systems</h2><p class="set-note">The key saved here is used only after someone approves, or where you’ve switched asking off above. The assistant never sees it, and needs its own read-only key.</p>${sys ? `<ul class="key-list">${sys}</ul>` : ''}
     <details class="ga-more"><summary>Add or change one</summary><form method="post" action="/admin/approvals/system" class="ga-form" autocomplete="off"><label class="set-field">Name<input name="name" required maxlength="60"></label><label class="set-field">Address<input name="address" required maxlength="300" placeholder="https://"></label><label class="set-field">Header its key goes in<input name="header" maxlength="60" value="Authorization"></label><label class="set-field">Key<input name="key" type="password" autocomplete="off" maxlength="8000"><span class="set-note">Leave blank to keep the saved one.</span></label><label class="set-field">Actions<textarea name="actions" rows="8" required maxlength="20000" spellcheck="false"></textarea><span class="set-note">In the form the docs show.</span></label><div class="set-acts"><button class="btn primary">Save</button></div></form></details></section>
   ${browser}
   <section class="set-card"><h2 class="sec-h">Record</h2>${broken ? `<p class="set-msg set-err" role="alert">This record was changed after it was written, from line ${broken}. Compare it with the copy kept off this server.</p>` : '<p class="set-note">Each line is sealed to the one before it, so a change shows.</p>'}<ol class="ga-log">${lines || '<li>Nothing yet.</li>'}</ol></section>`;
 }
 
-const pairs = (text, fields) => Object.fromEntries(String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
-  const i = l.indexOf('=');
-  if (i < 1) throw Object.assign(new Error(`Write it as name = value. This line isn’t: ${l}`), { status: 400 });
-  const k = l.slice(0, i).trim().toLowerCase().replace(/ /g, '_');
-  const v = l.slice(i + 1).trim();
-  return [k, fields[k] && fields[k] !== 'text' ? Number(v.replace(/[£,]/g, '')) : v];
-}));
-
-export function gatedRoutes(app, { browsers = new Map(), gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, tell, sameSite, assistant, when }) {
+export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedIn = () => {}, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, tell, sameSite, assistant, when }) {
   const form = express.urlencoded({ extended: false, limit: '64kb' });
   const show = (res, title, wide, status = 200) => res.status(status).set('Cache-Control', 'no-store').type('html').send(layout({ title, wide }, res));
   const no = (res, status = 404) => res.status(status).type('text').send(status === 403 ? 'Forbidden' : 'Not found.');
@@ -191,8 +193,13 @@ export function gatedRoutes(app, { browsers = new Map(), gate, second, auth, lay
   // ---- a person signs an agent's browser in ----
   // Whoever may approve what it sends may drive it: while they do, what they send goes. Several agents:
   // `agent` says whose, on every form and on the web server's own question.
+  // The task's ask behind this page, when there is one: it says whose browser, and only while it is open.
+  const askOf = (req) => {
+    const a = signIns && /^\d+$/.test(String(req.body?.ask || req.query?.ask || '')) ? signIns.get(req.body?.ask || req.query.ask) : null;
+    return a?.open ? a : null;
+  };
   const whose = (req) => {
-    const k = String(req.body?.agent || req.query?.agent || 'main');
+    const k = String(askOf(req)?.agent || req.body?.agent || req.query?.agent || 'main');
     return browsers.has(k) ? k : null;
   };
   const called = (k) => (browsers.size > 1 ? browsers.get(k)?.name() || '' : '');
@@ -207,10 +214,15 @@ export function gatedRoutes(app, { browsers = new Map(), gate, second, auth, lay
     return !!d && d.until > Date.now() && d.session === device(req) && d.user === req.user?.id;
   };
   const back = (k) => `/assistant-browser${k === 'main' ? '' : `?agent=${k}`}`;
-  const cardPage = (req, res, error = '', status = 200) => show(res, 'The assistant’s browser', `<div class="widepage set-form">${browserCard({ agent: whose(req), name: called(whose(req)), owner: false, error })}</div>`, status);
+  const cardPage = (req, res, error = '', status = 200) => {
+    const ask = askOf(req);
+    const task = ask && taskOf(ask.taskId);
+    show(res, 'The assistant’s browser', `<div class="widepage set-form">${browserCard({ agent: whose(req), name: called(whose(req)), owner: false, error, ask, asker: ask ? assistant(task) : '', task: task && canSee(req.user, task) ? task : null })}</div>`, status);
+  };
   app.get('/assistant-browser', async (req, res) => {
     const no_ = mayDrive(req);
-    if (no_ === 401) return res.redirect(303, `/second-step?next=${encodeURIComponent(back(whose(req)))}`);
+    if (no_ === 401) return res.redirect(303, `/second-step?next=${encodeURIComponent(askOf(req) ? `/assistant-browser?ask=${askOf(req).id}` : back(whose(req)))}`);
+    if (no_ === 403 && askOf(req)) return show(res, 'The assistant’s browser', '<div class="widepage set-form"><section class="set-card"><h1 class="headline">Someone else needs to do this</h1><p>You can’t sign the browser in. An owner can, or can let you in Admin settings, Approvals, under Sending on a website.</p></section></div>', 403);
     if (no_) return no(res, no_);
     const driver = drivers.get(whose(req));
     if (drives(req) && driver.live) return show(res, 'Sign in', signInPage({ agent: whose(req), live: driver.live, site: driver.site, until: driver.until / 1000, when }));
@@ -222,13 +234,14 @@ export function gatedRoutes(app, { browsers = new Map(), gate, second, auth, lay
     if (!sameSite(req)) return no(res, 403);
     const k = whose(req);
     const driver = drivers.get(k);
-    let url = String(req.body?.url || '').trim();
+    const ask = askOf(req);
+    let url = ask ? ask.url : String(req.body?.url || '').trim();
     if (!/^[a-z]+:\/\//i.test(url)) url = `https://${url}`;
     try {
       if (driver.until > Date.now() && !drives(req)) throw new Error('Someone else is using it just now.');
       const u = new URL(url);
       const r = await browsers.get(k).call('POST', '/person', { minutes: 10, url: u.href });
-      Object.assign(driver, { user: req.user.id, session: device(req), until: r.until * 1000, live: r.live, site: u.host });
+      Object.assign(driver, { user: req.user.id, session: device(req), until: r.until * 1000, live: r.live, site: u.host, ask: ask?.id || null });
       gate.record({ event: 'sign-in started', site: u.host, by: req.user.id, name: nameOf(req.user.id), ...(k === 'main' ? {} : { agent: k }) });
       res.redirect(303, back(k));
     } catch (e) {
@@ -241,8 +254,16 @@ export function gatedRoutes(app, { browsers = new Map(), gate, second, auth, lay
     const k = whose(req);
     try {
       await browsers.get(k).call('POST', '/person', { minutes: 0 });
-      Object.assign(drivers.get(k), { user: null, session: null, until: 0, live: '' });
+      const { ask, site } = drivers.get(k);
+      Object.assign(drivers.get(k), { user: null, session: null, until: 0, live: '', ask: null });
       gate.record({ event: 'sign-in finished', by: req.user.id, name: nameOf(req.user.id), ...(k === 'main' ? {} : { agent: k }) });
+      const a = ask && signIns?.get(ask);
+      if (a?.open && signIns.end(a.id, req.user.id)) {
+        const task = taskOf(a.taskId);
+        signedIn(task, a, nameOf(req.user.id));
+        if (task && canSee(req.user, task)) return res.redirect(303, `/t/${task.ref}`);
+      }
+      if (ask) return show(res, 'Thank you', `<div class="widepage set-form"><section class="set-card"><h1 class="headline">Thank you</h1><p>The browser is closed to you now, and the assistant carries on with ${esc(site)}.</p></section></div>`);
       res.redirect(303, isOwnerReq(req) ? `/admin/approvals#browser${k === 'main' ? '' : `-${k}`}` : back(k));
     } catch (e) {
       show(res, 'The assistant’s browser', `<div class="widepage set-form"><section class="set-card">${errLine(`It didn’t close: ${e.message} It shuts by itself within 10 minutes.`)}</section></div>`, 502);
@@ -264,7 +285,7 @@ export function gatedRoutes(app, { browsers = new Map(), gate, second, auth, lay
       }
     }
     const on = second.has(req.user.id);
-    show(res, 'Admin settings', adminShell(settingsPage(!passed ? { passed, on } : { passed, on, when, browser: card, systems: gate.systems(), approvers: gate.approvers(), permits: gate.permits(), log: gate.recent(50), broken: gate.brokenAt(), people: people().map((p) => ({ ...p, me: p.id === req.user.id, step: second.has(p.id), blocked: !second.has(p.id) && !second.mayStart(p.id) })) }), msg), status);
+    show(res, 'Admin settings', adminShell(settingsPage(!passed ? { passed, on } : { passed, on, when, browser: card, systems: gate.systems(), approvers: gate.approvers(), permits: gate.permits(), choices: gate.choices(), log: gate.recent(50), broken: gate.brokenAt(), people: people().map((p) => ({ ...p, me: p.id === req.user.id, step: second.has(p.id), blocked: !second.has(p.id) && !second.mayStart(p.id) })) }), msg), status);
   };
   app.get('/admin/approvals', (req, res) => {
     if (adminOnly(req, res)) return;
@@ -307,10 +328,11 @@ export function gatedRoutes(app, { browsers = new Map(), gate, second, auth, lay
   change('free-sites', async (u, s, b) => {
     const k = b.agent ? String(b.agent) : 'main';
     if (!browsers.has(k)) throw bad('There is no browser here.');
-    if (!b.sure) throw bad('Tick the box to say none of these handles money, prices, orders, stock or email.');
+    if (!b.sure) throw bad('Tick the box to say you’re happy for it to use these without asking.');
+    const before = (await browsers.get(k).call('GET', '/free-sites')).sites || [];
     const sites = [...new Set(String(b.sites || '').split(/[\s,]+/).map((x) => x.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '')).filter(Boolean))];
     const r = await browsers.get(k).call('POST', '/free-sites', { sites });
-    gate.record({ event: 'free sites set', sites: r.sites, by: u.id, ...(k === 'main' ? {} : { agent: k }) });
+    gate.record({ event: 'free sites set', sites: r.sites, added: r.sites.filter((x) => !before.includes(x)), removed: before.filter((x) => !r.sites.includes(x)), by: u.id, name: nameOf(u.id), ...(k === 'main' ? {} : { agent: k }) });
     return 'Saved.';
   });
   change('system-off', (u, s, b) => {
@@ -324,14 +346,9 @@ export function gatedRoutes(app, { browsers = new Map(), gate, second, auth, lay
     gate.setApprover(u, s, p.id, String(b.kind), b.remove ? false : b.any ? null : pounds(b.max, 'Give a limit in pounds, or tick No limit.'));
     return b.remove ? 'Removed.' : `${p.name} can now approve ${KINDS[b.kind].toLowerCase()}.`;
   });
-  change('permit', (u, s, b) => {
-    const at = String(b.action || '').lastIndexOf('/');
-    const [system, action] = [String(b.action || '').slice(0, at), String(b.action || '').slice(at + 1)];
-    const fields = gate.systems().find((x) => x.name === system)?.actions[action]?.fields || {};
-    // To the end of the day given.
-    const endsAt = Date.parse(`${b.ends}T23:59:59Z`);
-    gate.permit(u, s, { system, action, words: b.words, fixed: pairs(b.fixed, fields), most: pairs(b.most, fields), perDay: Number(b.per_day), penceDay: String(b.pence_day || '').trim() ? pounds(b.pence_day, 'That isn’t an amount.') : null, endsAt });
-    return 'Added. It can now go ahead without asking, inside those limits.';
+  change('choice', (u, s, b) => {
+    gate.setChoice(u, s, { system: b.system, kind: b.kind, mode: b.mode, eachPence: b.mode === 'over' ? pounds(b.each, 'That isn’t an amount.') : null, perDay: /^\d{1,6}$/.test(String(b.per_day || '').trim()) ? Number(b.per_day) : null });
+    return b.mode === 'ask' ? 'Saved. It always asks from now on.' : 'Saved. It can go ahead without asking from now on.';
   });
   change('permit-end', (u, s, b) => {
     gate.endPermit(u, s, b.id);

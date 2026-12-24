@@ -3273,6 +3273,15 @@ a.mi-i:hover { text-decoration: none; }
 .ga-tick { display: flex; gap: 8px; align-items: center; min-height: 32px; }
 .key-row > span > .set-note { display: block; margin-top: 2px; }
 .ga-form input, .ga-form select, .ga-form textarea { border-color: var(--line-strong); }
+.ga-tick input { flex: none; margin: 0; }
+.grant-row > .btn { flex: none; white-space: nowrap; }
+.ga-choice > details { flex: 1; min-width: 0; }
+.ga-choice summary { display: flex; gap: 10px; align-items: baseline; cursor: pointer; list-style: none; }
+.ga-choice summary::-webkit-details-marker { display: none; }
+.ga-choice summary::before { content: ''; flex: none; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.ga-choice details[open] summary::before { transform: rotate(45deg); }
+.ga-choice summary .set-note { display: block; margin-top: 2px; }
+.ga-choice .ga-under { margin-left: 30px; }
 .ga-tick input { width: 22px; height: 22px; accent-color: var(--accent, #0aa); }
 .ga-live { width: 100%; height: min(56vh, 900px); border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; }
 
