@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { importSeed, openDb } from '../src/db.js';
 import { createRoutineCost, periodStart, routineCostFigures, setupRuns } from '../src/runs.js';
-import { immediateSlices, quiet, seed, setup, threadHolds, threadMs } from './helpers.js';
+import { immediateSlices, quiet, seed, setup, threadMs } from './helpers.js';
 
 // The figures as they were defined before the change (the reference the new reads must match).
 const OLD_WEEK = `SELECT r.owner_id AS id, SUM(d.cost) AS week FROM usage_days d JOIN runs r ON r.session_id = d.session_id
@@ -52,6 +52,21 @@ function history(db, { routines = 3, runs = 30, nowSec = Date.now() / 1000 } = {
     }
   })();
   return ids;
+}
+
+// Every read of the run history made on this thread's own connection, as its SQL.
+function historyReads(t, db) {
+  const proto = Object.getPrototypeOf(db.prepare('SELECT 1'));
+  const out = [];
+  for (const how of ['all', 'get', 'iterate']) {
+    const real = proto[how];
+    proto[how] = function (...args) {
+      if (this.database === db && /\b(runs|usage_days)\b/.test(this.source)) out.push(this.source);
+      return real.apply(this, args);
+    };
+    t.after(() => (proto[how] = real));
+  }
+  return out;
 }
 
 test('a routine\'s 7-day use and last-10-runs average are the same figures as before', () => {
@@ -150,18 +165,16 @@ test('the routines\' figures come from a worker, never the app\'s thread', async
   const ids = history(db, { routines: 40, runs: 1000 });
   const rc = createRoutineCost(db, { log: quiet });
   t.after(() => rc.close());
-  // Timed in this thread's own CPU time (see threadMs in helpers.js), not wall-clock gaps.
-  const holds = threadHolds();
-  const s = threadMs();
+  // Checked by what this thread reads, not by how long it is held: worked out in place the figures
+  // take 30-45 ms here, and starting a worker on a busy machine can take longer than that, so no
+  // time limit tells the two apart.
+  const reads = historyReads(t, db);
   assert.equal(rc.get(ids[0]), undefined, 'no figures until the first are in');
-  const inline = threadMs() - s;
   await rc.refreshing;
-  const worst = holds.stop();
-  assert.ok(inline < 20, `the request itself worked ${inline.toFixed(1)} ms`);
-  assert.ok(worst < 50, `longest hold of the app's thread while the worker worked ${worst.toFixed(1)} ms`);
-  // The same figures as worked out in place. (How long that takes depends on the machine: on a
-  // fast one it is no longer than a timer's normal jitter, so only the limits above are checked.)
+  assert.deepEqual(reads.splice(0), [], "the app's thread read none of the run history");
+  // The same figures as worked out in place, which does read it here.
   const here = routineCostFigures(db);
+  assert.ok(reads.length > 0, 'a read on this thread is seen');
   assert.deepEqual([...rc.map].sort(), [...here.map].sort());
   assert.deepEqual([...rc.outcomes].sort(), [...here.outcomes].sort());
   assert.ok(rc.get(ids[0]).per_run > 0 && rc.get(ids[0]).week > 0);

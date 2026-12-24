@@ -171,10 +171,19 @@ for (const [label, viewport] of [['computer', { width: 1280, height: 900 }], ['p
     await change({ summary: 'Cancelled on another device' }, 'Cancelled on another device');
     await page.waitForFunction(() => document.querySelectorAll('[data-part="queue"] li[data-qid]').length === 2);
     assert.equal(await cancelOf(third).innerText(), 'Cancel', 'the next message is not asked for');
+    // Nor is a message sent straight after a cancelled one: one tap on it only asks.
     await cancelOf(third).click();
+    await cancelOf(third).click();
+    await until(() => queued().length === 1, 5000);
+    await say('Sent right after a cancelled one');
+    await until(() => queued().length === 2, 5000);
+    const fresh = queued()[1].id;
+    await cancelOf(fresh).waitFor();
+    assert.equal(await cancelOf(fresh).innerText(), 'Cancel', 'a new message starts unasked');
+    await cancelOf(fresh).click();
     await change({ summary: 'Changed once more' }, 'Changed once more');
     assert.equal(queued().length, 2, 'one tap cancels nothing');
-    await cancelOf(third).click();
+    await cancelOf(fresh).click();
     await until(() => queued().length === 1, 5000);
     await page.waitForFunction(() => document.querySelectorAll('[data-part="queue"] li[data-qid]').length === 1);
 

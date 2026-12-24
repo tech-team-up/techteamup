@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS task_runs (
 );
 CREATE INDEX IF NOT EXISTS task_runs_task_end ON task_runs(task_id, created_at, ended_at);
 CREATE TABLE IF NOT EXISTS queued (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id INTEGER NOT NULL REFERENCES tasks(id),
   text TEXT NOT NULL,
   created_at INTEGER NOT NULL
@@ -639,6 +639,7 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // the real helper instead of making a second row that never resolves.
   db.exec('CREATE TABLE IF NOT EXISTS subagent_ids (subagent_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, delegation_id TEXT, task_id INTEGER, created_at INTEGER NOT NULL)');
   db.exec('CREATE INDEX IF NOT EXISTS subagent_ids_delegation ON subagent_ids (delegation_id)');
+  queuedIdsOnce(db);
   // "Which task owns this session?" The usage sync asks it for every session it attributes
   // and every call it reads, and the labeller for every freshly worded step. Unindexed, each one
   // scanned every task (~11 ms at 9k tasks, wide rows) or worker, so one usage sync every two minutes
@@ -765,6 +766,23 @@ function migrateProjects(db) {
     db.pragma('foreign_keys = ON');
   }
   return true;
+}
+
+// A waiting message's id is never used again. The queue empties all the time and a plain
+// INTEGER PRIMARY KEY hands a freed id straight back out, so a page still showing a message that had
+// gone could cancel or edit the next one. An older database is rebuilt once with AUTOINCREMENT
+// (nothing refers to this table), its next id past every one still on record; at least 1000, since
+// cancelled messages leave no record of theirs.
+function queuedIdsOnce(db) {
+  const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'queued'").get();
+  if (/AUTOINCREMENT/i.test(sql)) return;
+  db.transaction(() => {
+    const cols = db.prepare('PRAGMA table_info(queued)').all().map((c) => c.name).join(', ');
+    db.exec(sql.replace(/^CREATE TABLE\s+"?queued"?/i, 'CREATE TABLE queued_new').replace(/id INTEGER PRIMARY KEY/i, '$& AUTOINCREMENT'));
+    db.exec(`INSERT INTO queued_new (${cols}) SELECT ${cols} FROM queued; DROP TABLE queued; ALTER TABLE queued_new RENAME TO queued;`);
+    db.exec(`DELETE FROM sqlite_sequence WHERE name = 'queued';
+      INSERT INTO sqlite_sequence (name, seq) SELECT 'queued', MAX(1000, COALESCE((SELECT MAX(id) FROM queued), 0), COALESCE((SELECT MAX(queued_id) FROM sent_now), 0));`);
+  })();
 }
 
 // SQLite cannot drop a column that is a foreign key, so the table is rebuilt without it.
