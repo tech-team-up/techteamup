@@ -105,7 +105,7 @@ function startPage(db, me) {
 const radios = (name, cur, opts) => `<div class="tm-radios">${opts.map(([v, l, s]) => `<label class="tm-radio"><input type="radio" name="${name}" value="${v}"${String(cur) === String(v) ? ' checked' : ''}><span><b>${l}</b>${s ? `<small>${s}</small>` : ''}</span></label>`).join('')}</div>`;
 const opt = (v, l, cur) => `<option value="${esc(v)}"${String(cur) === String(v) ? ' selected' : ''}>${esc(l)}</option>`;
 
-export function teamsPage(db, { me = null, as = null, sel = null, view = '', draft = null } = {}) {
+export function teamsPage(db, { me = null, as = null, sel = null, view = '', draft = null, skillFiles = null } = {}) {
   if (!T.teamsOn(db)) return startPage(db, me);
   const all = T.allTeams(db);
   const ids = new Set(all.map((t) => t.brand_id));
@@ -125,10 +125,10 @@ export function teamsPage(db, { me = null, as = null, sel = null, view = '', dra
   // Access was switched on before sharing was the default: an owner may turn it on, seeing what it does first.
   const open = all.filter((t) => t.entry === 'open').map((t) => t.name);
   const offer = own && !cur && !T.sharesByDefault(db) ? `<form method="post" action="/admin/teams/sharing" class="set-card tm-share"><h2 class="tm-h">Share across the company</h2><p>${open.length ? `The assistant would use what's in ${esc(open.join(', '))} in everyone's work, and the company's values and working rules would reach every task.` : 'The company\'s values and working rules would reach every task. No workspace is open to everyone yet, so open the ones you want shared.'} Workspaces that are closed or hidden stay that way, and so do private tasks. A new workspace would start open to the company, unless you choose otherwise.</p><div class="set-acts"><button class="btn secondary">Share across the company</button></div></form>` : '';
-  return `<div class="tm-page${cur ? ' has-sel' : ''}">${tabs}${offer}<div class="tm-grid${cur ? ' has-sel' : ''}"><section class="set-card tm-tree" aria-label="Structure"><ul>${kids(null).map(node).join('')}</ul></section>${cur ? panel(db, cur, { all, people, kids, own }) : "<section class=\"set-card tm-empty\"><p>Choose a workspace to see who's in it and change its settings.</p></section>"}</div></div>`;
+  return `<div class="tm-page${cur ? ' has-sel' : ''}">${tabs}${offer}<div class="tm-grid${cur ? ' has-sel' : ''}"><section class="set-card tm-tree" aria-label="Structure"><ul>${kids(null).map(node).join('')}</ul></section>${cur ? panel(db, cur, { all, people, kids, own, skillFiles }) : "<section class=\"set-card tm-empty\"><p>Choose a workspace to see who's in it and change its settings.</p></section>"}</div></div>`;
 }
 
-function panel(db, t, { all, people, kids, own }) {
+function panel(db, t, { all, people, kids, own, skillFiles }) {
   const fresh = t.brand_id === 'new';
   const inn = fresh ? [] : T.peopleIn(db, t.brand_id);
   const parent = all.find((x) => x.brand_id === t.parent_id);
@@ -157,19 +157,24 @@ function panel(db, t, { all, people, kids, own }) {
     <div class="tm-three"><label>New tasks go to<select name="assign_to">${[['agent', 'The assistant'], ['person', 'A person in the workspace'], ['both', 'Either, chosen each time']].map(([v, l]) => opt(v, l, b.assign_to || 'both')).join('')}</select></label>
     <label>Done by, unless the task says<select name="default_worker">${opt('', 'The shared assistant', b.default_worker)}${agents.map((a) => opt(`agent:${a.id}`, a.name, b.default_worker)).join('')}${people.filter((p) => inn.includes(p.id)).map((p) => opt(`user:${p.id}`, p.name, b.default_worker)).join('')}</select></label>
     <label>Led by, unless the task says<select name="default_owner">${opt('', 'Whoever asks', b.default_owner_id ?? '')}${people.map((p) => opt(p.id, p.name, b.default_owner_id ?? '')).join('')}</select></label></div>`}</fieldset>
-  ${fresh ? '' : skillsBlock(db, t, own)}
+  ${fresh ? '' : skillsBlock(db, t, own, skillFiles)}
   <div class="set-acts tm-save"><button class="btn primary">${fresh ? 'Add the workspace' : 'Save changes'}</button>${fresh || !own ? '' : `<details class="tm-rm"><summary class="btn link danger">Remove this workspace</summary>${block ? `<p class="set-note">${esc(block)}</p>` : `<button class="btn secondary danger" formnovalidate formaction="/admin/teams/${t.brand_id}/remove">Yes, remove ${esc(t.name)}</button>`}</details>`}</div></fieldset></form>`;
 }
 
 // How the team does its jobs, as saved from its work (teamuse.js). Its text shows only to someone who may
 // read the team's work, so an admin who runs the settings sees none of it.
-function skillsBlock(db, t, own) {
+function skillsBlock(db, t, own, skillFiles) {
   if (!own) return '';
   const all = skillsOf(db, t.brand_id);
   // The agent learns this one's in its own skills (teamuse.js learnsItself); what was saved here before still shows.
   const itself = learnsItself(db, teamAgent(db, t.brand_id) || mainAgent(db), t.brand_id);
   if (itself && !all.length) return '';
-  return `<fieldset><legend>Skills</legend><p class="set-note">${itself ? 'Saved here before. The assistant now keeps what it learns with its own skills, so new ones don\'t show here.' : `How jobs are done in ${esc(t.name)}. The assistant saves these from its shared tasks, and uses them only where its work can be seen.`}</p>${all.length ? `<div class="tm-skills">${all.map((s) => `<details class="tm-skill"><summary><span><b>${esc(s.name)}</b><small>${esc(s.about)}</small></span>${IC.down}</summary><pre>${esc(s.body)}</pre><button class="btn link danger" formnovalidate formaction="/admin/teams/skills/${s.id}/remove">Remove this skill</button></details>`).join('')}</div>` : '<p class="set-note">None yet.</p>'}</fieldset>`;
+  // A file opens from the check it came through, which goes when its task is deleted for good.
+  const filesOf = (s) => {
+    const list = skillFiles?.ofSkill(t.brand_id, s.name) || [];
+    return list.length ? `<p class="set-note">Files: ${list.map((f) => (skillFiles.draft(f.draft_id) ? `<a href="/skill-check/${f.draft_id}/file/${f.id}">${esc(f.name)}</a>` : esc(f.name))).join(', ')}</p>` : '';
+  };
+  return `<fieldset><legend>Skills</legend><p class="set-note">${itself ? 'The assistant keeps what it learns here with its own skills. This list has the ones with files, which someone checked, and any saved before.' : `How jobs are done in ${esc(t.name)}. The assistant saves these from its shared tasks, and uses them only where its work can be seen.`}</p>${all.length ? `<div class="tm-skills">${all.map((s) => `<details class="tm-skill"><summary><span><b>${esc(s.name)}</b><small>${esc(s.about)}</small></span>${IC.down}</summary><pre>${esc(s.body)}</pre>${filesOf(s)}<button class="btn link danger" formnovalidate formaction="/admin/teams/skills/${s.id}/remove">Remove this skill</button></details>`).join('')}</div>` : '<p class="set-note">None yet.</p>'}</fieldset>`;
 }
 
 const size = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);

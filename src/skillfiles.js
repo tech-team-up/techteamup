@@ -82,9 +82,11 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
     return { draft: id, taskId: who.at, name: place.name, waiting: true };
   }
   const draft = (id) => db.prepare('SELECT d.*, b.name AS team FROM team_skill_drafts d JOIN brands b ON b.id = d.brand_id WHERE d.id = ?').get(Number(id)) || null;
-  const openOn = (taskId) => db.prepare('SELECT id, name FROM team_skill_drafts WHERE task_id = ? AND ended_at IS NULL ORDER BY id').all(taskId);
+  const openOn = (taskId) => db.prepare('SELECT id, name, brand_id, task_id FROM team_skill_drafts WHERE task_id = ? AND ended_at IS NULL ORDER BY id').all(taskId);
   // Someone who starts work in the team, and can see the task it came from.
   const mayCheck = (user, d) => !!user && !!d && startsIn(db, user.id).some((t) => t.brand_id === d.brand_id) && canSee(db, person(db, user.id), getTaskById(db, d.task_id));
+  // The ones this person may answer: work open to the company is read by people outside the team, who get no button.
+  const toCheck = (user, taskId) => openOn(taskId).filter((d) => mayCheck(user, d));
   const shown = (d) => ofDraft(d.id).map((f) => {
     const b = read(f);
     const text = b && TEXT.test(f.name) && b.length <= SHOWN ? b.toString('utf8') : null;
@@ -118,5 +120,5 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
     return mine.flatMap((s) => db.prepare('SELECT f.*, b.name AS team FROM team_skill_files f JOIN brands b ON b.id = f.brand_id WHERE b.name = ? AND f.skill = ? ORDER BY f.name').all(s.team, s.name));
   };
   const removed = (brandId, name) => drop(ofSkill(brandId, name));
-  return { save, draft, openOn, mayCheck, shown, seal, answer, readable, read, removed, ofSkill };
+  return { save, draft, openOn, toCheck, mayCheck, shown, seal, answer, readable, read, removed, ofSkill };
 }

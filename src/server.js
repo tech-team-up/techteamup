@@ -1969,7 +1969,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
     task.signIns = signIns.openOn(task.id);
-    task.skillDrafts = skillFiles?.openOn(task.id) || [];
+    task.skillDrafts = skillFiles?.toCheck(viewer(), task.id) || [];
     task.repeats_html = repeatsHtml(task);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
     return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
@@ -3446,7 +3446,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   app.get('/admin', (req, res) => adminOnly(req, res) || res.redirect(302, '/admin/people'));
   app.get('/admin/people', (req, res) => adminOnly(req, res) || peoplePage(res, { sent: Number(req.query.sent) || null }));
   // Teams: who sees what (teams.js holds the rule, teamsviews.js the screens).
-  const teamsScreen = (req, res, o = {}, msg = {}) => page(res, { title: 'Teams', page: 'wide', active: 'admin', wide: v.adminShell('teams', teamsPage(db, { me: req.user, ...o }), msg) });
+  const teamsScreen = (req, res, o = {}, msg = {}) => page(res, { title: 'Teams', page: 'wide', active: 'admin', wide: v.adminShell('teams', teamsPage(db, { me: req.user, skillFiles, ...o }), msg) });
   app.get('/admin/teams', (req, res) => {
     if (adminOnly(req, res)) return;
     const q = req.query;
@@ -3505,7 +3505,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       return skillPage(req, res, skillFiles.draft(d.id), e.message, e.status);
     }
     const t = getTaskById(db, d.task_id);
-    if (t?.status === 'needs_you' && !gate.waiting(t.id).length && !signIns.openOn(t.id).length) tasks.update(t.ref, { status: 'working', system: true });
+    if (t?.status === 'needs_you' && !gate.waiting(t.id).length && !signIns.openOn(t.id).length && !skillFiles.openOn(t.id).length) tasks.update(t.ref, { status: 'working', system: true });
     Promise.resolve(tasks.note(t.ref, `${someone(req.user.id)} ${req.body.answer === 'yes' ? `checked the skill "${d.name}" and its files, and saved it.` : `looked at the skill "${d.name}" and said not to save it. Don't offer it again unless they ask.`}`, { source: 'Skills', act: true })).catch((e) => log.error(`skill note: ${e.message}`));
     res.redirect(303, `/t/${t.ref}`);
   });
