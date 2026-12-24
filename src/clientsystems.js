@@ -143,7 +143,7 @@ export function systemsPage({ agent, agents, connected, prepared, offered = null
 }
 
 // owner(req): the signed-in device's session when this is a company owner on it, else null.
-export function systemsRoutes(app, { systems, owner, refuse, second, sameSite, record, nameOf, agentName, show }) {
+export function systemsRoutes(app, { systems, owner, refuse, second, sameSite, record, nameOf, agentName, ownersOnly, show }) {
   const form = express.urlencoded({ extended: false, limit: '32kb' });
   const agentOf = (req) => {
     const k = String(req.body?.agent || req.query?.agent || 'main');
@@ -174,7 +174,10 @@ export function systemsRoutes(app, { systems, owner, refuse, second, sameSite, r
     try {
       if (!Object.hasOwn(SYSTEMS, svc) || !['set', 'check', 'remove', 'prepare'].includes(act)) throw Object.assign(new Error('Not found.'), { status: 404 });
       const agent = agentOf(req);
-      const r = await systems.run(agent, act, svc, act === 'set' ? systems.read(svc, req.body) : null);
+      const given = act === 'set' ? systems.read(svc, req.body) : null;
+      // Connected afresh, it starts with company owners, whoever had it before it was disconnected. Done before it works.
+      if (given && !(await systems.run(agent, 'list')).connected?.includes(svc)) ownersOnly(agent, svc, req.user.id);
+      const r = await systems.run(agent, act, svc, given);
       const who = { system: SYSTEMS[svc].name, agent, by: req.user.id, name: nameOf(req.user.id) };
       if (act === 'set') record({ event: 'look-ups connected', ...who, ...(SYSTEMS[svc].agree ? { agreed: `${SYSTEMS[svc].warn} ${SYSTEMS[svc].agree}` } : {}) });
       if (act === 'remove') record({ event: 'look-ups disconnected', ...who });

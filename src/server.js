@@ -4399,6 +4399,11 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         return s && req.user && s.user_id === req.user.id && gateOwner(req.user) ? s.token_hash : null;
       },
       agentName: (k) => (k === 'main' ? mainAgent(db)?.name : listAgents(db).find((a) => a.key === k)?.name),
+      ownersOnly: (k, name, by) => {
+        const a = k === 'main' ? mainAgent(db) : listAgents(db).find((x) => x.key === k);
+        const c = a && listConnections(db, a.id).find((x) => x.name === name);
+        if (c && c.used_by !== 'owners') setConnection(db, a.id, name, { used_by: 'owners' }, by);
+      },
       show: (res, body) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', body) }),
     });
   }
