@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, setOwner } from '../src/auth.js';
 import { ensureTag, findTag, getTask, needsCounts } from '../src/db.js';
-import { addAgent, agentById, agentWorkspaces, saveAgentAccess, workspaceRule } from '../src/people.js';
+import { addAgent, agentById, agentWorkspaces, mainAgent, mayUseAgent, person, saveAgentAccess, saveWorkspaceRule, teamAgent, walledFrom, workerOf, workspaceRule } from '../src/people.js';
 import { ensureProject } from '../src/projects.js';
 import { bindRunKey, issueRunKey } from '../src/runscope.js';
 import * as T from '../src/teams.js';
@@ -93,16 +93,16 @@ test('the other answers, and the assistant that works on it', async (t) => {
   const c = await start(t);
   const staff = addAgent(c.db, { name: 'Staff assistant', kind: 'hermes' });
   saveAgentAccess(c.db, staff.id, { limited: true, workspaces: [c.shop] });
-  c.db.prepare('UPDATE agents SET paused_at = NULL WHERE id = ?').run(staff.id);
+  c.db.prepare("INSERT INTO connections (key, settings, updated_at) VALUES (?, '{}', 1)").run(`agent:${staff.key}`);
   const owner = await c.as('owner');
   const [a, b] = [(await c.made('Events')).id, (await c.made('Directors')).id];
   const page = (await owner(`/workspaces/${a}/who`)).text;
   for (const w of ['Which assistant works here', 'Staff assistant', 'Everyone in the company', 'All staff can read its work', 'Ana', 'Bo']) assert.ok(page.includes(w), w);
-  assert.equal((await owner(`/workspaces/${a}/who`, { who: 'all', agent: '' })).status, 303);
+  assert.equal((await owner(`/workspaces/${a}/who`, { who: 'all', agent: 'main' })).status, 303);
   assert.equal(T.team(c.db, a).entry, 'open');
   assert.ok(T.personReach(c.db, c.id.Ana).has(a));
   assert.equal(workspaceRule(c.db, a).default_worker, '');
-  assert.equal((await owner(`/workspaces/${b}/who`, { who: 'owners', agent: '' })).status, 303);
+  assert.equal((await owner(`/workspaces/${b}/who`, { who: 'owners', agent: 'main' })).status, 303);
   assert.equal(T.team(c.db, b).entry, 'hidden');
   assert.ok(!T.personReach(c.db, c.id.Ana).has(b));
   assert.ok(!agentWorkspaces(c.db, agentById(c.db, staff.id)).has(b), 'an assistant not chosen gets no way in');
@@ -140,7 +140,7 @@ test('one an owner adds with the + asks them next, with everyone picked, and Und
   assert.match(page, /value="all" required checked/);
   assert.match(page, /owner added this workspace/);
   assert.doesNotMatch(page, /Your assistant made/);
-  assert.equal((await owner(r.go, { who: 'all', agent: '' })).status, 303);
+  assert.equal((await owner(r.go, { who: 'all', agent: 'main' })).status, 303);
   assert.equal(T.team(c.db, id).entry, 'open');
   const u = await add('Mistake');
   assert.equal(T.needsAsking(c.db).length, 1);
@@ -171,4 +171,75 @@ test('an install whose table is from the first release keeps its questions', asy
   T.setupTeams(c.db);
   T.setupTeams(c.db);
   assert.deepEqual(T.needsAsking(c.db).map((w) => [w.id, w.made_by]), [[id, null]]);
+});
+
+// A managed client's shape: the main assistant is the owner's own, and staff's work goes to another.
+async function managed(t) {
+  const c = await start(t);
+  const a = addAgent(c.db, { name: 'Staff assistant', kind: 'hermes' });
+  saveAgentAccess(c.db, a.id, { limited: true, workspaces: [c.shop] });
+  c.db.prepare("INSERT INTO connections (key, settings, updated_at) VALUES (?, '{}', 1)").run(`agent:${a.key}`);
+  saveWorkspaceRule(c.db, c.shop, { default_worker: `agent:${a.id}` });
+  T.saveTeam(c.db, c.shop, { own_agent: 1 }, 1);
+  for (const n of ['Ana', 'Bo']) T.setAgentOff(c.db, c.id[n], false, 1);
+  return { ...c, a, main: mainAgent(c.db) };
+}
+const picked = (html) => html.match(/name="agent" value="([^"]*)" required checked/)?.[1];
+
+test('staff\'s work starts on the staff assistant, never on the owner\'s by default', async (t) => {
+  const c = await managed(t);
+  const owner = await c.as('owner');
+  const add = async (value) => JSON.parse((await owner('/manage', { m: 'workspace:', do: 'add', value }, 'application/json')).text).go;
+  const go = await add('Van hire');
+  const id = findTag(c.db, 'Van hire').brand_id;
+  assert.equal(picked((await owner(go)).text), String(c.a.id), 'open to staff: theirs');
+  assert.equal(picked((await owner(`/workspaces/${(await c.made('Made by it')).id}/who`)).text), undefined, 'nobody chosen yet, so no assistant is either');
+  assert.match((await owner(go, { who: 'all' })).text, /Choose which assistant works here/, 'nothing sent is not the main one');
+  assert.equal(T.needsAsking(c.db).length, 2);
+  assert.equal((await owner(go, { who: 'all', agent: String(c.a.id) })).status, 303);
+  // Both workspaces are worked by it, and neither by the owner's own.
+  for (const w of [c.shop, id]) {
+    assert.equal(teamAgent(c.db, w).id, c.a.id);
+    assert.equal(walledFrom(c.db, w, c.main), true);
+  }
+  const ana = person(c.db, c.id.Ana);
+  assert.equal(mayUseAgent(c.db, ana, c.a.id), true);
+  assert.equal(mayUseAgent(c.db, ana, c.main.id), false);
+  for (const brand of ['Shop', 'Van hire']) assert.equal(getTask(c.db, (await c.tasks.create({ brand, title: 't', brief: 'b', start: false, owner: String(c.id.Ana) })).ref).worker, `agent:${c.a.id}`);
+  // One for owners alone goes to the main one, and the staff assistant gets no way in.
+  const mine = await add('Directors');
+  const d = findTag(c.db, 'Directors').brand_id;
+  await owner(mine, { who: 'owners', agent: 'main' });
+  assert.equal(teamAgent(c.db, d).id, c.main.id);
+  assert.ok(!agentWorkspaces(c.db, agentById(c.db, c.a.id)).has(d));
+});
+
+test('the new workspace form in Admin settings asks the same, and a missing answer makes nothing', async (t) => {
+  const c = await managed(t);
+  const owner = await c.as('owner');
+  assert.equal(picked((await owner('/admin/teams?team=new')).text), String(c.a.id));
+  const form = { name: 'Lettings', entry: 'open', new_tasks: 'team', owner_view: 'logged' };
+  assert.match((await owner('/admin/teams/new', form)).text, /Choose which assistant works here/);
+  assert.equal(findTag(c.db, 'Lettings'), null);
+  assert.equal((await owner('/admin/teams/new', { ...form, agent: String(c.a.id) })).status, 303);
+  assert.equal(teamAgent(c.db, findTag(c.db, 'Lettings').brand_id).id, c.a.id);
+  assert.equal(teamAgent(c.db, c.shop).id, c.a.id, 'and the first still has its own');
+});
+
+test('chats: a workspace with its own assistant is talked about with that one, and the Group chat with the main one', async (t) => {
+  const c = await managed(t);
+  const runs = () => c.db.prepare("SELECT t.ref FROM task_runs r JOIN tasks t ON t.id = r.task_id WHERE t.status = 'chat'").all().map((r) => r.ref);
+  const site = ensureProject(c.db, 'Website', c.shop);
+  const shop = await c.tasks.ensureWorkspaceChat({ id: c.shop, name: 'Shop' });
+  const project = await c.tasks.ensureChat(site);
+  const group = await c.tasks.ensureChat(null);
+  assert.deepEqual([shop, project, group].map((x) => workerOf(c.db, x).id), [c.a.id, c.a.id, c.main.id]);
+  // The Group chat's row can sit in a workspace with its own assistant (the first one): it still answers.
+  c.db.prepare('UPDATE tasks SET brand_id = ? WHERE id = ?').run(c.shop, group.id);
+  await c.tasks.message(group.ref, 'How are we doing?', { by: 1 });
+  for (let i = 0; i < 100 && !runs().includes('CHAT-0'); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(runs().includes('CHAT-0'));
+  // Without its own, as before.
+  T.saveTeam(c.db, c.shop, { own_agent: 0 }, 1);
+  assert.equal(workerOf(c.db, shop).id, c.main.id);
 });

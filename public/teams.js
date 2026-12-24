@@ -40,6 +40,13 @@ document.addEventListener('change', (e) => {
     e.target.dataset.set = '';
     showChosen(e.target.closest('.tm-to'));
   }
+  // Who sees a workspace decides which assistant it starts on, until the person picks one themselves (whosees.js).
+  const assist = e.target.form?.querySelector('[data-assist]');
+  if (assist && e.target.name === 'agent') assist.dataset.set = '';
+  else if (assist && !('set' in assist.dataset) && e.target.name === 'who') {
+    const want = e.target.value === 'owners' ? 'main' : assist.dataset.staff;
+    for (const r of assist.querySelectorAll('input[name=agent]')) r.checked = r.value === want;
+  }
   // Adding someone to a team: they join the list, and Save keeps it.
   if (e.target.matches?.('.tm-addp select') && e.target.value) {
     const o = e.target.selectedOptions[0];
