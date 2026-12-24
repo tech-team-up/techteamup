@@ -18,7 +18,8 @@ import { closestNames, isGroupWord, lookupProject, nameList } from './lookup.js'
 import { brandNames, forStaff, getStrategy, listStrategies, PART_MAX, PROJECT_NOT_BRAND, RULE_MAX, setRule, setStrategy, STEP_MAX, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand } from './strategy.js';
 import { GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
 import { appClock } from './clock.js';
-import { agentById, agentCanSee, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
+import { noteHeard } from './heard.js';
+import { agentById, agentCanSee, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mainAgent, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
 import { runKey } from './runscope.js';
 import { getSkill, listSkills, saveSkill, SKILL_ABOUT_MAX, SKILL_NAME_MAX } from './teamuse.js';
 import { allOwners, commonSees, commonTeams, isOwner as companyOwner, isPrivate, ownersOnly, runSees, runStarts, runTeams, runWrites, teamsOn } from './teams.js';
@@ -1111,6 +1112,8 @@ export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, 
       res.status(405).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null });
       return;
     }
+    // Answered: this agent can reach us (heard.js). A run's own key says nothing about the agent's.
+    if (!bearerScope) res.on('finish', () => res.statusCode < 400 && noteHeard(db, caller ?? mainAgent(db)?.id));
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
     const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, gate, errors, adapter, bearerScope, caller });
     const limited = limitedCaller(db, { caller, scope: bearerScope });

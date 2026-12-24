@@ -7,9 +7,12 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { addPerson, setOwner } from '../src/auth.js';
+import { issueAgentKey } from '../src/agentkeys.js';
 import { createErrorLog } from '../src/errors.js';
+import { agentsHeard } from '../src/heard.js';
 import { operatorSocket } from '../src/operator.js';
 import { createApp } from '../src/server.js';
+import { addAgent } from '../src/people.js';
 import { switchOn } from '../src/teams.js';
 import { quiet, setup, until } from './helpers.js';
 
@@ -25,7 +28,7 @@ async function install(t, { teams }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-op-'));
   const file = path.join(dir, 'operator.sock');
   const said = [];
-  const server = operatorSocket({ file, errors, log: { log() {}, error: (m) => said.push(m) } });
+  const server = operatorSocket({ file, errors, agents: () => agentsHeard(db), log: { log() {}, error: (m) => said.push(m) } });
   const web = createApp({ db, tasks, adapter, errors, mcpToken: 'account-key', version: 'test' }).listen(0, '127.0.0.1');
   await until(() => fs.existsSync(file) && web.address());
   t.after(() => { tasks.stop(); server.close(); web.closeAllConnections(); web.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -46,7 +49,19 @@ async function install(t, { teams }) {
     const text = await r.text();
     return JSON.parse(text.startsWith('{') ? text : text.split('\n').filter((l) => l.startsWith('data:')).at(-1).slice(5)).result;
   };
-  return { errors, id, file, post, byKey, said };
+  const ask = (key, method = 'ping') => fetch(`http://127.0.0.1:${web.address().port}/mcp`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method }),
+  }).then(async (r) => { await r.text(); return r.status; });
+  const agents = () => new Promise((resolve, reject) => {
+    http.get({ socketPath: file, path: '/agents' }, async (res) => {
+      let text = '';
+      for await (const part of res) text += part;
+      resolve(JSON.parse(text));
+    }).on('error', reject);
+  });
+  return { db, errors, id, file, post, byKey, said, ask, agents };
 }
 
 for (const teams of [false, true]) {
@@ -90,4 +105,20 @@ test('only its own user can open the socket; one left behind is replaced, anothe
   await until(() => said.length);
   assert.match(said[0], /EADDRINUSE/);
   assert.equal(fs.readFileSync(mine, 'utf8'), 'keep');
+});
+
+test('an agent is heard from by its own key only, and one that is refused is not heard from', async (t) => {
+  const { db, ask, agents } = await install(t, { teams: true });
+  const second = addAgent(db, { name: 'Second' });
+  const key = issueAgentKey(db, second.id);
+  const heard = async () => Object.fromEntries((await agents()).agents.map((a) => [a.key, a.heard]));
+  assert.deepEqual(await heard(), { main: null, [second.key]: null });
+  assert.equal(await ask('an old key'), 401);
+  assert.deepEqual(await heard(), { main: null, [second.key]: null });
+  assert.equal(await ask(key), 200);
+  assert.deepEqual(await heard(), { main: null, [second.key]: 0 });
+  assert.equal(await ask('account-key'), 200);
+  assert.deepEqual(await heard(), { main: 0, [second.key]: 0 });
+  assert.ok((await agents()).up >= 0);
+  assert.deepEqual(agentsHeard(db, Date.now() + 600_000).map((a) => a.heard >= 599), [true, true]);
 });

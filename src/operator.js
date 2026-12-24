@@ -3,14 +3,17 @@
 // after installs closes entries in the app's error log here, since with teams on the agents' account key may
 // not (mcp.js commonGate) and nothing outside the app writes to its database. No setting, no socket.
 //   POST /errors/mark {ids, status, note}  ->  {errors: [{id, status, note}], not_found: [id]}, as stored after
+//   GET /agents  ->  {up, agents: [{key, heard}]}: seconds this app has run, and seconds since each agent last
+//                    got an answer from the workspace's tools (null: not since this start)
 import fs from 'node:fs';
 import http from 'node:http';
 
-export function operatorSocket({ file, errors, changed = () => {}, log = console }) {
+export function operatorSocket({ file, errors, agents = () => [], changed = () => {}, log = console }) {
   const answer = (res, code, body) => res.writeHead(code, { 'Content-Type': 'application/json' }).end(`${JSON.stringify(body)}\n`);
   const server = http.createServer(async (req, res) => {
     try {
-      if (req.method !== 'POST' || req.url !== '/errors/mark') return answer(res, 404, { refused: 'Only POST /errors/mark is here.' });
+      if (req.method === 'GET' && req.url === '/agents') return answer(res, 200, { up: Math.round(process.uptime()), agents: agents() });
+      if (req.method !== 'POST' || req.url !== '/errors/mark') return answer(res, 404, { refused: 'Only POST /errors/mark and GET /agents are here.' });
       let text = '';
       for await (const part of req.setEncoding('utf8')) if ((text += part).length > 64_000) return answer(res, 413, { refused: 'Too long.' });
       const { ids, status, note } = JSON.parse(text);
