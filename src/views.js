@@ -1197,7 +1197,9 @@ export function whatLines(t) {
   const pick = (k) => (text.match(new RegExp(`^\\W*${k}\\W*:\\W*(.+)$`, 'im')) || [])[1];
   const [to, subject] = [pick('To'), pick('Subject')];
   const box = (text.match(/```[^\n]*\n([\s\S]*?)```/) || [])[1];
-  const all = plainText(box || text);
+  // An email's own header lines are said above, so its start is its words.
+  const words = box || text;
+  const all = plainText(to || subject ? words.replace(/^\W*(From|To|Cc|Bcc|Reply-To|Subject|Attachments?)\W*:.*$/gim, '') : words);
   const said = all.length > 260 ? `${all.slice(0, 260).replace(/\s+\S*$/, '')}…` : all;
   return `<span class="card-what">${to ? `<b>To ${esc(plainText(to))}</b>` : ''}${subject ? `<b>${esc(plainText(subject))}</b>` : ''}<span>${esc(said)}</span></span>`;
 }
