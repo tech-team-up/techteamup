@@ -158,3 +158,30 @@ test('a card says what a yes does: who an email goes to, its subject and how it 
   const plain = whatLines({ action: 'Send the email', context: 'From: us@example.com\nTo: sam@example.com\nCc: none\nSubject: Your quote\nAttachments: none\n\nHi Sam,\n\nPlease go ahead.' });
   assert.match(plain, /<span>Hi Sam, Please go ahead\.<\/span>/);
 });
+
+test('on a phone the answers stand clear of the text above them, and nothing shows above the heading as a card scrolls', { timeout: 120000 }, async (t) => {
+  const { ctx, page, errors, base } = await start(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const ref = ctx.db.prepare('SELECT ref FROM tasks ORDER BY id LIMIT 1').get().ref;
+  // An earlier question, ended, gives the task a conversation under the card.
+  ctx.tasks.update(ref, { status: 'needs_you', needs: 'An earlier question', context: 'Asked before.' });
+  ctx.tasks.update(ref, { status: 'working' });
+  const open = async (context) => {
+    ctx.db.prepare("UPDATE tasks SET status = 'needs_you', needs = 'Send it?', action = 'Send the quote', context = ? WHERE ref = ?").run(context, ref);
+    await page.goto(`${base}/t/${ref}`);
+    await page.locator('.task-top .decide-box > .answer').waitFor({ state: 'attached' });
+    if (await page.locator('.drawer-bar').isVisible()) await page.locator('.drawer-bar').tap();
+    await until(() => page.locator('[data-task-root].drawer-open').isVisible(), 'the card open');
+  };
+  await open('One short line.');
+  const look = () => page.evaluate(() => {
+    const ans = document.querySelector('.task-top .decide-box > .answer');
+    return { gap: ans.getBoundingClientRect().top - ans.previousElementSibling.getBoundingClientRect().bottom, line: getComputedStyle(ans).boxShadow };
+  });
+  await until(async () => (await look()).line === 'none' && (await look()).gap >= 6, 'room and no line above the answers');
+  await open(Array.from({ length: 40 }, (_, i) => `Line ${i}, in enough words to wrap on a phone screen.`).join('\n\n'));
+  // The strip above the heading, where the text went by.
+  await page.evaluate(() => { const top = document.querySelector('.task-top'); top.scrollTop = 400; });
+  const head = await page.evaluate(() => getComputedStyle(document.querySelector('.task-top > .task-head')).boxShadow);
+  assert.match(head, /0px -\d+px 0px 0px/, 'the heading covers the strip above it');
+  assert.deepEqual(errors, []);
+});
