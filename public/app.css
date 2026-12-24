@@ -1012,6 +1012,8 @@ html[data-app] .p-login { padding-top: max(24px, env(safe-area-inset-top)); padd
   .task-head .task-tags { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; padding-right: 28px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
   .task-head .task-tags::-webkit-scrollbar { display: none; }
   .task-head .task-tags > * { flex: none; }
+  /* The tags among them too: a hair too narrow (as in the Feedback picture) and one drops out of sight. */
+  .task-head .task-tags .tags { flex-wrap: nowrap; }
   .task .task-top .note-card .context:not(.all) .ctx-body { -webkit-line-clamp: 3; line-clamp: 3; }
   /* When more of the header sits below, a soft edge at its foot says so. */
   .task-top .top-more { display: none; }

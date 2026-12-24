@@ -1,4 +1,4 @@
-/* global document, innerHeight, location */
+/* global document, innerHeight, location, getComputedStyle, NodeFilter */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
