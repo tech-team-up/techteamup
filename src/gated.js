@@ -315,8 +315,15 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     if (mode === 'over' && !(Number.isSafeInteger(eachPence) && eachPence > 0)) throw refuse('Say the amount above which it asks.', 400);
     if (mode !== 'ask' && !(Number.isSafeInteger(perDay) && perDay > 0)) throw refuse('Say the most times a day.', 400);
     const was = openChoice(s.id, kind);
-    if (mode === 'ask' && !was) return;
+    // An older written permission for this kind would still let it through, so any choice ends those first.
+    const old = db.prepare('SELECT id, action FROM gated_permits WHERE system_id = ? AND ended_at IS NULL').all(s.id).filter((p) => JSON.parse(s.actions)[p.action]?.kind === kind);
+    if (mode === 'ask' && !was && !old.length) return;
     db.transaction(() => {
+      for (const p of old) {
+        db.prepare('UPDATE gated_permits SET ended_at = ? WHERE id = ?').run(now(), p.id);
+        write({ event: 'permission ended', permit: p.id, system: s.name, action: p.action, kind, why: 'An owner chose for this kind of action', by: user.id, name: person(user) });
+      }
+      if (mode === 'ask' && !was) return;
       if (was) db.prepare('UPDATE gated_choices SET ended_at = ? WHERE id = ?').run(now(), was.id);
       const id = mode === 'ask' ? null : Number(db.prepare('INSERT INTO gated_choices (system_id, kind, mode, each_pence, per_day, version, made_by, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(s.id, kind, mode, mode === 'over' ? eachPence : null, perDay, s.version, user.id, now()).lastInsertRowid);
       // Who switched what off or back on, and when: the record has to be able to show it.

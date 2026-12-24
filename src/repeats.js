@@ -41,7 +41,8 @@ export function setupRepeats(db) {
   );
   CREATE INDEX IF NOT EXISTS repeats_task ON repeats(task_id, status);
   -- Tasks a turn started by the timetable made: nobody has asked for anything on them until a person writes there.
-  CREATE TABLE IF NOT EXISTS repeat_tasks (task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE);`);
+  CREATE TABLE IF NOT EXISTS repeat_tasks (task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE);
+  CREATE INDEX IF NOT EXISTS repeats_user ON repeats(user_id);`);
 }
 
 // --- When ------------------------------------------------------------------------------------------

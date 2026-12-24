@@ -928,6 +928,24 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 @media (prefers-reduced-motion: reduce) { .wline .wdot { animation: none; } }
 .t-check { color: var(--muted); font-size: 14px; padding-left: 4px; }
 .t-check a { color: var(--link); }
+.first-steps { margin: 0 0 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card, var(--bg)); }
+.fs-top { display: flex; align-items: baseline; gap: 10px; }
+.fs-top h2 { flex: 1; margin: 0; font-size: 16px; }
+.fs-top > span { color: var(--muted); font-size: 14px; }
+.fs-top form { margin: 0; }
+.fs-top .btn.link { min-height: 36px; padding: 0 2px; border: 0; background: none; color: var(--link); font: inherit; font-weight: 600; cursor: pointer; }
+.first-steps ol { list-style: none; margin: 8px 0 0; padding: 0; }
+.first-steps li { display: flex; gap: 10px; padding: 7px 0; }
+.first-steps li > div { flex: 1; min-width: 0; }
+.first-steps li b { font-weight: 600; }
+.first-steps li:not(.is-next) b { color: var(--muted); font-weight: 500; }
+.first-steps li p { margin: 4px 0 0; font-size: 14.5px; line-height: 1.45; }
+.fs-tick { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; border: 2px solid var(--muted); border-radius: 50%; }
+.is-next .fs-tick { border-color: var(--link); }
+.is-done .fs-tick { border-color: var(--green-ink); color: var(--green-ink); }
+.fs-tick svg { width: 12px; height: 12px; }
+.fs-try { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-top: 10px; }
+.fs-try .btn { height: auto; min-height: 40px; padding: 8px 12px; justify-content: flex-start; text-align: left; white-space: normal; font-weight: 500; }
 .push-cta { margin: 0 0 14px; }
 .push-cta .btn { width: 100%; }
 /* Over the task list it can be closed: the × sits inside the button's right end, a full-size target. */
