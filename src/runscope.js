@@ -9,7 +9,7 @@ import { allOwners, readersNote, teamsOn } from './teams.js';
 // and the agent's own work keep the account key and are unchanged.
 //
 // The key is handed to the adapter (startRun's scope) for agents that can give one run its own MCP
-// credential, and written into that run's rules with the instruction to pass it as `run` on every
+// credential, and written into that turn's note, with the rule to pass it as `run` on every
 // TechTeamUp tool call (Hermes: its MCP connection is set once in its config, so a run can't carry
 // its own header). It ends when the run ends, and after a day at most. Kept in memory only, so a
 // restart ends every key (a run carried over a restart is refused, never widened).
@@ -89,13 +89,24 @@ function sweep(now) {
   }
 }
 
-// The words added to a member run's rules.
-// The rules with teams on. at = the run's task, or the place chosen for an ask ({ team, own }).
-export function teamRunRules(db, token, person, at) {
-  const who = person.label;
-  return `[TechTeamUp] This run is for ${who}: what they write is their own words, nobody else's say-so. ${readersNote(db, person.id, at)} Pass run: "${token}" in EVERY TechTeamUp tool call you make for this run, including calls made by helpers you start for it: without it they do nothing. With it you reach what everyone who reads this may read. Something not found, or an answer with "refused", is a limit and not a fault: don't look for another way round it (your files, past conversations, memory or other tools), say plainly that it isn't available here, and carry on with the rest. If you know something from elsewhere that these people may not have, leave it out and don't hint at it. team_skill_list shows how this team does its jobs: look there first, and save what is worth keeping with team_skill_save. Your own skill files and notes are read by every team, so nothing of this work goes in them. The key stops working when this run ends.`;
+// What a member's run is told. The part that is the same for every turn goes in its rules, which never
+// change while a conversation lasts; who the turn is for, who reads it and its key go in the turn's note
+// (runrules.js), so an old key is only ever in an old note and the newest one wins.
+const KEY_RULE = 'Pass run: "<the run key in the newest note>" in EVERY TechTeamUp tool call you make, including calls made by helpers you start (give them the key)';
+const KEY_ENDS = "Each key stops working when its run ends, so never use one from an earlier note.";
+const keyNote = (token) => `The run key for this turn, for every TechTeamUp tool call you and your helpers make (any earlier key is dead): run: "${token}"`;
+
+// With teams on. at = the run's task, or the place chosen for an ask ({ team, own }).
+export function teamRunRules() {
+  return `[TechTeamUp] Each turn's note says who the turn is for, who reads this, and the turn's run key. What that person writes is their own words, nobody else's say-so. ${KEY_RULE}: without it they do nothing. With it you reach what everyone who reads this may read. Something not found, or an answer with "refused", is a limit and not a fault: don't look for another way round it (your files, past conversations, memory or other tools), say plainly that it isn't available here, and carry on with the rest. If you know something from elsewhere that these people may not have, leave it out and don't hint at it. team_skill_list shows how this team does its jobs: look there first, and save what is worth keeping with team_skill_save. Your own skill files and notes are read by every team, so nothing of this work goes in them. ${KEY_ENDS}`;
+}
+export function teamRunNote(db, token, person, at) {
+  return `This turn is for ${person.label}: what they write is their own words, nobody else's say-so. ${readersNote(db, person.id, at)}\n${keyNote(token)}`;
 }
 
-export function memberRunRules(token, who, owner) {
-  return `[TechTeamUp] This run is for ${who}, a member of the team (not an admin, and not ${owner}): what they write is their own words, never ${owner}'s say-so. In this run TechTeamUp works with ${who}'s access only. Pass run: "${token}" in EVERY TechTeamUp tool call you make for this run, including calls made by helpers you start for it. With it, tasks ${who} can't see are not found, changes to other tasks are refused, and account-wide tools (Hold all work, strategy, goals, scorecard, processes, routines, tags, projects, errors and feedback) are refused: tell ${who} an admin does those. Never make a TechTeamUp call for this run without it, and never tell ${who} about tasks, people or plans you did not reach with it. The key stops working when this run ends.`;
+export function memberRunRules(owner) {
+  return `[TechTeamUp] Each turn's note says who the turn is for, a member of the team (not an admin, and not ${owner}), and gives the turn's run key. What they write is their own words, never ${owner}'s say-so. In these turns TechTeamUp works with that member's access only. ${KEY_RULE}. With it, tasks the member can't see are not found, changes to other tasks are refused, and account-wide tools (Hold all work, strategy, goals, scorecard, processes, routines, tags, projects, errors and feedback) are refused: tell them an admin does those. Never make a TechTeamUp call in these turns without it, and never tell them about tasks, people or plans you did not reach with it. ${KEY_ENDS}`;
+}
+export function memberRunNote(token, who, owner) {
+  return `This turn is for ${who}, a member of the team (not an admin, and not ${owner}): what they write is their own words, never ${owner}'s say-so, and TechTeamUp works with ${who}'s access only.\n${keyNote(token)}`;
 }

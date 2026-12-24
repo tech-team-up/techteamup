@@ -9,7 +9,8 @@ import { accountOwnerId, agentWorkspaces, isLimited, mainAgent, mayUseAgent, mem
 import { askPlace, asksWho, isOwner, memoryPlace, ownersOnly, teamsOn } from './teams.js';
 import { teamAgent, walledFrom } from './people.js';
 import { limitedRunRules } from './agentscope.js';
-import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunRules, teamRunRules } from './runscope.js';
+import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunNote, memberRunRules, teamRunNote, teamRunRules } from './runscope.js';
+import { NOTE_RULE, noteText, withNote } from './runrules.js';
 import { listStrategies, strategyBlock, strategyRule } from './strategy.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, runFailure } from './ratelimit.js';
 import { isNoAiAccount } from './aiready.js';
@@ -209,24 +210,26 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     endRunKey(ask.runKey?.token);
     const agent = askAgent(ask);
     ask.runKey = member ? issueRunKey(db, member.id, { askId: ask.id, agentId: agent.id, place: placeOf(ask) }) : null;
-    // Sent before an app restart under this key: the same rules again (they carry the live
-    // catalogue and strategies, and Hermes refuses a changed request under a key it took). A
-    // member's rules carry a run key a restart ended, so theirs are made afresh.
+    // An ask keeps the rules it was first sent with, however often it goes again in its conversation (an
+    // app restart, a turn cut off): Hermes refuses a changed request under a key it took, and Claude
+    // drops its earlier thinking when the rules change (runrules.js). A member's run key goes in the
+    // turn's note, new each time.
     let was = null;
     try {
-      was = member ? null : JSON.parse(ask.sent_rules || 'null');
+      was = JSON.parse(ask.sent_rules || 'null');
     } catch {
       // unreadable: made afresh
     }
-    const rules = was?.key === key && typeof was.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member && !(teamsOn(db) && isOwner(db, member.id) && placeOf(ask) && ownersOnly(db, member.id, placeOf(ask))) ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member, agent, place: placeOf(ask) }), asker: member?.label || null }), installRules({ people: { worker: { agent } } }), limitedRunRules(db, agent, names.owner), member ? (placeOf(ask) ? teamRunRules(db, ask.runKey.token, member, placeOf(ask)) : memberRunRules(ask.runKey.token, member.label, names.owner)) : ''].filter(Boolean).join('\n');
-    if (!member) {
+    const rules = typeof was?.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member && !(teamsOn(db) && isOwner(db, member.id) && placeOf(ask) && ownersOnly(db, member.id, placeOf(ask))) ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member, agent, place: placeOf(ask) }), asker: member?.label || null }), installRules({ people: { worker: { agent } } }), limitedRunRules(db, agent, names.owner), member ? (placeOf(ask) ? teamRunRules() : memberRunRules(names.owner)) : '', member ? NOTE_RULE : ''].filter(Boolean).join('\n');
+    const note = member ? noteText([placeOf(ask) ? teamRunNote(db, ask.runKey.token, member, placeOf(ask)) : memberRunNote(ask.runKey.token, member.label, names.owner)]) : '';
+    if (was?.rules !== rules) {
       ask.sent_rules = JSON.stringify({ key, rules });
       save(ask.id, { sent_rules: ask.sent_rules });
     }
     try {
       // Filed in the agent's memory under the person who asked (a scheduled ask is the owner's).
       const author = (member && placeOf(ask) && memoryPlace(db, member.id, placeOf(ask))) || memoryAuthor(db, ask.user_id ?? accountOwnerId(db));
-      ask.run_id = await startup(ask, () => adapter.startRun({ ...(ask.runKey ? { scope: ask.runKey } : {}), input, sessionId: ask.session_id, instructions: rules, idempotencyKey: key, priority: 'owner', signal: ask.abort.signal, ...(author ? { author } : {}) }));
+      ask.run_id = await startup(ask, () => adapter.startRun({ ...(ask.runKey ? { scope: ask.runKey } : {}), input: withNote(input, note), sessionId: ask.session_id, instructions: rules, idempotencyKey: key, priority: 'owner', signal: ask.abort.signal, ...(author ? { author } : {}) }));
     } catch (e) {
       // Hermes already holds a start under this key with another request (a member's rules made
       // afresh, or one sent by an older build): it went in before the restart. The ask goes again

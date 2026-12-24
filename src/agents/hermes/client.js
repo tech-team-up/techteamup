@@ -360,6 +360,11 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
       const d = await call('GET', '/health/detailed');
       return Number.isInteger(d?.pid) ? d.pid : null;
     },
+    // The first message still in the model's view: another one once Hermes has compacted the session.
+    async viewStart(sessionId) {
+      const d = await call('GET', `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false&limit=1`);
+      return d.data?.[0]?.id ?? null;
+    },
     async lastMessage(sessionId) {
       const d = await call('GET', `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false&order=latest&limit=1`);
       return d.data[0] || null;

@@ -10,6 +10,8 @@
 // say how the run is going, stop it, and give back what was said and done. Everything else is a
 // capability: an adapter offers it or not, and the app turns the matching feature on or off.
 
+import { saidMessage } from '../runrules.js';
+
 // Required methods: without any one of these the app cannot run a task.
 export const REQUIRED = Object.freeze({
   createSession: 'createSession(title, { id }) -> session id. With id (the app picks "ttu-task-<uuid>"), creating the same id twice returns it, never a second session.',
@@ -94,7 +96,8 @@ const fn = (v) => typeof v === 'function';
 // is absent or a capability is half there (e.g. pauseJob without resumeJob). The result carries
 // `capabilities` (the set offered) and `can(cap)`, and leaves out every method of a capability it
 // doesn't offer, so the app's `adapter.x?.()` guards and `can()` always agree. recentMessages and
-// lastMessage are optional too: without them they are read from messages().
+// lastMessage are optional too: without them they are read from messages(). viewStart(sessionId) is
+// optional: a value that changes when the agent has summarised the older part of a conversation.
 export function defineAgent(impl) {
   if (!impl || typeof impl !== 'object') throw new Error('An agent adapter is an object of functions (https://techteamup.com/docs/agent-adapters/).');
   const id = String(impl.id || '').trim();
@@ -120,6 +123,13 @@ export function defineAgent(impl) {
   // whole conversation when the adapter has no quicker way.
   if (!fn(out.recentMessages)) out.recentMessages = async (sessionId, n = 20) => (await impl.messages(sessionId)).slice(-n).reverse();
   if (!fn(out.lastMessage)) out.lastMessage = async (sessionId) => (await impl.messages(sessionId)).at(-1) || null;
+  // What was said comes back without the app's own note to the agent (runrules.js), on every page and
+  // in everything read from it: it is not the person's words, and it can hold a run key.
+  const { messages, recentMessages, lastMessage } = out;
+  const said = (list) => (Array.isArray(list) ? list.map(saidMessage) : list);
+  out.messages = async (...a) => said(await messages(...a));
+  out.recentMessages = async (...a) => said(await recentMessages(...a));
+  out.lastMessage = async (...a) => saidMessage(await lastMessage(...a));
   // One of our runs ended (a slot is probably free): only adapters with a run queue care.
   if (!fn(out.runEnded)) out.runEnded = () => {};
   out.capabilities = capabilities;

@@ -68,7 +68,7 @@ test("the owner's message on a task whose chat was archived starts in a fresh ch
   assert.match(fresh, /^ttu-task-/);
   assert.ok(api.made.includes(fresh), 'the fresh chat is made under the new id');
   assert.equal(api.runs[1].session_id, fresh);
-  assert.match(api.runs[1].instructions, /earlier chat is no longer in your history/);
+  assert.match(api.runs[1].input, /earlier chat is no longer in your history/);
   assert.match(api.runs[1].input, /One more thing on this/);
   assert.notEqual(getTask(db, 'SC-1').status, 'needs_you');
   assert.deepEqual(errors.filter((m) => /could not start/i.test(m)), []);
@@ -77,5 +77,5 @@ test("the owner's message on a task whose chat was archived starts in a fresh ch
   await tasks.message('SC-1', 'And thanks');
   await until(() => api.runs.length === 3);
   assert.equal(api.runs[2].session_id, fresh);
-  assert.doesNotMatch(api.runs[2].instructions, /earlier chat is no longer/);
+  assert.doesNotMatch(api.runs[2].input, /earlier chat is no longer/);
 });

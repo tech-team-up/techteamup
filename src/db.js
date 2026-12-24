@@ -474,6 +474,12 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // Idempotency-Key, so a start resumed after an app restart sends exactly this again (rebuilt
   // instructions would differ and be refused 409). NULL once the start is taken or has failed.
   addColumn('tasks', 'run_sent', 'TEXT');
+  // The run rules each task's conversation started on, sent the same on every turn (runrules.js):
+  // lines = the text's lines in order, a shared one as [hash] into rule_lines; told = the changes last
+  // said to the agent, view = where its view of the conversation started then, hint = the estimate line.
+  db.exec(`CREATE TABLE IF NOT EXISTS run_rules (task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, session_id TEXT NOT NULL, audience TEXT NOT NULL, lines TEXT NOT NULL,
+    told TEXT NOT NULL DEFAULT '', view TEXT NOT NULL DEFAULT '', hint TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)`);
+  db.exec('CREATE TABLE IF NOT EXISTS rule_lines (hash TEXT PRIMARY KEY, text TEXT NOT NULL) WITHOUT ROWID');
   // How important the task is when run slots are limited: high, normal or low (slots.js).
   addColumn('tasks', 'priority', "TEXT NOT NULL DEFAULT 'normal'");
   // With an action: the wider approval the assistant offers for repeat asks of it (grants.js):
