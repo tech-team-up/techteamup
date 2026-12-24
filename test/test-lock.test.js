@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MOST, testFiles } from '../scripts/test-files.js';
+import { MOST, testFiles, wholeSuiteUnqueued } from '../scripts/test-files.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 const wrapper = path.join(root, 'scripts/test-lock.sh');
@@ -43,6 +43,38 @@ test('TTU_TEST_FILES sets the count either way, and a value that is not a count 
     const r = run(bad);
     assert.equal(r.stdout, `${testFiles(os.availableParallelism(), '')}\n`);
     assert.match(r.stderr, /TTU_TEST_FILES is .* ignored/);
+  }
+});
+
+test('a test command that names no file, or every file, is a whole run outside the queue', () => {
+  const run = (...args) => wholeSuiteUnqueued(['node', '--test', '--import', './test/setup.js', ...args]);
+  assert.equal(run(), true);
+  assert.equal(run('test/*.test.js'), true);
+  assert.equal(run('test/'), true);
+  assert.equal(run(...Array(MOST + 1).fill('test/a.test.js')), true);
+  assert.equal(run('test/a.test.js'), false);
+  assert.equal(run('test/a*.test.js'), false);
+  assert.equal(run('--test-concurrency=24', 'test/*.test.js'), false, 'npm test itself');
+  assert.equal(wholeSuiteUnqueued(['node', 'test/a.test.js']), false, 'one file run on its own');
+});
+
+test('a whole run outside the queue stops before any test runs', { skip: !fs.existsSync('/proc/self/cmdline') && 'no /proc on this machine' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-barerun-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'test'));
+    fs.writeFileSync(path.join(dir, 'test/a.test.js'), "import { test } from 'node:test';\nimport fs from 'node:fs';\ntest('a', () => fs.writeFileSync('ran', ''));\n");
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT; // else Node takes these for parts of this run
+    const run = (...files) => spawnSync(process.execPath, ['--test', '--import', path.join(root, 'test/setup.js'), ...files], { cwd: dir, env, encoding: 'utf8' });
+    const bare = run();
+    assert.equal(bare.status, 1, bare.stdout);
+    assert.match(bare.stdout + bare.stderr, /outside the queue. Use `npm test`/);
+    assert.ok(!fs.existsSync(path.join(dir, 'ran')), 'no test ran');
+    const named = run('test/a.test.js');
+    assert.equal(named.status, 0, named.stdout + named.stderr);
+    assert.ok(fs.existsSync(path.join(dir, 'ran')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

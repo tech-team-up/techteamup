@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
 import { projectSet } from '../src/projects.js';
-import { quiet, setup, tick } from './helpers.js';
+import { quiet, setup, tapSettled, tick } from './helpers.js';
 
 // Working from a project's chat in a real browser: a card in the chat is answered there and the
 // answer reaches its own task, never the chat; on a computer a task opens beside the chat (which
@@ -46,8 +46,7 @@ for (const size of SIZES) {
     ctx.tasks.update('HC-1', { status: 'needs_you', needs: 'Which day for the shoot?', options: ['Monday', 'Tuesday'] });
     await page.waitForSelector('.chatview li.t-chat-card[data-card-of="HC-1"] form.answer button[value="Tuesday"]', { timeout: 15000 });
     // The tap guard takes a tap once the button has stayed put (public/tapguard.js), as on any card.
-  await page.waitForTimeout(1200);
-  await page.click('.chatview li.t-chat-card[data-card-of="HC-1"] form.answer button[value="Tuesday"]');
+    await tapSettled(page, '.chatview li.t-chat-card[data-card-of="HC-1"] form.answer button[value="Tuesday"]');
     for (let i = 0; i < 200 && getTask(ctx.db, 'HC-1').status === 'needs_you'; i++) await tick(25);
     assert.equal(getTask(ctx.db, 'HC-1').status, 'working', 'the tap answered the task itself');
     const chat = getTask(ctx.db, chatRef);
@@ -81,8 +80,7 @@ for (const size of SIZES) {
     assert.ok(after.beside > before.beside + 80, `dragged wider: ${JSON.stringify({ before, after })}`);
     assert.ok(+(await page.evaluate(() => localStorage.getItem('besideW'))) > 0);
     // Approve from the task beside: it is Done, and the chat says so.
-    await page.waitForTimeout(1200);
-  await page.click('#beside form.approve button[name="approve"]');
+    await tapSettled(page, '#beside form.approve button[name="approve"]');
     for (let i = 0; i < 200 && getTask(ctx.db, 'HC-2').status !== 'done'; i++) await tick(25);
     assert.equal(getTask(ctx.db, 'HC-2').status, 'done');
     await page.waitForSelector('.chatview li.t-chat-done', { timeout: 15000 });

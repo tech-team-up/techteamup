@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
-import { quiet, setup, tick } from './helpers.js';
+import { quiet, setup, tapSettled, tick } from './helpers.js';
 
 // A reply always goes to the task it was typed on. Otherwise the owner can send a typed reply
 // on one task (say "...invoice from Acme Supplies to Harbour Coffee?"), the run through Needs you
@@ -87,8 +87,7 @@ for (const size of SIZES) {
     // 2. A tap with words still in the reply box: the draft keeps its task on screen.
     await page.waitForSelector(box);
     await page.fill(box, `half typed note for ${second}`);
-    await page.waitForTimeout(1200); // the tap guard takes a tap once the buttons have settled
-    await page.click('[data-task-root] form.answer button[value="Yes"]');
+    await tapSettled(page, '[data-task-root] form.answer button[value="Yes"]');
     assert.deepEqual(await waitLanded('Yes'), [second]);
     await page.waitForTimeout(2500);
     assert.equal(await onScreen(), second, 'a draft in the box holds the task');
@@ -100,8 +99,7 @@ for (const size of SIZES) {
     // 3. A tap with an empty box stays too: Done here shows and Next moves on.
     await page.waitForSelector('[data-task-root] form.answer button[value="No"]');
     assert.ok(!(await page.isVisible(doneMark)), 'a task that still needs the owner is not marked done');
-    await page.waitForTimeout(1200);
-    await page.click('[data-task-root] form.answer button[value="No"]');
+    await tapSettled(page, '[data-task-root] form.answer button[value="No"]');
     assert.deepEqual(await waitLanded('No'), [third]);
     await page.waitForSelector(`${next}:visible`, { timeout: 5000 });
     await page.waitForTimeout(2500);
@@ -133,8 +131,7 @@ for (const size of SIZES) {
       await new Promise((r) => setTimeout(r, 1200));
       await route.continue();
     });
-    await page.waitForTimeout(1200);
-    await page.click('[data-task-root] form.answer button[value="Yes"]');
+    await tapSettled(page, '[data-task-root] form.answer button[value="Yes"]');
     await page.waitForTimeout(200);
     await page.fill(box, 'started typing after the tap');
     await page.waitForTimeout(3000);
@@ -149,8 +146,7 @@ for (const size of SIZES) {
     ctx.tasks.update(fifth, { status: 'needs_you', needs: 'Last one', options: ['Yes', 'No'] });
     await page.goto(`${base}/t/${fifth}`);
     await page.waitForSelector('[data-task-root] form.answer button[value="No"]');
-    await page.waitForTimeout(1200);
-    await page.click('[data-task-root] form.answer button[value="No"]');
+    await tapSettled(page, '[data-task-root] form.answer button[value="No"]');
     await page.waitForSelector(`${next}:visible`, { timeout: 5000 });
     assert.equal((await page.textContent(`${next} [data-next-l]`)).trim(), 'Back to list');
     assert.equal((await page.textContent('[data-task-root] [data-qrun-n]')).trim(), 'Nothing else needs you');

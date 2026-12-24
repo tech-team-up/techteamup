@@ -101,6 +101,8 @@ npm start                      # reads ~/.config/techteamup/app.env if there is 
 
 `npm test` runs one test run per machine at a time: it waits on a lock in /tmp shared by every checkout and worktree (scripts/test-lock.sh) and says so while it waits. A full run starts dozens of headless browsers, and several worktrees running it side by side filled a host's memory and disk journal until a live install on the same disk froze on its database writes. `TTU_TEST_LOCK=off npm test` skips the lock on a machine that only ever runs one checkout's tests.
 
+To run some of the tests, name the files: `node --test --import ./test/setup.js test/tags.test.js`. A command that names none, or all of them, stops at once with a line pointing to `npm test` (test/setup.js), because it would run everything outside that queue.
+
 A run has at most 24 test files going at once (scripts/test-files.js). Node's default is one per processor thread less one, which a machine with fewer than 25 threads keeps; `TTU_TEST_FILES=8 npm test` runs that many instead. The cap was measured on a 56-thread host (Dec 2026, 290 files, 57 of them starting browsers, averages of two runs except 8 and 12):
 
 | Files at once | Time | Peak load | Least memory free |

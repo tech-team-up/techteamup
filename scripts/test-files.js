@@ -18,4 +18,13 @@ export function testFiles(threads = os.availableParallelism(), override = proces
   return Math.min(MOST, Math.max(1, threads - 1));
 }
 
+// Is this `node --test` command a run of the whole suite that didn't come from `npm test`? True when it
+// names no test file, a pattern for all of them, or more files than MOST, and sets no --test-concurrency
+// (npm test always sets one, and anyone who sets it has chosen how many run at once).
+export function wholeSuiteUnqueued(command) {
+  if (!command.includes('--test') || command.some((a) => a.startsWith('--test-concurrency'))) return false;
+  const named = command.filter((a) => a.endsWith('.test.js'));
+  return !named.length || named.length > MOST || named.some((a) => a.endsWith('/*.test.js') || a === '*.test.js');
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1]).href) console.log(testFiles());
