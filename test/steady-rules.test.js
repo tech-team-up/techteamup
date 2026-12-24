@@ -153,7 +153,7 @@ test('rules made for owners never go out on a turn read by staff', async (t) => 
   setStrategy(db, { brand: b.name, strategy: 'ZEBRA sell the firm in June.' });
   const theirs = await say(ctx, ref, 'hello', { user: { id: staff } });
   assert.doesNotMatch(theirs.instructions + theirs.input, /ZEBRA/);
-  assert.match(theirs.input, /This turn is for Sam, a member of the team/);
+  assert.match(theirs.input, /This turn is for Sam, a member \(/);
   await endTurn(ctx, ref);
   assert.equal((await say(ctx, ref, 'again', { user: { id: staff } })).instructions, theirs.instructions, "and hers stay the same from turn to turn");
 });

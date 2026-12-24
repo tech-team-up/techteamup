@@ -122,7 +122,7 @@ test('an ask says who it is for before anything is sent', async (t) => {
   assert.throws(() => T.askPlace(db, 1, {}), /Choose who this is for/);
   assert.deepEqual(T.askPlace(db, id.clerk, {}), { team: team.Finance, own: false }, 'in one team: that one');
   assert.throws(() => T.askPlace(db, id.clerk, { team: team.Sales }), /can't start work/);
-  assert.throws(() => T.askPlace(db, id.settings, {}), /aren't in a team yet/);
+  assert.throws(() => T.askPlace(db, id.settings, {}), /aren't in a workspace yet/);
 });
 
 test('teams off: the screen offers to start, and changes nothing until then', async (t) => {
@@ -170,4 +170,17 @@ test('Private sits beside the ask box, starts as the workspace has it, and can b
   assert.match(sw(await box()), / checked/, 'a workspace whose tasks start private starts it on');
   const at = (own) => T.askPlace(db, id.clerk, { team: team.Finance, own });
   assert.deepEqual([at(null).own, at(true).own, at(false).own], [true, true, false]);
+});
+
+test('the screens call the place work lives a workspace, never a team', async (t) => {
+  const { db, id, team, as } = await start(t);
+  const words = (html) => html.replace(/<(script|style|svg)[\s\S]*?<\/\1>/g, ' ').replace(/<title>[\s\S]*?<\/title>/g, ' ').replace(/<[^>]*>/g, ' ').replace(/TechTeamUp( team)?/g, ' ');
+  const owner = await as('owner');
+  for (const path of ['/', '/admin/people', '/admin/teams', `/admin/teams?team=${team.Finance}`, '/admin/teams?team=new', `/admin/teams?view=people&as=${id.clerk}`, '/admin/teams?view=changes', '/admin/agents', '/settings']) {
+    const r = await owner(path);
+    assert.equal(r.status, 200, path);
+    assert.doesNotMatch(words(r.text), /\bteams?\b/i, path);
+  }
+  db.prepare("DELETE FROM meta WHERE key = 'teams_on'").run();
+  assert.doesNotMatch(words((await owner('/admin/teams')).text), /\bteams?\b/i, 'before it is switched on');
 });

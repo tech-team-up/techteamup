@@ -3304,9 +3304,9 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   }, () => ({ sel: Number(req.params.id) })));
   app.post('/admin/teams/:id', teamForms, (req, res) => teamForm(req, res, (b) => {
     mustBeOwner(db, req.user.id);
-    if (!teamsOn(db)) throw new Error('Switch teams on first.');
+    if (!teamsOn(db)) throw new Error('Switch on workspace access first.');
     const name = cleanTagName(b.name);
-    if (!name) throw new Error('Give the team a name.');
+    if (!name) throw new Error('Give the workspace a name.');
     const fresh = req.params.id === 'new';
     let id = Number(req.params.id);
     if (fresh) {
@@ -3314,7 +3314,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       id = ensureTag(db, name, 'brand').brand_id;
     } else {
       const old = teamRow(db, id);
-      if (!old) throw Object.assign(new Error('That team has gone.'), { status: 404 });
+      if (!old) throw Object.assign(new Error('That workspace has gone.'), { status: 404 });
       if (name !== old.name) tagSet(db, { name: old.name, rename_to: name });
     }
     saveTeam(db, id, { parent_id: b.parent_id || null, entry: b.entry, new_tasks: b.new_tasks, owner_view: b.owner_view, own_agent: b.own_agent, share_up: b.share_up ? 1 : 0, share_down: b.share_down ? 1 : 0 }, req.user.id);

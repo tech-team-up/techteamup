@@ -200,7 +200,7 @@ export function memberGate(db, name, scope, a = {}) {
   const who = viewer.label;
   if (teams && ACCOUNT_TOOLS.has(name) && companyOwner(db, viewer.id)) {
     if (ownersOnly(db, viewer.id, runAt(scope))) return viewer;
-    throw new Error(`${name} covers the whole company, and people who aren't owners can read this task, so it can't be used here. Nothing was done; ${who} can ask in the Group chat or a team's chat, which only owners read.`);
+    throw new Error(`${name} covers the whole company, and people who aren't owners can read this task, so it can't be used here. Nothing was done; ${who} can ask in the Group chat or a workspace's chat, which only owners read.`);
   }
   if (ACCOUNT_TOOLS.has(name)) throw new Error(`${name} is not available in this run: it is for ${who}${teams ? '' : ', a member'}, and that tool is an admin's. Nothing was done; tell ${who} an admin can do it.`);
   const notFound = (ref) => new Error(`No task ${ref}.`);
@@ -234,7 +234,7 @@ export function memberGate(db, name, scope, a = {}) {
     else {
       const b = findBrand(db, a.brand);
       const own = at != null && isPrivate(db, at);
-      if (!b || !runStarts(db, viewer.id, at, b.id, own)) throw new Error(`A task can't be started there from this run. Nothing was done; ${who} can start it from the Ask box, choosing the team.`);
+      if (!b || !runStarts(db, viewer.id, at, b.id, own)) throw new Error(`A task can't be started there from this run. Nothing was done; ${who} can start it from the Ask box, choosing the workspace.`);
       if (own) a.isPrivate = true; // from private work: private too
     }
   }
@@ -694,16 +694,16 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       }
     };
     server.registerTool('team_skill_list', {
-      description: 'The team skills this work may use: how the team (and the teams that share with it) does a job, by name with when to use each. Look here before starting work a team may have done before.',
+      description: 'The workspace skills this work may use: how a job is done in this workspace (and those that share with it), by name with when to use each. Look here before starting work that may have been done here before.',
       inputSchema: {},
     }, wrap('team_skill_list', asked((a, who) => listSkills(db, who))));
     server.registerTool('team_skill_get', {
-      description: 'Read one team skill in full, by its name.',
-      inputSchema: { name: z.string(), team: z.string().optional().describe('Only when two teams have one of the same name') },
+      description: 'Read one workspace skill in full, by its name.',
+      inputSchema: { name: z.string(), team: z.string().optional().describe('The workspace, only when two have one of the same name') },
     }, wrap('team_skill_get', asked((a, who) => getSkill(db, who, a))));
     server.registerTool('team_skill_save', {
-      description: "Save how a job is done as a skill of this task's own team, or change one (same name; what it said before is kept). Use this, not your own skill files, for anything a team would want done the same way next time. Everyone in the team can read it, so it can't be saved from a private task. Write steps that hold next time, never this job's own names, figures or passwords.",
-      inputSchema: { name: z.string().describe(`${SKILL_NAME_MAX} characters at most`), about: z.string().describe(`One line on when to use it, ${SKILL_ABOUT_MAX} characters at most`), body: z.string().describe('The steps'), team: z.string().optional().describe('Only for work with no run key: the team it is for') },
+      description: "Save how a job is done as a skill of this task's own workspace, or change one (same name; what it said before is kept). Use this, not your own skill files, for anything the people here would want done the same way next time. Everyone in the workspace can read it, so it can't be saved from a private task. Write steps that hold next time, never this job's own names, figures or passwords.",
+      inputSchema: { name: z.string().describe(`${SKILL_NAME_MAX} characters at most`), about: z.string().describe(`One line on when to use it, ${SKILL_ABOUT_MAX} characters at most`), body: z.string().describe('The steps'), team: z.string().optional().describe('Only for work with no run key: the workspace it is for') },
     }, wrap('team_skill_save', asked((a, who) => saveSkill(db, who, a))));
   }
 

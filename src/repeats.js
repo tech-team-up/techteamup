@@ -126,7 +126,7 @@ export function repeatBlock(db, task, userId) {
     if (!p || db.prepare('SELECT deleted_at FROM users WHERE id = ?').get(userId)?.deleted_at) return { why: 'the person who set it up no longer has a login', lost: true };
     if (ownerIdOf(db, task) !== p.id) return { why: `the task isn't ${p.label}'s any more`, lost: false };
     if (teamsOn(db)) {
-      if (!startsIn(db, p.id).some((x) => x.brand_id === task.brand_id)) return { why: `${p.label} is no longer in ${team(db, task.brand_id)?.name || 'its team'}`, lost: true };
+      if (!startsIn(db, p.id).some((x) => x.brand_id === task.brand_id)) return { why: `${p.label} is no longer in ${team(db, task.brand_id)?.name || 'its workspace'}`, lost: true };
     } else if (!isAdmin(p) && !visibleWorkspaces(db, p)?.has(task.brand_id)) return { why: `${p.label} no longer has access to its workspace`, lost: true };
     const w = workerOf(db, task);
     if (w.type === 'agent' && !mayUseAgent(db, p, w.id)) return { why: `${p.label} can't use ${w.name} any more`, lost: true };

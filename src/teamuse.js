@@ -50,7 +50,7 @@ export function setupTeamUse(db) {
 // --- Team skills -----------------------------------------------------------------------------------
 // The teams whose skills a run reads. at: its task's id, or the place chosen for an ask ({ team, own }).
 function readable(db, { uid = null, at = null, agent = null } = {}) {
-  if (!teamsOn(db)) throw bad('Team skills need teams, and they are not switched on.');
+  if (!teamsOn(db)) throw bad('Workspace skills need workspace access, and it is not switched on.');
   const ids = uid == null ? null : runTeams(db, uid, at);
   const its = agent ? agentWorkspaces(db, agent) : null;
   return { has: (id) => (!ids || ids.has(id)) && (!its || its.has(id)) };
@@ -69,22 +69,22 @@ export function getSkill(db, who, { name, team: t = null }) {
   // Two teams can each have one of the same name: the task's own team's first.
   const home = who.at == null ? null : typeof who.at === 'object' ? Number(who.at.team) : db.prepare('SELECT brand_id FROM tasks WHERE id = ?').get(who.at)?.brand_id;
   const s = all.find((x) => x.brand_id === home) || all[0];
-  if (!s) throw bad(`No team skill called "${line(name)}" here.`, 404);
+  if (!s) throw bad(`No workspace skill called "${line(name)}" here.`, 404);
   return pub(s, true);
 }
 // Where a run may save: its task's own team, and only when everyone who will read the skill can read the
 // task it was learned on (so nothing private, or shared with fewer people, is taught to the whole team).
 function saveTo(db, { uid = null, at = null, agent = null }, named) {
-  if (!teamsOn(db)) throw bad('Team skills need teams, and they are not switched on.');
+  if (!teamsOn(db)) throw bad('Workspace skills need workspace access, and it is not switched on.');
   if (uid == null) {
     const b = db.prepare('SELECT b.id FROM brands b JOIN teams t ON t.brand_id = b.id WHERE b.name = ? COLLATE NOCASE OR b.key = ? COLLATE NOCASE').get(line(named), line(named));
-    if (!b) throw bad('Say which team it is for (team).');
+    if (!b) throw bad('Say which workspace it is for (team).');
     return b.id;
   }
   const id = teachesTeam(db, uid, at);
-  if (id == null) throw bad('This work is read by fewer people than the team, so what was learned on it can\'t be saved as a team skill.', 403);
+  if (id == null) throw bad('This work is read by fewer people than the workspace, so what was learned on it can\'t be saved as a workspace skill.', 403);
   const its = agent ? agentWorkspaces(db, agent) : null;
-  if (its && !its.has(id)) throw bad('That team is not one of yours.', 403);
+  if (its && !its.has(id)) throw bad('That workspace is not one of yours.', 403);
   return id;
 }
 const keepPast = (db, s) => db.prepare('INSERT INTO team_skill_past (brand_id, name, about, body, from_ref, ended_at) VALUES (?, ?, ?, ?, ?, ?)').run(s.brand_id, s.name, s.about, s.body, s.from_ref, Date.now());
@@ -134,12 +134,12 @@ export function setConnection(db, agentId, name, { used_by, teams = [] }, by) {
   if (!USES.includes(used_by)) throw bad('Choose who uses it.');
   if (!db.prepare('SELECT 1 FROM agent_connections WHERE agent_id = ? AND name = ?').get(agentId, name)) throw bad('No such connection.', 404);
   const ids = used_by === 'teams' ? [...new Set([].concat(teams).map(Number))].filter((x) => team(db, x)) : [];
-  if (used_by === 'teams' && !ids.length) throw bad('Tick at least one team.');
+  if (used_by === 'teams' && !ids.length) throw bad('Tick at least one workspace.');
   db.transaction(() => {
     db.prepare('UPDATE agent_connections SET used_by = ? WHERE agent_id = ? AND name = ?').run(used_by, agentId, name);
     db.prepare('DELETE FROM agent_connection_teams WHERE agent_id = ? AND name = ?').run(agentId, name);
     for (const x of ids) db.prepare('INSERT INTO agent_connection_teams (agent_id, name, brand_id) VALUES (?, ?, ?)').run(agentId, name, x);
-    noteChange(db, by, `Connection ${name}: used by ${used_by === 'teams' ? ids.map((x) => team(db, x).name).join(', ') : used_by === 'everyone' ? 'every team' : 'company owners only'}`);
+    noteChange(db, by, `Connection ${name}: used by ${used_by === 'teams' ? ids.map((x) => team(db, x).name).join(', ') : used_by === 'everyone' ? 'every workspace' : 'company owners only'}`);
   })();
 }
 
@@ -166,8 +166,8 @@ export function mayUse(db, agent, sessionId, name) {
   if (c?.used_by === 'everyone') return { ok: true };
   const w = workOf(db, agent, sessionId);
   // Someone who left the team keeps the tasks they own, not the use of its accounts, even in a turn already going.
-  if (w && !startsIn(db, w.uid).some((t) => t.brand_id === w.home)) return { ok: false, why: `${name} is for people in this team, and the person this work is for isn't in it. Nothing was done; don't look for another way to reach it.` };
+  if (w && !startsIn(db, w.uid).some((t) => t.brand_id === w.home)) return { ok: false, why: `${name} is for people in this workspace, and the person this work is for isn't in it. Nothing was done; don't look for another way to reach it.` };
   if (c?.used_by === 'teams' && w && db.prepare('SELECT 1 FROM agent_connection_teams WHERE agent_id = ? AND name = ? AND brand_id = ?').get(agent.id, name, w.home)) return { ok: true };
   if (w && ownersOnly(db, w.uid, w.at)) return { ok: true };
-  return { ok: false, why: `${name} isn't connected for this team. A company owner chooses who uses it in Admin settings, Agents. Nothing was done; don't look for another way to reach it.` };
+  return { ok: false, why: `${name} isn't connected for this workspace. A company owner chooses who uses it in Admin settings, Agents. Nothing was done; don't look for another way to reach it.` };
 }

@@ -429,6 +429,6 @@ test('staff can hold a message for later: only their own, on work they see', asy
   assert.deepEqual([(await go('fin', '/later')).d.items.length, (await go('fin2', '/later')).d.items.length, (await go('owner', '/later')).d.items.length], [1, 0, 0]);
   T.setPeople(c.db, c.team.Finance, [], 1);
   await later.sendNow(a.d.item.id);
-  assert.match(later.get(a.d.item.id).error, /can't start work|aren't in a team/);
+  assert.match(later.get(a.d.item.id).error, /can't start work|aren't in a workspace/);
   assert.equal((await go('fin', `/later/${mine.d.item.id}/cancel`, {})).status, 200);
 });

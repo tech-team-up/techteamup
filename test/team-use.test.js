@@ -70,7 +70,7 @@ test('what was learned in private is not taught to the team', async (t) => {
   const { task, call, run, db, team } = await start(t);
   const x = await task('Finance', 'fin', true);
   const r = await call('team_skill_save', { run: run('fin', x), name: 'Pay', about: 'a', body: 'Quokka' });
-  assert.match(JSON.stringify(r), /fewer people than the team/);
+  assert.match(JSON.stringify(r), /fewer people than the workspace/);
   assert.equal(U.skillsOf(db, team.Finance).length, 0);
 });
 

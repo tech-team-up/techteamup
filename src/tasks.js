@@ -4223,7 +4223,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   const aiLink = (t = null) => `${baseOf()}/admin/ai-accounts${t && !onMain(t) ? `?agent=${workingAgent(t).key}` : ''}`;
   const aiNeedsAdmin = (t = null) => `Connect an AI account first, so ${t ? agentName(t) : names.assistant} can start this. It starts by itself once one is connected.`;
   const AI_NEEDS_MEMBER = 'Your admin needs to connect an AI account. This starts by itself once they do.';
-  const aiCardNeeds = (n) => `Connect an AI account first: ${n === 1 ? 'a request from your team is' : `${n} requests from your team are`} waiting for it.`;
+  const aiCardNeeds = (n) => `Connect an AI account first: ${n === 1 ? 'a request is' : `${n} requests are`} waiting for it.`;
   // agentId: whose account (left out: the main agent's).
   function aiMissing(agentId = null) {
     if (agentId == null || agentId === mainAgent(db)?.id) return !!aiReady?.missing();
@@ -4278,7 +4278,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const links = [...new Set(waiting.map((t) => aiLink(t)))].join(' and ');
     // Each line: the task (shown by its title, as a link) and who asked.
     const lines = waiting.map((t) => `- ${baseOf()}/t/${t.ref}, from ${memberOf(db, t.owner_id)?.label || 'a member'}`);
-    const context = `${who} has no AI account to work with yet, so what your team asks for waits. Connect a Claude or ChatGPT account, or add an API key, in ${links}.\n\nWaiting for it:\n${lines.join('\n')}\n\nEach starts by itself once an account is connected, and this card closes.`;
+    const context = `${who} has no AI account to work with yet, so new requests wait. Connect a Claude or ChatGPT account, or add an API key, in ${links}.\n\nWaiting for it:\n${lines.join('\n')}\n\nEach starts by itself once an account is connected, and this card closes.`;
     const ref = db.prepare('SELECT value FROM meta WHERE key = ?').get(AI_CARD)?.value || '';
     let card = ref ? getTask(db, ref) : null;
     if (!card || card.status === 'done') {
