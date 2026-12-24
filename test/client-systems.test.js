@@ -124,6 +124,11 @@ test('nobody else reaches it, from here or from another site', async (t) => {
     assert.ok((await p.get('/admin/systems')).status >= 400);
     assert.ok((await p.post('/admin/systems/linnworks/set', LW)).status >= 400);
   }
+  const conns = async (p) => (await p.get('/admin/connections')).text();
+  assert.match(await conns(me), /href="\/admin\/systems"/);
+  const hers = await conns(ann);
+  assert.match(hers, /Outside services the app's features use/, 'an admin still opens Connections');
+  assert.doesNotMatch(hers, /Your own systems/, 'and is not offered a page that refuses them');
   assert.equal((await me.post('/admin/systems/linnworks/set', LW, 'https://evil.example')).status, 403);
   assert.equal(cmd.calls().length, 0);
 });

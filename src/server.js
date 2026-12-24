@@ -4380,9 +4380,10 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return ok;
   };
   // With this server's CPU, memory and GPU, and what fits it, on the cards of services run on it.
+  // Your own systems is offered only to someone its page lets in.
   const connectionsPage = async (res, { error = '', ok = '' } = {}) => {
     const cap = await hostCapability().catch(() => null);
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list(), host: describeHost(cap), fit: fits(cap), addons, systems: !!systems?.on }), { error, ok }) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list(), host: describeHost(cap), fit: fits(cap), addons, systems: !!systems?.on && !!res.req.user && gateOwner(res.req.user) }), { error, ok }) });
   };
   // Telegram's test messages the admin's own chat; Email's, the admin's own address.
   const testCtx = () => ({ chat: readPrefs(db, meId()).telegram.chat, to: person(db, meId() ?? accountOwnerId(db))?.email || '' });
