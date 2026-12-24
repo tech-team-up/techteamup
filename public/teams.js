@@ -21,17 +21,24 @@ function showChosen(d) {
   d.dataset.chosen = '';
   const o = r.closest('.tm-to-o');
   const small = document.createElement('small');
-  small.textContent = $('input[name=private]', d).checked ? 'Only you will see it' : $('small', o).textContent;
+  // A workspace only you are in has nobody to keep it from, so there the switch is not shown.
+  $('.tm-only', d).hidden = 'alone' in r.dataset;
+  small.textContent = $('input[name=private]', d).checked ? 'Only you' : $('small', o).textContent;
   $('.tm-to-l', d).replaceChildren($('.ws-icon', o).cloneNode(true), $('b', o).cloneNode(true), small);
 }
 document.addEventListener('change', (e) => {
   const m = e.target.closest?.('.tm-to-menu');
   if (m) {
+    // Private starts as that workspace has it, unless the person has just set it themselves.
+    const p = $('input[name=private]', m.closest('.tm-to'));
+    if (!('set' in p.dataset)) p.checked = 'own' in e.target.dataset;
     showChosen(m.closest('.tm-to'));
-    if (e.target.name === 'team') {
-      m.hidePopover();
-      $('form.ask textarea')?.focus();
-    }
+    m.hidePopover();
+    $('form.ask textarea')?.focus();
+  }
+  if (e.target.matches?.('.tm-only input')) {
+    e.target.dataset.set = '';
+    showChosen(e.target.closest('.tm-to'));
   }
   // Adding someone to a team: they join the list, and Save keeps it.
   if (e.target.matches?.('.tm-addp select') && e.target.value) {
@@ -68,10 +75,13 @@ document.addEventListener('submit', (e) => {
     e.stopImmediatePropagation();
     return $('#tm-to-pop').showPopover();
   }
-  // Private is for the one ask: the next starts as the team's setting says.
-  const p = $('.tm-to-me input', e.target);
-  if (p?.checked) setTimeout(() => {
-    p.checked = false;
-    showChosen(p.closest('.tm-to'));
-  });
 }, true);
+// Private is for the one ask, sent now or held for later: the next starts as the workspace has it.
+document.addEventListener('ask-taken', () => {
+  const d = $('form.ask .tm-to');
+  if (!d) return;
+  const p = $('input[name=private]', d);
+  delete p.dataset.set;
+  p.checked = 'own' in ($('input[name=team]:checked', d)?.dataset || {});
+  showChosen(d);
+});

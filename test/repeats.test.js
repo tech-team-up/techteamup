@@ -423,8 +423,9 @@ test('staff can hold a message for later: only their own, on work they see', asy
   assert.doesNotMatch(await page('fin'), /From me/);
   for (const k of ['fin2', 'owner']) assert.equal((await go(k, '/later', { kind: 'message', ref: p.ref, text: 'Hi', at })).status, 404, `${k} on a private task`);
   for (const k of ['fin2', 'owner']) for (const act of ['edit', 'now', 'cancel']) assert.equal((await go(k, `/later/${mine.d.item.id}/${act}`, { text: 'Changed' })).status, 404, `${k} ${act}`);
-  const a = await go('fin', '/later', { kind: 'ask', text: 'Private wish', at, team: c.team.Finance, own: true });
+  const a = await go('fin', '/later', { kind: 'ask', text: 'Private wish', at, team: c.team.Finance, private: true });
   assert.equal(a.status, 200, JSON.stringify(a.d));
+  assert.equal(c.db.prepare('SELECT own FROM later WHERE id = ?').get(a.d.item.id).own, 1, 'held as private, so it is filed private');
   assert.deepEqual([(await go('fin', '/later')).d.items.length, (await go('fin2', '/later')).d.items.length, (await go('owner', '/later')).d.items.length], [1, 0, 0]);
   T.setPeople(c.db, c.team.Finance, [], 1);
   await later.sendNow(a.d.item.id);

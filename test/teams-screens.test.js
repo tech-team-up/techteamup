@@ -156,3 +156,18 @@ test("a filter typed into the address never confirms the name of a workspace the
   assert.ok(shown(await owner(`/?tags=${slug(hidden[0])}`), hidden[0]));
   assert.ok(shown(await owner('/?tags=zebra-holdings'), 'Zebra Holdings'));
 });
+
+test('Private sits beside the ask box, starts as the workspace has it, and can be switched off for one ask', async (t) => {
+  const { db, id, team, as } = await start(t);
+  T.setPeople(db, team['Company-wide'], [], 1);
+  const clerk = await as('clerk');
+  const box = async () => (await clerk('/')).text.match(/<form[^>]*class="ask[\s\S]*?<\/form>/)[0];
+  const sw = (html) => html.match(/<label class="tm-only"[\s\S]*?<\/label>/)[0];
+  const shut = (html) => html.slice(0, html.indexOf('id="tm-to-pop"'));
+  assert.match(shut(await box()), /class="tm-only"/, 'shown without opening the chooser');
+  assert.doesNotMatch(sw(await box()), / checked/);
+  T.saveTeam(db, team.Finance, { new_tasks: 'private' }, 1);
+  assert.match(sw(await box()), / checked/, 'a workspace whose tasks start private starts it on');
+  const at = (own) => T.askPlace(db, id.clerk, { team: team.Finance, own });
+  assert.deepEqual([at(null).own, at(true).own, at(false).own], [true, true, false]);
+});
