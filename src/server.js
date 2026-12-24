@@ -25,7 +25,7 @@ import { askPlace, asksWho, isOwner as companyOwner, mayOpenPrivate, openPrivate
 import { listConnections, mayUse, removeSkill, sawConnections, setConnection } from './teamuse.js';
 import { askTeam, askTeams, connectionsCard, lockedPage, personTeams, seesBit, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
-import { createHelp, DEFAULT_RELAY } from './help.js';
+import { createHelp, DEFAULT_RELAY, wantsPrivate } from './help.js';
 import { checkRuns, createWorkers } from './workers.js';
 import { sshProcShow, sshProcsReader, sshProgressReader, sshTurnsReader, sshUnitReader } from './procs.js';
 import { createNotifier, deviceName } from './notify.js';
@@ -4623,9 +4623,9 @@ async function main() {
   const feedback = createAppFeedback({ db, tasks, files, baseUrl, brand: env.FEEDBACK_BRAND || '', project: env.FEEDBACK_PROJECT || '' });
   // Help & feedback to the TechTeamUp project (HELP_RELAY_URL; 'off' = no button).
   // HELP_PRIVATE without the socket has nobody to read it: no button then, never GitHub instead.
-  const nobodyReads = env.HELP_PRIVATE === 'on' && !env.OPERATOR_SOCKET;
+  const nobodyReads = wantsPrivate(env.HELP_PRIVATE) && !env.OPERATOR_SOCKET;
   if (nobodyReads) console.error('HELP_PRIVATE needs OPERATOR_SOCKET: Help & feedback is off');
-  const help = createHelp({ db, adapter, files, relayUrl: nobodyReads ? 'off' : env.HELP_RELAY_URL ?? DEFAULT_RELAY, version, baseUrl, names, keepPrivate: env.HELP_PRIVATE === 'on' && !!env.OPERATOR_SOCKET });
+  const help = createHelp({ db, adapter, files, relayUrl: nobodyReads ? 'off' : env.HELP_RELAY_URL ?? DEFAULT_RELAY, version, baseUrl, names, keepPrivate: wantsPrivate(env.HELP_PRIVATE) && !!env.OPERATOR_SOCKET });
   if (background) help.resume();
   const voiceTyped = () => {
     const c = connections.config('transcribe');
