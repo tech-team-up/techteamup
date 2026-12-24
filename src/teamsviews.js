@@ -172,9 +172,9 @@ function skillsBlock(db, t, own, skillFiles) {
   // A file opens from the check it came through, which goes when its task is deleted for good.
   const filesOf = (s) => {
     const list = skillFiles?.ofSkill(t.brand_id, s.name) || [];
-    return list.length ? `<p class="set-note">Files: ${list.map((f) => (skillFiles.draft(f.draft_id) ? `<a href="/skill-check/${f.draft_id}/file/${f.id}">${esc(f.name)}</a>` : esc(f.name))).join(', ')}</p>` : '';
+    return list.length ? `<p class="set-note tm-sf">Files: ${list.map((f) => (skillFiles.draft(f.draft_id) ? `<a href="/skill-check/${f.draft_id}/file/${f.id}">${esc(f.name)}</a>` : esc(f.name))).join(', ')}</p>` : '';
   };
-  return `<fieldset><legend>Skills</legend><p class="set-note">${itself ? 'The assistant keeps what it learns here with its own skills. This list has the ones with files, which someone checked, and any saved before.' : `How jobs are done in ${esc(t.name)}. The assistant saves these from its shared tasks, and uses them only where its work can be seen.`}</p>${all.length ? `<div class="tm-skills">${all.map((s) => `<details class="tm-skill"><summary><span><b>${esc(s.name)}</b><small>${esc(s.about)}</small></span>${IC.down}</summary><pre>${esc(s.body)}</pre>${filesOf(s)}<button class="btn link danger" formnovalidate formaction="/admin/teams/skills/${s.id}/remove">Remove this skill</button></details>`).join('')}</div>` : '<p class="set-note">None yet.</p>'}</fieldset>`;
+  return `<fieldset><legend>Skills</legend><p class="set-note">${itself ? 'Skills with files show here once someone has checked them, with any saved earlier. The assistant keeps the rest with its own skills.' : `How jobs are done in ${esc(t.name)}. The assistant saves these from its shared tasks, and uses them only where its work can be seen.`}</p>${all.length ? `<div class="tm-skills">${all.map((s) => `<details class="tm-skill"><summary><span><b>${esc(s.name)}</b><small>${esc(s.about)}</small></span>${IC.down}</summary><pre>${esc(s.body)}</pre>${filesOf(s)}<button class="btn link danger" formnovalidate formaction="/admin/teams/skills/${s.id}/remove">Remove this skill</button></details>`).join('')}</div>` : '<p class="set-note">None yet.</p>'}</fieldset>`;
 }
 
 const size = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
