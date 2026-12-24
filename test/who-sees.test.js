@@ -5,6 +5,7 @@ import { addPerson, createAuth, setOwner } from '../src/auth.js';
 import { ensureTag, findTag, getTask, needsCounts } from '../src/db.js';
 import { addAgent, agentById, agentWorkspaces, saveAgentAccess, workspaceRule } from '../src/people.js';
 import { ensureProject } from '../src/projects.js';
+import { bindRunKey, issueRunKey } from '../src/runscope.js';
 import * as T from '../src/teams.js';
 import { quiet, setup } from './helpers.js';
 
@@ -38,11 +39,20 @@ async function start(t, { staff = true, teams = true } = {}) {
     };
     return go;
   };
+  // The assistant working for the owner, on work only the owner reads.
+  const run = async () => {
+    if (!teams || !staff) return {}; // nobody to keep apart: runs carry no key
+    const t = getTask(db, (await tasks.create({ brand: 'Shop', title: 'Set it up', brief: 'b', start: false, owner: '1', isPrivate: true })).ref);
+    const k = issueRunKey(db, 1, { taskId: t.id });
+    bindRunKey(k.token, `run-${t.ref}`);
+    return { run: k.token };
+  };
   const made = async (name = 'HR and pay') => {
-    const said = await tool('tag_set', { name, kind: 'brand' });
+    const said = await tool('tag_set', { name, kind: 'brand', ...(await run()) });
+    if (!findTag(db, name)) throw new Error(said.slice(0, 600));
     return { said, id: findTag(db, name).brand_id };
   };
-  return { ...ctx, id, shop, told, tool, as, made };
+  return { ...ctx, id, shop, told, tool, run, as, made };
 }
 
 test('a workspace the assistant makes is the owners\' alone, its name too, until one of them answers', async (t) => {
@@ -84,7 +94,7 @@ test('the other answers, and the assistant that works on it', async (t) => {
   const owner = await c.as('owner');
   const [a, b] = [(await c.made('Events')).id, (await c.made('Directors')).id];
   const page = (await owner(`/workspaces/${a}/who`)).text;
-  for (const w of ['Which assistant works on it', 'Staff assistant', 'Everyone in the company', 'Ana', 'Bo']) assert.ok(page.includes(w), w);
+  for (const w of ['Which assistant works here', 'Staff assistant', 'Everyone in the company', 'All staff can read its work', 'Ana', 'Bo']) assert.ok(page.includes(w), w);
   assert.equal((await owner(`/workspaces/${a}/who`, { who: 'all', agent: '' })).status, 303);
   assert.equal(T.team(c.db, a).entry, 'open');
   assert.ok(T.personReach(c.db, c.id.Ana).has(a));
@@ -101,7 +111,7 @@ test('asked only when an assistant makes one, and only when there is something t
   // A person making one is asked as they make it.
   await owner('/admin/teams/new', { name: 'By hand', entry: 'open', new_tasks: 'team', owner_view: 'logged', own_agent: '0' });
   assert.equal(T.team(c.db, findTag(c.db, 'By hand').brand_id).entry, 'open');
-  await c.tool('tag_set', { name: 'Hosting', kind: 'work' });
+  await c.tool('tag_set', { name: 'Hosting', kind: 'work', ...(await c.run()) });
   assert.equal(T.needsAsking(c.db).length, 0);
   // Its own settings answer it too.
   const { id } = await c.made();

@@ -4,7 +4,6 @@
 // to be opened. So one an assistant makes is hidden from staff, name included, and put to the owners: a card
 // at the top of Needs you, a notification, and a page asking who can see it and which assistant works on it.
 // Saving that page, or the workspace's own settings, answers it. A person making one is asked as they make it.
-import { needsAsking } from './teams.js';
 import * as T from './teams.js';
 import { agentWorkspaces, isLimited, isMainAgent, listAgents, mainAgent, saveAgentAccess, saveWorkspaceRule } from './people.js';
 import { workspaceIcon } from './workspaces.js';
@@ -31,9 +30,9 @@ export function whoSees(db, id) {
 
 const says = (db, id) => {
   const c = tasksIn(db, id);
-  return `Your assistant made this workspace${c ? ` and put ${c} ${c === 1 ? 'task' : 'tasks'} in it` : ''}. Only company owners can see it until one of you answers.`;
+  return `Your assistant made this workspace${c ? ` and put ${c} ${c === 1 ? 'task' : 'tasks'} in it` : ''}. Only company owners can see the workspace until one of them chooses who else can.`;
 };
-export const whoCards = (db, user) => needsAsking(db, user).map((w) => `<article class="card who-card"><a class="card-link" href="${whoHref(w.id)}"><span class="card-title">${workspaceIcon(w.key)}<span>Who should see ${esc(w.name)}?</span></span><span class="needs-box"><span>${esc(says(db, w.id))}</span></span></a><div class="card-act"><a class="btn primary" href="${whoHref(w.id)}">Choose who sees it</a></div></article>`).join('');
+export const whoCards = (db, user) => T.needsAsking(db, user).map((w) => `<article class="card who-card"><a class="card-link" href="${whoHref(w.id)}"><span class="card-title">${workspaceIcon(w.key)}<span>Who should see ${esc(w.name)}?</span></span><span class="needs-box"><span>${esc(says(db, w.id))}</span></span></a><div class="card-act"><a class="btn primary" href="${whoHref(w.id)}">Choose who sees it</a></div></article>`).join('');
 
 const radio = (name, v, label, note, on) => `<label class="tm-radio"><input type="radio" name="${name}" value="${esc(v)}" required${on ? ' checked' : ''}><span><b>${esc(label)}</b>${note ? `<small>${esc(note)}</small>` : ''}</span></label>`;
 export function whoPage(db, id, { error = '', draft = {} } = {}) {
@@ -45,9 +44,9 @@ export function whoPage(db, id, { error = '', draft = {} } = {}) {
   const usual = draft.agent ?? '';
   return `<div class="widepage"><form class="set-card who-form" method="post" action="${whoHref(id)}"><h1 class="headline">Who should see ${esc(w.name)}?</h1><p>${esc(says(db, id))}</p>
   ${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}
-  <fieldset><legend>Who can see its work</legend><div class="tm-radios">${radio('who', 'owners', 'Only company owners', "Nobody else is told it's there.", draft.who === 'owners')}${staff.length ? radio('who', 'some', 'The people I choose', '', draft.who === 'some') : ''}
-  ${staff.length ? `<div class="tm-checks who-some">${staff.map((p) => `<label><input type="checkbox" name="people" value="${p.id}"${picked.has(p.id) ? ' checked' : ''}><span>${esc(p.name)}</span></label>`).join('')}</div>` : ''}${radio('who', 'all', 'Everyone in the company', outside.length ? `Not ${outside.map((p) => p.name).join(' or ')}, from outside the company.` : '', draft.who === 'all')}</div></fieldset>
-  ${agents.length > 1 ? `<fieldset><legend>Which assistant works on it</legend><div class="tm-radios">${agents.map((a) => radio('agent', isMainAgent(a) ? '' : a.id, a.name, isMainAgent(a) ? 'The one that works everywhere.' : '', String(usual) === String(isMainAgent(a) ? '' : a.id))).join('')}</div></fieldset>` : ''}
+  <fieldset><legend>Who can see this workspace</legend><div class="tm-radios">${radio('who', 'owners', 'Only company owners', "Nobody else is told it's there.", draft.who === 'owners')}${staff.length ? radio('who', 'some', 'The people I choose', 'Company owners can always see it too.', draft.who === 'some') : ''}
+  ${staff.length ? `<div class="tm-checks who-some">${staff.map((p) => `<label><input type="checkbox" name="people" value="${p.id}"${picked.has(p.id) ? ' checked' : ''}><span>${esc(p.name)}</span></label>`).join('')}</div>` : ''}${radio('who', 'all', 'Everyone in the company', outside.length ? `Not ${outside.map((p) => p.name).join(' or ')}, from outside the company.` : 'All staff can read its work.', draft.who === 'all')}</div></fieldset>
+  ${agents.length > 1 ? `<fieldset><legend>Which assistant works here</legend><div class="tm-radios">${agents.map((a) => radio('agent', isMainAgent(a) ? '' : a.id, a.name, isMainAgent(a) ? 'The one that works everywhere.' : '', String(usual) === String(isMainAgent(a) ? '' : a.id))).join('')}</div></fieldset>` : ''}
   <div><button class="btn primary">Save</button></div></form></div>`;
 }
 

@@ -988,15 +988,15 @@ export function resolveTags(db, list, { create = true, kind = 'ref' } = {}) {
 }
 
 // Every tag with how much uses it: brands in their order, then work and references, most used first.
-export function tagList(db) {
+export const tagList = (db) => everyTag(db).filter((t) => t.brand_id == null || brandInView(t.brand_id));
+function everyTag(db) {
   return db
     .prepare(`SELECT tg.*, b.key AS brand_key, b.sort AS brand_sort, b.aliases AS brand_aliases, b.icon AS brand_icon, b.colour AS brand_colour, b.archived_at,
       (SELECT COUNT(*) FROM task_tags x WHERE x.tag_id = tg.id) AS tasks,
       (SELECT COUNT(*) FROM type_tags y WHERE y.tag_id = tg.id) AS routines
       FROM tags tg LEFT JOIN brands b ON b.id = tg.brand_id
       ORDER BY ${KIND_ORDER}, b.sort, (tasks + routines) DESC, tg.name COLLATE NOCASE`)
-    .all()
-    .filter((t) => t.brand_id == null || brandInView(t.brand_id));
+    .all();
 }
 
 // The workspaces' tags in their order, without counting what uses each: a list only wants the order.
@@ -1074,7 +1074,8 @@ export function tagSet(db, { name, kind, rename_to, merge_into, aliases, icon, c
 }
 
 function tagInfo(db, t) {
-  const r = tagList(db).find((x) => x.id === t.id);
+  // Every tag: a workspace made in this very call isn't among those the run was told of when it began.
+  const r = everyTag(db).find((x) => x.id === t.id);
   return { name: r.name, kind: r.kind, ...(r.brand_key ? { key: r.brand_key, aliases: brandAliases({ aliases: r.brand_aliases }), icon: r.brand_icon || '', colour: r.brand_colour || '' } : {}), tasks: r.tasks, routines: r.routines };
 }
 
