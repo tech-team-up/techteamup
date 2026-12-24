@@ -413,6 +413,14 @@ test('staff can hold a message for later: only their own, on work they see', asy
   const mine = await go('fin', '/later', { kind: 'message', ref: x.ref, text: 'Hello', at, files: [{ id: 'someoneelses1', name: 'x' }] });
   assert.equal(mine.status, 200, JSON.stringify(mine.d));
   assert.deepEqual(mine.d.item.files, [], 'nobody else\'s file goes with it');
+  // On the task too: a colleague and a company owner see neither the unsent words nor buttons they'd be refused.
+  const page = async (k) => (await go(k, `/t/${x.ref}/partial`)).d.later;
+  assert.match(await page('fin'), /Hello[\s\S]*Send now/);
+  for (const k of ['fin2', 'owner']) assert.equal(await page(k), '', `${k} sees nothing held by fin`);
+  const theirs = await go('fin2', '/later', { kind: 'message', ref: x.ref, text: 'From me', at });
+  assert.match(theirs.d.later, /From me/);
+  assert.doesNotMatch(theirs.d.later, /Hello/, 'nor when they hold one of their own');
+  assert.doesNotMatch(await page('fin'), /From me/);
   for (const k of ['fin2', 'owner']) assert.equal((await go(k, '/later', { kind: 'message', ref: p.ref, text: 'Hi', at })).status, 404, `${k} on a private task`);
   for (const k of ['fin2', 'owner']) for (const act of ['edit', 'now', 'cancel']) assert.equal((await go(k, `/later/${mine.d.item.id}/${act}`, { text: 'Changed' })).status, 404, `${k} ${act}`);
   const a = await go('fin', '/later', { kind: 'ask', text: 'Private wish', at, team: c.team.Finance, own: true });

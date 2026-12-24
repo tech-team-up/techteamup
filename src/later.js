@@ -74,6 +74,8 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
     }
   };
   const changed = (r) => onChange(r.kind, r.task_id);
+  // Only its writer's (who: { id, account }; one from before writers were kept is the account owner's).
+  const theirs = (r, who) => !who || (r.user_id ?? who.account) === who.id;
   // What a page shows for one: the words, when it goes, and what came of it once sent.
   const view = (r, nowMs = Date.now()) => {
     const out = { id: r.id, kind: r.kind, text: r.text, files: filesOf(r).map((f) => ({ id: f.id, name: f.name, kind: f.kind })), due_at: r.due_at, when: ukWhen(r.due_at, nowMs), at: ukLocalValue(r.due_at), status: r.status };
@@ -211,17 +213,16 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
     get: (id) => (row(id) ? view(row(id)) : null),
     writer: (id) => row(id)?.user_id ?? accountOwnerId(db),
     // The Ask box's list: held asks, then sent ones whose outcome hasn't been seen yet.
-    // who: { id, account }: only theirs (one from before writers were kept is the account owner's).
     asks(nowMs = Date.now(), who = null) {
       return db
         .prepare("SELECT * FROM later WHERE kind = 'ask' AND (status IN ('pending', 'sending') OR (status IN ('sent', 'failed') AND seen = 0 AND COALESCE(fired_at, due_at) > ?)) ORDER BY due_at, created_at")
         .all(nowMs - SHOW_FIRED)
-        .filter((r) => !who || (r.user_id ?? who.account) === who.id)
+        .filter((r) => theirs(r, who))
         .map((r) => view(r, nowMs));
     },
-    // A task's held messages, soonest first.
-    forTask(taskId, nowMs = Date.now()) {
-      return db.prepare("SELECT * FROM later WHERE kind = 'message' AND task_id = ? AND status IN ('pending', 'sending', 'failed') AND seen = 0 ORDER BY due_at, created_at").all(taskId).map((r) => view(r, nowMs));
+    // A task's held messages, soonest first: only theirs, as nobody else may read, change or send one.
+    forTask(taskId, who = null, nowMs = Date.now()) {
+      return db.prepare("SELECT * FROM later WHERE kind = 'message' AND task_id = ? AND status IN ('pending', 'sending', 'failed') AND seen = 0 ORDER BY due_at, created_at").all(taskId).filter((r) => theirs(r, who)).map((r) => view(r, nowMs));
     },
     seen(id) {
       const r = row(id);

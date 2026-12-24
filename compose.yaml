@@ -19,6 +19,8 @@ services:
       # Behind a proxy in another container: its address or range, so failed logins lock per visitor
       # (https://techteamup.com/docs/security/#https). The proxy must overwrite X-Forwarded-For.
       # TRUST_PROXY: "loopback, 172.18.0.0/16"
+      # Let people ask for work that repeats on a task (https://techteamup.com/docs/how-it-works/#repeating-jobs):
+      # REPEATING_JOBS: "on"
       TZ: ${TZ:-UTC}
 
 volumes:

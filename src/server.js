@@ -882,6 +882,8 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const routines = active.length ? routineRows(active).length : 0;
     return v.inboxHtml({ urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf: rowNow, placeOf, lineRoutines: lineRoutines(active), lineTasks: lineTasks(active), selected, active, routines, upcoming: [...upcomingRoutines(active), ...upcomingRepeats(active)], parked, runs: runsData(period, active) });
   }
+  // Whose held messages (Send later) a page shows: the person looking.
+  const holder = () => (viewer() ? { id: viewerId(), account: accountOwnerId(db) } : null);
   // Jobs that repeat on the tasks this person sees, at their next run.
   const upcomingRepeats = (active) => (repeats?.upcoming() || []).map((r) => ({ r, t: getTaskById(db, r.task_id) })).filter(({ t }) => t && !t.deleted_at && !t.test && canSee(db, viewer(), t) && active.every((g) => t.tags?.some((x) => x.id === g.id))).map(({ r, t }) => ({ task: { ...t, parked: { next: r.next, line: `${r.when}: ${r.what}` } }, name: t.title, next: r.next }));
   // The Runs tab's period (Today / 7 days), remembered like the tab so live refreshes keep it.
@@ -1708,7 +1710,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     task.gated = gate.waiting(task.id);
     task.repeats_html = repeatsHtml(task);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
-    return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
+    return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
   }
 
   app.get('/t/:ref', async (req, res) => {
@@ -2709,7 +2711,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
 
   // Send later: a message held until a time the owner picked (UK), then sent as if typed
   // then. kind 'ask' (the Ask box) or 'message' (a task's box, ref). GET lists the Ask box's ones.
-  app.get('/later', (req, res) => res.json({ items: later ? later.asks(Date.now(), req.user ? { id: req.user.id, account: accountOwnerId(db) } : null) : [] }));
+  app.get('/later', (req, res) => res.json({ items: later ? later.asks(Date.now(), holder()) : [] }));
   app.post('/later', express.json(), (req, res) => {
     if (!later) return res.status(503).json({ error: 'Send later is not available' });
     try {
@@ -2717,7 +2719,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       if (b.kind === 'message' && !canSee(db, req.user, getTask(db, b.ref))) return res.status(404).json({ error: `No task ${b.ref}.` });
       const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: (Array.isArray(b.files) ? b.files : []).filter((f) => typeof f?.id === 'string' && ownUploads(req, [f.id]).length), at: b.at, userId: req.user?.id ?? null, place: b.kind !== 'message' && req.user && asksWho(db) ? askPlace(db, req.user.id, teamAsked(b)) : null });
       const t = item.ref ? getTask(db, item.ref) : null;
-      res.json({ item, ...(t ? { later: v.laterHtml(later.forTask(t.id)) } : {}) });
+      res.json({ item, ...(t ? { later: v.laterHtml(later.forTask(t.id, holder())) } : {}) });
     } catch (e) {
       res.status([400, 404, 409].includes(e.status) ? e.status : 400).json({ error: e.message });
     }
@@ -2731,7 +2733,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     try {
       const item = act === 'edit' ? later.edit(id, { text: req.body?.text, at: req.body?.at }) : act === 'cancel' ? later.cancel(id) : act === 'now' ? await later.sendNow(id) : later.seen(id);
       const t = item.ref ? getTask(db, item.ref) : null;
-      res.json({ item, ...(t ? { later: v.laterHtml(later.forTask(t.id)) } : {}) });
+      res.json({ item, ...(t ? { later: v.laterHtml(later.forTask(t.id, holder())) } : {}) });
     } catch (e) {
       const code = [400, 404, 409].includes(e.status) ? e.status : 500;
       if (code === 500) log.error(`later ${act} ${id}: ${e.message}`);
