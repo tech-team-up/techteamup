@@ -11,7 +11,7 @@ import { workspaceIcon } from './workspaces.js';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 const peopleOf = (db) => db.prepare('SELECT id, name, email FROM users WHERE deleted_at IS NULL ORDER BY id').all().map((p) => ({ ...p, name: p.name || p.email.split('@')[0] }));
-const tasksIn = (db, id) => db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE brand_id = ? AND status != 'chat' AND deleted_at IS NULL AND COALESCE(test, 0) = 0").get(id).n;
+const tasksIn = (db, id) => db.prepare("SELECT COUNT(*) AS n FROM tags g JOIN task_tags x ON x.tag_id = g.id JOIN tasks t ON t.id = x.task_id WHERE g.brand_id = ? AND t.status != 'chat' AND t.deleted_at IS NULL AND COALESCE(t.test, 0) = 0").get(id).n;
 
 export const whoHref = (id) => `/workspaces/${id}/who`;
 

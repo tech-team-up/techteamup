@@ -3247,7 +3247,7 @@ a.mi-i:hover { text-decoration: none; }
 .mi-no { width: 22px; }
 .mi-sure { padding: 8px 8px 6px; } .mi-sure b { overflow-wrap: anywhere; } .mi-sure p { margin: 6px 0 12px; line-height: 1.45; } .mi-sure div { display: flex; gap: 8px; }
 /* A workspace an assistant made: who should see it (src/whosees.js). */
-.who-card .card-title { display: flex; align-items: center; gap: 10px; } .who-card .btn { display: inline-flex; }
+.who-card .card-title { display: flex; align-items: center; gap: 10px; }
 .who-form { max-width: 620px; } .who-form .headline { margin: 0; } .who-form > p { margin: 0; } .who-form .tm-checks { grid-template-columns: 1fr; } .who-form fieldset { margin: 0; padding: 0; border: 0; } .who-form legend { padding: 0; margin-bottom: 4px; font-weight: 650; }
 .who-form .who-some { display: none; padding-left: 30px; } .who-form:has([name=who][value=some]:checked) .who-some { display: grid; }
 .mi-s { height: 1px; margin: 6px 4px; background: var(--line); }
