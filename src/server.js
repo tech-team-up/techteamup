@@ -65,7 +65,7 @@ import { isPaused } from './pause.js';
 import { createManage, DELETED_DAYS, putAway, sideProjects } from './manage.js';
 import { deletedTaskPage, putAwayPage } from './manageviews.js';
 import { hasStaffOverview, staffOverview } from './staffoverview.js';
-import { answerWho, whoCards, whoHref, whoPage } from './whosees.js';
+import { answerWho, chosenAssistant, giveAssistant, whoCards, whoHref, whoPage } from './whosees.js';
 import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenProject } from './projects.js';
 import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
@@ -3545,15 +3545,18 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     if (!name) throw new Error('Give the workspace a name.');
     const fresh = req.params.id === 'new';
     let id = Number(req.params.id);
+    let picked = null;
     if (fresh) {
       if (findTag(db, name)) throw new Error(`There is already something called ${name}. Choose another name.`);
+      // Asked before anything is made, so a missing answer leaves nothing half done.
+      if (b.own_agent == null) picked = chosenAssistant(db, b.agent);
       id = ensureTag(db, name, 'brand').brand_id;
     } else {
       const old = teamRow(db, id);
       if (!old) throw Object.assign(new Error('That workspace has gone.'), { status: 404 });
       if (name !== old.name) tagSet(db, { name: old.name, rename_to: name });
     }
-    saveTeam(db, id, { parent_id: b.parent_id || null, entry: b.entry, new_tasks: b.new_tasks, owner_view: b.owner_view, own_agent: b.own_agent, share_up: b.share_up ? 1 : 0, share_down: b.share_down ? 1 : 0 }, req.user.id);
+    saveTeam(db, id, { parent_id: b.parent_id || null, entry: b.entry, new_tasks: b.new_tasks, owner_view: b.owner_view, own_agent: picked ? giveAssistant(db, id, picked) : b.own_agent, share_up: b.share_up ? 1 : 0, share_down: b.share_down ? 1 : 0 }, req.user.id);
     setPeople(db, id, list(b.people), req.user.id);
     setShares(db, id, list(b.share_to), req.user.id);
     if (!fresh) saveWorkspaceRule(db, id, { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: b.default_worker || '' });

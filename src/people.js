@@ -486,7 +486,7 @@ export function visibleWorkspaces(db, user) {
   return new Set(db.prepare("SELECT CAST(value AS INTEGER) AS id FROM access WHERE user_id = ? AND kind = 'workspace'").all(user.id).map((r) => r.id));
 }
 
-// The agent that does a team's work: its own (walled off: limited to that team), or the main one. null: it
+// The agent that does a team's work: its own (an added one, limited to the teams it was given), or the main one. null: it
 // has its own, but none is set up yet, and its work waits rather than going to another.
 export function teamAgent(db, brandId) {
   if (!team(db, brandId)?.own_agent) return mainAgent(db);
@@ -494,12 +494,16 @@ export function teamAgent(db, brandId) {
   const a = w?.type === 'agent' ? agentById(db, w.id) : null;
   return a && !walledFrom(db, brandId, a) ? a : null;
 }
-// Whether a team keeps its work from this agent: it has its own, and this isn't one limited to it alone.
+// Whether a team keeps its work from this agent: it has its own, and this isn't one given to it. One agent may be
+// several teams' own (staff's, say, beside the owner's private one): giving it a second must not stop the first.
 export function walledFrom(db, brandId, agent) {
   if (!team(db, brandId)?.own_agent) return false;
   const ids = agent ? agentWorkspaces(db, agent) : null;
-  return !(ids && ids.size === 1 && ids.has(Number(brandId)));
+  return !(ids && ids.has(Number(brandId)));
 }
+
+// The agents a workspace can be given: the main one, and each ready one that is limited to workspaces.
+export const agentsToGive = (db) => listAgents(db).filter((a) => isMainAgent(a) || (isLimited(a) && agentReady(db, a)));
 
 // Before teams are switched on: whether someone may not use the agent some of their workspaces' work goes to.
 export const agentOffBefore = (db, uid, brandIds) => {
