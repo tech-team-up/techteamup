@@ -14,7 +14,7 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { brandTags, tagsInUse, taskIds, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { createRepeats, repeatBlock } from './repeats.js';
@@ -98,6 +98,7 @@ import { captureConsole, createErrorLog } from './errors.js';
 import { operatorSocket } from './operator.js';
 import { agentsHeard } from './heard.js';
 import { createStallWatch, createWaitSampler } from './stall.js';
+import { pageTurns } from './turns.js';
 import Database from 'better-sqlite3';
 import inspector from 'node:inspector';
 import { isSelfAgent, selfAgent, setSelfAgent } from './self.js';
@@ -369,6 +370,8 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   app.use((req, res, next) => { refreshLooks(db); next(); });
   // Every request's start and end, so a freeze is recorded with the page it happened during.
   if (stalls) app.use(stalls.middleware);
+  // Pages asked for together are drawn one per pass of the event loop (turns.js).
+  app.use(pageTurns({ watch: stalls }));
   // No page of the app may be framed by another site or another app on this host (SAMEORIGIN and the
   // CSP's frame-ancestors 'self' both count the port): only the app itself, which shows its own pages in
   // a frame under a voice call (public/call.js),
@@ -435,7 +438,11 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // past it. Agents' calls (/mcp, several a second, mostly reads) and browser error reports are
   // left out: an agent's change is announced on the hub like any other.
   let listGen = 0;
-  tasks.hub.on('any', () => listGen++);
+  // A run's steps (LIST_QUIET) are not a change to any list: no page asks for its list after one, and
+  // counting them made the pages asking after a real change each draw their own while a run was going.
+  tasks.hub.on('any', (m) => {
+    if (!LIST_QUIET.has(m?.type)) listGen++;
+  });
   const NOT_OWNER_CHANGE = /^\/(mcp|api\/errors)(\/|$)/;
   // Every response says where in that count it stands (X-TTU-Gen): a read, the count when
   // it was asked (what it shows is at least that new); an owner's change, a new count taken once its
@@ -630,10 +637,10 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     return (t) => line.get(t.id) || null;
   };
   // Routine runs waiting in the same line; with tags chosen, only those routines.
-  const lineRoutines = (active = []) => {
+  const lineRoutines = (active = [], rows = null) => {
     const ws = (tasks.slots?.queue() || []).filter((w) => w.routine);
     if (!active.length || !ws.length) return ws;
-    const ids = new Set(routineRows(active).map((t) => t.id));
+    const ids = new Set((rows || routineRows(active)).map((t) => t.id));
     return ws.filter((w) => ids.has(w.routine.typeId));
   };
   // Every task waiting in line, whatever its status (a Done or Review task the owner wrote
@@ -932,17 +939,34 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const t = String(req.query.tab || cookieOf(req, cookieName(TAB_COOKIE)) || '');
     return v.INBOX_TABS.includes(t) ? t : 'needs_you';
   };
+  // Something read once and kept until anything changes, for every page that shows it (listGen), and
+  // never longer than LIST_FRESH_MS, as its times move on. exact: also read again after any write to the
+  // database, announced or not: what a page being opened asks for.
+  const dbWrites = db.prepare('SELECT total_changes() AS n');
+  const keptReads = new Map();
+  function onceAChange(what, read, { exact = true } = {}) {
+    const key = JSON.stringify([what, showTests(), viewerId()]);
+    const hit = keptReads.get(key);
+    if (hit && hit.gen === listGen && Date.now() - hit.at < LIST_FRESH_MS && (!exact || hit.writes === dbWrites.get().n)) return hit.value;
+    const at = { gen: listGen, at: Date.now() };
+    const value = read();
+    keptReads.delete(key);
+    keptReads.set(key, { ...at, writes: dbWrites.get().n, value });
+    if (keptReads.size > 32) keptReads.delete(keptReads.keys().next().value);
+    return value;
+  }
   const scheduledTaskIds = () => new Set(db.prepare("SELECT DISTINCT task_id FROM workers WHERE kind = 'cron_job' AND status IN ('scheduled', 'running')").all().map((r) => r.task_id));
   const parkedNow = (t, going, scheduled, placeOf) => (t.global_held_since || going.has(t.id) || !scheduled.has(t.id) || placeOf(t) ? null : parkedOn(db, t.id));
   // What the Tasks tabs list, counted (views.js inboxHtml), for all work or one workspace: the Overview's
   // Working figure and the number on a workspace's Tasks tab are these, so they agree with the lists.
   // A task parked on its own scheduled job is under Upcoming and one the owner paused is not waiting.
-  function openFigures(active = []) {
+  const openFigures = (active = []) => onceAChange(['open', slugsOf(active)], () => readOpenFigures(active));
+  function readOpenFigures(active) {
     const tags = slugsOf(active);
     const placeOf = linePlaces();
     const going = runningTaskIds();
     const scheduled = scheduledTaskIds();
-    const c = statusCounts(db, tags);
+    const c = statusCounts(db, tags, undefined, { done: false });
     const rows = c.working ? listTasks(db, { tags, status: 'working', snoozed: false }) : [];
     const parked = rows.filter((t) => parkedNow(t, going, scheduled, placeOf)).length;
     const extra = lineTasks(active).filter((t) => !t.global_held_since && placeOf(t) && !placeOf(t).allHeld && !rows.some((r) => r.id === t.id)).length;
@@ -952,7 +976,8 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   }
   // The same count for every workspace at once (slug -> how far its open figure is from its statuses alone):
   // less what is parked on its own scheduled job, plus what only waits in the run line.
-  function openShift() {
+  const openShift = () => onceAChange(['shift'], readOpenShift);
+  function readOpenShift() {
     const placeOf = linePlaces();
     const going = runningTaskIds();
     const scheduled = scheduledTaskIds();
@@ -982,7 +1007,13 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     return f.needs ? 'needs_you' : f.working ? 'working' : f.waiting ? 'waiting' : 'needs_you';
   };
   const tabFor = (req, active) => (!req.query.tab && placeOfFilter(active) ? landTab(active) : tabOf(req));
-  function inbox(selected = '', active = [], tab = 'needs_you', period = 'today') {
+  // What the inbox shows, read once per change for every page that shows it: the pages differ only in
+  // the tab open and the task selected (views.js inboxHtml, shared).
+  function inbox(selected = '', active = [], tab = 'needs_you', period = 'today', opts) {
+    const kept = onceAChange(['inbox', slugsOf(active), period], () => ({ data: inboxData(active, period), shared: {} }), opts);
+    return v.inboxHtml({ ...kept.data, tab, selected, active, shared: kept.shared });
+  }
+  function inboxData(active, period) {
     const tags = slugsOf(active);
     // Needs you and Ready for review are what waits on the person looking: the tasks they own.
     const me = viewer();
@@ -997,7 +1028,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     if (me) {
       const own = mineSql(db, me);
       const sc = scopeFor(db, me);
-      const mineCounts = statusCounts(db, tags, { sql: [sc?.sql, own.sql.replace(/^ AND /, '')].filter(Boolean).join(' AND '), args: [...(sc?.args || []), ...own.args] });
+      const mineCounts = statusCounts(db, tags, { sql: [sc?.sql, own.sql.replace(/^ AND /, '')].filter(Boolean).join(' AND '), args: [...(sc?.args || []), ...own.args] }, { done: false });
       counts.waiting += counts.needs_you + counts.review - mineCounts.needs_you - mineCounts.review;
       counts.needs_you = mineCounts.needs_you;
       counts.review = mineCounts.review;
@@ -1017,9 +1048,11 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     });
     counts.working = Math.max(0, (counts.working || 0) - parked.length);
     // A member's inbox: their tasks only, none of the account's routines or runs.
-    if (member()) return v.inboxHtml({ tabsShown: v.TABS, urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf: rowNow, placeOf, lineRoutines: [], lineTasks: lineTasks(active), selected, active, routines: 0, upcoming: [], parked, runs: null });
-    const routines = active.length ? routineRows(active).length : 0;
-    return v.inboxHtml({ urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf: rowNow, placeOf, lineRoutines: lineRoutines(active), lineTasks: lineTasks(active), selected, active, placed: !!placeOfFilter(active), routines, upcoming: [...upcomingRoutines(active), ...upcomingRepeats(active)], parked, runs: runsData(period, active) });
+    const both = { urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), optionsOf: taskOptions, nowOf: rowNow, placeOf, lineTasks: lineTasks(active), parked };
+    if (member()) return { ...both, tabsShown: v.TABS, lineRoutines: [], routines: 0, upcoming: [], runs: null };
+    // The routines with the tags chosen, read once for everything here that asks.
+    const rows = active.length ? routineRows(active) : null;
+    return { ...both, lineRoutines: lineRoutines(active, rows), routines: rows?.length || 0, upcoming: [...upcomingRoutines(rows), ...upcomingRepeats(active)], runs: runsData(period, active, rows), placed: !!placeOfFilter(active) };
   }
   // Whose held messages (Send later) a page shows: the person looking.
   const holder = () => (viewer() ? { id: viewerId(), account: accountOwnerId(db) } : null);
@@ -1028,9 +1061,9 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // The Runs tab's period (Today / 7 days), remembered like the tab so live refreshes keep it.
   const periodOf = (p) => (p === '7d' ? '7d' : 'today');
   const periodFrom = (req) => periodOf(String(req.query.period || cookieOf(req, cookieName(PERIOD_COOKIE)) || ''));
-  const inboxColumn = (selected, active = [], tab, period) => {
+  const inboxColumn = (selected, active = [], tab, period, opts) => {
     const place = placeOfFilter(active);
-    return `${place ? placeHeadOf(active, 'tasks') : ''}<div class="find-row">${place ? '' : '<h1 class="headline">Tasks</h1>'}${v.searchBox()}${v.filterLink(tagsFor(), active)}</div>${inbox(selected, active, tab, periodOf(period))}`;
+    return `${place ? placeHeadOf(active, 'tasks') : ''}<div class="find-row">${place ? '' : '<h1 class="headline">Tasks</h1>'}${v.searchBox()}${v.filterLink(!visibleWorkspaces(db, viewer()) && tagsInUse(db), active)}</div>${inbox(selected, active, tab, periodOf(period), opts)}`;
   };
 
   // The Runs tab: what is running now on every agent, and what used what in the period.
@@ -1073,14 +1106,14 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const key = String(o.owner_key || '').replace(/^none:/, '');
     return { title: groupTitle(key), href: runGroupHref(o.owner_key), kind: 'Not tied to a task', agent: '' };
   }
-  function runsData(period = 'today', active = []) {
+  function runsData(period = 'today', active = [], rows = null) {
     const nowSec = Date.now() / 1000;
     let allow = null;
     if (active.length) {
       const tagSlugs = slugsOf(active);
       allow = new Set([
-        ...listTasks(db, { tags: tagSlugs, limit: 100000 }).map((t) => `task:${t.id}`),
-        ...routineRows(active).map((t) => `routine:${t.id}`),
+        ...taskIds(db, { tags: tagSlugs, limit: 100000 }).map((id) => `task:${id}`),
+        ...(rows || routineRows(active)).map((t) => `routine:${t.id}`),
       ]);
     }
     const ok = (key) => !allow || allow.has(key);
@@ -1132,9 +1165,12 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       .filter(Boolean);
     let accounts;
     if (allow) {
-      const keys = [...allow];
+      // The owners that used anything in the period, not every task that ever had the tag. The + keeps
+      // SQLite on the period's own usage rows: through the owner index it walked every run each owner
+      // ever had (0.17 s a draw).
+      const keys = usedOwners.map((o) => o.owner_key);
       accounts = keys.length
-        ? mergeAccounts(db.prepare(`SELECT d.provider, d.account, SUM(d.tokens) AS tokens, SUM(d.cost) AS cost FROM usage_days d JOIN runs r ON r.session_id = d.session_id WHERE d.day >= ? AND r.owner_key IN (${keys.map(() => '?').join(',')}) GROUP BY 1, 2`).all(periodStart(period), ...keys))
+        ? mergeAccounts(db.prepare(`SELECT d.provider, d.account, SUM(d.tokens) AS tokens, SUM(d.cost) AS cost FROM usage_days d JOIN runs r ON r.session_id = d.session_id WHERE d.day >= ? AND +r.owner_key IN (SELECT value FROM json_each(?)) GROUP BY 1, 2`).all(periodStart(period), JSON.stringify(keys)))
         : [];
     } else accounts = usageByAccount(db, period);
     const total = { cost: used.reduce((s, o) => s + o.cost, 0), tokens: used.reduce((s, o) => s + o.tokens, 0) };
@@ -1237,7 +1273,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       const wm = u.pathname.match(/^\/w\/([^/]+)(\/chat)?$/);
       const cm = u.pathname.match(/^\/chats(?:\/(group|w\/[^/]+|p\/[^/]+))?$/);
       if (cm) return chatsColumnOf(cm[1] ? decodeURIComponent(cm[1]) : '');
-      return u.pathname === '/' || m ? inboxColumn(m ? decodeURIComponent(m[1]) : '', activeTags(tags), tab, period)
+      return u.pathname === '/' || m ? inboxColumn(m ? decodeURIComponent(m[1]) : '', activeTags(tags), tab, period, { exact: false })
         : u.pathname === '/overview' ? dashboardHtml()
           : wm ? workspaceListOf(findWorkspace(db, decodeURIComponent(wm[1])), 'chat')
             : pm ? projectList(decodeURIComponent(pm[1])) : null;
@@ -1275,7 +1311,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // Each routine's use in the last 7 days, and the average of its last 10 runs (helpers included):
   // refreshed off the list render, a few routines at a time (runs.js createRoutineCost).
   const routineCost = createRoutineCost(db, { log });
-  const brandOrder = () => new Map(tagList(db).filter((t) => t.kind === 'brand').map((t, i) => [t.slug, { i, key: t.brand_key, name: t.name, slug: t.slug }]));
+  const brandOrder = () => new Map(brandTags(db).map((t, i) => [t.slug, { i, key: t.brand_key, name: t.name, slug: t.slug }]));
   // When it last ran: the start, as its list of runs has it. The job's own figure is when that run ended, or
   // a later quick check that made no run.
   const ranAt = (t) => {
@@ -1305,8 +1341,9 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
 
   // Upcoming: every scheduled routine (running, not paused or removed) at its next run, as
   // the job's own schedule last reported it (the cron sync keeps next_run_at live), soonest first.
-  const upcomingRoutines = (active) =>
-    routineRows(active)
+  // rows: the routines to look in, when they are already read (a tag filter); else every scheduled one.
+  const upcomingRoutines = (rows = null) =>
+    (rows || typesWithLast("WHERE tt.enabled = 1 AND tt.cron_job_id IS NOT NULL AND tt.next_run_at > ''"))
       .filter((t) => t.cron_job_id && t.enabled === 1 && t.last_status !== 'removed' && Date.parse(t.next_run_at || ''))
       .map((t) => ({ ...t, next: Date.parse(t.next_run_at) }))
       .sort((a, b) => a.next - b.next || a.name.localeCompare(b.name));
@@ -1926,7 +1963,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const tags = String(req.query.tags || '');
     const tab = tabFor(req, active);
     const period = periodFrom(req);
-    const list = sharedList(JSON.stringify([`/t/${task.ref}`, tags, tab, period, showTests(), viewerId()]), () => inboxColumn(task.ref, activeTags(tags), tab, period)).list;
+    const list = sharedList(JSON.stringify([`/t/${task.ref}`, tags, tab, period, showTests(), viewerId()]), () => inboxColumn(task.ref, activeTags(tags), tab, period, { exact: false })).list;
     await turn();
     const view = await taskView(task, active);
     await turn();
