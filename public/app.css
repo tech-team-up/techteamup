@@ -3312,6 +3312,7 @@ a.mi-i:hover { text-decoration: none; }
 .tm-files { list-style: none; margin: 0; padding: 0; }
 .tm-files .tm-skill > .btn { margin: 10px 0 16px; }
 .tm-sf { margin: 0 0 14px; line-height: 1.9; }
+.tm-skill .btn.link { background: none; }
 .grant-row > .btn { flex: none; white-space: nowrap; }
 .ga-choice > details { flex: 1; min-width: 0; }
 .ga-choice summary { display: flex; gap: 10px; align-items: baseline; cursor: pointer; list-style: none; }
