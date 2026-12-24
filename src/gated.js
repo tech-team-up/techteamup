@@ -80,6 +80,23 @@ CREATE TABLE IF NOT EXISTS gated_permit_uses (
   pence INTEGER
 );
 CREATE INDEX IF NOT EXISTS gated_permit_uses_permit ON gated_permit_uses(permit_id, at);
+-- What an owner chose for one kind of action in one system: over = goes ahead up to each_pence, go = goes ahead.
+-- No row = always ask. A changed choice is a new row, so what stood when is never lost.
+CREATE TABLE IF NOT EXISTS gated_choices (
+  id INTEGER PRIMARY KEY,
+  system_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('over','go')),
+  each_pence INTEGER,
+  per_day INTEGER NOT NULL,
+  version INTEGER NOT NULL,
+  made_by INTEGER NOT NULL,
+  made_at INTEGER NOT NULL,
+  ended_at INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS gated_choices_one ON gated_choices(system_id, kind) WHERE ended_at IS NULL;
+CREATE TABLE IF NOT EXISTS gated_choice_uses (request_id INTEGER PRIMARY KEY, choice_id INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS gated_choice_uses_choice ON gated_choice_uses(choice_id, at);
 CREATE TABLE IF NOT EXISTS gated_log (
   id INTEGER PRIMARY KEY,
   at INTEGER NOT NULL,
@@ -264,29 +281,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     db.prepare("UPDATE gated_systems SET off_at = ?, secret = '', version = version + 1 WHERE id = ?").run(now(), s.id);
     write({ event: 'system removed', system: name, by: user.id });
   }
-  // What a client told us in writing: this action may go ahead without asking, within these limits.
-  // fixed = details that must be exactly this; most = the highest each number may be.
-  function permit(user, session, { system, action, words, fixed = {}, most = {}, perDay, penceDay = null, endsAt }) {
-    owner(user, session);
-    const s = db.prepare('SELECT * FROM gated_systems WHERE name = ? AND off_at IS NULL').get(String(system));
-    const acts = s ? JSON.parse(s.actions) : {};
-    const a = Object.hasOwn(acts, action) ? acts[action] : null;
-    if (!a) throw refuse('Choose one of the actions.', 400);
-    if (a.kind === 'web') throw refuse('What the browser sends is always checked by a person.', 400);
-    if (a.kind === 'payment') throw refuse('A payment is always checked by a person.', 400);
-    if (String(words || '').trim().length < 10) throw refuse('Put in what the client wrote, and when.', 400);
-    if (!(Number.isSafeInteger(perDay) && perDay > 0)) throw refuse('Say the most times a day.', 400);
-    if (a.amount && !(Number.isSafeInteger(penceDay) && penceDay > 0)) throw refuse('Say the most it can come to in a day.', 400);
-    if (!(endsAt > now() && endsAt <= now() + 366 * 86_400_000)) throw refuse('Give an end date within a year.', 400);
-    for (const [f, v] of Object.entries(fixed)) if (!Object.hasOwn(a.fields, f) || typeof v !== (a.fields[f] !== 'text' ? 'number' : 'string') || v === '') throw refuse(`${f} isn't a detail of this action.`, 400);
-    for (const [f, v] of Object.entries(most)) if (!a.fields[f] || a.fields[f] === 'text' || !Number.isFinite(v)) throw refuse(`${f} isn't a number in this action.`, 400);
-    // Every detail that is a number has a limit, so "the most it can spend or change" is always said.
-    const loose = Object.entries(a.fields).filter(([f, t]) => t !== 'text' && !Object.hasOwn(fixed, f) && !Object.hasOwn(most, f)).map(([f]) => f);
-    if (loose.length) throw refuse(`Say the most for ${loose.join(', ')}.`, 400);
-    const id = Number(db.prepare('INSERT INTO gated_permits (system_id, action, words, fixed, most, per_day, pence_day, version, made_by, made_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(s.id, action, String(words).trim(), JSON.stringify(fixed), JSON.stringify(most), perDay, penceDay, s.version, user.id, now(), endsAt).lastInsertRowid);
-    write({ event: 'permission given', permit: id, system: s.name, action, words: String(words).trim(), fixed, most, perDay, penceDay, endsAt, by: user.id });
-    return id;
-  }
+  // A written permission from before there were choices (setChoice): no new ones, and those left run to their end.
   function endPermit(user, session, id) {
     owner(user, session);
     if (!db.prepare('UPDATE gated_permits SET ended_at = ? WHERE id = ? AND ended_at IS NULL').run(now(), Number(id)).changes) throw refuse('That has already ended.', 409);
@@ -306,6 +301,46 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
       return p;
     }
     return null;
+  }
+  // ---- an owner's choice for a kind of action in a system: ask, ask above a limit, or go ahead and tell ----
+  const openChoice = (systemId, kind) => db.prepare('SELECT * FROM gated_choices WHERE system_id = ? AND kind = ? AND ended_at IS NULL').get(systemId, kind);
+  function setChoice(user, session, { system, kind, mode, eachPence = null, perDay = null }) {
+    owner(user, session);
+    const s = db.prepare('SELECT * FROM gated_systems WHERE name = ? AND off_at IS NULL').get(String(system));
+    const acts = s && !builtIns.has(s.name) ? Object.values(JSON.parse(s.actions)).filter((a) => a.kind === kind) : [];
+    if (!acts.length) throw refuse('Choose a system and one of its actions.', 400);
+    if (!['ask', 'over', 'go'].includes(mode)) throw refuse('Choose one of the three.', 400);
+    if (mode !== 'ask' && ALWAYS_ASK.includes(kind)) throw refuse(`${KINDS[kind]} always need a person’s yes.`, 400);
+    if (mode === 'over' && !acts.some((a) => a.amount)) throw refuse('These have no amount to set a limit on. Choose one of the other two.', 400);
+    if (mode === 'over' && !(Number.isSafeInteger(eachPence) && eachPence > 0)) throw refuse('Say the amount above which it asks.', 400);
+    if (mode !== 'ask' && !(Number.isSafeInteger(perDay) && perDay > 0)) throw refuse('Say the most times a day.', 400);
+    const was = openChoice(s.id, kind);
+    if (mode === 'ask' && !was) return;
+    db.transaction(() => {
+      if (was) db.prepare('UPDATE gated_choices SET ended_at = ? WHERE id = ?').run(now(), was.id);
+      const id = mode === 'ask' ? null : Number(db.prepare('INSERT INTO gated_choices (system_id, kind, mode, each_pence, per_day, version, made_by, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(s.id, kind, mode, mode === 'over' ? eachPence : null, perDay, s.version, user.id, now()).lastInsertRowid);
+      // Who switched what off or back on, and when: the record has to be able to show it.
+      write({ event: mode === 'ask' ? 'asking switched on' : 'asking switched off', system: s.name, kind, mode, eachPence: mode === 'over' ? eachPence : null, perDay: mode === 'ask' ? null : perDay, was: was ? { mode: was.mode, eachPence: was.each_pence, perDay: was.per_day } : { mode: 'ask' }, choice: id, by: user.id, name: person(user) });
+    })();
+  }
+  const choices = () => db.prepare('SELECT c.*, s.name system FROM gated_choices c JOIN gated_systems s ON s.id = c.system_id WHERE c.ended_at IS NULL AND s.off_at IS NULL AND c.version = s.version').all();
+  // The choice that lets this go ahead, or null. A system changed since the choice asks until it is chosen again.
+  function choiceFor(r) {
+    if (ALWAYS_ASK.includes(r.kind)) return null;
+    const c = openChoice(r.system_id, r.kind);
+    if (!c || c.version !== JSON.parse(r.detail).version) return null;
+    if (c.mode === 'over' && !(r.pence != null && r.pence <= c.each_pence)) return null;
+    // The same thing again within a day may be a slip, so a person looks. Next week's regular order isn't.
+    const same = view(r).doneBefore;
+    if (same && now() - same < 20 * 3_600_000) return null;
+    if (db.prepare('SELECT COUNT(*) n FROM gated_choice_uses WHERE choice_id = ? AND at > ?').get(c.id, now() - 86_400_000).n + 1 > c.per_day) return null;
+    return c;
+  }
+  // Written permissions from before never cover a payment: any that did ends here, and the record says so.
+  for (const p of db.prepare('SELECT p.id, p.action, s.name, s.actions FROM gated_permits p JOIN gated_systems s ON s.id = p.system_id WHERE p.ended_at IS NULL').all()) {
+    if (!ALWAYS_ASK.includes(JSON.parse(p.actions)[p.action]?.kind)) continue;
+    db.prepare('UPDATE gated_permits SET ended_at = ? WHERE id = ?').run(now(), p.id);
+    write({ event: 'permission ended', permit: p.id, system: p.name, action: p.action, why: 'Payments always ask', by: null, name: 'this server' });
   }
   function setApprover(user, session, userId, kind, maxPence) {
     owner(user, session);
@@ -360,19 +395,21 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     write({ event: 'asked', request: id, task: taskId, hash, ...detail });
     return view(get(id));
   }
-  // Goes ahead only under a written permission; otherwise it stays waiting for a person.
+  // Goes ahead only where an owner chose that, or under a written permission; otherwise it waits for a person.
   async function tryPermit(id) {
     const r = get(id);
     if (!r || r.status !== 'waiting') return null;
     const p = db.transaction(() => {
-      const found = permitFor(r);
+      const chosen = choiceFor(r);
+      const found = chosen || permitFor(r);
       if (!found || !db.prepare("UPDATE gated_requests SET status = 'doing', answered_at = ? WHERE id = ? AND status = 'waiting'").run(now(), r.id).changes) return null;
       // Counted before it is done, so one that fails or hangs still uses up the day's limit.
-      db.prepare('INSERT INTO gated_permit_uses VALUES (?, ?, ?, ?)').run(r.id, found.id, now(), r.pence);
-      return found;
+      if (chosen) db.prepare('INSERT INTO gated_choice_uses VALUES (?, ?, ?)').run(r.id, found.id, now());
+      else db.prepare('INSERT INTO gated_permit_uses VALUES (?, ?, ?, ?)').run(r.id, found.id, now(), r.pence);
+      return { ...found, chosen: !!chosen };
     })();
     if (!p) return null;
-    write({ event: 'went ahead under a permission', request: r.id, task: r.task_id, hash: r.hash, permit: p.id });
+    write({ event: p.chosen ? 'went ahead without asking' : 'went ahead under a permission', request: r.id, task: r.task_id, hash: r.hash, ...(p.chosen ? { choice: p.id, setBy: p.made_by } : { permit: p.id }) });
     return act(get(r.id));
   }
   function withdraw(id, taskId) {
@@ -441,7 +478,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   // Everything the approver sees and the assistant may read. The key is never in it.
   function view(r) {
     const same = db.prepare("SELECT id, answered_at FROM gated_requests WHERE id <> ? AND system_id = ? AND action = ? AND status IN ('done','unknown','doing') AND json_extract(detail, '$.details') = json_extract(?, '$.details') ORDER BY id DESC LIMIT 1").get(r.id, r.system_id, r.action, r.detail);
-    return { id: r.id, taskId: r.task_id, kind: r.kind, hash: r.hash, pence: r.pence, status: r.status, ...JSON.parse(r.detail), askedAt: r.asked_at, answeredBy: r.answered_by, answeredAt: r.answered_at, fields: JSON.parse(db.prepare('SELECT actions FROM gated_systems WHERE id = ?').get(r.system_id)?.actions || '{}')[r.action]?.fields || {}, amountField: JSON.parse(db.prepare('SELECT actions FROM gated_systems WHERE id = ?').get(r.system_id)?.actions || '{}')[r.action]?.amount || null, permit: r.answered_by ? null : (db.prepare('SELECT permit_id FROM gated_permit_uses WHERE request_id = ?').get(r.id)?.permit_id ?? null), outcome: r.outcome, doneBefore: same?.answered_at || null };
+    return { id: r.id, taskId: r.task_id, kind: r.kind, hash: r.hash, pence: r.pence, status: r.status, ...JSON.parse(r.detail), askedAt: r.asked_at, answeredBy: r.answered_by, answeredAt: r.answered_at, fields: JSON.parse(db.prepare('SELECT actions FROM gated_systems WHERE id = ?').get(r.system_id)?.actions || '{}')[r.action]?.fields || {}, amountField: JSON.parse(db.prepare('SELECT actions FROM gated_systems WHERE id = ?').get(r.system_id)?.actions || '{}')[r.action]?.amount || null, permit: r.answered_by ? null : (db.prepare('SELECT permit_id FROM gated_permit_uses WHERE request_id = ?').get(r.id)?.permit_id ?? null), choice: r.answered_by ? null : (db.prepare('SELECT choice_id FROM gated_choice_uses WHERE request_id = ?').get(r.id)?.choice_id ?? null), outcome: r.outcome, doneBefore: same?.answered_at || null };
   }
   const waiting = (taskId) => db.prepare("SELECT * FROM gated_requests WHERE task_id = ? AND status = 'waiting' ORDER BY id").all(taskId).map(view);
   const canAsk = (agent = 'main') => db.prepare('SELECT name, actions FROM gated_systems WHERE off_at IS NULL ORDER BY name').all().filter((s) => mineOf(agent, s.name)).map((s) => ({ system: owned.get(s.name)?.as || s.name, actions: Object.fromEntries(Object.entries(JSON.parse(s.actions)).map(([k, a]) => [k, { label: a.label, kind: a.kind, details: a.fields }])) }));
@@ -452,5 +489,5 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   const recent = (n = 50) => db.prepare('SELECT * FROM gated_log ORDER BY id DESC LIMIT ?').all(n);
   // Who may approve this one, so the right people are told.
   const mayApprove = (id, users) => users.filter((u) => !whyNot(u, get(id)));
-  return { builtIn, mayKind, record: write, mayApprove, everyWaiting, systems, systemOff, approvers, permits, permit, endPermit, tryPermit, recent, canAsk, saveSystem, setApprover, whyNot: (user, id) => whyNot(user, get(id)), request, withdraw, approve, decline, waiting, view: (id) => view(get(id)), brokenAt, history: () => db.prepare('SELECT * FROM gated_log ORDER BY id').all() };
+  return { builtIn, setChoice, choices, mayKind, record: write, mayApprove, everyWaiting, systems, systemOff, approvers, permits, endPermit, tryPermit, recent, canAsk, saveSystem, setApprover, whyNot: (user, id) => whyNot(user, get(id)), request, withdraw, approve, decline, waiting, view: (id) => view(get(id)), brokenAt, history: () => db.prepare('SELECT * FROM gated_log ORDER BY id').all() };
 }
