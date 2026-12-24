@@ -295,6 +295,12 @@ test('with teams on, someone who only runs the settings can’t open, change or 
   await x.setUpStep(him);
   assert.equal((await him.get('/admin/people')).status, 200, 'he does run the settings');
   assert.equal((await him.get('/admin/approvals')).status, 403);
+  // Adding an admin on a new device sends him to the step itself, not to a page he can't open.
+  const fresh = await x.login('sam@example.test');
+  const no = await fresh.form('/people', { name: 'Extra', email: 'extra@example.test', role: 'admin', password: PW });
+  const link = /href="(\/second-step[^"]*)"/.exec(await no.text())?.[1];
+  assert.equal(no.status, 401);
+  assert.equal((await fresh.get(link)).status, 200);
   const actions = JSON.stringify({ a: { kind: 'order', method: 'POST', path: '/a', fields: {} } });
   for (const [p, b] of [['approver', { person: sam, kind: 'payment', any: '1' }], ['system', { name: 'Mine', address: 'https://mine.example', header: 'Authorization', key: 'k', actions }], ['permit', { action: 'Books/pay' }], ['step', { person: 1, do: 'clear' }], ['system-off', { name: 'Books' }]]) {
     assert.equal((await him.form(`/admin/approvals/${p}`, b)).status, 403, p);
@@ -531,7 +537,7 @@ test('an admin’s password alone never makes, promotes or re-passwords a login 
   const before = count();
   const add = await thief.form('/people', { name: 'Extra', email: 'extra@example.test', role: 'admin', password: PW });
   assert.equal(add.status, 401);
-  assert.match(await add.text(), /Confirm it’s you first/);
+  assert.match(await add.text(), /Confirm it’s you first[\s\S]*href="\/second-step\?next=\/admin\/people"/);
   assert.equal(count(), before);
   assert.equal((await thief.form(`/people/${x.priya}`, { name: 'Priya', role: 'admin' })).status, 401);
   assert.equal(x.db.prepare('SELECT role FROM users WHERE id = ?').get(x.priya).role, 'member');
