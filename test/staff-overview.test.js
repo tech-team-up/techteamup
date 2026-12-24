@@ -121,3 +121,11 @@ test('leaving a workspace takes its work off the page at once, and the owner sti
   const owner = wide((await (await c.as('owner'))('/overview')).text);
   for (const w of ['Zebra office', 'Zebra vision', 'Zebra pay day', 'Process gaps']) assert.ok(owner.includes(w), w);
 });
+
+test('a workspace open to the company that they are not in stays off their Overview', async (t) => {
+  const c = await start(t);
+  T.saveTeam(c.db, c.office, { entry: 'open' }, 1);
+  const page = wide((await (await c.as('ana'))('/overview')).text);
+  for (const w of ['Zebra office', 'Zebra payroll', 'Zebra pay day', 'Zebra pay rise']) assert.ok(!page.includes(w), w);
+  assert.ok(page.includes('Morning stock check'));
+});

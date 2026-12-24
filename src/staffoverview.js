@@ -12,7 +12,7 @@ import { scopeFor, visibleWorkspaces } from './people.js';
 import { staffProcesses } from './processes.js';
 import { isDatedSchedule, ukMs } from './projects.js';
 import { ruleWords } from './repeats.js';
-import { isOutside, teamsOn } from './teams.js';
+import { isOutside, teamsOf, teamsOn } from './teams.js';
 import { notTest } from './testview.js';
 
 export const STAFF_DAYS = 14;
@@ -23,7 +23,9 @@ const list = (ids) => [...ids].map(Number).filter(Number.isInteger).join(', ') |
 export const hasStaffOverview = (db, user) => user?.role === 'member' && !(teamsOn(db) && isOutside(db, user.id));
 
 export function staffOverview(db, user, { nowMs = Date.now() } = {}) {
-  const reach = visibleWorkspaces(db, user) || new Set();
+  // With workspace access on, the ones they are in: work open to the whole company is theirs to look up in
+  // Tasks, not to follow here.
+  const reach = teamsOn(db) ? new Set(teamsOf(db, user.id)) : visibleWorkspaces(db, user) || new Set();
   const scope = scopeFor(db, user) || { sql: '1', args: [] };
   const ids = list(reach);
   const places = workspaces(db).filter((w) => reach.has(w.id));
