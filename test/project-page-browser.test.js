@@ -1,4 +1,4 @@
-/* global document, location */
+/* global document, getComputedStyle, location */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -138,6 +138,13 @@ test('everything open is one list, reached from Needs you, and a long card keeps
     const box = await answer.boundingBox();
     return box && box.y > 0 && box.y + box.height <= 915;
   }, 'the answer on screen, the card unscrolled');
+  // The soft edge over the answer means there is more to read. A card that fits has none over its last line.
+  const edge = () => answer.evaluate((el) => getComputedStyle(el, '::before').display);
+  await until(async () => (await edge()) === 'block' && page.locator('[data-read-more]').isVisible(), 'the soft edge and More to read');
+  ctx.db.prepare("UPDATE tasks SET context = 'One short line.' WHERE ref = ?").run(a);
+  await page.reload();
+  if (await page.locator('.drawer-bar').isVisible()) await page.locator('.drawer-bar').tap();
+  await until(async () => (await answer.isVisible()) && (await edge()) === 'none', 'no soft edge on a short card');
   assert.deepEqual(errors, []);
 });
 
@@ -147,4 +154,7 @@ test('a card says what a yes does: who an email goes to, its subject and how it 
   assert.match(html, /Your quote/);
   assert.match(html, /Hi Sam, Please go ahead\./);
   assert.equal(whatLines({ action: 'Send it', context: '' }), '');
+  // An email laid out line by line: who and what once, then how it starts.
+  const plain = whatLines({ action: 'Send the email', context: 'From: us@example.com\nTo: sam@example.com\nCc: none\nSubject: Your quote\nAttachments: none\n\nHi Sam,\n\nPlease go ahead.' });
+  assert.match(plain, /<span>Hi Sam, Please go ahead\.<\/span>/);
 });

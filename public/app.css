@@ -3475,3 +3475,5 @@ a.mi-i:hover { text-decoration: none; }
   .task.drawer-open > .task-top > .decide-box > .answer.more-below:not(.q)::before { height: 96px; background: linear-gradient(to top, var(--act-amber) 60%, transparent); }
   .task.drawer-open > .task-top > .decide-box.k-review > .answer.more-below:not(.q)::before { background: linear-gradient(to top, var(--act-cyan) 60%, transparent); }
 }
+/* The soft edge over the answers means there is more below it: none on a card that fits, or it dims the last line. */
+.task-top > .decide-box > .answer:not(.more-below)::before { display: none; }
