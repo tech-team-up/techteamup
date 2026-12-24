@@ -370,6 +370,9 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // CSP's frame-ancestors 'self' both count the port): only the app itself, which shows its own pages in
   // a frame under a voice call (public/call.js),
   // nothing is sniffed into another type, and links out carry no task URLs.
+  // An error's own words can repeat what was sent (a task ref from the address), so routes answer them
+  // as plain text, with Content-Type set by name: code scanning doesn't know Express's type('text') and
+  // reports those replies as HTML.
   // Scripts run only from the app and its own nonce-marked inline script (csp.js); the microphone
   // only for the app, no camera, location, payments or USB, and no window shared with another site.
   app.use((req, res, next) => {
@@ -1980,7 +1983,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       if (code === 409) console.log(`answer refused ${req.params.ref}${req.body.q != null ? ` q${req.body.q}` : ''}${req.body.tap ? ` tap "${String(req.body.text || '').slice(0, 60)}"` : ''} from ${deviceName(req.headers['user-agent']) || 'unknown device'}: ${e.message}`);
       else log.error(`message ${req.params.ref}: ${e.message}`);
       if (wantsJson) return res.status(code).json({ error: e.message });
-      res.status(code).type('text').send(e.message);
+      res.status(code).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
 
@@ -2038,7 +2041,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, `/t/${r.ref}`);
     } catch (e) {
       if (wantsJson) return res.status(400).json({ error: e.message });
-      res.status(400).type('text').send(e.message);
+      res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
 
@@ -2075,7 +2078,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, `/t/${r.ref}`);
     } catch (e) {
       if (wantsJson) return res.status(400).json({ error: e.message });
-      res.status(400).type('text').send(e.message);
+      res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
 
@@ -2089,7 +2092,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, `/t/${r.ref}`);
     } catch (e) {
       if (wantsJson) return res.status(400).json({ error: e.message });
-      res.status(400).type('text').send(e.message);
+      res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
 
@@ -2102,7 +2105,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, req.get('Referer') || '/?tab=runs');
     } catch (e) {
       if (wantsJson) return res.status(400).json({ error: e.message });
-      res.status(400).type('text').send(e.message);
+      res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   };
   app.post('/t/:ref/priority', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => tasks.setPriority(req.params.ref, req.body?.priority)));
@@ -2341,7 +2344,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, safeNext(back || '/'));
     } catch (e) {
       if (wantsJson) return res.status(e.status || 400).json({ error: e.message });
-      res.status(e.status || 400).type('text').send(e.message);
+      res.status(e.status || 400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
 
@@ -2358,7 +2361,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, `/t/${r.ref}`);
     } catch (e) {
       if (wantsJson) return res.status(400).json({ error: e.message });
-      res.status(400).type('text').send(e.message);
+      res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
 
@@ -2375,7 +2378,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, `/t/${r.ref}`);
     } catch (e) {
       if (wantsJson) return res.status(400).json({ error: e.message });
-      res.status(400).type('text').send(e.message);
+      res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
 
@@ -2563,7 +2566,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, '/');
     } catch (e) {
       if (wantsJson) return res.status(e.status || 400).json({ error: e.message });
-      res.status(e.status || 400).type('text').send(e.message);
+      res.status(e.status || 400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
   // For agents, routines and workers (bearer = the MCP token, or URGENT_TOKEN, which can only do this):
@@ -3089,7 +3092,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       }
     } catch (e) {
       for (const f of kept) files.discard(f.id);
-      return res.status(e.status || 500).type('text').send(e.message);
+      return res.status(e.status || 500).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
     const title = kept.some((f) => f.name === field('title').trim()) ? '' : field('title');
     sharePage(res, { id: crypto.randomUUID(), title, text: field('text'), url: field('url'), files: kept });
@@ -3140,7 +3143,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     } catch (e) {
       if (e.status === 403) return refuse(req, res, e.message);
       if (wantsJsonOf(req)) return res.status(400).json({ error: e.message });
-      res.status(400).type('text').send(e.message);
+      res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
 
@@ -3156,7 +3159,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, `/t/${task.ref}`);
     } catch (e) {
       if (wantsJsonOf(req)) return res.status(400).json({ error: e.message });
-      res.status(400).type('text').send(e.message);
+      res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
 
