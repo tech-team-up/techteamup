@@ -43,10 +43,7 @@ document.addEventListener('change', (e) => {
   // Who sees a workspace decides which assistant it starts on, until the person picks one themselves (whosees.js).
   const assist = e.target.form?.querySelector('[data-assist]');
   if (assist && e.target.name === 'agent') assist.dataset.set = '';
-  else if (assist && !('set' in assist.dataset) && e.target.name === 'who') {
-    const want = e.target.value === 'owners' ? 'main' : assist.dataset.staff;
-    for (const r of assist.querySelectorAll('input[name=agent]')) r.checked = r.value === want;
-  }
+  const joined = e.target.matches?.('.tm-addp select') ? e.target.value : '';
   // Adding someone to a team: they join the list, and Save keeps it.
   if (e.target.matches?.('.tm-addp select') && e.target.value) {
     const o = e.target.selectedOptions[0];
@@ -59,14 +56,28 @@ document.addEventListener('change', (e) => {
     o.remove();
     e.target.value = '';
   }
+  if (assist && (joined || /^(who|entry|parent_id|share_\w+)$/.test(e.target.name))) followAssistant(assist);
 });
+// The assistant a new workspace starts on: staff's when anyone but an owner will see it, else the main one.
+// The card's page asks who (who); the form in Admin settings has its own way of saying it, its people and shares.
+function followAssistant(assist) {
+  if ('set' in assist.dataset) return;
+  const f = new FormData(assist.closest('form'));
+  const ids = (k) => (assist.dataset[k] || '').split(',');
+  const staff = f.has('who') ? f.get('who') !== 'owners'
+    : f.get('entry') === 'open' || f.getAll('people').some((p) => p && !ids('owners').includes(p)) || f.has('share_up') || f.has('share_to') || ids('down').includes(f.get('parent_id') || '-');
+  const want = staff ? assist.dataset.staff : 'main';
+  for (const r of assist.querySelectorAll('input[name=agent]')) r.checked = r.value === want;
+}
 document.addEventListener('click', (e) => {
   const x = e.target.closest?.('.tm-people [data-out]');
   if (!x) return;
   const li = x.closest('li');
   const sel = $('.tm-addp select', li.parentElement);
   sel.append(new Option(li.textContent.replace('×', '').trim(), $('input', li).value));
+  const assist = $('[data-assist]', li.closest('form'));
   li.remove();
+  if (assist) followAssistant(assist);
   sel.focus();
 });
 

@@ -537,10 +537,15 @@ export function workerOf(db, task) {
   return { type: 'agent', id: a.id, name: a.name, key: `agent:${a.id}`, agent: a };
 }
 
-// The chat of a workspace that has its own agent, or of a project, routine or process in it, is with that agent.
-// The Group chat covers every workspace, so it stays the main one's.
-export const allWorkChat = (t) => /^(CHAT-0|ACHAT-\d+)$/i.test(t?.ref || '');
-const chatAgent = (db, t) => (t?.status === 'chat' && t.brand_id != null && !allWorkChat(t) && teamsOn(db) ? teamAgent(db, t.brand_id) : null);
+// The chat of a workspace that has its own agent, or of a project in it or a routine tagged with it, is with that
+// agent. A chat that covers every workspace is not: the Group chat, an agent's all-work chat, a process's, and a
+// routine's with no workspace. Their rows sit in some workspace only because every row needs one.
+export function allWorkChat(db, t) {
+  const ref = String(t?.ref || '');
+  if (/^(CHAT-0|(ACHAT|PCHAT)-\d+)$/i.test(ref)) return true;
+  return /^RCHAT-\d+$/i.test(ref) && !db.prepare("SELECT 1 FROM type_tags y JOIN tags g ON g.id = y.tag_id WHERE y.type_id = ? AND g.kind = 'brand' LIMIT 1").get(t.task_type_id ?? Number(ref.slice(6)));
+}
+const chatAgent = (db, t) => (t?.status === 'chat' && t.brand_id != null && teamsOn(db) && !allWorkChat(db, t) ? teamAgent(db, t.brand_id) : null);
 
 export const personWorked = (db, task) => workerOf(db, task).type === 'person';
 
@@ -671,6 +676,9 @@ export function checkAgentReady(db, worker) {
 export function setTaskWorker(db, task, who) {
   const w = resolveWorker(db, who);
   checkWorkerFits(db, task.brand_id, w);
+  const to = parseWorker(w);
+  // Its workspace has its own agent: another would take the task and then be refused every turn on it.
+  if (to?.type === 'agent' && w !== workerOf(db, task).key && teamsOn(db) && !allWorkChat(db, task) && walledFrom(db, task.brand_id, agentById(db, to.id))) throw Object.assign(new Error(`${team(db, task.brand_id).name} has its own assistant, so its tasks go to that one or a person. Nothing was changed.`), { status: 400 });
   if (w !== workerOf(db, task).key) checkAgentReady(db, w);
   const main = mainAgent(db);
   db.prepare('UPDATE tasks SET worker = ? WHERE id = ?').run(w === `agent:${main.id}` ? null : w, task.id);

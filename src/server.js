@@ -3538,6 +3538,20 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     removeTeam(db, Number(req.params.id), req.user.id);
     return '/admin/teams?removed=1';
   }, () => ({ sel: Number(req.params.id) })));
+  // The form as it was sent, drawn again beside an error, so a corrected name can't bring back other choices.
+  const teamDraft = (b) => ({
+    name: String(b.name || ''),
+    ...(b.entry ? { entry: String(b.entry) } : {}),
+    ...(b.new_tasks ? { new_tasks: String(b.new_tasks) } : {}),
+    ...(b.owner_view ? { owner_view: String(b.owner_view) } : {}),
+    ...(b.own_agent != null ? { own_agent: Number(b.own_agent) || 0 } : {}),
+    ...(b.agent != null ? { agent: String(b.agent) } : {}),
+    parent_id: Number(b.parent_id) || null,
+    share_up: b.share_up ? 1 : 0,
+    share_down: b.share_down ? 1 : 0,
+    people: list(b.people).map(Number).filter(Boolean),
+    share_to: list(b.share_to).map(Number).filter(Boolean),
+  });
   app.post('/admin/teams/:id', teamForms, (req, res) => teamForm(req, res, (b) => {
     mustBeOwner(db, req.user.id);
     if (!teamsOn(db)) throw new Error('Switch on workspace access first.');
@@ -3546,22 +3560,26 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const fresh = req.params.id === 'new';
     let id = Number(req.params.id);
     let picked = null;
-    if (fresh) {
-      if (findTag(db, name)) throw new Error(`There is already something called ${name}. Choose another name.`);
-      // Asked before anything is made, so a missing answer leaves nothing half done.
-      if (b.own_agent == null) picked = chosenAssistant(db, b.agent);
-      id = ensureTag(db, name, 'brand').brand_id;
-    } else {
-      const old = teamRow(db, id);
-      if (!old) throw Object.assign(new Error('That workspace has gone.'), { status: 404 });
-      if (name !== old.name) tagSet(db, { name: old.name, rename_to: name });
-    }
-    saveTeam(db, id, { parent_id: b.parent_id || null, entry: b.entry, new_tasks: b.new_tasks, owner_view: b.owner_view, own_agent: picked ? giveAssistant(db, id, picked) : b.own_agent, share_up: b.share_up ? 1 : 0, share_down: b.share_down ? 1 : 0 }, req.user.id);
-    setPeople(db, id, list(b.people), req.user.id);
-    setShares(db, id, list(b.share_to), req.user.id);
-    if (!fresh) saveWorkspaceRule(db, id, { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: b.default_worker || '' });
+    // All of it or none: a refused part must not leave the rest saved (its own assistant switched on, say, with
+    // nobody to be it, stops the workspace's work).
+    db.transaction(() => {
+      if (fresh) {
+        if (findTag(db, name)) throw new Error(`There is already something called ${name}. Choose another name.`);
+        // Asked before anything is made, so a missing answer leaves nothing half done.
+        if (b.own_agent == null) picked = chosenAssistant(db, b.agent);
+        id = ensureTag(db, name, 'brand').brand_id;
+      } else {
+        const old = teamRow(db, id);
+        if (!old) throw Object.assign(new Error('That workspace has gone.'), { status: 404 });
+        if (name !== old.name) tagSet(db, { name: old.name, rename_to: name });
+      }
+      saveTeam(db, id, { parent_id: b.parent_id || null, entry: b.entry, new_tasks: b.new_tasks, owner_view: b.owner_view, own_agent: picked ? giveAssistant(db, id, picked) : b.own_agent, share_up: b.share_up ? 1 : 0, share_down: b.share_down ? 1 : 0 }, req.user.id);
+      setPeople(db, id, list(b.people), req.user.id);
+      setShares(db, id, list(b.share_to), req.user.id);
+      if (!fresh) saveWorkspaceRule(db, id, { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: b.default_worker || '' });
+    })();
     return `/admin/teams?team=${id}&saved=1#team`;
-  }, (b) => ({ sel: req.params.id === 'new' ? 'new' : Number(req.params.id), draft: { name: String(b.name || '') } })));
+  }, (b) => ({ sel: req.params.id === 'new' ? 'new' : Number(req.params.id), draft: teamDraft(b) })));
   // A workspace an assistant made: who sees it, and which assistant works on it (whosees.js).
   const whoScreen = (req, res, o = {}) => page(res, { title: 'Who should see it', page: 'wide', active: 'inbox', wide: whoPage(db, Number(req.params.id), o) });
   const whoOwner = (req, res) => {

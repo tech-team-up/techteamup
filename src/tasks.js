@@ -834,7 +834,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       // Checked last thing before the turn goes, whatever led here: a limited agent never takes work
       // from outside its workspaces.
       // A team with its own agent never has its words given to another one, whatever led here.
-      if (teamsOn(db) && workerOf(db, nowTask).type === 'agent' && !allWorkChat(nowTask) && walledFrom(db, nowTask.brand_id, agent)) throw new Error(`${teamRow(db, nowTask.brand_id).name} has its own assistant, which isn't ready: a company owner connects it in Admin settings, Agents.`);
+      if (teamsOn(db) && workerOf(db, nowTask).type === 'agent' && !allWorkChat(db, nowTask) && walledFrom(db, nowTask.brand_id, agent)) throw new Error(`${teamRow(db, nowTask.brand_id).name} has its own assistant, which isn't ready: a company owner connects it in Admin settings, Agents.`);
       if (reach && !isChat(nowTask) && !reach.has(nowTask.brand_id)) throw new Error(`${agent.name} is limited to other workspaces: hand the task to another agent.`);
       runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null }) : null;
       const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${teamsOn(db) ? teamRunRules({ sharing: sharesByDefault(db) }) : memberRunRules(names.owner)}` : ''}`;

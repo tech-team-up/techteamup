@@ -239,7 +239,51 @@ test('chats: a workspace with its own assistant is talked about with that one, a
   await c.tasks.message(group.ref, 'How are we doing?', { by: 1 });
   for (let i = 0; i < 100 && !runs().includes('CHAT-0'); i++) await new Promise((r) => setTimeout(r, 20));
   assert.ok(runs().includes('CHAT-0'));
+  // So do a process's and a routine's with no workspace, whichever workspace their row landed in.
+  const process = await c.tasks.ensureProcessChat({ id: 9, name: 'Publishing' });
+  c.db.prepare('UPDATE tasks SET brand_id = ? WHERE id = ?').run(c.shop, process.id);
+  const routine = (name) => ({ id: Number(c.db.prepare('INSERT INTO task_types (name, cron_job_id, enabled) VALUES (?, ?, 1)').run(name, `main:${name}`).lastInsertRowid), name });
+  const loose = routine('Nightly');
+  const looseChat = await c.tasks.ensureRoutineChat(loose);
+  c.db.prepare('UPDATE tasks SET brand_id = ? WHERE id = ?').run(c.shop, looseChat.id);
+  const tagged = routine('Shop check');
+  c.db.prepare('INSERT INTO type_tags (type_id, tag_id, pos) VALUES (?, ?, 0)').run(tagged.id, findTag(c.db, 'Shop').id);
+  const taggedChat = await c.tasks.ensureRoutineChat(tagged);
+  assert.deepEqual([process, looseChat, taggedChat].map((x) => workerOf(c.db, getTask(c.db, x.ref)).id), [c.main.id, c.main.id, c.a.id]);
   // Without its own, as before.
   T.saveTeam(c.db, c.shop, { own_agent: 0 }, 1);
   assert.equal(workerOf(c.db, shop).id, c.main.id);
+});
+
+test('a task in a workspace with its own assistant can\'t be handed to the main one', async (t) => {
+  const c = await managed(t);
+  const { ref } = await c.tasks.create({ brand: 'Shop', title: 't', brief: 'b', start: false });
+  assert.throws(() => c.tasks.assign(ref, { worker: c.main.name }), /Shop has its own assistant/);
+  assert.equal(workerOf(c.db, getTask(c.db, ref)).id, c.a.id);
+  c.tasks.assign(ref, { worker: 'Ana' });
+  assert.equal(workerOf(c.db, getTask(c.db, ref)).name, 'Ana');
+});
+
+test('Admin settings: a refused save changes nothing, and the form comes back as it was sent', async (t) => {
+  const c = await managed(t);
+  const owner = await c.as('owner');
+  // Its own assistant switched on with one that can't be it: refused, and the workspace's work goes on.
+  const office = ensureTag(c.db, 'Office', 'brand').brand_id;
+  T.saveTeam(c.db, office, { entry: 'open' }, 1);
+  const before = T.team(c.db, office);
+  const r = await owner(`/admin/teams/${office}`, { name: 'Head office', entry: 'closed', new_tasks: 'team', owner_view: 'logged', own_agent: '1', people: String(c.id.Bo), default_worker: `agent:${c.a.id}`, assign_to: 'both' });
+  assert.equal(r.status, 400);
+  assert.match(r.text, /is limited to other workspaces/);
+  assert.deepEqual(T.team(c.db, office), before, 'nothing of it was saved');
+  assert.deepEqual(T.peopleIn(c.db, office), []);
+  assert.equal(teamAgent(c.db, office).id, c.main.id);
+  // A name already used: the choice of owners only is still there to save with the next name.
+  const bad = await owner('/admin/teams/new', { name: 'Shop', entry: 'hidden', new_tasks: 'private', owner_view: 'none', agent: 'main', people: '1' });
+  assert.match(bad.text, /already something called Shop/);
+  for (const [name, value] of [['entry', 'hidden'], ['new_tasks', 'private'], ['owner_view', 'none']]) assert.match(bad.text, new RegExp(`name="${name}" value="${value}"[^>]*checked`), name);
+  assert.equal(picked(bad.text), 'main');
+  assert.match(bad.text, /<input type="hidden" name="people" value="1">/);
+  // Sharing off: a new one starts closed with nobody in it, so with the main assistant.
+  T.setSharing(c.db, false, 1);
+  assert.equal(picked((await owner('/admin/teams?team=new')).text), 'main');
 });
