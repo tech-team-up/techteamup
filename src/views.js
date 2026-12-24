@@ -3099,6 +3099,12 @@ const goalNow = (g, nowMs) => {
   const pctU = g.unit === '%';
   const bare = (n) => (money ? gmoney(n, g.unit) : pctU ? `${gnum(n)}%` : gnum(n));
   const full = (n) => (pctU ? `${gnum(n)}%` : gmoney(n, g.unit));
+  // A line to hold: the figure, the line, and how far the wrong side of it the figure is.
+  if (g.aim === 'stay_above' || g.aim === 'stay_below') {
+    const line = g.target === 0 && g.aim === 'stay_below' ? 'keep at 0' : `keep at ${full(g.target)} or ${g.aim === 'stay_above' ? 'more' : 'less'}`;
+    const off = g.state && g.state !== 'on track' ? ` · ${bare(Math.abs(g.current - g.target))} ${g.aim === 'stay_above' ? 'short' : 'over'}` : '';
+    return ` <span class="g-now">${g.current == null ? 'Not measured yet' : `${full(g.current)} now`}, ${line}${off}${asOf(g, nowMs)}</span>`;
+  }
   if (g.current == null) return ` <span class="g-now">Not measured yet · target ${full(g.target)}${g.baseline != null ? ` from ${bare(g.baseline)}` : ''}</span>`;
   return ` <span class="g-now">${pctU ? `${bare(g.current)} now, target ${full(g.target)}` : `${bare(g.current)} of ${full(g.target)}`}${g.baseline != null && g.baseline !== 0 && g.baseline !== g.current ? ` (from ${bare(g.baseline)})` : ''}${asOf(g, nowMs)}</span>`;
 };
@@ -3116,14 +3122,16 @@ const goalWon = (g, nowMs) => {
   const at = met ? g.met_at : g.hit_at;
   return `<span class="goal-hit">${I.check}${met ? 'Met' : 'Hit'}${at ? ` ${esc(dayMon(at, nowMs))}` : ''}</span>`;
 };
+const GOAL_STATES = { 'on track': 'On track', behind: 'Behind', missed: 'Missed' };
 function goalRowHtml(g, nowMs) {
   const won = g.hit || g.status === 'met';
-  const pct = won ? 100 : g.progress == null ? (g.target != null ? 0 : null) : Math.round(g.progress * 100);
+  const line = !won && (g.aim === 'stay_above' || g.aim === 'stay_below');
+  const pct = won ? 100 : line ? null : g.progress == null ? (g.target != null ? 0 : null) : Math.round(g.progress * 100);
   const work = [g.open_tasks ? plural(g.open_tasks, 'open task', 'open tasks') : '', g.routines ? plural(g.routines, 'routine', 'routines') : ''].filter(Boolean).join(' · ');
   const now = goalNow(g, nowMs).trim();
   // A goal already won needs no work behind it, so only a live one is flagged for having none.
   const meta = [now || (g.target == null ? '<span>No target set</span>' : ''), dueText(g, nowMs) && !won ? `<span>${esc(dueText(g, nowMs))}</span>` : '', won ? (work ? `<span>${work}</span>` : '') : `<span class="${work ? '' : 'g-nowork'}">${work || 'No work linked'}</span>`];
-  return `<div class="goal${won ? ' is-hit' : ''}" data-goal="${g.id}"><div class="goal-top"><span class="goal-t">${esc(g.title)}</span>${won ? goalWon(g, nowMs) : g.progress != null ? `<span class="goal-pct${pct === 0 ? ' zero' : ''}">${pct}%</span>` : ''}</div>${
+  return `<div class="goal${won ? ' is-hit' : ''}" data-goal="${g.id}"><div class="goal-top"><span class="goal-t">${esc(g.title)}</span>${won ? goalWon(g, nowMs) : line ? (g.state ? `<span class="goal-state${g.state === 'on track' ? '' : ' behind'}">${GOAL_STATES[g.state]}</span>` : '') : g.progress != null ? `<span class="goal-pct${pct === 0 ? ' zero' : ''}">${pct}%</span>` : ''}</div>${
     pct != null ? `<div class="goal-bar"><i style="width:${pct}%"></i></div>` : ''
   }<div class="goal-meta">${meta.filter(Boolean).join('')}</div></div>`;
 }
@@ -3155,7 +3163,8 @@ export function planHtml(s, { nowMs = Date.now(), unlinked = null, met = [] } = 
   return `<div class="plan">${s.vision ? `<p class="plan-vision"><span class="strat-k">${I.target}Vision</span>${esc(s.vision)}</p>` : ''}${goalSec('quarter', 'This quarter', true)}${goalSec('1y', 'This year', false)}${goalSec('3y', '3 years', false)}${card}${words('Strategy', s.strategy)}${words('Values', s.values)}${words('Working rules', s.rules)}${words('Standing notes (not yet sorted)', s.text)}${loose}<p class="strat-meta">Updated ${esc(UK_DAY.format(new Date(s.updated_at)))}${s.via ? ` · from ${esc(s.via)}` : ''}</p></div>`;
 }
 // The dashboard card's goal line: this quarter's goals and how far along they are on average.
-// How many of them have hit their target (goals marked met count too), beside it.
+// How many of them have hit their target (goals marked met count too), beside it, and how many are a
+// line to hold that isn't being held (those have no way to go, so they are not in the average).
 export function goalsGlance(s, met = []) {
   const q = (s?.goals || []).filter((g) => g.horizon === 'quarter');
   const hit = q.filter((g) => g.hit).length + met.filter((g) => g.horizon === 'quarter').length;
@@ -3163,8 +3172,10 @@ export function goalsGlance(s, met = []) {
   if (!q.length) return hit ? `<span class="ws-goals"><span class="ws-goals-row">${hitText}</span></span>` : '';
   const known = q.filter((g) => g.progress != null);
   const pct = known.length ? Math.round((known.reduce((n, g) => n + g.progress, 0) / known.length) * 100) : null;
+  const behind = q.filter((g) => g.state === 'behind' || g.state === 'missed').length;
+  const behindText = behind ? `<span class="ws-behind">${behind} behind</span>` : '';
   const line = `<span>${plural(q.length, 'goal this quarter', 'goals this quarter')}${pct != null ? ` · ${pct}% of the way` : ''}</span>`;
-  return `<span class="ws-goals">${hit ? `<span class="ws-goals-row">${line}${hitText}</span>` : line}${pct != null ? `<span class="goal-bar"><i style="width:${pct}%"></i></span>` : ''}</span>`;
+  return `<span class="ws-goals">${hit || behind ? `<span class="ws-goals-row">${line}${hitText}${behindText}</span>` : line}${pct != null ? `<span class="goal-bar"><i style="width:${pct}%"></i></span>` : ''}</span>`;
 }
 
 export const COMING_SHOWN = 5;

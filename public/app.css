@@ -2506,6 +2506,9 @@ html.pal-open { overflow: hidden; }
 .goal-top { display: flex; align-items: baseline; gap: 10px; }
 .goal-t { flex: 1; min-width: 0; font-weight: 600; line-height: 1.35; }
 .goal-pct { flex: none; font-weight: 700; color: var(--green-ink); font-variant-numeric: tabular-nums; }
+.goal-state { flex: none; font-weight: 700; color: var(--green-ink); white-space: nowrap; }
+.goal-state.behind, .ws-behind { color: var(--amber-ink); }
+.ws-behind { font-weight: 650; white-space: nowrap; }
 .goal-bar { display: block; height: 6px; margin: 6px 0 4px; border-radius: 999px; background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
 .goal-bar > i { display: block; height: 100%; background: var(--brand-green); border-radius: 999px; }
 .goal-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; color: var(--muted); }

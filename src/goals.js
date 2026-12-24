@@ -18,6 +18,10 @@ export const UPKEEP_LABEL = 'Keeping things running';
 export const HORIZONS = ['3y', '1y', 'quarter'];
 export const HORIZON_LABELS = { '3y': '3 years', '1y': 'This year', quarter: 'This quarter' };
 export const GOAL_STATUSES = ['active', 'met', 'missed', 'dropped'];
+// What a goal's target is: a figure to get to (reach), or a line to stay on the right side of until its
+// date (stay_above, stay_below; on the line counts as holding it). '' = not said, which reads as reach.
+export const GOAL_AIMS = ['reach', 'stay_above', 'stay_below'];
+const holdsLine = (g) => g?.aim === 'stay_above' || g?.aim === 'stay_below';
 
 export const GOALS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS goals (
@@ -61,6 +65,7 @@ CREATE INDEX IF NOT EXISTS scorecard_brand ON scorecard(brand_id, pos);
 const hasColumn = (db, table, name) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === name);
 export function setupGoals(db) {
   db.exec(GOALS_SCHEMA);
+  if (!hasColumn(db, 'goals', 'aim')) db.exec("ALTER TABLE goals ADD COLUMN aim TEXT NOT NULL DEFAULT ''");
   for (const t of ['tasks', 'task_types']) if (!hasColumn(db, t, 'goal_id')) db.exec(`ALTER TABLE ${t} ADD COLUMN goal_id INTEGER`);
   // When a goal reached its target (hit_at) and when it was marked met (met_at), kept as they happen so
   // the page and the Overview's wins can say when. Goals already at their target when this was added
@@ -108,9 +113,10 @@ const text = (a, have, k) => {
   return k === 'title' || k === 'name' ? t : String(v);
 };
 
-// How far a goal has come, 0..1, or null when it can't be told (no target or no current figure).
+// How far a goal has come, 0..1, or null when it can't be told (no target or no current figure) or
+// there is no way to go: a line to stay above or below is held or it isn't (goalState).
 export function progressOf(g) {
-  if (g.target == null || g.current == null) return null;
+  if (g.target == null || g.current == null || holdsLine(g)) return null;
   const from = g.baseline ?? 0;
   if (g.target === from) return g.current >= g.target ? 1 : 0;
   return Math.max(0, Math.min(1, (g.current - from) / (g.target - from)));
@@ -125,20 +131,30 @@ export function directionOf(g) {
   return g.target > from ? 'up' : g.target < from ? 'down' : 'flat';
 }
 
-// Whether a goal has reached its target, in its own direction. A goal coming down to a figure above
-// zero is never counted: its figures can't tell "cut to 60%" from "hold cash above £15k" (a floor that
-// starts above its target), and a floor dropping through its target must not look like a win. Coming
-// down to zero (repay, no missed days) can only mean getting there.
+// Where a goal that is a line to stay above or below stands: 'on track' while its figure holds the line,
+// 'behind' when it doesn't, 'missed' once its date has passed with the line broken. null for any other
+// goal, and with no figure yet.
+export function goalState(g, nowMs = now()) {
+  if (!holdsLine(g) || g.target == null || g.current == null) return null;
+  if (g.aim === 'stay_above' ? g.current >= g.target : g.current <= g.target) return 'on track';
+  return g.due_on && g.due_on < localeDate(nowMs, 'en-CA', { timeZone: appClock.zone }) ? 'missed' : 'behind';
+}
+
+// Whether a goal has reached its target, in its own direction. A line to hold is never hit: it is won
+// when its date comes and it is marked met. A goal coming down to a figure other than zero counts only
+// when its aim says it is one to reach: without that its figures can't tell "cut to 60%" from "hold cash
+// above £15k" (a floor that starts above its target), and a floor dropping through its target must not
+// look like a win. Coming down to zero (repay a loan) can only mean getting there.
 export function goalHit(g) {
-  if (g?.target == null || g.current == null) return false;
+  if (g?.target == null || g.current == null || holdsLine(g)) return false;
   const dir = directionOf(g);
   if (dir === 'up') return g.current >= g.target;
-  if (dir === 'down') return g.target <= 0 && g.current <= g.target;
+  if (dir === 'down') return (g.target <= 0 || g.aim === 'reach') && g.current <= g.target;
   return g.target > 0 ? g.current >= g.target : g.current <= g.target;
 }
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
-const goalRow = (g) => (g ? { id: g.id, horizon: g.horizon, horizon_label: HORIZON_LABELS[g.horizon], title: g.title, measure: g.measure, unit: g.unit, baseline: g.baseline, baseline_source: g.baseline_source, target: g.target, current: g.current, current_at: iso(g.current_at), source: g.source, due_on: g.due_on, part_of: g.parent_id, status: g.status, basis: g.basis, progress: progressOf(g), hit: goalHit(g), hit_at: goalHit(g) ? iso(g.hit_at) : null, met_at: g.status === 'met' ? iso(g.met_at) : null } : null);
+const goalRow = (g) => (g ? { id: g.id, horizon: g.horizon, horizon_label: HORIZON_LABELS[g.horizon], title: g.title, measure: g.measure, unit: g.unit, baseline: g.baseline, baseline_source: g.baseline_source, target: g.target, current: g.current, current_at: iso(g.current_at), source: g.source, due_on: g.due_on, part_of: g.parent_id, status: g.status, basis: g.basis, aim: g.aim || null, state: goalState(g), progress: progressOf(g), hit: goalHit(g), hit_at: goalHit(g) ? iso(g.hit_at) : null, met_at: g.status === 'met' ? iso(g.met_at) : null } : null);
 
 export const getGoal = (db, id) => goalRow(db.prepare('SELECT * FROM goals WHERE id = ?').get(id));
 
@@ -171,7 +187,7 @@ export const sameMeasure = (a, b) => [...unitWords(a)].some((w) => unitWords(b).
 // sign of which way it should go; a number with no such goal, one that should fall (borrowing paid down
 // to 0) or a target of 0 or less gets no bar, so nothing reads as progress that isn't.
 export function scoreCountsUp(s, goal) {
-  return !!goal && s.target != null && s.target > 0 && directionOf(goal) === 'up' && sameMeasure(s.unit, goal.unit);
+  return !!goal && !holdsLine(goal) && s.target != null && s.target > 0 && directionOf(goal) === 'up' && sameMeasure(s.unit, goal.unit);
 }
 // How far a count-up number is towards its target (from zero), 0..1; null when it isn't one.
 export function scoreProgress(s, goal) {
@@ -217,20 +233,27 @@ export function goalSet(db, brandId, a) {
     due_on: day(a.due_on, 'due_on') !== undefined ? day(a.due_on, 'due_on') : have?.due_on ?? null,
     status: a.status ?? have?.status ?? 'active',
     basis: text(a, have, 'basis'),
+    aim: a.aim === undefined ? have?.aim ?? '' : a.aim ?? '',
   };
+  if (v.aim && !GOAL_AIMS.includes(v.aim)) throw new Error(`aim must be one of ${GOAL_AIMS.join(', ')}. Nothing was saved.`);
+  if (holdsLine(v) && v.target == null) throw new Error(`aim ${v.aim} needs a target: the line to hold, e.g. 15000. Nothing was saved.`);
+  // A target below the start is read two opposite ways (a floor to keep above, a figure to come down to),
+  // so whoever sets those figures says which. A goal saved without it still takes a new current figure.
+  const setsFigures = !have || v.baseline !== have.baseline || v.target !== have.target || (a.aim !== undefined && v.aim !== have.aim);
+  if (!v.aim && setsFigures && v.target !== 0 && directionOf(v) === 'down') throw new Error(`The target (${v.target}) is below where it starts (${v.baseline ?? 0}), so say which it is with aim: "stay_above" when the figure must not fall under it (hold cash above £15k), "stay_below" when it must not go over it, "reach" when it should come down to it (cut a share to 60%). Nothing was saved. Send it again with aim.`);
   const currentAt = a.current !== undefined ? at : have?.current_at ?? null;
   // Reached now: kept from when it was first reached while it stays reached; a goal that falls back
   // short loses it, and gets a new one when it is reached again.
   const hitAt = goalHit({ ...v, horizon }) ? (have?.hit_at != null && goalHit(have) ? have.hit_at : at) : null;
   const metAt = v.status === 'met' ? (have?.status === 'met' && have.met_at != null ? have.met_at : at) : null;
   if (have) {
-    db.prepare('UPDATE goals SET horizon = ?, title = ?, measure = ?, unit = ?, baseline = ?, baseline_source = ?, target = ?, current = ?, current_at = ?, source = ?, due_on = ?, parent_id = ?, status = ?, basis = ?, hit_at = ?, met_at = ?, updated_at = ? WHERE id = ?')
-      .run(horizon, v.title, v.measure, v.unit, v.baseline, v.baseline_source, v.target, v.current, currentAt, v.source, v.due_on, parent, v.status, v.basis, hitAt, metAt, at, have.id);
+    db.prepare('UPDATE goals SET horizon = ?, title = ?, measure = ?, unit = ?, baseline = ?, baseline_source = ?, target = ?, current = ?, current_at = ?, source = ?, due_on = ?, parent_id = ?, status = ?, basis = ?, aim = ?, hit_at = ?, met_at = ?, updated_at = ? WHERE id = ?')
+      .run(horizon, v.title, v.measure, v.unit, v.baseline, v.baseline_source, v.target, v.current, currentAt, v.source, v.due_on, parent, v.status, v.basis, v.aim, hitAt, metAt, at, have.id);
     return getGoal(db, have.id);
   }
   const pos = db.prepare('SELECT COALESCE(MAX(pos), 0) + 1 AS p FROM goals WHERE brand_id = ? AND horizon = ?').get(brandId, horizon).p;
-  const id = db.prepare('INSERT INTO goals (brand_id, horizon, title, measure, unit, baseline, baseline_source, target, current, current_at, source, due_on, parent_id, status, basis, hit_at, met_at, pos, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(brandId, horizon, v.title, v.measure, v.unit, v.baseline, v.baseline_source, v.target, v.current, currentAt, v.source, v.due_on, parent, v.status, v.basis, hitAt, metAt, pos, at, at).lastInsertRowid;
+  const id = db.prepare('INSERT INTO goals (brand_id, horizon, title, measure, unit, baseline, baseline_source, target, current, current_at, source, due_on, parent_id, status, basis, aim, hit_at, met_at, pos, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(brandId, horizon, v.title, v.measure, v.unit, v.baseline, v.baseline_source, v.target, v.current, currentAt, v.source, v.due_on, parent, v.status, v.basis, v.aim, hitAt, metAt, pos, at, at).lastInsertRowid;
   return getGoal(db, Number(id));
 }
 
@@ -297,4 +320,4 @@ export function unlinkedWork(db, brandId) {
 
 const fmt = (n, unit) => (n == null ? '?' : `${Number(n).toLocaleString('en-GB')}${unit ? ` ${unit}` : ''}`);
 // One goal as a line for run instructions and tool answers.
-export const goalLine = (g) => `${g.id}: ${g.title}${g.target != null ? ` (target ${fmt(g.target, g.unit)}${g.due_on ? ` by ${g.due_on}` : ''}; now ${fmt(g.current ?? g.baseline, g.unit)})` : g.due_on ? ` (by ${g.due_on})` : ''}`;
+export const goalLine = (g) => `${g.id}: ${g.title}${g.target != null ? ` (${holdsLine(g) ? `stay at or ${g.aim === 'stay_above' ? 'above' : 'below'}` : 'target'} ${fmt(g.target, g.unit)}${g.due_on ? ` by ${g.due_on}` : ''}; now ${fmt(g.current ?? g.baseline, g.unit)}${goalState(g) ? `, ${goalState(g)}` : ''})` : g.due_on ? ` (by ${g.due_on})` : ''}`;
