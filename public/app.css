@@ -1281,7 +1281,7 @@ body.viewing .fbt-tab { display: none !important; }
 .usage > summary::-webkit-details-marker { display: none; }
 .usage > summary:hover { background: var(--line-2); }
 .usage .usage-n { font-weight: 600; color: var(--ink-2); }
-.usage .usage-k { margin-left: 0.15em; }
+.usage .usage-k { margin-left: 0.4em; }
 .usage .usage-sep { margin: 0 0.15em; }
 .usage .k-short { display: none; }
 .usage .usage-l { overflow: hidden; text-overflow: ellipsis; }
