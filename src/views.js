@@ -1,4 +1,4 @@
-import { signInRows, waitingRows } from './gatedroutes.js';
+import { signInRows, skillRows, waitingRows } from './gatedroutes.js';
 import { addButton, addTaskRow, moreButton, sideWorkspace } from './manageviews.js';
 import { cookieName } from './cookies.js';
 import { workspaceIcon, workspaceColour } from './workspaces.js';
@@ -2738,7 +2738,7 @@ export function generalPage({ clock: c, zones, memberGb = '2' }) {
 }
 // Keys the agent asked for on this task (keyasks.js): each opens its own secure page. The value is
 // typed there, never in the message box.
-const gatedRow = (t) => (t.status === 'done' ? '' : waitingRows(t.gated) + signInRows(t.signIns));
+const gatedRow = (t) => (t.status === 'done' ? '' : waitingRows(t.gated) + signInRows(t.signIns) + skillRows(t.skillDrafts));
 function keyAskRow(t) {
   const ks = t.status === 'done' ? [] : t.key_asks || [];
   if (!ks.length) return '';

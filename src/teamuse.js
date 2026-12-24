@@ -75,7 +75,8 @@ export function getSkill(db, who, { name, team: t = null }) {
 }
 // Where a run may save: its task's own team, and only when everyone who will read the skill can read the
 // task it was learned on (so nothing private, or shared with fewer people, is taught to the whole team).
-function saveTo(db, { uid = null, at = null, agent = null }, named) {
+// checked: a person looks at it before it is saved, so it goes here even where the agent keeps its own skills.
+function saveTo(db, { uid = null, at = null, agent = null }, named, checked = false) {
   if (!teamsOn(db)) throw bad('Workspace skills need workspace access, and it is not switched on.');
   if (uid == null) {
     const b = db.prepare('SELECT b.id FROM brands b JOIN teams t ON t.brand_id = b.id WHERE b.name = ? COLLATE NOCASE OR b.key = ? COLLATE NOCASE').get(line(named), line(named));
@@ -84,20 +85,24 @@ function saveTo(db, { uid = null, at = null, agent = null }, named) {
   }
   const id = teachesTeam(db, uid, at);
   if (id == null) throw bad('This work is read by fewer people than the workspace, so what was learned on it can\'t be saved as a workspace skill.', 403);
-  if (learnsItself(db, agent || mainAgent(db), id)) throw bad('Save this in your own skills (skill_manage): this workspace\'s work is open to everyone you work for.', 409);
+  if (!checked && learnsItself(db, agent || mainAgent(db), id)) throw bad('Save this in your own skills (skill_manage): this workspace\'s work is open to everyone you work for.', 409);
   const its = agent ? agentWorkspaces(db, agent) : null;
   if (its && !its.has(id)) throw bad('That workspace is not one of yours.', 403);
   return id;
 }
 const keepPast = (db, s) => db.prepare('INSERT INTO team_skill_past (brand_id, name, about, body, from_ref, ended_at) VALUES (?, ?, ?, ?, ?, ?)').run(s.brand_id, s.name, s.about, s.body, s.from_ref, Date.now());
-export function saveSkill(db, who, { name, about, body, team: named = null }) {
+// The checked words of a skill and the team it would go in: { id, name, about, body }.
+export function skillPlace(db, who, { name, about, body, team: named = null }, checked = false) {
   const n = line(name);
   const a = line(about);
   const text = String(body ?? '').trim();
   if (!n || n.length > SKILL_NAME_MAX) throw bad(`name is ${SKILL_NAME_MAX} characters at most.`);
   if (!a || a.length > SKILL_ABOUT_MAX) throw bad(`about is one line on when to use it, ${SKILL_ABOUT_MAX} characters at most.`);
   if (!text || text.length > SKILL_BODY_MAX) throw bad(`body is the steps, ${SKILL_BODY_MAX} characters at most.`);
-  const id = saveTo(db, who, named);
+  return { id: saveTo(db, who, named, checked), name: n, about: a, body: text };
+}
+export function saveSkill(db, who, given) {
+  const { id, name: n, about: a, body: text } = skillPlace(db, who, given);
   const ref = typeof who.at === 'number' ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(who.at)?.ref || '' : '';
   return db.transaction(() => {
     const old = db.prepare('SELECT * FROM team_skills WHERE brand_id = ? AND name = ?').get(id, n);

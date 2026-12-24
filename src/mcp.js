@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import * as z from 'zod/v4';
 import { names } from './names.js';
 import { HOME_BRAND_RULE, isRoutineSource, NEEDS_MAX, openQuestionRule, OWN_WORKER_RULE, SETTLED_MAX, WAITING_ON_MAX, DONE_EXCEPT_MAX } from './tasks.js';
-import { brandAliases, brandTag, defaultBrand, findBrand, findTag, genericName, getTask, listTasks, SEARCH_MIN, normaliseStatus, parseTags, resolveTags, setTags, STATUSES, tagList, tagSet, TYPE_TAGS_SQL } from './db.js';
+import { brandAliases, brandTag, defaultBrand, findBrand, findTag, genericName, getTask, listTasks, SEARCH_MIN, normaliseStatus, parseTags, resolveTags, setTags, STATUSES, tagList, tagSet, TYPE_TAGS_SQL, getTaskById } from './db.js';
 import { fromAskBox, inAppChatVia, sameQuestion } from './chatcards.js';
 import { keepPersonSet, personSet } from './personset.js';
 import { fileType, findProject, listProjects, projectDate, projectOf, projectSet, splitTagNames } from './projects.js';
@@ -269,7 +269,7 @@ const holdOnly = (r) => {
 // tools for everybody for a while after a few (Hermes pauses a server after three).
 const said = (e) => ({ content: [{ type: 'text', text: JSON.stringify({ refused: e.message }, null, 2) }] });
 
-function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, hasBrowser = () => false, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
+function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, hasBrowser = () => false, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
   const server = new McpServer({ name: 'techteamup', version: '1.0.0' }, { instructions: filingRule() });
   // A limited agent's key (agentscope.js): only its tools are here, each checked against its
   // workspaces before it runs, whatever run key or arguments come with the call.
@@ -703,8 +703,18 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     }, wrap('team_skill_get', asked((a, who) => getSkill(db, who, a))));
     server.registerTool('team_skill_save', {
       description: "Save how a job is done as a skill of this task's own workspace, or change one (same name; what it said before is kept). Use this, not your own skill files, for anything the people here would want done the same way next time. Everyone in the workspace can read it, so it can't be saved from a private task. Write steps that hold next time, never this job's own names, figures or passwords.",
-      inputSchema: { name: z.string().describe(`${SKILL_NAME_MAX} characters at most`), about: z.string().describe(`One line on when to use it, ${SKILL_ABOUT_MAX} characters at most`), body: z.string().describe('The steps'), team: z.string().optional().describe('Only for work with no run key: the workspace it is for') },
-    }, wrap('team_skill_save', asked((a, who) => saveSkill(db, who, a))));
+      inputSchema: { name: z.string().describe(`${SKILL_NAME_MAX} characters at most`), about: z.string().describe(`One line on when to use it, ${SKILL_ABOUT_MAX} characters at most`), body: z.string().describe('The steps'), team: z.string().optional().describe('Only for work with no run key: the workspace it is for'), files: z.array(z.string()).optional().describe('Files the job needs each time (a template, a script, a layout): their ids, already on this task. Left out for a skill that has files, they stay') },
+    }, wrap('team_skill_save', asked((a, who) => {
+      if (!skillFiles) {
+        if (a.files?.length) return { refused: 'Skills can\'t carry files here.' };
+        return saveSkill(db, who, a);
+      }
+      const r = skillFiles.save(who, a);
+      if (!r.waiting) return r;
+      const t = getTaskById(db, r.taskId);
+      if (['working', 'needs_you'].includes(t.status)) tasks.update(t.ref, { status: 'needs_you', needs: `Check the skill "${r.name}" and its files`, context: 'Press Check it on this task to read the steps and open each file. Nothing is saved until you say so.', system: true });
+      return { saved: false, next: 'Not saved yet: someone in the workspace checks it first, from a button on the task. Send only a summary with task_update (no status, needs, context, options or action), say in your reply what the skill does and what each file is for, then end your turn.' };
+    })));
   }
 
   // Keys go to the agent that asks: an added agent's own settings, else the main agent's.
@@ -1155,7 +1165,7 @@ export function legacyCall(db, msg) {
 
 // Stateless Streamable-HTTP MCP endpoint: one server + transport per request.
 // agentOfKey: an added agent's own key -> its id (agentkeys.js); its calls are then that agent's (caller).
-export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, hasBrowser = () => false, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
+export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, hasBrowser = () => false, skillFiles = null, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
   log = logger;
   errorLog = errors;
   return async (req, res) => {
@@ -1179,7 +1189,7 @@ export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, 
     // Answered: this agent can reach us (heard.js). A run's own key says nothing about the agent's.
     if (!bearerScope) res.on('finish', () => res.statusCode < 400 && noteHeard(db, caller ?? mainAgent(db)?.id));
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
-    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, gate, signIns, hasBrowser, repeats, errors, adapter, bearerScope, caller });
+    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, gate, signIns, hasBrowser, skillFiles, repeats, errors, adapter, bearerScope, caller });
     const limited = limitedCaller(db, { caller, scope: bearerScope });
     const server = limited ? withProjectScope(agentWorkspaces(db, limited), make, { brands: true }) : make();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

@@ -23,7 +23,7 @@ import { labelSends, sendNote, sendsFor } from './sends.js';
 import { runKey } from './runscope.js';
 import { askPlace, asksWho, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
 import { filed, forgotten, listConnections, mayLearn, mayUse, memoryFor, workOf, removeSkill, sawConnections, setConnection } from './teamuse.js';
-import { askTeam, askTeams, connectionsCard, lockedPage, personTeams, seesBit, teamsPage } from './teamsviews.js';
+import { askTeam, askTeams, connectionsCard, lockedPage, personTeams, seesBit, skillCheckPage, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
 import { createHelp, DEFAULT_RELAY, wantsPrivate } from './help.js';
 import { checkRuns, createWorkers } from './workers.js';
@@ -40,6 +40,7 @@ import { createKeyAsks } from './keyasks.js';
 import { createGate, KINDS as GATED_KINDS, recordFile } from './gated.js';
 import { createSignInAsks } from './signinasks.js';
 import { firstSteps, hideFirstSteps, setupFirstSteps } from './firststeps.js';
+import { createSkillFiles } from './skillfiles.js';
 import { createSecondStep } from './secondstep.js';
 import { gatedRoutes, money } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
@@ -353,6 +354,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // With teams on, someone who only runs the settings is not an owner: they approve nothing and set none of this.
   const gateOwner = (u) => isAdmin(u) && (!teamsOn(db) || companyOwner(db, u.id));
   const signIns = createSignInAsks({ db });
+  const skillFiles = files?.dir ? createSkillFiles({ db, dir: files.dir, files }) : null;
   const gate = createGate({ db, box: gBox, isOwner: gateOwner, person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, log });
   const mainAccounts = aiAccounts || createAiAccounts({ command: null, log });
   urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
@@ -586,7 +588,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
-    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/done)?$/], ['POST', /^\/second-step$/],
+    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/done)?$/], ['POST', /^\/second-step$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
@@ -822,7 +824,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, gate, signIns, hasBrowser: (k) => browsers.has(k), repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, gate, signIns, hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
   // The guard in an agent asks before each use of a connected account (teamuse.js mayUse), with the key it
   // already has for the tools above. Anything but a clear yes is a no there.
   app.post('/api/agent/may', express.json({ limit: '16kb' }), (req, res) => {
@@ -876,18 +878,23 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const w = workOf(db, agent, sid);
     const askId = w && typeof w.at === 'number' ? null : db.prepare('SELECT id FROM asks WHERE session_id = ? ORDER BY started DESC LIMIT 1').get(sid)?.id ?? null;
     if (!w || (typeof w.at !== 'number' && askId == null)) return void res.status(404).json({ error: 'This conversation has no task, so it has no files.' });
-    return { agent, taskId: typeof w.at === 'number' ? w.at : null, askId };
+    return { agent, uid: w.uid, at: w.at, taskId: typeof w.at === 'number' ? w.at : null, askId };
   };
   const boxFiles = (w) => (w.taskId != null
     ? db.prepare("SELECT * FROM files WHERE source = 'upload' AND task_id = ? ORDER BY created_at, rowid").all(w.taskId)
     : filesOfAsk(w.askId).map((id) => files.row(id)).filter((f) => f?.source === 'upload'));
+  // Its team skills' files come first, so a name both have means the task's own.
+  const boxSkills = (w) => skillFiles?.readable({ uid: w.uid, at: w.at, agent: null }) || [];
   app.get('/api/agent/files', (req, res) => {
     const w = boxWork(req, res);
-    if (w) res.set('Cache-Control', 'no-store').json({ files: boxFiles(w).map((f) => ({ id: f.id, name: f.name, size: f.size, mime: f.mime })) });
+    if (w) res.set('Cache-Control', 'no-store').json({ files: [...boxSkills(w).map((f) => ({ id: f.id, name: f.name, size: f.size, skill: f.skill })), ...boxFiles(w).map((f) => ({ id: f.id, name: f.name, size: f.size, mime: f.mime }))] });
   });
   app.get('/api/agent/files/:id', (req, res) => {
     const w = boxWork(req, res);
     if (!w) return;
+    const k = boxSkills(w).find((x) => x.id === req.params.id);
+    const kept = k && skillFiles.read(k);
+    if (kept) return res.type('application/octet-stream').set('Cache-Control', 'no-store').send(kept);
     const f = boxFiles(w).find((x) => x.id === req.params.id);
     if (!f) return res.status(404).json({ error: 'No such file on this task.' });
     sendFrom(res.type('application/octet-stream').set('Cache-Control', 'no-store'), f.cached || f.path, { cacheControl: false });
@@ -1962,6 +1969,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
     task.signIns = signIns.openOn(task.id);
+    task.skillDrafts = skillFiles?.openOn(task.id) || [];
     task.repeats_html = repeatsHtml(task);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
     return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
@@ -3470,8 +3478,40 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     }, req.user.id);
     return '/admin/teams';
   }));
+  // A skill with files, checked by someone in its team before it is saved (skillfiles.js).
+  const skillPage = (req, res, d, error = '', status = 200) => page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Check a skill', page: 'wide', active: 'inbox', wide: skillCheckPage({ d, files: skillFiles.shown(d), seal: skillFiles.seal(d), task: getTaskById(db, d.task_id), who: d.ended_by ? someone(d.ended_by) : '', assistant: names.assistant, error }) });
+  const skillDraft = (req) => {
+    const d = skillFiles?.draft(req.params.id);
+    return skillFiles?.mayCheck(req.user, d) ? d : null;
+  };
+  app.get('/skill-check/:id', (req, res) => {
+    const d = skillDraft(req);
+    return d ? skillPage(req, res, d) : refuse(req, res, 'Not found.', 404);
+  });
+  app.get('/skill-check/:id/file/:file', (req, res) => {
+    const d = skillDraft(req);
+    const f = d && skillFiles.shown(d).find((x) => x.id === req.params.file && x.ok);
+    if (!f) return refuse(req, res, 'Not found.', 404);
+    res.set({ 'Cache-Control': 'no-store', 'Content-Security-Policy': 'sandbox', 'X-Content-Type-Options': 'nosniff' }).attachment(f.name).type('application/octet-stream').send(skillFiles.read(f));
+  });
+  app.post('/skill-check/:id', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
+    const d = skillDraft(req);
+    if (!d) return refuse(req, res, 'Not found.', 404);
+    if (!['yes', 'no'].includes(req.body?.answer)) return skillPage(req, res, d, 'Choose one of the buttons.', 400);
+    try {
+      skillFiles.answer(req.user, d.id, req.body.answer === 'yes', String(req.body.seal || ''));
+    } catch (e) {
+      if (!e.status) throw e;
+      return skillPage(req, res, skillFiles.draft(d.id), e.message, e.status);
+    }
+    const t = getTaskById(db, d.task_id);
+    if (t?.status === 'needs_you' && !gate.waiting(t.id).length && !signIns.openOn(t.id).length) tasks.update(t.ref, { status: 'working', system: true });
+    Promise.resolve(tasks.note(t.ref, `${someone(req.user.id)} ${req.body.answer === 'yes' ? `checked the skill "${d.name}" and its files, and saved it.` : `looked at the skill "${d.name}" and said not to save it. Don't offer it again unless they ask.`}`, { source: 'Skills', act: true })).catch((e) => log.error(`skill note: ${e.message}`));
+    res.redirect(303, `/t/${t.ref}`);
+  });
   app.post('/admin/teams/skills/:id/remove', teamForms, (req, res) => teamForm(req, res, () => {
     const was = removeSkill(db, Number(req.params.id), req.user.id);
+    skillFiles?.removed(was.brand_id, was.name);
     return `/admin/teams?team=${was.brand_id}&removed=1#team`;
   }));
   app.post('/admin/agents/:id/connection-use', teamForms, (req, res) => {
