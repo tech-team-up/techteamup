@@ -224,6 +224,8 @@ export function appNudge(content) {
   if (/^This session is being continued from a previous conversation/.test(s)) return 'Picked up after a long conversation';
   // A handover: who handed it, from whom, to which agent (read by position, no backtracking).
   const handed = handoverLabel(s);
+  const job = /^Repeating job \d+ \(([^)]{1,120})\)\./.exec(s);
+  if (job) return `Repeating job started: ${job[1][0].toLowerCase()}${job[1].slice(1)}`;
   if (handed) return handed;
   // Any other prompt the app wrote for the assistant: machine instructions, never the owner's words.
   if (/^\s*\[TechTeamUp\]/.test(String(content || ''))) return 'Automatic check';

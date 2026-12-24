@@ -1386,6 +1386,38 @@ body.viewing .fbt-tab { display: none !important; }
 .live-browser .lb-type .lb-hint { flex-basis: 100%; order: 1; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
 @media (hover: hover) and (pointer: fine) { .live-browser .lb-type { display: none; } }
 /* Standing approvals: what is approved without asking again, with its Stop. */
+/* A job that repeats on this task: one quiet line, opened for its words and its owner's buttons. */
+.repeat { margin: 0 0 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); min-width: 0; }
+.repeat > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.repeat > summary::-webkit-details-marker, .rep-edit > summary::-webkit-details-marker { display: none; }
+.repeat > summary svg { flex: none; width: 17px; height: 17px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.repeat > summary .chev { margin-left: auto; width: 15px; height: 15px; }
+.repeat[open] > summary .chev { transform: rotate(90deg); }
+.rep-when-w { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.rep-when-w b, .rep-next { display: block; }
+.rep-next { color: var(--muted); font-size: 14px; }
+.repeat.off .rep-when-w b { color: var(--muted); font-weight: 600; }
+.rep-body { padding: 0 12px 12px; }
+.rep-what { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rep-acts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 10px; }
+.rep-acts .btn { min-height: 44px; }
+.rep-edit > summary { display: inline-flex; align-items: center; cursor: pointer; list-style: none; }
+.rep-edit[open] { flex: 1 1 100%; order: 9; }
+.rep-form { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; margin-top: 12px; }
+.rep-form > .set-field, .rep-when, .rep-days { width: 100%; }
+.rep-form .set-field input, .rep-form .set-field select, .rep-form .set-field textarea { width: 100%; min-width: 0; }
+.rep-when { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 12px; }
+.rep-form .f-hour, .rep-form .f-month, .rep-form .f-once, .rep-form .f-week { display: none; }
+.rep-form:has(option[value=hour]:checked) .f-hour, .rep-form:has(option[value=month]:checked) .f-month, .rep-form:has(option[value=once]:checked) .f-once { display: flex; }
+.rep-form:has(option[value=hour]:checked) .f-time { display: none; }
+.rep-form:has(option[value=week]:checked) .f-week { display: grid; }
+.rep-days { grid-template-columns: repeat(7, minmax(0, 60px)); gap: 5px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.rep-days legend { margin-bottom: 6px; padding: 0; font-weight: 600; font-size: 14px; }
+.rep-days label { cursor: pointer; }
+.rep-days input { position: absolute; opacity: 0; }
+.rep-days span { display: grid; place-items: center; min-height: 44px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 14px; }
+.rep-days input:checked + span { border-color: var(--ink); background: var(--ink); color: var(--bg); }
+.rep-days input:focus-visible + span { outline: 2px solid var(--link); outline-offset: 2px; }
 .grant-row { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 12px; min-width: 0; }
 .grant-text { display: flex; align-items: flex-start; gap: 6px; flex: 1 1 auto; min-width: 0; padding-top: 8px; color: var(--muted); font-weight: 600; line-height: 1.35; }
 .grant-text svg { margin-top: 1px; }

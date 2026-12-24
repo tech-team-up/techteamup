@@ -759,7 +759,7 @@ Held asks appear above the Ask box on any device. Held task messages appear bene
 
 ### Persistence and delivery
 
-`src/later.js` owns the SQLite `later` table and a 15-second due check. Nothing is filed or started before a message is due. An overdue item is delivered on startup after downtime. Asks use the normal intake, so real work is filed/started then and quick questions become tasks like any other. Task messages use the same message acceptance path as Send now, including queueing while a run is busy.
+`src/later.js` owns the SQLite `later` table and a 15-second due check. Nothing is filed or started before a message is due. An overdue item is delivered on startup after downtime. It goes as its writer's words with the access they have then: someone who isn't the task's owner never answers its card, and one whose writer can't see the task any more isn't sent. Only its writer lists, changes or sends it. Asks use the normal intake, so real work is filed/started then and quick questions become tasks like any other. Task messages use the same message acceptance path as Send now, including queueing while a run is busy.
 
 A pending row is claimed synchronously before delivery. An ask's deterministic ID prevents a second intake after a crash. Task acceptance commits a `message_receipts` row atomically with the question answer or queued message; recovery retries with the same receipt. Unrelated task changes are never taken as proof of delivery. Failed deliveries retain their text and report the error in the UI.
 
@@ -770,6 +770,20 @@ The routes require a signed-in user and the same-origin checks. No separate serv
 - `test/later.test.js`: winter and summer time, times skipped or repeated at a clock change, persistence through database reopen, no early task/ask creation, edit/cancel, overlapping ticks, ask crash window, task acceptance crash windows, attachments and unchanged immediate delivery.
 - `test/later-browser.test.js`: actual Ask and task forms on desktop and phone, with the browser in a different time zone (America/New_York) from the install. Schedule, edit words/time, cancel, kill/restart the app, automatic due delivery, and normal Send. Screenshots via `SHOTS_DIR`.
 - `npm run check` must pass.
+
+## Jobs that repeat
+
+Off unless `REPEATING_JOBS=on`. Someone asks in a task for work every morning, every Monday or once on a date; the agent sets it up with `task_repeat`, and it shows at the top of the task with its next run, Run now, Change and Stop. `src/repeats.js` keeps the timetable (`repeats` table, a look every 15 seconds) and, when one is due, starts an ordinary turn of that task (kind `repeat`, `startRepeat` in `src/tasks.js`). It goes to whichever agent works the task.
+
+Why not the agent's own scheduler: a job there has no task, person or team behind it, so nothing that limits a task limits it. The team guard refuses those tools and names `task_repeat` instead. An install whose agent has its own scheduler still shows those jobs as routines.
+
+- **Whose access.** A repeating job is always its task's owner's. Any turn that can follow one (a carry-on, a helper's results, a nudge) runs with the owner's access, so tying the job to the owner is what keeps every one of them inside it. A colleague's turn on the task can't set one up, and neither can another task's turn or one nobody is behind (`unattended`: started by the timetable, or on a task such a turn made, until a person writes there). Those may only stop one, and they can't change a task's owner, worker or watchers or pass words on as a person's, since the turns after that would go on with no one asking or with someone else's access.
+- **When it stops.** `repeatBlock` is asked on every look and again just before the turn goes, after any wait in line: the person still has a login, still owns the task, can still start work in its team and use its agent. Otherwise it is stopped for good with the reason on the task. If one of its turns is what the task is doing, the task is paused, so whoever has the task now never carries it on. Only its owner starts it again, with their own access. `mayUse` refuses a team's accounts to a turn whose person has left the team.
+- **Approvals.** The turn's words say nobody has just written. It waits while the task is on Needs you, so it answers no question, and anything that needs a tap (gated.js) needs a new one each run.
+- **Once per time.** A due job waits for the task to be free, and times that come round meanwhile are one run. The app being down is the same. A paused or put away task misses its times. `sent_at` marks one handed to the task service until a turn is on record; one that gave way to the person's own message, or was lost before it started, is due again.
+- **Memory.** The turn's author is the app, so what it is told to do isn't filed as something the person said.
+
+`test/repeats.test.js` tries each way round this.
 
 ## Voice call fallback model
 

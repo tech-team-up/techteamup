@@ -1,3 +1,4 @@
+import { DAYS, EVERY, madeUnattended, unattended } from './repeats.js';
 import { withTests } from './testview.js';
 import { WORKSPACE_ICONS, WORKSPACE_COLOURS } from './workspaces.js';
 import { MAX_WAIT_S } from './urgent.js';
@@ -31,6 +32,7 @@ const ok = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v, null, 2) 
 const fail = (e) => ({ isError: true, content: [{ type: 'text', text: e.message || String(e) }] });
 let log = console;
 let errorLog = null;
+const limit = (message) => Object.assign(new Error(message), { answer: true });
 // The calls that name no task log what they were asked: a freeze during one then names the
 // call, not just "mcp task_list".
 const LOG_ARGS = new Set(['task_list']);
@@ -42,7 +44,8 @@ const wrap = (name, fn) => async (args, extra) => {
     log.log(`mcp ${name} ${what}`.trim());
     return r;
   } catch (e) {
-    log.log(`mcp ${name} error: ${e.message}`);
+    log.log(`mcp ${name} ${e.answer ? 'refused' : 'error'}: ${e.message}`);
+    if (e.answer) return said(e); // a limit that was meant, not a fault
     // A refused or failed tool call: the assistant hit a rule or a fault in the app.
     errorLog?.record({ source: 'server', kind: 'mcp', message: `${name}: ${e.message}`, stack: e.stack, where: `mcp ${name}`, ref: args?.ref, detail: { tool: name, args: JSON.stringify(args ?? {}).slice(0, 1500) } });
     return fail(e);
@@ -180,7 +183,7 @@ const typeTags = (db, typeId) => parseTags(db.prepare(`SELECT ${TYPE_TAGS_SQL} A
 // Tools a member's run never uses: they act on the whole account (an admin's in the app).
 export const ACCOUNT_TOOLS = new Set(['estimates_report', 'tag_set', 'work_hold', 'task_review_open', 'feedback_list', 'feedback_mark_reviewed', 'errors_list', 'errors_mark', 'task_type_set', 'projects_list', 'project_set', 'project_date', 'strategy_get', 'strategy_set', 'rule_set', 'goal_set', 'scorecard_set', 'processes_list', 'process_set', 'process_link', 'process_run']);
 // Tools on one task (ref): only one the member can see.
-const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'key_request', 'action_request']);
+const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'key_request', 'action_request', 'task_repeat']);
 const RUN_ARG = z.string().optional().describe('The run key, when this run\'s rules give one: pass it on every call of that run.');
 
 // Where a run is, for the teams rule: its task, or the place chosen for the ask it is filing.
@@ -266,7 +269,7 @@ const holdOnly = (r) => {
 // tools for everybody for a while after a few (Hermes pauses a server after three).
 const said = (e) => ({ content: [{ type: 'text', text: JSON.stringify({ refused: e.message }, null, 2) }] });
 
-function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
+function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
   const server = new McpServer({ name: 'techteamup', version: '1.0.0' }, { instructions: filingRule() });
   // A limited agent's key (agentscope.js): only its tools are here, each checked against its
   // workspaces before it runs, whatever run key or arguments come with the call.
@@ -392,7 +395,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     // The goal is checked before anything is saved, so a wrong one never leaves a task behind.
     const b = findBrand(db, a.brand);
     const goalId = goal == null || goal === '' ? null : resolveGoal(db, b ? [b.id] : [], goal);
-    const r = await tasks.create({ ...a, caller });
+    const alone = extra?.scope?.taskId != null && unattended(db, extra.scope.taskId);
+    // Marked as the task is saved, before its first turn can do anything.
+    const r = await tasks.create({ ...a, caller, ...(alone ? { onSaved: (id) => madeUnattended(db, id) } : {}) });
     if (goalId != null && r?.ref) db.prepare('UPDATE tasks SET goal_id = ? WHERE ref = ?').run(goalId, r.ref);
     // Until a workspace has goals there is nothing to link to, so nothing is said about it.
     if (goalId == null && (a.test || !hasGoals(db, b ? [b.id] : []))) return r;
@@ -444,9 +449,11 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       add_watchers: tagsParam.optional().describe('People (names or emails) to add as watchers: told about it, may write on it, not responsible for it.'),
       remove_watchers: tagsParam.optional().describe('Watchers to take off.'),
     },
-  }, wrap('task_update', (a) => {
+  }, wrap('task_update', (a, extra) => {
     const { priority, goal, estimate_minutes, steps_done, steps_total, ...rest } = a;
     if (a.worker) noToolRunOnTest(a.ref); // a handover starts a turn with its brief
+    const from = extra?.scope?.taskId ?? getTask(db, a.ref)?.id;
+    if ((a.owner || a.worker || a.add_watchers?.length) && from != null && unattended(db, from)) throw limit('This turn was started by the timetable, with nobody asking just now, so it changes no task\'s owner, worker or watchers: say what you suggest in the result. Nothing was done.');
     const estimate = [estimate_minutes, steps_done, steps_total].some((x) => x != null);
     // Checked before anything else is saved, so a refused estimate leaves the whole update unapplied.
     if (estimate_minutes != null && !estimateOk(estimate_minutes)) throw new Error(estimateRefusal(estimate_minutes, names.owner));
@@ -526,6 +533,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     },
   }, wrap('task_message', async (a, extra) => {
     noToolRunOnTest(a.ref);
+    const from = extra?.scope?.taskId ?? null;
+    if (from != null && unattended(db, from)) throw limit('This turn was started by the timetable, so nobody has said anything to pass on: leave what you found with task_note. Nothing was done.');
     if (isRoutineSource(a.via)) return tasks.note(a.ref, a.text, { source: a.via });
     // Words from one of the app's own chats never answer a card: it is in front of the owner to tap.
     const target = getTask(db, a.ref);
@@ -558,6 +567,44 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       act: z.boolean().optional().describe('true only when the task\'s session must do something about it even though the task is Done or Ready for review (e.g. the customer asks for more). Progress reports never need it.'),
     },
   }, wrap('task_note', (a) => (noToolRunOnTest(a.ref), tasks.note(a.ref, a.text, { source: a.source, act: !!a.act }))));
+
+  if (repeats?.on) {
+    server.registerTool('task_repeat', {
+      description: `Work of a task that is done again and again (every morning, every Monday, every 3 hours), or once at a later time, because its owner asked. TechTeamUp keeps the timetable and starts a turn on the task each time, with the task's own access and approvals; anything that needs a person's yes still asks for it each time. Only what the task's owner asked for. ref alone lists what the task has. New: what, every, and when. Change: id with what is different. End it: id and stop true. In a run it works on that run's own task: for repeating work about something else, start a task for it. Then tell them in plain words when it will next run.`,
+      inputSchema: {
+        ref: z.string().describe('The task'),
+        what: z.string().optional().describe('What to do each time, in full, so it makes sense without the conversation'),
+        every: z.enum(EVERY).optional().describe('hour (with hours), day, weekday (Monday to Friday), week (with days), month (with day), or once (with date)'),
+        time: z.string().optional().describe(`HH:MM, ${appClock.label} time (all but hour)`),
+        days: z.array(z.enum(DAYS)).optional().describe('With week: which days'),
+        day: z.number().int().optional().describe('With month: the day of the month, 1 to 31 (a shorter month uses its last day)'),
+        hours: z.number().int().optional().describe('With hour: every how many hours, 1 to 24'),
+        date: z.string().optional().describe('With once: YYYY-MM-DD'),
+        id: z.number().int().optional().describe('One the task already has, to change or stop it'),
+        stop: z.boolean().optional().describe('With id: true ends it'),
+      },
+    }, wrap('task_repeat', (a, extra) => {
+      const t = getTask(db, a.ref);
+      if (!t) throw new Error(`No task ${a.ref}.`);
+      const { ref, id, stop, ...what } = a;
+      const list = () => ({ ref, repeats: repeats.forTask(t.id).map((r) => ({ id: r.id, what: r.what, when: r.when, status: r.status, ...(r.why ? { why: r.why } : {}), ...(r.next_words ? { next: r.next_words } : {}), ...(r.last_words ? { last: r.last_words } : {}) })) });
+      if (id == null && what.what == null && what.every == null) return list();
+      noToolRunOnTest(ref);
+      const scope = extra?.scope;
+      if (scope && scope.taskId !== t.id) throw limit('Set this up from the task it is for. Nothing was done.');
+      if (stop) {
+        if (id == null) throw new Error('Say which one (id). Nothing was done.');
+        repeats.stop(t, id, 'stopped when asked');
+        return list();
+      }
+      // A turn nobody is behind can end one, never start or change one: that takes its person's words.
+      if (unattended(db, t.id)) throw limit('This turn was started by the timetable, so it can stop a repeating job but not set up or change one: say what you suggest in the result, and the person can ask for it. Nothing was done.');
+      const who = scope ? scope.userId : ownerIdOf(db, t);
+      if (id == null) repeats.add(t, who, what);
+      else repeats.edit(t, who, id, what);
+      return list();
+    }));
+  }
 
   if (workers) {
     server.registerTool('worker_attach', {
@@ -1091,7 +1138,7 @@ export function legacyCall(db, msg) {
 
 // Stateless Streamable-HTTP MCP endpoint: one server + transport per request.
 // agentOfKey: an added agent's own key -> its id (agentkeys.js); its calls are then that agent's (caller).
-export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
+export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
   log = logger;
   errorLog = errors;
   return async (req, res) => {
@@ -1115,7 +1162,7 @@ export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, 
     // Answered: this agent can reach us (heard.js). A run's own key says nothing about the agent's.
     if (!bearerScope) res.on('finish', () => res.statusCode < 400 && noteHeard(db, caller ?? mainAgent(db)?.id));
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
-    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, gate, errors, adapter, bearerScope, caller });
+    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, gate, repeats, errors, adapter, bearerScope, caller });
     const limited = limitedCaller(db, { caller, scope: bearerScope });
     const server = limited ? withProjectScope(agentWorkspaces(db, limited), make, { brands: true }) : make();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

@@ -1196,7 +1196,7 @@ export function upcomingHtml(list, { active = [], nowMs = Date.now() } = {}) {
   const first = list[0].next;
   const hide = active.map((a) => a.slug);
   const taskUp = (t) =>
-    `<a class="row up-row up-task" href="/t/${esc(t.ref)}" data-task="${esc(t.ref)}"><span class="row-body"><span class="row-title">${esc(t.title)}</span><span class="row-line">Picks up by itself: ${esc(noRefs(t.parked.title))}</span><span class="row-meta">${wsMarks(t.tags, { hide })}${prioBadge(t)}</span></span>${timeTag(t.parked.next, { cls: 'up-t', short: true })}</a>`;
+    `<a class="row up-row up-task" href="/t/${esc(t.ref)}" data-task="${esc(t.ref)}"><span class="row-body"><span class="row-title">${esc(t.title)}</span><span class="row-line">${t.parked.line ? esc(String(t.parked.line).slice(0, 160)) : `Picks up by itself: ${esc(noRefs(t.parked.title))}`}</span><span class="row-meta">${wsMarks(t.tags, { hide })}${prioBadge(t)}</span></span>${timeTag(t.parked.next, { cls: 'up-t', short: true })}</a>`;
   const row = (tt) => tt.task ? taskUp(tt.task) :
     `<a class="row up-row" href="${esc(routineHref(tt))}"><span class="row-body"><span class="row-title">${esc(noRefs(tt.name))}</span>${wsMarks(tt.tags, { hide }) || tt.per_run >= 0.005 || tt.agent_name ? `<span class="row-meta">${wsMarks(tt.tags, { hide })}${tt.agent_name ? `<span class="meta-t">${esc(tt.agent_name)}</span>` : ''}${tt.per_run >= 0.005 ? `<span class="meta-t used" title="Average of its recent runs, at API prices">about ${money(tt.per_run)} a run</span>` : ''}</span>` : ''}</span>${timeTag(tt.next, { cls: 'up-t', short: true })}</a>`;
   const next = list.filter((tt) => tt.next === first);
@@ -1508,6 +1508,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${progressPane(t)}
   ${member ? '' : pauseForm(t)}
   ${grantsRow(t)}
+  ${t.repeats_html || ''}
   ${gatedRow(t)}${keyAskRow(t)}
   ${member ? '' : slotRow(t, slot)}
   ${t.status === 'done' ? '' : workerStrip(t.ref, workers)}
