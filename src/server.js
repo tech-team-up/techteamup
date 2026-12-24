@@ -3,7 +3,7 @@ import { chatCards, chatScope, chatsList, inScope } from './chatcards.js';
 import { refreshLooks, workspaceIcon } from './workspaces.js';
 import { createLinkNames, sshDriveNames, youtubeNames } from './linknames.js';
 import { createVoice } from './voice.js';
-import { showTests, TESTS_COOKIE, withTests } from './testview.js';
+import { showTests, TESTS_COOKIE, withTests, notTest } from './testview.js';
 import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'node:fs';
@@ -14,7 +14,7 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { brandTags, tagsInUse, taskIds, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { brandTags, tagsInUse, taskIds, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { createRepeats, repeatBlock } from './repeats.js';
@@ -1011,12 +1011,10 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const { by, all } = openShift();
     for (const w of list) if (w) w.open = Math.max(0, w.open + (w.group ? all : by.get(w.slug) || 0));
   };
-  // A workspace's Tasks open on the first list with something in it, whatever tab the whole list was left on.
-  const landTab = (active) => {
-    const f = openFigures(active);
-    return f.needs ? 'needs_you' : f.working ? 'working' : f.waiting ? 'waiting' : 'needs_you';
-  };
-  const tabFor = (req, active) => (!req.query.tab && placeOfFilter(active) ? landTab(active) : tabOf(req));
+  // A workspace's Tasks open on all that is open there, what needs the owner first, whatever tab the
+  // whole list was left on.
+  const landTab = () => 'open';
+  const tabFor = (req, active) => (!req.query.tab && placeOfFilter(active) ? landTab() : tabOf(req));
   // The Tasks tabs' counts for the person looking: what waits on them, and on someone else under Waiting.
   function countsForMe(tags) {
     const me = viewer();
@@ -1065,7 +1063,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     counts.working = Math.max(0, (counts.working || 0) - parked.length);
     // A member's inbox: their tasks only, none of the account's routines or runs.
     const both = { urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), optionsOf: taskOptions, nowOf: rowNow, placeOf, lineTasks: lineTasks(active), parked };
-    if (member()) return { ...both, tabsShown: v.TABS, lineRoutines: [], routines: 0, upcoming: [], runs: null };
+    if (member()) return { ...both, tabsShown: v.LIST_TABS, lineRoutines: [], routines: 0, upcoming: [], runs: null };
     // The routines with the tags chosen, read once for everything here that asks.
     const rows = active.length ? routineRows(active) : null;
     return { ...both, lineRoutines: lineRoutines(active, rows), routines: rows?.length || 0, upcoming: [...upcomingRoutines(rows), ...upcomingRepeats(active)], runs: runsData(period, active, rows), placed: !!placeOfFilter(active) };
@@ -1412,7 +1410,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const p = getProcess(db, String(req.params.slug || ''), { brandIds: brandIdsOf(active) });
     if (!p) return missing(res, 'No such process.');
     if (chatOpen) return page(res, { title: `Chat: ${p.name}`, page: 'task', active: 'processes', list: v.processColumn({ p, chat: true, active }), detail: await processChatPane(p) });
-    page(res, { title: p.name, page: 'wide', active: 'processes', chips: true, filter: { active, base: `/processes/${p.slug}` }, wide: v.processPage({ p, active }) });
+    page(res, { title: p.name, page: 'wide', active: 'processes', place: placeSlug(active), chips: true, filter: { active, base: `/processes/${p.slug}` }, wide: v.processPage({ p, active, place: placeOfFilter(active) }) });
   }
   app.get('/processes/:slug', (req, res) => processPage(req, res, { chatOpen: false }));
   app.get('/processes/:slug/chat', (req, res) => processPage(req, res, { chatOpen: true }));
@@ -1489,7 +1487,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const lineIds = (tasks.slots?.queue() || []).filter((w) => !w.routine).map((w) => w.taskId);
     // A routine's runs show once under Finished, the newest, so a daily one doesn't fill the list: picked
     // from a few columns, and only the ones shown are read in full.
-    const heads = db.prepare('SELECT id, status, task_type_id, updated_at FROM tasks WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(projectTaskIds(db, row.id, { lineIds, done: 25 })));
+    const heads = db.prepare(`SELECT t.id, t.status, t.task_type_id, t.updated_at FROM tasks t WHERE t.id IN (SELECT value FROM json_each(?)) AND ${notTest()}`).all(JSON.stringify(projectTaskIds(db, row.id, { lineIds, done: 25 })));
     const seenRoutine = new Set();
     const newest = new Set(heads.filter((t) => t.status === 'done').sort((a, b) => b.updated_at - a.updated_at)
       .filter((t) => !t.task_type_id || (!seenRoutine.has(t.task_type_id) && seenRoutine.add(t.task_type_id))).slice(0, 5).map((t) => t.id));
@@ -1640,7 +1638,8 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const active = activeTags(req.query.tags);
     const from = String(req.query.from || '');
     const base = ['/routines', '/search', '/processes'].includes(from) || /^\/processes\/[a-z0-9-]+$/.test(from) ? from : '/';
-    page(res, { title: 'Filter by tag', page: 'wide', active: base === '/routines' ? 'routines' : base.startsWith('/processes') ? 'processes' : 'inbox', filter: { active, base }, wide: v.tagsPage({ tags: tagsFor(), active, base }) });
+    const openNow = openTagCounts(db);
+    page(res, { title: 'Filter by tag', page: 'wide', active: base === '/routines' ? 'routines' : base.startsWith('/processes') ? 'processes' : 'inbox', filter: { active, base }, wide: v.tagsPage({ tags: tagsFor().map((t) => ({ ...t, open_tasks: openNow.get(t.id) || 0 })), active, base }) });
   });
 
   const DRIVE_KIND = { 'application/vnd.google-apps.document': 'gdoc', 'application/vnd.google-apps.spreadsheet': 'gsheet', 'application/vnd.google-apps.presentation': 'gslides', 'application/vnd.google-apps.form': 'gform', 'application/pdf': 'pdflink' };
@@ -3034,7 +3033,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       errors?.record({ source: 'server', kind: 'hermes', message: `Routine chat not opened: ${e.message}`, stack: e.stack, where: 'routine page' });
       detail = v.chatSplit(`<div class="task pane-empty"><p>The chat for this routine can't open while ${v.esc(names.assistant)} is out of reach.</p><a class="btn secondary" href="">Try again</a></div>`);
     }
-    page(res, { title: chatOpen ? `Chat: ${view.type.name}` : view.type.name, page: chatOpen ? 'task' : 'overview', active: 'routines', own: true, list: v.routineColumn({ ...view, chat: chatOpen }), detail });
+    page(res, { title: chatOpen ? `Chat: ${view.type.name}` : view.type.name, page: chatOpen ? 'task' : 'overview', active: 'routines', place: view.type.brand?.slug && !member() ? `ws:${view.type.brand.slug}` : '', own: true, list: v.routineColumn({ ...view, chat: chatOpen }), detail });
   }
   // A routine's address is /routines/<code>/<words>; the old /type/<id> ones redirect there.
   const typeLink = db.prepare('SELECT id, name, link_code FROM task_types WHERE id = ?');

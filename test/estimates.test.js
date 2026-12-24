@@ -209,9 +209,10 @@ test('the words: the row leads with the time left then the percent, over the est
   assert.equal(progressOf({ start, end: start + 30 * 60 * MIN }, start).short, '1 d 6 h left · 0%');
   assert.match(mid.long, /^About 45 min left · finish around \d\d:\d\d$/);
   const over = progressOf({ start, end }, end + 12 * MIN);
-  assert.equal(over.pct, 99);
+  assert.equal(over.pct, null, 'no percentage from a time that has passed');
   assert.ok(over.over > 0);
-  assert.equal(over.short, '12 min over · 99%');
+  assert.equal(over.short, '12 min over');
+  assert.equal(progressOf({ start, end, stepsPct: 70 }, end + 12 * MIN).short, '12 min over · 70%');
   const steps = progressOf({ start, end, stepsPct: 70 }, start + 10 * MIN);
   assert.equal(steps.pct, 70);
   const beyond = progressOf({ start, beyond: true, share: 0.96 }, start + 200 * MIN);

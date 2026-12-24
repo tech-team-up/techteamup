@@ -341,7 +341,7 @@ const SNOOZED = "((t.status IN ('needs_you', 'review') AND COALESCE(t.snoozed_un
 export function projectInfo(db, id) {
   const p = db.prepare('SELECT p.*, b.name AS brand_name, b.key AS brand_key FROM projects p JOIN brands b ON b.id = p.brand_id WHERE p.id = ?').get(id);
   if (!p) return null;
-  const c = db.prepare(`SELECT COUNT(*) AS open, SUM(t.status IN ('needs_you', 'review') AND NOT ${SNOOZED}) AS needs FROM task_projects x JOIN tasks t ON t.id = x.task_id WHERE x.project_id = ? AND t.status IN ${OPEN} AND ${notTest()}`).get(now(), id);
+  const c = db.prepare(`SELECT SUM(NOT ${SNOOZED}) AS open, SUM(t.status IN ('needs_you', 'review') AND NOT ${SNOOZED}) AS needs FROM task_projects x JOIN tasks t ON t.id = x.task_id WHERE x.project_id = ? AND t.status IN ${OPEN} AND ${notTest()}`).get(now(), now(), id);
   const routines = db.prepare('SELECT COUNT(*) AS n FROM type_projects y JOIN task_types tt ON tt.id = y.type_id WHERE y.project_id = ? AND tt.enabled = 1').get(id).n;
   const dates = db.prepare('SELECT on_date AS date, at_time AS time, label FROM project_dates WHERE project_id = ? AND on_date >= ? ORDER BY on_date, COALESCE(at_time, \'\')').all(id, ukToday());
   return {
@@ -381,7 +381,7 @@ export function overview(db, { nowMs = now(), line = [] } = {}) {
   const today = ukToday(nowMs);
   const projects = db.prepare('SELECT p.*, b.name AS brand_name, b.key AS brand_key, b.sort AS brand_sort, tg.slug AS brand_slug FROM projects p JOIN brands b ON b.id = p.brand_id LEFT JOIN tags tg ON tg.brand_id = b.id WHERE p.archived_at IS NULL AND b.archived_at IS NULL').all();
   const byId = new Map(projects.map((p) => [p.id, { ...p, open: 0, needs: 0, routines: 0, coming: [] }]));
-  for (const r of db.prepare(`SELECT x.project_id AS id, COUNT(*) AS open, SUM(t.status IN ('needs_you', 'review') AND NOT ${SNOOZED}) AS needs FROM task_projects x JOIN tasks t ON t.id = x.task_id WHERE t.status IN ${OPEN} AND ${notTest()} GROUP BY x.project_id`).all(nowMs)) {
+  for (const r of db.prepare(`SELECT x.project_id AS id, SUM(NOT ${SNOOZED}) AS open, SUM(t.status IN ('needs_you', 'review') AND NOT ${SNOOZED}) AS needs FROM task_projects x JOIN tasks t ON t.id = x.task_id WHERE t.status IN ${OPEN} AND ${notTest()} GROUP BY x.project_id`).all(nowMs, nowMs)) {
     const p = byId.get(r.id);
     if (p) Object.assign(p, { open: r.open, needs: r.needs || 0 });
   }

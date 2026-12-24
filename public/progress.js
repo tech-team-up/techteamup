@@ -32,7 +32,8 @@ export function progressOf({ start, end = null, stepsPct = null, beyond = false 
   const over = Math.max(0, nowMs - end);
   const timePct = end > start ? Math.round((100 * ran) / (end - start)) : 99;
   const pct = Math.max(0, Math.min(99, stepsPct != null ? stepsPct : timePct));
-  if (over) return { pct, over, time: `${minutes(over)} over`, short: `${minutes(over)} over · ${pct}%`, long: `${minutes(over)} over the estimate (it said ${finish(end, nowMs)})` };
+  // Past its time, a figure worked out from that time means nothing: only counted steps still give one.
+  if (over) return { pct: stepsPct != null ? pct : null, over, time: `${minutes(over)} over`, short: `${minutes(over)} over${stepsPct != null ? ` · ${pct}%` : ''}`, long: `${minutes(over)} over the estimate (it said ${finish(end, nowMs)})` };
   return { pct, over: 0, time: leftWords(end - nowMs), short: `${leftWords(end - nowMs)} · ${pct}%`, long: `About ${minutes(end - nowMs)} left · finish around ${finish(end, nowMs)}` };
 }
 

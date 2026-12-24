@@ -679,7 +679,9 @@ async function refreshLive() {
     // The version this page has: the server sends the list only when it changed.
     const have = holder?.__v ? `&v=${encodeURIComponent(holder.__v)}` : '';
     // Never one asked before the owner's latest tap finished (it would bring that card back).
-    const r = await timedFresh(`/live-list?path=${encodeURIComponent(location.pathname + tagsQuery())}${have}`);
+    // A workspace's Tasks keep no tab of their own in the cookie, so the one on screen is named.
+    const tab = placed() ? holder?.querySelector('[data-tab][aria-selected="true"]')?.dataset.tab : '';
+    const r = await timedFresh(`/live-list?path=${encodeURIComponent(location.pathname + tagsQuery())}${tab ? `&tab=${tab}` : ''}${have}`);
     if (!r.ok) return;
     const d = await r.json();
     for (const el of document.querySelectorAll('[data-count]')) {
@@ -741,9 +743,16 @@ let chosenTab = null;
 // one the whole list is left on.
 const placed = () => !!document.querySelector('.col-list .place-head');
 function showTab(name, focus = false) {
+  const was = document.querySelector('[data-live-list] [data-tab][aria-selected="true"]')?.dataset.tab;
   chosenTab = name;
   const tabs = [...document.querySelectorAll('[data-live-list] [data-tab]')];
   if (!tabs.some((t) => t.dataset.tab === name)) return;
+  // The address names the tab on screen, so Back and a reload return to it, not to the one first opened.
+  const u = new URL(location.href);
+  if (u.pathname === '/' && was !== name && (u.searchParams.has('tab') || placed())) {
+    u.searchParams.set('tab', name);
+    history.replaceState(history.state, '', u.pathname + u.search);
+  }
   for (const t of tabs) {
     const on = t.dataset.tab === name;
     t.setAttribute('aria-selected', String(on));
@@ -752,11 +761,20 @@ function showTab(name, focus = false) {
     if (on && focus) t.focus();
   }
   document.querySelectorAll('[data-live-list] [data-panel]').forEach((p) => (p.hidden = p.dataset.panel !== name));
+  // Another list starts at its top, under the tabs.
+  if (was !== name) {
+    const col = document.querySelector('.col-list');
+    if (col && col.scrollHeight > col.clientHeight) col.scrollTop = 0;
+    const row = document.querySelector('[data-live-list] .tabs-fit');
+    if (!wide() && row && row.getBoundingClientRect().top < 0) row.scrollIntoView({ block: 'start' });
+  }
   if (!placed()) document.cookie = `inbox_tab${location.port ? `_${location.port}` : ''}=${name}; Path=/; Max-Age=31536000; SameSite=Lax`;
 }
 document.addEventListener('click', (e) => {
   const t = e.target.closest('[data-live-list] [data-tab]');
   if (!t || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+  // All open is built by the server only when it is the tab on screen.
+  if (t.dataset.tab === 'open' && !document.querySelector('[data-panel="open"]')?.childElementCount) return;
   e.preventDefault();
   showTab(t.dataset.tab);
   // Upcoming shows times to come, Runs what is going now: bring them up to date as they open.
@@ -774,6 +792,7 @@ document.addEventListener('keydown', (e) => {
   const i = tabs.indexOf(t);
   const j = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
   e.preventDefault();
+  if (tabs[j].dataset.tab === 'open' && !document.querySelector('[data-panel="open"]')?.childElementCount) return tabs[j].click();
   showTab(tabs[j].dataset.tab, true);
 });
 document.addEventListener('visibilitychange', () => !document.hidden && refreshInbox());
@@ -1695,6 +1714,25 @@ document.addEventListener('keydown', (e) => {
   toggleContext(box);
 });
 
+// A decision card longer than its header: "More to read" sits over the pinned answer until the end is on screen.
+function moreBelow() {
+  for (const ans of document.querySelectorAll('.task-top > .decide-box > .answer')) {
+    const top = ans.closest('.task-top');
+    const card = ans.previousElementSibling;
+    const pinned = getComputedStyle(ans).position === 'sticky' && top.offsetHeight > 0;
+    ans.classList.toggle('more-below', pinned && !!card && card.getBoundingClientRect().bottom > ans.getBoundingClientRect().top + 24);
+  }
+}
+document.addEventListener('scroll', (e) => e.target.classList?.contains('task-top') && moreBelow(), { passive: true, capture: true });
+addEventListener('resize', moreBelow);
+new ResizeObserver(moreBelow).observe(document.body);
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-read-more]');
+  if (b) b.closest('.task-top').scrollBy({ top: b.closest('.task-top').clientHeight * 0.6, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  setTimeout(moreBelow, 60); // a drawer opened, a text unfolded
+});
+new MutationObserver(moreBelow).observe(document.body, { childList: true, subtree: true });
+moreBelow();
 // A long context box fades at the bottom while there is more to scroll, so no line is cut in half.
 // Shut, it is marked long when it holds more than shows, which brings up its Show all button.
 // On the task page the text sits in an inner box: clamped when shut, scrolling (with the fade) when open.
@@ -1846,12 +1884,21 @@ try {
   const was = sessionStorage.getItem('at') || '';
   if (task && was !== at && !was.startsWith('/t/')) sessionStorage.setItem('from', was);
   sessionStorage.setItem('at', at);
+  sessionStorage.setItem('straight', task && was && was !== at && !was.startsWith('/t/') ? '1' : '');
   const from = task ? sessionStorage.getItem('from') || '' : /^\/chats\/./.test(location.pathname) ? '/chats' : '';
   if (/^\/(projects|w|routines|chats|search|overview)\b/.test(from)) {
     const setBack = () => document.querySelectorAll('[data-task-root] .task-head > .back').forEach((b) => {
       if (b.getAttribute('href') === from) return;
       b.setAttribute('href', from);
       b.setAttribute('aria-label', 'Back');
+    });
+    // Straight from that page: a real step back, so it is where it was scrolled to. One listener: a live
+    // refresh rewrites the arrow, and one on it would be added again each time.
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest?.('[data-task-root] .task-head > .back');
+      if (!b || b.getAttribute('href') !== from || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || sessionStorage.getItem('straight') !== '1' || history.length < 2) return;
+      e.preventDefault();
+      history.back();
     });
     setBack();
     new MutationObserver(setBack).observe(document.getElementById('detail') || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });

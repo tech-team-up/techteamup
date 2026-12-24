@@ -22,7 +22,7 @@ import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeDate, localeNumber, localeTime } from './clock.js';
 import { nonceAttr } from './csp.js';
 import { scoreProgress } from './goals.js';
-import { runsOften, scheduleWords } from './schedule.js';
+import { scheduleWords } from './schedule.js';
 import { weekStart } from './dashboard.js';
 import { STAFF_DAYS } from './staffoverview.js';
 import { viewer } from './viewer.js';
@@ -578,10 +578,10 @@ export function tagsPage({ tags, active, base }) {
     const list = tags.filter((t) => t.kind === kind && (kind === 'brand' || t.tasks + t.routines > 0 || slugs.includes(t.slug)));
     if (!list.length) return '';
     return `<section class="sec"><h2 class="sec-h">${KIND_LABELS[kind]}</h2><div class="tag-cloud">${list
-      .map((t) => `${t.kind === 'work' ? `<span class="mi-chip" data-m="tag:${t.id}">` : ''}<a href="${withQuery(base, toggled(slugs, t.slug))}" class="chip k-${esc(t.kind)}${slugs.includes(t.slug) ? ' on' : ''}">${t.kind === 'brand' ? workspaceIcon(t.brand_key || t.name, { size: 'sm' }) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`}${esc(t.name)}<span class="n">${t.tasks}</span>${slugs.includes(t.slug) ? xMark : ''}</a>${t.kind === 'work' ? `${moreButton(`tag:${t.id}`, t.name)}</span>` : ''}`)
+      .map((t) => `${t.kind === 'work' ? `<span class="mi-chip" data-m="tag:${t.id}">` : ''}<a href="${withQuery(base, toggled(slugs, t.slug))}" class="chip k-${esc(t.kind)}${slugs.includes(t.slug) ? ' on' : ''}">${t.kind === 'brand' ? workspaceIcon(t.brand_key || t.name, { size: 'sm' }) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`}${esc(t.name)}<span class="n">${t.open_tasks || 0}</span>${slugs.includes(t.slug) ? xMark : ''}</a>${t.kind === 'work' ? `${moreButton(`tag:${t.id}`, t.name)}</span>` : ''}`)
       .join('')}</div></section>`;
   });
-  return `<div class="widepage tags-page"><div class="crumb"><a href="${withQuery(base, slugs)}">${base === '/routines' ? 'Routines' : base.startsWith('/processes') ? 'Processes' : base === '/search' ? 'Search' : 'Tasks'}</a></div><h1 class="headline">Filter by tag</h1>${groups.join('')}</div>`;
+  return `<div class="widepage tags-page"><div class="crumb"><a href="${withQuery(base, slugs)}">${base === '/routines' ? 'Routines' : base.startsWith('/processes') ? 'Processes' : base === '/search' ? 'Search' : 'Tasks'}</a></div><h1 class="headline">Filter by tag</h1><p class="set-note tags-note">Tap one to add it. The number is its open tasks.</p>${groups.join('')}</div>`;
 }
 
 // --- Model usage left (the small indicator above Account) ---------------------------------
@@ -947,7 +947,7 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
   const est = place || t.global_held_since ? null : estimate(t);
   const prog = est ? progressRow(est, progressWhy(est)) : '';
   const a = `<a class="row${selected === t.ref ? ' sel' : ''}${now && !place ? ' is-live' : ''}${place ? ' is-queued' : ''}${unseen(t) ? ' unseen' : ''}" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
-  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked?.next ? `<span class="pill s-waiting"><i></i>Picks up ${esc(shortDay(t.parked.next))}</span>` : pill(t.status)}`) : meta(t, q, prog)}</span>
+  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked ? `<span class="pill s-waiting"><i></i>Picks up ${t.parked.next ? esc(shortDay(t.parked.next)) : 'by itself'}</span>` : pill(t.status)}`) : meta(t, q, prog)}</span>
   ${pos || (now && !pillShown ? '<span class="live-dot" title="Working now"></span>' : '')}
 </a>`;
   return place ? `<div class="lrow">${a}<div class="line-ctl">${lineGo(`/t/${t.ref}/run-now`)}${lineMove(t.ref, place)}</div></div>` : a;
@@ -1189,6 +1189,19 @@ export function reviewCard(t, selected = '', q = '') {
 // One link covers the card (tags, title, thumbnails, the question), so a tap anywhere
 // opens the task. The decision context and the answer buttons sit in a separate strip
 // below it, outside the link, so a stray tap on the strip does nothing.
+// What a yes on the card does, in a few lines: an email's To and Subject and how it starts, else the
+// start of the card's own explanation. The whole of it is in the task.
+export function whatLines(t) {
+  const text = String(t.context || '');
+  if (!text.trim() || qMode(t)) return '';
+  const pick = (k) => (text.match(new RegExp(`^\\W*${k}\\W*:\\W*(.+)$`, 'im')) || [])[1];
+  const [to, subject] = [pick('To'), pick('Subject')];
+  const box = (text.match(/```[^\n]*\n([\s\S]*?)```/) || [])[1];
+  const all = plainText(box || text);
+  const said = all.length > 260 ? `${all.slice(0, 260).replace(/\s+\S*$/, '')}…` : all;
+  return `<span class="card-what">${to ? `<b>To ${esc(plainText(to))}</b>` : ''}${subject ? `<b>${esc(plainText(subject))}</b>` : ''}<span>${esc(said)}</span></span>`;
+}
+
 export function needsCard(t, options, selected = '', q = '') {
   return `<article class="card${selected === t.ref ? ' sel' : ''}${unseen(t) ? ' unseen' : ''}${isDecision(t) ? ' decision' : ''}">
   <a class="card-link" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
@@ -1196,7 +1209,7 @@ export function needsCard(t, options, selected = '', q = '') {
   <span class="card-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>
   ${thumbStrip(stripIds(t))}
   <span class="needs-box">${I.alert}<span>${esc(qPrefix(t))}${esc(plainText(t.needs || t.summary || 'Needs your answer'))}</span></span>
-  </a>
+  ${whatLines(t)}</a>
   <div class="card-act">${cardFiles(t)}${answerForm(t, options, { reply: true })}${snoozeForm(t)}</div>
 </article>`;
 }
@@ -1211,8 +1224,11 @@ function plural(n, one, many) {
 export const TABS = ['needs_you', 'working', 'waiting', 'done'];
 // After the statuses, Upcoming: what the routines will do next, soonest first. Then Runs:
 // everything running now on every agent and what used what.
-export const INBOX_TABS = [...TABS, 'upcoming', 'runs'];
-const TAB_LABELS = { ...STATUS_LABELS, review: 'Review', upcoming: 'Upcoming', runs: 'Runs' };
+// Open is Needs you, Working and Waiting in one list. In a narrow list its tab gives way to a link under
+// Needs you, so the other six keep their room.
+export const LIST_TABS = ['needs_you', 'working', 'waiting', 'open', 'done'];
+export const INBOX_TABS = [...LIST_TABS, 'upcoming', 'runs'];
+const TAB_LABELS = { ...STATUS_LABELS, review: 'Review', open: 'All open', upcoming: 'Upcoming', runs: 'Runs' };
 const EMPTY = {
   needs_you: 'Nothing needs you.',
   review: 'Nothing is ready for your review.',
@@ -1245,8 +1261,8 @@ export function upcomingHtml(list, { active = [], nowMs = Date.now() } = {}) {
   const left = until(first, nowMs);
   const day = dayLabel(first, nowMs);
   let out = `<h3 class="up-day up-next-h">Next · ${esc(left && day === 'Today' ? left : left ? `${day}, ${left}` : day)}</h3><div class="rows up-next">${next.map(row).join('')}</div>`;
-  // Each day shows what is on a date (a task picking up, a one-off, a routine on certain days); the
-  // routines that run every day or oftener fold to one line, or they bury the few that matter.
+  // Each day shows what is on a date (a task picking up, a one-off job); the repeating routines fold to
+  // one line, or they bury the few that matter.
   const days = new Map();
   for (const tt of list.slice(next.length)) {
     const d = dayLabel(tt.next, nowMs);
@@ -1254,10 +1270,10 @@ export function upcomingHtml(list, { active = [], nowMs = Date.now() } = {}) {
     days.get(d).push(tt);
   }
   for (const [d, items] of days) {
-    const often = items.filter((tt) => !tt.task && runsOften(tt.schedule));
+    const often = items.filter((tt) => !tt.task && !/^once\b/i.test(String(tt.schedule || '')));
     const fold = often.length > 3;
     const shown = fold ? items.filter((tt) => !often.includes(tt)) : items;
-    out += `<h3 class="up-day">${esc(d === 'Today' ? 'Later today' : d)}</h3>${shown.length ? `<div class="rows">${shown.map(row).join('')}</div>` : ''}${fold ? `<details class="ov-all up-often"><summary>${plural(often.length, 'routine that runs', 'routines that run')} every day or more${I.chevron}</summary><div class="rows">${often.map(row).join('')}</div></details>` : ''}`;
+    out += `<h3 class="up-day">${esc(d === 'Today' ? 'Later today' : d)}</h3>${shown.length ? `<div class="rows">${shown.map(row).join('')}</div>` : ''}${fold ? `<details class="ov-all up-often"><summary>${plural(often.length, 'more routine', 'more routines')}${I.chevron}</summary><div class="rows">${often.map(row).join('')}</div></details>` : ''}`;
   }
   return out;
 }
@@ -1310,13 +1326,25 @@ export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts,
   lineRoutines = lineRoutines.filter(w => !w.allHeld);
   const workingList = groups.working || [];
   const lineExtra = lineTasks.filter((t) => !t.global_held_since && !placeOf(t)?.allHeld && placeOf(t) && !workingList.some((w) => w.id === t.id));
+  const working = (counts.working || 0) + lineExtra.length + lineRoutines.length;
+  const openAll = (counts.needs_you || 0) + (counts.review || 0) + working + (counts.waiting || 0);
   const tabs = tabsShown.map((s) => {
     // Working counts every row its list shows: the Working tasks, any other task waiting
     // in line, and the routine runs waiting in line. A routine run is a task like any other.
-    const n = s === 'runs' ? runs?.live.length || 0 : s === 'upcoming' ? upcoming.length : s === 'needs_you' ? (counts.needs_you || 0) + (counts.review || 0) + urgent.length : (counts[s] || 0) + (s === 'working' ? lineExtra.length + lineRoutines.length : 0);
+    const n = s === 'open' ? openAll : s === 'runs' ? runs?.live.length || 0 : s === 'upcoming' ? upcoming.length : s === 'needs_you' ? (counts.needs_you || 0) + (counts.review || 0) + urgent.length : (counts[s] || 0) + (s === 'working' ? lineExtra.length + lineRoutines.length : 0);
     return `<a class="tab tab-${s}${n ? '' : ' zero'}${s === 'done' && unread ? ' has-unread' : ''}" role="tab" href="${href(s)}" data-tab="${s}" id="tab-${s}" aria-controls="panel-${s}" aria-selected="${s === cur}"${s === cur ? '' : ' tabindex="-1"'}${s === 'upcoming' ? ' title="What happens next: routines, and tasks that pick up by themselves on a date"' : s === 'runs' ? ' title="Everything running now, and what used what"' : ''}><span class="tab-l" data-l="${esc(TAB_LABELS[s])}">${esc(TAB_LABELS[s])}</span><span class="tab-n">${localeNumber(n, 'en-GB')}</span></a>`;
   }).join('');
   const rows = (s, selected) => {
+    if (s === 'open') {
+      const needs = [...(groups.needs_you || []), ...(groups.review || [])];
+      const part = (label, n, html) => (n ? `<h3 class="up-day">${label} · ${n}</h3>${html}` : '');
+      const html = [
+        part('Needs you', needs.length, rows('needs_you', selected)),
+        part('Working', working, rows('working', selected)),
+        part('Waiting', (counts.waiting || 0), `<div class="rows">${(groups.waiting || []).map((t) => taskRow(t, { selected, q, place: placeOf(t) })).join('')}</div>`),
+      ].join('');
+      return html || `<p class="empty tab-empty">Nothing is open.</p>`;
+    }
     if (s === 'runs') return runs ? runsHtml(runs, { nowMs }) : '<p class="empty tab-empty">Runs are being read.</p>';
     if (s === 'upcoming') return upcomingHtml(upcoming, { active, nowMs });
     let list = groups[s] || [];
@@ -1357,14 +1385,16 @@ export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts,
     }
     return `${read}<div class="rows">${list.map(row).join('')}</div>${more}${parkedNote}${heldHtml}`;
   };
-  const holds = { needs_you: [groups.needs_you, groups.review], working: [groups.working, lineExtra], waiting: [groups.waiting, groups.held], done: [groups.done] };
+  const holds = { needs_you: [groups.needs_you, groups.review], working: [groups.working, lineExtra], waiting: [groups.waiting, groups.held], done: [groups.done], open: [groups.needs_you, groups.review, groups.working, lineExtra, groups.waiting] };
   const drawn = (s) => {
+    // All open repeats rows the other tabs hold, so it is built only as the tab on screen (its tab is a plain link).
+    if (s === 'open' && s !== cur) return '';
     if (!shared || (selected && holds[s]?.some((l) => l?.some((t) => t.ref === selected)))) return rows(s, selected);
     const kept = (shared.panels ||= new Map());
     if (!kept.has(s)) kept.set(s, rows(s, ''));
     return kept.get(s);
   };
-  const panels = tabsShown.map((s) => `<section class="tabpanel" role="tabpanel" id="panel-${s}" data-panel="${s}" aria-labelledby="tab-${s}"${s === cur ? '' : ' hidden'}>${drawn(s)}</section>`).join('');
+  const panels = tabsShown.map((s) => `<section class="tabpanel" role="tabpanel" id="panel-${s}" data-panel="${s}" aria-labelledby="tab-${s}"${s === cur ? '' : ' hidden'}>${drawn(s)}${s === 'needs_you' && openAll > (counts.needs_you || 0) + (counts.review || 0) ? `<p class="sec-links all-open"><a href="${href('open')}">See all ${openAll} open tasks</a></p>` : ''}</section>`).join('');
   return `<div class="inbox" data-inbox>
   ${urgentHtml(urgent, nowMs)}
   ${placed ? '' : filterBar(active)}
@@ -1547,6 +1577,10 @@ const isSolo = (t, { running, error, lists }) => hasDrawer(t) && !running && !er
 
 // member: the viewer is a member (or, with teams on, an admin who isn't a company owner), who can't pause, delay,
 // reprioritise, start a task's run or call about it (the server refuses them), so those controls aren't shown to them.
+// The task's own card only: a button over its pinned answer, shown by public/app.js while there is more below.
+const READ_MORE = `<button type="button" class="read-more" data-read-more>More to read${I.chevron}</button>`;
+const withMore = (form) => form.replace(/<\/form>$/, () => `${READ_MORE}</form>`);
+
 export function taskTop(t, { running, options, hasFiles = false, back = '/', usage = null, slot = null, workers = [], resolve = null, people = null, shown = null, member = false }) {
   const dFiles = decisionFiles(t, resolve);
   const line = t.status === 'needs_you' ? t.needs : t.status === 'done' ? t.result || t.summary : doneExceptLine(t) || t.summary;
@@ -1593,12 +1627,12 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${
     t.status === 'review'
       ? // Ready for review: the summary, what it was for and the result (first lines; Show all), then Approve / Not done.
-        `<div class="decide-box k-review" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar('Ready for your review', I.done, plainText(t.summary || ''))}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${reviewForm(t)}${snoozeForm(t)}</div>`
+        `<div class="decide-box k-review" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar('Ready for your review', I.done, plainText(t.summary || ''))}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${withMore(reviewForm(t))}${snoozeForm(t)}</div>`
       : isDecision(t)
       ? // A decision: what's needed, the summary, the context (long context shows its first lines), then the answers.
-        `<div class="decide-box k-needs_you" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(plainText(t.needs || ''), I.alert, qMode(t) ? 'Questions for you' : '')}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${richText(t.needs, resolve)}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${answerForm(t, options)}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
+        `<div class="decide-box k-needs_you" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(plainText(t.needs || ''), I.alert, qMode(t) ? 'Questions for you' : '')}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${richText(t.needs, resolve)}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${withMore(answerForm(t, options))}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
       : `${t.status === 'needs_you' && options.length ? '<div class="decide-box k-needs_you">' : ''}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
-  ${t.status === 'needs_you' && options.length ? `${dFiles}${answerForm(t, options)}${snoozeForm(t)}</div>` : ''}${noteCard(t, shown, resolve)}`
+  ${t.status === 'needs_you' && options.length ? `${dFiles}${withMore(answerForm(t, options))}${snoozeForm(t)}</div>` : ''}${noteCard(t, shown, resolve)}`
   }${t.status === 'needs_you' && !isDecision(t) && !options.length ? snoozeForm(t) : ''}
   ${liveBrowser(t)}
   <i class="top-more" aria-hidden="true"></i>`;
@@ -1657,11 +1691,15 @@ function stepWeight(s) {
   return n;
 }
 
+// Why a step failed, on its line: words as they are, a program's own error only inside the step.
+const CODE_ERROR = /^\s*(Traceback|[A-Za-z_.]*(Error|Exception)\b\s*:)/;
+export const stepWhy = (reason) => (CODE_ERROR.test(String(reason || '')) ? "That try didn't work" : String(reason || ''));
+
 export function stepHtml(s, calls = '') {
   const id = s.calls[0]?.id;
   const later = calls && id && stepWeight(s) > STEP_INLINE;
   const box = later ? `<details id="${esc(`step-${id}`)}" data-call="${esc(`${calls}/${encodeURIComponent(id)}?part=step`)}">` : '<details>';
-  return `<li class="st${s.error ? ' err' : ''}">${box}<summary><span class="st-ic">${s.error ? I.cross : I.check}</span><span class="st-label">${esc(noRefs(s.label))}${s.error && s.reason ? `<span class="st-why">${esc(s.reason)}</span>` : ''}</span>${timeTag(s.calls[0]?.ts, { cls: 'st-t', short: true })}</summary>${
+  return `<li class="st${s.error ? ' err' : ''}">${box}<summary><span class="st-ic">${s.error ? I.cross : I.check}</span><span class="st-label">${esc(noRefs(s.label))}${s.error && s.reason ? `<span class="st-why">${esc(stepWhy(s.reason))}</span>` : ''}</span>${timeTag(s.calls[0]?.ts, { cls: 'st-t', short: true })}</summary>${
     later ? '<div class="st-detail" data-keep></div>' : `<div class="st-detail">${stepDetail(s, calls)}</div>`
   }</details></li>`;
 }
@@ -2664,7 +2702,7 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
     </section>` : ''}
     <section class="set-card" aria-labelledby="set-look-h"><h2 class="sec-h" id="set-look-h">Appearance</h2>
       <fieldset class="set-group"><legend>Light or dark</legend><div class="set-radios">${THEMES.map(([k, l]) => `<label class="set-check"><input type="radio" name="theme" value="${k}" data-theme-set="${k}"${k === 'system' ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>
-      <p class="set-note">Changes straight away, just on this device.</p>
+      <p class="set-note">Changes straight away, just on this device. Everything else here needs Save.</p>
     </section>
     <section class="set-card" aria-labelledby="set-alerts-h"><h2 class="sec-h" id="set-alerts-h">Alerts</h2>
       <fieldset class="set-group"><legend>Tell me when</legend><div class="set-radios">${Object.entries(kinds).map(([k, l]) => `<label class="set-check"><input type="checkbox" name="alert_${esc(k)}" value="1"${prefs.alerts[k] ? ' checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div></fieldset>
@@ -3301,8 +3339,9 @@ export function projectColumn({ p, open = [], done = [], routines = [], processe
   // A Done task waiting in line goes there too, so no place in it goes unshown.
   const queued = [...open.filter((t) => !needs.includes(t) && placeOf(t)), ...lineTasks.filter((t) => placeOf(t) && !open.some((o) => o.id === t.id))].sort((a, b) => placeOf(a).position - placeOf(b).position);
   // One that picks up by itself on a date is under Upcoming, as on the Tasks tabs.
-  const later = open.filter((t) => t.parked?.next && !queued.includes(t)).sort((a, b) => a.parked.next - b.parked.next);
-  const others = open.filter((t) => !needs.includes(t) && !queued.includes(t) && !later.includes(t));
+  const later = open.filter((t) => t.parked && !queued.includes(t)).sort((a, b) => (a.parked.next || Infinity) - (b.parked.next || Infinity) || 0);
+  const held = open.filter((t) => (isPaused(t) || isSnoozed(t)) && !queued.includes(t) && !needs.includes(t));
+  const others = open.filter((t) => !needs.includes(t) && !queued.includes(t) && !later.includes(t) && !held.includes(t));
   // This project's routine runs waiting in the line are open tasks like any other.
   const mine = lineRoutines.filter((w) => routines.some((tt) => tt.id === w.routine?.typeId));
   const n = (list) => (list.length ? ` <span class="sec-n">${list.length}</span>` : '');
@@ -3323,6 +3362,7 @@ export function projectColumn({ p, open = [], done = [], routines = [], processe
     sec(`Open tasks${n(others)}`, `${addTo ? addTaskRow(p, addTo) : ''}${rows(others.map((t) => taskRow(t, { pillShown: true })))}${nothing ? '<p class="empty">No open tasks.</p>' : ''}`),
     line(),
     sec(`Upcoming${n(later)}`, rows(later.map((t) => taskRow(t, { pillShown: true })))),
+    sec(`Paused or snoozed by you${n(held)}`, rows(held.map((t) => taskRow(t, { pillShown: true })))),
   ].join('');
   const finished = sec('Finished recently', rows(done.map((t) => taskRow(t, {}))), 'done-sec');
   const side = [
@@ -3657,7 +3697,9 @@ export function processesPage({ map, tags = [], active = [], tab = 'map', head =
   ]
     .map(([k, body]) => `<section class="tabpanel" role="tabpanel" id="ppanel-${k}" data-rpanel="${k}" aria-labelledby="ptab-${k}"${k === cur ? '' : ' hidden'}>${body()}</section>`)
     .join('');
-  return `<div class="widepage processes">${head || `${filterBar(active, '/processes')}<div class="head-row"><h1 class="headline">Processes</h1>${filterLink(tags, active, '/processes')}</div>`}<div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Processes" data-rtabs>${tabs}</nav></div>${panels}</div>`;
+  const out = `<div class="widepage processes">${head || `${filterBar(active, '/processes')}<div class="head-row"><h1 class="headline">Processes</h1>${filterLink(tags, active, '/processes')}</div>`}<div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Processes" data-rtabs>${tabs}</nav></div>${panels}</div>`;
+  // From a workspace, a process opens on that workspace's projects and stays in it.
+  return head && active[0] ? out.replace(/href="(\/processes\/[a-z0-9-]+)"/g, `href="$1${tagQuery([active[0].slug])}"`) : out;
 }
 
 // Every part of the trail opens something: the pillar and the function open the systems
@@ -3686,7 +3728,7 @@ const KEY_LINE = `<p class="pkey pkey-top">${Object.entries(KEY_WORDS).map(([k, 
 
 // A process: the steps in order (with how many projects stand where on each), then every project it
 // runs on as a row of its steps.
-export function processPage({ p, active = [] }) {
+export function processPage({ p, active = [], place = null }) {
   const flow = p.steps
     .map((s) => {
       const c = p.counts[s.pos - 1] || {};
@@ -3718,9 +3760,9 @@ export function processPage({ p, active = [] }) {
     ? `<section class="sec pm-sec"><h2 class="sec-h">Projects that run it</h2><div class="pm-wrap"><table class="pmatrix">${`<thead>${head}</thead>`}<tbody>${body}</tbody></table></div></section>`
     : '<p class="empty">No project runs this process.</p>';
   const meta = [p.kind_words, p.projects.length ? `Run by ${plural(p.projects.length, 'project', 'projects')}` : '', p.owner ? `Owner ${p.owner_name}` : ''].filter(Boolean).map(esc).join(' · ');
-  return `<div class="widepage processes process-page">${filterBar(active, `/processes/${p.slug}`)}${crumbOf(p)}
+  return `<div class="widepage processes process-page">${place ? `<div class="crumb"><a href="/w/${esc(place.slug)}">${esc(place.name)}</a><span>/</span><a href="/processes${tagQuery([place.slug])}">Processes</a></div>` : `${filterBar(active, `/processes/${p.slug}`)}${crumbOf(p)}`}
   <div class="title-row"><h1>${esc(p.name)}</h1>${healthPill(p)}</div>
-  <p class="sub"><span>${meta}</span></p>
+  <p class="sub"><span>${meta}${place ? ` · <a href="/processes/${esc(p.slug)}">See every workspace</a>` : ''}</span></p>
   ${p.purpose ? `<p class="p-done"><b>Goal</b> ${esc(p.purpose)}</p>` : ''}
   ${p.done_when ? `<p class="p-done"><b>Judged by</b> ${esc(p.done_when)}</p>` : ''}
   <a class="ov-chat r-chat p-chat" href="${esc(p.chat_href)}"><span class="ov-chat-ic">${I.chat}</span><span class="ov-chat-b"><b>Chat about this process</b></span>${I.chevron}</a>
