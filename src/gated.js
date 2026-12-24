@@ -8,6 +8,7 @@
 // Nothing here takes a yes from words, a call, a relayed message or the assistant's own key: approve()
 // needs the person's login session, and the caller (server.js) gets that from the cookie alone.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { hide, hideIn, carriesLogin } from './recordsecrets.js';
 
 export const KINDS = {
@@ -126,6 +127,43 @@ export function checkActions(actions) {
   return out;
 }
 
+// What no written permission ever covers.
+export const ALWAYS_ASK = ['web', 'payment'];
+
+// The record's copy in a file of its own, one line each, in order. Each call writes whatever the file
+// doesn't hold yet, so a line that couldn't be written (a full disk, a stop part way) goes in with the
+// next one or at the next start. A gap would look the same as tampering to whoever checks the copy.
+export function recordFile(db, file) {
+  let last = null;
+  const read = () => {
+    let text = '';
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+    const whole = text.slice(0, text.lastIndexOf('\n') + 1);
+    if (whole.length < text.length) fs.truncateSync(file, Buffer.byteLength(whole));
+    if (!whole) return 0;
+    const end = JSON.parse(whole.trimEnd().split('\n').at(-1));
+    // Not this record's line: nothing here is put right, so the break stays to be seen.
+    return db.prepare('SELECT seal FROM gated_log WHERE id = ?').get(end.id)?.seal === end.seal ? end.id : -1;
+  };
+  return (row = null) => {
+    last ??= read();
+    const rows = last < 0 ? (row ? [row] : []) : db.prepare('SELECT id, at, what, prev, seal FROM gated_log WHERE id > ? ORDER BY id').all(last);
+    try {
+      for (const r of rows) {
+        fs.appendFileSync(file, `${JSON.stringify(r)}\n`, { mode: 0o600 });
+        if (last >= 0) last = r.id;
+      }
+    } catch (e) {
+      last = null; // read again next time: part of a line may be there
+      throw e;
+    }
+  };
+}
+
 export function createGate({ db, box, person, isOwner, secondStep, send = fetch, ship = null, now = Date.now, log = console }) {
   db.exec(GATED_SCHEMA);
   // Cut off while acting: it may or may not have happened. Never tried again by itself.
@@ -235,6 +273,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     const a = Object.hasOwn(acts, action) ? acts[action] : null;
     if (!a) throw refuse('Choose one of the actions.', 400);
     if (a.kind === 'web') throw refuse('What the browser sends is always checked by a person.', 400);
+    if (a.kind === 'payment') throw refuse('A payment is always checked by a person.', 400);
     if (String(words || '').trim().length < 10) throw refuse('Put in what the client wrote, and when.', 400);
     if (!(Number.isSafeInteger(perDay) && perDay > 0)) throw refuse('Say the most times a day.', 400);
     if (a.amount && !(Number.isSafeInteger(penceDay) && penceDay > 0)) throw refuse('Say the most it can come to in a day.', 400);
@@ -257,7 +296,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   function permitFor(r) {
     const { version, details } = JSON.parse(r.detail);
     if (view(r).doneBefore) return null;
-    if (r.kind === 'web') return null;
+    if (ALWAYS_ASK.includes(r.kind)) return null;
     for (const p of db.prepare('SELECT * FROM gated_permits WHERE system_id = ? AND action = ? AND ended_at IS NULL AND ends_at > ? ORDER BY id').all(r.system_id, r.action, now())) {
       if (p.version !== version) continue;
       if (!Object.entries(JSON.parse(p.fixed)).every(([f, v]) => details[f] === v)) continue;
@@ -393,8 +432,9 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
       return view(get(r.id));
     }
     const said = await res.text().catch(() => '');
-    // 5xx can come after the work was done, so it is never called a failure.
-    finish(mine, res.status < 300 ? 'done' : res.status >= 500 ? 'unknown' : 'failed', `${s.name} answered ${res.status}. ${said}`.trim());
+    // A 5xx can come after the work was done, and many systems answer a form that worked by sending you
+    // to another page (never followed here), so neither is called a failure.
+    finish(mine, res.status < 300 ? 'done' : res.status < 400 || res.status >= 500 ? 'unknown' : 'failed', `${s.name} answered ${res.status}. ${said}`.trim());
     return view(get(r.id));
   }
 

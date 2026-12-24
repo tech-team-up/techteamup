@@ -52,7 +52,7 @@ test('a spare code works once', () => {
 test('a password reset by email gets nobody past it', () => {
   const { s, db, t, code, setUp } = rig();
   setUp(1, 'one');
-  s.resetByEmail(1);
+  s.passwordFromOthers(1);
   db.exec("DELETE FROM sessions WHERE user_id = 1; INSERT INTO sessions VALUES ('intruder',1)");
   assert.equal(s.passed(1, 'intruder'), false);
   assert.throws(() => s.start(1, 'a@b.example'), st(409));
@@ -69,7 +69,7 @@ test('a lost phone still signed in can’t set it up again', () => {
 });
 test('nor can it be used to set the step up first', () => {
   const { s } = rig();
-  s.resetByEmail(2);
+  s.passwordFromOthers(2);
   assert.throws(() => s.start(2, 'x@y.example'), st(403));
   assert.throws(() => s.confirm(2, 'hers', '000000'), st(403));
   assert.throws(() => s.allow(2, 2), st(403));
@@ -83,7 +83,7 @@ test('nor can it be used to set the step up first', () => {
 test('My settings offers it only while it is theirs to finish', () => {
   const { s, t, setUp } = rig();
   assert.equal(s.unfinished(2), false, 'nothing asked of them');
-  s.resetByEmail(2);
+  s.passwordFromOthers(2);
   assert.equal(s.unfinished(2), false, 'no code to use yet');
   s.allow(2, 1);
   assert.equal(s.unfinished(2), true);
@@ -98,7 +98,7 @@ test('My settings offers it only while it is theirs to finish', () => {
 test('a set-up begun before the reset can’t be finished after it', () => {
   const { s } = rig();
   s.start(2, 'x@y.example');
-  s.resetByEmail(2);
+  s.passwordFromOthers(2);
   assert.throws(() => s.confirm(2, 'hers', '000000'), st(403));
 });
 

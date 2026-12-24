@@ -54,7 +54,8 @@ async function rig(t, more = {}) {
   const owner = { id: 1, role: 'admin' };
   const set = createGate({ db: ctx.db, box, person: () => 'Owner', isOwner: (u) => u.role === 'admin', secondStep: (_u, k) => k === 'set-up' });
   const pay = { kind: 'payment', label: 'Pay an invoice', method: 'POST', path: '/pay', amount: 'amount', fields: { invoice: 'text', amount: 'number' } };
-  set.saveSystem(owner, 'set-up', { name: 'Books', baseUrl: at(biz), headers: { authorization: 'Bearer BOOKS-KEY' }, actions: { pay } });
+  const buy = { ...pay, kind: 'order', label: 'Order stock', path: '/order' };
+  set.saveSystem(owner, 'set-up', { name: 'Books', baseUrl: at(biz), headers: { authorization: 'Bearer BOOKS-KEY' }, actions: { pay, buy } });
   const base = at(server);
   const as = (cookie, extra = {}) => ({
     get: (p) => fetch(base + p, { redirect: 'manual', headers: { cookie, ...extra } }),
@@ -221,11 +222,16 @@ test('a written permission set on the page lets the assistant’s request go ahe
   const me = await x.login('owner@example.test');
   await x.setUpStep(me);
   const ends = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
-  const res = await me.form('/admin/approvals/permit', { action: 'Books/pay', words: 'Alex wrote on 2 January, pay up to £500', most: 'amount = 500', per_day: '1', pence_day: '500', ends });
+  const page = await (await me.get('/admin/approvals')).text();
+  assert.match(page, /value="Books\/buy"/);
+  assert.doesNotMatch(page, /value="Books\/pay"/, 'a payment is not offered');
+  assert.equal((await me.form('/admin/approvals/permit', { action: 'Books/pay', words: 'Alex wrote on 2 January, pay up to £500', most: 'amount = 500', per_day: '1', pence_day: '500', ends })).status, 400);
+  const buy = (d = {}) => x.mcp('action_request', { ref: x.task.ref, system: 'Books', action: 'buy', details: { invoice: 'INV-88', amount: 480, ...d } });
+  const res = await me.form('/admin/approvals/permit', { action: 'Books/buy', words: 'Alex wrote on 2 January, order up to £500', most: 'amount = 500', per_day: '1', pence_day: '500', ends });
   assert.equal(res.status, 303, await res.text());
-  assert.equal((await x.ask()).status, 'done');
+  assert.equal((await buy()).status, 'done');
   assert.equal(x.did.length, 1);
-  assert.equal((await x.ask({ invoice: 'INV-91', amount: 12600 })).status, 'waiting');
+  assert.equal((await buy({ invoice: 'INV-91', amount: 12600 })).status, 'waiting');
   assert.equal(x.did.length, 1);
   assert.match(await (await me.get('/admin/approvals')).text(), /Went ahead under a written permission/);
 });
@@ -512,4 +518,47 @@ test('which agents have a browser comes from the settings, a whole pair each', a
   const { browserGates } = await import('../src/agentcommand.js');
   assert.deepEqual(browserGates({}), []);
   assert.deepEqual(browserGates({ BROWSER_GATE_URL: 'http://127.0.0.1:1/', BROWSER_GATE_KEY: 'k', BROWSER_GATE_URL_A2: 'http://127.0.0.1:2', BROWSER_GATE_KEY_A2: 'j', BROWSER_GATE_URL_A3: 'http://127.0.0.1:3', BROWSER_GATE_URL_X: 'x', BROWSER_GATE_KEY_X: 'x' }), [{ agent: 'main', url: 'http://127.0.0.1:1', key: 'k' }, { agent: 'a2', url: 'http://127.0.0.1:2', key: 'j' }]);
+});
+
+test('an admin’s password alone never makes, promotes or re-passwords a login that can approve', async (t) => {
+  const x = await rig(t);
+  const r = await x.ask();
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  // Someone else with the owner’s password, on their own device.
+  const thief = await x.login('owner@example.test');
+  const count = () => x.db.prepare('SELECT COUNT(*) n FROM users').get().n;
+  const before = count();
+  const add = await thief.form('/people', { name: 'Extra', email: 'extra@example.test', role: 'admin', password: PW });
+  assert.equal(add.status, 401);
+  assert.match(await add.text(), /Confirm it’s you first/);
+  assert.equal(count(), before);
+  assert.equal((await thief.form(`/people/${x.priya}`, { name: 'Priya', role: 'admin' })).status, 401);
+  assert.equal(x.db.prepare('SELECT role FROM users WHERE id = ?').get(x.priya).role, 'member');
+  assert.equal((await thief.form(`/people/${x.priya}/password`, { password: `${PW} two` })).status, 401);
+  assert.equal((await x.login('priya@example.test')).get !== undefined, true, 'her password still works');
+  // Everyday changes don’t ask.
+  assert.equal((await thief.form(`/people/${x.priya}`, { name: 'Priya S', role: 'member' })).status, 303);
+  assert.equal((await thief.form('/people', { name: 'Temp', email: 'temp@example.test', role: 'member', password: PW })).status, 303);
+  // The owner, past the step, still can; and a login whose password someone else chose waits for an owner’s code.
+  assert.equal((await me.form('/people', { name: 'Extra', email: 'extra@example.test', role: 'admin', password: PW })).status, 303);
+  const extra = await x.login('extra@example.test');
+  const page = await (await extra.get('/second-step')).text();
+  assert.match(page, /The code they gave you/);
+  assert.doesNotMatch(page, /ga-key/);
+  assert.ok((await extra.form(`/approve/${r.id}`, yes(r))).status >= 400);
+  assert.equal(x.did.length, 0);
+  const id = x.db.prepare("SELECT id FROM users WHERE email = 'extra@example.test'").get().id;
+  const code = /([A-Z2-7]{4}-[A-Z2-7]{4})/.exec(await (await me.form('/admin/approvals/step', { person: id, do: 'allow' })).text())[1];
+  assert.equal((await extra.form('/second-step', { unblock: code })).status, 303);
+  await x.setUpStep(extra);
+  assert.equal((await extra.form(`/approve/${r.id}`, yes(r))).status, 303);
+  assert.equal(x.did.length, 1);
+});
+
+test('where approvals aren’t used, adding an admin asks for no code', async (t) => {
+  const x = await rig(t);
+  x.set.systemOff(x.owner, 'set-up', 'Books');
+  const me = await x.login('owner@example.test');
+  assert.equal((await me.form('/people', { name: 'Extra', email: 'extra@example.test', role: 'admin', password: PW })).status, 303);
 });
