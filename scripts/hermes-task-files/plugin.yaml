@@ -1,0 +1,8 @@
+name: ttu-task-files
+version: "1.0.0"
+description: "Carries a TechTeamUp task's files into the box the agent's commands run in, and files made there back to the same task. TechTeamUp decides which task it is from the conversation, so no other task's file can be named."
+author: "TechTeamUp"
+provides_tools:
+  - task_files
+  - task_file_open
+  - task_file_hand_over
