@@ -58,7 +58,9 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
   function save(who, a) {
     const ids = [...new Set((a.files || []).map((x) => String(x).split('?')[0].split('/').pop()))];
     const place = skillPlace(db, who, a, true);
-    const has = ofSkill(place.id, place.name);
+    const old = db.prepare('SELECT id FROM team_skill_drafts WHERE brand_id = ? AND name = ? AND ended_at IS NULL').all(place.id, place.name);
+    // Its files: those of a version still waiting to be checked (else words sent alone would pass it by), or the saved ones.
+    const has = old.length ? old.flatMap((o) => ofDraft(o.id)) : ofSkill(place.id, place.name);
     if (!ids.length && !has.length) return saveSkill(db, who, a);
     if (typeof who.at !== 'number') throw bad('A skill with files is saved from a task, so the person can check it there.');
     if (ids.length > SKILL_FILES_MOST) throw bad(`${SKILL_FILES_MOST} files at most.`);
@@ -71,7 +73,6 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
     if (parts.some((p) => !p.b)) throw bad('One of its files could not be read.');
     const made = parts.map((p) => ({ ...p, id: `sk${crypto.randomBytes(9).toString('hex')}`, sha: crypto.createHash('sha256').update(p.b).digest('hex') }));
     for (const p of made) fs.writeFileSync(at(p.id), p.b, { mode: 0o600 });
-    const old = db.prepare('SELECT id FROM team_skill_drafts WHERE brand_id = ? AND name = ? AND ended_at IS NULL').all(place.id, place.name);
     const id = db.transaction(() => {
       for (const o of old) db.prepare('UPDATE team_skill_drafts SET ended_at = ? WHERE id = ?').run(now(), o.id);
       const n = Number(db.prepare('INSERT INTO team_skill_drafts (brand_id, task_id, name, about, body, asked_at) VALUES (?, ?, ?, ?, ?, ?)').run(place.id, who.at, place.name, place.about, place.body, now()).lastInsertRowid);
@@ -82,9 +83,11 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
     return { draft: id, taskId: who.at, name: place.name, waiting: true };
   }
   const draft = (id) => db.prepare('SELECT d.*, b.name AS team FROM team_skill_drafts d JOIN brands b ON b.id = d.brand_id WHERE d.id = ?').get(Number(id)) || null;
-  const openOn = (taskId) => db.prepare('SELECT id, name FROM team_skill_drafts WHERE task_id = ? AND ended_at IS NULL ORDER BY id').all(taskId);
+  const openOn = (taskId) => db.prepare('SELECT id, name, brand_id, task_id FROM team_skill_drafts WHERE task_id = ? AND ended_at IS NULL ORDER BY id').all(taskId);
   // Someone who starts work in the team, and can see the task it came from.
   const mayCheck = (user, d) => !!user && !!d && startsIn(db, user.id).some((t) => t.brand_id === d.brand_id) && canSee(db, person(db, user.id), getTaskById(db, d.task_id));
+  // The ones this person may answer: work open to the company is read by people outside the team, who get no button.
+  const toCheck = (user, taskId) => openOn(taskId).filter((d) => mayCheck(user, d));
   const shown = (d) => ofDraft(d.id).map((f) => {
     const b = read(f);
     const text = b && TEXT.test(f.name) && b.length <= SHOWN ? b.toString('utf8') : null;
@@ -118,5 +121,5 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
     return mine.flatMap((s) => db.prepare('SELECT f.*, b.name AS team FROM team_skill_files f JOIN brands b ON b.id = f.brand_id WHERE b.name = ? AND f.skill = ? ORDER BY f.name').all(s.team, s.name));
   };
   const removed = (brandId, name) => drop(ofSkill(brandId, name));
-  return { save, draft, openOn, mayCheck, shown, seal, answer, readable, read, removed, ofSkill };
+  return { save, draft, openOn, toCheck, mayCheck, shown, seal, answer, readable, read, removed, ofSkill };
 }

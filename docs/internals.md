@@ -176,7 +176,7 @@ The Agent's files connection (`files`): `local` (folders, one per line or colon-
 
 ### Team skills with files
 
-`team_skill_save` with `files`, or any change to a skill that has some, makes a draft (`src/skillfiles.js`): the files are copied as they are at that moment, and someone who works in that team and can see the task checks the steps and each file at `/skill-check/<id>`. Their answer carries a seal of what was on screen, so a newer draft or a changed file is refused. A kept file is read back against its hash. `/api/agent/files` lists them with the task's own. This is also the way in an open workspace, where a skill of words alone goes in the agent's own skills instead. Tests: `test/skill-files.test.js`.
+`team_skill_save` with `files`, or any change to a skill that has some, makes a draft (`src/skillfiles.js`): the files are copied as they are at that moment, and someone who works in that team and can see the task checks the steps and each file at `/skill-check/<id>`. Their answer carries a seal of what was on screen, so a newer draft or a changed file is refused. The button on the task is offered only to people who may answer (`toCheck`), since work in an open workspace has readers outside the team. A kept file is read back against its hash. The workspace's settings page lists a kept skill with its files. `/api/agent/files` lists them with the task's own. This is also the way in an open workspace, where a skill of words alone goes in the agent's own skills instead. Tests: `test/skill-files.test.js`.
 
 ### Files for an agent in a box with no network
 

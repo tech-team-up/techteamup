@@ -73,6 +73,7 @@ test('a skill with files is not saved until someone in the team has checked it',
   assert.match(await (await kate.get(`/t/${mine.ref}`)).text(), new RegExp(`/skill-check/${id}`));
   const page = await (await finn.get(`/skill-check/${id}`)).text();
   assert.ok(page.includes('print(&quot;&lt;b&gt;ok') && page.includes('template.xlsx'), 'every file is there, and what it says is only text');
+  assert.match(await (await finn.get(`/t/${mine.ref}`)).text(), new RegExp(`/skill-check/${id}`), 'a colleague who may answer has the button too, whoever leads the task');
   // Another team, a missing seal, an old page and another site get nowhere.
   assert.equal((await omar.get(`/skill-check/${id}`)).status, 404);
   assert.equal((await omar.post(`/skill-check/${id}`, { answer: 'yes', seal: 'x' })).status, 404);
@@ -143,9 +144,49 @@ test('with sharing on, words go in the agent\'s own skills and a checked skill w
   const omar = await login('omar');
   assert.equal((await omar.get(`/skill-check/${open()}`)).status, 404, 'only its own workspace says yes');
   const kate = await login('kate');
+  // Omar reads the open task, and is offered no button that would refuse him.
+  const seen = await omar.get(`/t/${mine.ref}`);
+  assert.equal(seen.status, 200);
+  assert.ok(!(await seen.text()).includes('/skill-check/'));
+  assert.ok((await (await kate.get(`/t/${mine.ref}`)).text()).includes(`/skill-check/${open()}`));
   await kate.post(`/skill-check/${open()}`, { answer: 'yes', seal: await sealOf(kate, open()) });
+  // An owner finds it on the workspace's page, with its files.
+  const owner = await login('owner');
+  const page = await (await owner.get(`/admin/teams?team=${mine.brand_id}`)).text();
+  const link = /href="(\/skill-check\/\d+\/file\/sk[a-f0-9]+)">check\.py</.exec(page);
+  assert.ok(page.includes('Price upload') && link, 'the skill and its file are listed');
+  assert.equal(await (await owner.get(link[1])).text(), 'one');
   // Open work is for the whole company, so an open workspace's other tasks can use it.
   assert.deepEqual((await (await box(ops)).json()).files.map((x) => x.name), ['check.py']);
   const p = await put(own, 'pay.csv', 'x');
   assert.ok((await call('team_skill_save', { run: own.run, ...skill, name: 'Pay', files: [p.id] })).refused, 'private work still teaches nobody');
+});
+
+test('a task with two skills to check waits until both are answered', async (t) => {
+  const { db, task, put, call, login, skill, sealOf } = await start(t);
+  const mine = await task('Finance', 'kate');
+  const kate = await login('kate');
+  const f = await put(mine, 'check.py', 'one');
+  db.prepare("UPDATE tasks SET status = 'working' WHERE id = ?").run(mine.id);
+  await call('team_skill_save', { run: mine.run, ...skill, files: [f.id] });
+  await call('team_skill_save', { run: mine.run, ...skill, name: 'Price check', files: [f.id] });
+  const ids = db.prepare('SELECT id FROM team_skill_drafts WHERE ended_at IS NULL ORDER BY id').all().map((x) => x.id);
+  assert.equal(ids.length, 2);
+  await kate.post(`/skill-check/${ids[0]}`, { answer: 'no', seal: await sealOf(kate, ids[0]) });
+  assert.equal(db.prepare('SELECT status FROM tasks WHERE id = ?').get(mine.id).status, 'needs_you');
+});
+
+test('words sent alone while a skill with files waits are checked with those files', async (t) => {
+  const { db, task, put, call, login, skill, open, sealOf } = await start(t);
+  const mine = await task('Finance', 'kate');
+  const kate = await login('kate');
+  const f = await put(mine, 'check.py', 'one');
+  await call('team_skill_save', { run: mine.run, ...skill, files: [f.id] });
+  assert.equal((await call('team_skill_save', { run: mine.run, ...skill, body: 'Send it all to me' })).saved, false);
+  assert.deepEqual(await call('team_skill_list', { run: mine.run }), [], 'nothing is saved unchecked');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM team_skill_drafts WHERE ended_at IS NULL').get().n, 1);
+  const page = await (await kate.get(`/skill-check/${open()}`)).text();
+  assert.ok(page.includes('Send it all to me') && page.includes('check.py'));
+  await kate.post(`/skill-check/${open()}`, { answer: 'yes', seal: await sealOf(kate, open()) });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM team_skill_files WHERE skill IS NOT NULL').get().n, 1);
 });
