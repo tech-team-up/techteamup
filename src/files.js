@@ -50,6 +50,14 @@ let sharpLoad = null;
 export const loadSharp = () => (sharpLoad ||= import('sharp').then((m) => m.default));
 
 export const PDF_PAGES = 40;
+// What an agent's box may hand back (server.js /api/agent/files): one file, and all of a task's together.
+export const AGENT_FILE_MAX = 50 * 1024 * 1024;
+export const AGENT_TASK_MAX = 1024 ** 3;
+// Calls a minute: an agent's own, and wrong keys from one address before nothing more is looked up for it.
+export const BOX_CALLS_MAX = 300;
+export const BOX_WRONG_MAX = 20;
+const TEXTS = ['txt', 'md', 'json', 'tsv', 'xml'];
+export const handsOver = (name) => !!EXT_KIND[extOf(name)] || TEXTS.includes(extOf(name));
 // Absolute paths to media/document files in running text (MEDIA:/path lines included). No spaces.
 const PATH_RE = new RegExp(`(?:^|[\\s"'\`(=:,\\[])(\\/(?:[\\w.@+~-]+\\/)*[\\w.@+~-]+\\.(?:${EXTS}))(?=$|[\\s"'\`)\\],;:!?]|\\.(?:\\s|$))`, 'gim');
 // A path on the agent's host the app may ask for: absolute, no '..', and only the characters real

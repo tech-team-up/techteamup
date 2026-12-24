@@ -22,7 +22,7 @@ import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
 import { runKey } from './runscope.js';
 import { askPlace, asksWho, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
-import { listConnections, mayUse, removeSkill, sawConnections, setConnection } from './teamuse.js';
+import { listConnections, mayUse, workOf, removeSkill, sawConnections, setConnection } from './teamuse.js';
 import { askTeam, askTeams, connectionsCard, lockedPage, personTeams, seesBit, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
 import { createHelp, DEFAULT_RELAY, wantsPrivate } from './help.js';
@@ -64,7 +64,7 @@ import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
 import { mcpHandler } from './mcp.js';
 import { groupSteps, grownTranscriptSoon, isInjected, refsIn, steerText, transcriptWorkSoon, unlookMade } from './timeline.js';
-import { createFiles, filesFetcherOf, PDF_PAGES, unavailable, extractFiles, ownFolder, fileKey, otherFolderTask, uploadCapBytes, DEFAULT_MEMBER_UPLOAD_GB, loadSharp } from './files.js';
+import { AGENT_FILE_MAX, AGENT_TASK_MAX, BOX_CALLS_MAX, BOX_WRONG_MAX, handsOver as kindOfName, createFiles, filesFetcherOf, PDF_PAGES, unavailable, extractFiles, ownFolder, fileKey, otherFolderTask, uploadCapBytes, DEFAULT_MEMBER_UPLOAD_GB, loadSharp } from './files.js';
 import { Transform } from 'node:stream';
 import { createTranscriber } from './transcribe.js';
 import { createVoiceSends } from './voicesend.js';
@@ -817,6 +817,70 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const r = mayUse(db, agent, b.session, String(b.name));
     if (!r.ok) log.log?.(`connection ${String(b.name).slice(0, 64)} refused for a conversation of agent ${agent.id}`);
     res.json(r);
+  });
+
+  // Files for an agent whose commands run in a box with no network (scripts/hermes-task-files): its add-on
+  // carries a task's files in and what was made back out. Which task it is comes from the conversation the
+  // agent is in (teamuse.js workOf), never from anything the model says, and only that task's files pass.
+  // Calls in the last minute: wrong keys by address (looked at before anything is read), and each agent's own.
+  const boxCalls = new Map();
+  const boxOver = (who, most, add = true) => {
+    const now = Date.now();
+    if (boxCalls.size > 5000) boxCalls.clear();
+    const c = boxCalls.get(who);
+    if (!c || now - c.at > 60_000) {
+      if (add) boxCalls.set(who, { at: now, n: 1 });
+      return false;
+    }
+    if (add) c.n++;
+    return c.n > most;
+  };
+  const boxWork = (req, res) => {
+    if (boxOver(`ip ${req.ip}`, BOX_WRONG_MAX - 1, false)) return void res.status(429).json({ error: 'Too many tries. Wait a minute.' });
+    const key = (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
+    const account = String(typeof mcpKey === 'function' ? mcpKey() : mcpKey || '');
+    const same = (x, y) => x.length === y.length && crypto.timingSafeEqual(Buffer.from(x), Buffer.from(y));
+    const id = key && account && same(key, account) ? mainAgent(db)?.id : key ? agentOfKey(db, key) : null;
+    const agent = id == null ? null : agentById(db, typeof id === 'object' ? id.id : id);
+    if (!agent || !files) {
+      boxOver(`ip ${req.ip}`, BOX_WRONG_MAX);
+      return void res.status(401).json({ error: 'Unknown key.' });
+    }
+    if (boxOver(`agent ${agent.id}`, BOX_CALLS_MAX)) return void res.status(429).json({ error: 'Too many files at once. Wait a minute.' });
+    const sid = String(req.query.session || '');
+    const w = workOf(db, agent, sid);
+    const askId = w && typeof w.at === 'number' ? null : db.prepare('SELECT id FROM asks WHERE session_id = ? ORDER BY started DESC LIMIT 1').get(sid)?.id ?? null;
+    if (!w || (typeof w.at !== 'number' && askId == null)) return void res.status(404).json({ error: 'This conversation has no task, so it has no files.' });
+    return { agent, taskId: typeof w.at === 'number' ? w.at : null, askId };
+  };
+  const boxFiles = (w) => (w.taskId != null
+    ? db.prepare("SELECT * FROM files WHERE source = 'upload' AND task_id = ? ORDER BY created_at, rowid").all(w.taskId)
+    : filesOfAsk(w.askId).map((id) => files.row(id)).filter((f) => f?.source === 'upload'));
+  app.get('/api/agent/files', (req, res) => {
+    const w = boxWork(req, res);
+    if (w) res.set('Cache-Control', 'no-store').json({ files: boxFiles(w).map((f) => ({ id: f.id, name: f.name, size: f.size, mime: f.mime })) });
+  });
+  app.get('/api/agent/files/:id', (req, res) => {
+    const w = boxWork(req, res);
+    if (!w) return;
+    const f = boxFiles(w).find((x) => x.id === req.params.id);
+    if (!f) return res.status(404).json({ error: 'No such file on this task.' });
+    sendFrom(res.type('application/octet-stream').set('Cache-Control', 'no-store'), f.cached || f.path, { cacheControl: false });
+  });
+  app.put('/api/agent/files', async (req, res) => {
+    const w = boxWork(req, res);
+    if (!w) return;
+    if (w.taskId == null) return res.status(409).json({ error: 'This request has no task yet: file it first, then hand the file over there.' });
+    const cap = Math.min(uploadMaxBytes || AGENT_FILE_MAX, AGENT_FILE_MAX);
+    const used = db.prepare("SELECT COALESCE(SUM(size), 0) n FROM files WHERE source = 'upload' AND sent_with = 'agent' AND task_id = ?").get(w.taskId).n;
+    try {
+      if (!kindOfName(req.query.name)) throw Object.assign(new Error('Only documents, pictures, video, audio, text and zip files can be handed over.'), { status: 415 });
+      const f = await files.saveUpload({ name: req.query.name, mime: '', stream: req, taskId: w.taskId, by: null, maxBytes: cap, room: AGENT_TASK_MAX - used, length: req.headers['content-length'] });
+      db.prepare("UPDATE files SET sent_with = 'agent' WHERE id = ?").run(f.id);
+      res.json({ id: f.id, name: f.name, size: f.size, link: `/files/${f.id}` });
+    } catch (e) {
+      refuseUpload(req, res, e);
+    }
   });
 
   app.get('/api/version', (req, res) => res.json({ version, started: STARTED_AT }));
