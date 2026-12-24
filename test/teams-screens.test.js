@@ -134,3 +134,25 @@ test('teams off: the screen offers to start, and changes nothing until then', as
   assert.equal(T.teamsOn(db), true);
   assert.deepEqual(T.allTeams(db).length, db.prepare('SELECT COUNT(*) AS n FROM brands').get().n);
 });
+
+test("a filter typed into the address never confirms the name of a workspace the person can't see", async (t) => {
+  const { db, tasks, id, team, as } = await start(t);
+  const slug = (n) => db.prepare('SELECT slug FROM tags WHERE brand_id = ?').get(team[n]).slug;
+  const reach = T.personReach(db, id.clerk);
+  const hidden = Object.keys(team).filter((n) => !reach.has(team[n]));
+  assert.ok(hidden.length > 1);
+  for (const n of ['Zebra Holdings', 'Invoices']) ensureTag(db, n, 'work');
+  await tasks.create({ brand: hidden[0], tags: ['Zebra Holdings'], title: 'Not for the clerk', brief: 'b', start: false });
+  await tasks.create({ brand: 'Finance', tags: ['Invoices'], title: 'For the clerk', brief: 'b', start: false, owner: String(id.lead) });
+  const clerk = await as('clerk');
+  const shown = (r, name) => r.text.includes(`Remove the ${name} filter`);
+  for (const path of ['/?tags=', '/search?q=x&tags=']) {
+    for (const n of hidden) assert.ok(!shown(await clerk(path + slug(n)), n), `${path}${n}`);
+    assert.ok(!shown(await clerk(`${path}zebra-holdings`), 'Zebra Holdings'), path);
+    assert.ok(shown(await clerk(path + slug('Finance')), 'Finance'), path);
+    assert.ok(shown(await clerk(`${path}invoices`), 'Invoices'), path);
+  }
+  const owner = await as('owner');
+  assert.ok(shown(await owner(`/?tags=${slug(hidden[0])}`), hidden[0]));
+  assert.ok(shown(await owner('/?tags=zebra-holdings'), 'Zebra Holdings'));
+});
