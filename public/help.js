@@ -7,6 +7,7 @@ import { timed } from './net.js';
 
 const me = document.querySelector('script[src*="help.js"]');
 const voiceOn = me?.dataset.voice === '1';
+const priv = me?.dataset.private === '1'; // it goes to the people who run this server, not to GitHub
 const agent = document.documentElement.dataset.assistant || 'Your agent';
 const MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
 const STOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></svg>';
@@ -14,7 +15,7 @@ const EXT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4
 const PLACE = { problem: 'What did you do, and what went wrong?', idea: 'What were you trying to get done, and what would help?', question: 'What would you like to know?' };
 const LABEL = { problem: 'What happened?', idea: 'What would help?', question: 'Your question' };
 const STEP = { typing: 'Typing up your voice note…', writing: `${agent} is writing it up…`, posting: 'Posting it on GitHub…' };
-const FINAL = new Set(['posted', 'failed']);
+const FINAL = new Set(['posted', 'sent', 'failed']);
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
@@ -38,7 +39,7 @@ function build() {
   dlg.innerHTML = `<div class="help-in">
     <div class="help-head"><h2 id="help-h">Help &amp; feedback</h2><button type="button" class="help-x" data-help-close aria-label="Close">×</button></div>
     <form class="help-form" novalidate>
-      <p class="help-lead">Tell the TechTeamUp team about a problem, an idea or a question. ${esc(agent)} writes it up and posts it for you on GitHub.</p>
+      <p class="help-lead">${priv ? 'Ask for help, or tell us about a problem or an idea. It goes straight to TechTeamUp support.' : `Tell the TechTeamUp team about a problem, an idea or a question. ${esc(agent)} writes it up and posts it for you on GitHub.`}</p>
       <div class="help-kinds" role="radiogroup" aria-label="What is it?">
         <label><input type="radio" name="kind" value="problem" checked><span>Problem</span></label>
         <label><input type="radio" name="kind" value="idea"><span>Idea</span></label>
@@ -47,7 +48,7 @@ function build() {
       <label class="help-l" for="help-words">${LABEL.problem}</label>
       <div class="help-box"><textarea id="help-words" name="message" rows="5" maxlength="5000" placeholder="${esc(PLACE.problem)}"></textarea>${voiceOn ? `<button type="button" class="help-mic" aria-label="Record a voice note" title="Record a voice note">${MIC}</button>` : ''}</div>
       <p class="help-voice" hidden><span></span> <button type="button" class="help-linkbtn" data-voice-remove>Remove</button></p>
-      <p class="help-note">It's posted in public on GitHub. Names, emails, links and anything about your tasks are left out, and no screenshot is sent.</p>
+      <p class="help-note">${priv ? 'This is private. Support sees your words, your name and email, and which screen you were on. Leave out passwords and keys.' : "It's posted in public on GitHub. Names, emails, links and anything about your tasks are left out, and no screenshot is sent."}</p>
       <p class="help-err" role="alert" hidden></p>
       <div class="help-acts"><button type="button" class="btn secondary" data-help-close>Cancel</button><button type="submit" class="btn primary" data-help-send>Send</button></div>
     </form>
@@ -77,6 +78,8 @@ function build() {
 
 function open() {
   if (!dlg) build();
+  // An answer not read yet comes first, above the form.
+  dlg.classList.toggle('help-news', priv && !!document.querySelector('.help-dot'));
   if (!dlg.open) dlg.showModal();
   if (state.following) follow(state.following);
   else showForm(false);
@@ -98,7 +101,7 @@ function showForm(fresh) {
   }
   form.hidden = false;
   dlg.querySelector('.help-state').hidden = true;
-  setTimeout(() => form.querySelector('textarea').focus(), 30);
+  if (!document.querySelector('.help-dot')) setTimeout(() => form.querySelector('textarea').focus(), 30);
 }
 
 function err(text) {
@@ -159,12 +162,18 @@ function render(r) {
   if (r.status === 'failed') {
     form.hidden = false;
     box.hidden = true;
-    err(`It wasn't posted: ${r.error || 'something went wrong'} Your words are still here.`);
-    if (!dlg.open) toast(`Your report wasn't posted. Open Help & feedback to send it again.`);
+    err(`It wasn't ${priv ? 'sent' : 'posted'}: ${r.error || 'something went wrong'} Your words are still here.`);
+    if (!dlg.open) toast(`Your report wasn't ${priv ? 'sent' : 'posted'}. Open Help & feedback to send it again.`);
     return;
   }
   form.hidden = true;
   box.hidden = false;
+  if (r.status === 'sent') {
+    state.cid = uid();
+    state.shown = r.id;
+    box.innerHTML = `<p class="help-done">Thanks, support has it. The answer will show here, with a dot on Help &amp; feedback when it's in.</p><p class="help-title">${esc(r.title)}</p><div class="help-acts"><button type="button" class="btn secondary" data-help-again>Send another</button><button type="button" class="btn primary" data-help-close>Close</button></div>`;
+    return;
+  }
   if (r.status === 'posted') {
     state.cid = uid();
     state.shown = r.id; // shown above, so not again in Your reports
@@ -172,7 +181,7 @@ function render(r) {
     if (!dlg.open) toast(`Your report is on GitHub: ${r.post}${r.number ? ` #${r.number}` : ''}.`, r.url);
     return;
   }
-  box.innerHTML = `<p class="help-busy"><i class="help-spin" aria-hidden="true"></i>${esc(STEP[r.status] || 'Sending…')}</p>${r.error ? `<p class="help-note">${esc(r.error)}</p>` : ''}<p class="help-note">You can close this: it carries on, and the link shows here when it's posted.</p>`;
+  box.innerHTML = `<p class="help-busy"><i class="help-spin" aria-hidden="true"></i>${esc(STEP[r.status] || 'Sending…')}</p>${r.error ? `<p class="help-note">${esc(r.error)}</p>` : ''}<p class="help-note">You can close this: it carries on, ${priv ? 'and it stays in your list here.' : "and the link shows here when it's posted."}</p>`;
 }
 
 async function loadMine() {
@@ -182,8 +191,9 @@ async function loadMine() {
     const list = (reports || []).filter((r) => r.id !== state.following && r.id !== state.shown);
     wrap.hidden = !list.length;
     wrap.querySelector('ul').innerHTML = list
-      .map((r) => `<li>${r.status === 'posted' ? postLink(r) : `<span class="help-st">${r.status === 'failed' ? 'Not posted' : 'Sending'}</span>`}<span class="help-t">${esc(r.title)}</span>${r.status === 'failed' ? `<button type="button" class="help-linkbtn" data-help-retry="${r.id}">Try again</button>` : ''}</li>`)
+      .map((r) => priv && r.status === 'sent' ? `<li class="help-qa"><span class="help-t">${esc(r.words || r.title)}</span>${r.answer ? `<p class="help-answer"><b>Support${r.answered_at ? `, ${esc(new Date(r.answered_at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}` : ''}</b>${esc(r.answer)}</p>` : '<span class="help-st">Waiting for an answer</span>'}</li>` : `<li>${r.status === 'posted' ? postLink(r) : `<span class="help-st">${r.status === 'failed' ? (priv ? 'Not sent' : 'Not posted') : 'Sending'}</span>`}<span class="help-t">${esc(r.title)}</span>${r.status === 'failed' ? `<button type="button" class="help-linkbtn" data-help-retry="${r.id}">Try again</button>` : ''}</li>`)
       .join('');
+    if (priv && list.some((r) => r.answer) && document.querySelector('.help-dot')) api('POST', '/api/help/seen').then(() => document.querySelectorAll('.help-dot').forEach((d) => d.remove())).catch(() => {});
     wrap.querySelectorAll('[data-help-retry]').forEach((b) =>
       b.addEventListener('click', async () => {
         b.disabled = true;

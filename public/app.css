@@ -2736,6 +2736,16 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .help-mine li + li { border-top: 1px solid var(--line-2); }
 .help-mine .help-t { color: var(--ink-2); overflow-wrap: anywhere; }
 .help-mine .help-st { color: var(--muted); }
+.help-mine .help-qa { display: block; }
+.help-mine .help-qa .help-t { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.help-answer { margin: 6px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--line-2); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.help-answer b { display: block; margin-bottom: 2px; font-size: 13px; }
+.help-news .help-mine { order: 1; padding-top: 0; border-top: 0; }
+.help-news .help-form, .help-news .help-state { order: 2; }
+.help-news .help-form { padding-top: 14px; border-top: 1px solid var(--line); }
+.side-foot .account-menu > summary .help-dot { display: none; }
+.account-menu > summary .help-dot { position: absolute; top: 7px; right: 5px; margin: 0; box-shadow: 0 0 0 2px var(--card, var(--bg)); }
+.help-dot { flex: none; width: 9px; height: 9px; margin-left: auto; border-radius: 50%; background: var(--primary); }
 .help-toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 60; transform: translateX(-50%); max-width: min(92vw, 520px); padding: 10px 16px; border-radius: 8px; background: var(--ink); color: var(--surface); font-size: 14px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); }
 .help-toast a { color: inherit; font-weight: 600; }
 @media (max-width: 767px) {
