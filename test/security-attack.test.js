@@ -234,3 +234,18 @@ test('attack: allowing an agent that can\'t carry a per-run key says the member\
   const priya = a.as(await a.login('priya@example.test'));
   assert.equal((await priya.get('/admin/people')).status, 403);
 });
+
+// --- Error text that repeats the address ------------------------------------------------------------
+
+test('attack: a task ref that holds HTML comes back as plain text, never as a page', async (t) => {
+  const a = await account(t);
+  const owner = a.as(await a.login('owner@example.test'));
+  const html = '<img src=x onerror=alert(1)>';
+  for (const action of ['grant/1/stop', 'approve', 'snooze', 'priority', 'pause']) {
+    const r = await owner.send('POST', `/t/${encodeURIComponent(html)}/${action}`, '', { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/html' });
+    assert.equal(r.status, 400, action);
+    assert.equal(r.headers.get('content-type'), 'text/plain; charset=utf-8', action);
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff', action);
+    assert.ok((await r.text()).includes(html), `${action}: the words are kept as they were`);
+  }
+});
