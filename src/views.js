@@ -1466,6 +1466,10 @@ const drawerBar = (label, icon, sub = '') =>
 // and beside the conversation on a computer, so the reply can be read.
 const asideMark = (t) => (t.aside_at && t.aside_at >= (t.needs_at || 0) ? ' data-aside' : '');
 export const hasDrawer = (t) => t.status === 'review' || isDecision(t);
+// Nothing said on the task yet: the card has no conversation to make room for, so it takes that space itself,
+// whole, with the message box under it. No drawer, or closing it would leave a one-line bar over an empty
+// screen (public/task.js syncSolo keeps it right as messages come and go).
+const isSolo = (t, { running, error, lists }) => hasDrawer(t) && !running && !error && !lists.some(Boolean);
 
 // member: the viewer is a member (or, with teams on, an admin who isn't a company owner), who can't pause, delay,
 // reprioritise, start a task's run or call about it (the server refuses them), so those controls aren't shown to them.
@@ -1968,16 +1972,20 @@ export const chatSplit = (chatHtml) =>
 export function taskDetail({ task, running, going = 0, options, queued, mayChange = null, held = [], later = [], items, labelling, error, retry = false, workers = [], checks = [], resolve = null, requestFiles = [], hasFiles = false, back = '/', top = null, chat = false, usage = null, slot = null, people = null, calls = '', shown = null, member = false }) {
   // A task a person works: its box writes on the task, not to the agent.
   const toWho = people?.worker?.type === 'person' ? (people.isWorker ? `Write to ${people.owner?.label || 'the owner'}` : `Write to ${people.worker.name}`) : `Message ${names.assistant}`;
-  return `<div class="task${isDecision(task) ? ' has-decision' : ''}${chat ? ' chatview' : ''}" data-task-root data-ref="${esc(task.ref)}">
+  const threadList = threadHtml(items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles, ref: task.ref, workers, checks, resolve, going, calls });
+  const queueList = queueHtml(queued, { running, resolve, held, mayChange });
+  const laterList = laterHtml(later);
+  const solo = isSolo(task, { running, error, lists: [threadList, queueList, laterList] });
+  return `<div class="task${isDecision(task) ? ' has-decision' : ''}${solo ? ' solo' : ''}${chat ? ' chatview' : ''}" data-task-root data-ref="${esc(task.ref)}">
   <header class="task-top" data-part="top">${top ?? taskTop(task, { running, options, hasFiles, back, usage, slot, workers, resolve, people, shown, member })}</header>
-${hasDrawer(task) ? `  <script${nonceAttr()}>try{var r=document.currentScript.parentNode,b=r.querySelector('.decide-box[data-drawer-key]');if(b&&!('aside' in b.dataset)&&matchMedia('(max-width: 1099px)').matches&&localStorage.getItem('drawer-shut:'+r.dataset.ref)!==b.dataset.drawerKey)r.classList.add('drawer-open')}catch(e){}</script>\n` : ''}  <div class="qrun" data-qrun hidden><span class="qrun-l" role="status"><span class="qrun-done" data-qrun-done hidden>${I.done}<span>Done here</span></span><span class="qrun-n" data-qrun-n></span></span><button type="button" class="btn link" data-skip>Skip for now ${I.chevron}</button><button type="button" class="btn link" data-next hidden><span data-next-l>Next</span> ${I.chevron}</button></div>
+${hasDrawer(task) ? `  <script${nonceAttr()}>try{var r=document.currentScript.parentNode,b=r.querySelector('.decide-box[data-drawer-key]');if(b&&!r.classList.contains('solo')&&!('aside' in b.dataset)&&matchMedia('(max-width: 1099px)').matches&&localStorage.getItem('drawer-shut:'+r.dataset.ref)!==b.dataset.drawerKey)r.classList.add('drawer-open')}catch(e){}</script>\n` : ''}  <div class="qrun" data-qrun hidden><span class="qrun-l" role="status"><span class="qrun-done" data-qrun-done hidden>${I.done}<span>Done here</span></span><span class="qrun-n" data-qrun-n></span></span><button type="button" class="btn link" data-skip>Skip for now ${I.chevron}</button><button type="button" class="btn link" data-next hidden><span data-next-l>Next</span> ${I.chevron}</button></div>
   <div class="task-scroll" data-scroll><div class="task-flow">
     <p class="warn" data-part="err"${error ? '' : ' hidden'}${error && retry ? ' data-retry' : ''}>${esc(error || '')}</p>
-    <ol class="thread" data-part="thread"${labelling ? ' data-labelling' : ''}>${threadHtml(items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles, ref: task.ref, workers, checks, resolve, going, calls })}</ol>
+    <ol class="thread" data-part="thread"${labelling ? ' data-labelling' : ''}>${threadList}</ol>
     <ol class="thread" data-part="live"></ol>
-    <ol class="thread" data-part="queue">${queueHtml(queued, { running, resolve, held, mayChange })}</ol>
+    <ol class="thread" data-part="queue">${queueList}</ol>
     <ol class="thread" data-part="outbox"></ol>
-    <ol class="thread" data-part="later">${laterHtml(later)}</ol>
+    <ol class="thread" data-part="later">${laterList}</ol>
   </div></div>
   <div class="jump-wrap"><button type="button" class="jump" hidden>Jump to latest ${I.chevron}</button></div>
   <div class="drawer-foot"><button type="button" class="drawer-close" data-drawer="close">${I.chevron}<span>Close</span></button><a class="drawer-reply" href="/t/${esc(task.ref)}#reply" data-reply>${I.chat}<span class="dr-box">Reply</span><span class="dr-q">Answer</span></a></div>

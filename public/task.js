@@ -975,8 +975,12 @@ export function initTask(root) {
       return null;
     }
   };
+  // Nothing said on the task yet (src/views.js isSolo): the card has the conversation's space, whole, with the
+  // message box under it, so there is nothing to open or fold.
+  const isSolo = () => !!drawerCard() && err.hidden && !sc.querySelector('.thread > li');
   function setDrawer(open, { remember = true } = {}) {
     const card = drawerCard();
+    if (root.classList.contains('solo')) open = remember = false;
     const on = !!(open && card && phone.matches);
     root.classList.toggle('drawer-open', !!(open && card));
     card?.querySelector('.drawer-bar')?.setAttribute('aria-expanded', String(on));
@@ -999,6 +1003,18 @@ export function initTask(root) {
     }
   }
   function syncDrawer() {
+    const was = root.classList.contains('solo');
+    const solo = isSolo();
+    if (solo !== was) {
+      root.classList.toggle('solo', solo);
+      drawerShown = null;
+      // The first words here are the owner's own (a tapped answer, a typed reply): the card folds so they
+      // see them go in. Anything else arriving leaves the card up, now as the drawer.
+      if (was && outbox.querySelector('li')) {
+        drawerShown = drawerCard()?.dataset.drawerKey || null;
+        return setDrawer(false, { remember: false });
+      }
+    }
     const k = drawerCard()?.dataset.drawerKey || null;
     if (k === drawerShown) return;
     drawerShown = k;
@@ -1027,6 +1043,9 @@ export function initTask(root) {
     else setDrawer(root.classList.contains('drawer-open'), { remember: false });
   };
   phone.addEventListener('change', onPhoneChange);
+  // Messages come and go from several places (the outbox, the live run, a refresh): watch the lists themselves.
+  const saidWatch = new MutationObserver(() => root.classList.contains('solo') !== isSolo() && syncDrawer());
+  for (const l of sc.querySelectorAll('.thread')) saidWatch.observe(l, { childList: true });
   root.__drawerPop = () => {
     if (drawerBack) {
       drawerBack = false;
@@ -1059,6 +1078,7 @@ export function initTask(root) {
     removeEventListener('pageshow', onShow);
     sc.removeEventListener('scroll', onScroll);
     phone.removeEventListener('change', onPhoneChange);
+    saidWatch.disconnect();
     delete root.__drawerPop;
   };
 }
