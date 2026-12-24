@@ -539,6 +539,31 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
+// A repeating job's buttons and its form, in place on the task page.
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form.rep-act, form.rep-form');
+  if (!form) return;
+  e.preventDefault();
+  const root = ownRoot(form);
+  const f = new FormData(form);
+  const body = { ...Object.fromEntries(f), days: f.getAll('days') };
+  form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  form.querySelector('.warn')?.remove();
+  try {
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Not saved. Try again.');
+    form.closest('.rep-edit')?.removeAttribute('open');
+    if (root?.__refresh) root.__refresh();
+    else if (root?.__acted) root.__acted();
+    refreshInbox();
+  } catch (err) {
+    form.insertAdjacentHTML('beforeend', '<p class="warn" role="alert"></p>');
+    form.lastElementChild.textContent = err instanceof TypeError ? 'No connection. Try again.' : err.message;
+  } finally {
+    form.querySelectorAll('button').forEach((b) => (b.disabled = false));
+  }
+});
+
 // Pause / Delay / Resume, in place on the task page.
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.pause');

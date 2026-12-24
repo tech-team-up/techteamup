@@ -17,6 +17,8 @@ import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGr
 import { cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
+import { createRepeats, repeatBlock } from './repeats.js';
+import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
 import { runKey } from './runscope.js';
 import { askPlace, asksWho, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
@@ -335,7 +337,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -555,7 +557,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   const MEMBER_ROUTES = [
     ['GET', /^\/$/], ['GET', /^\/inbox$/], ['GET', /^\/live-list$/], ['GET', /^\/events$/], ['GET', /^\/api\/tab$/],
     ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial|calls\/[^/]+|\d+\/calls\/[^/]+))?$/],
-    ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status|private|open)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
+    ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status|private|open|repeat\/\d+\/\w+)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
     ['PUT', /^\/t\/[^/]+\/upload$/], ['DELETE', /^\/uploads\/[^/]+$/],
     ['GET', /^\/files\/(meta|[^/]+(\/(thumb|pages|page\/\d+))?)$/],
     ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
@@ -571,6 +573,8 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     ['GET', /^\/settings$/], ['POST', /^\/settings(\/test-alert)?$/], ['GET', /^\/settings\/delete-account$/], ['POST', /^\/settings\/delete-account$/],
     // The phone app hands over its device token for notifications (nativeapp.js).
     ['POST', /^\/api\/native\/push-token$/],
+    // Send later: each person's own (checked in the routes, and again when it goes).
+    ['GET', /^\/later$/], ['POST', /^\/later(\/[\w-]+\/\w+)?$/],
     ['POST', /^\/ask$/], ['PUT', /^\/ask\/upload$/], ['GET', /^\/ask\/[^/]+$/], ['POST', /^\/ask\/[^/]+\/cancel$/], ['GET', /^\/asks(\/[^/]+)?$/],
   ];
   const memberMay = (method, p) => MEMBER_ROUTES.some(([m, re]) => m === method && re.test(p));
@@ -787,7 +791,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, gate, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, gate, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
   // The guard in an agent asks before each use of a connected account (teamuse.js mayUse), with the key it
   // already has for the tools above. Anything but a clear yes is a no there.
   app.post('/api/agent/may', express.json({ limit: '16kb' }), (req, res) => {
@@ -876,8 +880,10 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     // A member's inbox: their tasks only, none of the account's routines or runs.
     if (member()) return v.inboxHtml({ tabsShown: v.TABS, urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf: rowNow, placeOf, lineRoutines: [], lineTasks: lineTasks(active), selected, active, routines: 0, upcoming: [], parked, runs: null });
     const routines = active.length ? routineRows(active).length : 0;
-    return v.inboxHtml({ urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf: rowNow, placeOf, lineRoutines: lineRoutines(active), lineTasks: lineTasks(active), selected, active, routines, upcoming: upcomingRoutines(active), parked, runs: runsData(period, active) });
+    return v.inboxHtml({ urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf: rowNow, placeOf, lineRoutines: lineRoutines(active), lineTasks: lineTasks(active), selected, active, routines, upcoming: [...upcomingRoutines(active), ...upcomingRepeats(active)], parked, runs: runsData(period, active) });
   }
+  // Jobs that repeat on the tasks this person sees, at their next run.
+  const upcomingRepeats = (active) => (repeats?.upcoming() || []).map((r) => ({ r, t: getTaskById(db, r.task_id) })).filter(({ t }) => t && !t.deleted_at && !t.test && canSee(db, viewer(), t) && active.every((g) => t.tags?.some((x) => x.id === g.id))).map(({ r, t }) => ({ task: { ...t, parked: { next: r.next, line: `${r.when}: ${r.what}` } }, name: t.title, next: r.next }));
   // The Runs tab's period (Today / 7 days), remembered like the tab so live refreshes keep it.
   const periodOf = (p) => (p === '7d' ? '7d' : 'today');
   const periodFrom = (req) => periodOf(String(req.query.period || cookieOf(req, cookieName(PERIOD_COOKIE)) || ''));
@@ -1700,6 +1706,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     if (task.sorting) kept.push({ ts: Date.now(), html: v.sortingHtml(tasks.currentStep(task.id)) });
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
+    task.repeats_html = repeatsHtml(task);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
     return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
   }
@@ -2032,6 +2039,29 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     } catch (e) {
       if (wantsJson) return res.status(400).json({ error: e.message });
       res.status(400).type('text').send(e.message);
+    }
+  });
+
+  // Jobs that repeat on a task (repeats.js). They act with its owner's access, so only its owner starts,
+  // runs or changes one; whoever may answer for the task can stop one.
+  const repeatsHtml = (task) => (repeats?.on ? repeatRows(task, repeats.forTask(task.id), { mine: !viewer() || ownerIdOf(db, task) === viewerId(), mayStop: !viewer() || isAdmin(viewer()) || ownerIdOf(db, task) === viewerId(), blocked: repeatBlock(db, task, viewer() ? viewerId() : null)?.why || '' }) : '');
+  app.post('/t/:ref/repeat/:id/:act', express.urlencoded({ extended: false }), express.json(), (req, res, next) => {
+    const { ref, id, act } = req.params;
+    if (!repeats?.on || !['edit', 'stop', 'start', 'now'].includes(act)) return next();
+    const task = getTask(db, ref);
+    if (!task) return res.status(404).json({ error: `No task ${ref}.` });
+    const owns = !req.user || ownerIdOf(db, task) === req.user.id;
+    if (!(owns || (act === 'stop' && ownsOrAdmin(req, task)))) return refuse(req, res, act === 'stop' ? 'Only its owner stops this.' : `This runs with ${person(db, ownerIdOf(db, task))?.label || 'its owner'}'s access, so only they can ${act === 'edit' ? 'change' : act === 'now' ? 'run' : 'start'} it.`);
+    const uid = req.user ? req.user.id : ownerIdOf(db, task);
+    try {
+      const b = req.body || {};
+      if (act === 'stop') repeats.stop(task, id, `stopped by ${req.user ? person(db, req.user.id)?.label : names.owner}`);
+      else if (act === 'edit') repeats.edit(task, uid, id, { what: b.what, every: b.every, time: b.time, days: b.days, day: b.day, hours: b.hours, date: b.date });
+      else repeats[act === 'now' ? 'runNow' : 'start'](task, uid, id);
+      if (wantsJsonOf(req)) return res.json({ ok: true });
+      res.redirect(303, `/t/${task.ref}`);
+    } catch (e) {
+      res.status(e.status || 400).json({ error: e.message });
     }
   });
 
@@ -2679,12 +2709,13 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
 
   // Send later: a message held until a time the owner picked (UK), then sent as if typed
   // then. kind 'ask' (the Ask box) or 'message' (a task's box, ref). GET lists the Ask box's ones.
-  app.get('/later', (req, res) => res.json({ items: later ? later.asks() : [] }));
+  app.get('/later', (req, res) => res.json({ items: later ? later.asks(Date.now(), req.user ? { id: req.user.id, account: accountOwnerId(db) } : null) : [] }));
   app.post('/later', express.json(), (req, res) => {
     if (!later) return res.status(503).json({ error: 'Send later is not available' });
     try {
       const b = req.body || {};
-      const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: b.files, at: b.at, userId: req.user?.id ?? null, place: b.kind !== 'message' && req.user && asksWho(db) ? askPlace(db, req.user.id, teamAsked(b)) : null });
+      if (b.kind === 'message' && !canSee(db, req.user, getTask(db, b.ref))) return res.status(404).json({ error: `No task ${b.ref}.` });
+      const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: (Array.isArray(b.files) ? b.files : []).filter((f) => typeof f?.id === 'string' && ownUploads(req, [f.id]).length), at: b.at, userId: req.user?.id ?? null, place: b.kind !== 'message' && req.user && asksWho(db) ? askPlace(db, req.user.id, teamAsked(b)) : null });
       const t = item.ref ? getTask(db, item.ref) : null;
       res.json({ item, ...(t ? { later: v.laterHtml(later.forTask(t.id)) } : {}) });
     } catch (e) {
@@ -2695,6 +2726,8 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   app.post('/later/:id/:act', express.json(), async (req, res, next) => {
     const { id, act } = req.params;
     if (!later || !['edit', 'cancel', 'now', 'seen'].includes(act)) return next();
+    // Its writer's alone: it goes as their words.
+    if (req.user && later.get(id) && later.writer(id) !== req.user.id) return res.status(404).json({ error: 'Not found.' });
     try {
       const item = act === 'edit' ? later.edit(id, { text: req.body?.text, at: req.body?.at }) : act === 'cancel' ? later.cancel(id) : act === 'now' ? await later.sendNow(id) : later.seen(id);
       const t = item.ref ? getTask(db, item.ref) : null;
@@ -4408,7 +4441,10 @@ async function main() {
     },
   });
   if (background) workers.start();
+  // Jobs that repeat on a task: before the turns a restart cut are started again, as it checks those too.
+  const repeats = createRepeats({ db, tasks, on: /^(on|1|true|yes)$/i.test(String(env.REPEATING_JOBS || '').trim()) });
   if (background) tasks.resume();
+  if (background) repeats.startTimer();
   // Scheduled jobs: a quick look every 30s, a full sync when something moved (and every
   // 5 minutes regardless); each change refreshes the open routine pages and the tasks watching them.
   const cron = createCronSync({ db, adapter, onChange: (jobIds) => tasks.routinesChanged(jobIds) });
@@ -4606,7 +4642,7 @@ async function main() {
   const approvalsFile = env.APPROVALS_LOG || path.join(dataDir, 'approvals.jsonl');
   const gateShip = approvalsFile === 'off' ? null : (row) => fs.promises.appendFile(approvalsFile, `${JSON.stringify(row)}\n`, { mode: 0o600 });
   const browserGate = browserGates(env);
-  const app = createApp({ browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.
@@ -4643,6 +4679,7 @@ async function main() {
     review.stop();
     ask.stop();
     later.stop();
+    repeats.stopTimer();
     tokens.stop();
     operator?.close();
     server.close(() => {

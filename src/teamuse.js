@@ -8,7 +8,7 @@
 //   here before every such call (server.js /api/agent/may), so it never rests on what the agent decides.
 import { POOL_SCHEMA } from './agents/pool.js';
 import { agentWorkspaces, isMainAgent, ownerIdOf } from './people.js';
-import { allOwners, mustBeOwner, noteChange, ownersOnly, runTeams, team, teachesTeam, teamsOn } from './teams.js';
+import { allOwners, mustBeOwner, noteChange, ownersOnly, runTeams, startsIn, team, teachesTeam, teamsOn } from './teams.js';
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 const line = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -165,6 +165,8 @@ export function mayUse(db, agent, sessionId, name) {
   if (!c && name === WEB) return { ok: true };
   if (c?.used_by === 'everyone') return { ok: true };
   const w = workOf(db, agent, sessionId);
+  // Someone who left the team keeps the tasks they own, not the use of its accounts, even in a turn already going.
+  if (w && !startsIn(db, w.uid).some((t) => t.brand_id === w.home)) return { ok: false, why: `${name} is for people in this team, and the person this work is for isn't in it. Nothing was done; don't look for another way to reach it.` };
   if (c?.used_by === 'teams' && w && db.prepare('SELECT 1 FROM agent_connection_teams WHERE agent_id = ? AND name = ? AND brand_id = ?').get(agent.id, name, w.home)) return { ok: true };
   if (w && ownersOnly(db, w.uid, w.at)) return { ok: true };
   return { ok: false, why: `${name} isn't connected for this team. A company owner chooses who uses it in Admin settings, Agents. Nothing was done; don't look for another way to reach it.` };

@@ -12,6 +12,6 @@ hermes gateway restart
 
 Where you can, make the folder root's, so the agent can't change it. It uses the `techteamup` MCP server's address and `TECHTEAMUP_MCP_TOKEN` from the agent's own settings. A company owner then chooses who uses each account in Admin settings › Agents.
 
-Use it with these Hermes settings, which close what TechTeamUp can't see: `agent.disabled_toolsets: [session_search, cronjob, kanban, browser, computer_use]`, `terminal.backend: docker`, `terminal.container_persistent: false` and `terminal.docker_network: false`. Leave the `memory` tool group on, since switching it off also stops recall from a memory plugin. The guard refuses the shared notes itself.
+Use it with these Hermes settings, which close what TechTeamUp can't see: `agent.disabled_toolsets: [session_search, cronjob, kanban, browser, computer_use]`, `terminal.backend: docker`, `terminal.container_persistent: false` and `terminal.docker_network: false`. Leave the `memory` tool group on, since switching it off also stops recall from a memory plugin. The guard refuses the shared notes itself. Work that repeats is set up in TechTeamUp instead (`task_repeat`, with `REPEATING_JOBS=on` in the app's settings), where each run is a turn of its task.
 
 An MCP server called `web-browser` is taken in turns: one conversation at a time, free again after 90 seconds unused.

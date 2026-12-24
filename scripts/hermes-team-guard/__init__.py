@@ -24,13 +24,15 @@ from typing import Any, Optional
 OWN_SERVER = "techteamup"
 MCP_PREFIX = "mcp__"
 CONNECTOR_PREFIX = "connectors__"
+# A job on the agent's own scheduler has no task, person or team behind it. TechTeamUp's own (task_repeat) do.
+JOBS = "Your own scheduled jobs run outside any team, so they are off here. For work that repeats, use task_repeat on this task if you have it; if you don't, tell the person repeating jobs aren't available yet."
 # Shared by every team: another team's conversations, the agent's own notes, skill files and jobs.
 SHARED = {
     "session_search": "Past conversations hold other teams' work, so they can't be searched here. Look in TechTeamUp (task_list) for what this task may use.",
     "memory": "Notes kept here are read by every team. Save how a job is done with team_skill_save.",
     "skill_manage": "Skill files are read by every team. Save how a job is done with team_skill_save.",
-    "cronjob_manage": "Scheduled jobs run outside any team here. Tell the person a company owner sets those up.",
-    "cronjob": "Scheduled jobs run outside any team here. Tell the person a company owner sets those up.",
+    "cronjob_manage": JOBS,
+    "cronjob": JOBS,
     "manage_connections": "A company owner connects accounts in TechTeamUp, Admin settings.",
 }
 # The web is asked about like an account, as an address can carry words out. Every team has it until an owner says otherwise.

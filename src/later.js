@@ -5,7 +5,9 @@
 // Until then it shows where it was written and can be changed, sent now or cancelled.
 import crypto from 'node:crypto';
 import { getTask, getTaskById } from './db.js';
+import { accountOwnerId, canSee, isAdmin, mayUseAgent, ownerIdOf, person, workerOf } from './people.js';
 import { parseUntil, ukWhen } from './pause.js';
+import { askPlace } from './teams.js';
 import { ukParts } from './snooze.js';
 import { appClock } from './clock.js';
 
@@ -141,6 +143,9 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
     try {
       if (r.kind === 'ask') {
         if (!ask) throw new Error('The Ask box is not available.');
+        // Its writer still has a login and may still start work in the team they chose.
+        if (r.user_id != null && !person(db, r.user_id)) throw new Error('whoever wrote it no longer has a login.');
+        if (r.user_id != null && r.team_id != null) askPlace(db, r.user_id, { team: r.team_id, own: !!r.own });
         // The ask's id comes from this one, so a restart mid-send finds it rather than asking twice.
         const askId = `later-${r.id}`;
         ask.start(r.text, { files: ids, id: askId, userId: r.user_id ?? null, team: r.team_id ?? null, own: r.own == null ? null : !!r.own });
@@ -149,9 +154,14 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
         const t = getTaskById(db, r.task_id);
         if (!t) throw new Error('Its task no longer exists.');
         if (!tasks) throw new Error('Tasks are not available.');
+        // Whoever wrote it is who says it, with the access they have now: never the task's owner's words
+        // because someone else held them back, and nothing from someone who can't see the task any more.
+        const by = r.user_id == null ? null : person(db, r.user_id);
+        const w = workerOf(db, t);
+        if (r.user_id != null && (!by || !canSee(db, by, t) || (w.type === 'agent' && !mayUseAgent(db, by, w.id)))) throw new Error('whoever wrote it no longer has access to this task.');
         claim(ids, t.id);
         // Sent as the owner's own message at this moment (a held message carries the files it was written with).
-        await tasks.message(t.ref, r.text, { files: ids.length ? await attachments(ids) : null, receipt: `later-${r.id}`, byHand: false });
+        await tasks.message(t.ref, r.text, { files: ids.length ? await attachments(ids) : null, receipt: `later-${r.id}`, byHand: false, user: by, bystander: !!by && !isAdmin(by) && ownerIdOf(db, t) !== by.id });
         db.prepare("UPDATE later SET status = 'sent', seen = 1 WHERE id = ?").run(r.id);
       }
       log.log?.(`send later: sent ${r.kind} ${r.id}`);
@@ -199,11 +209,14 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
     recover,
     view,
     get: (id) => (row(id) ? view(row(id)) : null),
+    writer: (id) => row(id)?.user_id ?? accountOwnerId(db),
     // The Ask box's list: held asks, then sent ones whose outcome hasn't been seen yet.
-    asks(nowMs = Date.now()) {
+    // who: { id, account }: only theirs (one from before writers were kept is the account owner's).
+    asks(nowMs = Date.now(), who = null) {
       return db
         .prepare("SELECT * FROM later WHERE kind = 'ask' AND (status IN ('pending', 'sending') OR (status IN ('sent', 'failed') AND seen = 0 AND COALESCE(fired_at, due_at) > ?)) ORDER BY due_at, created_at")
         .all(nowMs - SHOW_FIRED)
+        .filter((r) => !who || (r.user_id ?? who.account) === who.id)
         .map((r) => view(r, nowMs));
     },
     // A task's held messages, soonest first.

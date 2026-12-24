@@ -1,0 +1,348 @@
+// Jobs that repeat (every morning, every Monday, or once at a later time), set up in a task and done in
+// that task. TechTeamUp keeps the timetable and, when one is due, starts an ordinary turn of its task:
+// nothing runs on an agent's own scheduler, where no task, person or team stands behind it. So every limit
+// on the task holds by itself: who reads it, its person's access, its agent, the accounts and browser its
+// team may use, and the taps its approvals need.
+//
+// A repeating job is always its task's owner's, because every turn that can follow one (a carry-on, a
+// helper's results) runs with the owner's access. It is checked on every look, again in the moment its turn
+// starts, and it stops for good, with the reason on the task, as soon as its person can't start work there
+// any more. Only that person can start it again.
+//
+// Off unless REPEATING_JOBS=on.
+import { getTaskById } from './db.js';
+import { isAdmin, mayUseAgent, ownerIdOf, person, visibleWorkspaces, workerOf } from './people.js';
+import { isPaused, ukWhen } from './pause.js';
+import { ukParts, ukToMs } from './snooze.js';
+import { noteChange, startsIn, team, teamsOn } from './teams.js';
+
+export const EVERY = ['hour', 'day', 'weekday', 'week', 'month', 'once'];
+export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+export const WHAT_MAX = 4000;
+const HOUR = 3600_000;
+const bad = (message, status = 400) => Object.assign(new Error(message), { status, answer: status === 403 });
+
+export function setupRepeats(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS repeats (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    user_id INTEGER,
+    what TEXT NOT NULL,
+    rule TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'on' CHECK (status IN ('on', 'stopped', 'done')),
+    why TEXT NOT NULL DEFAULT '',
+    next_at INTEGER,
+    due_at INTEGER,
+    sent_at INTEGER,
+    last_at INTEGER,
+    skipped TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS repeats_task ON repeats(task_id, status);
+  -- Tasks a turn started by the timetable made: nobody has asked for anything on them until a person writes there.
+  CREATE TABLE IF NOT EXISTS repeat_tasks (task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE);`);
+}
+
+// --- When ------------------------------------------------------------------------------------------
+const pad = (n) => String(n).padStart(2, '0');
+// A checked rule from what an agent or a form gave: { every, n, days, day, time, on }.
+export function ruleOf({ every, hours, days, day, time, date } = {}, nowMs = Date.now()) {
+  if (!EVERY.includes(every)) throw bad(`Say how often: ${EVERY.join(', ')}.`);
+  if (every === 'hour') {
+    const n = hours == null || hours === '' ? 1 : Number(hours);
+    if (!Number.isInteger(n) || n < 1 || n > 24) throw bad('Every how many hours: a whole number from 1 to 24.');
+    return { every, n };
+  }
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(time ?? '').trim());
+  if (!m) throw bad('Give the time as HH:MM, e.g. 08:00.');
+  const r = { every, time: `${pad(m[1])}:${m[2]}` };
+  if (every === 'week') {
+    const list = [].concat(days ?? []).flatMap((d) => String(d).split(',')).map((d) => d.trim().toLowerCase().slice(0, 3)).filter(Boolean);
+    if (!list.length || list.some((d) => !DAYS.includes(d))) throw bad(`Say which days: ${DAYS.join(', ')}.`);
+    r.days = DAYS.filter((d) => list.includes(d));
+  }
+  if (every === 'month') {
+    r.day = Number(day);
+    if (!Number.isInteger(r.day) || r.day < 1 || r.day > 31) throw bad('Say which day of the month, 1 to 31.');
+  }
+  if (every === 'once') {
+    const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date ?? '').trim());
+    const at = d && ukToMs(+d[1], +d[2], +d[3], +m[1], +m[2]);
+    const p = d && ukParts(at);
+    if (!d || p.month !== +d[2] || p.day !== +d[3]) throw bad('Give the date as YYYY-MM-DD.');
+    if (at <= nowMs) throw bad('That time has passed.');
+    r.date = d[0];
+  }
+  return r;
+}
+// The first time a rule falls after a moment, on the install's clock (so 08:00 stays 08:00 when the clocks
+// change). A month too short for its day uses its last day.
+export function nextAfter(rule, afterMs) {
+  if (rule.every === 'hour') return Math.floor(afterMs / HOUR) * HOUR + rule.n * HOUR;
+  const [h, min] = rule.time.split(':').map(Number);
+  if (rule.every === 'once') {
+    const [y, m, d] = rule.date.split('-').map(Number);
+    const at = ukToMs(y, m, d, h, min);
+    return at > afterMs ? at : null;
+  }
+  const p = ukParts(afterMs);
+  if (rule.every === 'month') {
+    for (let i = 0; i < 3; i++) {
+      const last = new Date(Date.UTC(p.year, p.month + i, 0));
+      const at = ukToMs(last.getUTCFullYear(), last.getUTCMonth() + 1, Math.min(rule.day, last.getUTCDate()), h, min);
+      if (at > afterMs) return at;
+    }
+  }
+  const on = rule.every === 'week' ? rule.days : rule.every === 'weekday' ? DAYS.slice(0, 5) : DAYS;
+  for (let i = 0; i < 9; i++) {
+    const d = new Date(Date.UTC(p.year, p.month - 1, p.day + i));
+    if (!on.includes(DAYS[(d.getUTCDay() + 6) % 7])) continue;
+    const at = ukToMs(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), h, min);
+    if (at > afterMs) return at;
+  }
+  return null;
+}
+const nth = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
+const and = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0]);
+export function ruleWords(r) {
+  if (r.every === 'hour') return r.n === 1 ? 'Every hour' : `Every ${r.n} hours`;
+  if (r.every === 'day') return `Every day at ${r.time}`;
+  if (r.every === 'weekday') return `Every weekday at ${r.time}`;
+  if (r.every === 'week') return `Every ${and(r.days.map((d) => DAY_NAMES[DAYS.indexOf(d)]))} at ${r.time}`;
+  if (r.every === 'month') return `Every month on the ${nth(r.day)} at ${r.time}`;
+  return `Once, ${ukWhen(ukToMs(...r.date.split('-').map(Number), ...r.time.split(':').map(Number)))}`;
+}
+
+// --- Whose, and whether it may still run -----------------------------------------------------------
+const isTask = (t) => t && t.status !== 'chat' && !/^RUN-/i.test(t.ref || '');
+// Why this person can't have a job repeat on a task, or null. lost: they no longer have the access they set
+// it up with, so whatever it has going stops too.
+export function repeatBlock(db, task, userId) {
+  if (!task) return { why: 'its task is gone', lost: true };
+  if (!isTask(task)) return { why: 'jobs repeat in a task, not in a chat', lost: false };
+  if (userId != null) {
+    const p = person(db, userId);
+    if (!p || db.prepare('SELECT deleted_at FROM users WHERE id = ?').get(userId)?.deleted_at) return { why: 'the person who set it up no longer has a login', lost: true };
+    if (ownerIdOf(db, task) !== p.id) return { why: `the task isn't ${p.label}'s any more`, lost: false };
+    if (teamsOn(db)) {
+      if (!startsIn(db, p.id).some((x) => x.brand_id === task.brand_id)) return { why: `${p.label} is no longer in ${team(db, task.brand_id)?.name || 'its team'}`, lost: true };
+    } else if (!isAdmin(p) && !visibleWorkspaces(db, p)?.has(task.brand_id)) return { why: `${p.label} no longer has access to its workspace`, lost: true };
+    const w = workerOf(db, task);
+    if (w.type === 'agent' && !mayUseAgent(db, p, w.id)) return { why: `${p.label} can't use ${w.name} any more`, lost: true };
+  } else if (task.owner_id != null) return { why: 'the task belongs to someone else now', lost: false };
+  if (workerOf(db, task).type === 'person') return { why: 'a person works the task now', lost: false };
+  return null;
+}
+
+// Whether nobody is behind what a task's turn is doing now: the timetable started it, or a turn it started
+// made the task. A turn like that sets up no repeating job and hands the task to nobody, as the turns after
+// it would then go on, or act with someone else's access, without a person ever asking.
+export function unattended(db, taskId) {
+  const last = db.prepare("SELECT kind FROM task_runs WHERE task_id = ? AND kind IN ('start', 'message', 'repeat') ORDER BY created_at DESC, rowid DESC LIMIT 1").get(taskId)?.kind;
+  return last === 'repeat' || (last !== 'message' && !!db.prepare('SELECT 1 FROM repeat_tasks WHERE task_id = ?').get(taskId));
+}
+export const madeUnattended = (db, taskId) => db.prepare('INSERT OR IGNORE INTO repeat_tasks (task_id) VALUES (?)').run(taskId);
+
+// The turn's opening words. HEAD finds the job again from a turn's input, so the check just before a start
+// needs nothing else carried along (a turn started again after a restart is checked too).
+const HEAD = /^\[TechTeamUp\] Repeating job (\d+) \(/;
+export const jobOfInput = (input) => Number(HEAD.exec(typeof input === 'string' ? input : '')?.[1]) || null;
+
+export function createRepeats({ db, tasks, on = true, log = console, everyMs = 15_000, now = () => Date.now() }) {
+  const row = (id) => db.prepare('SELECT * FROM repeats WHERE id = ?').get(Number(id));
+  const rule = (r) => JSON.parse(r.rule);
+  const label = (id) => person(db, id)?.label || '';
+  const changed = (r) => tasks.changed(r.task_id);
+  const set = (id, o) => db.prepare(`UPDATE repeats SET ${Object.keys(o).map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...o, id });
+
+  const view = (r) => ({
+    id: r.id, what: r.what, rule: rule(r), when: ruleWords(rule(r)), status: r.status, why: r.why, skipped: r.skipped,
+    next: r.status === 'on' ? r.next_at : null, next_words: r.status === 'on' && r.next_at ? ukWhen(r.next_at, now()) : '',
+    due: r.status === 'on' && r.due_at != null, last_words: r.last_at ? ukWhen(r.last_at, now()) : '', user_id: r.user_id, who: label(r.user_id),
+  });
+  const forTask = (taskId) => (on ? db.prepare("SELECT * FROM repeats WHERE task_id = ? AND status != 'done' ORDER BY id").all(taskId).map(view) : []);
+
+  // --- Setting up and changing -------------------------------------------------------------------
+  const words = (what) => {
+    const s = String(what ?? '').trim();
+    if (!s) throw bad('Say what to do each time.');
+    if (s.length > WHAT_MAX) throw bad(`What to do is ${WHAT_MAX} characters at most.`);
+    return s;
+  };
+  function add(task, userId, { what, ...when }) {
+    const block = repeatBlock(db, task, userId);
+    if (block) throw bad(`It can't repeat here: ${block.why}.`, 403);
+    const text = words(what);
+    const r = ruleOf(when, now());
+    const json = JSON.stringify(r);
+    // Asked for twice (each turn reads the whole conversation again): there is still one of it.
+    const same = db.prepare("SELECT * FROM repeats WHERE task_id = ? AND status = 'on' AND rule = ? AND what = ?").get(task.id, json, text);
+    if (same) return view(same);
+    const id = db.prepare('INSERT INTO repeats (task_id, user_id, what, rule, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(task.id, userId ?? null, text, json, nextAfter(r, now()), now()).lastInsertRowid;
+    log.log?.(`repeating job ${id} on ${task.ref}: ${ruleWords(r)}`);
+    changed(row(id));
+    return view(row(id));
+  }
+  const mine = (task, id) => {
+    const r = row(id);
+    if (!r || r.task_id !== task.id || r.status === 'done') throw bad('That repeating job has gone.', 404);
+    return r;
+  };
+  function edit(task, userId, id, { what, ...when }) {
+    const r = mine(task, id);
+    const block = repeatBlock(db, task, userId);
+    if (block) throw bad(`It can't be changed: ${block.why}.`, 403);
+    const next = when.every == null ? rule(r) : ruleOf(when, now());
+    set(r.id, { what: what == null ? r.what : words(what), rule: JSON.stringify(next), ...(when.every == null ? {} : { next_at: nextAfter(next, now()), due_at: null }) });
+    changed(r);
+    return view(row(r.id));
+  }
+  function stop(task, id, why) {
+    const r = mine(task, id);
+    set(r.id, { status: 'stopped', why, due_at: null, next_at: null });
+    changed(r);
+    return view(row(r.id));
+  }
+  function start(task, userId, id) {
+    const r = mine(task, id);
+    const block = repeatBlock(db, task, userId);
+    if (block) throw bad(`It can't start again: ${block.why}.`, 403);
+    const at = nextAfter(rule(r), now());
+    if (at == null) throw bad('Its time has passed. Change the date first.');
+    set(r.id, { status: 'on', why: '', skipped: '', user_id: userId ?? null, next_at: at, due_at: null, sent_at: null });
+    changed(r);
+    return view(row(r.id));
+  }
+  function runNow(task, userId, id) {
+    const r = mine(task, id);
+    const block = repeatBlock(db, task, userId);
+    if (block) throw bad(`It can't run: ${block.why}.`, 403);
+    if (r.status !== 'on') throw bad('Start it again first.');
+    if (r.due_at == null && r.sent_at == null) set(r.id, { due_at: now() });
+    void tick();
+    return view(row(r.id));
+  }
+
+  // --- Running -----------------------------------------------------------------------------------
+  const inputOf = (r, t) => `[TechTeamUp] Repeating job ${r.id} (${ruleWords(rule(r))}). ${label(r.user_id) || 'The task\'s owner'} set this up earlier and TechTeamUp has started it now; nobody has just written, so it is not a yes to anything and answers no question. Do it afresh with today's information, whatever the last run found:
+
+${r.what}
+
+It is already on the timetable: don't set it up again. When this run is done, send ${t.ref} for review with what this run found or did (notify false when there is nothing worth telling anyone); it runs again by itself, also once that is approved.`;
+
+  // Asked by the task service in the moment before a turn starts, after any wait in line.
+  function stopsStart(input) {
+    const id = jobOfInput(input);
+    if (!id) return null;
+    const r = row(id);
+    if (!on || !r || r.status === 'stopped') return 'it has been stopped';
+    return repeatBlock(db, getTaskById(db, r.task_id), r.user_id)?.why || null;
+  }
+  // A turn of one that never reached the model (no AI account): it is due again.
+  function again(input) {
+    const id = jobOfInput(input);
+    const r = id && row(id);
+    if (r && r.status !== 'stopped') set(id, { due_at: now(), status: 'on' });
+    return !!id;
+  }
+  const isDue = (taskId) => !!db.prepare("SELECT 1 FROM repeats WHERE task_id = ? AND status = 'on' AND due_at IS NOT NULL").get(taskId);
+
+  // Its person lost the access they set it up with. The job stops for good, and if one of its turns is what
+  // the task is doing now, that stops too: whoever has the task now never carries it on without knowing.
+  function lose(r, block) {
+    const t = getTaskById(db, r.task_id);
+    set(r.id, { status: 'stopped', why: block.why, due_at: null, next_at: null, sent_at: null });
+    log.log?.(`repeating job ${r.id} on ${t?.ref} stopped: ${block.why}`);
+    if (!t) return;
+    const last = db.prepare("SELECT kind FROM task_runs WHERE task_id = ? AND kind IN ('start', 'message', 'repeat') ORDER BY created_at DESC, rowid DESC LIMIT 1").get(t.id);
+    if (block.lost && t.status === 'working' && !isPaused(t) && (r.sent_at != null || last?.kind === 'repeat')) tasks.pause(t.ref, { note: `Its repeating job stopped: ${block.why}`, via: 'TechTeamUp' });
+    tasks.tellOwner(t, `A repeating job stopped: ${block.why}`);
+    if (teamsOn(db)) noteChange(db, null, `Repeating job on ${t.ref} stopped: ${block.why}`);
+    changed(r);
+  }
+
+  const going = new Set(); // task ids whose turn is being started by this process
+  // Handed to the task service: it has it (sent_at, on the clock task_runs keeps) until a turn is on record. A turn that gave way to the
+  // person's own message, or was lost before it started, leaves neither, so it is due again.
+  function settle(r) {
+    if (r.sent_at == null || going.has(r.task_id)) return;
+    const ran = db.prepare("SELECT MAX(created_at) AS at FROM task_runs WHERE task_id = ? AND kind IN ('repeat', 'continue') AND created_at >= ?").get(r.task_id, r.sent_at).at;
+    if (ran) {
+      set(r.id, { sent_at: null, last_at: ran, skipped: '', ...(r.next_at == null && r.due_at == null ? { status: 'done' } : {}) });
+      return changed(r);
+    }
+    const t = getTaskById(db, r.task_id);
+    if (/"kind":"repeat"/.test(t?.turn_pending || '')) return; // start-up is starting it again
+    set(r.id, { sent_at: null, due_at: r.due_at ?? r.sent_at });
+  }
+  // Nothing of the task's is going or waiting on a person.
+  const helpers = (id) => !!db.prepare("SELECT 1 FROM workers WHERE task_id = ? AND kind != 'cron_job' AND status = 'running' LIMIT 1").get(id);
+  const free = (t) => !tasks.onHold() && !helpers(t.id) && t.status !== 'needs_you' && !t.sorting && !t.start_pending && !t.turn_pending && !t.ai_wait && !tasks.activeRun(t.id) && !tasks.queuedFor(t.id).length && !going.has(t.id);
+
+  function look(r) {
+    const t = getTaskById(db, r.task_id);
+    const block = repeatBlock(db, t, r.user_id);
+    if (block) return void lose(r, block);
+    settle(r);
+    r = row(r.id);
+    if (r.status !== 'on') return;
+    const at = now();
+    if (r.next_at != null && r.next_at <= at) {
+      set(r.id, { due_at: r.due_at ?? r.next_at, next_at: nextAfter(rule(r), at) });
+      r = row(r.id);
+    }
+    if (r.due_at == null || r.sent_at != null) return;
+    // Put away or on hold: this time is missed, and the timetable goes on. (A one-off waits.)
+    const away = t.deleted_at || db.prepare('SELECT archived_at FROM brands WHERE id = ?').get(t.brand_id)?.archived_at;
+    if (away || isPaused(t)) {
+      if (r.next_at == null) return;
+      set(r.id, { due_at: null, skipped: `Missed ${ukWhen(r.due_at, at)}: the task was ${away ? 'put away' : 'paused'}` });
+      return changed(r);
+    }
+    if (!free(t)) return; // it goes when the task is free again: once, however many times came round
+    going.add(t.id);
+    const due = r.due_at;
+    tasks
+      .startRepeat(t, inputOf(r, t), `repeat-${r.id}-${due}`, () => set(r.id, { due_at: null, sent_at: Date.now() }))
+      .catch((e) => log.error(`repeating job ${r.id} on ${t.ref}: ${e.message}`))
+      .finally(() => {
+        going.delete(t.id);
+        const after = row(r.id);
+        if (after && db.open) settle(after);
+      });
+  }
+  let ticking = false;
+  async function tick() {
+    if (!on || ticking || !db.open) return;
+    ticking = true;
+    try {
+      for (const r of db.prepare("SELECT * FROM repeats WHERE status = 'on' ORDER BY COALESCE(due_at, next_at), id").all()) {
+        try {
+          look(r);
+        } catch (e) {
+          log.error(`repeating job ${r.id}: ${e.message}`);
+        }
+      }
+    } finally {
+      ticking = false;
+    }
+  }
+
+  if (on) tasks.repeatsBy({ stopsStart, again, isDue });
+  let timer = null;
+  return {
+    on, add, edit, stop, start, runNow, tick, forTask, stopsStart,
+    // The next run of each one on, for the Upcoming tab.
+    upcoming: () => (on ? db.prepare("SELECT * FROM repeats WHERE status = 'on' AND COALESCE(due_at, next_at) IS NOT NULL").all().map((r) => ({ ...view(r), task_id: r.task_id, next: r.due_at ?? r.next_at })) : []),
+    startTimer() {
+      if (!on) return;
+      timer = setInterval(() => void tick(), everyMs);
+      timer.unref?.();
+      setTimeout(() => void tick(), 2000).unref?.();
+    },
+    stopTimer() {
+      clearInterval(timer);
+    },
+  };
+}

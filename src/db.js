@@ -10,6 +10,7 @@ import { setupRuns } from './runs.js';
 import { setupLinkCodes, setupRunLinks } from './links.js';
 import { setupRunTasks } from './runtasks.js';
 import { setupTeamUse } from './teamuse.js';
+import { setupRepeats } from './repeats.js';
 import { setupTeams, teamsOn } from './teams.js';
 import { setupPersonSet } from './personset.js';
 import { setupPeople, accountOwnerId, scopeFor } from './people.js';
@@ -619,6 +620,7 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   setupPeople(db);
   setupTeams(db);
   setupTeamUse(db);
+  setupRepeats(db);
   setupPersonSet(db);
   // Each person's own settings: the account owner's old quiet hours move into theirs.
   migrateQuiet(db);
