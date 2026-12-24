@@ -18,8 +18,8 @@ export const SYSTEMS = {
     name: 'Linnworks', looks: 'Orders, stock, purchase orders, suppliers and sales.',
     steps: ['Your Linnworks account owner signs in at developer.linnworks.com and makes an application of the type System Integration.', 'They open its Installation URL and install it. Leave the Postback URL empty.', 'Linnworks then shows an application ID, a secret and a token. Copy all three here.'],
     fields: [{ f: 'application_id', label: 'Application ID' }, { f: 'application_secret', label: 'Application secret', secret: true }, { f: 'token', label: 'Token', secret: true }],
-    warn: 'Linnworks has no read-only login, so this one could change anything in your Linnworks account. A separate program on your server keeps it and only looks things up. Your assistant never sees it. That limit is ours, not Linnworks’.',
-    agree: 'I understand this login could change things in Linnworks if our program or this server were broken into.',
+    warn: 'Linnworks has no read-only login, so this one could change anything in your Linnworks account. A separate program on your server keeps it and only looks things up. Your assistant never sees it. That limit is the program’s, not Linnworks’.',
+    agree: 'I understand this login could change things in Linnworks if that program or this server were broken into.',
   },
   xero: {
     name: 'Xero', looks: 'Invoices, bills, payments, contacts, profit and loss and the balance sheet.',
@@ -114,8 +114,9 @@ export function createSystems({ command = '', agents = [], timeoutMs = TIMEOUT_M
   return { on: argv.length > 0, agents: keys, run, read };
 }
 
+// known: the command said what is connected. Without that no card is drawn, as each would say Not connected.
 // held: who may use a connection is enforced for this agent (workspace access on, and its guard has reported).
-export function systemsPage({ held = false, agent, agents, connected, prepared, offered = null, certificate = null, error = '', ok = '' }) {
+export function systemsPage({ held = false, known = true, agent, agents, connected, prepared, offered = null, certificate = null, error = '', ok = '' }) {
   const hid = `<input type="hidden" name="agent" value="${esc(agent)}">`;
   const card = ([k, s]) => {
     const on = connected.includes(k);
@@ -139,8 +140,8 @@ export function systemsPage({ held = false, agent, agents, connected, prepared, 
   const pick = agents.length > 1 ? `<nav class="sys-agents" aria-label="Assistant">${agents.map((a) => `<a class="btn ${a.key === agent ? 'primary' : 'secondary'}" href="/admin/systems?agent=${esc(a.key)}"${a.key === agent ? ' aria-current="page"' : ''}>${esc(a.name)}</a>`).join('')}</nav>` : '';
   return `<div class="sys-top"><p class="set-note"><a href="/admin/connections">Back to Connections</a></p><h2 class="headline">Your own systems</h2>
   <p>Let ${esc(agents.find((a) => a.key === agent)?.name || 'your assistant')} look things up in the systems you already use. It can’t change anything in them from here.</p>
-  <p>${held ? 'A new connection works only on company owners’ tasks. Choose who else uses it in <a href="/admin/agents">Agents</a>.' : 'Everyone this assistant works for can use what you connect here. Choosing who takes workspace access and a guard in the agent. <a href="https://techteamup.com/docs/people-and-access/#team-accounts" target="_blank" rel="noopener">How to set that up</a>'}</p>${pick}</div>
-  ${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}${ok ? `<p class="set-msg set-ok" role="status">${esc(ok)}</p>` : ''}${Object.entries(SYSTEMS).filter(([k]) => !offered || offered.includes(k) || connected.includes(k)).map(card).join('')}`;
+  <p>${held ? 'A new connection works only on company owners’ tasks that nobody else can read. Choose who else uses it in <a href="/admin/agents">Agents</a>.' : 'Everyone this assistant works for can use what you connect here. Choosing who takes workspace access and a guard in the agent. <a href="https://techteamup.com/docs/people-and-access/#team-accounts" target="_blank" rel="noopener">How to set that up</a>'}</p>${pick}</div>
+  ${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}${ok ? `<p class="set-msg set-ok" role="status">${esc(ok)}</p>` : ''}${!known ? '' : Object.entries(SYSTEMS).filter(([k]) => !offered || offered.includes(k) || connected.includes(k)).map(card).join('')}`;
 }
 
 // owner(req): the signed-in device's session when this is a company owner on it, else null.
@@ -152,13 +153,13 @@ export function systemsRoutes(app, { systems, owner, refuse, second, sameSite, r
   };
   const page = async (req, res, extra = {}, status = 200) => {
     const agent = agentOf(req);
-    let had = { connected: [], prepared: [] };
+    let had = null;
     try {
       had = await systems.run(agent, 'list');
     } catch (e) {
       extra = { error: e.message, ...extra };
     }
-    show(res.status(status).set('Cache-Control', 'no-store'), systemsPage({ held: held(agent), agent, agents: systems.agents.map((key) => ({ key, name: agentName(key) || (key === 'main' ? 'Assistant' : key) })), connected: had.connected || [], prepared: had.prepared || [], offered: Array.isArray(had.offered) ? had.offered : null, ...extra }));
+    show(res.status(status).set('Cache-Control', 'no-store'), systemsPage({ held: held(agent), agent, agents: systems.agents.map((key) => ({ key, name: agentName(key) || (key === 'main' ? 'Assistant' : key) })), connected: had?.connected || [], prepared: had?.prepared || [], offered: Array.isArray(had?.offered) ? had.offered : null, known: !!had, ...extra }));
   };
   // An owner, on their own device, past their second step: what is typed here opens the company's systems.
   const may = (req, res) => {
@@ -180,12 +181,12 @@ export function systemsRoutes(app, { systems, owner, refuse, second, sameSite, r
       // Connected afresh, it starts with company owners, whoever had it before it was disconnected. Done before it works.
       if (given && !(await systems.run(agent, 'list')).connected?.includes(svc)) ownersOnly(agent, svc, req.user.id);
       const who = { system: SYSTEMS[svc].name, agent, agent_name: agentName(agent) || agent, by: req.user.id, name: nameOf(req.user.id) };
-      if (act === 'set' || act === 'remove') asked = who;
+      if (act === 'set' || act === 'remove') asked = { ...who, ...(act === 'set' && SYSTEMS[svc].agree ? { agreed: `${SYSTEMS[svc].warn} ${SYSTEMS[svc].agree}` } : {}) };
       const r = await systems.run(agent, act, svc, given);
       if (act === 'set') listed(agent, svc);
-      if (act === 'set') record({ event: 'look-ups connected', ...who, ...(SYSTEMS[svc].agree ? { agreed: `${SYSTEMS[svc].warn} ${SYSTEMS[svc].agree}` } : {}) });
-      if (act === 'remove') record({ event: 'look-ups disconnected', ...who });
-      await page(req, res, act === 'prepare' ? { certificate: r } : { ok: `${SYSTEMS[svc].name}: ${r.message}${act === 'set' ? ' The assistant has it once it finishes what it’s doing.' : ''}` });
+      if (act === 'set') record({ event: 'look-ups connected', ...asked });
+      if (act === 'remove') record({ event: 'look-ups disconnected', ...asked });
+      await page(req, res, act === 'prepare' ? { certificate: r } : { ok: `${SYSTEMS[svc].name}: ${r.message || 'Done.'}${act === 'set' ? ' The assistant has it once it finishes what it’s doing.' : ''}` });
     } catch (e) {
       // No answer: the login may have been kept or deleted all the same, so the record says it isn't known.
       if (asked && e.status === 502) record({ event: act === 'set' ? 'look-ups connection unclear' : 'look-ups disconnection unclear', ...asked });
