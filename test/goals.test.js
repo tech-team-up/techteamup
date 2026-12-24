@@ -141,3 +141,18 @@ test('progress: from the baseline to the target, kept between 0 and 1; unknown w
   assert.equal(progressOf({ baseline: 50, target: 20, current: 35 }), 0.5); // going down
   assert.equal(progressOf({ target: 30, current: null }), null);
 });
+
+test('goal_set: a target under its start must say which it is; every other goal needs nothing', async (t) => {
+  const c = await serve(t);
+  const set = async (a) => (await callTool(c.base, 'goal_set', { brand: 'HC', ...a })).data;
+  const cut = { horizon: 'quarter', title: 'Share under 60%', unit: '%', baseline: 65, target: 60, current: 65 };
+  assert.match(await set(cut), /aim.*stay_above.*reach.*Nothing was saved/s);
+  assert.equal((await set({ ...cut, aim: 'reach' })).goal.progress, 0);
+  assert.equal((await set({ horizon: 'quarter', title: 'Repay the loan', baseline: 500, target: 0, current: 500 })).goal.aim, null);
+  const up = (await set({ horizon: 'quarter', title: '30 orders', baseline: 10, target: 30, current: 12 })).goal;
+  assert.match(await set({ id: up.id, target: 5 }), /aim/);
+  assert.match(await set({ id: up.id, target: null, aim: 'stay_above' }), /target/);
+  // A goal saved before aims were kept still takes a new figure.
+  c.db.prepare("UPDATE goals SET baseline = 65, target = 60, aim = '' WHERE id = ?").run(up.id);
+  assert.equal((await set({ id: up.id, current: 63 })).goal.current, 63);
+});

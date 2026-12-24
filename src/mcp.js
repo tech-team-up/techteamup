@@ -17,7 +17,7 @@ import { addJob } from './cronsync.js';
 import { FUNCTIONS, listProcesses, mainWho, processLink, processRun, processSet, whoChoices } from './processes.js';
 import { closestNames, isGroupWord, lookupProject, nameList } from './lookup.js';
 import { brandNames, forStaff, getStrategy, listStrategies, PART_MAX, PROJECT_NOT_BRAND, RULE_MAX, setRule, setStrategy, STEP_MAX, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand } from './strategy.js';
-import { GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
+import { GOAL_AIMS, GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
 import { appClock } from './clock.js';
 import { noteHeard } from './heard.js';
 import { agentById, agentCanSee, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mainAgent, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
@@ -974,6 +974,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       baseline: z.union([z.number(), z.string()]).nullable().optional().describe('Where it stood when set, from a real source; null when there is no baseline yet'),
       baseline_source: z.string().optional().describe(`Where the baseline figure was read from (the report, page or query), one plain line ${most('baseline_source')}`),
       target: z.union([z.number(), z.string()]).nullable().optional(),
+      aim: z.enum(GOAL_AIMS).optional().describe('What the target is: "reach" = a figure to get to, up or down (what a goal is when this is left out); "stay_above" = a line the figure must not fall under until the date (hold cash above £15k); "stay_below" = a line it must not go over (no missed days, costs under £500). A line shows as on track or behind, never as a percentage or a win, until you mark it met or missed when its date comes. Required when the target is below the baseline and is not 0'),
       current: z.union([z.number(), z.string()]).nullable().optional().describe('Its figure now, from a real source (the weekly scorecard check sets it)'),
       source: z.string().optional().describe(`Where the current figure is read from (the report, page or query), one plain line ${most('source')}`),
       due_on: z.string().nullable().optional().describe('YYYY-MM-DD'),
