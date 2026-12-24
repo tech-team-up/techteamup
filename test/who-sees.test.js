@@ -128,6 +128,30 @@ test('asked only when an assistant makes one, and only when there is something t
   assert.equal(T.team(alone.db, findTag(alone.db, 'HR and pay').brand_id).entry, 'closed', 'still not open to whoever joins later');
 });
 
+test('one an owner adds with the + asks them next, with everyone picked, and Undo takes the question away', async (t) => {
+  const c = await start(t);
+  const owner = await c.as('owner');
+  const add = async (value) => JSON.parse((await owner('/manage', { m: 'workspace:', do: 'add', value }, 'application/json')).text);
+  const r = await add('Leases');
+  const id = findTag(c.db, 'Leases').brand_id;
+  assert.equal(r.go, `/workspaces/${id}/who`);
+  assert.equal(T.team(c.db, id).entry, 'hidden', 'nobody sees it before the answer');
+  const page = (await owner(r.go)).text;
+  assert.match(page, /value="all" required checked/);
+  assert.match(page, /owner added this workspace/);
+  assert.doesNotMatch(page, /Your assistant made/);
+  assert.equal((await owner(r.go, { who: 'all', agent: '' })).status, 303);
+  assert.equal(T.team(c.db, id).entry, 'open');
+  const u = await add('Mistake');
+  assert.equal(T.needsAsking(c.db).length, 1);
+  await owner('/manage/undo', { id: u.undo }, 'application/json');
+  assert.equal(T.needsAsking(c.db).length, 0);
+  // Nobody to ask about: straight to its page, as before.
+  const alone = await start(t, { staff: false });
+  const go = JSON.parse((await (await alone.as('owner'))('/manage', { m: 'workspace:', do: 'add', value: 'Leases' }, 'application/json')).text).go;
+  assert.equal(go, '/w/leases');
+});
+
 test('moving a project names who will see it, before and after', async (t) => {
   const c = await start(t);
   const { id } = await c.made();
@@ -138,4 +162,13 @@ test('moving a project names who will see it, before and after', async (t) => {
   assert.equal(menu.workspaces.find((w) => w.id === id).sees.n, 1);
   const r = JSON.parse((await owner('/manage', { m: `project:${p.id}`, do: 'move', value: c.shop }, 'application/json')).text);
   assert.equal(r.text, 'Moved to Shop. Seen by owner, Ana and Bo');
+});
+
+test('an install whose table is from the first release keeps its questions', async (t) => {
+  const c = await start(t);
+  const { id } = await c.made();
+  c.db.exec('ALTER TABLE team_asks DROP COLUMN made_by');
+  T.setupTeams(c.db);
+  T.setupTeams(c.db);
+  assert.deepEqual(T.needsAsking(c.db).map((w) => [w.id, w.made_by]), [[id, null]]);
 });

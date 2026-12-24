@@ -3,14 +3,14 @@
 // someone may do is decided in one place; public/manage.js draws it. What a person sets is recorded
 // (personset.js) so the assistant never changes it back.
 import crypto from 'node:crypto';
-import { whoSees } from './whosees.js';
+import { whoHref, whoSees } from './whosees.js';
 import { addTags, brandAliases, brandTag, cleanTagName, ensureTag, findTag, getTask, setAliases, tagList, tagSet, uniqueTagSlug } from './db.js';
 import { ensureProject, fileInto, OTHER, otherProject, projectOf, projectSet } from './projects.js';
 import { projectAliases } from './lookup.js';
 import { markSet } from './personset.js';
 import { notTest } from './testview.js';
 import { isAdmin, listAgents, listPeople, ownerIdOf, saveWorkspaceRule, visibleWorkspaces, canSee, workspaceRule } from './people.js';
-import { setPeople, startsIn, teamsOn, isPrivate } from './teams.js';
+import { setPeople, startsIn, teamsOn, isPrivate, askWhoSees } from './teams.js';
 import { checkColour, checkIcon, refreshLooks, WORKSPACE_COLOURS, WORKSPACE_ICONS } from './workspaces.js';
 
 const OPEN = "('needs_you', 'review', 'working', 'waiting')";
@@ -150,8 +150,9 @@ export function createManage({ db, tasks }) {
         taken(name);
         const t = ensureTag(db, name, 'brand');
         const unmark = markSet(db, 'workspace', t.brand_id, 'name', user?.id);
-        // Teams on: a new one is closed, with whoever made it in it.
+        // Teams on: closed, with whoever made it in it, and they say who else sees it next (whosees.js).
         if (user && teamsOn(db)) setPeople(db, t.brand_id, [user.id], user.id);
+        const asks = !!user && askWhoSees(db, t.brand_id, user.id);
         return said(user, `${name} added`, () => {
           const used = db.prepare('SELECT (SELECT COUNT(*) FROM task_tags WHERE tag_id = ?) + (SELECT COUNT(*) FROM projects WHERE brand_id = ?) AS n').get(t.id, t.brand_id).n;
           if (used) throw bad(`${name} is in use now. Archive it from its menu instead.`);
@@ -160,7 +161,7 @@ export function createManage({ db, tasks }) {
           db.prepare('DELETE FROM tags WHERE id = ?').run(t.id);
           db.prepare('DELETE FROM brands WHERE id = ?').run(t.brand_id);
           return { go: '/' };
-        }, { go: `/w/${t.slug}` });
+        }, { go: asks ? whoHref(t.brand_id) : `/w/${t.slug}` });
       },
       rename(user, id, { value }) {
         needAdmin(user);
