@@ -59,6 +59,37 @@ export async function pageSettled(page, timeout = 30_000) {
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
 
+// Until the page's own tap guard counts every visible decision button (or those matching sel) as
+// settled: where it is, with the same answer, for its settle time. Read from the guard itself (the
+// same module the page loaded), not guessed from a fixed wait after loading: on a busy host the
+// page's fonts and layout finish later, the guard rightly ignored a tap that came too soon and the
+// test failed at random.
+// (The check itself is synchronous: a promise returned to waitForFunction counts as met at once.)
+export async function untilSettled(page, sel = 'form.answer button, form.approve button, form.u-answer button') {
+  // The page fully loaded first: the page's script starts the guard (before that every button reads as
+  // settled), and the page's late loading on a busy host (its service worker, fonts) made it measure
+  // itself again, a resize the guard counts as everything moving, just as the tap landed.
+  await pageSettled(page);
+  await page.evaluate(async () => {
+    const app = document.querySelector('script[type="module"][src*="/app.js"]');
+    window.__tapGuard = await import(new URL('tapguard.js', app.src).href);
+  });
+  await page.waitForFunction((q) => {
+    const guard = window.__tapGuard;
+    guard.scan();
+    const shown = [...document.querySelectorAll(q)].filter((b) => b.offsetParent);
+    return shown.length > 0 && shown.every((b) => guard.settled(b));
+  }, sel, { timeout: 10000, polling: 100 });
+}
+
+// A tap on a decision button once it has settled. In view first: the click would scroll to it, and the
+// guard counts a scroll the owner didn't make as the page moving.
+export async function tapSettled(page, sel) {
+  await page.locator(sel).scrollIntoViewIfNeeded();
+  await untilSettled(page, sel);
+  await page.click(sel);
+}
+
 // How long this thread has spent working (ms of its own CPU time). Tests that check the app never
 // holds its thread long measure with this, not with wall-clock gaps seen from a timer: on a busy
 // host (the full suite runs every file at once, beside builds and browsers) a wall-clock gap also

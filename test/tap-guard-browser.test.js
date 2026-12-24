@@ -1,10 +1,10 @@
-/* global document, getComputedStyle, innerHeight, window */
+/* global document, getComputedStyle, innerHeight */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
-import { pageSettled, quiet, setup } from './helpers.js';
+import { pageSettled, quiet, setup, untilSettled } from './helpers.js';
 
 // A page that moves just as the owner taps can land the finger on a different button ("Send Taylor
 // the email"). On an Android phone (412 x 915, touch): a decision button that has just moved
@@ -62,29 +62,6 @@ const centre = (page, sel) => page.locator(sel).filter({ visible: true }).first(
   const b = el.getBoundingClientRect();
   return { x: b.left + b.width / 2, y: b.top + b.height / 2, top: b.top, bottom: b.bottom };
 });
-
-// Until the page's own tap guard counts every visible decision button (or those matching sel) as
-// settled: where it is, with the same answer, for its settle time. Read from the guard itself (the
-// same module the page loaded), not guessed from a fixed wait after loading: on a busy host the
-// page's fonts and layout finish later, the guard rightly ignored a tap that came too soon and the
-// test failed at random.
-// (The check itself is synchronous: a promise returned to waitForFunction counts as met at once.)
-async function untilSettled(page, sel = 'form.answer button, form.approve button, form.u-answer button') {
-  // The page fully loaded first: the page's script starts the guard (before that every button reads as
-  // settled), and the page's late loading on a busy host (its service worker, fonts) made it measure
-  // itself again, a resize the guard counts as everything moving, just as the tap landed.
-  await pageSettled(page);
-  await page.evaluate(async () => {
-    const app = document.querySelector('script[type="module"][src*="/app.js"]');
-    window.__tapGuard = await import(new URL('tapguard.js', app.src).href);
-  });
-  await page.waitForFunction((q) => {
-    const guard = window.__tapGuard;
-    guard.scan();
-    const shown = [...document.querySelectorAll(q)].filter((b) => b.offsetParent);
-    return shown.length > 0 && shown.every((b) => guard.settled(b));
-  }, sel, { timeout: 10000, polling: 100 });
-}
 
 // A deliberate tap, as a person makes it: once the button has stayed put longer than the settle time.
 async function steadyTap(page, sel) {
