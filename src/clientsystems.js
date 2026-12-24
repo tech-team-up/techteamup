@@ -114,7 +114,7 @@ export function createSystems({ command = '', agents = [], timeoutMs = TIMEOUT_M
   return { on: argv.length > 0, agents: keys, run, read };
 }
 
-export function systemsPage({ agent, agents, connected, prepared, certificate = null, error = '', ok = '' }) {
+export function systemsPage({ agent, agents, connected, prepared, offered = null, certificate = null, error = '', ok = '' }) {
   const hid = `<input type="hidden" name="agent" value="${esc(agent)}">`;
   const card = ([k, s]) => {
     const on = connected.includes(k);
@@ -139,7 +139,7 @@ export function systemsPage({ agent, agents, connected, prepared, certificate = 
   return `<div class="sys-top"><p class="set-note"><a href="/admin/connections">Back to Connections</a></p><h2 class="headline">Your own systems</h2>
   <p>Let ${esc(agents.find((a) => a.key === agent)?.name || 'your assistant')} look things up in the systems you already use. It can’t change anything in them from here.</p>
   <p>A new connection works only on company owners’ tasks. Choose who else uses it in <a href="/admin/agents">Agents</a>.</p>${pick}</div>
-  ${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}${ok ? `<p class="set-msg set-ok" role="status">${esc(ok)}</p>` : ''}${Object.entries(SYSTEMS).map(card).join('')}`;
+  ${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}${ok ? `<p class="set-msg set-ok" role="status">${esc(ok)}</p>` : ''}${Object.entries(SYSTEMS).filter(([k]) => !offered || offered.includes(k) || connected.includes(k)).map(card).join('')}`;
 }
 
 // owner(req): the signed-in device's session when this is a company owner on it, else null.
@@ -157,7 +157,7 @@ export function systemsRoutes(app, { systems, owner, refuse, second, sameSite, r
     } catch (e) {
       extra = { error: e.message, ...extra };
     }
-    show(res.status(status).set('Cache-Control', 'no-store'), systemsPage({ agent, agents: systems.agents.map((key) => ({ key, name: agentName(key) || (key === 'main' ? 'Assistant' : key) })), connected: had.connected || [], prepared: had.prepared || [], ...extra }));
+    show(res.status(status).set('Cache-Control', 'no-store'), systemsPage({ agent, agents: systems.agents.map((key) => ({ key, name: agentName(key) || (key === 'main' ? 'Assistant' : key) })), connected: had.connected || [], prepared: had.prepared || [], offered: Array.isArray(had.offered) ? had.offered : null, ...extra }));
   };
   // An owner, on their own device, past their second step: what is typed here opens the company's systems.
   const may = (req, res) => {

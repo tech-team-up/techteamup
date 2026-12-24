@@ -25,7 +25,7 @@ fs.appendFileSync(${JSON.stringify(`${dir}/log`)}, JSON.stringify({ a, given }) 
 const act = a.find((x) => ['list', 'set', 'check', 'remove', 'prepare'].includes(x));
 console.error('noise ' + given);
 if (given.includes('wrong')) console.log(JSON.stringify({ ok: false, message: 'Linnworks didn’t accept the sign-in. Nothing was changed.' }));
-else if (act === 'list') console.log(JSON.stringify({ ok: true, connected: ['xero'], prepared: [] }));
+else if (act === 'list') console.log(JSON.stringify({ ok: true, connected: ['xero'], prepared: [], ...(a.includes('a2') ? { offered: ['slack'] } : {}) }));
 else if (act === 'prepare') console.log(JSON.stringify({ ok: true, certificate: 'CERT <b>', ends: '2028-12-23' }));
 else console.log(JSON.stringify({ ok: true, message: 'Connected.' }));
 `);
@@ -80,6 +80,8 @@ test('an owner past their second step connects a system, and the login is kept n
   const page = await (await me.get('/admin/systems')).text();
   assert.match(page, /Linnworks has no read-only login/);
   assert.match(page, /Disconnect Xero/);
+  const some = await (await me.get('/admin/systems?agent=a2')).text();
+  assert.deepEqual([...some.matchAll(/id="s-(\w+)"/g)].map((m) => m[1]), ['xero', 'slack'], 'only what is offered, and what is already connected');
   const r = await me.post('/admin/systems/linnworks/set', LW);
   const said = await r.text();
   assert.equal(r.status, 200);
