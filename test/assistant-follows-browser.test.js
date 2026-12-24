@@ -11,8 +11,9 @@ import { pageReady, quiet, setup } from './helpers.js';
 
 // A new workspace starts on the staff assistant when staff will see it and on the main one, which can be the
 // owner's own, when only owners will. Both places that make one must follow the choice, in their own words.
+const CHROME = '/usr/bin/google-chrome';
 const PW = 'correct horse battery staple';
-test('the assistant follows who will see a new workspace, on the card\'s page and in Admin settings', async (t) => {
+test('the assistant follows who will see a new workspace, on the card\'s page and in Admin settings', { timeout: 120000 }, async (t) => {
   const { db, tasks, adapter } = setup();
   await setOwner(db, 'owner@example.test', PW);
   const ana = Number(await addPerson(db, { email: 'ana@example.test', name: 'Ana', role: 'member', password: PW }));
@@ -28,8 +29,10 @@ test('the assistant follows who will see a new workspace, on the card\'s page an
   T.askWhoSees(db, made, 1);
   const app = createApp({ db, tasks, adapter, auth: createAuth({ db, log: quiet, delayMs: 1 }), mcpToken: 'k', urgentToken: 'u', log: quiet });
   const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
-  const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
-  t.after(async () => { await browser.close(); tasks.stop(); server.closeAllConnections(); server.close(); });
+  // Cleaned up first: were Chrome not to start, an open server would keep this file, and the whole run, going.
+  t.after(() => { tasks.stop(); server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: CHROME });
+  t.after(() => browser.close());
   const base = `http://127.0.0.1:${server.address().port}`;
   const page = await browser.newPage();
   await page.goto(`${base}/login`);

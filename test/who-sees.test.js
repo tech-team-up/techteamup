@@ -324,3 +324,24 @@ test('the assistant chosen brings the workspace\'s open tasks with it, and remov
   saveWorkspaceRule(c.db, id, { default_worker: `agent:${next.id}` });
   assert.equal(worked(open), 'Next one');
 });
+
+test('writing on a finished task sends it to the assistant its workspace has now', async (t) => {
+  const c = await managed(t);
+  const { id } = await c.made('Van hire');
+  const file = async (title) => (await c.tasks.create({ brand: 'Van hire', title, brief: 'b', start: false, owner: String(c.id.Ana) })).ref;
+  const [byAna, byApp, left] = [await file('One'), await file('Two'), await file('Three')];
+  c.db.prepare("UPDATE tasks SET status = 'done', worker = NULL WHERE brand_id = ?").run(id);
+  await (await c.as('owner'))(`/workspaces/${id}/who`, { who: 'all', agent: String(c.a.id) });
+  T.setPeople(c.db, id, [c.id.Ana], 1);
+  const worked = (ref) => workerOf(c.db, getTask(c.db, ref)).name;
+  assert.equal(worked(byAna), c.main.name, 'the finished record stays as it was');
+  // Ana may not use the owner's own assistant, and isn't told she can't use it.
+  const r = await (await c.as('ana'))(`/t/${byAna}/message`, { text: 'One more thing' }, 'application/json');
+  assert.equal(r.status, 200, r.text);
+  await c.tasks.message(byApp, 'And this', { by: 1 });
+  const ran = (ref) => c.db.prepare('SELECT 1 FROM task_runs WHERE task_id = ?').get(getTask(c.db, ref).id);
+  for (let i = 0; i < 100 && !(ran(byAna) && ran(byApp)); i++) await new Promise((x) => setTimeout(x, 20));
+  assert.ok(ran(byAna) && ran(byApp));
+  assert.deepEqual([byAna, byApp, left].map(worked), ['Staff assistant', 'Staff assistant', c.main.name]);
+  assert.notEqual(getTask(c.db, byApp).status, 'needs_you');
+});

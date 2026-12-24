@@ -513,6 +513,15 @@ export function ownTakesTasks(db, brandId) {
   return db.prepare("UPDATE tasks SET worker = ? WHERE id IN (SELECT x.task_id FROM tags g JOIN task_tags x ON x.tag_id = g.id WHERE g.brand_id = ?) AND brand_id = ? AND status NOT IN ('done', 'chat') AND (worker IS NULL OR (worker LIKE 'agent:%' AND worker != ?))").run(`agent:${own.id}`, Number(brandId), Number(brandId), `agent:${own.id}`).changes;
 }
 
+// The same for one task as it is about to be worked: a finished one keeps the agent that did it until somebody
+// writes on it again.
+export function ownTakesTask(db, id) {
+  const t = teamsOn(db) ? db.prepare('SELECT id, ref, status, brand_id, worker FROM tasks WHERE id = ?').get(id) : null;
+  if (!t || t.status === 'chat' || workerOf(db, t).type !== 'agent' || !walledFrom(db, t.brand_id, workerOf(db, t).agent)) return false;
+  const own = teamAgent(db, t.brand_id);
+  return !!own && db.prepare('UPDATE tasks SET worker = ? WHERE id = ?').run(`agent:${own.id}`, t.id).changes > 0;
+}
+
 // Before teams are switched on: whether someone may not use the agent some of their workspaces' work goes to.
 export const agentOffBefore = (db, uid, brandIds) => {
   const may = (id) => !!db.prepare('SELECT 1 FROM user_agents WHERE user_id = ? AND agent_id = ?').get(uid, id);

@@ -98,7 +98,7 @@ import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
-import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, walledFrom } from './people.js';
+import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, ownTakesTask, walledFrom } from './people.js';
 import { captureConsole, createErrorLog } from './errors.js';
 import { operatorSocket } from './operator.js';
 import { agentsHeard } from './heard.js';
@@ -2207,10 +2207,12 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
     try {
       const ids = ownUploads(req, Array.isArray(req.body.files) ? req.body.files.filter((x) => typeof x === 'string').slice(0, 20) : []);
-      const task = getTask(db, req.params.ref);
+      let task = getTask(db, req.params.ref);
       // A card's answers are its owner's; another person writes, they don't answer for them.
       const answering = req.body.tap === true || req.body.tap === 1 || req.body.tap === '1' || (req.body.q != null && req.body.q !== '');
       if (task && answering && !ownsOrAdmin(req, task)) return refuse(req, res, `Only ${person(db, ownerIdOf(db, task))?.label || 'its owner'} answers this task's questions.`);
+      // On a finished task that is its workspace's own agent now, whoever did it before.
+      if (task && ownTakesTask(db, task.id)) task = getTask(db, task.ref);
       // Writing to a task an agent works is using that agent: a member needs it allowed.
       if (task && req.user && workerOf(db, task).type === 'agent' && !mayUseAgent(db, req.user, workerOf(db, task).id)) return refuse(req, res, `You can't use ${workerOf(db, task).name}: an admin can allow it on the People page.`);
       if (task && files) files.claim(ids, task.id);
