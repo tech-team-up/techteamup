@@ -10,6 +10,7 @@ import { createSecretBox } from '../src/secretbox.js';
 import { codeAt } from '../src/secondstep.js';
 import { ensureTag } from '../src/db.js';
 import * as T from '../src/teams.js';
+import { listConnections, sawConnections, setConnection } from '../src/teamuse.js';
 import { quiet, setup } from './helpers.js';
 
 const PW = ['correct', 'horse', 'battery', 'staple'].join(' ');
@@ -132,4 +133,21 @@ test('with no command there is no page', async (t) => {
   const me = await login('owner');
   assert.equal((await me.get('/admin/systems')).status, 404);
   assert.doesNotMatch(await (await me.get('/admin/connections')).text(), /Your own systems/);
+});
+
+test('connected again, a system starts with company owners; a changed login keeps who uses it', async (t) => {
+  const { db, login } = await start(t, command(), { workspaces: true });
+  const me = await login('owner');
+  await me.step();
+  const agent = db.prepare('SELECT id FROM agents ORDER BY id LIMIT 1').get().id;
+  const team = T.allTeams(db)[0].brand_id;
+  sawConnections(db, agent, ['linnworks', 'xero']);
+  for (const n of ['linnworks', 'xero']) setConnection(db, agent, n, { used_by: 'teams', teams: [team] }, 1);
+  const uses = () => Object.fromEntries(listConnections(db, agent).map((c) => [c.name, [c.used_by, c.teams.length]]));
+  // The stand-in says xero is connected and linnworks isn't.
+  assert.equal((await me.post('/admin/systems/linnworks/set', { ...LW, agree: '' })).status, 400);
+  assert.deepEqual(uses().linnworks, ['teams', 1], 'a form not filled in changes nothing');
+  assert.equal((await me.post('/admin/systems/linnworks/set', LW)).status, 200);
+  assert.equal((await me.post('/admin/systems/xero/set', { client_id: 'a', client_secret: 'b' })).status, 200);
+  assert.deepEqual(uses(), { linnworks: ['owners', 0], xero: ['teams', 1] });
 });
