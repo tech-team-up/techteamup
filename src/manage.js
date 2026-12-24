@@ -3,13 +3,14 @@
 // someone may do is decided in one place; public/manage.js draws it. What a person sets is recorded
 // (personset.js) so the assistant never changes it back.
 import crypto from 'node:crypto';
+import { whoSees } from './whosees.js';
 import { addTags, brandAliases, brandTag, cleanTagName, ensureTag, findTag, getTask, setAliases, tagList, tagSet, uniqueTagSlug } from './db.js';
 import { ensureProject, fileInto, OTHER, otherProject, projectOf, projectSet } from './projects.js';
 import { projectAliases } from './lookup.js';
 import { markSet } from './personset.js';
 import { notTest } from './testview.js';
 import { isAdmin, listAgents, listPeople, ownerIdOf, saveWorkspaceRule, visibleWorkspaces, canSee, workspaceRule } from './people.js';
-import { setPeople, startsIn, teamsOn } from './teams.js';
+import { setPeople, startsIn, teamsOn, isPrivate } from './teams.js';
 import { checkColour, checkIcon, refreshLooks, WORKSPACE_COLOURS, WORKSPACE_ICONS } from './workspaces.js';
 
 const OPEN = "('needs_you', 'review', 'working', 'waiting')";
@@ -73,6 +74,8 @@ export function createManage({ db, tasks }) {
     tasks.broadcast?.(type);
   };
   // Every change answers with a line for the toast and, when it can be taken back, an undo id.
+  // After work changes workspace: who can now see it, when workspace access is on.
+  const seenBy = (id) => (teamsOn(db) ? `. Seen by ${whoSees(db, id).words}` : '');
   function said(user, text, back = null, more = {}) {
     if (!back) return { ok: true, text, ...more };
     const id = crypto.randomUUID();
@@ -271,7 +274,7 @@ export function createManage({ db, tasks }) {
           }
           unmark = markSet(db, 'project', p.id, 'workspace', user?.id);
         })();
-        return said(user, `Moved to ${w.name}`, () => db.transaction(() => {
+        return said(user, `Moved to ${w.name}${seenBy(w.id)}`, () => db.transaction(() => {
           back.forEach((f) => f());
           for (const [t, list] of typeTags) {
             db.prepare('DELETE FROM type_tags WHERE type_id = ?').run(t);
@@ -375,7 +378,7 @@ export function createManage({ db, tasks }) {
         })();
         tasks.touched(t.id);
         const name = p.name === OTHER ? workspace(p.brand_id).name : p.name;
-        return said(user, `Moved to ${name}`, async () => {
+        return said(user, `Moved to ${name}${p.brand_id === t.brand_id || isPrivate(db, t.id) ? '' : seenBy(p.brand_id)}`, async () => {
           db.transaction(back)();
           unmark();
           tasks.touched(t.id);
@@ -507,7 +510,7 @@ export function createManage({ db, tasks }) {
     if (kind === 'project') {
       const p = project(id);
       if (p.name === OTHER) return { name: p.name, items: [] };
-      return { name: p.name, items: [item('rename', 'Rename', 'pen'), item('place', 'Move to a workspace', 'move'), '-', item('archive', 'Archive', 'box')], workspace: p.brand_id, workspaces: places(user).map((b) => ({ id: b.id, key: b.key, name: b.name })) };
+      return { name: p.name, items: [item('rename', 'Rename', 'pen'), item('place', 'Move to a workspace', 'move'), '-', item('archive', 'Archive', 'box')], workspace: p.brand_id, workspaces: places(user).map((b) => ({ id: b.id, key: b.key, name: b.name, ...(teamsOn(db) ? { sees: whoSees(db, b.id) } : {}) })) };
     }
     if (kind === 'tag') {
       const t = tag(id);

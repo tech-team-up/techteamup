@@ -21,7 +21,7 @@ import { createRepeats, repeatBlock } from './repeats.js';
 import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
 import { runKey } from './runscope.js';
-import { askPlace, asksWho, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
+import { askPlace, asksWho, needsAsking, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
 import { filed, forgotten, listConnections, mayLearn, mayUse, memoryFor, workOf, removeSkill, sawConnections, setConnection } from './teamuse.js';
 import { askTeam, askTeams, connectionsCard, lockedPage, personTeams, seesBit, skillCheckPage, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
@@ -63,6 +63,7 @@ import { isPaused } from './pause.js';
 import { createManage, DELETED_DAYS, putAway, sideProjects } from './manage.js';
 import { deletedTaskPage, putAwayPage } from './manageviews.js';
 import { hasStaffOverview, staffOverview } from './staffoverview.js';
+import { answerWho, whoCards, whoHref, whoPage } from './whosees.js';
 import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenProject } from './projects.js';
 import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
@@ -824,7 +825,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, gate, signIns, hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, gate, signIns, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
   // The guard in an agent asks before each use of a connected account (teamuse.js mayUse), with the key it
   // already has for the tools above. Anything but a clear yes is a no there.
   app.post('/api/agent/may', express.json({ limit: '16kb' }), (req, res) => {
@@ -1066,7 +1067,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     if (member()) return { ...both, tabsShown: v.LIST_TABS, lineRoutines: [], routines: 0, upcoming: [], runs: null };
     // The routines with the tags chosen, read once for everything here that asks.
     const rows = active.length ? routineRows(active) : null;
-    return { ...both, lineRoutines: lineRoutines(active, rows), routines: rows?.length || 0, upcoming: [...upcomingRoutines(rows), ...upcomingRepeats(active)], runs: runsData(period, active, rows), placed: !!placeOfFilter(active) };
+    return { ...both, asks: active.length ? '' : whoCards(db, viewer()), askCount: active.length ? 0 : needsAsking(db, viewer()).length, lineRoutines: lineRoutines(active, rows), routines: rows?.length || 0, upcoming: [...upcomingRoutines(rows), ...upcomingRepeats(active)], runs: runsData(period, active, rows), placed: !!placeOfFilter(active) };
   }
   // Whose held messages (Send later) a page shows: the person looking.
   const holder = () => (viewer() ? { id: viewerId(), account: accountOwnerId(db) } : null);
@@ -3550,6 +3551,31 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     if (!fresh) saveWorkspaceRule(db, id, { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: b.default_worker || '' });
     return `/admin/teams?team=${id}&saved=1#team`;
   }, (b) => ({ sel: req.params.id === 'new' ? 'new' : Number(req.params.id), draft: { name: String(b.name || '') } })));
+  // A workspace an assistant made: who sees it, and which assistant works on it (whosees.js).
+  const whoScreen = (req, res, o = {}) => page(res, { title: 'Who should see it', page: 'wide', active: 'inbox', wide: whoPage(db, Number(req.params.id), o) });
+  const whoOwner = (req, res) => {
+    if (!req.user || !teamsOn(db) || !companyOwner(db, req.user.id)) refuse(req, res, 'Only a company owner can open this.');
+    else if (!teamRow(db, Number(req.params.id))) refuse(req, res, 'That workspace has gone.', 404);
+    else return true;
+    return false;
+  };
+  app.get('/workspaces/:id/who', (req, res) => {
+    if (!whoOwner(req, res)) return;
+    // Answered already, by them or another owner: its settings hold what was chosen.
+    if (!needsAsking(db).some((w) => w.id === Number(req.params.id))) return res.redirect(303, `/admin/teams?team=${Number(req.params.id)}#team`);
+    whoScreen(req, res);
+  });
+  app.post('/workspaces/:id/who', teamForms, (req, res) => {
+    if (!whoOwner(req, res)) return;
+    try {
+      answerWho(db, Number(req.params.id), req.body || {}, req.user.id);
+      tasks.changed?.();
+      tasks.broadcast?.('tags');
+      res.redirect(303, `/admin/teams?team=${Number(req.params.id)}&saved=1#team`);
+    } catch (e) {
+      whoScreen(req, res.status(e.status || 400), { error: e.message, draft: req.body || {} });
+    }
+  });
   app.get('/admin/new-tasks', (req, res) => adminOnly(req, res) || (teamsOn(db) ? res.redirect(302, '/admin/teams') : newTasksPage(res)));
   // How well task estimates have matched what happened (estimates.js report).
   app.get('/admin/estimates', (req, res) => adminOnly(req, res) || page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('estimates', v.estimatesPage(tasks.estimates.report({ days: [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30 }))) }));

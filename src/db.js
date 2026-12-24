@@ -11,7 +11,7 @@ import { setupLinkCodes, setupRunLinks } from './links.js';
 import { setupRunTasks } from './runtasks.js';
 import { setupTeamUse } from './teamuse.js';
 import { setupRepeats } from './repeats.js';
-import { setupTeams, teamsOn } from './teams.js';
+import { needsAsking, setupTeams, teamsOn } from './teams.js';
 import { setupPersonSet } from './personset.js';
 import { setupPeople, accountOwnerId, scopeFor } from './people.js';
 import { migrateQuiet } from './quiet.js';
@@ -1255,7 +1255,9 @@ export function needsCounts(db, user = viewer()) {
   const rows = db.prepare(`SELECT tg.slug, COUNT(*) AS n FROM task_tags x JOIN tags tg ON tg.id = x.tag_id JOIN tasks t ON t.id = x.task_id WHERE t.status IN ('needs_you', 'review') AND NOT ${SNOOZED_SQL} AND ${notTest()}${m.sql} GROUP BY tg.id`).all(at, ...m.args);
   // Urgent requests count as needing the owner too: the Inbox badge and the tab title show them.
   const urgent = urgentCount(db, at, user?.id ?? null);
-  return { total: total + urgent, urgent, byTag: Object.fromEntries(rows.map((r) => [r.slug, r.n])) };
+  // So does a workspace an assistant made, until an owner says who sees it (whosees.js).
+  const asks = needsAsking(db, user).length;
+  return { total: total + urgent + asks, urgent, byTag: Object.fromEntries(rows.map((r) => [r.slug, r.n])) };
 }
 
 // With the task's standing approvals (grants.js), so the task page can show them.

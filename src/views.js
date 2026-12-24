@@ -1310,7 +1310,7 @@ export function urgentCard(u, nowMs = Date.now(), { dock = false } = {}) {
 // The dock copy (over pages where the inbox column is not on screen) carries no element ids.
 export const urgentHtml = (list = [], nowMs = Date.now(), { dock = false } = {}) => (list.length ? `<section class="urgent" aria-label="Needs you now">${list.map((u) => urgentCard(u, nowMs, { dock })).join('')}</section>` : '');
 
-export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts, unread = 0, tab = 'needs_you', optionsOf, nowOf, placeOf = () => null, lineRoutines = [], lineTasks = [], selected = '', active = [], routines = 0, upcoming = [], parked = [], runs = null, shared = null, nowMs = Date.now(), placed = false }) {
+export function inboxHtml({ tabsShown = INBOX_TABS, asks = '', askCount = 0, urgent = [], groups, counts, unread = 0, tab = 'needs_you', optionsOf, nowOf, placeOf = () => null, lineRoutines = [], lineTasks = [], selected = '', active = [], routines = 0, upcoming = [], parked = [], runs = null, shared = null, nowMs = Date.now(), placed = false }) {
   // shared: an object the caller keeps with this data and hands in again for the next page that shows
   // it. Pages differ only in the tab open and the one task marked as selected, so each tab's rows are
   // drawn once for all of them, and again only for the tab holding a page's selected task.
@@ -1331,15 +1331,17 @@ export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts,
   const tabs = tabsShown.map((s) => {
     // Working counts every row its list shows: the Working tasks, any other task waiting
     // in line, and the routine runs waiting in line. A routine run is a task like any other.
-    const n = s === 'open' ? openAll : s === 'runs' ? runs?.live.length || 0 : s === 'upcoming' ? upcoming.length : s === 'needs_you' ? (counts.needs_you || 0) + (counts.review || 0) + urgent.length : (counts[s] || 0) + (s === 'working' ? lineExtra.length + lineRoutines.length : 0);
+    const n = s === 'open' ? openAll + askCount : s === 'runs' ? runs?.live.length || 0 : s === 'upcoming' ? upcoming.length : s === 'needs_you' ? (counts.needs_you || 0) + (counts.review || 0) + urgent.length + askCount : (counts[s] || 0) + (s === 'working' ? lineExtra.length + lineRoutines.length : 0);
     return `<a class="tab tab-${s}${n ? '' : ' zero'}${s === 'done' && unread ? ' has-unread' : ''}" role="tab" href="${href(s)}" data-tab="${s}" id="tab-${s}" aria-controls="panel-${s}" aria-selected="${s === cur}"${s === cur ? '' : ' tabindex="-1"'}${s === 'upcoming' ? ' title="What happens next: routines, and tasks that pick up by themselves on a date"' : s === 'runs' ? ' title="Everything running now, and what used what"' : ''}><span class="tab-l" data-l="${esc(TAB_LABELS[s])}">${esc(TAB_LABELS[s])}</span><span class="tab-n">${localeNumber(n, 'en-GB')}</span></a>`;
   }).join('');
-  const rows = (s, selected) => {
+  // A workspace waiting for an owner's answer sits above the tasks that need them (whosees.js).
+  const rows = (s, selected) => (s === 'needs_you' && asks ? `${asks}${groups.needs_you?.length || groups.review?.length ? listOf(s, selected) : ''}` : listOf(s, selected));
+  const listOf = (s, selected) => {
     if (s === 'open') {
       const needs = [...(groups.needs_you || []), ...(groups.review || [])];
       const part = (label, n, html) => (n ? `<h3 class="up-day">${label} · ${n}</h3>${html}` : '');
       const html = [
-        part('Needs you', needs.length, rows('needs_you', selected)),
+        part('Needs you', needs.length + askCount, rows('needs_you', selected)),
         part('Working', working, rows('working', selected)),
         part('Waiting', (counts.waiting || 0), `<div class="rows">${(groups.waiting || []).map((t) => taskRow(t, { selected, q, place: placeOf(t) })).join('')}</div>`),
       ].join('');

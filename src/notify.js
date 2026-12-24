@@ -511,11 +511,11 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
       if (isHidden(task) || !ids?.length) return 0;
       const n = (db.prepare('SELECT COUNT(*) AS n FROM push_shown WHERE tag LIKE ?').get(`msg-${task.ref}-%`)?.n || 0) + 1;
       const tag = `msg-${task.ref}-${Date.now().toString(36)}${n}`;
-      const body = JSON.stringify({ title: task.title, body: plainText(line).slice(0, 180), url: `/t/${task.ref}`, tag, actions: [], open: openTagsNow() });
+      const body = JSON.stringify({ title: task.title, body: plainText(line).slice(0, 180), url: task.url || `/t/${task.ref}`, tag, actions: [], open: openTagsNow() });
       let sent = 0;
       for (const id of [...new Set(ids.map(idOf))]) {
         const prefs = readPrefs(db, id);
-        if (kind === 'messages' && !prefs.alerts.messages) {
+        if (prefs.alerts[kind] === false || (kind === 'messages' && !prefs.alerts.messages)) {
           log.log(`tell ${task.ref}: person ${id ?? 'owner'} turned these off`);
           continue;
         }
@@ -523,11 +523,15 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
         const mine = deviceOf(id);
         if (pushOn()) sent += await pushBody(body, tag, (s) => mine(s) && !(quiet && isPhone(s.device)));
         const chat = quiet ? false : telegramFor(id, prefs);
-        if (chat !== false && (await telegram.send(`${plainText(task.title)}: ${plainText(line)}\n${baseOf()}/t/${task.ref}`.slice(0, 600), chat))) log.log(`telegram note sent: ${task.ref} -> person ${id ?? 'owner'}`);
+        if (chat !== false && (await telegram.send(`${plainText(task.title)}: ${plainText(line)}\n${baseOf()}${task.url || `/t/${task.ref}`}`.slice(0, 600), chat))) log.log(`telegram note sent: ${task.ref} -> person ${id ?? 'owner'}`);
         const to = quiet ? false : emailFor(id, prefs);
-        if (to) await email(to, { subject: plainText(task.title), heading: plainText(task.title), line: plainText(line), url: `/t/${task.ref}`, label: 'Open the task' }, `${task.ref} note -> person ${id ?? 'owner'}`);
+        if (to) await email(to, { subject: plainText(task.title), heading: plainText(task.title), line: plainText(line), url: task.url || `/t/${task.ref}`, label: task.url ? 'Open' : 'Open the task' }, `${task.ref} note -> person ${id ?? 'owner'}`);
       }
       return sent;
+    },
+    // An assistant made a workspace: the owners are asked who should see it (whosees.js).
+    whoSees(w, url) {
+      return this.tell({ ref: `workspace-${w.id}`, title: `Who should see ${w.name}?`, url }, 'Your assistant made this workspace. Only company owners can see it until one of you answers.', ownerIds(db), 'needs');
     },
     // A company owner opened someone's private task: its lead is told by whom and why, and so are the
     // other owners, without its title (they can't read it).
