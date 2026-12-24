@@ -917,6 +917,56 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const t = String(req.query.tab || cookieOf(req, cookieName(TAB_COOKIE)) || '');
     return v.INBOX_TABS.includes(t) ? t : 'needs_you';
   };
+  const scheduledTaskIds = () => new Set(db.prepare("SELECT DISTINCT task_id FROM workers WHERE kind = 'cron_job' AND status IN ('scheduled', 'running')").all().map((r) => r.task_id));
+  const parkedNow = (t, going, scheduled, placeOf) => (t.global_held_since || going.has(t.id) || !scheduled.has(t.id) || placeOf(t) ? null : parkedOn(db, t.id));
+  // What the Tasks tabs list, counted (views.js inboxHtml), for all work or one workspace: the Overview's
+  // Working figure and the number on a workspace's Tasks tab are these, so they agree with the lists.
+  // A task parked on its own scheduled job is under Upcoming and one the owner paused is not waiting.
+  function openFigures(active = []) {
+    const tags = slugsOf(active);
+    const placeOf = linePlaces();
+    const going = runningTaskIds();
+    const scheduled = scheduledTaskIds();
+    const c = statusCounts(db, tags);
+    const rows = c.working ? listTasks(db, { tags, status: 'working', snoozed: false }) : [];
+    const parked = rows.filter((t) => parkedNow(t, going, scheduled, placeOf)).length;
+    const extra = lineTasks(active).filter((t) => !t.global_held_since && placeOf(t) && !placeOf(t).allHeld && !rows.some((r) => r.id === t.id)).length;
+    const routines = lineRoutines(active).filter((w) => !w.allHeld).length;
+    const working = Math.max(0, c.working - parked) + extra + routines;
+    return { working, inLine: rows.filter((t) => placeOf(t)).length + extra + routines, needs: c.needs_you + c.review, waiting: c.waiting, open: c.needs_you + c.review + working + c.waiting };
+  }
+  // The same count for every workspace at once (slug -> how far its open figure is from its statuses alone):
+  // less what is parked on its own scheduled job, plus what only waits in the run line.
+  function openShift() {
+    const placeOf = linePlaces();
+    const going = runningTaskIds();
+    const scheduled = scheduledTaskIds();
+    const by = new Map();
+    let all = 0;
+    const add = (tags, n) => {
+      all += n;
+      for (const t of tags || []) if (t.kind === 'brand') by.set(t.slug, (by.get(t.slug) || 0) + n);
+    };
+    const rows = listTasks(db, { status: 'working', snoozed: false, limit: 2000 });
+    for (const t of rows) if (parkedNow(t, going, scheduled, placeOf)) add(t.tags, -1);
+    for (const t of lineTasks()) if (!t.global_held_since && placeOf(t) && !placeOf(t).allHeld && !rows.some((r) => r.id === t.id)) add(t.tags, 1);
+    const inLine = lineRoutines().filter((w) => !w.allHeld);
+    if (inLine.length) {
+      const types = new Map(typesWithLast('').map((x) => [x.id, x]));
+      for (const w of inLine) add(types.get(w.routine.typeId)?.tags, 1);
+    }
+    return { by, all };
+  }
+  const opened = (list) => {
+    const { by, all } = openShift();
+    for (const w of list) if (w) w.open = Math.max(0, w.open + (w.group ? all : by.get(w.slug) || 0));
+  };
+  // A workspace's Tasks open on the first list with something in it, whatever tab the whole list was left on.
+  const landTab = (active) => {
+    const f = openFigures(active);
+    return f.needs ? 'needs_you' : f.working ? 'working' : f.waiting ? 'waiting' : 'needs_you';
+  };
+  const tabFor = (req, active) => (!req.query.tab && placeOfFilter(active) ? landTab(active) : tabOf(req));
   function inbox(selected = '', active = [], tab = 'needs_you', period = 'today') {
     const tags = slugsOf(active);
     // Needs you and Ready for review are what waits on the person looking: the tasks they own.
@@ -942,11 +992,11 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const rowNow = (t) => nowOf(t, going);
     // Only a task with one of our scheduled checks attached can be parked on one (parkedOn): the rest
     // skip its half-dozen lookups each.
-    const scheduled = new Set(db.prepare("SELECT DISTINCT task_id FROM workers WHERE kind = 'cron_job' AND status IN ('scheduled', 'running')").all().map((r) => r.task_id));
+    const scheduled = scheduledTaskIds();
     // Parked on our own scheduled job: out of Working, into Upcoming at the time it picks up.
     const parked = [];
     groups.working = (groups.working || []).filter((t) => {
-      const p = t.global_held_since || going.has(t.id) || !scheduled.has(t.id) || placeOf(t) ? null : parkedOn(db, t.id);
+      const p = parkedNow(t, going, scheduled, placeOf);
       if (p) parked.push({ ...t, parked: p });
       return !p;
     });
@@ -954,7 +1004,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     // A member's inbox: their tasks only, none of the account's routines or runs.
     if (member()) return v.inboxHtml({ tabsShown: v.TABS, urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf: rowNow, placeOf, lineRoutines: [], lineTasks: lineTasks(active), selected, active, routines: 0, upcoming: [], parked, runs: null });
     const routines = active.length ? routineRows(active).length : 0;
-    return v.inboxHtml({ urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf: rowNow, placeOf, lineRoutines: lineRoutines(active), lineTasks: lineTasks(active), selected, active, routines, upcoming: [...upcomingRoutines(active), ...upcomingRepeats(active)], parked, runs: runsData(period, active) });
+    return v.inboxHtml({ urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), tab, optionsOf: taskOptions, nowOf: rowNow, placeOf, lineRoutines: lineRoutines(active), lineTasks: lineTasks(active), selected, active, placed: !!placeOfFilter(active), routines, upcoming: [...upcomingRoutines(active), ...upcomingRepeats(active)], parked, runs: runsData(period, active) });
   }
   // Whose held messages (Send later) a page shows: the person looking.
   const holder = () => (viewer() ? { id: viewerId(), account: accountOwnerId(db) } : null);
@@ -963,7 +1013,10 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // The Runs tab's period (Today / 7 days), remembered like the tab so live refreshes keep it.
   const periodOf = (p) => (p === '7d' ? '7d' : 'today');
   const periodFrom = (req) => periodOf(String(req.query.period || cookieOf(req, cookieName(PERIOD_COOKIE)) || ''));
-  const inboxColumn = (selected, active = [], tab, period) => `<div class="find-row">${v.searchBox()}${v.filterLink(tagsFor(), active)}</div>${inbox(selected, active, tab, periodOf(period))}`;
+  const inboxColumn = (selected, active = [], tab, period) => {
+    const place = placeOfFilter(active);
+    return `${place ? placeHeadOf(active, 'tasks') : ''}<div class="find-row">${place ? '' : '<h1 class="headline">Tasks</h1>'}${v.searchBox()}${v.filterLink(tagsFor(), active)}</div>${inbox(selected, active, tab, periodOf(period))}`;
+  };
 
   // The Runs tab: what is running now on every agent, and what used what in the period.
   // With a tag filter, only the tasks and routines with those tags (runs tied to neither drop out).
@@ -991,7 +1044,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       if (t?.status === 'chat') {
         const slug = t.project_slug || t.project?.slug;
         const name = t.project_name || t.project?.name;
-        if (slug) return { title: name, href: `/projects/${slug}`, kind: 'Project chat' };
+        if (slug) return { title: name, href: `/projects/${slug}/chat`, kind: 'Project chat' };
         const w = workspaceById(db, workspaceIdOfChat(t) ?? 0);
         return w ? { title: w.group ? 'Group chat' : `${w.name} chat`, href: `/w/${w.slug}/chat`, kind: 'Workspace chat' } : { title: 'Group chat', href: '/w/group/chat', kind: 'Workspace chat' };
       }
@@ -1090,10 +1143,10 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
 
   app.get('/', (req, res) => {
     const active = activeTags(req.query.tags);
-    const tab = tabOf(req);
-    if (req.query.tab && v.INBOX_TABS.includes(String(req.query.tab))) res.append('Set-Cookie', `${cookieName(TAB_COOKIE)}=${tab}; Path=/; Max-Age=31536000; SameSite=Lax`);
+    const tab = tabFor(req, active);
+    if (req.query.tab && !placeOfFilter(active) && v.INBOX_TABS.includes(String(req.query.tab))) res.append('Set-Cookie', `${cookieName(TAB_COOKIE)}=${tab}; Path=/; Max-Age=31536000; SameSite=Lax`);
     if (req.query.period) res.append('Set-Cookie', `${cookieName(PERIOD_COOKIE)}=${periodOf(String(req.query.period))}; Path=/; Max-Age=31536000; SameSite=Lax`);
-    page(res, { title: active.length ? active.map((t) => t.name).join(' + ') : 'Tasks', page: 'home', active: 'inbox', chips: true, filter: { active, base: '/' }, list: inboxColumn('', active, tab, periodFrom(req)) });
+    page(res, { title: active.length ? active.map((t) => t.name).join(' + ') : 'Tasks', page: 'home', active: 'inbox', place: placeSlug(active), chips: true, filter: { active, base: '/' }, list: inboxColumn('', active, tab, periodFrom(req)) });
   });
 
   // Every page listens here and refreshes its list and counts when anything changes.
@@ -1155,10 +1208,10 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       if (!memberMay('GET', u.pathname)) return refuse(req, res, 'Only an admin can open this.');
       if (m && !canSee(db, req.user, getTask(db, safeDecode(m[1])))) return res.status(404).json({ error: 'Not found.' });
     }
-    const pm = u.pathname.match(/^\/projects\/([^/]+)$/);
+    const pm = u.pathname.match(/^\/projects\/([^/]+)(\/chat)?$/);
     const rm = u.pathname.match(/^\/type\/(\d+)(\/chat)?$/) || u.pathname.match(/^\/routines\/([^/]+)(?:\/[^/]+)?(\/chat)?$/);
     const tags = u.searchParams.get('tags') || '';
-    const tab = tabOf(req);
+    const tab = tabFor(req, activeTags(tags));
     const period = periodFrom(req);
     const body = sharedList(JSON.stringify([u.pathname, tags, tab, period, showTests(), viewerId()]), () => {
       if (rm) {
@@ -1208,6 +1261,12 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // refreshed off the list render, a few routines at a time (runs.js createRoutineCost).
   const routineCost = createRoutineCost(db, { log });
   const brandOrder = () => new Map(tagList(db).filter((t) => t.kind === 'brand').map((t, i) => [t.slug, { i, key: t.brand_key, name: t.name, slug: t.slug }]));
+  // When it last ran: the start, as its list of runs has it. The job's own figure is when that run ended, or
+  // a later quick check that made no run.
+  const ranAt = (t) => {
+    const ended = Date.parse(t.last_run_at || '') || 0;
+    return t.last_cron && ended - t.last_cron < 3 * 3600_000 ? t.last_cron : ended || t.last_cron || 0;
+  };
   const typesWithLast = (where, ...args) => {
     const order = brandOrder();
     return db.prepare(`SELECT tt.*, ${TYPE_TAGS_SQL} AS tags_json, pj.name AS project_name, pj.slug AS project_slug,
@@ -1219,7 +1278,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
         const home = order.get(tags.find((x) => x.kind === 'brand')?.slug) || { i: 1e9, key: '', name: 'No workspace', slug: '' };
         const cost = routineCost.get(t.id);
         const oc = t.cron_job_id ? routineCost.outcomes?.get(t.cron_job_id) : null;
-        return { ...t, tags, project: t.project_slug ? { name: t.project_name, slug: t.project_slug } : null, brand: home, last: Math.max(Date.parse(t.last_run_at || '') || t.last_cron || 0, t.last_task || 0) || null,
+        return { ...t, tags, project: t.project_slug ? { name: t.project_name, slug: t.project_slug } : null, brand: home, last: Math.max(ranAt(t), t.last_task || 0) || null,
           agent_name: t.agent && !isSelfAgent(t.agent) ? displayAgent(t.agent) : '', week_cost: cost?.week || 0, per_run: cost?.per_run || 0, week_outcomes: oc || null };
       })
       .sort((a, b) => a.brand.i - b.brand.i || a.name.localeCompare(b.name));
@@ -1253,7 +1312,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       if (!g || g.brand.slug !== t.brand.slug) groups.push((g = { brand: t.brand, types: [] }));
       g.types.push(t);
     }
-    page(res, { title: 'Routines', page: 'wide', active: 'routines', chips: true, filter: { active, base: '/routines' }, wide: v.routinesPage({ groups, tags: tagsFor(), active, status: String(req.query.status || '') }) });
+    page(res, { title: 'Routines', page: 'wide', active: 'routines', place: placeSlug(active), chips: true, filter: { active, base: '/routines' }, wide: v.routinesPage({ head: placeHeadOf(active, 'routines'), groups, tags: tagsFor(), active, status: String(req.query.status || '') }) });
   });
 
   // Processes: the standard processes on Tamer Shahin's structure (pillars > functions >
@@ -1266,7 +1325,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   app.get('/processes', (req, res) => {
     const active = activeTags(req.query.tags);
     const map = systemsMap(db, { brandIds: brandIdsOf(active) });
-    page(res, { title: 'Processes', page: 'wide', active: 'processes', chips: true, filter: { active, base: '/processes' }, wide: v.processesPage({ map, tags: tagsFor(), active, tab: String(req.query.tab || '') }) });
+    page(res, { title: 'Processes', page: 'wide', active: 'processes', place: placeSlug(active), chips: true, filter: { active, base: '/processes' }, wide: v.processesPage({ head: placeHeadOf(active, 'processes'), map, tags: tagsFor(), active, tab: String(req.query.tab || '') }) });
   });
   // A process: its map with where each project stands; its chat beside it on a computer (on a
   // phone, from the Chat row).
@@ -1277,7 +1336,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       return v.taskDetail({ ...(await taskView(chat)), top: v.processChatTop({ p }), chat: true });
     } catch (e) {
       errors?.record({ source: 'server', kind: 'hermes', message: `Process chat not opened: ${e.message}`, stack: e.stack, where: 'process page' });
-      return `<div class="pane-empty"><p>The chat for this process can't open while ${v.esc(names.assistant)} is out of reach. Reload to try again.</p></div>`;
+      return v.chatSplit(`<div class="task pane-empty"><p>The chat for this process can't open while ${v.esc(names.assistant)} is out of reach.</p><a class="btn secondary" href="">Try again</a></div>`);
     }
   }
   async function processPage(req, res, { chatOpen }) {
@@ -1299,33 +1358,74 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // Overview: every business's projects (one line each), and what's coming up. Desktop: a
   // project opens beside the list, as a task does in the Inbox.
   // The Overview is a dashboard; each workspace has its own page with its chat beside it.
-  const ovNow = () => overview(db, { line: tasks.slots?.queue() || [] });
-  const dashboardHtml = () => v.dashboardHtml(dashboardData(db, { ov: ovNow(), usage: usage?.peek() || null }));
-  const workspaceListOf = (w, selected = '') => (w ? v.workspaceColumn(workspaceData(db, w, { ov: ovNow() }), { selected }) : null);
-  // A project's page lists its workspace beside its chat.
+  // Every project with what it holds. A task that only waits for its own scheduled job to pick it up is under
+  // Upcoming, not open, here as on the Tasks tabs, so a workspace's projects add up to its Tasks.
+  const ovNow = () => {
+    const ov = overview(db, { line: tasks.slots?.queue() || [] });
+    const [placeOf, going, scheduled] = [linePlaces(), runningTaskIds(), scheduledTaskIds()];
+    if (!scheduled.size) return ov;
+    const rows = listTasks(db, { status: 'working', snoozed: false, limit: 2000 }).filter((t) => t.project && parkedNow(t, going, scheduled, placeOf));
+    const bySlug = new Map([...ov.byId.values()].map((p) => [p.slug, p]));
+    for (const t of rows) {
+      const p = bySlug.get(t.project.slug);
+      if (p?.open) p.open -= 1;
+    }
+    return ov;
+  };
+  const withOpen = (d) => {
+    opened([d.group, ...d.workspaces]);
+    return { ...d, ...openFigures() };
+  };
+  const placeData = (w) => {
+    const d = workspaceData(db, w, { ov: ovNow() });
+    // In the sidebar's order, the ones that need the owner first.
+    const place = new Map((sideProjects(db).get(w.id) || []).map((p, i) => [p.id, i]));
+    d.projects?.sort((a, b) => (b.needs > 0) - (a.needs > 0) || (place.get(a.id) ?? 1e9) - (place.get(b.id) ?? 1e9));
+    opened([d]);
+    return d;
+  };
+  const dashboardHtml = () => v.dashboardHtml(withOpen(dashboardData(db, { ov: ovNow(), usage: usage?.peek() || null })));
+  const workspaceListOf = (w, selected = '') => (w ? v.workspaceColumn(placeData(w), { selected }) : null);
+  // A project's page is its own, with its chat beside it.
   const projectList = (slug) => {
     const row = getProjectBySlug(db, slug);
-    return row ? workspaceListOf(workspaceById(db, row.brand_id), row.slug) : null;
+    return row ? v.projectColumn(projectData(row)) : null;
   };
+  // The workspace a filter is just that workspace of (nothing else ticked): its Tasks, Processes and
+  // Routines keep its name and tabs on top, and the sidebar shows it as where you are.
+  const placeOfFilter = (active) => {
+    if (active.length !== 1 || active[0].kind !== 'brand' || viewer()?.role === 'member') return null;
+    const w = findWorkspace(db, active[0].slug);
+    return w && !w.group ? w : null;
+  };
+  const placeHeadOf = (active, on) => { const w = placeOfFilter(active); return w ? v.workspaceHead({ ...w, open: openFigures(active).open }, on) : ''; };
+  const placeSlug = (active) => { const w = placeOfFilter(active); return w ? `ws:${w.slug}` : ''; };
   const workspaceChat = (w) => (w.group ? tasks.ensureChat(null) : tasks.ensureWorkspaceChat(w));
   // What a project's chat header shows: the project with its tasks, routines and dates.
   function projectData(row) {
-    const ov = overview(db, { line: tasks.slots?.queue() || [] });
-    const p = { ...row, ...ov.byId.get(row.id) };
+    const p = { ...row, ...ovNow().byId.get(row.id) };
     // Only the tasks the header shows are read in full: picked from the indexes first (a project
     // can hold thousands of Done tasks; reading each to keep five froze the app).
     const lineIds = (tasks.slots?.queue() || []).filter((w) => !w.routine).map((w) => w.taskId);
-    const all = getTasksByIds(db, projectTaskIds(db, row.id, { lineIds }));
+    // A routine's runs show once under Finished, the newest, so a daily one doesn't fill the list: picked
+    // from a few columns, and only the ones shown are read in full.
+    const heads = db.prepare('SELECT id, status, task_type_id, updated_at FROM tasks WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(projectTaskIds(db, row.id, { lineIds, done: 25 })));
+    const seenRoutine = new Set();
+    const newest = new Set(heads.filter((t) => t.status === 'done').sort((a, b) => b.updated_at - a.updated_at)
+      .filter((t) => !t.task_type_id || (!seenRoutine.has(t.task_type_id) && seenRoutine.add(t.task_type_id))).slice(0, 5).map((t) => t.id));
+    const all = getTasksByIds(db, heads.filter((t) => t.status !== 'done' || newest.has(t.id) || lineIds.includes(t.id)).map((t) => t.id));
     const rank = { needs_you: 0, review: 1, working: 2, waiting: 3 };
     const open = all.filter((t) => t.status in rank).sort((a, b) => rank[a.status] - rank[b.status] || b.updated_at - a.updated_at);
-    const done = all.filter((t) => t.status === 'done').sort((a, b) => b.updated_at - a.updated_at).slice(0, 5);
+    const done = all.filter((t) => newest.has(t.id)).sort((a, b) => b.updated_at - a.updated_at);
     const routines = typesWithLast('WHERE ypj.project_id = ? AND tt.enabled = 1 AND COALESCE(tt.last_status, \'\') != \'removed\'', row.id)
       .sort((a, b) => (Date.parse(a.next_run_at || '') || Infinity) - (Date.parse(b.next_run_at || '') || Infinity));
     const placeOf = linePlaces();
+    const [going, scheduled] = [runningTaskIds(), scheduledTaskIds()];
+    for (const t of open) if (t.status === 'working') t.parked = parkedNow(t, going, scheduled, placeOf);
     // A task waiting in line goes in the In line section whatever its status.
     const lineTasks = all.filter((t) => placeOf(t));
     const processes = projectProcesses(db, row.id);
-    return { p, open, done: done.filter((t) => !placeOf(t)), routines, processes, strategy: getStrategy(db, row.brand_id), addTo: row.status === 'finished' || row.archived_at ? null : addToOf(row), fresh: !db.prepare('SELECT 1 FROM task_runs r JOIN tasks t ON t.id = r.task_id WHERE t.ref = ?').get(`CHAT-${row.id}`), placeOf, lineRoutines: lineRoutines(), lineTasks };
+    return { p, open, done: done.filter((t) => !placeOf(t)), routines, processes, strategy: getStrategy(db, row.brand_id), addTo: row.status === 'finished' || row.archived_at ? null : addToOf(row), placeOf, lineRoutines: lineRoutines(), lineTasks };
   }
   // Who a task typed into a project goes to: its workspace's usual worker, and everyone it could be.
   const addToOf = (row) => {
@@ -1345,10 +1445,12 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     }
     if (!chat.project) {
       const w = workspaceById(db, workspaceIdOfChat(chat) ?? 0);
-      return w ? v.workspaceChatTop({ w: workspaceData(db, w, { ov: ovNow() }) }) : '';
+      return w ? v.workspaceChatTop({ w: placeData(w) }) : '';
     }
     const row = getProjectBySlug(db, chat.project.slug);
-    return row ? v.projectChatTop(projectData(row)) : '';
+    if (!row) return '';
+    const p = { ...row, ...ovNow().byId.get(row.id) };
+    return v.projectChatTop({ p, needs: p.needs || 0 });
   };
   async function chatDetail(chat) {
     tasks.markSeen(chat.id);
@@ -1367,7 +1469,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const w = findWorkspace(db, req.params.slug);
     if (!w) return missing(res, 'No such workspace.');
     if (w.slug !== req.params.slug) return res.redirect(301, `/w/${w.slug}${chatOpen ? '/chat' : ''}`);
-    page(res, { title: chatOpen ? `${w.name} chat` : w.name, page: chatOpen ? 'task' : 'overview', active: `ws:${w.slug}`, list: workspaceListOf(w, 'chat'), detail: await workspaceChatPane(w) });
+    page(res, { title: chatOpen ? `${w.name} chat` : w.name, page: chatOpen ? 'task' : 'overview', active: `ws:${w.slug}`, own: true, list: workspaceListOf(w, 'chat'), detail: await workspaceChatPane(w) });
   }
   // Its chat is made on first use; while the assistant is out of reach the page still opens.
   async function workspaceChatPane(w) {
@@ -1375,7 +1477,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       return await chatDetail(await workspaceChat(w));
     } catch (e) {
       errors?.record({ source: 'server', kind: 'hermes', message: `Workspace chat not opened: ${e.message}`, stack: e.stack, where: 'workspace page' });
-      return `<div class="pane-empty"><p>The chat for ${v.esc(w.name)} can't open while ${v.esc(names.assistant)} is out of reach. Reload to try again.</p></div>`;
+      return v.chatSplit(`<div class="task pane-empty"><p>The chat for ${v.esc(w.name)} can't open while ${v.esc(names.assistant)} is out of reach.</p><a class="btn secondary" href="">Try again</a></div>`);
     }
   }
   // Chats (sidebar): the Group, workspaces and projects in one list, each opening its chat beside the
@@ -1391,7 +1493,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     } catch (e) {
       // While the assistant can't be reached the list still opens and says the chat can't yet.
       errors?.record({ source: 'server', kind: 'hermes', message: `Chat not opened: ${e.message}`, stack: e.stack, where: 'chats page' });
-      detail = `<div class="pane-empty"><p>${v.esc(title)} can't open while ${v.esc(names.assistant)} is out of reach. Reload to try again.</p></div>`;
+      detail = `<div class="pane-empty"><p>${v.esc(title)} can't open while ${v.esc(names.assistant)} is out of reach.</p><a class="btn secondary" href="">Try again</a></div>`;
     }
     page(res, { title, page: 'task', active: 'chats', list: chatsColumnOf(key), detail });
   }
@@ -1410,20 +1512,24 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   app.get('/w/:slug', (req, res) => workspacePage(req, res, { chatOpen: false }));
   app.get('/w/:slug/chat', (req, res) => workspacePage(req, res, { chatOpen: true }));
   app.get('/projects', (req, res) => res.redirect('/overview'));
-  app.get('/projects/:slug', async (req, res) => {
+  // A project's page: the project from the top, its chat beside it on a computer; on a phone the chat
+  // is a tap away (/projects/<project>/chat). Every way into a project lands here.
+  async function projectPage(req, res, { chatOpen }) {
     const row = getProjectBySlug(db, req.params.slug);
     if (!row) return missing(res, 'No such project.');
-    if (row.slug !== req.params.slug) return res.redirect(302, `/projects/${row.slug}`);
+    if (row.slug !== req.params.slug) return res.redirect(302, `/projects/${row.slug}${chatOpen ? '/chat' : ''}`);
     // While the assistant is out of reach the page still opens, with everything but the chat.
     let detail;
     try {
       detail = await chatDetail(await tasks.ensureChat(row));
     } catch (e) {
       errors?.record({ source: 'server', kind: 'hermes', message: `Project chat not opened: ${e.message}`, stack: e.stack, where: 'project page' });
-      detail = `<header class="task-top">${chatTop({ project: row, status: 'chat' })}</header><div class="pane-empty"><p>The chat can't open while ${v.esc(names.assistant)} is out of reach. Reload to try again.</p></div>`;
+      detail = v.chatSplit(`<div class="task"><header class="task-top">${chatTop({ project: row, status: 'chat' })}</header><div class="pane-empty"><p>The chat can't open while ${v.esc(names.assistant)} is out of reach.</p><a class="btn secondary" href="">Try again</a></div></div>`);
     }
-    page(res, { title: row.name, page: 'task', active: row.brand_slug ? `ws:${row.brand_slug}` : 'overview', project: row.slug, list: projectList(row.slug), detail });
-  });
+    page(res, { title: chatOpen ? `${row.name} chat` : row.name, page: chatOpen ? 'task' : 'overview', active: row.brand_slug ? `ws:${row.brand_slug}` : 'overview', own: true, project: row.slug, list: projectList(row.slug), detail });
+  }
+  app.get('/projects/:slug', (req, res) => projectPage(req, res, { chatOpen: false }));
+  app.get('/projects/:slug/chat', (req, res) => projectPage(req, res, { chatOpen: true }));
   // The owner's answers on a project ready for review: Approve (Finished) or Not finished / Reopen.
   const projectAnswer = (fn) => (req, res) => {
     const row = getProjectBySlug(db, req.params.slug);
@@ -1447,7 +1553,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   app.get('/manage', manages((req) => manage.menu(req.user, req.query.m)));
   app.post('/manage', express.json({ limit: '32kb' }), manages((req) => manage.act(req.user, req.body || {})));
   app.post('/manage/undo', express.json({ limit: '4kb' }), manages((req) => manage.undo(req.user, req.body?.id)));
-  app.get('/archive', (req, res) => page(res, { title: 'Archived and deleted', page: 'wide', wide: putAwayPage(putAway(db, req.user), { when: v.when, days: DELETED_DAYS }) }));
+  app.get('/archive', (req, res) => page(res, { title: 'Archived and deleted', page: 'wide', active: 'archive', wide: putAwayPage(putAway(db, req.user), { when: v.when, days: DELETED_DAYS }) }));
 
   // Every tag, behind Filter on the lists.
   app.get('/tags', (req, res) => {
@@ -1796,19 +1902,19 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       const p = getProcess(db, processIdOfChat(task));
       return res.redirect(302, p ? processHref(p, { chat: true }) : '/processes');
     }
-    if (task.status === 'chat' && !/^ACHAT-\d+$/.test(task.ref)) return res.redirect(302, task.task_type_id ? routineHref({ id: task.task_type_id, link_code: task.type_code, name: task.type_name }, { chat: true }) : task.project ? `/projects/${task.project.slug}` : `/w/${workspaceById(db, workspaceIdOfChat(task) ?? 0)?.slug || 'group'}/chat`);
+    if (task.status === 'chat' && !/^ACHAT-\d+$/.test(task.ref)) return res.redirect(302, task.task_type_id ? routineHref({ id: task.task_type_id, link_code: task.type_code, name: task.type_name }, { chat: true }) : task.project ? `/projects/${task.project.slug}/chat` : `/w/${workspaceById(db, workspaceIdOfChat(task) ?? 0)?.slug || 'group'}/chat`);
     if (task.ref !== req.params.ref) return res.redirect(301, `/t/${task.ref}${v.tagQuery(slugsOf(active))}`);
     tasks.markSeen(task.id);
     // The list beside it is the one /live-list keeps for this page (same key), on the person's own
     // tab: built fresh only when something changed, and the page's first list refresh then finds it.
     const tags = String(req.query.tags || '');
-    const tab = tabOf(req);
+    const tab = tabFor(req, active);
     const period = periodFrom(req);
     const list = sharedList(JSON.stringify([`/t/${task.ref}`, tags, tab, period, showTests(), viewerId()]), () => inboxColumn(task.ref, activeTags(tags), tab, period)).list;
     await turn();
     const view = await taskView(task, active);
     await turn();
-    page(res, { title: task.title, page: 'task', active: 'inbox', filter: { active, base: '/' }, list, detail: v.taskDetail(view) });
+    page(res, { title: task.title, page: 'task', active: 'inbox', place: placeSlug(active), filter: { active, base: '/' }, list, detail: v.taskDetail(view) });
   });
 
   // The open task alone, for the desktop pane.
@@ -2837,12 +2943,12 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     try {
       const chat = await tasks.ensureRoutineChat(view.type);
       tasks.markSeen(chat.id);
-      detail = v.taskDetail({ ...(await taskView(chat)), top: v.routineChatTop({ type: view.type }), chat: true });
+      detail = v.chatSplit(v.taskDetail({ ...(await taskView(chat)), top: v.routineChatTop({ type: view.type }), chat: true }));
     } catch (e) {
       errors?.record({ source: 'server', kind: 'hermes', message: `Routine chat not opened: ${e.message}`, stack: e.stack, where: 'routine page' });
-      detail = `<div class="pane-empty"><p>The chat for this routine can't open while ${v.esc(names.assistant)} is out of reach. Reload to try again.</p></div>`;
+      detail = v.chatSplit(`<div class="task pane-empty"><p>The chat for this routine can't open while ${v.esc(names.assistant)} is out of reach.</p><a class="btn secondary" href="">Try again</a></div>`);
     }
-    page(res, { title: chatOpen ? `Chat: ${view.type.name}` : view.type.name, page: chatOpen ? 'task' : 'overview', active: 'routines', list: v.routineColumn({ ...view, chat: chatOpen }), detail });
+    page(res, { title: chatOpen ? `Chat: ${view.type.name}` : view.type.name, page: chatOpen ? 'task' : 'overview', active: 'routines', own: true, list: v.routineColumn({ ...view, chat: chatOpen }), detail });
   }
   // A routine's address is /routines/<code>/<words>; the old /type/<id> ones redirect there.
   const typeLink = db.prepare('SELECT id, name, link_code FROM task_types WHERE id = ?');

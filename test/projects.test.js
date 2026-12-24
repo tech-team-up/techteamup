@@ -165,11 +165,11 @@ test('the Overview is a dashboard; each workspace page lists its projects with s
   assert.equal(status, 200);
   assert.match(text, /<h1 class="headline">Overview<\/h1>/);
   assert.match(text, /class="nav-item on"[^>]*>.*Overview/s);
-  assert.match(text, /<a class="dash-tile t-amber" href="\/\?tab=needs_you"><span class="dash-n">1<\/span><span class="dash-l">Needs you/);
+  assert.match(text, /<a class="dash-tile t-amber" href="\/\?tab=needs_you"><span class="dash-n">2<\/span><span class="dash-l">Needs you<\/span><span class="dash-sub">1 ready for review/);
   assert.match(text, /href="\/\?tab=working"/);
   assert.match(text, /href="\/\?tab=waiting"/);
   assert.match(text, /Failed runs today/);
-  assert.match(text, /Claude pool left/);
+  assert.doesNotMatch(text, /Claude left this week/);
   assert.ok(text.indexOf('data-ws="group"') < text.indexOf(`data-ws="${efs.slug}"`), 'the Group card comes first');
   assert.match(text, new RegExp(`class="ws-card[^"]*" href="/w/${efs.slug}" data-ws="${efs.slug}">.*?1 needs you`, 's'));
   // A card's pills match the tiles: questions are 'needs you', work to approve is 'to review'.
@@ -193,11 +193,19 @@ test('the Overview is a dashboard; each workspace page lists its projects with s
   assert.match(ws, /Waiting on Morgan and Kate/);
   assert.match(ws, /Ends 5 Nov 2099/);
   assert.match(ws, /<span class="ov-needs">.*1 needs you/s);
-  assert.match(ws, /Ongoing/);
-  assert.match(ws, new RegExp(`<a href="/\\?tags=${efs.slug}">Tasks`)); // its tasks are the filtered list
+  assert.doesNotMatch(ws, /Ongoing/); // what every ordinary project is isn't said on each row
+  assert.match(ws, new RegExp(`<a class="tab place-tab" href="/\\?tags=${efs.slug}">Tasks`)); // its tasks are the filtered list
   // Shop (needs you) comes before Spring Show 2026.
   assert.ok(ws.indexOf('/projects/shop') < ws.lastIndexOf('/projects/spring-show-2026'));
-  assert.match(ws, new RegExp(`class="ov-chat sel" href="/w/${efs.slug}/chat"`));
+  assert.match(ws, new RegExp(`class="tab place-tab tab-chat" href="/w/${efs.slug}/chat"`)); // a tab on a phone
+  // Its Tasks, Processes and Routines keep its name and tabs, and the sidebar still shows it as where you are.
+  for (const [on, url] of [['Tasks', `/?tags=${efs.slug}`], ['Processes', `/processes?tags=${efs.slug}`], ['Routines', `/routines?tags=${efs.slug}`]]) {
+    const view = (await html(base, url)).text;
+    assert.match(view, new RegExp(`<header class="place-head">[\\s\\S]*?aria-current="page">${on}`), url);
+    assert.match(view, new RegExp(`<a href="/w/${efs.slug}" class="nav-item tag-item ws-item on">`), url);
+    assert.match(view, /<a href="\/(\?tab=needs_you)?" class="nav-item">/, 'the main areas open whole, not filtered');
+    assert.doesNotMatch(view, /class="filters"/, url);
+  }
   assert.match(ws, new RegExp(`class="task chatview" data-task-root data-ref="WCHAT-${efs.id}"`));
   // The Sample Co workspace's Other holds only a done task: not shown.
   const sc = db.prepare("SELECT tg.slug FROM brands b JOIN tags tg ON tg.brand_id = b.id WHERE b.key = 'SC'").get().slug;
@@ -208,7 +216,7 @@ test('the Overview is a dashboard; each workspace page lists its projects with s
   assert.match(inbox.text, /href="\/overview" class="nav-item"/);
   assert.match(inbox.text, /data-inbox/);
   // A task's own pills show its project (not Other).
-  assert.match((await html(base, '/t/HC-1')).text, /<button type="button" class="tag k-ref" data-pick="task:HC-1" data-step="move"[^>]*>Shop<\/button>/);
+  assert.match((await html(base, '/t/HC-1')).text, /<a class="tag k-ref" href="\/projects\/shop">Shop<\/a>/);
   assert.doesNotMatch((await html(base, '/t/SC-1')).text, /class="tag k-ref"[^>]*>Other</);
 });
 
@@ -219,15 +227,23 @@ test('a project page shows what it is for, what needs the owner, open tasks and 
   await tasks.create({ brand: 'HC', project: 'Spring Show 2026', title: 'Billing tab', brief: 'b', start: false });
   tasks.update('HC-2', { status: 'needs_you', needs: 'Approve the email' });
   let page = (await html(base, '/projects/spring-show-2026')).text;
-  assert.match(page, /<h1 title="Spring Show 2026" data-title="project:\d+">Spring Show 2026<\/h1>/);
+  assert.match(page, /<h1 class="headline ws-head" data-title="project:\d+"><span class="mi-name">Spring Show 2026<\/span><\/h1>/);
   assert.match(page, /Food safety review of Spring Show exhibitors\./);
-  assert.match(page, /<span class="g-state">Waiting on Morgan<\/span>/);
-  assert.match(page, /2 open tasks · <b class="g-needs">1 needs you<\/b>/);
-  assert.match(page, /<details class="know k-chat" open>/); // nothing said in its chat yet, so the detail is open
-  assert.match(page, /Needs you<\/h2>.*Billing tab.*Open tasks \(1\)<\/h2>.*Reply to Morgan/s);
+  assert.match(page, /<div class="proj-state">Waiting on Morgan <span class="sec-n">Updated [^<]+<\/span><\/div>/);
+  assert.match(page, /Needs you <span class="sec-n">1<\/span><\/h2>.*Billing tab.*Open tasks <span class="sec-n">1<\/span><\/h2>.*Reply to Morgan/s);
+  // The page is the project's own, from its name down; its chat only says whose it is.
+  const own = page.slice(page.indexOf('data-live-list'), page.indexOf('data-task-root'));
+  assert.ok(own.indexOf('Spring Show 2026</span></h1>') < own.indexOf('Waiting on Morgan'));
+  assert.match(own, /data-task="HC-1"/); // a row opens its task beside the page
+  assert.doesNotMatch(own, /class="row ov-p/); // never its workspace's list of projects
   const head = page.slice(page.indexOf('data-task-root'), page.indexOf('class="task-scroll"'));
-  assert.doesNotMatch(head, /data-task="/); // rows open the task page itself
-  assert.match(page, /class="row ov-p sel" href="\/projects\/spring-show-2026"/); // selected in the list
+  assert.match(head, /<h1>Spring Show 2026 chat<\/h1>/);
+  assert.match(head, /2 open tasks · <b class="g-needs">1 needs you<\/b>/);
+  assert.match(page, /Nothing said here yet\. Ask about this project, or give it work to do\./);
+  // On a phone its chat is a page of its own, from the Chat tab.
+  assert.match(page, /<body class="p-overview p-own">/);
+  assert.match(page, /class="tab place-tab tab-chat" href="\/projects\/spring-show-2026\/chat"/);
+  assert.match((await html(base, '/projects/spring-show-2026/chat')).text, /<body class="p-task p-own">/);
   assert.equal((await html(base, '/projects/nope')).status, 404);
   assert.doesNotMatch(page, /<form class="ask"/); // the Overview list has no Ask box
   // Sent for review: one alert, a review section on the Overview, Approve / Not finished on the page.
@@ -271,7 +287,7 @@ test('agents see projects in tags_list, projects_list and on every task', async 
   assert.equal(moved.data.project, 'Other');
 });
 
-test('each project and each workspace has its own chat (green), and the Group has one; they are not tasks', async (t) => {
+test('each project and each workspace has its own chat, and the Group has one; they are not tasks', async (t) => {
   const { base, db, tasks, adapter } = await serve(t);
   projectSet(db, { name: 'Spring Show 2026', brand: 'HC', ends_on: '2099-11-05', state: 'Waiting on Morgan' });
   await tasks.create({ brand: 'HC', project: 'Spring Show 2026', title: 'Reply to Morgan', brief: 'b', start: false });
@@ -299,7 +315,7 @@ test('each project and each workspace has its own chat (green), and the Group ha
   assert.doesNotMatch(shown, /Task brief|Brief it was given/);
   // Its header stays the project header on a live refresh.
   const part = await (await fetch(`${base}/t/${ref}/partial`)).json();
-  assert.match(part.top, /<span class="g-state">Waiting on Morgan<\/span>/);
+  assert.match(part.top, /<h1>Spring Show 2026 chat<\/h1>/);
   // Not a task: no list, count, search or project count shows it; it has no status to set.
   assert.deepEqual(listTasks(db, {}).map((x) => x.ref), ['HC-1']);
   assert.equal(overview(db).brands.flatMap((g) => g.projects).find((x) => x.name === 'Spring Show 2026').open, 1);
@@ -307,7 +323,7 @@ test('each project and each workspace has its own chat (green), and the Group ha
   // While it runs it does show under Runs (it spends like anything else), as its project.
   if (tasks.activeRun(getTask(db, ref).id)) assert.match((await html(base, '/?tab=runs')).text, /<span class="row-title">Spring Show 2026<\/span><span class="row-meta"><span class="meta-t"><span class="m-seg"><span>Project chat/);
   assert.throws(() => tasks.update(ref, { status: 'review', result: 'x', purpose: 'y' }), /not a task/);
-  assert.equal((await fetch(`${base}/t/${ref}`, { redirect: 'manual' })).headers.get('location'), '/projects/spring-show-2026');
+  assert.equal((await fetch(`${base}/t/${ref}`, { redirect: 'manual' })).headers.get('location'), '/projects/spring-show-2026/chat');
   // The Group's chat (the old big picture chat, CHAT-0): across every workspace.
   assert.equal((await fetch(`${base}/overview/chat`, { redirect: 'manual' })).headers.get('location'), '/w/group/chat');
   const big = (await html(base, '/w/group/chat')).text;
@@ -333,5 +349,5 @@ test('each project and each workspace has its own chat (green), and the Group ha
   assert.deepEqual(listTasks(db, {}).map((x) => x.ref), ['HC-1']); // still not a task
   // The live list refresh covers the Overview pages.
   const live = await (await fetch(`${base}/live-list?path=${encodeURIComponent('/projects/spring-show-2026')}`)).json();
-  assert.match(live.list, /class="row ov-p sel" href="\/projects\/spring-show-2026"/);
+  assert.match(live.list, /<span class="mi-name">Spring Show 2026<\/span>/);
 });

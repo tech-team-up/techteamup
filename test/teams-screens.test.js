@@ -153,7 +153,7 @@ test("a filter typed into the address never confirms the name of a workspace the
     assert.ok(shown(await clerk(`${path}invoices`), 'Invoices'), path);
   }
   const owner = await as('owner');
-  assert.ok(shown(await owner(`/?tags=${slug(hidden[0])}`), hidden[0]));
+  assert.match((await owner(`/?tags=${slug(hidden[0])}`)).text, new RegExp(`<header class="place-head">[\\s\\S]*?<span class="mi-name">${hidden[0]}</span>`));
   assert.ok(shown(await owner('/?tags=zebra-holdings'), 'Zebra Holdings'));
 });
 

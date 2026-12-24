@@ -47,9 +47,10 @@ test('managing things where they are seen, on a computer and a phone', { timeout
   await pc.keyboard.type('Order ten saddles');
   await pc.keyboard.press('Enter');
   await until(() => getTask(db, ref).title === 'Order ten saddles');
-  // Its project, by its label, with the way to the project at the top.
-  await pc.locator('[data-step=move]').click();
-  assert.equal(await pc.locator('.mi-m a').getAttribute('href'), '/projects/bikes');
+  // Its project opens from its label; it moves from the menu.
+  assert.equal(await pc.locator('.task-tags a.k-ref').getAttribute('href'), '/projects/bikes');
+  await pc.locator('.task-head [data-menu]').click();
+  await entry(pc, 'Move to a project').click();
   await pc.locator('.mi-m input').fill('repa');
   await pc.keyboard.press('Enter');
   await until(() => projectOf(db, 'task', getTask(db, ref).id).name === 'Repairs');

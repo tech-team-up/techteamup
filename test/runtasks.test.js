@@ -163,8 +163,8 @@ test('the routine page lists its runs as tasks, counts quick checks, and holds t
   const ref = routineRunTasks(db, routineId)[0].ref;
   const base = await serve(t, ctx);
   const page = await (await fetch(`${base}${rh}`)).text();
-  assert.match(page, /<body class="p-overview">/, 'a list column with the chat beside it');
-  assert.match(page, new RegExp(`<a class="row run-reported[^"]*" href="/t/${ref}">`), 'each run opens as its task');
+  assert.match(page, /<body class="p-overview p-own">/, 'a list column with the chat beside it');
+  assert.match(page, new RegExp(`<a class="row run-reported[^"]*" href="/t/${ref}" data-task="${ref}">`), 'each run opens as its task');
   assert.match(page, /Two new enquiries answered\./);
   assert.match(page, /Woke for: 2 new emails/);
   assert.match(page, /2 quick checks found nothing new \(no model use\)/);
@@ -176,7 +176,7 @@ test('the routine page lists its runs as tasks, counts quick checks, and holds t
   assert.equal(listTasks(db, {}).some((x) => x.ref === chat.ref), false, 'a chat is not a task');
   // The phone opens the chat on its own page; the live refresh renders the column.
   const chatPage = await (await fetch(`${base}${rh}/chat`)).text();
-  assert.match(chatPage, /<body class="p-task">/);
+  assert.match(chatPage, /<body class="p-task p-own">/);
   assert.match(chatPage, /Chat: Inbox sweep/);
   const live = await (await fetch(`${base}/live-list?path=${encodeURIComponent(rh)}`)).json();
   assert.match(live.list, /Two new enquiries answered\./);

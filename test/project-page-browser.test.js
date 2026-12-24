@@ -1,0 +1,112 @@
+/* global document, location */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { createApp } from '../src/server.js';
+import { projectSet } from '../src/projects.js';
+import { quiet, setup } from './helpers.js';
+import { threadHtml } from '../src/views.js';
+
+// A project in a real browser: it opens at its own name, a task opened from it takes the chat's place
+// while the project stays, and Back, Close, a reload and the phone's back arrow all return to it. A
+// workspace's name and tabs sit in one place on every one of its views.
+async function start(t, opts) {
+  const ctx = setup();
+  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, mcpToken: 'secret', log: quiet });
+  const server = await new Promise((r) => {
+    const s = app.listen(0, '127.0.0.1', () => r(s));
+  });
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+  t.after(async () => {
+    await browser.close();
+    ctx.tasks.stop();
+    server.closeAllConnections();
+    server.close();
+  });
+  for (let i = 0; i < 12; i++) projectSet(ctx.db, { name: `Project ${i}`, brand: 'HC', ongoing: true, state: 'Something under way' });
+  projectSet(ctx.db, { name: 'Zebra crossing', brand: 'HC', ongoing: true, state: 'Two quotes in' });
+  for (const title of ['Get a third quote', 'Paint the lines', 'Book the closure']) await ctx.tasks.create({ brand: 'HC', project: 'Zebra crossing', title, brief: 'b', start: false });
+  const context = await browser.newContext({ serviceWorkers: 'block', ...opts });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  return { ctx, page, errors, base: `http://127.0.0.1:${server.address().port}` };
+}
+const at = (page) => page.evaluate(() => location.pathname + location.search);
+const until = async (fn, what) => {
+  const end = Date.now() + 15000;
+  while (!(await fn().catch(() => false))) {
+    if (Date.now() > end) assert.fail(`waited 15 s for: ${what}`);
+    await new Promise((r) => setTimeout(r, 60));
+  }
+};
+
+test('on a computer a project opens at its name and stays while its tasks open beside it', { timeout: 120000 }, async (t) => {
+  const { page, errors, base } = await start(t, { viewport: { width: 1440, height: 800 } });
+  const P = '/projects/zebra-crossing';
+  await page.goto(`${base}/w/harbour-coffee`);
+  await page.locator(`.side a[href="${P}"]`).click(); // unfolded, since its workspace is the page on screen
+  await until(async () => (await at(page)) === P, 'the project');
+  assert.equal(await page.evaluate(() => document.querySelector('.col-list').scrollTop), 0);
+  assert.ok((await page.locator('.place-head h1').boundingBox()).y < 80);
+  assert.deepEqual(await page.locator('.side .nav-item.on').allInnerTexts(), ['Zebra crossing']);
+
+  const rows = page.locator('.project a.row[data-task]');
+  const [one, two] = [await rows.nth(0).getAttribute('data-task'), await rows.nth(1).getAttribute('data-task')];
+  const beside = (ref) => page.locator(`#beside [data-task-root][data-ref="${ref}"]`);
+  await rows.nth(0).click();
+  await beside(one).waitFor();
+  assert.equal(await at(page), `${P}?open=${one}`);
+  assert.ok(await page.locator('.place-head h1').isVisible());
+  assert.ok(!(await page.locator('.chat-split > .task').isVisible()), 'the chat gives way');
+  await rows.nth(1).click();
+  await beside(two).waitFor();
+  await page.goBack();
+  await beside(one).waitFor();
+  await page.reload();
+  await beside(one).waitFor();
+  await page.goBack();
+  await until(async () => (await at(page)) === P && !(await page.locator('#beside').isVisible()), 'Back to the project alone');
+  await rows.nth(0).click();
+  await beside(one).waitFor();
+  await page.locator('[data-beside-close]').click();
+  await until(async () => (await at(page)) === P && (await page.locator('.chat-split > .task').isVisible()), 'Close puts the chat back');
+
+  const spots = [];
+  for (const u of ['/w/harbour-coffee', '/?tags=harbour-coffee', '/processes?tags=harbour-coffee', '/routines?tags=harbour-coffee']) {
+    await page.goto(base + u);
+    const [h, tabs] = [await page.locator('.place-head h1').boundingBox(), await page.locator('.place-tabs').boundingBox()];
+    spots.push([h.x, h.y, tabs.x, tabs.y].map(Math.round).join());
+  }
+  assert.equal(new Set(spots).size, 1, `the name and tabs never move: ${spots.join(' | ')}`);
+  // Its Tasks open on a list with something in it, and the number on the tab is what the lists hold.
+  await page.goto(`${base}/?tags=harbour-coffee`);
+  assert.ok((await page.locator('.tabpanel:not([hidden]) a.row').count()) > 0);
+  assert.equal(await page.locator('.place-tabs [aria-current] .tab-n').innerText(), '3');
+  assert.deepEqual(errors, []);
+});
+
+test('on a phone a project is its own page, its chat a tab, and a task goes back to it', { timeout: 120000 }, async (t) => {
+  const { page, errors, base } = await start(t, { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
+  const P = '/projects/zebra-crossing';
+  await page.goto(base + P);
+  assert.ok(await page.locator('.project h1').isVisible());
+  assert.ok(!(await page.locator('.chatview').isVisible()));
+  await page.locator('.tab-chat').tap();
+  await until(async () => (await at(page)) === `${P}/chat`, 'its chat');
+  await page.locator('.task-head > .back').tap();
+  await until(async () => (await at(page)) === P, 'back to the project');
+  await page.locator('.project a.row[data-task]').first().tap();
+  await until(async () => /^\/t\//.test(await at(page)), 'the task');
+  await until(async () => (await page.locator('.task-head > .back').getAttribute('href')) === P, 'the arrow points at the project');
+  await page.locator('.task-head > .back').tap();
+  await until(async () => (await at(page)) === P, 'back to the project from the task');
+  assert.deepEqual(errors, []);
+});
+
+test("the assistant's lists show as lists, every item, and the words around them keep their lines", () => {
+  const said = (text) => threadHtml([{ type: 'assistant', text, ts: 1 }]).match(/<div class="bubble">([\s\S]*?)<\/div>/)[1];
+  assert.equal(said('Three things:\n- one\n- two\n  - inner\n- three\nThen - a dash.'), 'Three things:\n<span class="li">one</span><span class="li">two</span><span class="li li-2">inner</span><span class="li">three</span>Then - a dash.');
+  assert.equal(said('- one\n\n- two\n\nAfter'), '<span class="li">one</span><span class="li">two</span>\nAfter');
+  assert.match(said('See [the plan](https://example.com/plan) now'), /See <a href="https:\/\/example\.com\/plan"[^>]*>the plan<\/a> now/);
+});

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inboxHtml, projectChatTop, taskRow } from '../src/views.js';
+import { inboxHtml, projectColumn, taskRow } from '../src/views.js';
 
 // Tasks waiting in line for a run slot are listed below the work going now, in the order
 // they will start (the next to run at the top), and look different from it.
@@ -57,12 +57,12 @@ test('Waiting tab rows that are in line say so; Done rows never do', () => {
 test('project page: queued tasks get their own In line section below Open tasks, in run order', () => {
   const p = { name: 'TechTeamUp', slug: 'ttu', brand_name: 'Systems', brand_slug: 'systems', status: 'active', coming: [] };
   const open = [t(1, 'Queued first'), t(2, 'Active A'), t(3, 'Queued second'), t(6, 'Asks you', { status: 'needs_you', needs: 'Pick one' })];
-  const html = projectChatTop({ p, open, placeOf });
+  const html = projectColumn({ p, open, placeOf });
   const at = (s) => html.indexOf(s);
-  assert.ok(at('Open tasks (1)') > 0);
-  assert.ok(at('In line (2)') > at('Active A'));
-  assert.ok(at('Queued first') > at('In line (2)') && at('Queued second') > at('Queued first'));
-  assert.ok(at('Asks you') < at('Open tasks (1)'), 'a task that needs the owner stays under Needs you');
+  assert.ok(at('Open tasks <span class="sec-n">1</span>') > 0);
+  assert.ok(at('In line <span class="sec-n">2</span>') > at('Active A'));
+  assert.ok(at('Queued first') > at('In line <span class="sec-n">2</span>') && at('Queued second') > at('Queued first'));
+  assert.ok(at('Asks you') < at('Open tasks <span class="sec-n">1</span>'), 'a task that needs the owner stays under Needs you');
 });
 
 test('a row with no place is exactly as before', () => {
@@ -102,8 +102,8 @@ test('project page: a Done task waiting in line goes in the In line section in i
   const p = { name: 'TechTeamUp', slug: 'ttu', brand_name: 'Systems', brand_slug: 'systems', status: 'active', coming: [] };
   const open = [t(2, 'Active A'), t(3, 'Queued second')];
   const doneQueued = t(1, 'Done but queued', { status: 'done' });
-  const html = projectChatTop({ p, open, placeOf, lineTasks: [doneQueued, open[1]] });
+  const html = projectColumn({ p, open, placeOf, lineTasks: [doneQueued, open[1]] });
   const at = (s) => html.indexOf(s);
-  assert.ok(at('In line (2)') > 0);
-  assert.ok(at('Done but queued') > at('In line (2)') && at('Queued second') > at('Done but queued'));
+  assert.ok(at('In line <span class="sec-n">2</span>') > 0);
+  assert.ok(at('Done but queued') > at('In line <span class="sec-n">2</span>') && at('Queued second') > at('Done but queued'));
 });

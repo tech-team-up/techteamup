@@ -116,9 +116,9 @@ test('workspace page: a hit goal shows a full bar, a tick and its day; figures s
   assert.doesNotMatch(quarter, /<details class="goal-met" open/);
   const year = html.slice(html.indexOf('This year'));
   assert.match(year, new RegExp(`<details class="goal-met">[^]*data-goal="${yearMet.id}"`), 'a horizon with only met goals still shows');
-  // The Overview card: N hit beside the goals this quarter (a met quarter goal counts too).
-  assert.match(goalsGlance(w.strategy, w.met), /<span class="ws-goals-row"><span>2 goals this quarter · 75% of the way<\/span><span class="ws-hit"><svg[^]*?<\/svg>2 hit<\/span><\/span>/);
-  assert.doesNotMatch(goalsGlance(w.strategy, []).replace(/2 goals/, ''), /0 hit/);
+  // The Overview card: how many of this quarter's goals are hit (a met one counts), and the bar counts the same goals.
+  assert.match(goalsGlance(w.strategy, w.met), /<span>2 of 3 goals hit this quarter · 83% of the way<\/span>/);
+  assert.doesNotMatch(goalsGlance(w.strategy, []), /0 of/);
   assert.equal(metGoalsOf(db, hc).length, 2);
 });
 

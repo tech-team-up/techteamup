@@ -198,7 +198,7 @@ test('pages filter by tags from the URL; links keep the filter', async (t) => {
   const all = await (await fetch(`${base}/tags?tags=seo&from=/routines`)).text();
   assert.match(all, /href="\/routines\?tags=seo,sample-co"/);
   const none = await (await fetch(`${base}/?tags=personal`)).text();
-  assert.match(none, /No tasks with these tags/);
+  assert.match(none, /No tasks here/);
   assert.match(none, /href="\/static\/v\/dev\/app\.css"/); // from the build's folder, so a new release is fetched at once
 });
 
