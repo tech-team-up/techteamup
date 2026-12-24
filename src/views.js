@@ -3018,8 +3018,8 @@ export function projectKind(p, nowMs = Date.now()) {
 }
 
 // Coming up labels are short: a task ref in a routine's name is dropped, not spelled out as the task's title.
-const shortLabel = (s) => {
-  const t = String(s || '').replace(/\b[A-Z]{2,5}-\d+\b:?\s*/g, '').replace(/\s*\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim() || String(s || '');
+export const shortLabel = (s) => {
+  const t = String(s || '').replace(/\b[A-Z]{2,5}-\d+\b:?\s*/g, '').replace(/([(,])\s*,/g, '$1').replace(/\(\s+/g, '(').replace(/[\s,]+\)/g, ')').replace(/\s*\(\)/g, '').replace(/[\s,]+$/, '').replace(/\s{2,}/g, ' ').trim() || String(s || '');
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 const comingHref = (it) => (it.kind === 'routine' ? esc(routineHref({ id: it.typeId, link_code: it.typeCode, name: it.label })) : `/projects/${esc(it.project.slug)}`);

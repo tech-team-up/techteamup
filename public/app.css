@@ -1459,8 +1459,12 @@ body.viewing .fbt-tab { display: none !important; }
 .ov-needs { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px 1px 6px; border-radius: 999px; background: var(--amber-bg); border: 1px solid var(--amber-line); color: var(--amber-ink); font-size: 12.5px; font-weight: 650; white-space: nowrap; }
 .ov-needs svg { width: 14px; height: 14px; }
 .ov-p.ov-review { box-shadow: inset 3px 0 0 var(--brand-cyan); }
-.ov-c { align-items: flex-start; }
-.ov-when { flex: none; width: 9.4em; font-size: 13.5px; font-weight: 650; color: var(--ink); padding-top: 1px; white-space: nowrap; }
+/* The date column is as wide as the longest date in its list (one in another year carries the year, and may
+   carry a time), so a date never runs into the title. */
+.rows:has(> .ov-c) { container-type: inline-size; display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; }
+.ov-c { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: flex-start; }
+.ov-when { min-width: 76px; font-size: 13.5px; font-weight: 650; color: var(--ink); padding-top: 1px; white-space: nowrap; }
+.ov-c > .row-body:last-child { grid-column: 2 / -1; }
 .ov-c .row-title { font-weight: 550; }
 .ov-rt { flex: none; color: var(--muted); align-self: center; }
 .ov-rt svg { width: 15px; height: 15px; }
@@ -1487,7 +1491,11 @@ body.viewing .fbt-tab { display: none !important; }
 .proj-fin svg { width: 18px; height: 18px; }
 .proj .decide-box { margin: 0; }
 .ov-tm { margin-left: 0.35em; }
-@media (max-width: 480px) { .ov-when { width: 5.6em; } .ov-d, .ov-tm { display: block; } .ov-tm { margin-left: 0; font-weight: 550; color: var(--ink-2); } }
+/* By the list's own width: under 520px (a phone, a narrow column) the time goes under the day. The least
+   widths keep titles lined up between the first few and the rest under See all. */
+@container (max-width: 519.9px) { .ov-d, .ov-tm { display: block; } .ov-tm { margin-left: 0; font-weight: 550; color: var(--ink-2); } }
+@container (min-width: 420px) { .ov-when { min-width: 120px; } }
+@container (min-width: 520px) { .ov-when { min-width: 160px; } }
 /* Phone top bar: Inbox, Overview and Routines are all one tap away, so the wordmark gives way
    (the logo mark stays and still opens the Inbox). */
 @media (max-width: 560px) { .top .logo .word { display: none; } }
