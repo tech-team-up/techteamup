@@ -287,3 +287,40 @@ test('Admin settings: a refused save changes nothing, and the form comes back as
   T.setSharing(c.db, false, 1);
   assert.equal(picked((await owner('/admin/teams?team=new')).text), 'main');
 });
+
+test('the assistant chosen brings the workspace\'s open tasks with it, and removing it leaves them waiting for the next', async (t) => {
+  const c = await managed(t);
+  const owner = await c.as('owner');
+  const worked = (ref) => workerOf(c.db, getTask(c.db, ref)).name;
+  // Filed by the main assistant in a workspace it made, before the owner says who sees it.
+  const { id } = await c.made('Van hire');
+  const file = async (title) => (await c.tasks.create({ brand: 'Van hire', title, brief: 'b', start: false })).ref;
+  const [open, done, person2] = [await file('Price the vans'), await file('Old one'), await file('Ring them')];
+  c.db.prepare("UPDATE tasks SET status = 'done' WHERE ref = ?").run(done);
+  c.tasks.assign(person2, { worker: 'Ana' });
+  assert.equal(worked(open), c.main.name);
+  await owner(`/workspaces/${id}/who`, { who: 'all', agent: String(c.a.id) });
+  assert.deepEqual([open, done, person2].map(worked), ['Staff assistant', c.main.name, 'Ana']);
+  // A person's message on it goes to that assistant and is not refused.
+  await c.tasks.message(open, 'How is it going?', { by: 1 });
+  for (let i = 0; i < 100 && !c.db.prepare("SELECT 1 FROM task_runs WHERE task_id = ?").get(getTask(c.db, open).id); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(c.db.prepare('SELECT 1 FROM task_runs WHERE task_id = ?').get(getTask(c.db, open).id));
+  // Switched on later, in Admin settings.
+  const office = ensureTag(c.db, 'Office', 'brand').brand_id;
+  T.saveTeam(c.db, office, { entry: 'open' }, 1);
+  const later = (await c.tasks.create({ brand: 'Office', title: 't', brief: 'b', start: false })).ref;
+  saveAgentAccess(c.db, c.a.id, { limited: true, workspaces: [c.shop, id, office] });
+  assert.equal((await owner(`/admin/teams/${office}`, { name: 'Office', entry: 'open', new_tasks: 'team', owner_view: 'logged', own_agent: '1', default_worker: `agent:${c.a.id}`, assign_to: 'both' })).status, 303);
+  assert.equal(worked(later), 'Staff assistant');
+  // Removing it goes through; its workspaces' tasks are not pushed onto the owner's own assistant.
+  const gone = await owner(`/admin/agents/${c.a.id}/remove`, { ok: '1' });
+  assert.equal(gone.status, 303);
+  assert.match(decodeURIComponent(gone.to), /Van hire/);
+  assert.match(decodeURIComponent(gone.to), /wait until you choose its next assistant/);
+  assert.equal(agentById(c.db, c.a.id), null);
+  const next = addAgent(c.db, { name: 'Next one', kind: 'hermes' });
+  saveAgentAccess(c.db, next.id, { limited: true, workspaces: [id] });
+  c.db.prepare("INSERT INTO connections (key, settings, updated_at) VALUES (?, '{}', 1)").run(`agent:${next.key}`);
+  saveWorkspaceRule(c.db, id, { default_worker: `agent:${next.id}` });
+  assert.equal(worked(open), 'Next one');
+});

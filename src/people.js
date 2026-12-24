@@ -505,6 +505,14 @@ export function walledFrom(db, brandId, agent) {
 // The agents a workspace can be given: the main one, and each ready one that is limited to workspaces.
 export const agentsToGive = (db) => listAgents(db).filter((a) => isMainAgent(a) || (isLimited(a) && agentReady(db, a)));
 
+// A workspace given its own agent brings its tasks along: any still with another agent would be refused every turn.
+// No turn starts; the next one makes its conversation on the new agent, told to read the task first (tasks.js).
+export function ownTakesTasks(db, brandId) {
+  const own = team(db, brandId)?.own_agent ? teamAgent(db, brandId) : null;
+  if (!own) return 0;
+  return db.prepare("UPDATE tasks SET worker = ? WHERE id IN (SELECT x.task_id FROM tags g JOIN task_tags x ON x.tag_id = g.id WHERE g.brand_id = ?) AND brand_id = ? AND status NOT IN ('done', 'chat') AND (worker IS NULL OR (worker LIKE 'agent:%' AND worker != ?))").run(`agent:${own.id}`, Number(brandId), Number(brandId), `agent:${own.id}`).changes;
+}
+
 // Before teams are switched on: whether someone may not use the agent some of their workspaces' work goes to.
 export const agentOffBefore = (db, uid, brandIds) => {
   const may = (id) => !!db.prepare('SELECT 1 FROM user_agents WHERE user_id = ? AND agent_id = ?').get(uid, id);
@@ -708,6 +716,7 @@ export function saveWorkspaceRule(db, brandId, { assign_to, default_owner, defau
   db.transaction(() => {
     db.prepare('UPDATE brands SET assign_to = ?, default_owner_id = ?, default_worker = ? WHERE id = ?').run(assign, owner, worker, brandId);
     if (worker) checkWorkerFits(db, brandId, worker);
+    if (teamsOn(db)) ownTakesTasks(db, brandId);
   })();
 }
 

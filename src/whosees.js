@@ -5,7 +5,7 @@
 // at the top of Needs you, a notification, and a page asking who can see it and which assistant works on it.
 // Saving that page, or the workspace's own settings, answers it. A person making one is asked as they make it.
 import * as T from './teams.js';
-import { agentWorkspaces, agentsToGive, isMainAgent, saveAgentAccess, saveWorkspaceRule } from './people.js';
+import { agentWorkspaces, agentsToGive, isMainAgent, ownTakesTasks, saveAgentAccess, saveWorkspaceRule } from './people.js';
 import { workspaceIcon } from './workspaces.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -101,6 +101,7 @@ export function answerWho(db, id, b, by) {
     T.setPeople(db, id, people, by);
     const own_agent = giveAssistant(db, id, agent);
     T.saveTeam(db, id, { entry: { owners: 'hidden', some: 'closed', all: 'open' }[b.who], own_agent }, by);
+    ownTakesTasks(db, id);
     return { text: `${T.team(db, id).name} is seen by ${whoSees(db, id).words}.`, agent: agent?.name };
   })();
 }

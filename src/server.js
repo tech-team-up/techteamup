@@ -98,7 +98,7 @@ import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
-import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule } from './people.js';
+import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, walledFrom } from './people.js';
 import { captureConsole, createErrorLog } from './errors.js';
 import { operatorSocket } from './operator.js';
 import { agentsHeard } from './heard.js';
@@ -3814,9 +3814,15 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       if (isMainAgent(a)) throw Object.assign(new Error('The main agent cannot be removed: connect a different one in its place instead.'), { status: 400 });
       const main = mainAgent(db);
       let moved = 0;
+      const wait = new Set();
       // Its own all-work chat (ACHAT-<id>, made when a page first lists its Call) is not work to
       // hand over: a chat has no worker to change, and trying refused every removal.
       for (const t of tasksWorkedBy(db, a.id).filter((x) => x.status !== 'done' && x.status !== 'chat')) {
+        // A workspace it was the own assistant of keeps its work from the main one: its tasks wait for the next.
+        if (teamsOn(db) && walledFrom(db, t.brand_id, main)) {
+          wait.add(teamRow(db, t.brand_id).name);
+          continue;
+        }
         tasks.assign(t.ref, { worker: `agent:${main.id}` }, { by: req.user || null });
         moved++;
       }
@@ -3825,7 +3831,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       removeAgent(db, a.id);
       agentsHub?.detach(a);
       log.log?.(`agent ${a.id} removed: ${a.name}${moved ? ` (${moved} open tasks handed to ${main.name})` : ''}`);
-      res.redirect(303, `/admin/agents?ok=${encodeURIComponent(`${a.name} is removed.${moved ? ` Its ${moved} open ${moved === 1 ? 'task went' : 'tasks went'} to ${main.name}, with ${moved === 1 ? 'its conversation' : 'their conversations'}.` : ''}`)}`);
+      res.redirect(303, `/admin/agents?ok=${encodeURIComponent(`${a.name} is removed.${moved ? ` Its ${moved} open ${moved === 1 ? 'task went' : 'tasks went'} to ${main.name}, with ${moved === 1 ? 'its conversation' : 'their conversations'}.` : ''}${wait.size ? ` The open tasks in ${[...wait].join(', ')} wait until you choose its next assistant in Admin settings, Workspaces.` : ''}`)}`);
     } catch (e) {
       agentsPage(res.status(e.status || 400), { error: e.message });
     }
