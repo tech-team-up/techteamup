@@ -72,7 +72,10 @@ cfg = types.ModuleType('hermes_cli.config'); cfg.load_config_readonly = lambda: 
 sys.modules['hermes_cli'] = types.ModuleType('hermes_cli'); sys.modules['hermes_cli.config'] = cfg
 s = importlib.util.spec_from_file_location('g', sys.argv[1]); g = importlib.util.module_from_spec(s); s.loader.exec_module(g)
 g._on_pre_llm_call(session_id='s 1')
-print(json.dumps([g._on_pre_tool_call(tool_name='honcho_chat', args={'query': 'q', 'scope': 'machine'}, session_id='s 1'), g._on_pre_tool_call(tool_name='honcho_search', args={}, session_id='s 1')]))
+if len(sys.argv) > 3:
+  print(json.dumps([(g._on_pre_tool_call(tool_name=n, args=a, session_id='s 1') or {}).get('action') for n, a in json.loads(sys.argv[3])]))
+else:
+  print(json.dumps([g._on_pre_tool_call(tool_name='honcho_chat', args={'query': 'q', 'scope': 'machine'}, session_id='s 1'), g._on_pre_tool_call(tool_name='honcho_search', args={}, session_id='s 1')]))
 `;
 test('the Hermes team guard: memory is recalled only from the places this work may use, after what must go has gone', async (t) => {
   let memory = { on: true, keep: 'team-1', read: ['team-1', 'team-2'], forget: ['old'], file: [{ session: 'past', keep: 'team-2' }] };
@@ -93,8 +96,8 @@ test('the Hermes team guard: memory is recalled only from the places this work m
   });
   t.after(() => s.close());
   const url = `http://127.0.0.1:${s.address().port}/mcp`;
-  const go = () => new Promise((resolve) => {
-    const p = spawn('python3', ['-c', MEM, GUARD, url], { env: { PATH: process.env.PATH, TECHTEAMUP_MCP_TOKEN: 'key', PYTHONDONTWRITEBYTECODE: '1' } });
+  const go = (calls) => new Promise((resolve) => {
+    const p = spawn('python3', ['-c', MEM, GUARD, url, ...(calls ? [JSON.stringify(calls)] : [])], { env: { PATH: process.env.PATH, TECHTEAMUP_MCP_TOKEN: 'key', PYTHONDONTWRITEBYTECODE: '1' } });
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (out += d));
@@ -117,4 +120,15 @@ test('the Hermes team guard: memory is recalled only from the places this work m
   assert.deepEqual(await go(), [null, null], 'no workspace access: the agent\'s memory as it set it up');
   memory = { on: false, apart: true, forget: [] };
   assert.deepEqual((await go()).map((x) => x && x.action), ['block', null], 'sharing off: nobody asks everyone\'s memory at once');
+  // A memory the agent names: another workspace's, a colleague's, or its own, which holds what it said to everyone.
+  const named = ['honcho_search', 'honcho_profile', 'honcho_context', 'honcho_conclude', 'honcho_chat', 'honcho_reasoning'].flatMap((n) => ['team-9', 'api:2'].map((peer) => [n, { query: 'q', peer }]));
+  named.push(['honcho_search', { query: 'q', peer: 'ai' }], ['honcho_profile', { peer: 'ai' }], ['honcho_profile', { peer: 'ai', card: ['x'] }], ['honcho_chat', { query: 'q', target: 'team-9' }], ['honcho_search', { query: 'q', peers: ['user', 'team-9'] }]);
+  const own = [['honcho_search', { query: 'q', peer: 'user' }], ['honcho_search', { query: 'q', peer: null }], ['honcho_profile', {}]];
+  for (const m of [memory, { on: true, keep: 'team-1', read: ['team-1', 'team-2'], forget: [], file: [] }]) {
+    memory = m;
+    assert.deepEqual(await go(named), named.map(([n]) => (m.on && n === 'honcho_chat' ? 'modify' : 'block')), 'another memory by name (honcho_chat is held to its places instead)');
+    assert.deepEqual(await go(own), own.map(() => null), "this work's own memory");
+  }
+  memory = { on: false, forget: [] };
+  assert.deepEqual(await go(named), named.map(() => null), 'no workspace access: as the agent set it up');
 });

@@ -10,6 +10,7 @@ TechTeamUp decides who may use what; this asks it, so nothing rests on what the 
 
 - Memory (Honcho) is kept and recalled by place. TechTeamUp says where this conversation's words are kept, which
   places it may recall from, and which conversations to forget first; honcho_chat is held to those places here.
+  The other memory tools reach only the memory this work is filed in, never one the agent names.
 
 A helper the agent starts has a conversation of its own, so it is answered for as the one that started it.
 TechTeamUp's own tools pass: they check the run key themselves.
@@ -54,6 +55,10 @@ _browser = {"who": "", "at": 0.0}
 _kept: dict[str, str] = {}
 APART = "Each workspace's memory is its own here, and so is each person's, so they can't be asked all at once. Ask without workspace or scope."
 MEMORY_OUT = "Memory can't be used right now, so nothing was looked up. Carry on with what is in this task."
+ELSEWHERE = ("That memory belongs to another workspace or person, so nothing was looked up or saved. The memory tools reach "
+             "only the memory of the work you are doing now (peer 'user'). Don't try another way to reach it.")
+# Arguments of the memory tools that name whose memory is meant.
+WHOSE = ("peer", "peers", "peer_id", "target", "observer", "about")
 _parents: dict[str, str] = {}
 _lock = threading.Lock()
 
@@ -190,10 +195,26 @@ def _places(session_id: str) -> Optional[dict]:
 _made: set[str] = set()
 
 
+def _elsewhere(args: Any) -> bool:
+    """Whether a memory tool names a memory other than this work's own. The plugin takes any peer there is, the
+    agent's own ('ai') included, which is built from what it said to everyone."""
+    if not isinstance(args, dict):
+        return False
+    for key in WHOSE:
+        for who in args[key] if isinstance(args.get(key), (list, tuple)) else [args.get(key)]:
+            if who not in (None, "", "user"):
+                return True
+    return False
+
+
 def _recall(name: str, args: Any, session_id: str) -> Optional[dict[str, Any]]:
     """Holds a memory question to the places this work may recall from, whatever the agent asked for."""
     m = _places(session_id)
-    if m is None or name != "honcho_chat":
+    if m is None:
+        return None
+    if (name != "honcho_chat" or m.get("apart")) and _elsewhere(args):
+        return {"action": "block", "message": ELSEWHERE}
+    if name != "honcho_chat":
         return None
     if m.get("apart"):  # sharing off: one memory at a time, never everybody's at once
         everyone = isinstance(args, dict) and (args.get("workspace") or args.get("scope"))
