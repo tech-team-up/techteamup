@@ -73,6 +73,7 @@ test('a skill with files is not saved until someone in the team has checked it',
   assert.match(await (await kate.get(`/t/${mine.ref}`)).text(), new RegExp(`/skill-check/${id}`));
   const page = await (await finn.get(`/skill-check/${id}`)).text();
   assert.ok(page.includes('print(&quot;&lt;b&gt;ok') && page.includes('template.xlsx'), 'every file is there, and what it says is only text');
+  assert.match(await (await finn.get(`/t/${mine.ref}`)).text(), new RegExp(`/skill-check/${id}`), 'a colleague who may answer has the button too, whoever leads the task');
   // Another team, a missing seal, an old page and another site get nowhere.
   assert.equal((await omar.get(`/skill-check/${id}`)).status, 404);
   assert.equal((await omar.post(`/skill-check/${id}`, { answer: 'yes', seal: 'x' })).status, 404);

@@ -1607,7 +1607,8 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   </div>
   <div class="title-row"><h1 title="${esc(t.title)}">${esc(t.title)}</h1><span class="pill s-waiting"><i></i>${esc(what)}</span></div>
   ${peopleRow(t, people)}
-  ${body ? `<details class="know k-waiting" open><summary><span class="know-line">${esc(what)}</span>${I.chevron}</summary><div class="know-full"><p>${richText(body, resolve)}</p><p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}`;
+  ${body ? `<details class="know k-waiting" open><summary><span class="know-line">${esc(what)}</span>${I.chevron}</summary><div class="know-full"><p>${richText(body, resolve)}</p><p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
+  ${skillRows(t.skillDrafts)}`;
   }
   return `<div class="task-head"${running ? ' data-running' : ''}>
     <a class="back" href="${esc(back)}" aria-label="Back to Tasks">${I.back}</a>
