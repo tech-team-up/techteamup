@@ -2508,9 +2508,9 @@ const agentLimit = (a) => (a.ruleLimited && !a.reach ? `<span class="agent-limit
 // People and access (admins): who can sign in, what each person sees and which agents they may use,
 // and who each workspace's new tasks go to.
 const ASSIGN_WORDS = { agent: 'An agent', person: 'A person', both: 'An agent or a person' };
-export function peoplePage({ teams = null, people, agents, brands, processes, functions, me, error = '', mailOn = false, sent = null }) {
+export function peoplePage({ teams = null, people, agents, brands, processes, functions, me, error = '', step = false, mailOn = false, sent = null }) {
   const sentTo = sent ? people.find((p) => p.id === sent) : null;
-  const err = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : sentTo ? `<p class="set-msg set-ok" role="status">Emailed ${esc(sentTo.email)} a link to set a new password.</p>` : '';
+  const err = error ? `<div class="set-msg set-err" role="alert">${esc(error)}${step ? '<div class="set-acts"><a class="btn primary" href="/second-step?next=/admin/people">Confirm it’s me</a></div>' : ''}</div>` : sentTo ? `<p class="set-msg set-ok" role="status">Emailed ${esc(sentTo.email)} a link to set a new password.</p>` : '';
   const ownerP = people.find((p) => p.is_owner);
   const byFn = new Map();
   for (const pr of processes) byFn.set(pr.function, [...(byFn.get(pr.function) || []), pr]);

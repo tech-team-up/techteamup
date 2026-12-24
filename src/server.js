@@ -3239,10 +3239,10 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
 
   // People and access (admins): who can sign in, what each person sees, which agents they may use,
   // and who each workspace's new tasks go to.
-  const peoplePage = (res, { error = '', added = null, sent = null } = {}) => {
+  const peoplePage = (res, { error = '', step = false, added = null, sent = null } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
     const processes = db.prepare('SELECT id, name, function FROM processes WHERE parent_id IS NULL ORDER BY function, pos, name').all();
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ teams: viewer() && teamsOn(db) ? (p) => personTeams(db, p, viewer()) : null, people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, added, mailOn: !!mailer?.on, sent })) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ teams: viewer() && teamsOn(db) ? (p) => personTeams(db, p, viewer()) : null, people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, step, added, mailOn: !!mailer?.on, sent })) });
   };
   const newTasksPage = (res, { error = '' } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
@@ -3353,7 +3353,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // approver, so it takes the second sign-in step on this device: a password alone never gets there.
   const confirmed = (req) => {
     if (!auth || !(second.inUse() || gate.systems().some((s) => !s.builtIn))) return;
-    if (!second.passed(req.user?.id, auth.session(req)?.token_hash)) throw Object.assign(new Error('Confirm it’s you first: open Approvals in Admin settings, give the code from your authenticator app, then do this again.'), { status: 401 });
+    if (!second.passed(req.user?.id, auth.session(req)?.token_hash)) throw Object.assign(new Error('Confirm it’s you first with the code from your authenticator app, then do this again.'), { status: 401, step: true });
   };
   app.post('/people', express.urlencoded({ extended: false }), async (req, res) => {
     if (adminOnly(req, res)) return;
@@ -3371,7 +3371,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, `/admin/people#p${id}`);
     } catch (e) {
       res.status(e.status || 400);
-      peoplePage(res, { error: e.message });
+      peoplePage(res, { error: e.message, step: e.step });
     }
   });
   const list = (x) => [].concat(x ?? []).map(String).filter(Boolean);
@@ -3404,7 +3404,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, `/admin/people#p${Number(req.params.id)}`);
     } catch (e) {
       res.status(e.status || 400);
-      peoplePage(res, { error: e.message });
+      peoplePage(res, { error: e.message, step: e.step });
     }
   });
   app.post('/people/:id/password', express.urlencoded({ extended: false }), async (req, res) => {
@@ -3419,7 +3419,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       res.redirect(303, `/admin/people#p${Number(req.params.id)}`);
     } catch (e) {
       res.status(e.status || 400);
-      peoplePage(res, { error: e.message });
+      peoplePage(res, { error: e.message, step: e.step });
     }
   });
   // An admin emails a person a link to set a new password (Email connected).
