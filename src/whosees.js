@@ -50,10 +50,11 @@ export function assistantField(db, { staff = null, cur } = {}) {
   const on = cur != null ? String(cur) : staff == null ? null : staff ? String(forStaff || 'none') : 'main';
   const people = peopleOf(db).filter((p) => !T.isOwner(db, p.id) && !T.isOutside(db, p.id));
   const also = (a) => {
-    const at = [...agentWorkspaces(db, a)].map((id) => T.team(db, id)).filter(Boolean);
+    const at = [...agentWorkspaces(db, a)].filter((id) => db.prepare('SELECT 1 FROM brands WHERE id = ? AND archived_at IS NULL').get(id)).map((id) => T.team(db, id)).filter(Boolean);
+    const names = at.map((w) => w.name);
     if (!at.length) return '';
     const kept = at.some((w) => people.some((p) => !T.personReach(db, p.id).has(w.brand_id)));
-    return `Also works in ${at.map((w) => w.name).join(' and ')}.${kept ? ' Anyone it works for here could see the names of skills it learned there.' : ''}`;
+    return `Also works in ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}.${kept ? ' People here could see the names of skills it learned there.' : ''}`;
   };
   return `<fieldset data-assist data-staff="${forStaff}"><legend>Which assistant works here</legend><div class="tm-radios">${radio('agent', 'main', main.name, "Works everywhere, including on owners' own work.", on === 'main')}${given.map((a) => radio('agent', a.id, a.name, also(a), on === String(a.id))).join('')}</div></fieldset>`;
 }

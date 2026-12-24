@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, setOwner } from '../src/auth.js';
 import { ensureTag, findTag, getTask, needsCounts } from '../src/db.js';
-import { addAgent, agentById, agentWorkspaces, mainAgent, mayUseAgent, person, saveAgentAccess, saveWorkspaceRule, teamAgent, walledFrom, workspaceRule } from '../src/people.js';
+import { addAgent, agentById, agentWorkspaces, mainAgent, mayUseAgent, person, saveAgentAccess, saveWorkspaceRule, teamAgent, walledFrom, workerOf, workspaceRule } from '../src/people.js';
 import { ensureProject } from '../src/projects.js';
 import { bindRunKey, issueRunKey } from '../src/runscope.js';
 import * as T from '../src/teams.js';
@@ -224,4 +224,22 @@ test('the new workspace form in Admin settings asks the same, and a missing answ
   assert.equal((await owner('/admin/teams/new', { ...form, agent: String(c.a.id) })).status, 303);
   assert.equal(teamAgent(c.db, findTag(c.db, 'Lettings').brand_id).id, c.a.id);
   assert.equal(teamAgent(c.db, c.shop).id, c.a.id, 'and the first still has its own');
+});
+
+test('chats: a workspace with its own assistant is talked about with that one, and the Group chat with the main one', async (t) => {
+  const c = await managed(t);
+  const runs = () => c.db.prepare("SELECT t.ref FROM task_runs r JOIN tasks t ON t.id = r.task_id WHERE t.status = 'chat'").all().map((r) => r.ref);
+  const site = ensureProject(c.db, 'Website', c.shop);
+  const shop = await c.tasks.ensureWorkspaceChat({ id: c.shop, name: 'Shop' });
+  const project = await c.tasks.ensureChat(site);
+  const group = await c.tasks.ensureChat(null);
+  assert.deepEqual([shop, project, group].map((x) => workerOf(c.db, x).id), [c.a.id, c.a.id, c.main.id]);
+  // The Group chat's row can sit in a workspace with its own assistant (the first one): it still answers.
+  c.db.prepare('UPDATE tasks SET brand_id = ? WHERE id = ?').run(c.shop, group.id);
+  await c.tasks.message(group.ref, 'How are we doing?', { by: 1 });
+  for (let i = 0; i < 100 && !runs().includes('CHAT-0'); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(runs().includes('CHAT-0'));
+  // Without its own, as before.
+  T.saveTeam(c.db, c.shop, { own_agent: 0 }, 1);
+  assert.equal(workerOf(c.db, shop).id, c.main.id);
 });

@@ -533,9 +533,14 @@ export function workerOf(db, task) {
     const p = person(db, w.id);
     if (p) return { type: 'person', id: p.id, name: p.label, key: `user:${p.id}` };
   }
-  const a = (w?.type === 'agent' && db.prepare('SELECT * FROM agents WHERE id = ?').get(w.id)) || mainAgent(db);
+  const a = (w?.type === 'agent' && db.prepare('SELECT * FROM agents WHERE id = ?').get(w.id)) || chatAgent(db, task) || mainAgent(db);
   return { type: 'agent', id: a.id, name: a.name, key: `agent:${a.id}`, agent: a };
 }
+
+// The chat of a workspace that has its own agent, or of a project, routine or process in it, is with that agent.
+// The Group chat covers every workspace, so it stays the main one's.
+export const allWorkChat = (t) => /^(CHAT-0|ACHAT-\d+)$/i.test(t?.ref || '');
+const chatAgent = (db, t) => (t?.status === 'chat' && t.brand_id != null && !allWorkChat(t) && teamsOn(db) ? teamAgent(db, t.brand_id) : null);
 
 export const personWorked = (db, task) => workerOf(db, task).type === 'person';
 
