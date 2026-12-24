@@ -155,10 +155,19 @@ async function open(m, from, rect, step = '') {
     look: () => pickLook(m, d),
     goes: () => goes(m, d),
     project: () => addProject(d, m.split(':')[1], from),
-    place: () => draw('Move to a workspace', ...d.workspaces.map((w) => row(w.name, tile(w.id), () => run({ m, do: 'move', value: w.id }), { on: w.id === d.workspace }))),
+    place: () => draw('Move to a workspace', ...d.workspaces.map((w) => row(w.name, tile(w.id), () => (w.sees && w.id !== d.workspace ? ((at = mine), sure(m, d, w)) : run({ m, do: 'move', value: w.id })), { on: w.id === d.workspace, keep: !!w.sees && w.id !== d.workspace }))),
   };
   if (step) return steps[step]();
   draw(d.name, ...d.items.map((i) => (i === '-' ? line() : row(i.text, i.icon, () => (steps[i.do] ? (at = mine, steps[i.do]()) : run({ m, do: i.do })), { k: i.k, bad: i.bad, keep: !!steps[i.do] }))));
+}
+// Before a project changes workspace: who will be able to see its work there.
+function sure(m, d, w) {
+  const go = el('button', { type: 'button', className: 'btn primary', textContent: 'Move it' });
+  go.addEventListener('click', () => (close(), run({ m, do: 'move', value: w.id })));
+  const no = el('button', { type: 'button', className: 'btn secondary', textContent: 'Cancel' });
+  no.addEventListener('click', () => close({ focus: true }));
+  draw(`Move to ${w.name}`, el('div', { className: 'mi-sure' }, el('b', { textContent: `Move ${d.name} to ${w.name}?` }), el('p', { textContent: `Its work will be seen by ${w.sees.words}. Private tasks stay private.` }), el('div', {}, go, no)));
+  go.focus({ preventScroll: true });
 }
 // A workspace's own tile, as the sidebar draws it.
 const tile = (id) => $(`[data-ws-id="${id}"] .ws-icon`)?.cloneNode(true) || el('i', { className: 'mi-no' });

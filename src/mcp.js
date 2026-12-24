@@ -1,3 +1,4 @@
+import { askAboutNew, lastWorkspace } from './whosees.js';
 import { DAYS, EVERY, madeUnattended, unattended } from './repeats.js';
 import { withTests } from './testview.js';
 import { WORKSPACE_ICONS, WORKSPACE_COLOURS } from './workspaces.js';
@@ -269,7 +270,7 @@ const holdOnly = (r) => {
 // tools for everybody for a while after a few (Hermes pauses a server after three).
 const said = (e) => ({ content: [{ type: 'text', text: JSON.stringify({ refused: e.message }, null, 2) }] });
 
-function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, hasBrowser = () => false, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
+function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
   const server = new McpServer({ name: 'techteamup', version: '1.0.0' }, { instructions: filingRule() });
   // A limited agent's key (agentscope.js): only its tools are here, each checked against its
   // workspaces before it runs, whatever run key or arguments come with the call.
@@ -356,9 +357,12 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
         ...(a.icon != null || a.colour != null ? [[kind, id, 'look', `${g.name}'s icon and colour`]] : []),
       ]);
     }
+    const since = lastWorkspace(db);
     const r = tagSet(db, a);
+    const asks = askAboutNew(db, since);
+    for (const w of asks) newWorkspace?.(w);
     tasks.broadcast?.('tags');
-    return r;
+    return asks.length ? { ...r, who_sees_it: `Only company owners, until one of them answers the card the app has just put in their Needs you ("Who should see ${asks[0].name}?"), which also asks which assistant works on it. Don't ask them again yourself; work can be filed in it meanwhile.` } : r;
   }));
 
   // A test task is hidden from the owner, so no tool call may put the assistant to work on
@@ -1165,7 +1169,7 @@ export function legacyCall(db, msg) {
 
 // Stateless Streamable-HTTP MCP endpoint: one server + transport per request.
 // agentOfKey: an added agent's own key -> its id (agentkeys.js); its calls are then that agent's (caller).
-export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, hasBrowser = () => false, skillFiles = null, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
+export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, skillFiles = null, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
   log = logger;
   errorLog = errors;
   return async (req, res) => {
@@ -1189,7 +1193,7 @@ export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, 
     // Answered: this agent can reach us (heard.js). A run's own key says nothing about the agent's.
     if (!bearerScope) res.on('finish', () => res.statusCode < 400 && noteHeard(db, caller ?? mainAgent(db)?.id));
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
-    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, gate, signIns, hasBrowser, skillFiles, repeats, errors, adapter, bearerScope, caller });
+    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, gate, signIns, newWorkspace, hasBrowser, skillFiles, repeats, errors, adapter, bearerScope, caller });
     const limited = limitedCaller(db, { caller, scope: bearerScope });
     const server = limited ? withProjectScope(agentWorkspaces(db, limited), make, { brands: true }) : make();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

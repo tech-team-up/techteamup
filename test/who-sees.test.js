@@ -1,0 +1,141 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/server.js';
+import { addPerson, createAuth, setOwner } from '../src/auth.js';
+import { ensureTag, findTag, getTask, needsCounts } from '../src/db.js';
+import { addAgent, agentById, agentWorkspaces, saveAgentAccess, workspaceRule } from '../src/people.js';
+import { ensureProject } from '../src/projects.js';
+import { bindRunKey, issueRunKey } from '../src/runscope.js';
+import * as T from '../src/teams.js';
+import { quiet, setup } from './helpers.js';
+
+const PW = 'correct horse battery staple';
+async function start(t, { staff = true, teams = true } = {}) {
+  const ctx = setup();
+  const { db, tasks } = ctx;
+  await setOwner(db, 'owner@example.test', PW);
+  const id = {};
+  if (staff) for (const n of ['Ana', 'Bo']) id[n] = Number(await addPerson(db, { email: `${n.toLowerCase()}@example.test`, name: n, role: 'member', password: PW }));
+  const shop = ensureTag(db, 'Shop', 'brand').brand_id;
+  if (teams) {
+    T.switchOn(db);
+    T.setSharing(db, true, 1);
+    T.saveTeam(db, shop, { entry: 'open' }, 1);
+    if (staff) T.setPeople(db, shop, [id.Ana], 1);
+  }
+  const told = [];
+  const notifier = { whoSees: async (w, url) => told.push([w.name, url]) };
+  const app = createApp({ db, tasks, notifier, adapter: ctx.adapter, auth: createAuth({ db, log: quiet, delayMs: 1 }), mcpToken: 'k', urgentToken: 'u', log: quiet });
+  const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => { tasks.stop(); server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const tool = async (name, args) => (await fetch(`${base}/mcp`, { method: 'POST', headers: { Authorization: 'Bearer k', 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).text();
+  const as = async (who) => {
+    const r = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', headers: { Origin: base, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ email: `${who}@example.test`, password: PW, next: '/' }) });
+    const cookie = r.headers.get('set-cookie').split(';')[0];
+    const go = async (path, body, type = 'application/x-www-form-urlencoded') => {
+      const x = await fetch(base + path, { redirect: 'manual', method: body ? 'POST' : 'GET', headers: { cookie, Origin: base, Accept: type.includes('json') ? 'application/json' : 'text/html', ...(body ? { 'Content-Type': type } : {}) }, body: body && (type.includes('json') ? JSON.stringify(body) : new URLSearchParams(body)) });
+      return { status: x.status, text: await x.text(), to: x.headers.get('location') };
+    };
+    return go;
+  };
+  // The assistant working for the owner, on work only the owner reads.
+  const run = async () => {
+    if (!teams || !staff) return {}; // nobody to keep apart: runs carry no key
+    const t = getTask(db, (await tasks.create({ brand: 'Shop', title: 'Set it up', brief: 'b', start: false, owner: '1', isPrivate: true })).ref);
+    const k = issueRunKey(db, 1, { taskId: t.id });
+    bindRunKey(k.token, `run-${t.ref}`);
+    return { run: k.token };
+  };
+  const made = async (name = 'HR and pay') => {
+    const said = await tool('tag_set', { name, kind: 'brand', ...(await run()) });
+    if (!findTag(db, name)) throw new Error(said.slice(0, 600));
+    return { said, id: findTag(db, name).brand_id };
+  };
+  return { ...ctx, id, shop, told, tool, run, as, made };
+}
+
+test('a workspace the assistant makes is the owners\' alone, its name too, until one of them answers', async (t) => {
+  const c = await start(t);
+  const { said, id } = await c.made();
+  assert.match(said, /Only company owners, until one of them answers/);
+  assert.deepEqual(c.told, [['HR and pay', `/workspaces/${id}/who`]]);
+  const ref = (await c.tasks.create({ brand: 'HR and pay', title: 'Pay review', brief: 'b', start: false })).ref;
+  const [ana, owner] = [await c.as('ana'), await c.as('owner')];
+  for (const p of ['/', '/overview', '/search?q=Pay review', '/?tags=hr-and-pay']) assert.doesNotMatch((await ana(p)).text, /HR and pay|Pay review<|\/who"/, p);
+  assert.equal((await ana(`/t/${ref}`)).status, 404);
+  assert.equal((await ana(`/workspaces/${id}/who`)).status, 403);
+  assert.equal((await ana(`/workspaces/${id}/who`, { who: 'all' })).status, 403);
+  assert.equal(T.team(c.db, id).entry, 'hidden');
+  // The owner has the card, counted like anything else that needs them.
+  const home = (await owner('/')).text;
+  assert.match(home, /Who should see HR and pay\?/);
+  assert.match(home, /put 1 task in it/);
+  assert.doesNotMatch(home, /Nothing needs you/);
+  // All open lists it too, under Needs you, and counts it: the card, and the task put in the workspace.
+  const open = (await owner('/?tab=open')).text;
+  assert.match(open.slice(open.indexOf('id="panel-open"')), /Needs you · 1<\/h3>\s*<article class="card who-card"/);
+  assert.equal(needsCounts(c.db, { id: 1 }).total, 1);
+  assert.equal(needsCounts(c.db, { id: c.id.Ana }).total, 0);
+  // Nothing chosen, or nobody ticked, changes nothing.
+  assert.equal((await owner(`/workspaces/${id}/who`, { who: '' })).status, 400);
+  assert.match((await owner(`/workspaces/${id}/who`, { who: 'some' })).text, /Tick at least one person/);
+  assert.equal(T.needsAsking(c.db).length, 1);
+  assert.equal((await owner(`/workspaces/${id}/who`, { who: 'some', people: String(c.id.Bo) })).status, 303);
+  assert.equal(T.needsAsking(c.db).length, 0);
+  assert.ok(T.personSees(c.db, c.id.Bo, getTask(c.db, ref).id));
+  assert.ok(!T.personSees(c.db, c.id.Ana, getTask(c.db, ref).id));
+  assert.doesNotMatch((await owner('/')).text, /Who should see HR/);
+  assert.match((await owner(`/workspaces/${id}/who`)).to, /^\/admin\/teams\?team=/, 'answered: its settings from now on');
+});
+
+test('the other answers, and the assistant that works on it', async (t) => {
+  const c = await start(t);
+  const staff = addAgent(c.db, { name: 'Staff assistant', kind: 'hermes' });
+  saveAgentAccess(c.db, staff.id, { limited: true, workspaces: [c.shop] });
+  c.db.prepare('UPDATE agents SET paused_at = NULL WHERE id = ?').run(staff.id);
+  const owner = await c.as('owner');
+  const [a, b] = [(await c.made('Events')).id, (await c.made('Directors')).id];
+  const page = (await owner(`/workspaces/${a}/who`)).text;
+  for (const w of ['Which assistant works here', 'Staff assistant', 'Everyone in the company', 'All staff can read its work', 'Ana', 'Bo']) assert.ok(page.includes(w), w);
+  assert.equal((await owner(`/workspaces/${a}/who`, { who: 'all', agent: '' })).status, 303);
+  assert.equal(T.team(c.db, a).entry, 'open');
+  assert.ok(T.personReach(c.db, c.id.Ana).has(a));
+  assert.equal(workspaceRule(c.db, a).default_worker, '');
+  assert.equal((await owner(`/workspaces/${b}/who`, { who: 'owners', agent: '' })).status, 303);
+  assert.equal(T.team(c.db, b).entry, 'hidden');
+  assert.ok(!T.personReach(c.db, c.id.Ana).has(b));
+  assert.ok(!agentWorkspaces(c.db, agentById(c.db, staff.id)).has(b), 'an assistant not chosen gets no way in');
+});
+
+test('asked only when an assistant makes one, and only when there is something to ask', async (t) => {
+  const c = await start(t);
+  const owner = await c.as('owner');
+  // A person making one is asked as they make it.
+  await owner('/admin/teams/new', { name: 'By hand', entry: 'open', new_tasks: 'team', owner_view: 'logged', own_agent: '0' });
+  assert.equal(T.team(c.db, findTag(c.db, 'By hand').brand_id).entry, 'open');
+  await c.tool('tag_set', { name: 'Hosting', kind: 'work', ...(await c.run()) });
+  assert.equal(T.needsAsking(c.db).length, 0);
+  // Its own settings answer it too.
+  const { id } = await c.made();
+  T.saveTeam(c.db, id, { entry: 'closed' }, 1);
+  assert.equal(T.needsAsking(c.db).length, 0);
+  // Workspace access off, or nobody but the owner with a login: nothing to ask.
+  const off = await start(t, { teams: false });
+  assert.doesNotMatch((await off.made()).said, /who_sees_it/);
+  const alone = await start(t, { staff: false });
+  assert.doesNotMatch((await alone.made()).said, /who_sees_it/);
+  assert.equal(T.team(alone.db, findTag(alone.db, 'HR and pay').brand_id).entry, 'closed', 'still not open to whoever joins later');
+});
+
+test('moving a project names who will see it, before and after', async (t) => {
+  const c = await start(t);
+  const { id } = await c.made();
+  const p = ensureProject(c.db, 'Contracts', id);
+  const owner = await c.as('owner');
+  const menu = JSON.parse((await owner(`/manage?m=project:${p.id}`, null, 'application/json')).text);
+  assert.deepEqual(menu.workspaces.find((w) => w.id === c.shop).sees.words, 'owner, Ana and Bo');
+  assert.equal(menu.workspaces.find((w) => w.id === id).sees.n, 1);
+  const r = JSON.parse((await owner('/manage', { m: `project:${p.id}`, do: 'move', value: c.shop }, 'application/json')).text);
+  assert.equal(r.text, 'Moved to Shop. Seen by owner, Ana and Bo');
+});

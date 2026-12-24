@@ -84,6 +84,8 @@ END;
 -- Conversations already put in their place in an agent's memory. Those from before sharing was on are put there a
 -- few at a time.
 CREATE TABLE IF NOT EXISTS memory_filed (session_id TEXT NOT NULL, agent_id INTEGER NOT NULL, PRIMARY KEY (session_id, agent_id));
+-- A workspace an assistant made, hidden until an owner says who sees it (whosees.js).
+CREATE TABLE IF NOT EXISTS team_asks (brand_id INTEGER PRIMARY KEY REFERENCES teams(brand_id) ON DELETE CASCADE, created_at INTEGER NOT NULL);
 -- Someone in a team who may not use its shared agent (an owner's choice on their card).
 CREATE TABLE IF NOT EXISTS team_agent_off (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE);
 -- Every change to who sees what. Names are kept as words, so the record outlives a removed person or team.
@@ -376,9 +378,24 @@ export function saveTeam(db, id, set = {}, by = null) {
     db.prepare(`INSERT INTO teams (brand_id, parent_id, entry, new_tasks, owner_view, share_up, share_down, own_agent) VALUES (@brand_id, @parent_id, @entry, @new_tasks, @owner_view, @share_up, @share_down, @own_agent)
       ON CONFLICT(brand_id) DO UPDATE SET parent_id = @parent_id, entry = @entry, new_tasks = @new_tasks, owner_view = @owner_view, share_up = @share_up, share_down = @share_down, own_agent = @own_agent`).run({ ...Object.fromEntries(Object.keys(TEAM_DEFAULTS).map((k) => [k, t[k]])), brand_id: Number(id) });
     for (const k of Object.keys(TEAM_DEFAULTS)) if ((old[k] ?? null) !== (t[k] ?? null)) note(db, by, `${teamName(db, id)}: ${WORDS[k]} changed to ${k === 'parent_id' ? teamName(db, t[k]) || 'nothing' : ['share_up', 'share_down', 'own_agent'].includes(k) ? (t[k] ? 'yes' : 'no') : t[k]}`);
+    if (by != null) db.prepare('DELETE FROM team_asks WHERE brand_id = ?').run(Number(id)); // an owner has now said who sees it
     return team(db, id);
   })();
 }
+// A workspace an assistant made is the owners' alone, its name too, until one of them says who sees it.
+// With nobody but owners and one agent there is nothing to ask: it stays closed for whoever joins later.
+export function askWhoSees(db, id) {
+  if (!teamsOn(db) || !team(db, id)) return false;
+  if (allOwners(db) && db.prepare('SELECT COUNT(*) AS n FROM agents').get().n < 2) return false;
+  db.transaction(() => {
+    db.prepare("UPDATE teams SET entry = 'hidden' WHERE brand_id = ?").run(id);
+    db.prepare('INSERT OR IGNORE INTO team_asks (brand_id, created_at) VALUES (?, ?)').run(id, now());
+    note(db, null, `${teamName(db, id)} made by an assistant: only owners see it until one of them says who can`);
+  })();
+  return true;
+}
+// The ones still waiting for that answer. user null = the app itself; anyone but an owner has none.
+export const needsAsking = (db, user = null) => (teamsOn(db) && (!user || isOwner(db, user.id)) ? db.prepare('SELECT b.id, b.key, b.name, a.created_at FROM team_asks a JOIN brands b ON b.id = a.brand_id WHERE b.archived_at IS NULL ORDER BY a.created_at').all() : []);
 export function setPeople(db, id, uids, by = null) {
   mustBeOwner(db, by);
   const want = new Set([].concat(uids ?? []).map(Number).filter((u) => db.prepare('SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL').get(u)));
