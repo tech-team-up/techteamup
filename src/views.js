@@ -703,7 +703,8 @@ export function holdDialog(h, nowMs = Date.now()) {
 export const holdParts = (h, nowMs = Date.now()) => ({ side: holdSwitch(h, nowMs), menu: holdMenuItem(h), strip: holdStrip(h, nowMs), dlg: holdDialog(h, nowMs) });
 
 // Help & feedback (public/help.js opens the panel): just above Account in the sidebar.
-const helpButton = () => `<button type="button" class="help-btn" data-help-open aria-label="Help and feedback" title="Tell the TechTeamUp team about a problem, an idea or a question">${I.help}<span class="help-label">Help &amp; feedback</span></button>`;
+const helpDot = (h) => (h?.unread ? '<i class="help-dot" aria-label="New answer"></i>' : '');
+const helpButton = (h) => `<button type="button" class="help-btn" data-help-open aria-label="Help and feedback" title="Tell the TechTeamUp team about a problem, an idea or a question">${I.help}<span class="help-label">Help &amp; feedback</span>${helpDot(h)}</button>`;
 const brandMark = () => '<img class="mark" src="/static/brand/ttu-icon.svg" alt="" width="30" height="30">';
 // The account menu: My settings, Admin settings, Errors, the phone's Hold all work, Log out.
 // Nothing about looks: the app follows the device's light or dark mode unless a choice is saved
@@ -716,10 +717,10 @@ const CHANGE_SERVER_MENU = '<button type="button" class="menu-link" data-change-
 // Which server this is, above the sign-in form (the app has no address bar to show it).
 const CHANGE_SERVER_LOGIN = '<p class="login-at" data-change-server hidden><span data-server-host></span><button type="button" class="link-btn" aria-label="Change server">Change</button></p>';
 const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false) => {
-  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
+  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback${helpDot(help)}</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
   if (!items) return '';
   const label = signedIn ? 'Account' : 'Menu';
-  return `<details class="account-menu"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span></summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
+  return `<details class="account-menu"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span>${helpDot(help)}</summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
 };
 // Light or dark, kept on each device (localStorage 'theme'); 'system' = match the device.
 export const THEMES = [['system', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']];
@@ -793,11 +794,11 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
       ${nav.role === 'member' ? '' : allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc((nav.calls || [])[0]?.name || names.assistant)}</span>`)}
     </nav>
     ${sideTags(nav, filter, active, project)}
-    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.help ? helpButton() : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role)}</div>
+    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.help ? helpButton(nav.help) : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role)}</div>
   </aside>
   <div class="col-resize" data-resize="side" role="separator" aria-orientation="vertical" aria-label="Sidebar width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>
   ${wide ? '' : '<div class="col-resize" data-resize="list" role="separator" aria-orientation="vertical" aria-label="Task list width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>'}
-  <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.role === 'member' ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, !!nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
+  <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.role === 'member' ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
   ${nav.signedIn ? holdStrip(nav.hold) : ''}
   ${chipsHtml}
   ${body}
@@ -806,7 +807,7 @@ ${nav.signedIn ? holdDialog(nav.hold) : ''}
 ${callsOn() ? '' : callOffDialog(nav.role)}${callPickDialog(nav)}
 <p class="conn" hidden>Reconnecting…</p>
 <script type="module" src="${asset('app.js')}"></script>${viewer()?.teams || page === 'wide' ? `<script type="module" src="${asset('teams.js')}"></script>` : ''}
-${nav.help ? `<script type="module" src="${asset('help.js')}" data-voice="${nav.help.voice ? 1 : 0}"></script>` : ''}
+${nav.help ? `<script type="module" src="${asset('help.js')}" data-voice="${nav.help.voice ? 1 : 0}"${nav.help.private ? ' data-private="1"' : ''}></script>` : ''}
 ${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="${names.several ? "It goes straight in as a task, with the page you're on." : `It goes straight to ${esc(names.assistant)} as a task, with the page you're on.`}" data-accent="var(--primary, #06748a)"></script>` : ''}
 </body></html>`;
 }

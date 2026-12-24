@@ -527,7 +527,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   };
   // The sidebar's projects, which workspaces are unfolded on this device, and whether this person may change them.
   const sideOf = (req) => (member() ? null : { projects: sideProjects(db), open: new Set(String((req && cookieOf(req, cookieName('ttu_open'))) || '').split('.').map(Number)), change: true });
-  const nav = (req = null) => ({ side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), help: help?.enabled ? { voice: !!voiceTyped() } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
+  const nav = (req = null) => ({ side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -571,7 +571,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
     // Help & feedback: anyone signed in can tell the TechTeamUp team (src/help.js).
-    ['GET', /^\/api\/help(\/\d+)?$/], ['POST', /^\/api\/help(\/\d+\/retry)?$/],
+    ['GET', /^\/api\/help(\/\d+)?$/], ['POST', /^\/api\/help(\/\d+\/retry|\/seen)?$/],
     // My settings: every person's own.
     ['GET', /^\/settings$/], ['POST', /^\/settings(\/test-alert)?$/], ['GET', /^\/settings\/delete-account$/], ['POST', /^\/settings\/delete-account$/],
     // The phone app hands over its device token for notifications (nativeapp.js).
@@ -2909,6 +2909,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       helpErr(req, res, e);
     }
   });
+  app.post('/api/help/seen', (req, res) => helpOn(res) && res.json({ seen: help.seen(req.user?.id ?? null) }));
   app.post('/api/help/:id/retry', (req, res) => {
     if (!helpOn(res)) return;
     try {
@@ -4621,7 +4622,10 @@ async function main() {
   if (background) later.start();
   const feedback = createAppFeedback({ db, tasks, files, baseUrl, brand: env.FEEDBACK_BRAND || '', project: env.FEEDBACK_PROJECT || '' });
   // Help & feedback to the TechTeamUp project (HELP_RELAY_URL; 'off' = no button).
-  const help = createHelp({ db, adapter, files, relayUrl: env.HELP_RELAY_URL ?? DEFAULT_RELAY, version, baseUrl, names });
+  // HELP_PRIVATE without the socket has nobody to read it: no button then, never GitHub instead.
+  const nobodyReads = env.HELP_PRIVATE === 'on' && !env.OPERATOR_SOCKET;
+  if (nobodyReads) console.error('HELP_PRIVATE needs OPERATOR_SOCKET: Help & feedback is off');
+  const help = createHelp({ db, adapter, files, relayUrl: nobodyReads ? 'off' : env.HELP_RELAY_URL ?? DEFAULT_RELAY, version, baseUrl, names, keepPrivate: env.HELP_PRIVATE === 'on' && !!env.OPERATOR_SOCKET });
   if (background) help.resume();
   const voiceTyped = () => {
     const c = connections.config('transcribe');
@@ -4664,7 +4668,7 @@ async function main() {
     if (code) console.log(setupLogLine({ baseUrl: names.baseUrl, file: path.join(dataDir, 'setup-code') }));
   });
   voice.attach(server);
-  const operator = env.OPERATOR_SOCKET ? operatorSocket({ file: env.OPERATOR_SOCKET, errors, agents: () => agentsHeard(db), changed: () => tasks.broadcast?.('errors') }) : null;
+  const operator = env.OPERATOR_SOCKET ? operatorSocket({ file: env.OPERATOR_SOCKET, errors, agents: () => agentsHeard(db), help: help.private ? help : null, changed: () => tasks.broadcast?.('errors') }) : null;
   const shutdown = () => {
     // First: programs killed by this stop (ssh bridge calls, the AI accounts command) are the restart, not faults.
     markStopping();

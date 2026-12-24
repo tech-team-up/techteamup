@@ -11,6 +11,9 @@
 //     Discussions > Q&A. No install ever holds a GitHub token.
 //  4. The panel shows the link to the post. Each report is kept here (help_reports), so the person
 //     sees their earlier ones and a report that could not be posted can be sent again.
+// HELP_PRIVATE=on, for a server someone else looks after: nothing goes to GitHub or the relay. The words stay in
+// help_reports as they were sent, the people who run the server read them through the operator's socket
+// (src/operator.js, which it needs), and their answer shows in the same panel.
 // HELP_RELAY_URL=off turns it off (no button). Screenshots are never sent: they would show private work.
 import { scrub, scrubbedKinds } from './scrub.js';
 import { dropEndSlashes } from './slashes.js';
@@ -28,12 +31,15 @@ CREATE TABLE IF NOT EXISTS help_reports (
   title TEXT,
   body TEXT,
   removed TEXT,                   -- which kinds of private detail were taken out (never the values)
-  status TEXT NOT NULL DEFAULT 'writing', -- typing | writing | posting | posted | failed
+  status TEXT NOT NULL DEFAULT 'writing', -- typing | writing | posting | posted | sent (private) | failed
   url TEXT,
   number INTEGER,
   error TEXT,
   created_at INTEGER NOT NULL,
-  posted_at INTEGER
+  posted_at INTEGER,
+  answer TEXT,                    -- private reports: what the people who run the server said back
+  answered_at INTEGER,
+  answer_seen_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS help_reports_user ON help_reports(user_id, created_at);
 CREATE INDEX IF NOT EXISTS help_reports_created ON help_reports(created_at);
@@ -149,6 +155,15 @@ export function pagePattern(url) {
     .slice(0, 120);
 }
 
+// A private report says which screen it was, task ref and all, without anything after the ?.
+export function screenOf(url) {
+  try {
+    return new URL(String(url || ''), 'http://x').pathname.slice(0, 200);
+  } catch {
+    return '';
+  }
+}
+
 // Browser and system from the user agent, without version noise: "Chrome on Android".
 export function deviceOf(ua, viewport = '') {
   const s = String(ua || '');
@@ -204,12 +219,14 @@ export async function postToRelay(relay, report, { fetchImpl = fetch, timeoutMs 
   return { url: String(j.url), number: Number(j.number) || null };
 }
 
-export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAULT_RELAY, version = 'dev', baseUrl = '', names = null, fetchImpl = fetch, now = Date.now, log = console, typingWaitMs = 20 * 60_000, pollMs = 3000, retryMs = 60_000 }) {
+export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAULT_RELAY, version = 'dev', baseUrl = '', names = null, fetchImpl = fetch, now = Date.now, log = console, typingWaitMs = 20 * 60_000, pollMs = 3000, retryMs = 60_000, keepPrivate = false }) {
   db.exec(HELP_SCHEMA);
+  const have = new Set(db.prepare('PRAGMA table_info(help_reports)').all().map((c) => c.name));
+  for (const [c, type] of [['answer', 'TEXT'], ['answered_at', 'INTEGER'], ['answer_seen_at', 'INTEGER']]) if (!have.has(c)) db.exec(`ALTER TABLE help_reports ADD COLUMN ${c} ${type}`);
   const RETRIES = 12;
   const tries = new Map();
   const relay = String(relayUrl ?? DEFAULT_RELAY).trim();
-  const enabled = !!relay && relay !== 'off' && /^https?:\/\//.test(relay);
+  const enabled = keepPrivate || (!!relay && relay !== 'off' && /^https?:\/\//.test(relay));
   const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl;
   const busy = new Set();
   const listeners = new Set();
@@ -234,6 +251,7 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
       error: r.error,
       created_at: r.created_at,
       posted_at: r.posted_at,
+      ...(keepPrivate ? { words: r.words, answer: r.answer, answered_at: r.answered_at } : {}),
     };
 
   async function typedUp(r) {
@@ -279,7 +297,7 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     busy.add(id);
     try {
       let r = get(id);
-      if (!r || r.status === 'posted') return;
+      if (!r || r.status === 'posted' || r.status === 'sent') return;
       if (!r.title) {
         let words = strip(r.words);
         if (r.voice_file) {
@@ -292,6 +310,10 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
           set(id, { voice_file: null });
         }
         if (words.length < 3) throw new Error('There were no words to send. Type what you wanted to say, then send it again.');
+        if (keepPrivate) {
+          set(id, { status: 'sent', title: plainWriteUp(r.kind, words).title, posted_at: now(), error: null });
+          return;
+        }
         set(id, { status: 'writing', error: null });
         r = get(id);
         const w = await writeUp(r, words);
@@ -342,7 +364,7 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     if (dup) return shown(dup);
     const recent = db.prepare('SELECT count(*) n FROM help_reports WHERE created_at > ?').get(now() - HOUR).n;
     if (recent >= 10) throw new HelpError(429, "That's a lot of reports in an hour. Try again later.");
-    const page = pagePattern(b.page);
+    const page = keepPrivate ? screenOf(b.page) : pagePattern(b.page);
     const device = deviceOf(userAgent, String(b.viewport || '').slice(0, 20));
     const { lastInsertRowid: id } = db
       .prepare('INSERT INTO help_reports (client_id, user_id, kind, words, voice_file, page, device, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -368,6 +390,23 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
   };
   const mine = (userId, limit = 5) => db.prepare('SELECT * FROM help_reports WHERE user_id IS ? ORDER BY created_at DESC LIMIT ?').all(userId, limit).map(shown);
 
+  // Private reports, for the people who run the server (the operator's socket).
+  const inbox = () =>
+    db
+      .prepare("SELECT h.id, h.kind, h.words, h.page, h.device, h.posted_at AS at, u.name, u.email FROM help_reports h LEFT JOIN users u ON u.id = h.user_id WHERE h.status = 'sent' AND h.answer IS NULL ORDER BY h.id")
+      .all()
+      .map((r) => ({ ...r, version }));
+  function answer(id, text) {
+    const said = strip(text);
+    const r = get(Number(id));
+    if (!keepPrivate || !r || r.status !== 'sent') throw new HelpError(404, 'There is no such private report.');
+    if (!said || said.length > MAX_WORDS) throw new HelpError(422, 'An answer is 1 to 5,000 characters.');
+    set(r.id, { answer: said, answered_at: now(), answer_seen_at: null });
+    return { id: r.id, answer: get(r.id).answer };
+  }
+  const unread = (userId) => (keepPrivate ? db.prepare('SELECT count(*) n FROM help_reports WHERE user_id IS ? AND answer IS NOT NULL AND answer_seen_at IS NULL').get(userId).n : 0);
+  const seen = (userId) => db.prepare('UPDATE help_reports SET answer_seen_at = ? WHERE user_id IS ? AND answer IS NOT NULL AND answer_seen_at IS NULL').run(now(), userId).changes;
+
   // After a restart: anything mid-way carries on.
   function resume() {
     const open = db.prepare("SELECT id FROM help_reports WHERE status IN ('typing', 'writing', 'posting')").all();
@@ -375,5 +414,5 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     return open.length;
   }
 
-  return { enabled, relay, submit, retry, one, mine, resume, work, onChange: (fn) => listeners.add(fn) };
+  return { enabled, private: keepPrivate, inbox, answer, unread, seen, relay, submit, retry, one, mine, resume, work, onChange: (fn) => listeners.add(fn) };
 }

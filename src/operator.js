@@ -5,17 +5,28 @@
 //   POST /errors/mark {ids, status, note}  ->  {errors: [{id, status, note}], not_found: [id]}, as stored after
 //   GET /agents  ->  {up, agents: [{key, heard}]}: seconds this app has run, and seconds since each agent last
 //                    got an answer from the workspace's tools (null: not since this start)
+//   GET /help        ->  {reports: [{id, kind, words, page, device, at, name, email, version}]}: private Help &
+//                        feedback reports nobody has answered yet (HELP_PRIVATE, src/help.js)
+//   POST /help/answer {id, answer}  ->  {id, answer}, as stored after; it shows in that person's panel
 import fs from 'node:fs';
 import http from 'node:http';
 
-export function operatorSocket({ file, errors, agents = () => [], changed = () => {}, log = console }) {
+export function operatorSocket({ file, errors, agents = () => [], help = null, changed = () => {}, log = console }) {
   const answer = (res, code, body) => res.writeHead(code, { 'Content-Type': 'application/json' }).end(`${JSON.stringify(body)}\n`);
   const server = http.createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && req.url === '/agents') return answer(res, 200, { up: Math.round(process.uptime()), agents: agents() });
-      if (req.method !== 'POST' || req.url !== '/errors/mark') return answer(res, 404, { refused: 'Only POST /errors/mark and GET /agents are here.' });
+      if (help && req.method === 'GET' && req.url === '/help') return answer(res, 200, { reports: help.inbox() });
+      const answering = help && req.url === '/help/answer';
+      if (req.method !== 'POST' || !(answering || req.url === '/errors/mark')) return answer(res, 404, { refused: 'Only POST /errors/mark and GET /agents are here, and GET /help and POST /help/answer where help is private.' });
       let text = '';
       for await (const part of req.setEncoding('utf8')) if ((text += part).length > 64_000) return answer(res, 413, { refused: 'Too long.' });
+      if (answering) {
+        const b = JSON.parse(text);
+        const said = help.answer(b.id, b.answer);
+        log.log(`operator: help report ${said.id} answered`);
+        return answer(res, 200, said);
+      }
       const { ids, status, note } = JSON.parse(text);
       const { not_found = [] } = errors.mark(ids, { status, note });
       changed();
