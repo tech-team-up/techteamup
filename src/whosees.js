@@ -29,6 +29,8 @@ export function whoSees(db, id) {
 }
 
 const says = (db, id) => {
+  const by = T.needsAsking(db).find((w) => w.id === Number(id))?.made_by;
+  if (by) return `${peopleOf(db).find((p) => p.id === by)?.name || 'An owner'} added this workspace. Only company owners can see it until one of them chooses who else can.`;
   const c = tasksIn(db, id);
   return `Your assistant made this workspace${c ? ` and put ${c} ${c === 1 ? 'task' : 'tasks'} in it` : ''}. Only company owners can see the workspace until one of them chooses who else can.`;
 };
@@ -42,6 +44,8 @@ export function whoPage(db, id, { error = '', draft = {} } = {}) {
   const picked = new Set([].concat(draft.people ?? []).map(Number));
   const agents = listAgents(db);
   const usual = draft.agent ?? '';
+  // One a person adds starts open, as in Admin settings, with the choice in front of them.
+  if (!draft.who && T.needsAsking(db).find((x) => x.id === Number(id))?.made_by) draft = { ...draft, who: 'all' };
   return `<div class="widepage"><form class="set-card who-form" method="post" action="${whoHref(id)}"><h1 class="headline">Who should see ${esc(w.name)}?</h1><p>${esc(says(db, id))}</p>
   ${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}
   <fieldset><legend>Who can see this workspace</legend><div class="tm-radios">${radio('who', 'owners', 'Only company owners', "Nobody else is told it's there.", draft.who === 'owners')}${staff.length ? radio('who', 'some', 'The people I choose', 'Company owners can always see it too.', draft.who === 'some') : ''}

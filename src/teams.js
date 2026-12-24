@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS team_log (id INTEGER PRIMARY KEY, user_id INTEGER, wh
 
 export function setupTeams(db) {
   db.exec(TEAMS_SCHEMA);
+  if (!db.prepare('PRAGMA table_info(team_asks)').all().some((c) => c.name === 'made_by')) db.exec('ALTER TABLE team_asks ADD COLUMN made_by INTEGER');
 }
 
 const knows = new WeakMap(); // db -> whether it has the tables (a bare test database may not)
@@ -384,18 +385,19 @@ export function saveTeam(db, id, set = {}, by = null) {
 }
 // A workspace an assistant made is the owners' alone, its name too, until one of them says who sees it.
 // With nobody but owners and one agent there is nothing to ask: it stays closed for whoever joins later.
-export function askWhoSees(db, id) {
+// by: the owner who added it with the + instead, so the card says so.
+export function askWhoSees(db, id, by = null) {
   if (!teamsOn(db) || !team(db, id)) return false;
   if (allOwners(db) && db.prepare('SELECT COUNT(*) AS n FROM agents').get().n < 2) return false;
   db.transaction(() => {
     db.prepare("UPDATE teams SET entry = 'hidden' WHERE brand_id = ?").run(id);
-    db.prepare('INSERT OR IGNORE INTO team_asks (brand_id, created_at) VALUES (?, ?)').run(id, now());
-    note(db, null, `${teamName(db, id)} made by an assistant: only owners see it until one of them says who can`);
+    db.prepare('INSERT OR IGNORE INTO team_asks (brand_id, created_at, made_by) VALUES (?, ?, ?)').run(id, now(), by);
+    note(db, by, `${teamName(db, id)} ${by ? 'added' : 'made by an assistant'}: only owners see it until one of them says who can`);
   })();
   return true;
 }
 // The ones still waiting for that answer. user null = the app itself; anyone but an owner has none.
-export const needsAsking = (db, user = null) => (teamsOn(db) && (!user || isOwner(db, user.id)) ? db.prepare('SELECT b.id, b.key, b.name, a.created_at FROM team_asks a JOIN brands b ON b.id = a.brand_id WHERE b.archived_at IS NULL ORDER BY a.created_at').all() : []);
+export const needsAsking = (db, user = null) => (teamsOn(db) && (!user || isOwner(db, user.id)) ? db.prepare('SELECT b.id, b.key, b.name, a.created_at, a.made_by FROM team_asks a JOIN brands b ON b.id = a.brand_id WHERE b.archived_at IS NULL ORDER BY a.created_at').all() : []);
 export function setPeople(db, id, uids, by = null) {
   mustBeOwner(db, by);
   const want = new Set([].concat(uids ?? []).map(Number).filter((u) => db.prepare('SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL').get(u)));
