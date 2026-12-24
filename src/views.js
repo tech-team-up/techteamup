@@ -735,24 +735,24 @@ export const themeBoot = () => `<script${nonceAttr()}>try{var t=localStorage.get
 // The main areas, in sidebar order. ONE list feeds the desktop sidebar and the phone's area menu, so
 // a new area can never reach one and not the other (Chats once went into the sidebar only, and a
 // phone had no way to open it). Members see Tasks only.
-export const mainAreas = (nav, q = '') => [
-  { key: 'inbox', label: 'Tasks', href: `/${q}`, icon: I.inbox, extra: count(nav.counts?.total, 'total') },
-  ...(nav.role === 'member'
-    ? []
-    : [
-        { key: 'overview', label: 'Overview', href: '/overview', icon: I.overview, extra: nav.projectReview ? `<span class="count c-review">${nav.projectReview}</span>` : '' },
-        { key: 'chats', label: 'Chats', href: '/chats', icon: I.chat, extra: '' },
-        { key: 'routines', label: 'Routines', href: `/routines${q}`, icon: I.routines, extra: '' },
-        { key: 'processes', label: 'Processes', href: `/processes${q}`, icon: I.flow, extra: '' },
-        { key: 'usage', label: 'Usage', href: '/usage', icon: I.usage, extra: '' },
-      ]),
-];
+export const mainAreas = (nav, q = '') => {
+  const tasks = { key: 'inbox', label: 'Tasks', href: `/${q}`, icon: I.inbox, extra: count(nav.counts?.total, 'total') };
+  if (nav.role === 'member') return [tasks];
+  return [
+    { key: 'overview', label: 'Overview', href: '/overview', icon: I.overview, extra: nav.projectReview ? `<span class="count c-review">${nav.projectReview}</span>` : '' },
+    tasks,
+    { key: 'chats', label: 'Chats', href: '/chats', icon: I.chat, extra: '' },
+    { key: 'routines', label: 'Routines', href: `/routines${q}`, icon: I.routines, extra: '' },
+    { key: 'processes', label: 'Processes', href: `/processes${q}`, icon: I.flow, extra: '' },
+    { key: 'usage', label: 'Usage', href: '/usage', icon: I.usage, extra: '' },
+  ];
+};
 // The phone's top bar: one menu that names the area on screen and opens every main area.
 const areaMenu = (active, nav, q) => {
   const areas = mainAreas(nav, q);
   const here = areas.find((a) => a.key === active);
   const links = areas.map((a) => `<a href="${a.href}" class="menu-link area-link${a.key === active ? ' on' : ''}"${a.key === active ? ' aria-current="page"' : ''}>${a.icon}<span>${a.label}</span>${a.extra}</a>`).join('');
-  return `<details class="area-menu"><summary aria-label="Go to: ${here ? `${here.label} (on screen)` : 'Tasks, Overview, Chats and more'}"><span class="area-here">${here ? here.label : 'Menu'}</span>${I.chevron}</summary><div class="menu" role="group" aria-label="Areas">${links}</div></details>`;
+  return `<details class="area-menu"><summary aria-label="Go to: ${here ? `${here.label} (on screen)` : 'Overview, Tasks, Chats and more'}"><span class="area-here">${here ? here.label : 'Menu'}</span>${I.chevron}</summary><div class="menu" role="group" aria-label="Areas">${links}</div></details>`;
 };
 
 export function layout({ title, page, nav, list = '', detail = '', wide = '', chips = false, active = '', project = '', filter = { active: [], base: '/' } }) {

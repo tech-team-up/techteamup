@@ -47,6 +47,7 @@ test('the phone area menu opens every area the sidebar has, in the same order, a
   const html = layout({ title: 'Chats', page: 'home', nav, list: '<p>Chats</p>', active: 'chats' });
   const side = sideLinks(html);
   assert.ok(side.length >= 6, 'the sidebar lists the main areas');
+  assert.deepEqual(side.slice(0, 2).map(([, label]) => label), ['Overview', 'Tasks'], 'the Overview comes first, then Tasks');
   assert.deepEqual(phoneLinks(html), side, 'the phone menu has the same areas as the sidebar');
   assert.ok(side.some(([href]) => href === '/chats'), 'Chats is one of them');
   const menu = areaMenuOf(html);
@@ -122,7 +123,7 @@ test('on a phone the area menu fits the bar, opens inside the screen and every a
       assert.equal(m.barPastEdge, 0, `${at}: the bar fits the screen`);
       assert.ok(m.open && m.menu.shown, `${at}: a tap opens the menu`);
       assert.ok(m.menu.left >= 0 && m.menu.right <= w, `${at}: the open menu is inside the screen (${m.menu.left}-${m.menu.right})`);
-      assert.deepEqual(m.links.map((l) => l.href), ['/', '/overview', '/chats', '/routines', '/processes', '/usage'], `${at}: every area`);
+      assert.deepEqual(m.links.map((l) => l.href), ['/overview', '/', '/chats', '/routines', '/processes', '/usage'], `${at}: every area`);
       for (const l of m.links) {
         assert.ok(l.onTop, `${at}: ${l.href} is on top where it is tapped`);
         assert.ok(l.h >= 40, `${at}: ${l.href} is a full-size tap target (${l.h}px)`);

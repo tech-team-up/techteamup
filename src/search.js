@@ -327,8 +327,8 @@ function vocabIndex(rows) {
 // --- The search ---------------------------------------------------------------------------------
 const OPEN = new Set(['needs_you', 'working', 'waiting', 'review']);
 const PAGES = [
-  ['Tasks', '/', 'tasks home inbox'],
   ['Overview', '/overview', 'overview projects big picture strategy'],
+  ['Tasks', '/', 'tasks home inbox'],
   ['Routines', '/routines', 'routines scheduled jobs crons'],
   ['Processes', '/processes', 'processes maps loops'],
   ['Projects', '/projects', 'projects'],
