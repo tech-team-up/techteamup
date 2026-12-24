@@ -595,12 +595,19 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // The task's owner, or an admin: answers its questions, approves it, snoozes or pauses it.
   const ownsOrAdmin = (req, task) => !req.user || isAdmin(req.user) || (task && ownerIdOf(db, task) === req.user.id);
   const missing = (res, what) => res.status(404).type('html').send(v.layout({ nav: nav(), title: 'Not found', page: 'wide', wide: v.notFound(what) }));
-  // The tag filter from ?tags=a,b (slugs or names); unknown ones (an old link) are dropped.
+  // The tag filter from ?tags=a,b (slugs or names); unknown ones (an old link) are dropped, and so is
+  // one the person can't see, or naming it back would confirm that it exists.
+  const knowsTag = (t) => {
+    const ws = visibleWorkspaces(db, viewer());
+    if (!ws || (t.brand_id && ws.has(t.brand_id))) return true;
+    const s = scopeFor(db, viewer());
+    return !!db.prepare(`SELECT 1 FROM task_tags x JOIN tasks t ON t.id = x.task_id WHERE x.tag_id = ?${s ? ` AND ${s.sql}` : ''} LIMIT 1`).get(t.id, ...(s?.args || []));
+  };
   const activeTags = (raw) => {
     const out = [];
     for (const s of String(raw || '').split(',')) {
       const t = s.trim() && findTag(db, s);
-      if (t && !out.some((x) => x.id === t.id)) out.push(t);
+      if (t && knowsTag(t) && !out.some((x) => x.id === t.id)) out.push(t);
     }
     return out;
   };
