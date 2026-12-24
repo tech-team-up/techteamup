@@ -518,7 +518,8 @@ const menuTags = (all, active) => all.filter((t) => active.includes(t.slug) || t
 // workspace row. base: the list it filters. Left out when there is only workspaces to pick (tags: the
 // ones this person sees; a member sees no types of work).
 const filterHref = (base, slugs) => `/tags${tagQuery(slugs)}${slugs.length ? '&' : '?'}from=${encodeURIComponent(base)}`;
-const canFilter = (tags) => tags.some((t) => t.kind !== 'brand' && t.tasks + t.routines > 0);
+// tags: the tags themselves, or just whether any is in use (true / false) where a list asks.
+const canFilter = (tags) => (typeof tags === 'boolean' ? tags : tags.some((t) => t.kind !== 'brand' && t.tasks + t.routines > 0));
 export const filterLink = (tags, active = [], base = '/') => (canFilter(tags) ? `<a class="filter-link" href="${filterHref(base, active.map((t) => t.slug))}">${I.filter}<span>Filter</span></a>` : '');
 
 const swatch = (t) => (t.kind === 'brand' ? mono(t.brand_key || t.name) : `<i class="sw k-${esc(t.kind)}" aria-hidden="true"></i>`);
@@ -1291,8 +1292,12 @@ export function urgentCard(u, nowMs = Date.now(), { dock = false } = {}) {
 // The dock copy (over pages where the inbox column is not on screen) carries no element ids.
 export const urgentHtml = (list = [], nowMs = Date.now(), { dock = false } = {}) => (list.length ? `<section class="urgent" aria-label="Needs you now">${list.map((u) => urgentCard(u, nowMs, { dock })).join('')}</section>` : '');
 
-export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts, unread = 0, tab = 'needs_you', optionsOf, nowOf, placeOf = () => null, lineRoutines = [], lineTasks = [], selected = '', active = [], routines = 0, upcoming = [], parked = [], runs = null, nowMs = Date.now(), placed = false }) {
-  upcoming = upcomingList(upcoming, parked);
+export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts, unread = 0, tab = 'needs_you', optionsOf, nowOf, placeOf = () => null, lineRoutines = [], lineTasks = [], selected = '', active = [], routines = 0, upcoming = [], parked = [], runs = null, shared = null, nowMs = Date.now(), placed = false }) {
+  // shared: an object the caller keeps with this data and hands in again for the next page that shows
+  // it. Pages differ only in the tab open and the one task marked as selected, so each tab's rows are
+  // drawn once for all of them, and again only for the tab holding a page's selected task.
+  upcoming = shared?.upcoming || upcomingList(upcoming, parked);
+  if (shared) shared.upcoming = upcoming;
   const q = tagQuery(active.map((t) => t.slug));
   const cur = tabsShown.includes(tab) ? tab : 'needs_you';
   const href = (s) => `/${q ? `${q}&` : '?'}tab=${s}`;
@@ -1309,7 +1314,7 @@ export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts,
     const n = s === 'runs' ? runs?.live.length || 0 : s === 'upcoming' ? upcoming.length : s === 'needs_you' ? (counts.needs_you || 0) + (counts.review || 0) + urgent.length : (counts[s] || 0) + (s === 'working' ? lineExtra.length + lineRoutines.length : 0);
     return `<a class="tab tab-${s}${n ? '' : ' zero'}${s === 'done' && unread ? ' has-unread' : ''}" role="tab" href="${href(s)}" data-tab="${s}" id="tab-${s}" aria-controls="panel-${s}" aria-selected="${s === cur}"${s === cur ? '' : ' tabindex="-1"'}${s === 'upcoming' ? ' title="What happens next: routines, and tasks that pick up by themselves on a date"' : s === 'runs' ? ' title="Everything running now, and what used what"' : ''}><span class="tab-l" data-l="${esc(TAB_LABELS[s])}">${esc(TAB_LABELS[s])}</span><span class="tab-n">${localeNumber(n, 'en-GB')}</span></a>`;
   }).join('');
-  const rows = (s) => {
+  const rows = (s, selected) => {
     if (s === 'runs') return runs ? runsHtml(runs, { nowMs }) : '<p class="empty tab-empty">Runs are being read.</p>';
     if (s === 'upcoming') return upcomingHtml(upcoming, { active, nowMs });
     let list = groups[s] || [];
@@ -1350,7 +1355,14 @@ export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts,
     }
     return `${read}<div class="rows">${list.map(row).join('')}</div>${more}${parkedNote}${heldHtml}`;
   };
-  const panels = tabsShown.map((s) => `<section class="tabpanel" role="tabpanel" id="panel-${s}" data-panel="${s}" aria-labelledby="tab-${s}"${s === cur ? '' : ' hidden'}>${rows(s)}</section>`).join('');
+  const holds = { needs_you: [groups.needs_you, groups.review], working: [groups.working, lineExtra], waiting: [groups.waiting, groups.held], done: [groups.done] };
+  const drawn = (s) => {
+    if (!shared || (selected && holds[s]?.some((l) => l?.some((t) => t.ref === selected)))) return rows(s, selected);
+    const kept = (shared.panels ||= new Map());
+    if (!kept.has(s)) kept.set(s, rows(s, ''));
+    return kept.get(s);
+  };
+  const panels = tabsShown.map((s) => `<section class="tabpanel" role="tabpanel" id="panel-${s}" data-panel="${s}" aria-labelledby="tab-${s}"${s === cur ? '' : ' hidden'}>${drawn(s)}</section>`).join('');
   return `<div class="inbox" data-inbox>
   ${urgentHtml(urgent, nowMs)}
   ${placed ? '' : filterBar(active)}

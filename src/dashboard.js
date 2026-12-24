@@ -66,7 +66,7 @@ export const pastGiveUp = (db, nowMs = Date.now()) => db.prepare("SELECT COUNT(*
 function figures(db, w, ov, needs, nowMs) {
   const g = w.group ? null : ov.brands.find((b) => b.id === w.id);
   const projects = w.group ? ov.brands.flatMap((b) => b.projects) : g?.projects || [];
-  const counts = w.group ? statusCounts(db) : statusCounts(db, [w.slug]);
+  const counts = statusCounts(db, w.group ? [] : [w.slug], undefined, { done: false }); // no card shows Done
   const coming = (w.group ? ov.coming : ov.coming.filter((it) => it.project?.brand_id === w.id)).filter((it) => it.at >= nowMs - HOUR);
   return {
     ...w,
@@ -116,7 +116,7 @@ export function winsOf(db, { ov }) {
 // The dashboard: figures, workspace cards, the next two days, process gaps.
 export function dashboardData(db, { ov, usage = null, nowMs = Date.now() }) {
   const needs = needsCounts(db);
-  const counts = statusCounts(db);
+  const counts = statusCounts(db, [], undefined, { done: false });
   return {
     counts,
     needs: needs.total,

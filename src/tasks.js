@@ -623,8 +623,11 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
 
   // The owner has looked at the task (opened it, or it is open while it changes).
   function markSeen(taskId) {
+    // Told to the other pages only when it takes the task's "new" dot off: an open task's page is
+    // read again at every step of its run, and each of those used to make every open page fetch its list.
+    const fresh = db.prepare('SELECT 1 FROM tasks WHERE id = ? AND updated_at > COALESCE(seen_at, 0)').get(taskId);
     db.prepare('UPDATE tasks SET seen_at = ? WHERE id = ?').run(now() + 1, taskId);
-    hub.emit('any', { taskId, type: 'seen' });
+    if (fresh) hub.emit('any', { taskId, type: 'seen' });
   }
 
   // Who a run is for, which decides its place in the queue for Hermes' run slots (adapter.js PRIORITY):

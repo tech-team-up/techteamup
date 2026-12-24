@@ -22,11 +22,29 @@ import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_thread
 
 const THRESHOLD_MS = 1000;
 const EVERY_MS = 250;
-const KEEP = 50;
+const KEEP = 200;
 const IDLE = Symbol('stall request');
 
 // /t/SYS-12/partial -> /t/:ref/partial, so one page is one group whatever the task.
 export const pageOf = (method, url) => `${method} ${String(url || '/').replace(/\?.*$/, '').replace(/\/t\/[^/]+/, '/t/:ref').replace(/\/run\/[^/]+/, '/run/:sid').replace(/\/(runs|routines|errors)\/[^/]+/, '/$1/:id').replace(/\/\d+(?=\/|$)/g, '/:n')}`;
+
+// The requests that did at least this share of a freeze between them are what it was spent on.
+const WORK_SHARE = 0.5;
+
+// How long a list of [start, end] stretches covers inside [from, to], overlaps counted once.
+export function covered(spans, from, to) {
+  let sum = 0;
+  let upTo = from;
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+    const start = Math.max(a, upTo);
+    const end = Math.min(b, to);
+    if (end > start) {
+      sum += end - start;
+      upTo = end;
+    }
+  }
+  return sum;
+}
 
 // Below this share of the freeze spent on the CPU, the thread was waiting rather than working.
 const WAIT_SHARE = 0.3;
@@ -215,7 +233,7 @@ export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs =
   // Every request: when it started and ended, to name the one a freeze happened during.
   function middleware(req, res, next) {
     const id = ++seq;
-    const r = { page: pageOf(req.method, req.originalUrl || req.url), start: now(), end: null, idle: [] };
+    const r = { page: pageOf(req.method, req.originalUrl || req.url), start: now(), end: null, idle: [], work: [] };
     open.set(id, r);
     req[IDLE] = r;
     const end = () => {
@@ -226,22 +244,45 @@ export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs =
     };
     res.on('finish', end);
     res.on('close', end);
-    next();
+    working(req, next);
+  }
+
+  // Runs one stretch of a request's own work and notes when it ran. A page is drawn in one such
+  // stretch, but its answer is only finished once the thread is free again, so the time a request was
+  // open says little about what it did: of ten lists drawn back to back, all ten end together.
+  function working(req, fn) {
+    const r = req[IDLE];
+    if (!r) return fn();
+    const from = now();
+    try {
+      return fn();
+    } finally {
+      const to = now();
+      if (to > from) r.work.push([from, to]);
+    }
   }
 
   // A request that waits on purpose (a routine run's long-poll for a run slot, up to 25 s) is open
   // nearly all the time but does nothing while it waits: a freeze then is never its doing.
   // The wait is marked so the freeze names what really ran, as with the live streams below.
   async function idleWhile(req, promise) {
-    const r = req[IDLE];
-    if (!r) return promise;
-    const span = [now(), null];
-    r.idle.push(span);
+    const ready = waits(req);
     try {
       return await promise;
     } finally {
-      span[1] = now();
+      ready();
     }
+  }
+  // Marks the request as waiting from now until the function it returns is called (a page waiting its
+  // turn to be drawn, turns.js).
+  function waits(req) {
+    const r = req[IDLE];
+    if (!r) return () => {};
+    const span = [now(), null];
+    r.idle.push(span);
+    return () => {
+      span[1] = now();
+    };
   }
 
   // A freeze of lagMs that ended at `at`: the requests open during it, longest first. `before` is
@@ -250,11 +291,33 @@ export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs =
   function freeze(lagMs, at = now(), before = null, samples = sampler ? sampler.drain() : []) {
     const from = at - lagMs;
     const waiting = (r) => r.idle.some(([a, b]) => a <= from + everyMs && (b == null || b >= at - everyMs));
-    const during = [...open.values(), ...done].filter((r) => r.start <= from + everyMs && (r.end == null || r.end >= at - everyMs) && !waiting(r));
     // Live streams are open all the time: they are never the cause.
-    const pages = [...new Set(during.filter((r) => !/ \/(events|t\/:ref\/live)$/.test(r.page)).map((r) => r.page))];
+    const asked = [...open.values(), ...done].filter((r) => !/ \/(events|t\/:ref\/live)$/.test(r.page));
+    const whole = asked.filter((r) => r.start <= from + everyMs && (r.end == null || r.end >= at - everyMs) && !waiting(r));
+    // What the requests did in it, page by page, most first: how many, how long the thread worked for
+    // them (worked_ms) and how long they were open and not waiting (open_ms). Many short pages one
+    // after another fill a freeze that none of them was open for from end to end.
+    const begun = from - everyMs; // the last on-time tick: the freeze began somewhere after it
+    const byPage = new Map();
+    for (const r of asked) {
+      const work = covered(r.work, begun, at);
+      const openMs = covered([[r.start, r.end ?? at]], begun, at) - covered(r.idle.map(([a, b]) => [a, b ?? at]), begun, at);
+      if (openMs <= 0 && work <= 0) continue;
+      const g = byPage.get(r.page) || { page: r.page, requests: 0, worked_ms: 0, open_ms: 0 };
+      g.requests++;
+      g.worked_ms += work;
+      g.open_ms = Math.max(g.open_ms, openMs);
+      byPage.set(r.page, g);
+    }
+    const filled = [...byPage.values()].map((g) => ({ ...g, worked_ms: Math.round(g.worked_ms), open_ms: Math.round(g.open_ms) })).sort((a, b) => b.worked_ms - a.worked_ms || b.open_ms - a.open_ms);
+    const worked = covered(asked.flatMap((r) => r.work), begun, at);
+    const main = worked >= lagMs * WORK_SHARE;
+    // First the pages the time went on; then any open the whole way through (their work may have been
+    // done in parts that are not timed).
+    const pages = [...new Set([...(main ? filled.filter((g) => g.worked_ms > 0).map((g) => g.page) : []), ...whole.map((r) => r.page)])];
     const secs = (lagMs / 1000).toFixed(1);
     const detail = { frozen_ms: Math.round(lagMs), pages };
+    if (filled.length) detail.requests = filled.slice(0, 5);
     let idleThread = false;
     if (before) {
       const u = resources();
@@ -271,11 +334,13 @@ export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs =
     if (thread.length) detail.thread = thread.slice(0, 3);
     const statements = groupStatements(samples);
     if (statements.length) detail.statements = statements.slice(0, 3);
+    // A request that took part without filling it is named too, with its share, never left out.
+    const part = !pages.length && filled[0] ? `${filled[0].page} ${filled[0].worked_ms ? `took ${(filled[0].worked_ms / 1000).toFixed(1)} s of it` : `was open for ${(filled[0].open_ms / 1000).toFixed(1)} s of it`}` : '';
     const message = idleThread
-      ? `Server froze for ${secs} s waiting, not working (${detail.cpu_ms} ms of CPU)${waitWords(thread[0])}${pages.length ? ` while answering ${pages[0]}` : ', no page request open'}`
+      ? `Server froze for ${secs} s waiting, not working (${detail.cpu_ms} ms of CPU)${waitWords(thread[0])}${pages.length ? ` while answering ${pages[0]}` : part ? `; ${part}` : ', no page request open'}`
       : pages.length
         ? `Server froze for ${secs} s while answering ${pages[0]}`
-        : `Server froze for ${secs} s (background work, no page request open)`;
+        : `Server froze for ${secs} s (background work, ${part || 'no page request open'})`;
     record({ source: 'server', kind: 'stall', message, where: pages[0] || 'background', detail });
     return message;
   }
@@ -302,5 +367,5 @@ export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs =
     timer = null;
     sampler?.close();
   };
-  return { middleware, start, stop, freeze, idleWhile };
+  return { middleware, start, stop, freeze, idleWhile, waits, working };
 }

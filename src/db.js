@@ -395,7 +395,6 @@ export function openDb(file) {
   addColumn('tasks', 'seen_at', 'INTEGER');
   // The Done tab's unread count reads only the unread Done tasks, not all of them (9,700 and
   // growing; every list render counts them).
-  db.exec("CREATE INDEX IF NOT EXISTS tasks_unread_done ON tasks(updated_at) WHERE status = 'done' AND updated_at > COALESCE(seen_at, 0)");
   addColumn('tasks', 'notify', 'INTEGER NOT NULL DEFAULT 1');
   addColumn('tasks', 'context', "TEXT NOT NULL DEFAULT ''");
   addColumn('tasks', 'action', "TEXT NOT NULL DEFAULT ''");
@@ -689,12 +688,13 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // list read and priced every task with the tag (18 MB from disk for Systems) and a done list read
   // every done row to see whether it was a routine run.
   // test and deleted_at sit there too: lists leave those tasks out without reading their rows.
-  for (const name of ['tasks_list', 'tasks_by_status']) {
+  for (const name of ['tasks_list', 'tasks_by_status', 'tasks_unread_done']) {
     const cols = db.prepare(`PRAGMA index_info(${name})`).all().map((c) => c.name);
     if (cols.length && !cols.includes('deleted_at')) db.exec(`DROP INDEX ${name}`);
   }
   db.exec(`CREATE INDEX IF NOT EXISTS tasks_list ON tasks(updated_at, status, run_key, task_type_id, test, deleted_at);
-    CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks(status, updated_at, run_key, task_type_id, test, deleted_at);`);
+    CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks(status, updated_at, run_key, task_type_id, test, deleted_at);
+    CREATE INDEX IF NOT EXISTS tasks_unread_done ON tasks(updated_at, seen_at, test, deleted_at) WHERE status = 'done' AND updated_at > COALESCE(seen_at, 0);`);
   // A task page adds up what its attached scheduled checks used since they were attached (taskUsage).
   // Carrying tokens and cost, the sum reads the index alone: through runs_job it read every run's row
   // (usage detail included), 15 MB from disk for one busy routine's 8,200 runs on each refresh.
@@ -999,6 +999,16 @@ export function tagList(db) {
     .filter((t) => t.brand_id == null || brandInView(t.brand_id));
 }
 
+// The workspaces' tags in their order, without counting what uses each: a list only wants the order.
+export function brandTags(db) {
+  return db
+    .prepare("SELECT tg.id, tg.slug, tg.name, tg.brand_id, b.key AS brand_key FROM tags tg LEFT JOIN brands b ON b.id = tg.brand_id WHERE tg.kind = 'brand' ORDER BY b.sort, tg.name COLLATE NOCASE")
+    .all()
+    .filter((t) => t.brand_id == null || brandInView(t.brand_id));
+}
+// Whether any type of work or reference is in use, so there is something to filter by.
+export const tagsInUse = (db) => !!db.prepare("SELECT 1 FROM tags tg WHERE tg.kind != 'brand' AND (EXISTS (SELECT 1 FROM task_tags x WHERE x.tag_id = tg.id) OR EXISTS (SELECT 1 FROM type_tags y WHERE y.tag_id = tg.id)) LIMIT 1").get();
+
 // Change a tag: create it, change its kind, rename it, or merge it into another.
 export function tagSet(db, { name, kind, rename_to, merge_into, aliases, icon, colour }) {
   const look = { ...(icon != null ? { icon: checkIcon(icon) } : {}), ...(colour != null ? { colour: checkColour(colour) } : {}) };
@@ -1166,18 +1176,23 @@ export function taskOptions(t) {
 // How many tasks sit in each status, with the same tag filter as the list.
 // scope (people.js scopeFor): only the tasks a member may see; null = all. By default, whoever is
 // looking (viewer.js): no one outside a request.
-export function statusCounts(db, tags = [], scope = scopeFor(db, viewer())) {
+// done: false leaves Done out (0). Counting it reads every Done task there has ever been, so only a
+// caller that shows the figure asks for it.
+export function statusCounts(db, tags = [], scope = scopeFor(db, viewer()), { done = true } = {}) {
   const counts = Object.fromEntries([...STATUSES, 'held'].map((s) => [s, 0]));
   const wanted = filterTags(db, Array.isArray(tags) ? tags : [tags]);
   if (!wanted) return counts;
-  const f = withScope(withAllTags('t.id', 'task', wanted.map((t) => t.id)), scope);
+  // The open tasks are few: each is asked for its tags, rather than listing every task with the tag.
+  const f = withScope(wanted.length ? { sql: wanted.map(() => 'EXISTS (SELECT 1 FROM task_tags x WHERE x.task_id = t.id AND x.tag_id = ?)').join(' AND '), args: wanted.map((t) => t.id) } : null, scope);
   // A Done task is never held, so Done is counted straight from the status index and only the open
   // tasks (a hundred or so, not every task ever) are checked for being held.
   const open = STATUSES.filter((s) => s !== 'done');
   const rows = db.prepare(`SELECT CASE WHEN ${SNOOZED_SQL} THEN 'held' ELSE t.status END AS s, COUNT(*) AS n FROM tasks t
     WHERE t.status IN (${open.map(() => '?').join(', ')}) AND ${notTest()}${f ? ` AND ${f.sql}` : ''} GROUP BY s`).all(Date.now(), ...open, ...(f ? f.args : []));
   for (const r of rows) if (r.s in counts) counts[r.s] += r.n;
-  counts.done += db.prepare(`SELECT COUNT(*) AS n FROM tasks t WHERE t.status = 'done' AND ${notTest()}${f ? ` AND ${f.sql}` : ''}`).get(...(f ? f.args : [])).n;
+  if (!done) return counts;
+  const d = withScope(withAllTags('t.id', 'task', wanted.map((t) => t.id)), scope);
+  counts.done += db.prepare(`SELECT COUNT(*) AS n FROM tasks t WHERE t.status = 'done' AND ${notTest()}${d ? ` AND ${d.sql}` : ''}`).get(...(d ? d.args : [])).n;
   return counts;
 }
 
@@ -1340,7 +1355,20 @@ export function projectTaskIds(db, projectId, { lineIds = [], done = 5 } = {}) {
 // and means the same as a tag; project = the task's project (name or slug).
 // snoozed: true = only snoozed tasks, false = none of them, unset = both.
 // runs: false = leave out routine runs (runtasks.js), true = only them, unset = both.
-export function listTasks(db, { tags = [], brand, project, status, query, typeId, snoozed, runs, ids, scope = scopeFor(db, viewer()), mine = null, limit = 200 } = {}) {
+export function listTasks(db, opts = {}) {
+  const picked = taskIds(db, opts);
+  if (!picked.length) return [];
+  const place = new Map(picked.map((id, i) => [id, i]));
+  return db
+    .prepare(`${TASK_SELECT} WHERE t.id IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify(picked))
+    .sort((a, b) => place.get(a.id) - place.get(b.id))
+    .map(withTags);
+}
+
+// Just the ids of the tasks listTasks would list, newest first, from the indexes: for a caller that
+// only asks which tasks they are (the Runs tab under a tag filter read thousands in full for this).
+export function taskIds(db, { tags = [], brand, project, status, query, typeId, snoozed, runs, ids, scope = scopeFor(db, viewer()), mine = null, limit = 200 } = {}) {
   const where = [];
   const args = [];
   // scope: only what a member may see (people.js scopeFor); mine: only a person's own tasks.
@@ -1402,15 +1430,8 @@ export function listTasks(db, { tags = [], brand, project, status, query, typeId
   // stops at the limit. Only the tasks kept are then read in full with their counts, cost and
   // questions: worked out in the sort, they were worked out for every task that matched.
   const by = Array.isArray(ids) ? '' : status ? 'INDEXED BY tasks_by_status' : 'INDEXED BY tasks_list';
-  const picked = db
+  return db
     .prepare(`SELECT t.id FROM tasks t ${by} WHERE ${where.join(' AND ')} ORDER BY t.updated_at DESC LIMIT ?`)
     .all(...args, limit)
     .map((r) => r.id);
-  if (!picked.length) return [];
-  const place = new Map(picked.map((id, i) => [id, i]));
-  return db
-    .prepare(`${TASK_SELECT} WHERE t.id IN (SELECT value FROM json_each(?))`)
-    .all(JSON.stringify(picked))
-    .sort((a, b) => place.get(a.id) - place.get(b.id))
-    .map(withTags);
 }

@@ -35,6 +35,8 @@ test('a list render never scans every task or every run (query plans)', async (t
     assert.equal((await fetch(`${base}/live-list?path=%2F&tab=${tab}`)).status, 200);
     tasks.hub.emit('any', { type: 'task' });
   }
+  // Under a tag filter too: its Runs tab reads the period's own usage, never every run each owner ever had.
+  for (const path of ['/?tags=systems', '/overview']) assert.equal((await fetch(`${base}/live-list?path=${encodeURIComponent(path)}`)).status, 200);
   assert.equal((await fetch(`${base}/`)).status, 200);
   db.prepare = prepare;
   const bad = [];
@@ -48,6 +50,7 @@ test('a list render never scans every task or every run (query plans)', async (t
       continue; // named parameters: not a list read
     }
     for (const line of plan) if (/^SCAN (tasks|runs|t|r)\b(?! USING)/.test(line)) bad.push(`${line}\n  ${sql.replace(/\s+/g, ' ').slice(0, 220)}`);
+    if (/FROM usage_days/.test(sql) && !/^SEARCH (d|usage_days) USING .*INDEX usage_days_day/.test(plan[0])) bad.push(`${plan.join('; ')}\n  ${sql.replace(/\s+/g, ' ').slice(0, 220)}`);
     // The unread Done count goes through the index of unread Done tasks, not every Done task.
     if (/COUNT\(\*\)/.test(sql) && /seen_at/.test(sql) && !plan.some((l) => l.includes('tasks_unread_done'))) bad.push(`${plan.join('; ')}\n  ${sql}`);
   }
