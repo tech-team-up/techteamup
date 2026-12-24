@@ -406,3 +406,21 @@ test('a task waiting on its paused agent says so in the run line, not "all work 
   tasks.slots.pump();
   await until(() => two.runs.length === 1, 8000);
 });
+
+test('a task moved to another agent with no handover message: that agent is told to read it first, once', async (t) => {
+  const { db, one, two, robin, tasks } = twoAgents();
+  t.after(() => tasks.stop());
+  const a = await tasks.create({ brand: 'SC', title: 'Old work', brief: 'Do A' });
+  await settle(tasks, db, a.ref, one);
+  // As when its team is given its own agent: the worker changes, and no turn starts.
+  db.prepare('UPDATE tasks SET worker = ? WHERE ref = ?').run(`agent:${robin.id}`, a.ref);
+  assert.equal(two.runs.length, 0);
+  await tasks.message(a.ref, 'And the blue ones?');
+  await until(() => two.runs.length === 1);
+  assert.match(two.runs[0].instructions, /Another agent worked this task before you/);
+  await settle(tasks, db, a.ref, two);
+  await tasks.message(a.ref, 'Thanks. And red?');
+  await until(() => two.runs.length === 2);
+  assert.ok(!/Another agent worked this task/.test(two.runs[1].instructions), 'said once');
+  assert.equal(one.runs.length, 1, 'the first agent hears nothing more');
+});

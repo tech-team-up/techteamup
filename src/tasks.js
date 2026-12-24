@@ -423,6 +423,9 @@ export function conversationText(messages, { owner = 'Owner', agent = 'Agent', m
 // Told to the agent when a task's earlier chat is no longer in its history (startRun).
 const ARCHIVED_CHAT_NOTE = "This task's earlier chat is no longer in your history (it was archived), so this conversation starts fresh: before acting, read the task with task_get (its brief, summary, result and notes) and carry on from there.";
 
+// A task whose agent changed with no handover message (its team was given its own agent): said with that agent's first turn.
+const OTHER_AGENT_NOTE = 'Another agent worked this task before you and you have none of its conversation: before acting, read the task with task_get (its brief, summary, result and notes) and carry on from there.';
+
 // A task's Hermes session id, chosen by the app when the task is filed (asks use ttu-ask-<id>).
 const taskSessionId = () => `ttu-task-${crypto.randomUUID()}`;
 
@@ -653,6 +656,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       return false;
     }
   }
+  const tookOver = new Set(); // task ids whose conversation was just made on another agent
   function ensureSession(task) {
     const t = getTaskById(db, task.id);
     // Handed to another agent: the same conversation is made on that agent, and it holds it from now.
@@ -660,7 +664,10 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     const moved = !!t?.session_id && !t.session_pending && agent != null && adapter.holderOf(t.session_id) !== agent;
     if (!t?.session_pending && !moved) return Promise.resolve();
     if (makingSession.has(t.id)) return makingSession.get(t.id);
-    if (moved) adapter.keepHistory?.(t.session_id);
+    if (moved) {
+      adapter.keepHistory?.(t.session_id);
+      tookOver.add(t.id);
+    }
     const p = (async () => {
       for (let wait = 1000; ; wait = Math.min(30_000, wait * 2)) {
         try {
@@ -836,7 +843,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         return adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input: words, sessionId, instructions, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
       };
       try {
-        runId = await startOn(getTaskById(db, task.id)?.session_id || task.session_id);
+        runId = await startOn(getTaskById(db, task.id)?.session_id || task.session_id, tookOver.has(task.id) && !String(typeof input === 'string' ? input : '').includes('handed this task to you') ? `\n\n${OTHER_AGENT_NOTE}` : '');
+        tookOver.delete(task.id);
       } catch (e) {
         if (!isSessionGone(e)) throw e;
         // The agent no longer holds this task's chat (e.g. archived out of its history once the task
