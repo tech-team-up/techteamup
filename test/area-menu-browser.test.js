@@ -123,7 +123,7 @@ test('on a phone the area menu fits the bar, opens inside the screen and every a
       assert.equal(m.barPastEdge, 0, `${at}: the bar fits the screen`);
       assert.ok(m.open && m.menu.shown, `${at}: a tap opens the menu`);
       assert.ok(m.menu.left >= 0 && m.menu.right <= w, `${at}: the open menu is inside the screen (${m.menu.left}-${m.menu.right})`);
-      assert.deepEqual(m.links.map((l) => l.href), ['/overview', '/', '/chats', '/routines', '/processes', '/usage'], `${at}: every area`);
+      assert.deepEqual(m.links.map((l) => l.href), ['/overview', '/?tab=needs_you', '/chats', '/routines', '/processes', '/usage'], `${at}: every area`);
       for (const l of m.links) {
         assert.ok(l.onTop, `${at}: ${l.href} is on top where it is tapped`);
         assert.ok(l.h >= 40, `${at}: ${l.href} is a full-size tap target (${l.h}px)`);

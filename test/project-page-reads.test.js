@@ -79,13 +79,13 @@ test('a project page reads only the tasks its header shows, however many Done ta
   // 3 open + 5 Done + 1 in line, plus the chat itself and the page's own few: far under the 63 held.
   assert.ok(rows.n <= 20, `${rows.n} full task rows read for a page showing 9 of ${DONE + 3} tasks`);
 
-  const head = page.slice(page.indexOf('data-task-root'), page.indexOf('class="task-scroll"'));
+  const head = page.slice(page.indexOf('data-live-list'), page.indexOf('data-task-root'));
   const shown = (title) => head.includes(`>${title}<`) || head.includes(`${title}</`);
   // Every open task, the five newest Done, the one in line; no other Done task.
   for (const m of made.slice(DONE)) assert.ok(shown(m.title), `open task ${m.title} missing`);
   for (const m of made.slice(DONE - 5, DONE)) assert.ok(shown(m.title), `newest Done ${m.title} missing`);
   assert.ok(shown(inLine.title), 'the task in line is missing');
-  assert.match(head, /In line \(1\)/);
+  assert.match(head, /In line <span class="sec-n">1<\/span>/);
   for (const m of made.slice(0, DONE - 5)) if (m.id !== inLine.id) assert.ok(!shown(m.title), `older Done ${m.title} shown`);
 });
 

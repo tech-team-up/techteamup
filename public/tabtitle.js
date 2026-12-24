@@ -25,6 +25,9 @@ function render() {
   if (document.title !== t) document.title = t;
 }
 
+// The page's own title, without the prefix.
+export const pageTitle = () => base;
+
 // A new page title (a task opened in the pane): the prefix stays in front of it.
 export function setPageTitle(title) {
   base = String(title || '');

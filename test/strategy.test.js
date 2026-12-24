@@ -152,8 +152,9 @@ test('strategy tools, and the strategy on the workspace pages, the Overview card
   await c.tasks.create({ brand: 'SC', project: 'Content', title: 'Listing tiers', brief: 'b', start: false });
   const slug = c.db.prepare("SELECT slug FROM projects WHERE name = 'Content'").get().slug;
   const pp = await (await fetch(`${c.base}/projects/${slug}`)).text();
-  assert.match(pp, /Sample Co strategy<\/span>/);
-  assert.match(pp, /strat" id="strategy-[^"]+" open/);
+  // A project says where its workspace's strategy is; it doesn't repeat it above its own work.
+  assert.match(pp, /<a href="\/w\/[^"]+">Sample Co goals and strategy<\/a>/);
+  assert.doesNotMatch(pp, /class="strat"/);
 });
 
 // Agents name a site by its bare name ("cupshop" for the project cupshop.ca) and a

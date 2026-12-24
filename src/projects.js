@@ -58,6 +58,7 @@ export function setupProjects(db) {
   db.exec(PROJECTS_SCHEMA);
   // A project's other names (the sites, companies or clients it covers): JSON list, set with
   // project_set aliases, read wherever a project or brand is looked up by name (lookup.js).
+  if (!hasColumn(db, 'projects', 'state_at')) db.exec('ALTER TABLE projects ADD COLUMN state_at INTEGER'); // when the state line was last written; not known for older ones
   if (!hasColumn(db, 'projects', 'aliases')) db.exec("ALTER TABLE projects ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]'");
   refsToProjects(db);
 }
@@ -111,6 +112,12 @@ export function fileInto(db, which, id, project) {
   const [table, col] = LINK[which];
   db.prepare(`INSERT INTO ${table} (${col}, project_id) VALUES (?, ?) ON CONFLICT(${col}) DO UPDATE SET project_id = excluded.project_id`).run(id, project.id);
   db.prepare('UPDATE projects SET updated_at = ? WHERE id = ?').run(now(), project.id);
+  // A task in another workspace's project is that workspace's work too: without its tag the project would
+  // say it needs the owner while the workspace says nothing does.
+  if (which === 'task' && project.brand_id) {
+    db.prepare(`INSERT OR IGNORE INTO task_tags (task_id, tag_id, pos)
+      SELECT ?, tg.id, (SELECT COALESCE(MAX(pos), -1) + 1 FROM task_tags WHERE task_id = ?) FROM tags tg WHERE tg.kind = 'brand' AND tg.brand_id = ?`).run(id, id, project.brand_id);
+  }
 }
 
 // The home brand of a routine: its first brand tag (Systems when it has none).
@@ -302,6 +309,7 @@ export function projectSet(db, { name, brand, rename_to, merge_into, ongoing, en
     }
     if (purpose != null) set.purpose = String(purpose).trim().slice(0, 400);
     if (state != null) set.state = String(state).replace(/\s+/g, ' ').trim().slice(0, 160);
+    if (set.state != null) set.state_at = now();
     if (status != null) {
       const s = String(status).trim().toLowerCase();
       if (s === 'finished' || s === 'done') throw new Error('Only the owner finishes a project: send it for review (status "review" with result), and they approve it.');

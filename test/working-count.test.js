@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, listTasks } from '../src/db.js';
 import { overview } from '../src/projects.js';
-import { inboxHtml, projectChatTop } from '../src/views.js';
+import { inboxHtml, projectColumn } from '../src/views.js';
 
 // Every task is a task, however it was made (routine, Ask box, by hand, by a helper). The
 // Working count showed 8 while its list showed 10: the routine runs waiting in the line were listed
@@ -64,7 +64,6 @@ test('a project counts the routine runs and tasks waiting in its line as open ta
 
   const places = new Map([[4, line[1]]]);
   const open = listTasks(db, { project: 'techteamup' }).filter((t) => t.status !== 'done');
-  const html = projectChatTop({ p: { name: 'TechTeamUp', slug: 'techteamup', brand_name: 'Systems', coming: [], ...overview(db, { line }).byId.get(5) }, open, routines: [{ id: 7, name: 'Inbox tidy' }], placeOf: (t) => places.get(t.id) || null, lineRoutines: line.filter((w) => w.routine), lineTasks: listTasks(db, { ids: [4] }) });
-  assert.match(html, /4 open tasks/);
-  assert.match(html, /In line \(2\)/);
+  const html = projectColumn({ p: { name: 'TechTeamUp', slug: 'techteamup', brand_name: 'Systems', coming: [], ...overview(db, { line }).byId.get(5) }, open, routines: [{ id: 7, name: 'Inbox tidy' }], placeOf: (t) => places.get(t.id) || null, lineRoutines: line.filter((w) => w.routine), lineTasks: listTasks(db, { ids: [4] }) });
+  assert.match(html, /In line <span class="sec-n">2<\/span>/);
 });

@@ -22,6 +22,7 @@ import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeDate, localeNumber, localeTime } from './clock.js';
 import { nonceAttr } from './csp.js';
 import { scoreProgress } from './goals.js';
+import { runsOften, scheduleWords } from './schedule.js';
 import { weekStart } from './dashboard.js';
 import { viewer } from './viewer.js';
 
@@ -165,7 +166,41 @@ function richFiles(text, resolve) {
 // The app's own pages a link in task text is shown by name (opening in the same tab), e.g. the
 // "Connect an AI account first" card's link (tasks.js aiWaitText).
 const OWN_PAGES = { '/admin/ai-accounts': 'Admin settings > AI accounts' };
+// The assistant's "- " lines as a list whose wrapped lines hang under their words. A box to copy keeps
+// its text exactly as written.
+const LI = /^([ \t]*)[-*] (\S.*)$/;
+const listed = (html) =>
+  html
+    .split(/(<pre[\s\S]*?<\/pre>)/)
+    .map((part, i) => {
+      if (i % 2) return part;
+      // An item is a block, so the line break after it (and an empty line between two items) is its own.
+      let out = '';
+      let after = false;
+      const lines = part.split('\n');
+      lines.forEach((line, n) => {
+        const m = LI.exec(line);
+        if (after && !m && !line && LI.test(lines[n + 1] || '')) return;
+        out += `${n && !after ? '\n' : ''}${m ? `<span class="li${m[1].length > 1 ? ' li-2' : ''}">${m[2]}</span>` : line}`;
+        after = !!m;
+      });
+      return out;
+    })
+    .join('');
+const MD_LINK = /\[([^[\]\n]{1,200})\]\((?:([A-Z]{2,5}-\d+)|(https?:\/\/[^\s()<>"']+))\)/g;
 function richPart(s) {
+  // Words linked to a task or a page show as that link, never as the marks around it.
+  const text = String(s ?? '');
+  let out = '';
+  let i = 0;
+  for (const m of text.matchAll(MD_LINK)) {
+    out += richWords(text.slice(i, m.index));
+    out += m[2] ? `<a href="/t/${esc(m[2])}">${esc(noRefs(m[1]))}</a>` : names.baseUrl && m[3].startsWith(`${names.baseUrl}/`) ? `<a href="${esc(m[3].slice(names.baseUrl.length))}">${esc(noRefs(m[1]))}</a>` : `<a href="${esc(m[3])}" target="_blank" rel="noopener noreferrer">${esc(noRefs(m[1]))}</a>`;
+    i = m.index + m[0].length;
+  }
+  return out + richWords(text.slice(i));
+}
+function richWords(s) {
   return esc(noRefsText(s))
     .replace(/`([^`\n]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
@@ -436,7 +471,7 @@ const brandPill = (t, link) => {
 const changeablePills = (t) => {
   const [p] = pillsOf(t).filter((x) => x.kind === 'project');
   const pick = (step, cls, inner, label) => `<button type="button" class="tag ${cls}" data-pick="task:${esc(t.ref)}" data-step="${step}" aria-haspopup="menu"${label ? ` aria-label="${esc(label)}"` : ''}>${inner}</button>`;
-  return `${tagPills(pillsOf(t).filter((x) => x.kind !== 'project'), { link: true })}${pick('move', p ? 'k-ref' : 'mi-tag', p ? esc(p.name) : `${PLUS_ICON}Project`, p ? `Project: ${p.name}. Move it` : 'Put it in a project')}${pick('tags', 'mi-tag', `${PLUS_ICON}Tag`, 'Change its tags')}`;
+  return `${tagPills(pillsOf(t).filter((x) => x.kind !== 'project'), { link: true })}${p ? tagPill(p, { link: true }) : pick('move', 'mi-tag', `${PLUS_ICON}Project`, 'Put it in a project')}${pick('tags', 'mi-tag', `${PLUS_ICON}Tag`, 'Change its tags')}`;
 };
 const PLUS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 export const tagPill = (t, { link = false } = {}) =>
@@ -501,7 +536,7 @@ function sideTags(nav, filter, page = '', project = '') {
       const projects = nav.side?.projects.get(t.brand_id) || [];
       const here = page === `ws:${t.slug}`;
       const link = `<a href="/w/${esc(t.slug)}" class="nav-item tag-item ws-item${here && !project ? ' on' : ''}">${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag?.[t.slug], t.slug)}</a>`;
-      return sideWorkspace(t, link, { projects, open: nav.side?.open.has(t.brand_id) || projects.some((p) => p.slug === project), page: project ? `project:${project}` : '', change: !!nav.side?.change });
+      return sideWorkspace(t, link, { projects, open: here || nav.side?.open.has(t.brand_id) || projects.some((p) => p.slug === project), page: project ? `project:${project}` : '', change: !!nav.side?.change });
     }
     const on = active.includes(t.slug);
     const link = `<a href="${withQuery(filter.base, toggled(active, t.slug))}" class="nav-item tag-item${on ? ' on' : ''}"${on ? ` title="Remove the ${esc(t.name)} filter"` : ''}>${swatch(t)}<span class="nav-label">${esc(t.name)}</span>${count(nav.counts.byTag?.[t.slug], t.slug)}${on ? xMark : ''}</a>`;
@@ -509,7 +544,7 @@ function sideTags(nav, filter, page = '', project = '') {
   };
   const group = member ? '' : `<div class="mi-row"><a href="/w/group" class="nav-item tag-item ws-item${page === 'ws:group' ? ' on' : ''}">${workspaceIcon(WS_GROUP_KEY)}<span class="nav-label">Group</span></a></div>`;
   const change = !!nav.side?.change;
-  return `<div class="side-h${change ? ' mi-h' : ''}">${KIND_LABELS.brand}${change ? addButton('workspace', 'New workspace') : ''}</div><nav class="side-nav">${group}<div class="side-nav"${change ? ' data-order="workspace"' : ''}>${list.map(item).join('')}</div></nav>`;
+  return `<div class="side-h${change ? ' mi-h' : ''}">${KIND_LABELS.brand}${change ? addButton('workspace', 'New workspace') : ''}</div><nav class="side-nav side-ws" aria-label="Workspaces and projects">${group}<div class="side-nav"${change ? ' data-order="workspace"' : ''}>${list.map(item).join('')}</div></nav>`;
 }
 
 // The phone's row over a list: the workspaces, and any other tag only while it is filtering, so the
@@ -624,7 +659,7 @@ export function usageBadge(u, nowMs = Date.now()) {
   // With a pool there is no session figure: the pool is week-only (Claude).
   const weekOnly = !!pool || (!u.session && (!!u.week || u.provider === 'anthropic'));
   const summary = pool
-    ? `${fig(pool, 'pool week', 'pool wk left')}<span class="usage-l">left</span>`
+    ? `${fig(pool, 'Claude left this week', 'Claude left')}`
     : `${weekOnly ? '' : `${fig(u.session, 'session', '5h')}<span class="usage-sep">·</span>`}${fig(u.week, 'week', weekOnly ? 'wk left' : 'wk')}<span class="usage-l">left</span>`;
   // Older host answers carry only the account in use: show that one row.
   const accounts = u.accounts?.length ? u.accounts : [{ account: u.account, next: true, session: u.session, week: u.week, hasWindows: u.windows.length > 0, claude: u.provider === 'anthropic' }];
@@ -716,11 +751,11 @@ const brandMark = () => '<img class="mark" src="/static/brand/ttu-icon.svg" alt=
 const CHANGE_SERVER_MENU = '<button type="button" class="menu-link" data-change-server hidden>Change server</button>';
 // Which server this is, above the sign-in form (the app has no address bar to show it).
 const CHANGE_SERVER_LOGIN = '<p class="login-at" data-change-server hidden><span data-server-host></span><button type="button" class="link-btn" aria-label="Change server">Change</button></p>';
-const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false) => {
+const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false, on = false) => {
   const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback${helpDot(help)}</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
   if (!items) return '';
   const label = signedIn ? 'Account' : 'Menu';
-  return `<details class="account-menu"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span>${helpDot(help)}</summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
+  return `<details class="account-menu${on ? ' on' : ''}"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span>${helpDot(help)}</summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
 };
 // Light or dark, kept on each device (localStorage 'theme'); 'system' = match the device.
 export const THEMES = [['system', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']];
@@ -736,7 +771,7 @@ export const themeBoot = () => `<script${nonceAttr()}>try{var t=localStorage.get
 // a new area can never reach one and not the other (Chats once went into the sidebar only, and a
 // phone had no way to open it). Members see Tasks only.
 export const mainAreas = (nav, q = '') => {
-  const tasks = { key: 'inbox', label: 'Tasks', href: `/${q}`, icon: I.inbox, extra: count(nav.counts?.total, 'total') };
+  const tasks = { key: 'inbox', label: 'Tasks', href: !q && nav.counts?.total ? '/?tab=needs_you' : `/${q}`, icon: I.inbox, extra: count(nav.counts?.total, 'total') };
   if (nav.role === 'member') return [tasks];
   return [
     { key: 'overview', label: 'Overview', href: '/overview', icon: I.overview, extra: nav.projectReview ? `<span class="count c-review">${nav.projectReview}</span>` : '' },
@@ -755,14 +790,17 @@ const areaMenu = (active, nav, q) => {
   return `<details class="area-menu"><summary aria-label="Go to: ${here ? `${here.label} (on screen)` : 'Overview, Tasks, Chats and more'}"><span class="area-here">${here ? here.label : 'Menu'}</span>${I.chevron}</summary><div class="menu" role="group" aria-label="Areas">${links}</div></details>`;
 };
 
-export function layout({ title, page, nav, list = '', detail = '', wide = '', chips = false, active = '', project = '', filter = { active: [], base: '/' } }) {
-  const q = tagQuery(filter.active.map((t) => t.slug));
-  const chipsHtml = chips ? chipRow(nav, filter) : '';
+// place: the workspace on screen ('ws:<slug>') when the page is one of its views, so the sidebar shows
+// where you are and the main areas open whole, not filtered. own: the list column is that workspace's or
+// project's own page (it takes the room; the chat sits beside it).
+export function layout({ title, page, nav, list = '', detail = '', wide = '', chips = false, active = '', place = '', own = false, project = '', filter = { active: [], base: '/' } }) {
+  const q = place ? '' : tagQuery(filter.active.map((t) => t.slug));
+  const chipsHtml = chips && !place ? chipRow(nav, filter) : '';
   // Signed in: the tab title opens with what needs the owner and the usage left.
   const tab = nav.signedIn ? { needs: nav.counts?.total || 0, left: usageLeft(nav.usage) } : null;
   // Urgent requests on pages where the inbox column isn't on screen; filled live by the page.
   const dock = nav.urgent != null ? `<div class="urgent-dock" data-urgent-dock>${nav.urgent}</div>` : '';
-  const empty = `<div class="pane-empty"><img class="only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="220"><img class="only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="220"><p>Select a task to open it here.</p></div>`;
+  const empty = `<div class="pane-empty"><img class="only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="220"><img class="only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="220"><p>Pick a task to open it here.</p></div>`;
   // The quick setup's reminder sits at the top of the content column, not as a row of the page grid.
   const setupHtml = nav.setup ? setupStrip(nav.setup, active) : '';
   const body = wide
@@ -784,20 +822,20 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
 <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${asset('app.css')}">
-</head><body class="p-${esc(page)}">
+</head><body class="p-${esc(page)}${own ? ' p-own' : ''}">
 <div class="app${wide ? ' is-wide' : ''}">
   <aside class="side" data-open-cookie="${esc(cookieName('ttu_open'))}">
     <i class="brand-bars" aria-hidden="true"></i>
-    <div class="side-top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><button type="button" class="side-toggle" data-side-toggle aria-label="Hide the sidebar" title="Hide the sidebar">${I.panel}</button></div>
+    <div class="side-top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><a href="/search" class="side-toggle side-find" data-search aria-label="Search" title="Search (Ctrl K)">${I.search}</a><button type="button" class="side-toggle" data-side-toggle aria-label="Hide the sidebar" title="Hide the sidebar">${I.panel}</button></div>
     <nav class="side-nav main-nav">
-      ${mainAreas(nav, q).map((a) => `<a href="${a.href}" class="nav-item${active === a.key ? ' on' : ''}">${a.icon}<span class="nav-label">${a.label}</span>${a.extra}</a>`).join('\n      ')}
+      ${mainAreas(nav, q).map((a) => `<a href="${a.href}" class="nav-item${active === a.key && !place ? ' on' : ''}"${active === a.key && !place ? ' aria-current="page"' : ''}>${a.icon}<span class="nav-label">${a.label}</span>${a.extra}</a>`).join('\n      ')}
       ${nav.role === 'member' ? '' : allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc((nav.calls || [])[0]?.name || names.assistant)}</span>`)}
     </nav>
-    ${sideTags(nav, filter, active, project)}
-    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.help ? helpButton(nav.help) : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role)}</div>
+    ${sideTags(nav, filter, place || active, project)}
+    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.help ? helpButton(nav.help) : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role, false, ['settings', 'admin', 'errors', 'archive'].includes(active))}</div>
   </aside>
   <div class="col-resize" data-resize="side" role="separator" aria-orientation="vertical" aria-label="Sidebar width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>
-  ${wide ? '' : '<div class="col-resize" data-resize="list" role="separator" aria-orientation="vertical" aria-label="Task list width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>'}
+  ${wide ? '' : `<div class="col-resize" data-resize="${own ? 'place' : 'list'}" role="separator" aria-orientation="vertical" aria-label="${own ? 'Page' : 'Task list'} width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>`}
   <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.role === 'member' ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
   ${nav.signedIn ? holdStrip(nav.hold) : ''}
   ${chipsHtml}
@@ -906,8 +944,8 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
   const est = place || t.global_held_since ? null : estimate(t);
   const prog = est ? progressRow(est, progressWhy(est)) : '';
   const a = `<a class="row${selected === t.ref ? ' sel' : ''}${now && !place ? ' is-live' : ''}${place ? ' is-queued' : ''}${unseen(t) ? ' unseen' : ''}" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
-  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${thumbStrip(stripIds(t))}${meta(t, q, prog)}</span>
-  ${pos || (pillShown ? (t.global_held_since ? '<span class="pill">On hold</span>' : pill(t.status)) : now ? '<span class="live-dot" title="Working now"></span>' : '')}
+  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked?.next ? `<span class="pill s-waiting"><i></i>Picks up ${esc(shortDay(t.parked.next))}</span>` : pill(t.status)}`) : meta(t, q, prog)}</span>
+  ${pos || (now && !pillShown ? '<span class="live-dot" title="Working now"></span>' : '')}
 </a>`;
   return place ? `<div class="lrow">${a}<div class="line-ctl">${lineGo(`/t/${t.ref}/run-now`)}${lineMove(t.ref, place)}</div></div>` : a;
 }
@@ -1204,16 +1242,21 @@ export function upcomingHtml(list, { active = [], nowMs = Date.now() } = {}) {
   const left = until(first, nowMs);
   const day = dayLabel(first, nowMs);
   let out = `<h3 class="up-day up-next-h">Next · ${esc(left && day === 'Today' ? left : left ? `${day}, ${left}` : day)}</h3><div class="rows up-next">${next.map(row).join('')}</div>`;
-  let cur = '';
+  // Each day shows what is on a date (a task picking up, a one-off, a routine on certain days); the
+  // routines that run every day or oftener fold to one line, or they bury the few that matter.
+  const days = new Map();
   for (const tt of list.slice(next.length)) {
     const d = dayLabel(tt.next, nowMs);
-    if (d !== cur) {
-      out += `${cur ? '</div>' : ''}<h3 class="up-day">${esc(d === 'Today' ? 'Later today' : d)}</h3><div class="rows">`;
-      cur = d;
-    }
-    out += row(tt);
+    if (!days.has(d)) days.set(d, []);
+    days.get(d).push(tt);
   }
-  return `${out}${cur ? '</div>' : ''}`;
+  for (const [d, items] of days) {
+    const often = items.filter((tt) => !tt.task && runsOften(tt.schedule));
+    const fold = often.length > 3;
+    const shown = fold ? items.filter((tt) => !often.includes(tt)) : items;
+    out += `<h3 class="up-day">${esc(d === 'Today' ? 'Later today' : d)}</h3>${shown.length ? `<div class="rows">${shown.map(row).join('')}</div>` : ''}${fold ? `<details class="ov-all up-often"><summary>${plural(often.length, 'routine that runs', 'routines that run')} every day or more${I.chevron}</summary><div class="rows">${often.map(row).join('')}</div></details>` : ''}`;
+  }
+  return out;
 }
 
 // Urgent requests: an agent needs the owner right now (a code sent to their phone, a login
@@ -1248,7 +1291,7 @@ export function urgentCard(u, nowMs = Date.now(), { dock = false } = {}) {
 // The dock copy (over pages where the inbox column is not on screen) carries no element ids.
 export const urgentHtml = (list = [], nowMs = Date.now(), { dock = false } = {}) => (list.length ? `<section class="urgent" aria-label="Needs you now">${list.map((u) => urgentCard(u, nowMs, { dock })).join('')}</section>` : '');
 
-export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts, unread = 0, tab = 'needs_you', optionsOf, nowOf, placeOf = () => null, lineRoutines = [], lineTasks = [], selected = '', active = [], routines = 0, upcoming = [], parked = [], runs = null, nowMs = Date.now() }) {
+export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts, unread = 0, tab = 'needs_you', optionsOf, nowOf, placeOf = () => null, lineRoutines = [], lineTasks = [], selected = '', active = [], routines = 0, upcoming = [], parked = [], runs = null, nowMs = Date.now(), placed = false }) {
   upcoming = upcomingList(upcoming, parked);
   const q = tagQuery(active.map((t) => t.slug));
   const cur = tabsShown.includes(tab) ? tab : 'needs_you';
@@ -1264,7 +1307,7 @@ export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts,
     // Working counts every row its list shows: the Working tasks, any other task waiting
     // in line, and the routine runs waiting in line. A routine run is a task like any other.
     const n = s === 'runs' ? runs?.live.length || 0 : s === 'upcoming' ? upcoming.length : s === 'needs_you' ? (counts.needs_you || 0) + (counts.review || 0) + urgent.length : (counts[s] || 0) + (s === 'working' ? lineExtra.length + lineRoutines.length : 0);
-    return `<a class="tab tab-${s}${n ? '' : ' zero'}${s === 'done' && unread ? ' has-unread' : ''}" role="tab" href="${href(s)}" data-tab="${s}" id="tab-${s}" aria-controls="panel-${s}" aria-selected="${s === cur}"${s === cur ? '' : ' tabindex="-1"'}${s === 'upcoming' ? ' title="What happens next: routines, and tasks that pick up by themselves on a date"' : s === 'runs' ? ' title="Everything running now, and what used what"' : ''}><span class="tab-l" data-l="${esc(TAB_LABELS[s])}">${esc(TAB_LABELS[s])}</span><span class="tab-n">${n}</span></a>`;
+    return `<a class="tab tab-${s}${n ? '' : ' zero'}${s === 'done' && unread ? ' has-unread' : ''}" role="tab" href="${href(s)}" data-tab="${s}" id="tab-${s}" aria-controls="panel-${s}" aria-selected="${s === cur}"${s === cur ? '' : ' tabindex="-1"'}${s === 'upcoming' ? ' title="What happens next: routines, and tasks that pick up by themselves on a date"' : s === 'runs' ? ' title="Everything running now, and what used what"' : ''}><span class="tab-l" data-l="${esc(TAB_LABELS[s])}">${esc(TAB_LABELS[s])}</span><span class="tab-n">${localeNumber(n, 'en-GB')}</span></a>`;
   }).join('');
   const rows = (s) => {
     if (s === 'runs') return runs ? runsHtml(runs, { nowMs }) : '<p class="empty tab-empty">Runs are being read.</p>';
@@ -1279,10 +1322,10 @@ export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts,
     // section, which is not a wait and not counted as one.
     const held = s === 'waiting' ? groups.held || [] : [];
     const heldHtml = (held.length || (s === 'waiting' && heldRoutines.length)) ? `<h3 class="up-day line-h">Paused or snoozed by you</h3><div class="rows">${held.map((t) => taskRow(t, { selected, q })).join('')}${s === 'waiting' ? heldRoutines.map(routineLineRow).join('') : ''}</div>` : '';
-    if (!list.length && (held.length || (s === 'waiting' && heldRoutines.length))) return `<p class="empty tab-empty">${active.length ? 'No tasks with these tags are waiting.' : EMPTY.waiting}</p>${heldHtml}`;
+    if (!list.length && (held.length || (s === 'waiting' && heldRoutines.length))) return `<p class="empty tab-empty">${active.length ? (placed ? 'Nothing is waiting.' : 'No tasks with these tags are waiting.') : EMPTY.waiting}</p>${heldHtml}`;
     // Tasks parked on our own scheduled job are not being worked on: one line points to where they are.
     const parkedNote = s === 'working' && parked.length ? `<p class="sec-links parked-note"><a href="${href('upcoming')}">${plural(parked.length, 'task picks', 'tasks pick')} up by ${parked.length === 1 ? 'itself' : 'themselves'} on a date: see Upcoming</a></p>` : '';
-    if (!list.length && !(s === 'working' && (lineRoutines.length || lineExtra.length))) return `<p class="empty tab-empty">${active.length ? 'No tasks with these tags.' : typeof EMPTY[s] === 'function' ? EMPTY[s]() : EMPTY[s]}</p>${parkedNote}`;
+    if (!list.length && !(s === 'working' && (lineRoutines.length || lineExtra.length))) return `<p class="empty tab-empty">${active.length ? (placed ? 'No tasks here.' : 'No tasks with these tags.') : typeof EMPTY[s] === 'function' ? EMPTY[s]() : EMPTY[s]}</p>${parkedNote}`;
     if (s === 'needs_you') return list.map((t) => (t.ref === selected ? `<div class="rows">${taskRow(t, { selected, q })}</div>` : needsCard(t, optionsOf(t), selected, q))).join('');
     const more = counts[s] > list.length ? `<p class="sec-links">Showing the newest ${list.length}. Search to find older ones.</p>` : '';
     // Done: unread = changed since last opened (bold, with a dot); one button marks them all read.
@@ -1310,10 +1353,10 @@ export function inboxHtml({ tabsShown = INBOX_TABS, urgent = [], groups, counts,
   const panels = tabsShown.map((s) => `<section class="tabpanel" role="tabpanel" id="panel-${s}" data-panel="${s}" aria-labelledby="tab-${s}"${s === cur ? '' : ' hidden'}>${rows(s)}</section>`).join('');
   return `<div class="inbox" data-inbox>
   ${urgentHtml(urgent, nowMs)}
-  ${filterBar(active)}
+  ${placed ? '' : filterBar(active)}
   <div class="tabs-fit"><nav class="tabs" role="tablist" aria-label="Tasks by status, and what's coming up">${tabs}</nav></div>
   ${panels}
-  ${active.length && routines ? `<p class="sec-links"><a href="/routines${q}">${plural(routines, 'routine', 'routines')} with these tags</a></p>` : ''}
+  ${active.length && routines && !placed ? `<p class="sec-links"><a href="/routines${q}">${plural(routines, 'routine', 'routines')} with these tags</a></p>` : ''}
 </div>`;
 }
 
@@ -1900,7 +1943,7 @@ export function threadHtml(items, { request = '', requestThread = null, requestT
   const earlier = parseThread(requestThread);
   earlier.forEach((m, i) => {
     if (m.who === 'owner') push(0, `<li class="t-owner"><div class="bubble">${i === 0 ? '<div class="who">In the Ask box</div>' : ''}${richText(m.text, ppl(resolve))}</div></li>`);
-    else push(0, `<li class="t-assistant"><span class="avatar">${av}</span><div class="bwrap"><div class="bubble">${richText(m.text, resolve)}</div></div></li>`);
+    else push(0, `<li class="t-assistant"><span class="avatar">${av}</span><div class="bwrap"><div class="bubble">${listed(richText(m.text, resolve))}</div></div></li>`);
   });
   if (request || reqFl) push(0, `<li class="t-owner"><div class="bubble"><div class="who">${earlier.length ? 'Your reply' : 'Your request'}</div>${request ? richText(request, ppl(resolve)) : ''}${reqFl}${timeTag(requestTs)}</div></li>`);
   const last = thread.at(-1);
@@ -1917,7 +1960,7 @@ export function threadHtml(items, { request = '', requestThread = null, requestT
       const sent = it.sent ? `<div class="who sendstate sent-via">${it.sent.readAt ? I.check : I.send}<span>${esc(it.sent.text)}</span></div>` : '';
       push(it.ts, `<li class="t-owner${it.sent ? ' was-sent' : ''}"><div class="bubble">${who ? `<div class="who">${who}</div>` : ''}${sent}${it.text ? richText(it.text, ppl(resolve)) : ''}${fl}${it.sent?.readAt ? '' : timeTag(it.ts)}</div></li>`);
     } else if (it.silent) push(it.ts, `<li class="t-quiet">Finished quietly, nothing to report${sep(it.ts)}</li>`);
-    else push(it.ts, `<li class="t-assistant"><span class="avatar"${it.agent ? ` title="${esc(it.agent)}"` : ''}>${it.agent ? esc(it.agent.slice(0, 1).toUpperCase()) : av}</span><div class="bwrap">${it.text ? `<div class="bubble">${richText(it.text, resolve)}</div>` : ''}${msgFiles(it.files, it.text)}${timeTag(it.ts)}</div></li>`);
+    else push(it.ts, `<li class="t-assistant"><span class="avatar"${it.agent ? ` title="${esc(it.agent)}"` : ''}>${it.agent ? esc(it.agent.slice(0, 1).toUpperCase()) : av}</span><div class="bwrap">${it.text ? `<div class="bubble">${listed(richText(it.text, resolve))}</div>` : ''}${msgFiles(it.files, it.text)}${timeTag(it.ts)}</div></li>`);
   }
   // Worker cards and check entries go in at their own time.
   const extra = [...workers.map((w) => ({ ts: w.started_at, html: workerCard(ref, w) })), ...checks];
@@ -1973,7 +2016,7 @@ export const chatSplit = (chatHtml) =>
 // message (bottom-anchored scroll), and the composer.
 export function taskDetail({ task, running, going = 0, options, queued, mayChange = null, held = [], later = [], items, labelling, error, retry = false, workers = [], checks = [], resolve = null, requestFiles = [], hasFiles = false, back = '/', top = null, chat = false, usage = null, slot = null, people = null, calls = '', shown = null, member = false }) {
   // A task a person works: its box writes on the task, not to the agent.
-  const toWho = people?.worker?.type === 'person' ? (people.isWorker ? `Write to ${people.owner?.label || 'the owner'}` : `Write to ${people.worker.name}`) : `Message ${names.assistant}`;
+  const toWho = people?.worker?.type === 'person' ? (people.isWorker ? `Write to ${people.owner?.label || 'the owner'}` : `Write to ${people.worker.name}`) : `Message ${names.assistant} about this task`;
   const threadList = threadHtml(items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles, ref: task.ref, workers, checks, resolve, going, calls });
   const queueList = queueHtml(queued, { running, resolve, held, mayChange });
   const laterList = laterHtml(later);
@@ -1988,13 +2031,14 @@ ${hasDrawer(task) ? `  <script${nonceAttr()}>try{var r=document.currentScript.pa
     <ol class="thread" data-part="queue">${queueList}</ol>
     <ol class="thread" data-part="outbox"></ol>
     <ol class="thread" data-part="later">${laterList}</ol>
+    ${chat ? `<p class="chat-empty">Nothing said here yet. Ask about ${chatSubject(task)}, or give it work to do.</p>` : ''}
   </div></div>
   <div class="jump-wrap"><button type="button" class="jump" hidden>Jump to latest ${I.chevron}</button></div>
   <div class="drawer-foot"><button type="button" class="drawer-close" data-drawer="close">${I.chevron}<span>Close</span></button><a class="drawer-reply" href="/t/${esc(task.ref)}#reply" data-reply>${I.chat}<span class="dr-box">Reply</span><span class="dr-q">Answer</span></a></div>
   <form class="composer" method="post" action="/t/${esc(task.ref)}/message">
     <div class="attach-list" data-viewer-scope hidden></div>
     <label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/t/${esc(task.ref)}/upload"></label>
-    <textarea name="text" rows="1" data-placeholder="${chat ? `Talk about ${chatSubject(task)}` : esc(toWho)}" placeholder="${chat ? `Talk about ${chatSubject(task)}` : qMode(task) ? qBoxText(task) : esc(toWho)}" aria-label="${esc(toWho)} about ${chat ? chatSubject(task) : 'this task'}"></textarea>
+    <textarea name="text" rows="1" data-placeholder="${chat ? `Talk about ${chatSubject(task)}` : esc(toWho)}" placeholder="${chat ? `Talk about ${chatSubject(task)}` : qMode(task) ? qBoxText(task) : esc(toWho)}" aria-label="${chat ? `Talk about ${chatSubject(task)}` : esc(toWho)}"></textarea>
     ${laterControl()}<button type="button" class="mic" aria-label="Record a voice note" title="Record a voice note">${I.mic}</button><button class="send" aria-label="Send">${I.send}</button>
   </form>
 </div>`;
@@ -2006,7 +2050,7 @@ const RUN_LABEL = { running: 'Running', done: 'Done', quiet: 'Quiet' };
 // A routine's week on its row: how often it actually woke the agent, and what came of it.
 function weekLine(w) {
   if (!w || !w.n) return '';
-  const bits = [`woke ${w.woke} of ${w.partial ? 'the last ' : ''}${w.n}`];
+  const bits = [w.partial ? `${w.woke} of its last ${w.n} runs did work` : w.woke ? `${plural(w.woke, 'run', 'runs')} this week` : `${plural(w.n, 'check', 'checks')} this week, nothing to do`];
   if (w.reported) bits.push(`${w.reported} reported`);
   if (w.failed) bits.push(`<span class="warn-t">${w.failed} failed</span>`);
   return `<span class="meta-t" title="${w.partial ? 'Its latest runs on record' : 'Last 7 days'}: runs that woke the agent (the rest were skipped by a quick check, free)">${bits.join(' · ')}</span>`;
@@ -2050,9 +2094,14 @@ const routinesHref = (slugs, status) => {
 };
 
 // Grouped by each routine's brand; the other tags show on the row. Tabs above filter by state.
-export function routinesPage({ groups, tags = [], active = [], status = 'active' }) {
+export function routinesPage({ groups, tags = [], active = [], status = 'active', head = '' }) {
   const cur = routineTab(status);
   const slugs = active.map((t) => t.slug);
+  if (head && active[0]) {
+    const own = groups.filter((g) => g.brand.slug === active[0].slug);
+    const shared = groups.filter((g) => g.brand.slug !== active[0].slug).flatMap((g) => g.types);
+    groups = [...own, ...(shared.length ? [{ brand: { slug: '', name: 'Shared with other workspaces' }, types: shared }] : [])];
+  }
   const keyed = groups.map((g) => ({ ...g, types: g.types.map((tt) => ({ tt, st: routineState(tt) })) }));
   const counts = { all: 0 };
   for (const g of keyed) for (const { st } of g.types) (counts.all++, (counts[st.tab] = (counts[st.tab] || 0) + 1));
@@ -2065,16 +2114,16 @@ export function routinesPage({ groups, tags = [], active = [], status = 'active'
     const body = shown.length ? routineGroups(shown, active) : `<p class="empty tab-empty">${active.length ? (k === 'all' ? 'No routines with these tags.' : 'None with these tags.') : empty}</p>`;
     return `<section class="tabpanel" role="tabpanel" id="rpanel-${k}" data-rpanel="${k}" aria-labelledby="rtab-${k}"${k === cur ? '' : ' hidden'}>${body}</section>`;
   }).join('');
-  return `<div class="widepage">${filterBar(active, '/routines')}<div class="head-row"><h1 class="headline">Routines</h1>${filterLink(tags, active, '/routines')}</div>${counts.all ? `<div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Routines by status" data-rtabs>${tabs}</nav></div>${panels}` : `<p class="empty">${active.length ? 'No routines with these tags.' : 'No routines yet.'}</p>`}</div>`;
+  return `<div class="widepage">${head || `${filterBar(active, '/routines')}<div class="head-row"><h1 class="headline">Routines</h1>${filterLink(tags, active, '/routines')}</div>`}${counts.all ? `<div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Routines by status" data-rtabs>${tabs}</nav></div>${panels}` : `<p class="empty">${active.length ? 'No routines with these tags.' : 'No routines yet.'}</p>`}</div>`;
 }
 
 function routineGroups(groups, active) {
   return groups
     .map(
       (g) =>
-        `<section class="sec"><h2 class="sec-h">${mono(g.brand.key)}${esc(g.brand.name)}</h2><div class="rows">${g.types
+        `<section class="sec"><h2 class="sec-h">${g.brand.key ? mono(g.brand.key) : ''}${esc(g.brand.name)}</h2><div class="rows">${g.types
           .map(({ tt, st }) => {
-            return `<a class="row" href="${esc(routineHref(tt))}"><span class="row-body"><span class="row-title">${esc(noRefs(tt.name))}</span><span class="row-meta">${st.key === 'active' && Date.parse(tt.next_run_at || '') ? `<span class="meta-t r-next" title="When it is next due to run">Next ${clock(Date.parse(tt.next_run_at))}</span>` : ''}${st.key === 'active' && tt.last_status === 'error' ? '<span class="meta-t warn-t">Last run failed</span>' : ''}${tt.last ? `<span class="meta-t" title="Last ran">${st.key === 'active' ? 'ran ' : ''}${when(tt.last)}</span>` : ''}${tt.agent_name ? `<span class="meta-t">${esc(tt.agent_name)}</span>` : ''}${tt.week_cost >= 0.005 ? `<span class="meta-t used" title="Used in the last 7 days, at API prices">${money(tt.week_cost)} this week</span>` : ''}${weekLine(tt.week_outcomes)}${wsMarks(tt.tags, { skip: g.brand.slug, hide: active.map((a) => a.slug) })}</span></span><span class="pill ${st.cls}"><i></i>${st.label}</span></a>`;
+            return `<a class="row" href="${esc(routineHref(tt))}"><span class="row-body"><span class="row-title">${esc(noRefs(tt.name))}</span><span class="row-meta">${st.key === 'active' && Date.parse(tt.next_run_at || '') ? `<span class="meta-t r-next" title="When it is next due to run">Next ${esc(comingWhen({ kind: 'routine', at: Date.parse(tt.next_run_at) }, Date.now()).replace(/^To/, 'to'))}</span>` : ''}${st.key === 'active' && tt.last_status === 'error' ? '<span class="meta-t warn-t">Last run failed</span>' : ''}${tt.last ? `<span class="meta-t" title="Last ran">${st.key === 'active' ? 'ran ' : ''}${when(tt.last)}</span>` : ''}${tt.agent_name ? `<span class="meta-t">${esc(tt.agent_name)}</span>` : ''}${tt.week_cost >= 0.005 ? `<span class="meta-t used" title="Used in the last 7 days, at API prices">${money(tt.week_cost)} this week</span>` : ''}${weekLine(tt.week_outcomes)}${wsMarks(tt.tags, { skip: g.brand.slug, hide: active.map((a) => a.slug) })}</span></span>${st.key === 'active' ? '' : `<span class="pill ${st.cls}"><i></i>${st.label}</span>`}</a>`;
           })
           .join('')}</div></section>`,
     )
@@ -2088,7 +2137,7 @@ function routineGroups(groups, active) {
 export function routineColumn({ type, runs = [], skips = [], tasks = [], usage = null, week = null, chat = false, nowMs = Date.now() }) {
   const st = routineState({ ...type, last: type.last_run_at });
   const meta = type.cron_job_id
-    ? [esc(type.schedule || ''), type.last_run_at ? `last run ${clock(Date.parse(type.last_run_at))}` : '', type.next_run_at ? `next ${clock(Date.parse(type.next_run_at))}` : ''].filter(Boolean).join(' · ')
+    ? [esc(scheduleOf(type)), type.last || type.last_run_at ? `last run ${clock(type.last || Date.parse(type.last_run_at))}` : '', type.next_run_at ? `next ${clock(Date.parse(type.next_run_at))}` : ''].filter(Boolean).join(' · ')
     : 'Repeating task';
   const used = usage && usage.tokens > 0
     ? `<p class="u-total"><b>${money(usage.cost)}</b> in the last 7 days · ${plural(usage.runs, 'session', 'sessions')} · ${tokens(usage.tokens)}${usage.accounts?.length ? `<span class="u-acct">${accountsLine(usage.accounts)}</span>` : ''}</p>`
@@ -2098,7 +2147,7 @@ export function routineColumn({ type, runs = [], skips = [], tasks = [], usage =
   const skipped = skips.length
     ? `<details class="fold r-skips"><summary>${plural(skips.length, 'quick check', 'quick checks')} found nothing new (no model use)${I.chevron}</summary><p class="r-skip-list">${skips.map((at) => esc(clock(at * 1000))).join(' · ')}</p></details>`
     : '';
-  return `<div class="routine-col"><div class="crumb"><a href="/routines">Routines</a></div>
+  return `<div class="routine-col"><div class="crumb">${type.brand?.slug ? `<a href="/w/${esc(type.brand.slug)}">${esc(type.brand.name)}</a><span>/</span><a href="/routines${tagQuery([type.brand.slug])}">Routines</a>` : '<a href="/routines">Routines</a>'}</div>
   <div class="title-row"><h1>${esc(noRefs(type.name))}</h1><span class="pill ${st.cls}"><i></i>${st.label}</span></div>
   ${pillsOf(type).length ? `<div class="tag-row">${tagPills(pillsOf(type), { link: true })}</div>` : ''}
   <p class="sub">${type.agent_name ? `${esc(type.agent_name)} · ` : ''}${meta}</p>
@@ -2107,7 +2156,7 @@ export function routineColumn({ type, runs = [], skips = [], tasks = [], usage =
   ${weekSummary(week)}
   ${type.last_status === 'error' && type.last_error ? `<p class="warn">Last run failed: ${esc(type.last_error)}</p>` : ''}
   ${chatRow}
-  ${tasks.length ? `<section class="sec"><h2 class="sec-h">Tasks</h2><div class="rows">${tasks.map((t) => taskRow(t, { pillShown: true }).replace(/ data-task="[^"]*"/, '')).join('')}</div></section>` : ''}
+  ${tasks.length ? `<section class="sec"><h2 class="sec-h">Tasks</h2><div class="rows">${tasks.map((t) => taskRow(t, { pillShown: true })).join('')}</div></section>` : ''}
   <section class="sec r-runs"><h2 class="sec-h">Runs</h2>${rows ? `<div class="rows">${rows}</div>` : `<p class="empty">${skips.length ? 'No run has woken the agent in the last 7 days.' : 'No runs yet.'}</p>`}${skipped}</section></div>`;
 }
 
@@ -2121,7 +2170,7 @@ function runTaskRow(r) {
   const quietLine = !own && (r.run_kind === 'quiet' || r.run_kind === 'skipped');
   const why = r.run_trigger && r.run_kind !== 'failed' ? `<span class="row-line r-why">Woke for: ${esc(String(r.run_trigger).slice(0, 140))}</span>` : '';
   const pillHtml = own ? pill(r.status) : `<span class="pill ${RUN_PILL[r.run_kind] || 'rs-done'}"><i></i>${RUN_PILL_LABEL[r.run_kind] || 'Finished'}</span>`;
-  return `<a class="row run-${esc(r.run_kind || 'done')}${r.updated_at > (r.seen_at || 0) ? ' unseen' : ''}" href="/t/${esc(r.ref)}"><span class="row-body"><span class="row-title">${r.updated_at > (r.seen_at || 0) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(clock(r.created_at))}${r.run_cost >= 0.005 ? `<span class="used" title="What this run used, at API prices"> · ${money(r.run_cost)}</span>` : ''}</span>${
+  return `<a class="row run-${esc(r.run_kind || 'done')}${r.updated_at > (r.seen_at || 0) ? ' unseen' : ''}" href="/t/${esc(r.ref)}" data-task="${esc(r.ref)}"><span class="row-body"><span class="row-title">${r.updated_at > (r.seen_at || 0) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(clock(r.created_at))}${r.run_cost >= 0.005 ? `<span class="used" title="What this run used, at API prices"> · ${money(r.run_cost)}</span>` : ''}</span>${
     line && !quietLine ? `<span class="row-line">${esc(plainText(line).slice(0, 200))}</span>` : ''
   }${why}${thumbStrip(r.thumbs || [])}</span>${pillHtml}</a>`;
 }
@@ -2129,7 +2178,7 @@ function runTaskRow(r) {
 // The header of a routine's chat.
 export function routineChatTop({ type }) {
   const next = Date.parse(type.next_run_at || '');
-  const sub = [type.agent_name, type.schedule, next ? `next ${clock(next)}` : ''].filter(Boolean).map(esc).join(' · ');
+  const sub = [type.agent_name, scheduleOf(type), next ? `next ${clock(next)}` : ''].filter(Boolean).map(esc).join(' · ');
   return `<div class="task-head"><a class="back" href="${esc(routineHref(type))}" aria-label="Back to the routine">${I.back}</a><nav class="crumb"><a href="/routines">Routines</a><span>/</span><a href="${esc(routineHref(type))}">${esc(noRefs(type.name))}</a></nav></div>
   <div class="title-row"><h1 title="${esc(noRefs(type.name))}">Chat: ${esc(noRefs(type.name))}</h1></div>
   ${sub ? `<p class="sub r-chat-sub">${sub}</p>` : ''}`;
@@ -3024,6 +3073,7 @@ export const shortLabel = (s) => {
   const t = String(s || '').replace(/\b[A-Z]{2,5}-\d+\b:?\s*/g, '').replace(/([(,])\s*,/g, '$1').replace(/\(\s+/g, '(').replace(/[\s,]+\)/g, ')').replace(/\s*\(\)/g, '').replace(/[\s,]+$/, '').replace(/\s{2,}/g, ' ').trim() || String(s || '');
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
+const scheduleOf = (tt) => scheduleWords(tt.schedule, Date.parse(tt.next_run_at || '') ? hmOf(Date.parse(tt.next_run_at)) : '');
 const comingHref = (it) => (it.kind === 'routine' ? esc(routineHref({ id: it.typeId, link_code: it.typeCode, name: it.label })) : `/projects/${esc(it.project.slug)}`);
 const comingRow = (it, nowMs, { withProject = true } = {}) =>
   `<a class="row ov-c" href="${comingHref(it)}"><span class="ov-when">${comingWhenHtml(it, nowMs)}</span><span class="row-body"><span class="row-title">${esc(shortLabel(it.label))}</span>${
@@ -3039,13 +3089,16 @@ function stateLine(p) {
   return bits.length ? bits.join(' · ') : 'Nothing open';
 }
 
-const needsPill = (n) => (n ? `<span class="ov-needs">${I.alert}<span>${n} needs you</span></span>` : '');
+const needsPill = (n) => (n ? `<span class="ov-needs">${I.alert}<span>${n} ${n === 1 ? 'needs' : 'need'} you</span></span>` : '');
 
+const isQuiet = (p) => !p.state && !p.open && !p.routines && !p.needs && !p.coming?.length && p.status !== 'review';
 export function projectRow(p, { selected = '', nowMs = Date.now() } = {}) {
-  const kind = projectKind(p, nowMs);
+  const kind = p.ongoing ? '' : projectKind(p, nowMs);
   const next = p.coming?.[0];
+  // Nothing going on in it: one short line, so the ones with work stand out.
+  const quiet = isQuiet(p);
   const foot = [next ? `<span class="ov-next">${esc(comingWhen(next, nowMs))} · ${esc(shortLabel(next.label))}</span>` : '', needsPill(p.needs)].filter(Boolean).join('');
-  return `<a class="row ov-p${selected === p.slug ? ' sel' : ''}${p.status === 'review' ? ' ov-review' : ''}" href="/projects/${esc(p.slug)}" data-project="${esc(p.slug)}"${p.id && p.name !== 'Other' ? ` data-m="project:${p.id}"` : ''}><span class="row-body"><span class="ov-top"><span class="row-title">${esc(p.name)}</span>${
+  return `<a class="row ov-p${quiet ? ' ov-quiet' : ''}${selected === p.slug ? ' sel' : ''}${p.status === 'review' ? ' ov-review' : ''}" href="/projects/${esc(p.slug)}" data-project="${esc(p.slug)}"${p.id && p.name !== 'Other' ? ` data-m="project:${p.id}"` : ''}><span class="row-body"><span class="ov-top"><span class="row-title">${esc(p.name)}</span>${p.state && p.open ? `<span class="sec-n">${plural(p.open, 'open task', 'open tasks')}</span>` : ''}${
     kind ? `<span class="ov-kind">${esc(kind)}</span>` : ''
   }</span><span class="row-line">${esc(plainText(stateLine(p)))}</span>${foot ? `<span class="ov-foot">${foot}</span>` : ''}</span></a>`;
 }
@@ -3106,7 +3159,7 @@ const goalNow = (g, nowMs) => {
     return ` <span class="g-now">${g.current == null ? 'Not measured yet' : `${full(g.current)} now`}, ${line}${off}${asOf(g, nowMs)}</span>`;
   }
   if (g.current == null) return ` <span class="g-now">Not measured yet · target ${full(g.target)}${g.baseline != null ? ` from ${bare(g.baseline)}` : ''}</span>`;
-  return ` <span class="g-now">${pctU ? `${bare(g.current)} now, target ${full(g.target)}` : `${bare(g.current)} of ${full(g.target)}`}${g.baseline != null && g.baseline !== 0 && g.baseline !== g.current ? ` (from ${bare(g.baseline)})` : ''}${asOf(g, nowMs)}</span>`;
+  return ` <span class="g-now">${pctU || (g.baseline != null && g.target < g.baseline) ? `${bare(g.current)} now, target ${full(g.target)}` : `${bare(g.current)} of ${full(g.target)}`}${g.baseline != null && g.baseline !== 0 && g.baseline !== g.current ? ` (from ${bare(g.baseline)})` : ''}${asOf(g, nowMs)}</span>`;
 };
 const dueText = (g, nowMs) => (g.due_on ? `by ${localeDate(`${g.due_on}T12:00:00Z`, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', ...(g.due_on.slice(0, 4) === localeDate(nowMs, 'en-CA', { timeZone: appClock.zone }).slice(0, 4) ? {} : { year: 'numeric' }) })}` : '');
 // "14 Dec" (with the year when it isn't this year's) on the install's clock.
@@ -3123,6 +3176,8 @@ const goalWon = (g, nowMs) => {
   return `<span class="goal-hit">${I.check}${met ? 'Met' : 'Hit'}${at ? ` ${esc(dayMon(at, nowMs))}` : ''}</span>`;
 };
 const GOAL_STATES = { 'on track': 'On track', behind: 'Behind', missed: 'Missed' };
+// A rate (a percentage) now further from its target than where it started: 0% would read as not begun.
+const slid = (g) => /^(percent|%)$/i.test(g.unit || '') && g.current != null && g.baseline != null && g.target != null && (g.target > g.baseline ? g.current < g.baseline : g.current > g.baseline);
 function goalRowHtml(g, nowMs) {
   const won = g.hit || g.status === 'met';
   const line = !won && (g.aim === 'stay_above' || g.aim === 'stay_below');
@@ -3131,7 +3186,7 @@ function goalRowHtml(g, nowMs) {
   const now = goalNow(g, nowMs).trim();
   // A goal already won needs no work behind it, so only a live one is flagged for having none.
   const meta = [now || (g.target == null ? '<span>No target set</span>' : ''), dueText(g, nowMs) && !won ? `<span>${esc(dueText(g, nowMs))}</span>` : '', won ? (work ? `<span>${work}</span>` : '') : `<span class="${work ? '' : 'g-nowork'}">${work || 'No work linked'}</span>`];
-  return `<div class="goal${won ? ' is-hit' : ''}" data-goal="${g.id}"><div class="goal-top"><span class="goal-t">${esc(g.title)}</span>${won ? goalWon(g, nowMs) : line ? (g.state ? `<span class="goal-state${g.state === 'on track' ? '' : ' behind'}">${GOAL_STATES[g.state]}</span>` : '') : g.progress != null ? `<span class="goal-pct${pct === 0 ? ' zero' : ''}">${pct}%</span>` : ''}</div>${
+  return `<div class="goal${won ? ' is-hit' : ''}" data-goal="${g.id}"><div class="goal-top"><span class="goal-t">${esc(g.title)}</span>${won ? goalWon(g, nowMs) : line ? (g.state ? `<span class="goal-state${g.state === 'on track' ? '' : ' behind'}">${GOAL_STATES[g.state]}</span>` : '') : slid(g) ? `<span class="goal-down">Slipped from ${gnum(g.baseline)}%</span>` : g.progress != null ? `<span class="goal-pct${pct === 0 ? ' zero' : ''}">${pct}%</span>` : ''}</div>${
     pct != null ? `<div class="goal-bar"><i style="width:${pct}%"></i></div>` : ''
   }<div class="goal-meta">${meta.filter(Boolean).join('')}</div></div>`;
 }
@@ -3167,27 +3222,44 @@ export function planHtml(s, { nowMs = Date.now(), unlinked = null, met = [] } = 
 // line to hold that isn't being held (those have no way to go, so they are not in the average).
 export function goalsGlance(s, met = []) {
   const q = (s?.goals || []).filter((g) => g.horizon === 'quarter');
-  const hit = q.filter((g) => g.hit).length + met.filter((g) => g.horizon === 'quarter').length;
-  const hitText = hit ? `<span class="ws-hit">${I.check}${hit} hit</span>` : '';
-  if (!q.length) return hit ? `<span class="ws-goals"><span class="ws-goals-row">${hitText}</span></span>` : '';
-  const known = q.filter((g) => g.progress != null);
-  const pct = known.length ? Math.round((known.reduce((n, g) => n + g.progress, 0) / known.length) * 100) : null;
+  const won = met.filter((g) => g.horizon === 'quarter').length;
+  const hit = q.filter((g) => g.hit).length + won;
+  const total = q.length + won;
+  if (!total) return '';
   const behind = q.filter((g) => g.state === 'behind' || g.state === 'missed').length;
-  const behindText = behind ? `<span class="ws-behind">${behind} behind</span>` : '';
-  const line = `<span>${plural(q.length, 'goal this quarter', 'goals this quarter')}${pct != null ? ` · ${pct}% of the way` : ''}</span>`;
-  return `<span class="ws-goals">${hit || behind ? `<span class="ws-goals-row">${line}${hitText}${behindText}</span>` : line}${pct != null ? `<span class="goal-bar"><i style="width:${pct}%"></i></span>` : ''}</span>`;
+  // The bar and the words count the same goals: one that is hit is all the way there.
+  const known = q.filter((g) => g.hit || g.progress != null);
+  const pct = known.length + won ? Math.round(((known.reduce((n, g) => n + (g.hit ? 1 : g.progress), 0) + won) / (known.length + won)) * 100) : null;
+  const line = `<span>${hit ? `${hit} of ${plural(total, 'goal', 'goals')} hit this quarter` : plural(total, 'goal this quarter', 'goals this quarter')}${pct != null ? ` · ${pct}% of the way` : ''}</span>`;
+  return `<span class="ws-goals">${behind ? `<span class="ws-goals-row">${line}<span class="ws-behind">${behind} behind</span></span>` : line}${pct != null ? `<span class="goal-bar"><i style="width:${pct}%"></i></span>` : ''}</span>`;
 }
 
 export const COMING_SHOWN = 5;
-// Task rows in a chat header open the task page itself (not the desktop pane, whose list is the Inbox).
-const pageRow = (t, opts) => taskRow(t, opts).replace(/ data-task="[^"]*"/, '');
 
-// The header of a project's chat: the project at a glance (title, kind, its state, and one line of
-// what it holds), with the detail (what it is for, dates, what needs the owner, tasks, routines,
-// finished work) one tap away, so the conversation keeps the room.
-export function projectChatTop({ p, open = [], done = [], routines = [], processes = [], strategy = null, addTo = null, fresh = false, placeOf = () => null, lineRoutines = [], lineTasks = [], nowMs = Date.now() }) {
+// Every workspace and project opens on the same frame: the way up, its name, its views as tabs (a
+// workspace), then its content from the top. The tabs stay put on its Tasks, Processes and Routines.
+const placeTab = ([key, label, href, n = 0], on) =>
+  `<a class="tab place-tab${key === 'chat' ? ' tab-chat' : ''}" href="${esc(href)}"${key === on ? ' aria-current="page"' : ''}>${esc(label)}${n ? ` <span class="tab-n">${n}</span>` : ''}</a>`;
+const placeHead = ({ crumb, icon = '', name, title = '', menu = '', extra = '', tabs = [], on = '', label = name }) =>
+  `<header class="place-head"><nav class="crumb" aria-label="Where this is">${crumb}</nav><div class="ws-headline"><h1 class="headline ws-head"${title}>${icon}<span class="mi-name">${esc(name)}</span></h1>${extra}${menu}</div>${tabs.length ? `<nav class="tabs place-tabs" aria-label="${esc(label)}">${tabs.map((t) => placeTab(t, on)).join('')}</nav>` : ''}</header>`;
+
+// w: { slug, name, key, id, group, open }. on: summary, tasks, processes, routines or chat.
+export function workspaceHead(w, on = 'summary') {
+  const q = w.group ? '' : tagQuery([w.slug]);
+  return placeHead({
+    crumb: '<a href="/overview">Overview</a>',
+    icon: wsIcon(w),
+    name: w.name,
+    menu: w.group ? '' : moreButton(`workspace:${w.id}`, w.name, 'big'),
+    on,
+    tabs: [['summary', 'Summary', wsHref(w)], ['tasks', 'Tasks', `/${q}`, w.open], ['processes', 'Processes', `/processes${q}`], ['routines', 'Routines', `/routines${q}`], ['chat', 'Chat', wsHref(w, true)]],
+  });
+}
+
+// A project's own page: where it stands, what needs the owner, its tasks, dates, routines and finished
+// work, from the top. Its chat sits beside it on a computer, a tab away on a phone.
+export function projectColumn({ p, open = [], done = [], routines = [], processes = [], strategy = null, addTo = null, placeOf = () => null, lineRoutines = [], lineTasks = [], nowMs = Date.now() }) {
   const kind = projectKind(p, nowMs);
-  const brandLink = p.brand_slug ? `<a href="/w/${esc(p.brand_slug)}">${esc(p.brand_name)}</a>` : `<span>${esc(p.brand_name)}</span>`;
   const review =
     p.status === 'review'
       ? `<div class="decide-box k-review"><section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Project ready for your review</span></p>${p.result ? `<div class="decide-sum">${richText(p.result)}</div>` : ''}</section><form class="answer approve" method="post" action="/projects/${esc(p.slug)}/approve"><button class="btn primary" name="approve" value="1">${I.check}<span>Approve</span></button><button class="btn secondary" name="reopen" value="1" formaction="/projects/${esc(p.slug)}/reopen">Not finished</button></form></div>`
@@ -3198,41 +3270,57 @@ export function projectChatTop({ p, open = [], done = [], routines = [], process
   // Tasks waiting in line for a run slot go below the rest, in the order they will start.
   // A Done task waiting in line goes there too, so no place in it goes unshown.
   const queued = [...open.filter((t) => !needs.includes(t) && placeOf(t)), ...lineTasks.filter((t) => placeOf(t) && !open.some((o) => o.id === t.id))].sort((a, b) => placeOf(a).position - placeOf(b).position);
-  const others = open.filter((t) => !needs.includes(t) && !queued.includes(t));
+  // One that picks up by itself on a date is under Upcoming, as on the Tasks tabs.
+  const later = open.filter((t) => t.parked?.next && !queued.includes(t)).sort((a, b) => a.parked.next - b.parked.next);
+  const others = open.filter((t) => !needs.includes(t) && !queued.includes(t) && !later.includes(t));
   // This project's routine runs waiting in the line are open tasks like any other.
   const mine = lineRoutines.filter((w) => routines.some((tt) => tt.id === w.routine?.typeId));
-  const openCount = open.length + queued.filter((t) => !open.includes(t)).length + mine.length;
-  const sec = (title, body, cls = '') => (body ? `<section class="sec${cls ? ` ${cls}` : ''}"><h2 class="sec-h">${title}</h2>${body}</section>` : '');
+  const n = (list) => (list.length ? ` <span class="sec-n">${list.length}</span>` : '');
+  const sec = (title, body, cls = '') => (body ? `<section class="sec ov-sec${cls ? ` ${cls}` : ''}"><h2 class="sec-h">${title}</h2>${body}</section>` : '');
   const rows = (list) => (list.length ? `<div class="rows">${list.join('')}</div>` : '');
   const routineRow = (tt) => {
     const next = Date.parse(tt.next_run_at || '');
-    return `<a class="row" href="${esc(routineHref(tt))}"><span class="row-body"><span class="row-title">${esc(shortLabel(tt.name))}</span>${tt.schedule ? `<span class="row-meta"><span class="meta-t">${esc(tt.schedule)}</span></span>` : ''}</span>${next ? `<span class="ov-when">Next ${esc(comingWhen({ kind: 'routine', at: next }, nowMs))}</span>` : ''}</a>`;
+    return `<a class="row" href="${esc(routineHref(tt))}"><span class="row-body"><span class="row-title">${esc(shortLabel(tt.name))}</span><span class="row-meta">${next ? `<span class="meta-t r-next">Next ${esc(comingWhen({ kind: 'routine', at: next }, nowMs).replace(/^To/, 'to'))}</span>` : ''}${tt.schedule ? `<span class="meta-t">${esc(scheduleOf(tt))}</span>` : ''}</span></span></a>`;
   };
-  const next = p.coming?.[0];
-  const glance = [
-    plural(openCount, 'open task', 'open tasks'),
-    needs.length ? `<b class="g-needs">${needs.length} need${needs.length === 1 ? 's' : ''} you</b>` : '',
-    next ? `Next: ${esc(comingWhen(next, nowMs))} · ${esc(shortLabel(next.label))}` : '',
-  ].filter(Boolean).join(' · ');
-  const detail = [
-    p.purpose ? `<p class="proj-purpose">${richText(p.purpose)}</p>` : '',
-    strategy ? `<div class="proj-strat">${strategyBox(strategy, { label: `${p.brand_name} strategy`, open: true })}</div>` : '',
-    sec('Coming up', rows(p.coming.map((it) => comingRow(it, nowMs, { withProject: false })))),
-    sec(`${I.alert}Needs you`, rows(needs.map((t) => pageRow(t, { pillShown: true }))), 'proj-needs'),
-    sec(`Open tasks${others.length ? ` (${others.length})` : ''}`, `${addTo ? addTaskRow(p, addTo) : ''}${rows(others.map((t) => pageRow(t, { pillShown: true })))}`),
-    (() => {
-      // This project's routine runs waiting in the line go among its tasks at their place.
-      const items = [...queued.map((t) => ({ position: placeOf(t).position, html: pageRow(t, { place: placeOf(t) }) })), ...mine.map((w) => ({ position: w.position, html: routineLineRow(w) }))].sort((a, b) => a.position - b.position);
-      return sec(`In line (${items.length})`, items.length ? `<div class="rows line-rows">${items.map((x) => x.html).join('')}</div>` : '', 'proj-line');
-    })(),
-    sec('Processes', rows(processes.map(processRow))),
-    sec('Routines', rows(routines.map(routineRow))),
-    sec(`${I.done}Finished recently`, rows(done.map((t) => pageRow(t, {}))), 'done-sec'),
+  const line = () => {
+    // This project's routine runs waiting in the line go among its tasks at their place.
+    const items = [...queued.map((t) => ({ position: placeOf(t).position, html: taskRow(t, { place: placeOf(t) }) })), ...mine.map((w) => ({ position: w.position, html: routineLineRow(w) }))].sort((a, b) => a.position - b.position);
+    return sec(`In line${n(items)}`, items.length ? `<div class="rows line-rows">${items.map((x) => x.html).join('')}</div>` : '', 'proj-line');
+  };
+  const nothing = !needs.length && !others.length && !queued.length && !mine.length;
+  const work = [
+    sec(`${I.alert}Needs you${n(needs)}`, rows(needs.map((t) => taskRow(t, { pillShown: true }))), 'proj-needs'),
+    sec(`Open tasks${n(others)}`, `${addTo ? addTaskRow(p, addTo) : ''}${rows(others.map((t) => taskRow(t, { pillShown: true })))}${nothing ? '<p class="empty">No open tasks.</p>' : ''}`),
+    line(),
+    sec(`Upcoming${n(later)}`, rows(later.map((t) => taskRow(t, { pillShown: true })))),
   ].join('');
-  return `<div class="task-head"><a class="back" href="${p.brand_slug ? `/w/${esc(p.brand_slug)}` : '/overview'}" aria-label="Back to ${esc(p.brand_name)}">${I.back}</a><nav class="crumb"><a href="/overview">Overview</a><span>/</span>${brandLink}</nav></div>
-  <div class="title-row"><h1 title="${esc(p.name)}"${p.name === 'Other' ? '' : ` data-title="project:${p.id}"`}>${esc(p.name)}</h1>${kind ? `<span class="ov-kind big">${esc(kind)}</span>` : ''}${p.name === 'Other' ? '' : moreButton(`project:${p.id}`, p.name, 'big')}</div>
-  ${review}
-  <details class="know k-chat"${fresh ? ' open' : ''}><summary><span class="know-line"><span class="g-state">${esc(p.state || 'No state written yet')}</span><span class="g-line">${glance}</span></span>${I.chevron}</summary><div class="know-full proj-flow">${detail || '<p class="empty">Nothing in this project yet.</p>'}</div></details>`;
+  const finished = sec('Finished recently', rows(done.map((t) => taskRow(t, {}))), 'done-sec');
+  const side = [
+    sec('Coming up', rows((p.coming || []).map((it) => comingRow(it, nowMs, { withProject: false })))),
+    sec(`Routines${n(routines)}`, rows(routines.map(routineRow))),
+    sec('Processes', rows(processes.map(processRow))),
+    strategy && p.brand_slug ? `<p class="sec-links"><a href="/w/${esc(p.brand_slug)}">${esc(p.brand_name)} goals and strategy</a></p>` : '',
+  ].join('');
+  const about = `${p.state ? `<div class="proj-state">${richText(p.state)}${p.state_at ? ` <span class="sec-n">Updated ${esc(dayMon(p.state_at, nowMs))}</span>` : ''}</div>` : ''}${p.purpose ? `<p class="proj-purpose">${richText(p.purpose)}</p>` : ''}`;
+  const crumb = `<a href="/overview">Overview</a><span>/</span>${p.brand_slug ? `<a href="/w/${esc(p.brand_slug)}">${esc(p.brand_name)}</a>` : `<span>${esc(p.brand_name)}</span>`}`;
+  const head = placeHead({
+    crumb,
+    name: p.name,
+    title: p.name === 'Other' ? '' : ` data-title="project:${p.id}"`,
+    extra: p.ongoing || !kind ? '' : `<span class="ov-kind big">${esc(kind)}</span>`,
+    menu: p.name === 'Other' ? '' : moreButton(`project:${p.id}`, p.name, 'big'),
+    on: 'summary',
+    tabs: [['summary', 'Summary', `/projects/${p.slug}`], ['chat', 'Chat', `/projects/${p.slug}/chat`]],
+  }).replace('class="tabs place-tabs"', 'class="tabs place-tabs phone-only"');
+  return `<div class="overview place project">${head}${review}${about ? `<div class="proj-about">${about}</div>` : ''}<div class="place-cols"><div class="pl-main">${work}</div><div class="pl-side">${side}</div><div class="pl-more">${finished}</div></div></div>`;
+}
+
+// The header of a project's or workspace's chat: whose chat it is, with the way to its page.
+const chatHead = ({ href, name, title, sub = '' }) =>
+  `<div class="task-head"><a class="back" href="${href}" aria-label="Back to ${esc(name)}">${I.back}</a><nav class="crumb"><a href="${href}">${esc(name)}</a></nav></div>
+  <div class="title-row"><h1>${esc(title)}</h1></div>${sub ? `<p class="ws-glance">${sub}</p>` : ''}`;
+export function projectChatTop({ p, needs = 0 }) {
+  return chatHead({ href: `/projects/${esc(p.slug)}`, name: p.name, title: `${p.name} chat`, sub: [plural(p.open || 0, 'open task', 'open tasks'), needs ? `<b class="g-needs">${needs} need${needs === 1 ? 's' : ''} you</b>` : ''].filter(Boolean).join(' · ') });
 }
 
 // --- Dashboard and workspaces -----------------------------------------------------------
@@ -3306,13 +3394,12 @@ export function dashboardHtml(d) {
   const c = d.counts;
   const needs = c.needs_you + (d.urgent || 0);
   const tiles = [
-    dashTile({ label: 'Needs you', n: needs, href: '/?tab=needs_you', cls: needs ? 't-amber' : '' }),
-    dashTile({ label: 'Ready for review', n: c.review, href: '/?tab=review', cls: c.review ? 't-cyan' : '' }),
-    dashTile({ label: 'Working', n: c.working, href: '/?tab=working' }),
+    dashTile({ label: 'Needs you', n: needs + c.review, href: '/?tab=needs_you', cls: needs + c.review ? 't-amber' : '', sub: c.review ? `${c.review} ready for review` : '' }),
+    dashTile({ label: 'Working', n: d.working ?? c.working, href: '/?tab=working', sub: d.inLine ? `${d.inLine} waiting in line` : '' }),
     dashTile({ label: 'Done this week', n: d.doneWeek ?? 0, href: '/?tab=done', cls: 't-done' }),
     dashTile({ label: 'Waiting', n: c.waiting, href: '/?tab=waiting', sub: d.overdue ? `<span class="warn-t">${d.overdue} past give-up</span>` : '' }),
     dashTile({ label: 'Failed runs today', n: d.failed.length, href: d.failed.length === 1 ? routineHref(d.failed[0]) : '/routines', cls: d.failed.length ? 't-red' : '', sub: d.failed[0] ? esc(shortLabel(d.failed[0].name)) + (d.failed.length > 1 ? ` and ${d.failed.length - 1} more` : '') : '' }),
-    dashTile({ label: 'Claude pool left', n: left == null ? '–' : `${left}%`, href: '/usage', cls: left != null && left < 20 ? 't-red' : '', sub: 'This week' }),
+    left == null ? '' : dashTile({ label: 'Claude left this week', n: `${left}%`, href: '/usage', cls: left < 20 ? 't-red' : '' }),
   ].join('');
   const review = d.review.length
     ? `<section class="sec dash-sec"><h2 class="sec-h">${I.done}Projects ready for your review</h2><div class="rows">${d.review.map((p) => projectRow(p, { nowMs })).join('')}</div></section>`
@@ -3325,13 +3412,18 @@ export function dashboardHtml(d) {
   return `<div class="dash"><h1 class="headline">Overview</h1><nav class="dash-tiles" aria-label="Where the work stands">${tiles}</nav>${review}${cards}${winsHtml(d.wins || [], nowMs)}<div class="dash-two">${coming}${gaps}</div></div>`;
 }
 
-// A workspace's own page (the list column): its strategy, then what it holds.
+// A workspace's own page: what is in it first (projects, dates), its goals and strategy beside them.
 export function workspaceColumn(w, { selected = '' } = {}) {
   const nowMs = Date.now();
-  const q = w.group ? '' : tagQuery([w.slug]);
-  const tabs = `<nav class="ws-tabs" aria-label="${esc(w.name)}"><a class="on" href="${wsHref(w)}" aria-current="page">Summary</a><a href="/${q}">Tasks${w.open ? ` <span class="ws-tab-n">${w.open}</span>` : ''}</a><a href="/processes${q}">Processes</a><a href="/routines${q}">Routines</a></nav>`;
-  const chat = `<a class="ov-chat${selected === 'chat' ? ' sel' : ''}" href="${wsHref(w, true)}" data-project="chat"><span class="ov-chat-ic">${I.chat}</span><span class="ov-chat-b"><b>${w.group ? 'Group chat' : `${esc(w.name)} chat`}</b></span>${I.chevron}</a>`;
-  const strat = `<section class="sec ov-sec ws-strat">${w.strategy ? planHtml(w.strategy, { nowMs, unlinked: w.unlinked, met: w.met || [] }) : `<h2 class="sec-h">${I.target}Strategy</h2><p class="empty">No strategy written yet.</p>`}</section>`;
+  // The projects with something going on; the rest fold to one line (each is still in the sidebar).
+  const projectList = (list) => {
+    if (!list.length) return '<p class="empty">No projects yet.</p>';
+    const rows = (l) => `<div class="rows">${l.map((p) => projectRow(p, { selected, nowMs })).join('')}</div>`;
+    const idle = list.filter(isQuiet);
+    if (idle.length < 3 || idle.length === list.length) return rows(list);
+    return `${rows(list.filter((p) => !idle.includes(p)))}<details class="ov-all ov-idle"><summary>${idle.length} quiet projects${I.chevron}</summary>${rows(idle)}</details>`;
+  };
+  const strat = `<section class="sec ov-sec ws-strat">${w.strategy ? planHtml(w.strategy, { nowMs, unlinked: w.unlinked, met: w.met || [] }) : '<h2 class="sec-h">Strategy</h2><p class="empty">No strategy written yet.</p>'}</section>`;
   const review = w.review?.length ? `<section class="sec ov-sec"><h2 class="sec-h">${I.done}Ready for your review</h2><div class="rows">${w.review.map((p) => projectRow(p, { selected, nowMs })).join('')}</div></section>` : '';
   const shown = w.coming.slice(0, COMING_SHOWN);
   const rest = w.coming.slice(COMING_SHOWN);
@@ -3340,22 +3432,16 @@ export function workspaceColumn(w, { selected = '' } = {}) {
     : '';
   const body = w.group
     ? `<section class="sec ov-sec"><h2 class="sec-h">Workspaces</h2><div class="rows">${w.workspaces.map((x) => `<a class="row ws-row" href="${wsHref(x)}"><span class="ws-row-ic">${wsIcon(x)}</span><span class="row-body"><span class="row-title">${esc(x.name)}</span><span class="row-line">${esc(wsLine(x) || 'No strategy written yet')}</span></span>${needsPill(x.needs)}</a>`).join('')}</div></section>`
-    : `<section class="sec ov-sec"><h2 class="sec-h mi-h">Projects${addButton('project', `New project in ${w.name}`, w.id)}</h2>${w.projects.length ? `<div class="rows">${w.projects.map((p) => projectRow(p, { selected, nowMs })).join('')}</div>` : '<p class="empty">No projects yet.</p>'}</section>`;
+    : `<section class="sec ov-sec"><h2 class="sec-h mi-h">Projects${addButton('project', `New project in ${w.name}`, w.id)}</h2>${projectList(w.projects)}</section>`;
   const gaps = w.gaps?.length ? `<section class="sec ov-sec"><h2 class="sec-h">Process gaps</h2><div class="rows">${w.gaps.map(gapRow).join('')}</div></section>` : '';
   const finished = w.finished?.length ? `<details class="fold ov-fin"><summary>Finished (${w.finished.length})${I.chevron}</summary><div class="rows">${w.finished.map((p) => projectRow(p, { selected, nowMs })).join('')}</div></details>` : '';
-  return `<div class="overview workspace" data-ws="${esc(w.slug)}"><nav class="crumb"><a href="/overview">Overview</a></nav>${w.group ? `<h1 class="headline ws-head">${wsIcon(w)}<span>${esc(w.name)}</span></h1>` : `<div class="ws-headline"><h1 class="headline ws-head">${wsIcon(w)}<span class="mi-name">${esc(w.name)}</span></h1>${moreButton(`workspace:${w.id}`, w.name, 'big')}</div>`}${tabs}${chat}${strat}${review}${coming}${body}${gaps}${finished}</div>`;
+  return `<div class="overview place workspace" data-ws="${esc(w.slug)}">${workspaceHead(w, 'summary')}<div class="place-cols"><div>${review}${body}${finished}</div><div>${strat}${coming}${gaps}</div></div></div>`;
 }
 
 // The header of a workspace's chat: the workspace at a glance.
-export function workspaceChatTop({ w, nowMs = Date.now() }) {
-  const glance = [
-    plural(w.open, 'open task', 'open tasks'),
-    w.needs ? `<b class="g-needs">${w.needs} need${w.needs === 1 ? 's' : ''} you</b>` : '',
-    w.next ? `Next: ${esc(comingWhen(w.next, nowMs))} · ${esc(shortLabel(w.next.label))}` : '',
-  ].filter(Boolean).join(' · ');
-  return `<div class="task-head"><a class="back" href="${wsHref(w)}" aria-label="Back to ${esc(w.name)}">${I.back}</a><nav class="crumb"><a href="/overview">Overview</a><span>/</span><a href="${wsHref(w)}">${esc(w.name)}</a></nav></div>
-  <div class="title-row"><h1>${w.group ? 'Group chat' : `${esc(w.name)} chat`}</h1></div>
-  <p class="ws-glance">${glance}</p>`;
+export function workspaceChatTop({ w }) {
+  const sub = [plural(w.open, 'open task', 'open tasks'), w.needs ? `<b class="g-needs">${w.needs} need${w.needs === 1 ? 's' : ''} you</b>` : ''].filter(Boolean).join(' · ');
+  return chatHead({ href: wsHref(w), name: w.name, title: w.group ? 'Group chat' : `${w.name} chat`, sub });
 }
 
 // --- Processes ---------------------------------------------------------------------------
@@ -3434,14 +3520,14 @@ const processesHref = (slugs, tab) => {
 
 // The Processes page: the systems map (pillars > functions > processes), the gaps, and the work in
 // no process.
-export function processesPage({ map, tags = [], active = [], tab = 'map' }) {
-  const cur = processTab(tab);
+export function processesPage({ map, tags = [], active = [], tab = 'map', head = '' }) {
+  const cur = head && processTab(tab) === 'business' ? 'map' : processTab(tab);
   const slugs = active.map((t) => t.slug);
   const top = map.pillars.flatMap((pl) => pl.functions.flatMap((f) => f.processes));
   const withGaps = map.all.filter((p) => p.gaps && !p.subs.length);
   const loose = map.looseGroups.flatMap((g) => g.orphans.filter((o) => o.kind === 'recurring'));
   const counts = { map: top.length, business: map.byProject.reduce((n, b) => n + b.projects.length, 0), gaps: top.reduce((n, p) => n + p.gaps, 0), loose: loose.length };
-  const tabs = PROCESS_TABS.map(([k, label]) => {
+  const tabs = PROCESS_TABS.filter(([k]) => !head || k !== 'business').map(([k, label]) => {
     const n = counts[k] || 0;
     return `<a class="tab tab-p${k}${n ? '' : ' zero'}" role="tab" href="${processesHref(slugs, k)}" data-rtab="${k}" id="ptab-${k}" aria-controls="ppanel-${k}" aria-selected="${k === cur}"${k === cur ? '' : ' tabindex="-1"'}><span class="tab-l" data-l="${esc(label)}">${esc(label)}</span><span class="tab-n">${n}</span></a>`;
   }).join('');
@@ -3495,7 +3581,7 @@ export function processesPage({ map, tags = [], active = [], tab = 'map' }) {
     const groups = map.looseGroups
       .map((g) => {
         const rec = kinds(g, 'recurring');
-        return `<section class="sec"><h2 class="sec-h">${mono(g.brand.key)}${esc(g.brand.name)}</h2>${rec.length ? `<div class="rows">${rec.map(looseRow).join('')}</div>` : ''}${fold('Follow-ups of a task', kinds(g, 'followup'))}${fold('One-off checks', kinds(g, 'once'))}${fold('Paused', kinds(g, 'paused'))}</section>`;
+        return `<section class="sec"><h2 class="sec-h">${g.brand.key ? mono(g.brand.key) : ''}${esc(g.brand.name)}</h2>${rec.length ? `<div class="rows">${rec.map(looseRow).join('')}</div>` : ''}${fold('Follow-ups of a task', kinds(g, 'followup'))}${fold('One-off checks', kinds(g, 'once'))}${fold('Paused', kinds(g, 'paused'))}</section>`;
       })
       .join('');
     return none + groups || '<p class="empty tab-empty">Everything is in a process.</p>';
@@ -3508,7 +3594,7 @@ export function processesPage({ map, tags = [], active = [], tab = 'map' }) {
   ]
     .map(([k, body]) => `<section class="tabpanel" role="tabpanel" id="ppanel-${k}" data-rpanel="${k}" aria-labelledby="ptab-${k}"${k === cur ? '' : ' hidden'}>${body()}</section>`)
     .join('');
-  return `<div class="widepage processes">${filterBar(active, '/processes')}<div class="head-row"><h1 class="headline">Processes</h1>${filterLink(tags, active, '/processes')}</div><div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Processes" data-rtabs>${tabs}</nav></div>${panels}</div>`;
+  return `<div class="widepage processes">${head || `${filterBar(active, '/processes')}<div class="head-row"><h1 class="headline">Processes</h1>${filterLink(tags, active, '/processes')}</div>`}<div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Processes" data-rtabs>${tabs}</nav></div>${panels}</div>`;
 }
 
 // Every part of the trail opens something: the pillar and the function open the systems

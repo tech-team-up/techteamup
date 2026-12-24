@@ -246,10 +246,10 @@ export function tokenUsagePage(r, { syncedAt = null, ledgerStart = null, enabled
 ${filters ? `<div class="tu-filters">${filters}</div>` : ''}
 ${tiles(r)}
 ${trendChart(r)}
+<div class="tu-two">${brands}${projects}</div>
 <div class="tu-two">${cats}${tokenTypes(r)}</div>
 ${wasteCards(r)}
 <div class="tu-two">${tasks}${routines}</div>
-<div class="tu-two">${brands}${projects}</div>
 <div class="tu-two">${work}${aux}</div>
 <div class="tu-two">${agents}${accounts}</div>
 <div class="tu-two">${models}${runs}</div>

@@ -273,7 +273,7 @@ test('the nav headline is the whole Claude pool\'s week left, labelled as the po
   assert.equal(u.week.remaining, 52); // the next reply's own week is still kept for its row
   const html = usageBadge(u, Date.parse('2026-11-05T12:15:00Z'));
   const summary = html.match(/<summary[^>]*>([\s\S]*?)<\/summary>/)[1];
-  assert.equal(summary.replace(/<[^>]+>/g, ''), '30%pool weekpool wk leftleft'); // sidebar "30% pool week left", phone bar "30%" over "pool wk left"
+  assert.equal(summary.split('<').map((x) => x.slice(x.indexOf('>') + 1)).join(''), '30%Claude left this weekClaude left'); // sidebar "30% Claude left this week", phone bar "30%" over "Claude left"
   assert.doesNotMatch(summary, /52/);
   assert.match(html, /<summary class="one" title="Pool week left: 30% across all 5 Claude accounts\. Next reply on Claude - backup1@example\.com: week 52% left"/);
   assert.match(html, /class="usage u-ok"/); // colour follows the pool (30% is above the 25% amber line)

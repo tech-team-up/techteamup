@@ -382,8 +382,8 @@ test('routine outcomes: skipped checks counted not listed, what each run reporte
   assert.match(cole, /Last failure (?:Yesterday )?\d\d:\d\d: exit 1: token expired/);
   assert.match(cole, /class="pill rs-failed"><i><\/i>Failed/);
   const list = await (await fetch(`${base2}/routines`)).text();
-  assert.match(list, /woke 2 of 3 · 1 reported/); // as first read (the list caches 30s)
-  assert.match(list, /woke 1 of 2 · <span class="warn-t">1 failed<\/span>/);
+  assert.match(list, /2 runs this week · 1 reported/); // as first read (the list caches 30s)
+  assert.match(list, /1 run this week · <span class="warn-t">1 failed<\/span>/);
 });
 
 // The owners pass covers every recent and unowned run (28,000 on the live app) and held the

@@ -13,7 +13,7 @@ import { closeOnPop, onThumbInLink, onViewerClick } from './viewer.js';
 import { editorHtml, fileRefs, keepSure, laterPost, sure } from './later.js';
 import { installExternalLinks } from './external-links.js';
 import { installOutsidePictures } from './pictures.js';
-import { initTabTitle, setPageTitle, setTabFigures } from './tabtitle.js';
+import { initTabTitle, pageTitle, setPageTitle, setTabFigures } from './tabtitle.js';
 import { initTapGuard, jolt } from './tapguard.js';
 import { initLiveType } from './livetype.js';
 import { searchClosesOnPop } from './search.js';
@@ -147,6 +147,7 @@ document.addEventListener('pointerdown', (e) => {
 async function openPane(ref, { push = true, reply = false, notdone = false } = {}) {
   const detail = document.getElementById('detail');
   if (!detail) return false;
+  if (ownPage()) return openBeside(ref, { push, reply, notdone });
   if (!document.querySelector('template#empty-pane') && detail.querySelector('.pane-empty')) {
     const t = document.createElement('template');
     t.id = 'empty-pane';
@@ -154,6 +155,8 @@ async function openPane(ref, { push = true, reply = false, notdone = false } = {
     document.body.appendChild(t);
   }
   markSelected(ref);
+  const none = detail.querySelector(':scope > .pane-empty p');
+  if (none) none.textContent = 'Opening the task…';
   detail.classList.add('loading');
   const seq = ++paneSeq;
   const hit = peeks.get(ref);
@@ -185,6 +188,11 @@ async function openPane(ref, { push = true, reply = false, notdone = false } = {
 // the chat (views.js chatSplit), so the chat stays where it was. Close puts the chat back to full
 // width; Open full page leaves the chat for the task's own page. Its width is kept per device.
 let disposeBeside = null;
+// A project's, workspace's or routine's own page: the task opens beside it, in the chat's place, and the
+// page stays. The address says which (?open=REF), so a reload, Back and a sent link all work.
+const ownPage = () => document.body.classList.contains('p-own');
+const openRef = () => (ownPage() ? new URLSearchParams(location.search).get('open') : (location.pathname.match(/^\/t\/([^/]+)$/) || [])[1]);
+let besideStep = 0;
 const chatSplitOn = () => (wide() ? document.querySelector('#detail > .chat-split') : null);
 const BESIDE_MIN = 360;
 function setBesideWidth(split, w) {
@@ -193,11 +201,14 @@ function setBesideWidth(split, w) {
   split.style.setProperty('--beside-w', `${v}px`);
   return v;
 }
-async function openBeside(ref, { reply = false, notdone = false } = {}) {
+async function openBeside(ref, { reply = false, notdone = false, push = true } = {}) {
   const split = chatSplitOn();
   if (!split) return false;
   const box = split.querySelector('#beside');
   const seq = ++paneSeq;
+  // The step for Back is made at once, so a quick Back undoes this and not the page before.
+  if (ownPage() && push && openRef() !== ref) history.pushState({ beside: ref, step: ++besideStep }, '', `${location.pathname}?open=${encodeURIComponent(ref)}`);
+  markSelected(ref);
   box.hidden = false;
   split.querySelector('[data-beside-resize]').hidden = false;
   split.classList.add('has-beside');
@@ -215,7 +226,8 @@ async function openBeside(ref, { reply = false, notdone = false } = {}) {
   if (disposeBeside) disposeBeside();
   disposeBeside = null;
   box.dataset.ref = ref;
-  box.innerHTML = `<div class="beside-bar"><a class="btn link" href="/t/${esc(encodeURIComponent(ref))}">Open full page</a><button type="button" class="btn link beside-close" data-beside-close aria-label="Close the task beside the chat" title="Close">Close</button></div>${d.html}`;
+  if (ownPage()) setPageTitle(d.title);
+  box.innerHTML = `<div class="beside-bar"><a class="btn link" href="/t/${esc(encodeURIComponent(ref))}">Open in Tasks</a><button type="button" class="btn link beside-close" data-beside-close aria-label="Close the task beside the chat" title="Close">Close</button></div>${d.html}`;
   const root = box.querySelector('[data-task-root]');
   if (root) disposeBeside = initTask(root);
   markSelected(ref);
@@ -227,6 +239,7 @@ async function openBeside(ref, { reply = false, notdone = false } = {}) {
 function closeBeside() {
   const split = document.querySelector('#detail > .chat-split');
   if (!split) return false;
+  paneSeq++; // one still loading stays closed
   if (disposeBeside) disposeBeside();
   disposeBeside = null;
   const box = split.querySelector('#beside');
@@ -239,11 +252,31 @@ function closeBeside() {
   markSelected(null);
   return true;
 }
+// Closed by its own button or Esc: the steps it added to Back go too.
+function shutBeside() {
+  if (ownPage() && besideStep) return history.go(-besideStep);
+  if (ownPage() && openRef()) history.replaceState({}, '', location.pathname);
+  if (ownPage()) setPageTitle(ownTitle);
+  closeBeside();
+}
+const ownTitle = pageTitle();
+// Back or forward on such a page: the task the address names, or none.
+function ownPop() {
+  if (!ownPage()) return false;
+  besideStep = history.state?.step || 0;
+  const ref = openRef();
+  if (ref) openBeside(ref, { push: false });
+  else {
+    setPageTitle(ownTitle);
+    closeBeside();
+  }
+  return true;
+}
 document.addEventListener('click', (e) => {
-  if (e.target.closest('[data-beside-close]')) closeBeside();
+  if (e.target.closest('[data-beside-close]')) shutBeside();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && document.body.classList.contains('has-beside') && !e.target.closest?.('textarea, input, dialog')) closeBeside();
+  if (e.key === 'Escape' && document.body.classList.contains('has-beside') && !e.target.closest?.('textarea, input, dialog')) shutBeside();
 });
 let besideDrag = null;
 document.addEventListener('pointerdown', (e) => {
@@ -357,6 +390,7 @@ window.addEventListener('popstate', () => {
   if (closeOnPop()) return; // Back with a file open closes the file, and only that
   if (searchClosesOnPop()) return; // Back with search open on a phone closes the search
   if (document.querySelector('[data-task-root]')?.__drawerPop?.()) return; // Back with a task's card open folds it (task.js)
+  if (ownPop()) return;
   const m = location.pathname.match(/^\/t\/([^/]+)$/);
   if (m && wide()) openPane(decodeURIComponent(m[1]), { push: false });
   else location.reload();
@@ -662,7 +696,7 @@ async function refreshLive() {
       tickProgress();
       // A tab chosen while this refresh was on its way wins over the tab it was rendered for.
       if (chosenTab) showTab(chosenTab);
-      if (wide()) markSelected((location.pathname.match(/^\/t\/([^/]+)$/) || [])[1]);
+      if (wide()) markSelected(openRef());
       // A task just arrived from the quick chat keeps its highlight through a list refresh.
       const since = arrival ? Date.now() - arrival.at : Infinity;
       const lit = since < ARRIVAL_MS && holder.querySelector(`a[data-task="${CSS.escape(arrival.ref)}"]`);
@@ -703,6 +737,9 @@ document.addEventListener('click', (e) => {
 // Inbox tabs, one per status: switch instantly and remember the choice in a cookie, so the
 // next visit and every live refresh render the same tab. Left/Right move between tabs.
 let chosenTab = null;
+// A workspace's Tasks open on its own first list with something in it, so a tab picked there is not the
+// one the whole list is left on.
+const placed = () => !!document.querySelector('.col-list .place-head');
 function showTab(name, focus = false) {
   chosenTab = name;
   const tabs = [...document.querySelectorAll('[data-live-list] [data-tab]')];
@@ -715,7 +752,7 @@ function showTab(name, focus = false) {
     if (on && focus) t.focus();
   }
   document.querySelectorAll('[data-live-list] [data-panel]').forEach((p) => (p.hidden = p.dataset.panel !== name));
-  document.cookie = `inbox_tab${location.port ? `_${location.port}` : ''}=${name}; Path=/; Max-Age=31536000; SameSite=Lax`;
+  if (!placed()) document.cookie = `inbox_tab${location.port ? `_${location.port}` : ''}=${name}; Path=/; Max-Age=31536000; SameSite=Lax`;
 }
 document.addEventListener('click', (e) => {
   const t = e.target.closest('[data-live-list] [data-tab]');
@@ -875,6 +912,9 @@ applySide();
 // resize them (double-click resets; arrow keys work too). Limits keep each column usable: sidebar
 // 200-360px, list from 320px up to whatever leaves the task at least 480px. Remembered per device;
 // the page applies the saved widths before first paint (views.js themeBoot).
+// Each edge's width on the page and where it is remembered: the sidebar, a task list, and a workspace's or
+// project's own page (which wants more room than a list, so it keeps its own).
+const WIDTHS = { side: ['--side-w', 'sideW'], list: ['--list-w', 'listW'], place: ['--place-w', 'placeW'] };
 const SIDE = [200, 360];
 const LIST_MIN = 320;
 const MAIN_MIN = 480;
@@ -883,7 +923,7 @@ const clampSide = (w) => Math.round(Math.min(SIDE[1], Math.max(SIDE[0], w)));
 const clampList = (w) => Math.round(Math.max(LIST_MIN, Math.min(w, innerWidth - sideNow() - MAIN_MIN)));
 function setWidth(kind, w) {
   const v = kind === 'side' ? clampSide(w) : clampList(w);
-  document.documentElement.style.setProperty(kind === 'side' ? '--side-w' : '--list-w', `${v}px`);
+  document.documentElement.style.setProperty(WIDTHS[kind][0], `${v}px`);
   return v;
 }
 function placeHandles() {
@@ -897,9 +937,11 @@ function placeHandles() {
 function reapplyWidths() {
   if (!wide()) return;
   const sw = +localStorage.getItem('sideW');
-  const lw = +localStorage.getItem('listW');
   if (sw) setWidth('side', sw);
-  if (lw) setWidth('list', lw);
+  for (const kind of ['list', 'place']) {
+    const w = +localStorage.getItem(WIDTHS[kind][1]);
+    if (w) setWidth(kind, w);
+  }
   placeHandles();
 }
 let dragging = null;
@@ -924,7 +966,7 @@ const endDrag = () => {
   dragging = null;
   h.classList.remove('on');
   document.body.classList.remove('resizing');
-  if (w) localStorage.setItem(kind === 'side' ? 'sideW' : 'listW', String(w));
+  if (w) localStorage.setItem(WIDTHS[kind][1], String(w));
   window.dispatchEvent(new Event('resize'));
 };
 document.addEventListener('pointerup', endDrag);
@@ -933,8 +975,8 @@ document.addEventListener('dblclick', (e) => {
   const h = e.target.closest('.col-resize');
   if (!h) return;
   const kind = h.dataset.resize;
-  localStorage.removeItem(kind === 'side' ? 'sideW' : 'listW');
-  document.documentElement.style.removeProperty(kind === 'side' ? '--side-w' : '--list-w');
+  localStorage.removeItem(WIDTHS[kind][1]);
+  document.documentElement.style.removeProperty(WIDTHS[kind][0]);
   placeHandles();
   window.dispatchEvent(new Event('resize'));
 });
@@ -945,7 +987,7 @@ document.addEventListener('keydown', (e) => {
   const kind = h.dataset.resize;
   const col = document.querySelector(kind === 'side' ? '.side' : '.col-list');
   const w = setWidth(kind, col.getBoundingClientRect().width + (e.key === 'ArrowRight' ? 20 : -20));
-  localStorage.setItem(kind === 'side' ? 'sideW' : 'listW', String(w));
+  localStorage.setItem(WIDTHS[kind][1], String(w));
   placeHandles();
 });
 window.addEventListener('resize', () => !dragging && reapplyWidths());
@@ -1778,12 +1820,50 @@ document.addEventListener('click', (e) => onViewerClick(e));
 // Phone: the chips in the filter come first, so the row starts at its beginning.
 
 mountTask();
-if (wide()) markSelected((location.pathname.match(/^\/t\/([^/]+)$/) || [])[1]);
-
-// Overview on a computer: the open project's row is in view in the list beside it.
+if (wide()) markSelected(openRef());
 {
-  const sel = document.querySelector('.col-list .ov-p.sel');
-  if (sel && wide()) sel.scrollIntoView({ block: 'center' });
+  const ref = ownPage() && openRef();
+  if (ref && wide()) openBeside(ref, { push: false });
+  else if (ref) location.replace(`/t/${encodeURIComponent(ref)}`);
+}
+// A task's back arrow (phones) goes to the page it was opened from: a project, a workspace, a routine, a
+// search. From another task, or straight in, it is the way it was drawn: the list. In Chats, a chat's
+// goes back to Chats.
+try {
+  const at = location.pathname + location.search;
+  const task = /^\/t\/[^/]+$/.test(location.pathname);
+  const was = sessionStorage.getItem('at') || '';
+  if (task && was !== at && !was.startsWith('/t/')) sessionStorage.setItem('from', was);
+  sessionStorage.setItem('at', at);
+  const from = task ? sessionStorage.getItem('from') || '' : /^\/chats\/./.test(location.pathname) ? '/chats' : '';
+  if (/^\/(projects|w|routines|chats|search|overview)\b/.test(from)) {
+    const setBack = () => document.querySelectorAll('[data-task-root] .task-head > .back').forEach((b) => {
+      if (b.getAttribute('href') === from) return;
+      b.setAttribute('href', from);
+      b.setAttribute('aria-label', 'Back');
+    });
+    setBack();
+    new MutationObserver(setBack).observe(document.getElementById('detail') || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
+  }
+} catch {
+  // private mode: the arrow goes to the list
+}
+
+// On a computer the open item's row is in view: where you are in the sidebar, the open chat in Chats.
+// Only a row out of view moves its own list: a page never opens part way down itself.
+if (wide()) {
+  document.querySelector('.col-list .chat-row.sel')?.scrollIntoView({ block: 'nearest' });
+  const row = document.querySelector('.side-ws .nav-item.on');
+  const box = document.querySelector('.side-ws');
+  // It stays where it was scrolled to from page to page, so a row never slides from under the pointer.
+  if (box) {
+    try { box.scrollTop = +sessionStorage.getItem('sideY') || 0; } catch { /* private mode */ }
+    addEventListener('pagehide', () => { try { sessionStorage.setItem('sideY', String(box.scrollTop)); } catch { /* private mode */ } });
+  }
+  const hidden = () => row.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom || row.getBoundingClientRect().top < box.getBoundingClientRect().top;
+  // Its workspace goes to the top of the list, with its projects under it.
+  if (row && hidden()) box.scrollTop += (row.closest('.mi-ws') || row).getBoundingClientRect().top - box.getBoundingClientRect().top;
+  if (row && hidden()) box.scrollTop += row.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom + 8;
 }
 
 // A file chip whose name is cut short shows its whole name on a long press: phones have
