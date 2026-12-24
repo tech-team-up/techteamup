@@ -489,8 +489,8 @@ test('the correction reaches down to 0.2, follows the most recent estimates, and
   assert.ok(Math.abs(v.end - (Date.now() + 18 * MIN)) < 5000, '60 minutes shown as 18');
   assert.match(est.biasHint(), /^Your last 30 checked estimates ran about 3 times too long: the work took about 30% of the time you gave/);
   const { runInstructions } = await import('../src/tasks.js');
-  assert.match(runInstructions(task, 'https://app.test', { estimateHint: est.biasHint() }), /estimate realistically, not hopefully\. Your last 30 checked estimates ran about 3 times too long/);
-  assert.doesNotMatch(runInstructions(task, 'https://app.test'), /Your last/);
+  assert.match(runInstructions(task, 'https://app.test'), /estimate realistically, not hopefully\./);
+  assert.doesNotMatch(runInstructions(task, 'https://app.test'), /Your last \d/, 'it goes with the turn, not in the rules (steady-rules.test.js)');
   const r = est.report({ days: 30 });
   assert.equal(r.correction.low, 0.2);
   assert.equal(r.correction.raw, 0.3);

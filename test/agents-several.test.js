@@ -417,11 +417,11 @@ test('a task moved to another agent with no handover message: that agent is told
   assert.equal(two.runs.length, 0);
   await tasks.message(a.ref, 'And the blue ones?');
   await until(() => two.runs.length === 1);
-  assert.match(two.runs[0].instructions, /Another agent worked this task before you/);
+  assert.match(two.runs[0].input, /Another agent worked this task before you/);
   await settle(tasks, db, a.ref, two);
   await tasks.message(a.ref, 'Thanks. And red?');
   await until(() => two.runs.length === 2);
-  assert.ok(!/Another agent worked this task/.test(two.runs[1].instructions), 'said once');
+  assert.ok(!/Another agent worked this task/.test(two.runs[1].input), 'said once');
   assert.equal(one.runs.length, 1, 'the first agent hears nothing more');
 });
 

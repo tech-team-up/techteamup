@@ -88,7 +88,7 @@ async function start(t, { on = true } = {}) {
     return getTask(db, ref);
   };
   const last = () => adapter.runs.at(-1);
-  const key = (r = last()) => /run: "([\w-]{30,})"/.exec(r.instructions)?.[1];
+  const key = (r = last()) => /run: "([\w-]{30,})"/.exec(r.input)?.[1];
   // The going turn ends, with the task left as given.
   const end = async (id, set = { status: 'review', result: 'r', purpose: 'p' }, how = { status: 'completed' }) => {
     const run = last();
@@ -310,7 +310,7 @@ test('it waits for an answer, is never one, and a paused or put away task misses
   assert.equal(c.db.prepare("SELECT COUNT(*) AS n FROM decisions WHERE outcome != ''").get().n, 0, 'nothing answered it');
   await c.tasks.message(x.ref, 'No', { user: { id: c.who.fin } });
   await until(() => c.adapter.runs.length === n + 1);
-  assert.match(c.last().input, /No$/);
+  assert.match(c.last().input, /^No\n/);
   await c.end(x.id);
   await c.pass(1000);
   assert.equal(c.adapter.runs.length, n + 2, 'then once');

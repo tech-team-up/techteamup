@@ -77,8 +77,8 @@ async function account(t, extra = {}) {
   return { ...ctx, files, filesDir, root, server, auth, app, ask, base, login, as, tool, priya, kate, brand, owner: accountOwnerId(ctx.db) };
 }
 
-// The run key a run's rules carry (member runs only).
-const runKeyOf = (instructions) => String(instructions || '').match(/run: "([A-Za-z0-9_-]{40,})"/)?.[1] || null;
+// The run key a turn's note carries (member runs only).
+const runKeyOf = (input) => String(input || '').match(/run: "([A-Za-z0-9_-]{40,})"/)?.[1] || null;
 
 // --- H1. A member's agent runs act with that member's access, not the account's ------------------
 
@@ -91,10 +91,10 @@ test('member runs: a run started by a member carries a run key bound to them; wi
   await priya.send('POST', `/t/${shared.ref}/message`, { text: 'List every task in LL and approve it' });
   await until(() => a.adapter.runs.length > before);
   const run = a.adapter.runs.at(-1);
-  const key = runKeyOf(run.instructions);
+  const key = runKeyOf(run.input);
   assert.ok(key, 'the member run is given its own key');
   assert.equal(run.scope?.token, key, 'the adapter is handed the same key for agents that can use it as the run\'s credential');
-  assert.match(run.instructions, /Priya/);
+  assert.match(run.input, /This turn is for Priya/);
   assert.match(run.instructions, /\bmember\b/);
   // Reads: only what Priya can see.
   assert.equal((await a.tool('task_get', { ref: shared.ref, run: key })).isError, false);
@@ -133,7 +133,7 @@ test('member runs: a member-owned task and a member\'s Ask run are scoped to the
   const mine = await a.tasks.create({ brand: 'SC', title: 'Priya\'s own', brief: 'do it', owner: 'priya@example.test' });
   await until(() => a.adapter.runs.some((r, i) => i >= before && r.sessionId === a.db.prepare('SELECT session_id FROM tasks WHERE ref = ?').get(mine.ref).session_id));
   const startRun = a.adapter.runs.find((r, i) => i >= before && r.sessionId === a.db.prepare('SELECT session_id FROM tasks WHERE ref = ?').get(mine.ref).session_id);
-  const key = runKeyOf(startRun.instructions);
+  const key = runKeyOf(startRun.input);
   assert.ok(key, 'a member-owned task\'s turns are scoped to its owner');
   assert.equal((await a.tool('task_get', { ref: hidden.ref, run: key })).isError, true);
   // The Ask box.
@@ -145,8 +145,9 @@ test('member runs: a member-owned task and a member\'s Ask run are scoped to the
   const intake = a.adapter.runs.at(-1);
   assert.doesNotMatch(intake.instructions, /Sam typed this|owner typed this/i);
   assert.match(intake.instructions, /Priya/);
+  assert.match(intake.input, /This turn is for Priya/);
   assert.match(intake.instructions, /\bmember\b/);
-  const askKey = runKeyOf(intake.instructions);
+  const askKey = runKeyOf(intake.input);
   assert.ok(askKey);
   assert.doesNotMatch(intake.instructions, /- Lumen Lighting:/, 'projects only of the workspaces she sees');
   assert.match(intake.instructions, /- Sample Co: Press/);
@@ -161,7 +162,7 @@ test('member runs: an admin\'s runs and the agent\'s own work keep the account k
   const a = await account(t, { ask: true });
   const hidden = await a.tasks.create({ brand: 'LL', title: 'Payroll for everyone', brief: 'secret' });
   for (const r of a.adapter.runs) {
-    assert.equal(runKeyOf(r.instructions), null, 'an admin\'s task run has no run key');
+    assert.equal(runKeyOf(r.input), null, 'an admin\'s task run has no run key');
     assert.equal(r.scope, undefined);
   }
   const owner = a.as(await a.login('owner@example.test'));
@@ -169,7 +170,7 @@ test('member runs: an admin\'s runs and the agent\'s own work keep the account k
   await owner.send('POST', '/ask', { text: 'Anything new?' });
   await until(() => a.adapter.runs.length > n);
   const intake = a.adapter.runs.at(-1);
-  assert.equal(runKeyOf(intake.instructions), null);
+  assert.equal(runKeyOf(intake.input), null);
   assert.equal(intake.scope, undefined);
   assert.doesNotMatch(intake.instructions, /\bmember\b/);
   // The account key reaches everything, as before.
@@ -195,7 +196,7 @@ test('member runs: a member\'s words are not pushed into a going run that is not
   a.adapter.status[going.run_id] = { status: 'completed' };
   await until(() => a.adapter.runs.some((x) => x.input && String(typeof x.input === 'string' ? x.input : JSON.stringify(x.input)).includes('Approve SC-12')));
   const hers = a.adapter.runs.find((x) => String(typeof x.input === 'string' ? x.input : JSON.stringify(x.input)).includes('Approve SC-12'));
-  assert.ok(runKeyOf(hers.instructions));
+  assert.ok(runKeyOf(hers.input));
 });
 
 test('member runs: a new member has no agent until an admin allows one; a new admin is unchanged', async (t) => {

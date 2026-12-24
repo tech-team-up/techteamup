@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { addPerson, setOwner } from '../src/auth.js';
 import { canSee, savePerson, scopeFor, visibleWorkspaces } from '../src/people.js';
 import { ensureTag, openDb } from '../src/db.js';
-import { memberOf, teamRunRules } from '../src/runscope.js';
+import { memberOf, teamRunNote } from '../src/runscope.js';
 import * as T from '../src/teams.js';
 import { setup } from './helpers.js';
 
@@ -108,7 +108,7 @@ test('memory: shared work is the team\'s, private work the person\'s, and a run 
   assert.match(T.readersNote(db, one, x.id), /read by everyone here: one, /);
   T.setPrivate(db, x.id, true, one);
   assert.equal(T.memoryPlace(db, one, x.id), null);
-  assert.match(teamRunRules(db, 'KEY', { id: one, label: 'one' }, x.id), /Only one reads this/);
+  assert.match(teamRunNote(db, 'KEY', { id: one, label: 'one' }, x.id), /Only one reads this/);
 });
 
 test('leaving a team ends what they watched in it; what they lead stays theirs', async (t) => {
@@ -169,6 +169,6 @@ test('who a run is filed under in the agent\'s memory, and when an ask says who 
   assert.equal(T.asksWho(db), true);
   const shared = await run(one, false);
   assert.equal(shared.author.id, `team-${a.id}`);
-  assert.match(shared.instructions, /This is read by everyone here/);
+  assert.match(shared.input, /This is read by everyone here/);
   assert.equal((await run(one, true)).author.id, String(one));
 });

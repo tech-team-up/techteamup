@@ -82,6 +82,7 @@ export function createHermesAgent({ env = process.env, fetchImpl, log, labelComp
     messages: c.messages,
     recentMessages: c.recentMessages,
     lastMessage: c.lastMessage,
+    viewStart: c.viewStart,
     runEnded: c.runEnded,
     // capabilities
     steerRun: c.steerRun,

@@ -172,6 +172,7 @@ export function createAgentPool({ db, main, mainId, now = Date.now, log = consol
     },
     recentMessages: (sessionId, n) => forSession(sessionId).recentMessages(sessionId, n),
     lastMessage: (sessionId) => forSession(sessionId).lastMessage(sessionId),
+    viewStart: async (sessionId) => (await forSession(sessionId).viewStart?.(sessionId)) ?? null,
     runEnded() {
       for (const a of adapters.values()) a.runEnded?.();
     },

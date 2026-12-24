@@ -39,7 +39,7 @@ import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeString, localeTime } from './clock.js';
 import { jobOfInput } from './repeats.js';
 import { memoryPlace, ownersOnly, runTeams, setPrivate, team as teamRow, teamsOn } from './teams.js';
-import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunRules, teamRunRules, scopeOfRun } from './runscope.js';
+import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunNote, memberRunRules, teamRunNote, teamRunRules, scopeOfRun } from './runscope.js';
 import { isNoAiAccount } from './aiready.js';
 import { limitedRunRules } from './agentscope.js';
 
@@ -76,10 +76,11 @@ const BY_RESTART = new Set([RESTART_REASON, LOST_REASON, 'the turn was cut off w
 const STALL_NEEDS = 'Nothing is running on this. Carry on, or close it?';
 const now = () => Date.now();
 import { createEstimates, estimateLimitRule } from './estimates.js';
+import { NOTE_RULE, createRunRules, noteText, plainWords, withNote } from './runrules.js';
 import { progressOf, minutes as spanOf } from '../public/progress.js';
 
 // The run rule on estimates: the agent's own estimate drives the bar and finish time the owner sees.
-export const progressRule = (owner, hint = '') => `progress: as soon as you know your plan, and again whenever it changes, pass estimate_minutes with task_update (how many minutes from now until this work is back with ${owner}, as a question or for review) and, when the work has countable steps, steps_done and steps_total. ${owner} sees a progress bar and a finish time from them while waiting, and every estimate is compared with what actually happened, so estimate realistically, not hopefully.${hint ? ` ${hint}` : ''} ${estimateLimitRule(owner)} An estimate-only update changes nothing else and alerts nobody.`;
+export const progressRule = (owner) => `progress: as soon as you know your plan, and again whenever it changes, pass estimate_minutes with task_update (how many minutes from now until this work is back with ${owner}, as a question or for review) and, when the work has countable steps, steps_done and steps_total. ${owner} sees a progress bar and a finish time from them while waiting, and every estimate is compared with what actually happened, so estimate realistically, not hopefully. ${estimateLimitRule(owner)} An estimate-only update changes nothing else and alerts nobody.`;
 // A Browserbase live view link, or one from the install's own live browser (LIVE_BROWSER_HOSTS): the only
 // kinds of browser the task page will show.
 const LIVE_VIEW = /^https:\/\/www\.browserbase\.com\/devtools(-fullscreen)?\/inspector\.html\?\S+$/;
@@ -279,11 +280,13 @@ export function rulesForAgent(text, caps = null) {
   return t;
 }
 
-export function runInstructions(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null, caps = null, estimateHint = '', repeats = false } = {}) {
-  return rulesForAgent(runInstructionsAll(task, baseUrl, { strategies, routine, process, hold, workspace, goal, estimateHint, repeats }), caps);
+export function runInstructions(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null, caps = null, repeats = false } = {}) {
+  const text = rulesForAgent(runInstructionsAll(task, baseUrl, { strategies, routine, process, hold, workspace, goal, repeats }), caps);
+  // After the opening line, ahead of the strategies, whose lines are told apart by the block they are in.
+  return text.replace(/\n|$/, (end) => `\n${NOTE_RULE}${end}`);
 }
 
-function runInstructionsAll(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null, estimateHint = '', repeats = false } = {}) {
+function runInstructionsAll(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null, repeats = false } = {}) {
   if (isChat(task)) return [chatInstructions(task, baseUrl, { strategies, routine, process, workspace }), installRules(task)].filter(Boolean).join('\n');
   // The task's own owner; the account owner's name when it is theirs.
   const owner = task.people?.owner?.label || names.owner;
@@ -295,7 +298,7 @@ function runInstructionsAll(task, baseUrl, { strategies = [], routine = null, pr
     holdInstructions(task, hold),
     `Keep the task current with the TechTeamUp task_update tool (ref "${task.ref}"):`,
     `- summary: always; one line of what ${owner} needs to know now.`,
-    `- ${progressRule(owner, estimateHint)}`,
+    `- ${progressRule(owner)}`,
     `- status "needs_you" with needs (exactly what ${owner} must do, one line of ${NEEDS_MAX} characters at most; explanations, links and drafts go in context) when ${owner} must act. When the question has clear answers, also pass options: ${optionsRule(owner)}.`,
     `- When you need a decision from ${owner}, put everything they need to decide in context, in full: for an email, From, To, Cc, Subject, the body exactly as it will be sent and attachment names, read back from the draft itself; for a choice, the figures being compared. Anything ${owner} may copy and paste (a message to send, an email body, a code, an address, a command) goes in its own block between two \`\`\` lines, with a short name after the opening \`\`\` (e.g. \`\`\`WhatsApp to Jordan); it shows as a box with a Copy button, so put nothing else inside it, and when copying it is what ${owner} must do, put it first in context. If approving means you will do something, set action to that one thing as a short button label (e.g. "Send the email"); don't also pass options. ${owner} then taps it ("Go ahead: <action>": do exactly that, as shown, then report), taps "I'll do it" ("I'll do it myself: <action>": don't do it; carry on from there), or replies with changes (make them, then ask again with the updated context). When you will ask the same action again on this task (each follow-up email, each listing), also pass grant "task" (for all of this task) or "today" (until midnight ${appClock.label}): ${owner} gets one more button, and once they tap it, a later ask for the same action on this task is approved straight away (task_update answers approved_by_standing_approval, nothing is put to ${owner}): do it and report it in summary. Never offer it for spending money or anything ${owner} has said needs each one approved.`,
     `- Something only ${owner} can do in a minute or two (a sign-in or verification code sent to their phone or authenticator, approving a login prompt on their phone, confirming a step right now): call urgent_ask (ref "${task.ref}", kind "code" or "confirm" with options, question = one short line, expires_in_minutes = how long the code or prompt stays valid). It goes to the top of ${owner}'s Needs you with a countdown and an instant push, they answer without opening the task, and the call returns the answer; while it says "open", call urgent_wait(id) again. Never put these in task notes, a needs_you card or a chat. urgent_cancel(id) once it is no longer needed.`,
@@ -479,6 +482,7 @@ export async function helpersActiveAt({ db, adapter, taskId, sid }) {
 export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null, estimateSweepOn = false, aiReady = null, aiReadyOf = null }) {
   const estimates = createEstimates(db, { now });
   // How the agent's recent estimates ran, for its run rules (cached in estimates.js).
+  const runRules = createRunRules(db);
   const hintOf = () => { try { return estimates.biasHint(); } catch { return ''; } };
   // The capabilities of the agent holding a conversation (several agents can be of different kinds),
   // for wording its run rules. null when the adapter can't say: the rules go out in full.
@@ -829,28 +833,38 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (teamsOn(db) && workerOf(db, nowTask).type === 'agent' && walledFrom(db, nowTask.brand_id, agent)) throw new Error(`${teamRow(db, nowTask.brand_id).name} has its own assistant, which isn't ready: a company owner connects it in Admin settings, Agents.`);
       if (reach && !isChat(nowTask) && !reach.has(nowTask.brand_id)) throw new Error(`${agent.name} is limited to other workspaces: hand the task to another agent.`);
       runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null }) : null;
-      const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${teamsOn(db) ? teamRunRules(db, runKey.token, member, task.id) : memberRunRules(runKey.token, member.label, names.owner)}` : ''}`;
+      const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${teamsOn(db) ? teamRunRules() : memberRunRules(names.owner)}` : ''}`;
+      const forWhom = runKey ? (teamsOn(db) ? teamRunNote(db, runKey.token, member, task.id) : memberRunNote(runKey.token, member.label, names.owner)) : '';
       // Staff's work (a member's run, or a limited agent's) is given its workspaces' working rules, never
       // the owner's strategy, goals or figures, nor the whole group's.
       // With teams on that goes for everyone, unless only company owners read the task.
       const whole = !reach && !!member && teamsOn(db) && ownersOnly(db, member.id, task.id);
       const theirs = member ? (teamsOn(db) ? runTeams(db, member.id, task.id) : visibleWorkspaces(db, member)) : null;
       const inReach = (list) => ((member || reach) && !whole ? forStaff(list, reach && theirs ? new Set([...reach].filter((id) => theirs.has(id))) : reach || theirs) : list);
+      // Who may read what these rules carry, and the agent they go to (runrules.js): a turn read by other
+      // people never goes out on rules made for the last ones.
+      const audience = JSON.stringify([agent?.id ?? null, !runKey ? 'account' : teamsOn(db) ? 'team' : 'member', whole || !(member || reach) ? 'all' : [...(theirs || [])].sort((a, b) => a - b), reach ? [...reach].sort((a, b) => a - b) : null]);
       const goalOf = (id) => (id && (member || reach) && !whole && !(reach || theirs)?.has(db.prepare('SELECT brand_id FROM goals WHERE id = ?').get(id)?.brand_id) ? null : id);
       // A keyed start's request is written down just before it goes (run_sent): after an app restart
       // the same key goes with exactly the same request, because Hermes refuses a changed one (409).
-      // A member's run is never replayed: its rules carry a run key that a restart ends (runscope.js),
+      // A member's run is never replayed: its note carries a run key that a restart ends (runscope.js),
       // so it is rebuilt with a new one (a start Hermes already took is then picked up, startOwed).
-      const startOn = (sessionId, note = '', idem = key) => {
+      // The rules are the ones the conversation started on, the same on every turn; what has changed
+      // since and what is this turn's alone goes in the note after the words (runrules.js).
+      const startOn = async (sessionId, extra = '', idem = key) => {
         const again = !runKey && idem && sent?.key === idem && sent.sessionId === sessionId && typeof sent.instructions === 'string' ? sent : null;
         const words = again && again.input !== undefined ? again.input : input;
-        const instructions = again ? again.instructions : runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: inReach(strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP })), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, goalOf((getTaskById(db, task.id) || task).goal_id ?? null)), hold: workHold(db), estimateHint: hintOf(), repeats: !!repeats }) + memberRules + note;
+        const turn = again ? { rules: again.instructions, told: () => {} } : await runRules.forTurn({ task: nowTask, sessionId, audience, hint: isChat(nowTask) ? '' : hintOf(), viewOf: adapter.viewStart ? () => adapter.viewStart(sessionId) : null, rules: runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: inReach(strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP })), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, goalOf((getTaskById(db, task.id) || task).goal_id ?? null)), hold: workHold(db), repeats: !!repeats }) + memberRules });
+        const instructions = turn.rules;
+        const note = again ? again.note || '' : noteText([forWhom, extra, turn.note]);
         const writer = again ? again.author ?? null : (member && !appWritten(kind) && author !== APP_AUTHOR && memoryPlace(db, member.id, task.id)) || author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
-        if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(runKey ? {} : { instructions }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
-        return adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input: words, sessionId, instructions, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
+        if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(runKey ? {} : { instructions, note }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
+        const id = await adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input: withNote(words, note), sessionId, instructions, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
+        turn.told();
+        return id;
       };
       try {
-        runId = await startOn(getTaskById(db, task.id)?.session_id || task.session_id, tookOver.has(task.id) && !String(typeof input === 'string' ? input : '').includes('handed this task to you') ? `\n\n${OTHER_AGENT_NOTE}` : '');
+        runId = await startOn(getTaskById(db, task.id)?.session_id || task.session_id, tookOver.has(task.id) && !String(typeof input === 'string' ? input : '').includes('handed this task to you') ? OTHER_AGENT_NOTE : '');
         tookOver.delete(task.id);
       } catch (e) {
         if (!isSessionGone(e)) throw e;
@@ -860,7 +874,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         log.log?.(`${task.ref}: its chat is no longer in ${agentName(task)}'s history; starting a fresh one`);
         db.prepare('UPDATE tasks SET session_id = ?, session_pending = 1 WHERE id = ?').run(taskSessionId(), task.id);
         await ensureSession(task);
-        runId = await startOn(getTaskById(db, task.id).session_id, `\n\n${ARCHIVED_CHAT_NOTE}`, key ? crypto.randomUUID() : null);
+        runId = await startOn(getTaskById(db, task.id).session_id, ARCHIVED_CHAT_NOTE, key ? crypto.randomUUID() : null);
       }
     } catch (e) {
       freeSlot?.();
@@ -3589,7 +3603,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     record('steer', going.run_id);
     emit(task.id, { type: 'queued' });
     try {
-      await adapter.steerRun(going.run_id, row.text);
+      await adapter.steerRun(going.run_id, plainWords(row.text));
     } catch (e) {
       // The turn had just ended or stopped taking input: it goes in the next run instead.
       db.prepare('UPDATE queued SET steered_run = NULL WHERE id = ? AND steered_run = ?').run(row.id, going.run_id);
@@ -3641,7 +3655,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
         return { text: steered ?? text(m), steer: steered !== null, ts: m.timestamp };
       });
   }
-  const steerKey = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const steerKey = (s) => plainWords(s).replace(/\s+/g, ' ').trim();
   // What the owner said in a run's session (Send-now rows and plain rows alike); null when the
   // session can't be read.
   async function steeredSaid(taskId, runId) {
