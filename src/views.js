@@ -767,7 +767,7 @@ export function layout({ title, page, nav, list = '', detail = '', wide = '', ch
   const setupHtml = nav.setup ? setupStrip(nav.setup, active) : '';
   const body = wide
     ? `<main class="col-wide">${setupHtml}${wide}</main>${dock}`
-    : `${dock}<section class="col-list">${setupHtml}${page === 'home' ? '<div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications</button></div>' : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines', 'chats'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;
+    : `${dock}<section class="col-list">${setupHtml}${page === 'home' ? '<div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications</button><button type="button" class="push-close" aria-label="Close, turn on later in My settings" title="Close">×</button></div>' : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines', 'chats'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;
   return `<!doctype html>
 <html lang="en" data-assistant="${esc(names.assistant)}"${nav.role === 'member' ? ' data-member' : ''} data-tz="${esc(appClock.zone)}" data-tz-label="${esc(appClock.label)}" data-build="${esc(buildId)}"${tab ? ` data-tab-needs="${tab.needs}" data-tab-left="${tab.left ?? ''}"` : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -2591,6 +2591,7 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
       <fieldset class="set-group"><legend>Tell me when</legend><div class="set-radios">${Object.entries(kinds).map(([k, l]) => `<label class="set-check"><input type="checkbox" name="alert_${esc(k)}" value="1"${prefs.alerts[k] ? ' checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div></fieldset>
       <p class="set-note">Urgent requests (a code or a confirm-now) always reach you. ${deviceLine}</p>
       <div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications on this device</button></div>
+      <p class="set-note push-blocked" hidden>Notifications are blocked on this device. Allow them for TechTeamUp in your browser or phone settings, then open this page again.</p>
       ${telegram}
       ${email}
       <div><button class="btn secondary" formaction="/settings/test-alert" formnovalidate>Send me a test alert</button></div>

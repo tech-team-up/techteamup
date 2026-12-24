@@ -1089,7 +1089,9 @@ tickUrgent();
 let urgentAckTimer = null;
 function urgentAck(d) {
   if (!d || d.status !== 'answered') return;
-  const text = d.doing ? `On it: ${d.doing}` : d.answer === "Can't now" ? 'Noted: not now' : `Sent to ${d.from || 'the assistant'}`;
+  topLine(d.doing ? `On it: ${d.doing}` : d.answer === "Can't now" ? 'Noted: not now' : `Sent to ${d.from || 'the assistant'}`);
+}
+function topLine(text) {
   let el = document.querySelector('.u-toast');
   if (!el) {
     el = document.createElement('p');
@@ -1176,27 +1178,60 @@ document.addEventListener('visibilitychange', syncTray);
 window.addEventListener('pageshow', syncTray);
 navigator.serviceWorker?.addEventListener('message', (e) => e.data?.type === 'push' && setTimeout(syncTray, 1500));
 
-// One "Turn on notifications" button until notifications are on, then it's gone.
+// One "Turn on notifications" button until notifications are on, then it's gone. The one over the task
+// list can be closed for good on this device (kept in this browser, as notifications are per device);
+// My settings always has it, and says so when the browser blocks them (nothing here can ask again then).
+// Turning them on forgets the close, so a device that later loses them is asked again.
+const PUSH_CLOSED = 'pushAskClosed';
+const pushClosed = (on) => {
+  try {
+    if (on === undefined) return localStorage.getItem(PUSH_CLOSED) === '1';
+    if (on) localStorage.setItem(PUSH_CLOSED, '1');
+    else localStorage.removeItem(PUSH_CLOSED);
+  } catch {
+    // storage unavailable: closed until the next page
+  }
+  return !!on;
+};
+document.querySelector('.push-close')?.addEventListener('click', (e) => {
+  pushClosed(true);
+  e.currentTarget.closest('.push-cta').hidden = true;
+  topLine('You can turn them on later in My settings');
+});
 (async () => {
   const cta = document.querySelector('.push-cta');
   const reg = await swReady;
-  if (!cta || !reg || !('PushManager' in window) || Notification.permission === 'denied') return;
+  if (!cta || !reg || !('PushManager' in window)) return;
+  const blocked = () => {
+    if (Notification.permission !== 'denied') return false;
+    cta.hidden = true;
+    const note = document.querySelector('.push-blocked');
+    if (note) note.hidden = false;
+    return true;
+  };
+  if (blocked()) return;
   const { key } = await timed('/push/key').then((r) => r.json()).catch(() => ({}));
   if (!key) return;
   const subscribed = await reg.pushManager.getSubscription();
   if (subscribed && Notification.permission === 'granted') {
+    pushClosed(false);
     // Keep the server's copy current (it may have been removed after expiring).
     fetch('/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(subscribed) }).catch(() => {}); // next visit tries again
     return;
   }
+  if (cta.querySelector('.push-close') && pushClosed()) return;
   cta.hidden = false;
   cta.querySelector('button').addEventListener('click', async () => {
     try {
-      if ((await Notification.requestPermission()) !== 'granted') return (cta.hidden = true);
+      // The browser's question closed without an answer: the button stays, to ask again.
+      if ((await Notification.requestPermission()) !== 'granted') return void blocked();
       const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (key.length % 4)) % 4)), (c) => c.charCodeAt(0));
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
       const r = await fetch('/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub) });
-      if (r.ok) cta.hidden = true;
+      if (r.ok) {
+        cta.hidden = true;
+        pushClosed(false);
+      }
     } catch {
       cta.querySelector('button').textContent = 'Could not turn on notifications';
     }

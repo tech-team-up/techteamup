@@ -929,6 +929,11 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 .t-check a { color: var(--link); }
 .push-cta { margin: 0 0 14px; }
 .push-cta .btn { width: 100%; }
+/* Over the task list it can be closed: the × sits inside the button's right end, a full-size target. */
+.push-cta:has(.push-close) { position: relative; }
+.push-cta:has(.push-close) .btn { padding-inline: 48px; }
+.push-close { position: absolute; top: 0; right: 0; bottom: 0; width: 44px; border: 0; border-radius: var(--r-sm); background: none; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; }
+.push-close:hover { color: var(--ink); background: var(--line-2); }
 
 /* Decisions: what's needed, the context in full (scrolls inside if long), then the answers. */
 .context { margin: 10px 0 0; padding: 10px 12px; max-height: 260px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; background: var(--surface); border: 1px solid var(--amber-line); border-radius: var(--r-sm); color: var(--ink); font-size: 14.5px; line-height: 1.5; overscroll-behavior: contain; }

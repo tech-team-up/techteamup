@@ -99,21 +99,29 @@
 
   /* ---------- notifications ---------- */
   // "Turn on notifications" (home and My settings) asks the phone, not the browser. Once allowed, the bridge
-  // hands the token over at every start.
+  // hands the token over at every start. The one over the task list stays closed once closed (app.js keeps
+  // it as pushAskClosed); My settings always has it, or says the phone blocks them.
   function pushButtons() {
     var ctas = document.querySelectorAll('.push-cta');
     if (!ctas.length || !P.PushNotifications) return;
     P.PushNotifications.checkPermissions().then(function (s) {
       var ask = s.receive === 'prompt' || s.receive === 'prompt-with-rationale';
+      var closed = false;
+      try {
+        if (s.receive === 'granted') localStorage.removeItem('pushAskClosed');
+        closed = localStorage.getItem('pushAskClosed') === '1';
+      } catch { /* storage off */ }
+      var note = document.querySelector('.push-blocked');
+      if (note) note.hidden = s.receive !== 'denied';
       Array.prototype.forEach.call(ctas, function (cta) {
-        cta.hidden = !ask;
+        cta.hidden = !ask || (closed && !!cta.querySelector('.push-close'));
         var b = cta.querySelector('button');
         if (!b || b.dataset.nativePush) return;
         b.dataset.nativePush = '1';
         b.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          B.enablePush().then(function (r) { if (r !== 'prompt') Array.prototype.forEach.call(document.querySelectorAll('.push-cta'), function (c) { c.hidden = true; }); });
+          B.enablePush().then(pushButtons);
         }, true);
       });
     }).catch(function () {});
