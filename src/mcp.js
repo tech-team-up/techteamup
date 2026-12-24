@@ -704,7 +704,11 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     server.registerTool('team_skill_get', {
       description: 'Read one workspace skill in full, by its name.',
       inputSchema: { name: z.string(), team: z.string().optional().describe('The workspace, only when two have one of the same name') },
-    }, wrap('team_skill_get', asked((a, who) => getSkill(db, who, a))));
+    }, wrap('team_skill_get', asked((a, who) => {
+      const s = getSkill(db, who, a);
+      const its = (skillFiles?.readable(who) || []).filter((f) => f.team === s.team && f.skill.toLowerCase() === s.name.toLowerCase()).map((f) => f.name);
+      return its.length ? { ...s, files: its, how: 'Its files are listed by task_files on any task that may read this skill, and opened with task_file_open. Without those tools, say you can\'t open them.' } : s;
+    })));
     server.registerTool('team_skill_save', {
       description: "Save how a job is done as a skill of this task's own workspace, or change one (same name; what it said before is kept). Use this, not your own skill files, for anything the people here would want done the same way next time. Everyone in the workspace can read it, so it can't be saved from a private task. Write steps that hold next time, never this job's own names, figures or passwords.",
       inputSchema: { name: z.string().describe(`${SKILL_NAME_MAX} characters at most`), about: z.string().describe(`One line on when to use it, ${SKILL_ABOUT_MAX} characters at most`), body: z.string().describe('The steps'), team: z.string().optional().describe('Only for work with no run key: the workspace it is for'), files: z.array(z.string()).optional().describe('Files the job needs each time (a template, a script, a layout): their ids, already on this task. Left out for a skill that has files, they stay') },

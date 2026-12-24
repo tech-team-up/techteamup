@@ -7,7 +7,7 @@ import path from 'node:path';
 import { canSee, person } from './people.js';
 import { listSkills, saveSkill, skillPlace } from './teamuse.js';
 import { getTaskById } from './db.js';
-import { startsIn } from './teams.js';
+import { isOutside, startsIn } from './teams.js';
 
 export const SKILL_FILES_MOST = 10;
 export const SKILL_FILE_MAX = 10 * 1024 * 1024;
@@ -85,7 +85,8 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
   const draft = (id) => db.prepare('SELECT d.*, b.name AS team FROM team_skill_drafts d JOIN brands b ON b.id = d.brand_id WHERE d.id = ?').get(Number(id)) || null;
   const openOn = (taskId) => db.prepare('SELECT id, name, brand_id, task_id FROM team_skill_drafts WHERE task_id = ? AND ended_at IS NULL ORDER BY id').all(taskId);
   // Someone who starts work in the team, and can see the task it came from.
-  const mayCheck = (user, d) => !!user && !!d && startsIn(db, user.id).some((t) => t.brand_id === d.brand_id) && canSee(db, person(db, user.id), getTaskById(db, d.task_id));
+  // Not someone from outside the company: its assistants follow these steps and files on everyone's later work.
+  const mayCheck = (user, d) => !!user && !!d && !isOutside(db, user.id) && startsIn(db, user.id).some((t) => t.brand_id === d.brand_id) && canSee(db, person(db, user.id), getTaskById(db, d.task_id));
   // The ones this person may answer: work open to the company is read by people outside the team, who get no button.
   const toCheck = (user, taskId) => openOn(taskId).filter((d) => mayCheck(user, d));
   const shown = (d) => ofDraft(d.id).map((f) => {
@@ -98,7 +99,7 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
   function answer(user, id, yes, was) {
     const d = draft(id);
     if (!d || d.ended_at) throw bad('That was answered already, or replaced by a newer one.', 409);
-    if (!mayCheck(user, d)) throw bad('Someone in that workspace checks this.', 403);
+    if (!mayCheck(user, d)) throw bad('Someone from the company, in that workspace, checks this.', 403);
     if (was !== seal(d) || shown(d).some((f) => !f.ok)) throw bad('It has changed since you opened it. Check it again.', 409);
     const old = ofSkill(d.brand_id, d.name);
     db.transaction(() => {

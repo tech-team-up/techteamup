@@ -2982,14 +2982,14 @@ export function connectionCard(c, { action, people = null }) {
 // host: this server's CPU, memory and GPU in one line, and what fits it per feature (capability.js),
 // shown on the cards whose services run on your own server.
 // addons: readers of the agent's own machine set in the server's env file, listed so they are known.
-export function connectionsPage({ list, host = '', fit = {}, addons = [] }) {
+export function connectionsPage({ list, host = '', fit = {}, addons = [], systems = false }) {
   const card = (c) => ({ ...c, host: fit[c.key] ? `${host} ${fit[c.key]}`.trim() : '' });
   const extra = addons.length
     ? `<section class="set-card svc" id="c-addons"><div class="svc-head"><h2 class="sec-h">Add-ons on the agent's machine</h2></div>
     <p class="svc-gives">Extras for an agent running on its own server. Each reads one thing from that machine over SSH, with its own read-only key and a small program there. They are set in the server's env file, not here, and most installs leave them off. <a href="https://techteamup.com/docs/settings-and-connections/#add-ons" target="_blank" rel="noopener">How to set them up</a></p>
     <ul class="svc-addons">${addons.map((a) => `<li><span class="svc-addon"><b>${esc(a.name)}</b><span class="set-note">${esc(a.what)} <code>${esc(a.key)}</code></span></span>${a.on ? '<span class="pill h-ok"><i></i>On</span>' : '<span class="pill h-none"><i></i>Off</span>'}</li>`).join('')}</ul></section>`
     : '';
-  return `<p class="set-note admin-lead">Outside services the app's features use. Each feature shows in the app before it is set up and says what it needs. Keys are kept encrypted and never shown again.</p>${list.map((c) => connectionCard(card(c), { action: `/admin/connections/${encodeURIComponent(c.key)}` })).join('')}${extra}`;
+  return `<p class="set-note admin-lead">Outside services the app's features use. Each feature shows in the app before it is set up and says what it needs. Keys are kept encrypted and never shown again.</p>${systems ? '<section class="set-card"><h2 class="sec-h">Your own systems</h2><p class="svc-gives">Let your assistant look things up in Linnworks, Xero, Outlook or Slack.</p><a class="btn primary" href="/admin/systems">Open</a></section>' : ''}${list.map((c) => connectionCard(card(c), { action: `/admin/connections/${encodeURIComponent(c.key)}` })).join('')}${extra}`;
 }
 
 // What an agent reaches (people.js saveAgentAccess), held by the server for everything its key does.
