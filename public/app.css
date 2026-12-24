@@ -3416,7 +3416,7 @@ a.mi-i:hover { text-decoration: none; }
 }
 /* On a phone the way back stays on screen however far a card is read. */
 @media (max-width: 1099px) {
-  .task-top > .task-head { position: sticky; top: 0; z-index: 4; background: var(--surface); box-shadow: 0 -60px 0 var(--surface); /* the padding above it, where the card would show as it scrolls by */ }
+  .task-top > .task-head { position: sticky; top: 0; z-index: 4; background: var(--surface); box-shadow: 0 -20px 0 var(--surface), 0 -40px 0 var(--surface); /* the padding above it, where the card would show as it scrolls by */ }
   .account-menu .menu-link, .account-menu .menu button { min-height: 44px; display: flex; align-items: center; }
 }
 /* Every task on a project's page is in its workspace: its tile would only repeat that on each row. */

@@ -179,9 +179,14 @@ test('on a phone the answers stand clear of the text above them, and nothing sho
   });
   await until(async () => (await look()).line === 'none' && (await look()).gap >= 6, 'room and no line above the answers');
   await open(Array.from({ length: 40 }, (_, i) => `Line ${i}, in enough words to wrap on a phone screen.`).join('\n\n'));
-  // The strip above the heading, where the text went by.
-  await page.evaluate(() => { const top = document.querySelector('.task-top'); top.scrollTop = 400; });
-  const head = await page.evaluate(() => getComputedStyle(document.querySelector('.task-top > .task-head')).boxShadow);
-  assert.match(head, /0px -\d+px 0px 0px/, 'the heading covers the strip above it');
+  // The strip above the heading looks the same wherever the card is scrolled to.
+  const strip = async (y) => {
+    await page.evaluate((to) => { document.querySelector('.task-top').scrollTop = to; }, y);
+    await page.waitForTimeout(300);
+    const box = await page.locator('.task-top').boundingBox();
+    return (await page.screenshot({ clip: { x: 0, y: box.y, width: 390, height: 5 } })).toString('base64');
+  };
+  const still = await strip(0);
+  for (const y of [400, 411, 700]) assert.equal(await strip(y), still, `nothing shows above the heading at ${y}`);
   assert.deepEqual(errors, []);
 });
