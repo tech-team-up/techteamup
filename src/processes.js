@@ -1020,3 +1020,32 @@ export function processGaps(db, { brandIds = null } = {}) {
     .sort((a, b) => b.gaps - a.gaps || a.name.localeCompare(b.name))
     .map((p) => ({ name: p.name, slug: p.slug, gaps: p.gaps, projects: p.projects.length, with_gaps: p.projects_with_gaps, href: processHref(p) }));
 }
+
+// The processes running on some projects, for staff to read: each step's title, who does it and where it
+// stands. No how-to, links or reasons. A step whose only work is a task or routine this person can't see
+// reads as if nothing were linked, but never as a gap, which would be wrong to tell them.
+export function staffProcesses(db, { projectIds, seesTask, seesRoutine }) {
+  const all = context(db);
+  const hidden = new Set();
+  const ctx = {
+    ...all,
+    links: (sid) => all.links(sid).filter((l) => {
+      const ok = l.type_id ? seesRoutine(l.type_id) : l.task_ref ? seesTask(l.task_ref) : true;
+      if (!ok) hidden.add(sid);
+      return ok;
+    }),
+  };
+  return [...ctx.procs.values()]
+    .filter((p) => !p.parent_id)
+    .map((r) => view(r, ctx, {}))
+    .map((p) => ({
+      name: p.name,
+      projects: p.projects.filter((x) => projectIds.has(x.id)).map((x) => ({
+        name: x.name === 'Other' ? '' : x.name,
+        workspace: x.brand,
+        steps: p.steps.map((s, i) => ({ title: s.title, who: s.who_name, state: x.cells[i].state === 'gap' && hidden.has(s.id) ? 'person' : x.cells[i].state })).filter((s) => s.state !== 'na'),
+      })),
+    }))
+    .filter((p) => p.projects.length)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}

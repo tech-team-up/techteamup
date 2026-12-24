@@ -137,10 +137,14 @@ test('live-list: a member gets only the lists their pages show; an admin gets ev
   const priya = a.as(await a.login('priya@example.test'));
   const admin = a.as(await a.login('owner@example.test'));
   const list = (who, p) => who.get(`/live-list?path=${encodeURIComponent(p)}`, { Accept: 'application/json' });
-  for (const p of ['/overview', '/w/sc', '/w/sc/chat', '/projects/content', `/type/${routine}`, `/routines/${routine}`, `/routines/${routine}/chat`]) {
+  for (const p of ['/w/sc', '/w/sc/chat', '/projects/content', `/type/${routine}`, `/routines/${routine}`, `/routines/${routine}/chat`]) {
     const r = await list(priya, p);
     assert.equal(r.status, 403, `member drew ${p}`);
   }
+  // The Overview she gets is her own (staffoverview.js).
+  const mine = await list(priya, '/overview');
+  assert.equal(mine.status, 200);
+  assert.doesNotMatch(await mine.text(), /Admin only work|Nightly secret routine/);
   // A task she can't see is not drawn as the selected one either.
   assert.equal((await list(priya, `/t/${hidden.ref}`)).status, 404);
   // Her own lists work.

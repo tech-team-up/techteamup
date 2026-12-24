@@ -2446,6 +2446,17 @@ html.pal-open { overflow: hidden; }
 .ws-card-next b { color: var(--cyan-ink); font-weight: 650; }
 .ws-card.no-next .ws-card-next { color: var(--muted); }
 .dash-tile.t-zero .dash-n { color: var(--muted); }
+/* The staff Overview: rows that open nothing look like it, and a process opens to its steps in place. */
+.dash-staff .row.still:hover { background: none; } .dash-staff .ws-card-foot { row-gap: 6px; } .dash-staff .ws-card-next { min-height: 0; }
+.dash-staff .ws-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+.staff-bad { display: inline-flex; align-items: center; gap: 5px; color: var(--coral-ink); font-size: 13.5px; font-weight: 600; } .staff-bad svg { width: 15px; height: 15px; flex: none; }
+.staff-proc li i { font-style: normal; font-size: 13px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; } .staff-proc-n b { color: var(--coral-ink); font-weight: 600; }
+.staff-proc { border-top: 1px solid var(--line); } .staff-proc:first-child { border-top: 0; }
+.staff-proc > summary { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 12px; cursor: pointer; list-style: none; } .staff-proc > summary::-webkit-details-marker { display: none; }
+.staff-proc > summary .row-body { flex: 1; min-width: 0; } .staff-proc > summary .chev { width: 18px; height: 18px; flex: none; color: var(--muted); transition: transform .15s; } .staff-proc[open] > summary .chev { transform: rotate(180deg); }
+@media (hover: hover) { .staff-proc > summary:hover { background: var(--surface-2); } } .staff-proc-n { display: flex; flex-direction: column; align-items: flex-end; flex: none; font-size: 13.5px; color: var(--ink-2); }
+.staff-proc ol { margin: 0; padding: 0 12px 10px; list-style: none; } .staff-proc li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 7px 0; font-size: 14.5px; } .staff-proc li small { color: var(--muted); font-size: 13px; text-align: right; }
+@media (max-width: 560px) { .staff-proc li { grid-template-columns: 14px minmax(0, 1fr); } .staff-proc li small { grid-column: 2; text-align: left; } }
 .dash-gapn { flex: none; align-self: center; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--coral-ink); font-size: 12.5px; font-weight: 650; white-space: nowrap; }
 .ws-head { display: flex; align-items: center; gap: 10px; }
 .ws-head .ws-icon { width: 30px; height: 30px; border-radius: 8px; }

@@ -209,10 +209,12 @@ test('over the web: a member reaches only their own work; the owner manages peop
   const home = await (await get('/')).text();
   assert.match(home, /SC visible/);
   assert.doesNotMatch(home, /HC hidden/);
-  assert.doesNotMatch(home, /href="\/overview"/, 'no admin areas in a member\'s menu');
+  assert.match(home, /href="\/overview"/, 'an Overview of their own workspaces');
+  assert.doesNotMatch(await (await get('/overview')).text(), /HC hidden/);
+  assert.doesNotMatch(home, /href="\/(routines|processes|usage|chats)/, 'no admin areas in a member\'s menu');
   assert.equal((await get(`/t/${mine.ref}`)).status, 200);
   assert.equal((await get(`/t/${other.ref}`)).status, 404);
-  for (const p of ['/overview', '/routines', '/processes', '/usage', '/people', '/admin', '/admin/people', '/admin/agents', '/admin/new-tasks', '/admin/connections', '/errors']) assert.equal((await get(p)).status, 403, p);
+  for (const p of ['/routines', '/processes', '/usage', '/people', '/admin', '/admin/people', '/admin/agents', '/admin/new-tasks', '/admin/connections', '/errors']) assert.equal((await get(p)).status, 403, p);
   // My settings are every person's own.
   assert.equal((await get('/settings')).status, 200);
   // Writing to an agent's task needs that agent allowed; answering and approving are the owner's.
@@ -241,7 +243,7 @@ test('over the web: a member reaches only their own work; the owner manages peop
   assert.equal(taskPeople(db, getTask(db, mine.ref)).watchers[0].id, priya);
   assert.equal((await post(`/t/${mine.ref}/people`, { owner: 'Priya' })).status, 403, 'a watcher can\'t take ownership');
   // Every route a member is not meant to reach answers 403 or 404, never the page.
-  const allowed = /^(\/|\/later(\/:id\/:act)?|\/inbox|\/live-list|\/events|\/api\/tab|\/t\/:ref(\/(pane|partial|live|files|:n|:n\/partial|message|approve|snooze|question|people|status|upload|queued\/:id\/:act))?|\/uploads\/:id|\/files\/.*|\/done\/read|\/search|\/api\/search|\/urgent|\/u\/:id\/answer|\/push\/.*|\/api\/errors|\/logout|\/login|\/forgot|\/second-step|\/approvals|\/assistant-browser(\/done|\/ok)?|\/reset\/:token|\/settings(\/test-alert|\/delete-account)?|\/api\/native\/push-token|\/account-deleted|\/ask.*|\/api\/version|\/healthz|\/manifest\.webmanifest|\/sw\.js|\/favicon\.ico|\/mcp|\/api\/agent\/(may|files(\/:id)?)|\/api\/slots\/.*|\/api\/urgent.*|\/api\/voice\/.*|\/tests\/view|\/manage(\/undo)?|\/archive|\/first-steps\/hide)$/; // /manage checks each change itself (manage.test.js)
+  const allowed = /^(\/|\/overview|\/later(\/:id\/:act)?|\/inbox|\/live-list|\/events|\/api\/tab|\/t\/:ref(\/(pane|partial|live|files|:n|:n\/partial|message|approve|snooze|question|people|status|upload|queued\/:id\/:act))?|\/uploads\/:id|\/files\/.*|\/done\/read|\/search|\/api\/search|\/urgent|\/u\/:id\/answer|\/push\/.*|\/api\/errors|\/logout|\/login|\/forgot|\/second-step|\/approvals|\/assistant-browser(\/done|\/ok)?|\/reset\/:token|\/settings(\/test-alert|\/delete-account)?|\/api\/native\/push-token|\/account-deleted|\/ask.*|\/api\/version|\/healthz|\/manifest\.webmanifest|\/sw\.js|\/favicon\.ico|\/mcp|\/api\/agent\/(may|files(\/:id)?)|\/api\/slots\/.*|\/api\/urgent.*|\/api\/voice\/.*|\/tests\/view|\/manage(\/undo)?|\/archive|\/first-steps\/hide)$/; // /manage checks each change itself (manage.test.js)
   const bad = [];
   for (const r of routes) {
     if (allowed.test(r.path)) continue;
