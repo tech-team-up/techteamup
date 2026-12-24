@@ -192,7 +192,7 @@ Admin settings › AI accounts connects the agent's own Claude and ChatGPT accou
 
 ### The company's own systems
 
-Admin settings > Connections > Your own systems (`src/clientsystems.js`) is there when `CONNECT_COMMAND` is set: the install's own command, run as `<command...> [--agent aN] list | check SVC | prepare SVC | set SVC | remove SVC`, answering one JSON line `{ ok, message }`. A login typed there goes to it on standard input and nowhere else. The command gives it to a program that can only look things up, and gives the agent that program as an MCP server under the system's name. Only a company owner past their second step can open the page. Who may use a connection is `agent_connections`, as for any other: company owners' tasks until one says otherwise. Tests: `test/client-systems.test.js`.
+Admin settings > Connections > Your own systems (`src/clientsystems.js`) is there when `CONNECT_COMMAND` is set: the install's own command, run as `<command...> [--agent aN] list | check SVC | prepare SVC | set SVC | remove SVC`, answering one JSON line `{ ok, message }`. `list` may name the systems `offered`, and the page shows only those and any already connected. A login typed there goes to it on standard input and nowhere else. The command gives it to a program that can only look things up, and gives the agent that program as an MCP server under the system's name. Only a company owner past their second step can open the page. Who may use a connection is `agent_connections`, as for any other: company owners' tasks until one says otherwise. Tests: `test/client-systems.test.js`.
 
 ### Getting started
 
