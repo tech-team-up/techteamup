@@ -18,7 +18,7 @@
 //
 // Once an owner switches teams on (teams.js), who sees what is decided there; the functions below stay
 // the one place everything asks.
-import { agentOff, personReach, team, teamScope, teamsOf, teamsOn, viaProcess } from './teams.js';
+import { agentOff, openTeams, personReach, team, teamScope, teamsOf, teamsOn, viaProcess } from './teams.js';
 
 export const ROLES = ['admin', 'member'];
 export const ROLE_LABELS = { admin: 'Admin', member: 'Member' };
@@ -232,14 +232,22 @@ export function agentWorkspaces(db, a) {
   return new Set(db.prepare('SELECT workspace_id FROM agent_workspaces WHERE agent_id = ?').all(row.id).map((r) => r.workspace_id));
 }
 // The tasks a limited agent's key reaches, as a condition on tasks t (like scopeFor); null = all.
-export function agentScopeFor(db, a) {
+// With sharing on it also reads the open teams' shared work (own: only its own workspaces, as for a change).
+export function agentScopeFor(db, a, { own = false } = {}) {
   const ids = agentWorkspaces(db, a);
   if (!ids) return null;
-  return { sql: `(t.status IS NOT 'chat' AND t.brand_id IN (SELECT workspace_id FROM agent_workspaces WHERE agent_id = ?))`, args: [(typeof a === 'object' ? a : agentById(db, a)).id] };
+  const open = own ? [] : openTeams(db).map(Number);
+  const also = open.length ? ` OR (t.brand_id IN (${open.join(', ')}) AND NOT EXISTS (SELECT 1 FROM private_tasks y WHERE y.task_id = t.id))` : '';
+  return { sql: `(t.status IS NOT 'chat' AND (t.brand_id IN (SELECT workspace_id FROM agent_workspaces WHERE agent_id = ?)${also}))`, args: [(typeof a === 'object' ? a : agentById(db, a)).id] };
 }
-export function agentCanSee(db, a, task) {
+// The workspaces a limited agent reads: its own and the open ones. null = all.
+export const agentReads = (db, a) => {
+  const ids = agentWorkspaces(db, a);
+  return ids ? new Set([...ids, ...openTeams(db)]) : null;
+};
+export function agentCanSee(db, a, task, how) {
   if (!task) return false;
-  const s = agentScopeFor(db, a);
+  const s = agentScopeFor(db, a, how);
   if (!s) return true;
   return !!db.prepare(`SELECT 1 FROM tasks t WHERE t.id = ? AND ${s.sql}`).get(task.id, ...s.args);
 }

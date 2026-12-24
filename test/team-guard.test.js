@@ -61,3 +61,58 @@ test('the Hermes team guard: only a clear yes from TechTeamUp lets an account be
   }
   assert.deepEqual(await run('http://127.0.0.1:1/mcp'), shut, 'no answer');
 });
+
+// Memory: the guard against a stand-in app and a stand-in Honcho on the same server.
+const MEM = `
+import sys, types, json, importlib.util, os, tempfile
+url, home = sys.argv[2], tempfile.mkdtemp()
+os.environ['HERMES_HOME'] = home
+json.dump({'hosts': {'hermes': {'baseUrl': url[:-4] + '/honcho', 'workspace': 'w', 'apiKey': 'hk'}}}, open(home + '/honcho.json', 'w'))
+cfg = types.ModuleType('hermes_cli.config'); cfg.load_config_readonly = lambda: {'memory': {'provider': 'honcho'}, 'mcp_servers': {'techteamup': {'url': url}}}; cfg.get_env_value = lambda k: 'key'
+sys.modules['hermes_cli'] = types.ModuleType('hermes_cli'); sys.modules['hermes_cli.config'] = cfg
+s = importlib.util.spec_from_file_location('g', sys.argv[1]); g = importlib.util.module_from_spec(s); s.loader.exec_module(g)
+g._on_pre_llm_call(session_id='s 1')
+print(json.dumps([g._on_pre_tool_call(tool_name='honcho_chat', args={'query': 'q', 'scope': 'machine'}, session_id='s 1'), g._on_pre_tool_call(tool_name='honcho_search', args={}, session_id='s 1')]))
+`;
+test('the Hermes team guard: memory is recalled only from the places this work may use, after what must go has gone', async (t) => {
+  let memory = { on: true, keep: 'team-1', read: ['team-1', 'team-2'], forget: ['old'], file: [{ session: 'past', keep: 'team-2' }] };
+  let refuse = '';
+  const seen = [];
+  const s = await new Promise((r) => {
+    const x = http.createServer((req, res) => {
+      let b = '';
+      req.on('data', (d) => (b += d)).on('end', () => {
+        const body = b ? JSON.parse(b) : null;
+        seen.push(`${req.method} ${req.url} ${b}`);
+        if (refuse && `${req.method} ${req.url}`.includes(refuse)) res.statusCode = 500;
+        if (body?.forgotten) memory = { ...memory, forget: [] };
+        if (body?.filed) memory = { ...memory, file: [] };
+        res.end(JSON.stringify(req.url === '/api/agent/may' ? { ok: true, memory } : {}));
+      });
+    }).listen(0, '127.0.0.1', () => r(x));
+  });
+  t.after(() => s.close());
+  const url = `http://127.0.0.1:${s.address().port}/mcp`;
+  const go = () => new Promise((resolve) => {
+    const p = spawn('python3', ['-c', MEM, GUARD, url], { env: { PATH: process.env.PATH, TECHTEAMUP_MCP_TOKEN: 'key', PYTHONDONTWRITEBYTECODE: '1' } });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => (out += d));
+    p.on('close', () => resolve(JSON.parse(out)));
+  });
+  const [chat, search] = await go();
+  assert.deepEqual(chat, { action: 'modify', args: { workspace: true, scope: ['team-1', 'team-2'] } });
+  assert.equal(search, null);
+  const at = (x) => seen.findIndex((l) => l.includes(x));
+  assert.ok(at('DELETE /honcho/v3/workspaces/w/sessions/old') >= 0 && at('DELETE') < at('POST /honcho'), 'forgotten first');
+  assert.ok(at('{"id": "s-1", "scopes": ["team-1"]}') >= 0 && at('{"id": "past", "scopes": ["team-2"]}') >= 0);
+  // What must be forgotten can't be: nothing is recalled at all.
+  memory = { ...memory, forget: ['old'] };
+  refuse = 'DELETE';
+  assert.deepEqual((await go()).map((x) => x.action), ['block', 'block']);
+  refuse = '/api/agent/may';
+  assert.deepEqual((await go()).map((x) => x.action), ['block', 'block'], 'no answer from the app');
+  refuse = '';
+  memory = { on: false, forget: [] };
+  assert.deepEqual(await go(), [null, null], 'sharing off: the agent\'s memory as it set it up');
+});

@@ -38,7 +38,7 @@ import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantT
 import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeString, localeTime } from './clock.js';
 import { jobOfInput } from './repeats.js';
-import { memoryPlace, ownersOnly, runTeams, setPrivate, team as teamRow, teamsOn } from './teams.js';
+import { memoryPlace, ownersOnly, runTeams, setPrivate, sharesByDefault, team as teamRow, teamsOn } from './teams.js';
 import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunNote, memberRunRules, teamRunNote, teamRunRules, scopeOfRun } from './runscope.js';
 import { isNoAiAccount } from './aiready.js';
 import { limitedRunRules } from './agentscope.js';
@@ -834,14 +834,14 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (teamsOn(db) && workerOf(db, nowTask).type === 'agent' && walledFrom(db, nowTask.brand_id, agent)) throw new Error(`${teamRow(db, nowTask.brand_id).name} has its own assistant, which isn't ready: a company owner connects it in Admin settings, Agents.`);
       if (reach && !isChat(nowTask) && !reach.has(nowTask.brand_id)) throw new Error(`${agent.name} is limited to other workspaces: hand the task to another agent.`);
       runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null }) : null;
-      const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${teamsOn(db) ? teamRunRules() : memberRunRules(names.owner)}` : ''}`;
+      const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${teamsOn(db) ? teamRunRules({ sharing: sharesByDefault(db) }) : memberRunRules(names.owner)}` : ''}`;
       const forWhom = runKey ? (teamsOn(db) ? teamRunNote(db, runKey.token, member, task.id) : memberRunNote(runKey.token, member.label, names.owner)) : '';
       // Staff's work (a member's run, or a limited agent's) is given its workspaces' working rules, never
       // the owner's strategy, goals or figures, nor the whole group's.
       // With teams on that goes for everyone, unless only company owners read the task.
       const whole = !reach && !!member && teamsOn(db) && ownersOnly(db, member.id, task.id);
       const theirs = member ? (teamsOn(db) ? runTeams(db, member.id, task.id) : visibleWorkspaces(db, member)) : null;
-      const inReach = (list) => ((member || reach) && !whole ? forStaff(list, reach && theirs ? new Set([...reach].filter((id) => theirs.has(id))) : reach || theirs) : list);
+      const inReach = (list) => ((member || reach) && !whole ? forStaff(list, reach && theirs ? new Set([...reach].filter((id) => theirs.has(id))) : reach || theirs, { company: sharesByDefault(db) }) : list);
       // Who may read what these rules carry, and the agent they go to (runrules.js): a turn read by other
       // people never goes out on rules made for the last ones.
       const audience = JSON.stringify([agent?.id ?? null, !runKey ? 'account' : teamsOn(db) ? 'team' : 'member', whole || !(member || reach) ? 'all' : [...(theirs || [])].sort((a, b) => a - b), reach ? [...reach].sort((a, b) => a - b) : null]);

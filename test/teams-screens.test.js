@@ -21,6 +21,7 @@ async function start(t, { on = true } = {}) {
   if (on) {
     T.startTeams(db, 'departments', (n) => ensureTag(db, n, 'brand').brand_id, 1);
     T.setStanding(db, id.settings, null, 1);
+    for (const x of T.allTeams(db)) if (x.name !== 'Company-wide') T.saveTeam(db, x.brand_id, { entry: 'closed' }, 1); // closed teams
   }
   const team = Object.fromEntries(T.allTeams(db).map((x) => [x.name, x.brand_id]));
   if (on) {
@@ -133,6 +134,12 @@ test('teams off: the screen offers to start, and changes nothing until then', as
   assert.equal((await go('/admin/teams/start', { start: 'keep' })).status, 303);
   assert.equal(T.teamsOn(db), true);
   assert.deepEqual(T.allTeams(db).length, db.prepare('SELECT COUNT(*) AS n FROM brands').get().n);
+  assert.equal(T.sharesByDefault(db), true);
+  assert.deepEqual(T.allTeams(db).filter((x) => x.entry === 'open').map((x) => x.name), ['Company-wide'], 'what was there stays closed');
+  db.prepare("DELETE FROM meta WHERE key = 'teams_share'").run(); // as an install from before it
+  assert.match((await go('/admin/teams')).text, /Share across the company/);
+  assert.equal((await go('/admin/teams/sharing', {})).status, 303);
+  assert.equal(T.sharesByDefault(db), true);
 });
 
 test("a filter typed into the address never confirms the name of a workspace the person can't see", async (t) => {

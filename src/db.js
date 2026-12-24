@@ -851,7 +851,7 @@ function createBrand(db, name) {
   const sort = db.prepare('SELECT COALESCE(MAX(sort), -1) + 1 AS s FROM brands').get().s;
   const info = db.prepare('INSERT INTO brands (key, name, sort) VALUES (?, ?, ?)').run(newBrandKey(db, name), name, sort);
   // Teams on: a new workspace is a team nobody but the owners is in, until they put people in it.
-  if (teamsOn(db)) db.prepare('INSERT OR IGNORE INTO teams (brand_id) VALUES (?)').run(info.lastInsertRowid);
+  if (teamsOn(db)) db.prepare('INSERT OR IGNORE INTO teams (brand_id) VALUES (?)').run(info.lastInsertRowid); // closed, whoever made it: open is a person's choice (teams.js)
   return db.prepare('SELECT * FROM brands WHERE id = ?').get(info.lastInsertRowid);
 }
 

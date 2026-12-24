@@ -3413,3 +3413,4 @@ a.mi-i:hover { text-decoration: none; }
 @media (max-width: 480px) { .ws-card-line { display: none; } }
 .ppl-line label:has(> input[type='checkbox']), .ppl-form label:has(> input[type='checkbox']) { flex-direction: row; align-items: center; gap: 10px; }
 .ws-goals-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.tm-share { max-width: 760px; } .tm-share p { margin: 0 0 12px; }

@@ -30,6 +30,9 @@ export const OWNER_VIEW = ['logged', 'all', 'none'];
 export const TEAM_DEFAULTS = { parent_id: null, entry: 'closed', new_tasks: 'team', owner_view: 'logged', share_up: 0, share_down: 0, own_agent: 0 };
 export const REASON_MAX = 300;
 const ON = 'teams_on';
+// Sharing by default: what isn't closed is for the whole company, people and assistants alike. Set when teams
+// are switched on; an install that had them on before it existed keeps what it had until an owner turns it on.
+const SHARE = 'teams_share';
 
 export const TEAMS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS teams (
@@ -68,6 +71,19 @@ CREATE TABLE IF NOT EXISTS private_opens (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS private_opens_task ON private_opens(task_id, user_id);
+-- Conversations whose memory has to be forgotten before anything more is recalled: a shared task made private.
+CREATE TABLE IF NOT EXISTS memory_forget (session_id TEXT NOT NULL, agent_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (session_id, agent_id));
+-- A task moved to another workspace: what was said in it is no longer this one's to recall. A trigger, so no way of
+-- moving one is missed.
+CREATE TRIGGER IF NOT EXISTS memory_moved AFTER UPDATE OF brand_id ON tasks WHEN OLD.brand_id IS NOT NEW.brand_id AND COALESCE(NEW.session_id, '') != ''
+  AND EXISTS (SELECT 1 FROM meta WHERE key = 'teams_on' AND value = '1') AND EXISTS (SELECT 1 FROM task_runs WHERE task_id = NEW.id)
+BEGIN
+  INSERT OR REPLACE INTO memory_forget (session_id, agent_id, created_at) SELECT NEW.session_id, a.id, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM agents a
+    WHERE a.id IN (SELECT agent_id FROM agent_sessions WHERE session_id = NEW.session_id) OR (a.key = 'main' AND NOT EXISTS (SELECT 1 FROM agent_sessions WHERE session_id = NEW.session_id));
+END;
+-- Conversations already put in their place in an agent's memory. Those from before sharing was on are put there a
+-- few at a time.
+CREATE TABLE IF NOT EXISTS memory_filed (session_id TEXT NOT NULL, agent_id INTEGER NOT NULL, PRIMARY KEY (session_id, agent_id));
 -- Someone in a team who may not use its shared agent (an owner's choice on their card).
 CREATE TABLE IF NOT EXISTS team_agent_off (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE);
 -- Every change to who sees what. Names are kept as words, so the record outlives a removed person or team.
@@ -86,6 +102,11 @@ export function teamsOn(db) {
   }
   return db.prepare('SELECT value FROM meta WHERE key = ?').get(ON)?.value === '1';
 }
+
+export const sharesByDefault = (db) => teamsOn(db) && db.prepare('SELECT value FROM meta WHERE key = ?').get(SHARE)?.value === '1';
+const putShare = (db, on) => db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(SHARE, on ? '1' : '0');
+// The teams whose shared work is for the whole company's assistants, a team's own one included.
+export const openTeams = (db) => (sharesByDefault(db) ? allTeams(db).filter((t) => t.entry === 'open').map((t) => t.brand_id) : []);
 
 const nameOf = (db, uid) => {
   const u = uid == null ? null : db.prepare('SELECT name, email FROM users WHERE id = ?').get(uid);
@@ -123,6 +144,8 @@ export function teamReach(db, id, all = allTeams(db)) {
   };
   inside(id);
   for (const r of db.prepare('SELECT from_id FROM team_shares WHERE to_id = ?').all(id)) out.add(r.from_id);
+  // Someone from outside the company reads none of it: runTeams narrows to what every reader may read.
+  for (const x of openTeams(db)) out.add(x);
   return out;
 }
 
@@ -237,8 +260,23 @@ export function readersNote(db, uid, at) {
 // what someone said in private never comes back in a task others read. null: the person's, as ever.
 export function memoryPlace(db, uid, at) {
   if (at == null || !teamsOn(db) || allOwners(db) || readers(db, uid, at).every((u) => u === uid)) return null;
+  if (!isPlace(at) && isPrivate(db, at)) return { id: `task-${at}`, name: 'A private task', is_bot: false };
   const t = team(db, isPlace(at) ? at.team : taskRow(db, at)?.brand_id);
   return t ? { id: `team-${t.brand_id}`, name: t.name, is_bot: false } : null;
+}
+
+// The assistant's memory by place (Honcho scopes): where a conversation's words are kept, and which places it
+// recalls from. { keep, read }, or null when teams don't apply.
+export const scopeOf = (id) => `team-${Number(id)}`;
+export const ownScope = (uid) => `private-${Number(uid)}`;
+export function memoryScopes(db, uid, at) {
+  if (at == null || !teamsOn(db) || allOwners(db)) return null;
+  const alone = readers(db, uid, at).every((u) => u === uid);
+  const home = isPlace(at) ? Number(at.team) : taskRow(db, at)?.brand_id;
+  if (home == null) return null;
+  // Something private is recalled only in work nobody else reads; a private task others follow keeps its own.
+  const keep = alone ? ownScope(uid) : !isPlace(at) && isPrivate(db, at) ? `task-${at}` : scopeOf(home);
+  return { keep, read: [...new Set([...[...runTeams(db, uid, at)].map(scopeOf), keep])] };
 }
 
 // The teams a run may read and name: its task's place, narrowed to what every reader of the task reads.
@@ -400,6 +438,7 @@ export function switchOn(db, by = null, off = agentOffBefore) {
     db.prepare("INSERT OR IGNORE INTO team_standing (user_id, standing) SELECT id, 'owner' FROM users WHERE role = 'admin' AND deleted_at IS NULL").run();
     db.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value = '1'").run(ON);
     for (const u of db.prepare("SELECT id FROM users WHERE role != 'admin' AND deleted_at IS NULL").all()) if (off(db, u.id, teamsOf(db, u.id))) db.prepare('INSERT OR IGNORE INTO team_agent_off (user_id) VALUES (?)').run(u.id);
+    putShare(db, true);
     note(db, by, 'Workspace access switched on');
   })();
 }
@@ -408,13 +447,14 @@ export function switchOn(db, by = null, off = agentOffBefore) {
 // Starting shapes: [key, name, set, parent]. Only a head start: every one can be renamed, moved or removed.
 const ALL = ['all', 'Company-wide', { entry: 'open', share_down: 1 }];
 export const STARTS = {
-  keep: [],
+  none: [],
+  keep: [ALL],
   one: [ALL],
   departments: [ALL, ['a', 'Sales', {}, 'all'], ['b', 'Finance', {}, 'all'], ['c', 'Operations', {}, 'all']],
   companies: [['all', 'Group', { entry: 'open', share_down: 1 }], ['a', 'First company', { share_down: 1 }, 'all'], ['b', 'Second company', { share_down: 1 }, 'all'], ['c', 'First company sales', {}, 'a'], ['d', 'First company finance', {}, 'a'], ['e', 'Second company sales', {}, 'b'], ['f', 'Second company finance', {}, 'b']],
   branches: [ALL, ['a', 'First branch', {}, 'all'], ['b', 'Second branch', {}, 'all'], ['c', 'Third branch', {}, 'all'], ['d', 'Fourth branch', {}, 'all']],
   projects: [ALL, ['a', 'First project', {}, 'all'], ['b', 'Second project', {}, 'all']],
-  clients: [['a', 'First client', {}], ['b', 'Second client', {}], ['c', 'Third client', {}]],
+  clients: [ALL, ['a', 'First client', { entry: 'closed' }], ['b', 'Second client', { entry: 'closed' }], ['c', 'Third client', { entry: 'closed' }]],
 };
 // make(name) -> the workspace's id (db.js makes one, or gives the one of that name).
 export function startTeams(db, shape, make, by = null) {
@@ -425,7 +465,7 @@ export function startTeams(db, shape, make, by = null) {
     const ids = {};
     for (const [key, name, set, parent] of rows) {
       ids[key] = make(name);
-      saveTeam(db, ids[key], { ...set, parent_id: parent ? ids[parent] : null }, by);
+      saveTeam(db, ids[key], { entry: 'open', ...set, parent_id: parent ? ids[parent] : null }, by);
       if (key === 'all') setPeople(db, ids[key], db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all().map((u) => u.id).filter((u) => !isOutside(db, u)), by);
     }
   })();
@@ -456,13 +496,29 @@ export function removeTeam(db, id, by = null) {
 // Things done to a person outside the teams screens that change who reads what.
 export const recordPerson = (db, uid, what, by = null) => teamsOn(db) && note(db, by, `${nameOf(db, uid)} ${what}`);
 
+export function setSharing(db, on, by = null) {
+  mustBeOwner(db, by);
+  if (sharesByDefault(db) === !!on) return;
+  db.transaction(() => {
+    putShare(db, on);
+    note(db, by, on ? 'Sharing across the company switched on' : 'Sharing across the company switched off');
+  })();
+}
+
 // --- Private tasks ---------------------------------------------------------------------------------
+// Honcho keeps answering from a conversation taken out of a scope, so its memory is deleted, not moved.
+// Its own conversation, once something was said in it, and those of the asks that filed it (the same words); in
+// the memory of every agent that has held it, as each has its own.
+const forget = (db, taskId) => db.prepare(`INSERT OR REPLACE INTO memory_forget (session_id, agent_id, created_at)
+  SELECT x.s, COALESCE(h.agent_id, (SELECT id FROM agents WHERE key = 'main')), ? FROM (SELECT t.session_id AS s FROM tasks t WHERE t.id = ? AND EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id = t.id)
+    UNION SELECT a.session_id FROM asks a JOIN tasks t ON a.filed_ref = t.ref WHERE t.id = ? AND a.own IS NOT 1) x LEFT JOIN agent_sessions h ON h.session_id = x.s WHERE COALESCE(x.s, '') != ''`).run(now(), taskId, taskId);
 export function setPrivate(db, taskId, on, by = null) {
   if (isPrivate(db, taskId) === !!on) return;
   const ref = db.prepare('SELECT ref FROM tasks WHERE id = ?').get(taskId)?.ref;
   db.transaction(() => {
     db.prepare(on ? 'INSERT INTO private_tasks (task_id) VALUES (?)' : 'DELETE FROM private_tasks WHERE task_id = ?').run(taskId);
     if (!on) db.prepare('DELETE FROM private_opens WHERE task_id = ?').run(taskId);
+    if (on) forget(db, taskId);
     note(db, by, `${ref} ${on ? 'made private' : 'shared with its workspace'}`);
   })();
 }

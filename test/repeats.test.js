@@ -49,6 +49,7 @@ async function start(t, { on = true } = {}) {
   const { db, tasks, adapter } = ctx;
   await setOwner(db, 'owner@example.test', PW);
   T.startTeams(db, 'departments', (n) => ensureTag(db, n, 'brand').brand_id, 1);
+  for (const x of T.allTeams(db)) if (x.name !== 'Company-wide') T.saveTeam(db, x.brand_id, { entry: 'closed' }, 1); // closed teams
   const team = Object.fromEntries(T.allTeams(db).map((x) => [x.name, x.brand_id]));
   const who = { owner: 1 };
   for (const [k, teams] of [['fin', ['Finance']], ['fin2', ['Finance']], ['both', ['Finance', 'Operations']]]) {

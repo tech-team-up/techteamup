@@ -21,8 +21,8 @@ import { createRepeats, repeatBlock } from './repeats.js';
 import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
 import { runKey } from './runscope.js';
-import { askPlace, asksWho, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
-import { listConnections, mayUse, workOf, removeSkill, sawConnections, setConnection } from './teamuse.js';
+import { askPlace, asksWho, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
+import { filed, forgotten, listConnections, mayLearn, mayUse, memoryFor, workOf, removeSkill, sawConnections, setConnection } from './teamuse.js';
 import { askTeam, askTeams, connectionsCard, lockedPage, personTeams, seesBit, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
 import { createHelp, DEFAULT_RELAY, wantsPrivate } from './help.js';
@@ -824,6 +824,10 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     if (!agent) return res.status(401).json({ ok: false, why: 'Unknown key.' });
     const b = req.body || {};
     if (Array.isArray(b.seen)) sawConnections(db, agent.id, b.seen.slice(0, 100));
+    if (Array.isArray(b.forgotten)) forgotten(db, agent, b.forgotten);
+    if (Array.isArray(b.filed)) filed(db, agent, b.filed);
+    if (b.memory) return res.json({ ok: true, memory: memoryFor(db, agent, b.session) });
+    if (b.learn) return res.json(mayLearn(db, agent, b.session));
     if (b.name == null) return res.json({ ok: true });
     const r = mayUse(db, agent, b.session, String(b.name));
     if (!r.ok) log.log?.(`connection ${String(b.name).slice(0, 64)} refused for a conversation of agent ${agent.id}`);
@@ -3396,9 +3400,13 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     }
   };
   const teamForms = express.urlencoded({ extended: false });
+  app.post('/admin/teams/sharing', teamForms, (req, res) => teamForm(req, res, () => {
+    setSharing(db, true, req.user.id);
+    return '/admin/teams?saved=1';
+  }));
   app.post('/admin/teams/start', teamForms, (req, res) => teamForm(req, res, (b) => {
     if (teamsOn(db)) return '/admin/teams';
-    startTeams(db, b.skip ? 'keep' : String(b.start || ''), (name) => {
+    startTeams(db, b.skip ? 'none' : String(b.start || ''), (name) => {
       const t = findTag(db, name);
       return ensureTag(db, t && t.kind !== 'brand' ? `${name} team` : name, 'brand').brand_id;
     }, req.user.id);

@@ -6,7 +6,7 @@ import { listProjects } from './projects.js';
 import { names } from './names.js';
 import { installRules, withImages } from './tasks.js';
 import { accountOwnerId, agentWorkspaces, isLimited, mainAgent, mayUseAgent, memoryAuthor, readyAgents, visibleWorkspaces } from './people.js';
-import { askPlace, asksWho, isOwner, memoryPlace, ownersOnly, teamsOn } from './teams.js';
+import { askPlace, asksWho, isOwner, memoryPlace, ownersOnly, teamsOn, sharesByDefault } from './teams.js';
 import { teamAgent, walledFrom } from './people.js';
 import { limitedRunRules } from './agentscope.js';
 import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunNote, memberRunRules, teamRunNote, teamRunRules } from './runscope.js';
@@ -220,7 +220,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     } catch {
       // unreadable: made afresh
     }
-    const rules = typeof was?.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member && !(teamsOn(db) && isOwner(db, member.id) && placeOf(ask) && ownersOnly(db, member.id, placeOf(ask))) ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member, agent, place: placeOf(ask) }), asker: member?.label || null }), installRules({ people: { worker: { agent } } }), limitedRunRules(db, agent, names.owner), member ? (placeOf(ask) ? teamRunRules() : memberRunRules(names.owner)) : '', member ? NOTE_RULE : ''].filter(Boolean).join('\n');
+    const rules = typeof was?.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member && !(teamsOn(db) && isOwner(db, member.id) && placeOf(ask) && ownersOnly(db, member.id, placeOf(ask))) ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member, agent, place: placeOf(ask) }), asker: member?.label || null }), installRules({ people: { worker: { agent } } }), limitedRunRules(db, agent, names.owner), member ? (placeOf(ask) ? teamRunRules({ sharing: sharesByDefault(db) }) : memberRunRules(names.owner)) : '', member ? NOTE_RULE : ''].filter(Boolean).join('\n');
     const note = member ? noteText([placeOf(ask) ? teamRunNote(db, ask.runKey.token, member, placeOf(ask)) : memberRunNote(ask.runKey.token, member.label, names.owner)]) : '';
     if (was?.rules !== rules) {
       ask.sent_rules = JSON.stringify({ key, rules });

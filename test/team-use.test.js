@@ -15,6 +15,8 @@ async function start(t) {
   const { db, tasks } = ctx;
   await setOwner(db, 'owner@example.test', PW);
   T.startTeams(db, 'departments', (n) => ensureTag(db, n, 'brand').brand_id, 1);
+  T.setSharing(db, false, 1); // as an install that had workspace access before sharing was the default
+  for (const x of T.allTeams(db)) if (x.name !== 'Company-wide') T.saveTeam(db, x.brand_id, { entry: 'closed' }, 1); // closed teams
   const team = Object.fromEntries(T.allTeams(db).map((x) => [x.name, x.brand_id]));
   const who = { owner: 1 };
   for (const [k, teams] of [['fin', ['Finance']], ['fin2', ['Finance']], ['ops', ['Operations']], ['both', ['Finance', 'Operations']]]) {
