@@ -41,6 +41,7 @@ import { createGate, KINDS as GATED_KINDS, recordFile } from './gated.js';
 import { createSignInAsks } from './signinasks.js';
 import { firstSteps, hideFirstSteps, setupFirstSteps } from './firststeps.js';
 import { createSkillFiles } from './skillfiles.js';
+import { createSystems, systemsRoutes } from './clientsystems.js';
 import { createSecondStep } from './secondstep.js';
 import { gatedRoutes, money } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
@@ -343,7 +344,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ systems = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -4374,7 +4375,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // With this server's CPU, memory and GPU, and what fits it, on the cards of services run on it.
   const connectionsPage = async (res, { error = '', ok = '' } = {}) => {
     const cap = await hostCapability().catch(() => null);
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list(), host: describeHost(cap), fit: fits(cap), addons }), { error, ok }) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list(), host: describeHost(cap), fit: fits(cap), addons, systems: !!systems?.on }), { error, ok }) });
   };
   // Telegram's test messages the admin's own chat; Email's, the admin's own address.
   const testCtx = () => ({ chat: readPrefs(db, meId()).telegram.chat, to: person(db, meId() ?? accountOwnerId(db))?.email || '' });
@@ -4383,6 +4384,17 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     return k;
   };
   app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 300) }));
+  if (systems?.on && second) {
+    systemsRoutes(app, {
+      systems, second, sameSite: (req) => sameSite(req), refuse, record: gate.record, nameOf: someone,
+      owner: (req) => {
+        const s = auth?.session(req);
+        return s && req.user && s.user_id === req.user.id && gateOwner(req.user) ? s.token_hash : null;
+      },
+      agentName: (k) => (k === 'main' ? mainAgent(db)?.name : listAgents(db).find((a) => a.key === k)?.name),
+      show: (res, body) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', body) }),
+    });
+  }
   app.post('/admin/connections/:key', express.urlencoded({ extended: false }), async (req, res) => {
     if (adminOnly(req, res)) return;
     try {
@@ -5001,7 +5013,8 @@ async function main() {
   const approvalsFile = env.APPROVALS_LOG || path.join(dataDir, 'approvals.jsonl');
   const gateShip = approvalsFile === 'off' ? null : recordFile(db, approvalsFile);
   const browserGate = browserGates(env);
-  const app = createApp({ browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const systems = createSystems({ command: env.CONNECT_COMMAND || '', agents: commandAgents(env.AGENT_COMMANDS_FOR) });
+  const app = createApp({ systems, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   // Any line of the record the copy missed last time.
   try {
     gateShip?.();

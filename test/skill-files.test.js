@@ -82,7 +82,8 @@ test('a skill with files is not saved until someone in the team has checked it',
   assert.deepEqual(await call('team_skill_list', { run: mine.run }), []);
   assert.equal((await owner.get(`/skill-check/${id}`)).status, 200);
   assert.equal((await finn.post(`/skill-check/${id}`, { answer: 'yes', seal: await sealOf(finn, id) })).headers.get('location'), `/t/${mine.ref}`);
-  assert.equal((await call('team_skill_get', { run: later.run, name: 'Price upload' })).body, skill.body);
+  const got = await call('team_skill_get', { run: later.run, name: 'Price upload' });
+  assert.deepEqual([got.body, got.files], [skill.body, ['check.py', 'template.xlsx']], 'it says which files go with it');
   // A later task of the team opens its files in the box; another team's can't.
   const list = (await (await box(later)).json()).files;
   assert.deepEqual(list.map((x) => [x.name, x.skill]), [['check.py', 'Price upload'], ['template.xlsx', 'Price upload']]);
@@ -189,4 +190,19 @@ test('words sent alone while a skill with files waits are checked with those fil
   assert.ok(page.includes('Send it all to me') && page.includes('check.py'));
   await kate.post(`/skill-check/${open()}`, { answer: 'yes', seal: await sealOf(kate, open()) });
   assert.equal(db.prepare('SELECT COUNT(*) n FROM team_skill_files WHERE skill IS NOT NULL').get().n, 1);
+});
+
+test('someone from outside the company sees no button and can\'t save one', async (t) => {
+  const { db, task, put, call, login, skill, open, sealOf } = await start(t);
+  const mine = await task('Finance', 'kate');
+  const f = await put(mine, 'check.py', 'one');
+  assert.equal((await call('team_skill_save', { run: mine.run, ...skill, files: [f.id] })).saved, false);
+  const [kate, finn] = [await login('kate'), await login('finn')];
+  const seal = await sealOf(finn, open());
+  T.setStanding(db, db.prepare("SELECT id FROM users WHERE email = 'finn@example.test'").get().id, 'outside', 1);
+  assert.doesNotMatch(await (await finn.get(`/t/${mine.ref}`)).text(), /skill-check/);
+  assert.equal((await finn.get(`/skill-check/${open()}`)).status, 404);
+  assert.equal((await finn.post(`/skill-check/${open()}`, { answer: 'yes', seal })).status, 404);
+  assert.deepEqual(await call('team_skill_list', { run: mine.run }), []);
+  assert.equal((await kate.get(`/skill-check/${open()}`)).status, 200, 'a colleague still can');
 });
