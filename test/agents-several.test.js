@@ -424,3 +424,31 @@ test('a task moved to another agent with no handover message: that agent is told
   assert.ok(!/Another agent worked this task/.test(two.runs[1].instructions), 'said once');
   assert.equal(one.runs.length, 1, 'the first agent hears nothing more');
 });
+
+test('an added agent restarting is no error; one down for over the grace is, under its own name', async () => {
+  const { createHermes } = await import('../src/agents/hermes/client.js');
+  const { outageOf } = await import('../src/agents/shared.js');
+  const errors = [];
+  const log = { log() {}, error: (m) => errors.push(m) };
+  let t = 1_000_000;
+  const realNow = Date.now;
+  Date.now = () => t;
+  try {
+    const refused = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8643'), { code: 'ECONNREFUSED' }) });
+    const { db } = twoAgents();
+    const added = createHermes({ url: 'http://127.0.0.1:8643', key: 'k', log, agentName: 'Robin', fetchImpl: async () => { throw refused; } });
+    const pool = createAgentPool({ db, main: { ...fakeAgent(), children: async () => [] }, mainId: mainAgent(db).id, log });
+    pool.setAgent(99, { children: added.children });
+    await pool.children();
+    t += 30_000;
+    await pool.children();
+    assert.deepEqual(errors, [], 'a restart');
+    t += 40_000;
+    await pool.children();
+    await pool.children();
+    assert.equal(errors.length, 1, 'one entry for one outage');
+    assert.equal(outageOf(errors[0]).name, 'Robin');
+  } finally {
+    Date.now = realNow;
+  }
+});

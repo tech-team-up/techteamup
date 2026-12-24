@@ -65,10 +65,10 @@ export const REREAD_WINDOW_MS = 10 * 60_000;
 // maxAnswerBytes / maxHistoryPages / maxLineBytes: how much of Hermes' answers is read (one answer, a
 // session's history in pages, one line of a run's event stream), so an address that answers without
 // end can't fill the app's memory. Redirects are refused: the key goes only to the address given.
-export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', labelProvider = 'anthropic', labelComplete = null, fetchImpl = fetch, log = console, outageGraceMs = 60_000, retryBaseMs = 2000, busyBaseMs = retryBaseMs, busyMaxMs = 15_000, busyTickMs = 250, maxAnswerBytes = 64 * 1024 * 1024, maxHistoryPages = 400, maxLineBytes = 8 * 1024 * 1024, rereadAlert = REREAD_ALERT, rereadWindowMs = REREAD_WINDOW_MS, now = Date.now }) {
+export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', labelProvider = 'anthropic', labelComplete = null, fetchImpl = fetch, log = console, outageGraceMs = 60_000, agentName = 'Hermes', retryBaseMs = 2000, busyBaseMs = retryBaseMs, busyMaxMs = 15_000, busyTickMs = 250, maxAnswerBytes = 64 * 1024 * 1024, maxHistoryPages = 400, maxLineBytes = 8 * 1024 * 1024, rereadAlert = REREAD_ALERT, rereadWindowMs = REREAD_WINDOW_MS, now = Date.now }) {
   // Address and key can change while the app runs (Admin settings > Agents): configure().
   let base = String(url || '').replace(/\/$/, '');
-  const outage = createOutage({ name: 'Hermes', log, graceMs: outageGraceMs });
+  const outage = createOutage({ name: agentName, log, graceMs: outageGraceMs });
   const gate = createRunGate({ baseMs: busyBaseMs, maxMs: busyMaxMs, tickMs: busyTickMs });
   // Each session's history as last read from Hermes (raw rows, before fullHistory), newest-used last.
   const history = new Map();
