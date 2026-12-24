@@ -103,7 +103,7 @@ test("No AI account: a member is told their admin must connect one, and the admi
   // The admins' own card: one task listing what waits, with the link.
   const card = await until(() => db.prepare("SELECT ref FROM tasks WHERE title = 'Connect an AI account' AND status = 'needs_you'").get()).then(() => getTask(db, db.prepare("SELECT ref FROM tasks WHERE title = 'Connect an AI account'").get().ref));
   assert.equal(card.owner_id, null, "the account owner's");
-  assert.match(card.needs, /^Connect an AI account first: a request from your team is waiting/);
+  assert.match(card.needs, /^Connect an AI account first: a request is waiting/);
   assert.match(card.context, new RegExp(`https://app\\.test/t/${task.ref}, from Sam`));
   assert.match(card.context, /https:\/\/app\.test\/admin\/ai-accounts/);
 

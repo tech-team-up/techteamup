@@ -158,7 +158,7 @@ export function setAgentOff(db, uid, off, by = null) {
   mustBeOwner(db, by);
   if (agentOff(db, uid) === !!off) return;
   db.prepare(off ? 'INSERT INTO team_agent_off (user_id) VALUES (?)' : 'DELETE FROM team_agent_off WHERE user_id = ?').run(uid);
-  note(db, by, `${nameOf(db, uid)} ${off ? 'can no longer use' : 'can use'} their teams' assistant`);
+  note(db, by, `${nameOf(db, uid)} ${off ? 'can no longer use' : 'can use'} their workspaces' assistant`);
 }
 // Keeps only these of the process access someone has (kind:value words). More is not given here.
 export function keepProcessAccess(db, uid, keep, by = null) {
@@ -304,9 +304,9 @@ export const asksWho = (db) => teamsOn(db) && (!allOwners(db) || !!db.prepare('S
 // Where an ask goes: the team its person chose (theirs to start work in), and whether it is private.
 export function askPlace(db, uid, { team: id, own } = {}) {
   const mine = startsIn(db, uid);
-  if (!mine.length) throw bad("You aren't in a team yet. A company owner adds you in Admin settings, Teams.", 403);
+  if (!mine.length) throw bad("You aren't in a workspace yet. A company owner adds you in Admin settings, Workspaces.", 403);
   const t = id == null || id === '' ? (mine.length === 1 ? mine[0] : null) : mine.find((x) => x.brand_id === Number(id));
-  if (!t) throw bad(id == null || id === '' ? 'Choose who this is for.' : 'You can\'t start work in that team.', id == null || id === '' ? 400 : 403);
+  if (!t) throw bad(id == null || id === '' ? 'Choose who this is for.' : 'You can\'t start work in that workspace.', id == null || id === '' ? 400 : 403);
   return { team: t.brand_id, own: own == null ? t.new_tasks === 'private' : !!own };
 }
 
@@ -324,12 +324,12 @@ const clean = (db, id, set) => {
   if (!NEW_TASKS.includes(t.new_tasks)) throw bad(`New tasks start as one of: ${NEW_TASKS.join(', ')}.`);
   if (!OWNER_VIEW.includes(t.owner_view)) throw bad(`Private tasks and owners is one of: ${OWNER_VIEW.join(', ')}.`);
   t.parent_id = t.parent_id == null || t.parent_id === '' ? null : Number(t.parent_id);
-  if (t.parent_id != null && !team(db, t.parent_id)) throw bad('The team it is part of no longer exists.');
-  for (let p = t.parent_id; p != null; p = team(db, p)?.parent_id ?? null) if (p === id) throw bad("A team can't be part of itself or of a team inside it.");
+  if (t.parent_id != null && !team(db, t.parent_id)) throw bad('The workspace it is part of no longer exists.');
+  for (let p = t.parent_id; p != null; p = team(db, p)?.parent_id ?? null) if (p === id) throw bad("A workspace can't be part of itself or of one inside it.");
   for (const k of ['share_up', 'share_down', 'own_agent']) t[k] = Number(t[k]) ? 1 : 0;
   return { old, t };
 };
-const WORDS = { parent_id: 'part of', entry: 'who can see its work', new_tasks: 'new tasks start', owner_view: 'private tasks and owners', share_up: 'shared with the team above', share_down: 'shared with every team inside it', own_agent: 'its own assistant' };
+const WORDS = { parent_id: 'part of', entry: 'who can see its work', new_tasks: 'new tasks start', owner_view: 'private tasks and owners', share_up: 'shared with the workspace above', share_down: 'shared with every workspace inside it', own_agent: 'its own assistant' };
 
 export function saveTeam(db, id, set = {}, by = null) {
   mustBeOwner(db, by);
@@ -400,7 +400,7 @@ export function switchOn(db, by = null, off = agentOffBefore) {
     db.prepare("INSERT OR IGNORE INTO team_standing (user_id, standing) SELECT id, 'owner' FROM users WHERE role = 'admin' AND deleted_at IS NULL").run();
     db.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value = '1'").run(ON);
     for (const u of db.prepare("SELECT id FROM users WHERE role != 'admin' AND deleted_at IS NULL").all()) if (off(db, u.id, teamsOf(db, u.id))) db.prepare('INSERT OR IGNORE INTO team_agent_off (user_id) VALUES (?)').run(u.id);
-    note(db, by, 'Teams switched on');
+    note(db, by, 'Workspace access switched on');
   })();
 }
 
@@ -439,7 +439,7 @@ export function removeTeam(db, id, by = null) {
   mustBeOwner(db, by);
   const why = removeBlock(db, id);
   if (why) throw bad(why, 409);
-  if (!team(db, id)) throw bad('That team has gone.', 404);
+  if (!team(db, id)) throw bad('That workspace has gone.', 404);
   try {
     db.transaction(() => {
       note(db, by, `${teamName(db, id)} removed`);
@@ -463,7 +463,7 @@ export function setPrivate(db, taskId, on, by = null) {
   db.transaction(() => {
     db.prepare(on ? 'INSERT INTO private_tasks (task_id) VALUES (?)' : 'DELETE FROM private_tasks WHERE task_id = ?').run(taskId);
     if (!on) db.prepare('DELETE FROM private_opens WHERE task_id = ?').run(taskId);
-    note(db, by, `${ref} ${on ? 'made private' : 'shared with its team'}`);
+    note(db, by, `${ref} ${on ? 'made private' : 'shared with its workspace'}`);
   })();
 }
 // Whether this owner could open a private task they can't read yet.

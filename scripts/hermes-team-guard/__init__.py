@@ -25,12 +25,12 @@ OWN_SERVER = "techteamup"
 MCP_PREFIX = "mcp__"
 CONNECTOR_PREFIX = "connectors__"
 # A job on the agent's own scheduler has no task, person or team behind it. TechTeamUp's own (task_repeat) do.
-JOBS = "Your own scheduled jobs run outside any team, so they are off here. For work that repeats, use task_repeat on this task if you have it; if you don't, tell the person repeating jobs aren't available yet."
+JOBS = "Your own scheduled jobs run outside any workspace, so they are off here. For work that repeats, use task_repeat on this task if you have it; if you don't, tell the person repeating jobs aren't available yet."
 # Shared by every team: another team's conversations, the agent's own notes, skill files and jobs.
 SHARED = {
-    "session_search": "Past conversations hold other teams' work, so they can't be searched here. Look in TechTeamUp (task_list) for what this task may use.",
-    "memory": "Notes kept here are read by every team. Save how a job is done with team_skill_save.",
-    "skill_manage": "Skill files are read by every team. Save how a job is done with team_skill_save.",
+    "session_search": "Past conversations hold other workspaces' work, so they can't be searched here. Look in TechTeamUp (task_list) for what this task may use.",
+    "memory": "Notes kept here are read by every workspace. Save how a job is done with team_skill_save.",
+    "skill_manage": "Skill files are read by every workspace. Save how a job is done with team_skill_save.",
     "cronjob_manage": JOBS,
     "cronjob": JOBS,
     "manage_connections": "A company owner connects accounts in TechTeamUp, Admin settings.",
@@ -39,7 +39,7 @@ SHARED = {
 WEB = {"web_search", "web_extract", "browser_exec", "web_crawl"}
 # A browser can press any button and send any form, so where the settings switch it off this refuses it by name too.
 BROWSER_OFF = "The browser is switched off here, as it could send things without a person's yes. Read pages with web_extract, and use action_request for anything that changes or sends something."
-NO_ANSWER = "TechTeamUp didn't answer whether this team may use that account, so nothing was done. Try again shortly, or tell the person."
+NO_ANSWER = "TechTeamUp didn't answer whether this workspace may use that account, so nothing was done. Try again shortly, or tell the person."
 
 # One signed-in browser (an MCP server called "web-browser") serves every conversation, so they take turns: it is the
 # conversation's that used it last, until that one has left it alone this long.

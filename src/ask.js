@@ -45,7 +45,7 @@ export function intakeInstructions(baseUrl, { files = false, strategies = [], as
   const { owner, assistant } = names;
   const who = asker || owner;
   return [
-    asker ? `${asker}, a member of the team (not ${owner}), typed this into the "Ask ${assistant} anything" box in TechTeamUp.` : `${owner} typed this into the "Ask ${assistant} anything" box in TechTeamUp.`,
+    asker ? `${asker}, a member (not ${owner}), typed this into the "Ask ${assistant} anything" box in TechTeamUp.` : `${owner} typed this into the "Ask ${assistant} anything" box in TechTeamUp.`,
     `The Ask box is tasks only: everything typed here becomes a task, or goes into the existing task it belongs to. Never answer it here, however quick the question: a quick question is a task too, and the answer is given in that task. Do not do the work here; it runs in the task.`,
     `A new task: file it straight away with ONE call to the TechTeamUp task_create tool (through tool_call when it is deferred; you do not need tool_describe, tags_list or projects_list first: its arguments and the current brands, types of work and projects are below). Arguments: brand (one brand below), tags (1-2 types of work below; any client, event or site goes in project), project (one of that brand's projects below, a new name for a new client, event, site or ongoing responsibility, or leave out for a one-off), title (short), brief (the full request with any context needed), request (${who}'s words exactly), start=${files ? 'false' : 'true'}${askId ? `, ask="${askId}"` : ''}. Reuse these names exactly; only call tags_list or projects_list if you genuinely need more detail than this. Then reply with just the task ref, e.g. SC-14.`,
     files
@@ -464,7 +464,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
       db.prepare("DELETE FROM asks WHERE status = 'cancelled' AND started < ?").run(Date.now() - keepMs);
       // Teams on: who it is for is settled before anything is sent.
       const at = asksWho(db) ? askPlace(db, userId ?? accountOwnerId(db), { team, own }) : null;
-      if (at && !teamAgent(db, at.team)) throw Object.assign(new Error('That team has its own assistant, which isn\'t set up yet: a company owner does that in Admin settings, Teams.'), { status: 409 });
+      if (at && !teamAgent(db, at.team)) throw Object.assign(new Error('That workspace has its own assistant, which isn\'t set up yet: a company owner does that in Admin settings, Workspaces.'), { status: 409 });
       if (at && memberOf(db, userId) && !mayUseAgent(db, memberOf(db, userId), askAgent({ user_id: userId, team_id: at.team }).id)) throw Object.assign(new Error("You can't use the assistant: a company owner can allow it in Admin settings, People."), { status: 403 });
       const ask = { id: id ? String(id) : crypto.randomUUID(), text: body, files, started: Date.now(), status: 'running', session_id: null, run_id: null, user_id: userId, team_id: at?.team ?? null, own: at ? (at.own ? 1 : 0) : null };
       // Who asked: the task it files is theirs.

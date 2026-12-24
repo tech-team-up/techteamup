@@ -410,7 +410,7 @@ export function removePerson(db, id) {
 
 // --- Deleting your own account (My settings > Delete my account; the app stores require it) ----------
 // What a person who deletes their account is shown as afterwards, on the work they did.
-export const FORMER_NAME = 'Former team member';
+export const FORMER_NAME = 'Former member';
 
 // Why this person can't delete their own account now, or ''. The account's owner can't: the install's
 // tasks, routines and settings would have nobody in charge. Nor can the only admin.
@@ -423,7 +423,7 @@ export function deleteBlockOf(db, id) {
 }
 
 // Their own rows go (sign-ins, password links, devices, settings, access, watching); the person row stays,
-// anonymised, so tasks and messages keep their history and point at a former team member. Open work they
+// anonymised, so tasks and messages keep their history and point at a former member. Open work they
 // owned or did goes to the account's owner, as when an admin removes someone.
 export function deleteOwnAccount(db, id, at = now()) {
   const block = deleteBlockOf(db, id);
@@ -612,7 +612,7 @@ export function newTaskRoles(db, brandId, { owner = null, worker = null, by = nu
   // ready, so the work waits for it).
   if (teamsOn(db) && team(db, brandId)?.own_agent && parseWorker(w)?.type !== 'person') {
     const own = teamAgent(db, brandId);
-    if (!own) throw Object.assign(new Error(`${team(db, brandId).name} has its own assistant, which isn't set up yet: a company owner does that in Admin settings, Teams.`), { status: 400 });
+    if (!own) throw Object.assign(new Error(`${team(db, brandId).name} has its own assistant, which isn't set up yet: a company owner does that in Admin settings, Workspaces.`), { status: 400 });
     return { owner_id: ownerId != null && ownerId !== accountOwnerId(db) ? ownerId : null, worker: `agent:${own.id}` };
   }
   // A member's task with no worker named never lands on an agent they may not use (their words would

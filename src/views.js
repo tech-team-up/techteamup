@@ -2536,7 +2536,7 @@ export function peoplePage({ teams = null, people, agents, brands, processes, fu
   return `${err}
   <section class="set-card"><h2 class="sec-h">Add a person</h2>
     <form method="post" action="/people" class="ppl-line ppl-add"><label>Name<input name="name" maxlength="60" required></label><label>Email<input type="email" name="email" required autocomplete="off"></label>${mailOn ? '<label><span>Password <i>(optional)</i></span><input type="password" name="password" minlength="12" autocomplete="new-password" placeholder="Leave blank to email an invite"></label>' : '<label>Password<input type="password" name="password" minlength="12" required autocomplete="new-password"></label>'}<label>Role<select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label>${teams ? '' : agents.map((a) => `<label class="set-check"><input type="checkbox" name="agent" value="${a.id}"><span>May use ${esc(a.name)}${agentLimit(a)}</span></label>`).join('')}<button class="btn primary">Add</button></form>
-    <p class="set-note">${mailOn ? 'Leave the password blank and they get an email with a link to set their own (it works for a week). If you set one, share it with them yourself.' : 'Share the email and password with them yourself. Connect Email (Admin settings, Connections) to invite people by email instead.'}${teams ? ' They see nothing until a company owner puts them in a team.' : ' A member sees only what you tick on their card, and uses no agent until you allow one.'}</p>
+    <p class="set-note">${mailOn ? 'Leave the password blank and they get an email with a link to set their own (it works for a week). If you set one, share it with them yourself.' : 'Share the email and password with them yourself. Connect Email (Admin settings, Connections) to invite people by email instead.'}${teams ? ' They see nothing until a company owner puts them in a workspace.' : ' A member sees only what you tick on their card, and uses no agent until you allow one.'}</p>
   </section>
   ${people.map(personCard).join('')}
   ${teams ? '' : '<p class="set-note">Who each workspace\'s new tasks go to is on the <a href="/admin/new-tasks">New tasks</a> tab.</p>'}`;
@@ -2617,7 +2617,7 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
 export function deleteAccountPage({ blocked = '', error = '' } = {}) {
   const body = blocked
     ? `<p class="set-msg set-err" role="alert">${esc(blocked)}</p><div class="set-acts"><a class="btn secondary" href="/settings">Back to My settings</a></div>`
-    : `<p class="set-note">Your sign-in, settings and notifications on every device are deleted. Tasks and messages stay with your team, shown as from a former team member. This can't be undone.</p>
+    : `<p class="set-note">Your sign-in, settings and notifications on every device are deleted. Tasks and messages stay in their workspaces, shown as from a former member. This can't be undone.</p>
     <form method="post" action="/settings/delete-account" class="set-form del-account">
       <label class="set-field">Your password<input name="password" type="password" autocomplete="current-password" required></label>
       ${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}
@@ -2629,7 +2629,7 @@ export function deleteAccountPage({ blocked = '', error = '' } = {}) {
 // --- Admin settings: people and access, agents, new tasks, connections ----------------------
 export const ADMIN_TABS = [
   ['people', 'People', '/admin/people'],
-  ['teams', 'Teams', '/admin/teams'],
+  ['teams', 'Workspaces', '/admin/teams'],
   ['agents', 'Agents', '/admin/agents'],
   ['new-tasks', 'New tasks', '/admin/new-tasks'],
   ['connections', 'Connections', '/admin/connections'],
