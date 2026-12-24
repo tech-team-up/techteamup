@@ -203,7 +203,7 @@ test('the Overview is a dashboard; each workspace page lists its projects with s
   const sc = db.prepare("SELECT tg.slug FROM brands b JOIN tags tg ON tg.brand_id = b.id WHERE b.key = 'SC'").get().slug;
   assert.doesNotMatch((await html(base, `/w/${sc}`)).text, /sample-co-other/);
   assert.equal((await html(base, '/w/nope')).status, 404);
-  // Tasks still opens first; the Overview is beside it in the navigation.
+  // Tasks still opens first; the Overview sits above it in the navigation.
   const inbox = await html(base, '/');
   assert.match(inbox.text, /href="\/overview" class="nav-item"/);
   assert.match(inbox.text, /data-inbox/);
