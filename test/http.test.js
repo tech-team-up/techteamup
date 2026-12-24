@@ -478,7 +478,7 @@ test('Ready for review: its own tab and cards; Approve makes it Done quietly; No
   assert.equal((await (await fetch(`${base}/live-list?path=%2F`)).json()).counts.total, 2);
   // Task page: the review card with the same two answers.
   const page = await (await fetch(`${base}/t/SC-1`)).text();
-  assert.match(page, /class="task has-decision"/);
+  assert.match(page, /class="task has-decision[ "]/);
   assert.match(page, /<section class="know k-review decide-card review-card"><p class="call">[\s\S]*?Ready for your review/);
   // The card says it, so no status pill squeezes the title.
   assert.doesNotMatch(page.match(/<div class="title-row">[\s\S]*?<\/div>/)[0], /class="pill/);

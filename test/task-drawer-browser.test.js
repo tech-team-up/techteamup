@@ -65,9 +65,9 @@ test('a review or decision card is a drawer on phones: open first, folds to a ba
     server.close();
   });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const rev = await ctx.tasks.create({ brand: 'SC', title: 'Prepare for the intro call with the new client', brief: 'b', start: false });
+  const rev = await ctx.tasks.create({ brand: 'SC', title: 'Prepare for the intro call with the new client', brief: 'b', request: 'Please sort this out.', start: false });
   ctx.tasks.update(rev.ref, { status: 'review', summary: 'Deep dive done: four places now use the built-in features.', purpose: 'You wanted the setup built on what the platform already does.', result: LONG, next_step: 'nothing' });
-  const dec = await ctx.tasks.create({ brand: 'SC', title: 'Pick the banner size', brief: 'b', start: false });
+  const dec = await ctx.tasks.create({ brand: 'SC', title: 'Pick the banner size', brief: 'b', request: 'Please sort this out.', start: false });
   ctx.tasks.update(dec.ref, { status: 'needs_you', needs: 'Which banner size should go on the order?', context: LONG, options: ['850mm', '1000mm'] });
 
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
@@ -179,7 +179,7 @@ test('in the phone app, Android back with a task card open folds the card and st
     server.close();
   });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const dec = await ctx.tasks.create({ brand: 'SC', title: 'Pick the banner size', brief: 'b', start: false });
+  const dec = await ctx.tasks.create({ brand: 'SC', title: 'Pick the banner size', brief: 'b', request: 'Please sort this out.', start: false });
   ctx.tasks.update(dec.ref, { status: 'needs_you', needs: 'Which banner size should go on the order?', context: 'Two sizes fit the stand.', options: ['850mm', '1000mm'] });
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
   t.after(() => browser.close());

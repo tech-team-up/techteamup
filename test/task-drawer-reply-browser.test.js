@@ -39,15 +39,15 @@ test('Reply on a phone folds the card and puts the cursor in the message box', {
     server.close();
   });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const act = await ctx.tasks.create({ brand: 'SC', title: 'Send the access email', brief: 'b', start: false });
+  const act = await ctx.tasks.create({ brand: 'SC', title: 'Send the access email', brief: 'b', request: 'Please sort this out.', start: false });
   ctx.tasks.update(act.ref, { status: 'needs_you', needs: 'Approve the access email', context: 'From: the office\nTo: a client\n\nThe body as it will be sent.', action: 'Send the email' });
 
   const long = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of what there is to know before answering.`).join('\n\n');
-  const choice = await ctx.tasks.create({ brand: 'SC', title: 'Upload the ID', brief: 'b', start: false });
+  const choice = await ctx.tasks.create({ brand: 'SC', title: 'Upload the ID', brief: 'b', request: 'Please sort this out.', start: false });
   ctx.tasks.update(choice.ref, { status: 'needs_you', needs: 'Upload your ID, then say when it is done', context: long, options: ['Done', "Can't do it now"] });
-  const review = await ctx.tasks.create({ brand: 'SC', title: 'Fix the shop page', brief: 'b', start: false });
+  const review = await ctx.tasks.create({ brand: 'SC', title: 'Fix the shop page', brief: 'b', request: 'Please sort this out.', start: false });
   ctx.tasks.update(review.ref, { status: 'review', next_step: 'nothing', summary: 'The page is fixed.', result: long, purpose: 'Wanted: the page fixed. Now: it is.' });
-  const asks = await ctx.tasks.create({ brand: 'SC', title: 'Plan the range', brief: 'b', start: false });
+  const asks = await ctx.tasks.create({ brand: 'SC', title: 'Plan the range', brief: 'b', request: 'Please sort this out.', start: false });
   ctx.tasks.update(asks.ref, { status: 'needs_you', needs: '2 decisions on the range', questions: [{ question: 'Which size first?', context: long, options: ['Small', 'Large'] }, { question: 'Which colour?', options: ['Red', 'Blue'] }] });
 
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });

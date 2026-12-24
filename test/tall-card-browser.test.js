@@ -38,7 +38,7 @@ test('a tall decision card never hides the conversation, at desktop and phone si
     server.close();
   });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const tk = await ctx.tasks.create({ brand: 'SC', title: 'Search review of the site: quick wins', brief: 'b', start: false });
+  const tk = await ctx.tasks.create({ brand: 'SC', title: 'Search review of the site: quick wins', brief: 'b', request: 'Please sort this out.', start: false });
   for (let i = 1; i <= 10; i++) ctx.tasks.update(tk.ref, { summary: `Brief checked again, round ${i}: no clashes, old addresses will redirect.` });
   ctx.tasks.update(tk.ref, { status: 'needs_you', needs: 'Paste the brief below to the builder once its current changes are done, then tap Done', context: CONTEXT, options: ['Done', 'Change the brief'] });
 
@@ -106,9 +106,9 @@ test('on a computer the answers of a tall card stay whole and tappable, scrolled
   });
   const base = `http://127.0.0.1:${server.address().port}`;
   const long = 'The page says who it helps in the first line and keeps the opening hours. '.repeat(12);
-  const ask = await ctx.tasks.create({ brand: 'SC', title: 'Brief for the builder', brief: 'b', start: false });
+  const ask = await ctx.tasks.create({ brand: 'SC', title: 'Brief for the builder', brief: 'b', request: 'Please sort this out.', start: false });
   ctx.tasks.update(ask.ref, { status: 'needs_you', needs: 'Send the brief below to the builder', context: CONTEXT, options: ['Done', 'Change the brief'] });
-  const done = await ctx.tasks.create({ brand: 'SC', title: 'Rewrite the About page', brief: 'b', start: false });
+  const done = await ctx.tasks.create({ brand: 'SC', title: 'Rewrite the About page', brief: 'b', request: 'Please sort this out.', start: false });
   ctx.tasks.update(done.ref, { status: 'review', summary: 'About page rewritten', next_step: 'nothing', result: long, purpose: long });
 
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });

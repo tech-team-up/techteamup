@@ -45,7 +45,7 @@ for (const [w, h] of [[448, 998], [360, 640]]) test(`typing in the live browser 
     server.close();
   });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const tk = await ctx.tasks.create({ brand: 'SC', title: 'Pay the licence fee on the supplier page', brief: 'b', start: false });
+  const tk = await ctx.tasks.create({ brand: 'SC', title: 'Pay the licence fee on the supplier page', brief: 'b', request: 'Please sort this out.', start: false });
   ctx.tasks.update(tk.ref, { status: 'needs_you', needs: 'Paste the card details into the browser below, then tap Done.', context: 'The form is open on the payment page.', options: ['Done', "Can't do it"], browser: LIVE });
 
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });

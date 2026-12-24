@@ -23,7 +23,10 @@ function keyOf(b) {
   let y = 0;
   for (let n = b; n; n = n.offsetParent) {
     x += n.offsetLeft;
-    y += n.offsetTop;
+    // Answers pinned to the foot of a long card (position: sticky): offsetTop counts the pinning, so the
+    // owner's own scroll would read as a shift. Their place is after what comes before them, and in an area this tall.
+    const before = getComputedStyle(n).position === 'sticky' && n.previousElementSibling;
+    y += before ? before.offsetTop + before.offsetHeight + (n.closest('.task-top')?.clientHeight || 0) : n.offsetTop;
   }
   const f = b.form;
   return `${x},${y},${b.offsetWidth}x${b.offsetHeight}|${b.name}=${b.value}|${b.textContent}|${f?.action || ''}|${f?.elements?.q?.value ?? ''}`;

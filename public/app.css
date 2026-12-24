@@ -782,7 +782,8 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 
 .composer { flex: none; display: flex; align-items: flex-end; gap: 10px; padding: 10px 16px; padding-bottom: max(12px, env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
 .composer textarea { flex: 1; min-width: 0; resize: none; min-height: 46px; max-height: 40dvh; padding: 11px 16px; line-height: 22px; overflow-y: hidden; border: 1px solid var(--line); border-radius: 23px; background: var(--surface); font: inherit; color: var(--ink); box-shadow: var(--shadow); }
-.composer textarea::placeholder { color: var(--muted); }
+/* The hint stays on one line: wrapped, it would size the empty box to two. */
+.composer textarea::placeholder { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer .send { width: 46px; height: 46px; }
 
 .widepage, .listpage { max-width: 860px; }
@@ -1011,13 +1012,18 @@ html[data-app] .p-login { padding-top: max(24px, env(safe-area-inset-top)); padd
   .task-head .task-tags { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; padding-right: 28px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
   .task-head .task-tags::-webkit-scrollbar { display: none; }
   .task-head .task-tags > * { flex: none; }
+  /* The tags among them too: a hair too narrow (as in the Feedback picture) and one drops out of sight. */
+  .task-head .task-tags .tags { flex-wrap: nowrap; }
   .task .task-top .note-card .context:not(.all) .ctx-body { -webkit-line-clamp: 3; line-clamp: 3; }
   /* When more of the header sits below, a soft edge at its foot says so. */
   .task-top .top-more { display: none; }
   /* A short screen (keyboard up): the estimate's small print gives way; the figures and bar stay. */
   @media (max-height: 620px) { .task-top .prog-box .pb-basis { display: none; } }
+  /* A long title takes a second line while the keyboard is down. */
+  @media (min-height: 621px) { .task .title-row h1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; } }
   @container scroll-state(scrollable: bottom) {
-    .task-top .top-more { display: block; position: sticky; z-index: 3; bottom: -10px; height: 20px; margin: -20px -16px -10px; background: linear-gradient(to bottom, transparent, var(--surface)); pointer-events: none; }
+    /* Its margins cancel its height: taking room would keep the header scrollable, and this showing, for good. */
+    .task-top .top-more { display: block; position: sticky; z-index: 3; bottom: -10px; height: 20px; margin: -20px -16px 0; background: linear-gradient(to bottom, transparent, var(--surface)); pointer-events: none; }
   }
   .task-top .decide-card .context:not(.all) .ctx-body { -webkit-line-clamp: 5; line-clamp: 5; }
   .task-top .decide-card .context.all .ctx-body { max-height: 40vh; }
@@ -2867,18 +2873,20 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 @media (max-width: 1099px) {
   /* Folded, the bar keeps to the header's foot: however little room the header gets (an urgent request
      docked above, the keyboard up), the bar stays whole and tappable while the title scrolls under it. */
-  .task:not(.drawer-open) .task-top .decide-box[data-drawer-key] { padding: 0; position: sticky; bottom: 0; z-index: 4; }
-  .task:not(.drawer-open) .task-top .decide-box[data-drawer-key] > :not(.drawer-bar) { display: none; }
+  .task:not(.drawer-open, .solo) .task-top .decide-box[data-drawer-key] { padding: 0; position: sticky; bottom: 0; z-index: 4; }
+  .task:not(.drawer-open, .solo) .task-top .decide-box[data-drawer-key] > :not(.drawer-bar) { display: none; }
   /* Typing in the header itself (the live browser's type box) with the keyboard up: the bar keeps its
      place in the flow instead, or it is drawn over the box and its Send button. */
-  .task:not(.drawer-open) .task-top:has(:is(input, textarea):focus) .decide-box[data-drawer-key] { position: relative; }
-  .task:not(.drawer-open) .task-top .drawer-bar { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 12px; border: 0; border-radius: inherit; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+  .task:not(.drawer-open, .solo) .task-top:has(:is(input, textarea):focus) .decide-box[data-drawer-key] { position: relative; }
+  .task:not(.drawer-open, .solo) .task-top .drawer-bar { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 12px; border: 0; border-radius: inherit; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
   .drawer-bar > svg { width: 20px; height: 20px; flex: none; }
   .decide-box.k-review .drawer-bar > svg { color: var(--cyan-ink); }
   .decide-box.k-needs_you .drawer-bar > svg, .decide-box.k-needs_you .drawer-line b { color: var(--amber-ink); }
   .decide-box.k-review .drawer-line b { color: var(--cyan-ink); }
   .drawer-line { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .drawer-line b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .drawer-line b { font-weight: 600; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  /* With a line under it (Questions for you, a review's summary) the bar keeps to one line each. */
+  .drawer-line b:not(:only-child) { -webkit-line-clamp: 1; line-clamp: 1; }
   .drawer-line span { color: var(--ink-2); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .drawer-go { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--link); font-weight: 600; }
   .drawer-go .chev { width: 18px; height: 18px; }
@@ -2898,27 +2906,51 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .drawer-close .chev { width: 18px; height: 18px; }
   /* Folded, the header keeps to what the conversation needs (title, progress, the card's bar); Pause and
      Priority are in the open drawer, with the rest of the task. A paused task still says so. */
-  .task:not(.drawer-open) > .task-top:has(.decide-box[data-drawer-key]) > :is(.pause:not(.is-paused), .slot-row) { display: none; }
+  .task:not(.drawer-open, .solo) > .task-top:has(.decide-box[data-drawer-key]) > :is(.pause:not(.is-paused), .slot-row) { display: none; }
   /* Open, the drawer has the room: the card's context shows in full, no Show all. */
   .task.drawer-open .task-top:not(:has(> .live-browser[open])) .decide-card .context .ctx-body { display: block; -webkit-line-clamp: unset; line-clamp: none; max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
   /* The box itself stops being a scroll container too, or it catches a thumb swipe and the card stays put. */
-  .task.drawer-open .task-top:not(:has(> .live-browser[open])) .decide-card .context { overflow: visible; overscroll-behavior: auto; }
+  .task.drawer-open .task-top:not(:has(> .live-browser[open])) .decide-card .context { overflow: visible; overscroll-behavior: auto; -webkit-mask-image: none; mask-image: none; }
   .task.drawer-open .task-top:not(:has(> .live-browser[open])) .decide-card .context + .ctx-toggle { display: none; }
   /* Questions with the drawer folded: the conversation and its message box are back in reach. */
-  .task:not(.drawer-open):has(> .task-top .qreply) > .task-top { position: static; max-height: none; box-shadow: none; }
-  .task:not(.drawer-open):has(> .task-top .qreply) > .task-scroll, .task:not(.drawer-open):has(> .task-top .qreply) > .jump-wrap { opacity: 1; pointer-events: auto; user-select: auto; }
-  .task:not(.drawer-open):has(> .task-top .qreply) > .composer { display: flex; }
-  .task:not(.drawer-open):has(> .task-top .decide-box[data-drawer-key]) > .qrun { display: none; }
+  .task:not(.drawer-open, .solo):has(> .task-top .qreply) > .task-top { position: static; max-height: none; box-shadow: none; }
+  .task:not(.drawer-open, .solo):has(> .task-top .qreply) > .task-scroll, .task:not(.drawer-open, .solo):has(> .task-top .qreply) > .jump-wrap { opacity: 1; pointer-events: auto; user-select: auto; }
+  .task:not(.drawer-open, .solo):has(> .task-top .qreply) > .composer { display: flex; }
+  .task:not(.drawer-open, .solo):has(> .task-top .decide-box[data-drawer-key]) > .qrun { display: none; }
   /* A live browser with a decision: the card keeps its short form (Show all for the rest) and the browser a
      shorter frame, so the step and the answers share one screen. Open as the drawer, the card and its answers
      come first with the browser under them. Folded, the browser comes first so the card's bar, pinned at the
      foot of the pane, stays in view while the owner works in the browser. */
-  .task:not(.drawer-open) > .task-top:has(> .live-browser[open]):has(> .decide-box[data-drawer-key]) { display: flex; flex-direction: column; }
-  .task:not(.drawer-open) > .task-top:has(> .live-browser[open]):has(> .decide-box[data-drawer-key]) > * { flex-shrink: 0; }
-  .task:not(.drawer-open) > .task-top:has(> .decide-box[data-drawer-key]) > .live-browser { order: 1; width: 100%; }
-  .task:not(.drawer-open) > .task-top:has(> .decide-box[data-drawer-key]) > .decide-box { order: 2; }
-  .task:not(.drawer-open) > .task-top:has(> .decide-box[data-drawer-key]) > .top-more { order: 3; }
+  .task:not(.drawer-open, .solo) > .task-top:has(> .live-browser[open]):has(> .decide-box[data-drawer-key]) { display: flex; flex-direction: column; }
+  .task:not(.drawer-open, .solo) > .task-top:has(> .live-browser[open]):has(> .decide-box[data-drawer-key]) > * { flex-shrink: 0; }
+  .task:not(.drawer-open, .solo) > .task-top:has(> .decide-box[data-drawer-key]) > .live-browser { order: 1; width: 100%; }
+  .task:not(.drawer-open, .solo) > .task-top:has(> .decide-box[data-drawer-key]) > .decide-box { order: 2; }
+  .task:not(.drawer-open, .solo) > .task-top:has(> .decide-box[data-drawer-key]) > .top-more { order: 3; }
   .task-top:has(> .decide-box) > .live-browser .lb-frame { max-height: 45vh; }
+}
+
+/* Nothing said on the task yet: the card has the conversation's space, whole, and the message box sits under it
+   (src/views.js isSolo, public/task.js syncDrawer). Nothing to open or fold, on a phone or a computer. */
+.task.solo > :is(.task-scroll, .jump-wrap) { display: none; }
+.task.solo > header.task-top[data-part] { position: static; flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; box-shadow: none; border-bottom: 0; }
+.task.solo > .qrun { border-top: 1px solid var(--line); border-bottom: 0; }
+.task.solo .task-top:not(:has(> .live-browser[open])) .decide-card .context { overflow: visible; overscroll-behavior: auto; -webkit-mask-image: none; mask-image: none; }
+.task.solo .task-top:not(:has(> .live-browser[open])) .decide-card .context .ctx-body { display: block; -webkit-line-clamp: unset; line-clamp: none; max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+.task.solo .task-top:not(:has(> .live-browser[open])) .decide-card .context + .ctx-toggle { display: none; }
+/* The card scrolls as one: a long email in it shows whole, not in a box that scrolls inside it. */
+.task.solo .decide-card .copybox .copy-text { max-height: none; overflow: visible; overscroll-behavior: auto; }
+.task.solo .decide-card .copy-grip { display: none; }
+@media (max-width: 1099px) {
+  /* The answers stay in view under a long card, on one row; the message box below stands in for Reply. */
+  .task.solo > .task-top > .decide-box > .answer:not(.q) { position: sticky; bottom: -10px; z-index: 2; margin: 0 -12px; padding: 8px 12px 10px; background: var(--act-amber); }
+  .task.solo > .task-top > .decide-box.k-review > .answer:not(.q) { background: var(--act-cyan); }
+  .task.solo > .task-top:has(> .decide-box > .answer:not(.q)) { scroll-padding-bottom: 76px; }
+  /* The soft edge that says more sits below goes over the answers, not across them. */
+  .task.solo > .task-top:has(> .decide-box > .answer:not(.q)) > .top-more { display: none; }
+  .task.solo > .task-top > .decide-box > .answer:not(.q)::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 14px; background: linear-gradient(to top, var(--act-amber), transparent); pointer-events: none; }
+  .task.solo > .task-top > .decide-box.k-review > .answer:not(.q)::before { background: linear-gradient(to top, var(--act-cyan), transparent); }
+  .task.solo > .task-top .answer.decide .btn.primary { flex-basis: auto; }
+  .task.solo > .task-top .answer a[data-reply]:not([data-notdone]) { display: none; }
 }
 
 /* Admin settings > Agent keys and AI accounts: one row per key or account, its action on the right. */
