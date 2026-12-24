@@ -37,7 +37,7 @@ import { createMailer, mailBody } from './mail.js';
 import { createSecretBox, loadMasterKey } from './secretbox.js';
 import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
 import { createKeyAsks } from './keyasks.js';
-import { createGate } from './gated.js';
+import { createGate, recordFile } from './gated.js';
 import { createSecondStep } from './secondstep.js';
 import { gatedRoutes, money } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
@@ -748,7 +748,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       const link = linkOf(db, req.params.token);
       if (String(req.body?.password || '') !== String(req.body?.again || '')) return res.status(400).type('html').send(v.resetPage({ token: req.params.token, email: link?.email || '', invite: link?.kind === 'invite', expired: !link, error: 'The two passwords are not the same.' }));
       const r = await auth.useLink(req, res, req.params.token, req.body?.password);
-      if (r.ok && link) second.resetByEmail(link.user_id); // an invite too: whoever reads that mailbox could have opened it
+      if (r.ok && link) second.passwordFromOthers(link.user_id); // an invite too: whoever reads that mailbox could have opened it
       if (r.ok) return res.redirect(303, '/');
       res.status(r.status).type('html').send(v.resetPage({ token: req.params.token, email: link?.email || '', invite: link?.kind === 'invite', expired: !linkOf(db, req.params.token), error: r.error }));
     });
@@ -3349,20 +3349,28 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       generalPage(res, { error: e.message });
     }
   });
+  // Where approvals are used, whoever makes, promotes or re-passwords a login could make themselves an
+  // approver, so it takes the second sign-in step on this device: a password alone never gets there.
+  const confirmed = (req) => {
+    if (!auth || !(second.inUse() || gate.systems().some((s) => !s.builtIn))) return;
+    if (!second.passed(req.user?.id, auth.session(req)?.token_hash)) throw Object.assign(new Error('Confirm it’s you first: open Approvals in Admin settings, give the code from your authenticator app, then do this again.'), { status: 401 });
+  };
   app.post('/people', express.urlencoded({ extended: false }), async (req, res) => {
     if (adminOnly(req, res)) return;
     try {
       const b = req.body || {};
+      if (b.role === 'admin') confirmed(req);
       // With Email connected and no password given, the new person sets their own from an emailed link.
       const invite = !!mailer?.on && !String(b.password || '');
       const id = await addPerson(db, { email: b.email, name: b.name, role: b.role === 'admin' ? 'admin' : 'member', password: b.password, invite });
       if (invite && !(await sendLinkTo(id, 'invite'))) throw Object.assign(new Error('Added, but the invite email did not go: test Email in Admin settings, Connections, then use Email a link on their row.'), { added: id });
+      if (!invite) second.passwordFromOthers(id);
       // A new member uses no agent until an admin ticks one: using an agent reaches the account
       // through it (with their access only, but still an admin's choice). Admins use every agent.
       savePerson(db, id, { agents: [].concat(b.agent ?? []).map(Number).filter(Number.isInteger) });
       res.redirect(303, `/admin/people#p${id}`);
     } catch (e) {
-      res.status(400);
+      res.status(e.status || 400);
       peoplePage(res, { error: e.message });
     }
   });
@@ -3376,6 +3384,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     try {
       const b = req.body || {};
       const id = Number(req.params.id);
+      if ((b.role === 'admin' && person(db, id)?.role !== 'admin') || (b.standing === 'owner' && !companyOwner(db, id))) confirmed(req);
       if (teamsOn(db)) {
         ownersOnlyFor(req, id);
         db.transaction(() => {
@@ -3394,7 +3403,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
       } else savePerson(db, id, { name: b.name, role: b.role, access: { workspace: list(b.workspace), process: list(b.process), function: list(b.function) }, agents: list(b.agent).map(Number) });
       res.redirect(303, `/admin/people#p${Number(req.params.id)}`);
     } catch (e) {
-      res.status(400);
+      res.status(e.status || 400);
       peoplePage(res, { error: e.message });
     }
   });
@@ -3403,11 +3412,13 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     try {
       // Knowing someone's password is reading as them, so with teams on it is an owner's to set, and recorded.
       if (teamsOn(db) && Number(req.params.id) !== req.user?.id) mustBeOwner(db, req.user?.id);
+      if (Number(req.params.id) !== req.user?.id) confirmed(req);
       await setPassword(db, Number(req.params.id), req.body?.password);
+      if (Number(req.params.id) !== req.user?.id) second.passwordFromOthers(Number(req.params.id));
       if (Number(req.params.id) !== req.user?.id) recordPerson(db, Number(req.params.id), 'was given a new password', req.user?.id);
       res.redirect(303, `/admin/people#p${Number(req.params.id)}`);
     } catch (e) {
-      res.status(400);
+      res.status(e.status || 400);
       peoplePage(res, { error: e.message });
     }
   });
@@ -4720,9 +4731,15 @@ async function main() {
   // The approvals record, a line at a time beside the database, for a copy kept off this server
   // (APPROVALS_LOG names another place; "off" writes none).
   const approvalsFile = env.APPROVALS_LOG || path.join(dataDir, 'approvals.jsonl');
-  const gateShip = approvalsFile === 'off' ? null : (row) => fs.promises.appendFile(approvalsFile, `${JSON.stringify(row)}\n`, { mode: 0o600 });
+  const gateShip = approvalsFile === 'off' ? null : recordFile(db, approvalsFile);
   const browserGate = browserGates(env);
   const app = createApp({ browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  // Any line of the record the copy missed last time.
+  try {
+    gateShip?.();
+  } catch (e) {
+    console.error(`approvals log: not copied at start: ${e.message}`);
+  }
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
   // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.

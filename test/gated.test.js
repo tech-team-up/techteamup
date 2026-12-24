@@ -1,19 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import { createGate, toPence } from '../src/gated.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createGate, recordFile, toPence } from '../src/gated.js';
 import { createSecretBox } from '../src/secretbox.js';
 
 const owner = { id: 1, name: 'Owner', admin: true };
 const staff = { id: 2, name: 'Staff' };
 const PAY = { pay: { kind: 'payment', label: 'Pay an invoice', method: 'POST', path: '/invoices/{invoice}/pay', amount: 'amount', fields: { invoice: 'text', amount: 'number', account: 'text' } }, email: { kind: 'message', method: 'POST', path: '/mail', fields: { to: 'text', body: 'text' } } };
-function rig({ send, steps = new Set(['good']), ship } = {}) {
+const ORDER = { ...PAY, pay: { ...PAY.pay, kind: 'order' } };
+function rig({ send, steps = new Set(['good']), ship, actions = PAY } = {}) {
   const db = new Database(':memory:');
   db.exec('CREATE TABLE users (id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1),(2)');
   const sent = [];
   const opts = { db, box: createSecretBox(Buffer.alloc(32, 7)), person: (u) => u.name, isOwner: (u) => !!u.admin, secondStep: (_u, s) => steps.has(s), ship, log: { error() {} }, send: send || (async (url, o) => { sent.push({ url, ...o }); return new Response('{"ok":true}', { status: 200 }); }) };
   const g = createGate(opts);
-  g.saveSystem(owner, 'good', { name: 'Books', baseUrl: 'https://books.example', headers: { authorization: 'Bearer SECRET-1' }, actions: PAY });
+  g.saveSystem(owner, 'good', { name: 'Books', baseUrl: 'https://books.example', headers: { authorization: 'Bearer SECRET-1' }, actions });
   const ask = (d = {}, taskId = 9) => g.request({ taskId, system: 'Books', action: 'pay', details: { invoice: 'INV-88', amount: 480, account: '11-22-33', ...d } });
   return { db, g, sent, ask, opts };
 }
@@ -162,12 +166,12 @@ const DAY = 86_400_000;
 const permitted = (g, more = {}) => g.permit(owner, 'good', { system: 'Books', action: 'pay', words: 'Alex wrote on 2 Jan: pay Hollis up to £500', fixed: { account: '11-22-33' }, most: { amount: 500 }, perDay: 2, penceDay: 90000, endsAt: Date.now() + 30 * DAY, ...more });
 
 test('without a written permission nothing goes ahead by itself', async () => {
-  const { g, sent, ask } = rig();
+  const { g, sent, ask } = rig({ actions: ORDER });
   assert.equal(await g.tryPermit(ask().id), null);
   assert.equal(sent.length, 0);
 });
 test('a written permission covers exactly what it says, and stops at its limits', async () => {
-  const { g, sent, ask } = rig();
+  const { g, sent, ask } = rig({ actions: ORDER });
   permitted(g);
   assert.equal((await g.tryPermit(ask({ invoice: 'A' }).id)).status, 'done');
   assert.equal(await g.tryPermit(ask({ invoice: 'B', account: '20-44-51' }).id), null, 'another account');
@@ -178,29 +182,29 @@ test('a written permission covers exactly what it says, and stops at its limits'
   assert.equal(sent.length, 2);
 });
 test('a repeat always goes to a person, even with a permission', async () => {
-  const { g, sent, ask } = rig();
+  const { g, sent, ask } = rig({ actions: ORDER });
   permitted(g, { perDay: 9 });
   await g.tryPermit(ask().id);
   assert.equal(await g.tryPermit(ask().id), null);
   assert.equal(sent.length, 1);
 });
 test('one that fails still uses up the limit', async () => {
-  const { g, ask } = rig({ send: async () => new Response('', { status: 502 }) });
+  const { g, ask } = rig({ actions: ORDER, send: async () => new Response('', { status: 502 }) });
   permitted(g, { perDay: 1 });
   assert.equal((await g.tryPermit(ask({ invoice: 'A' }).id)).status, 'unknown');
   assert.equal(await g.tryPermit(ask({ invoice: 'B' }).id), null);
 });
 test('a permission ends when told, on its date, and when the system changes', async () => {
-  const { g, ask } = rig();
+  const { g, ask } = rig({ actions: ORDER });
   const id = permitted(g);
   g.endPermit(owner, 'good', id);
   assert.equal(await g.tryPermit(ask({ invoice: 'A' }).id), null);
   permitted(g);
-  g.saveSystem(owner, 'good', { name: 'Books', baseUrl: 'https://books.example', actions: PAY });
+  g.saveSystem(owner, 'good', { name: 'Books', baseUrl: 'https://books.example', actions: ORDER });
   assert.equal(await g.tryPermit(ask({ invoice: 'B' }).id), null);
 });
 test('a permission must say the words, every limit and an end', () => {
-  const { g } = rig();
+  const { g } = rig({ actions: ORDER });
   for (const bad of [{ words: '' }, { most: {} }, { perDay: 0 }, { penceDay: null }, { endsAt: Date.now() - 1 }, { endsAt: Date.now() + 900 * DAY }, { fixed: { nope: 'x' } }, { action: 'other' }]) assert.throws(() => permitted(g, bad), code(400), JSON.stringify(bad));
 });
 test('every setting needs an owner and their second step', () => {
@@ -240,4 +244,58 @@ test('what a browser would send always goes to a person, whatever is written dow
   assert.equal(sent.length, 0);
   assert.equal((await g.approve(yes(r))).status, 'done');
   assert.deepEqual(JSON.parse(sent[0].body), { id: 'ab', site: 'shop.example', address: 'POST https://shop.example/pay', sends: 'amount: 480' });
+});
+
+test('a payment always asks: it can have no permission, and one made earlier is not used', async () => {
+  const { db, g, sent, ask } = rig();
+  assert.throws(() => permitted(g), code(400));
+  // As a permission written before this rule would be.
+  db.prepare('INSERT INTO gated_permits (system_id, action, words, fixed, most, per_day, pence_day, version, made_by, made_at, ends_at) VALUES (1, ?, ?, ?, ?, 9, 90000, 1, 1, ?, ?)').run('pay', 'Alex wrote on 2 Jan', '{}', '{"amount":500}', Date.now(), Date.now() + DAY);
+  assert.equal(await g.tryPermit(ask().id), null);
+  assert.equal(sent.length, 0);
+});
+
+test('an answer that sends you elsewhere may have gone through, so it is never called a failure', async () => {
+  for (const status of [301, 302, 303, 307, 308]) {
+    const { g, ask } = rig({ send: async () => new Response(null, { status, headers: { location: '/done' } }) });
+    assert.equal((await g.approve(yes(ask()))).status, 'unknown', String(status));
+    assert.ok(ask().doneBefore, `${status}: asking again is flagged`);
+  }
+  const { g, ask } = rig({ send: async () => new Response('no', { status: 422 }) });
+  assert.equal((await g.approve(yes(ask()))).status, 'failed');
+});
+
+test('the copy of the record keeps its order, and catches up after a write that failed', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-log-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'approvals.jsonl');
+  const { db, ask, opts } = rig({ ship: null });
+  const ids = () => fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l).id);
+  const all = () => db.prepare('SELECT id FROM gated_log ORDER BY id').all().map((r) => r.id);
+  // Lines written while nothing was copying are there after a start.
+  recordFile(db, file)();
+  assert.deepEqual(ids(), all());
+  const again = createGate({ ...opts, ship: recordFile(db, file) });
+  const more = (n) => again.request({ taskId: n, system: 'Books', action: 'pay', details: { invoice: `N-${n}`, amount: 1, account: 'x' } });
+  for (let n = 1; n <= 20; n++) more(n);
+  await new Promise(setImmediate);
+  assert.deepEqual(ids(), all());
+  // The folder is gone for one line, then back: the next line brings the missed one with it, in order.
+  fs.renameSync(dir, `${dir}-away`);
+  more(21);
+  await new Promise(setImmediate);
+  fs.renameSync(`${dir}-away`, dir);
+  more(22);
+  await new Promise(setImmediate);
+  assert.deepEqual(ids(), all());
+  // Cut off part way through a line: the half line goes and the whole one is written.
+  fs.appendFileSync(file, '{"id":99,"at"');
+  recordFile(db, file)();
+  assert.deepEqual(ids(), all());
+  // A record that isn't this one is never tidied away: the new line goes on the end, and the check shows the break.
+  fs.appendFileSync(file, `${JSON.stringify({ id: 500, at: 1, what: '{}', prev: 'x', seal: 'y' })}\n`);
+  const odd = recordFile(db, file);
+  ask({ invoice: 'LAST' });
+  odd(db.prepare('SELECT * FROM gated_log ORDER BY id DESC LIMIT 1').get());
+  assert.deepEqual(ids().slice(-2), [500, all().at(-1)]);
 });

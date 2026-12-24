@@ -97,8 +97,10 @@ export function createSecondStep({ db, box, now = Date.now, issuer = 'TechTeamUp
     has,
     // Has this person passed it on this device? The session must be theirs.
     passed: (userId, tokenHash) => has(userId) && !!db.prepare('SELECT 1 FROM second_step_sessions x JOIN sessions s ON s.token_hash = x.token_hash WHERE x.token_hash = ? AND s.user_id = ?').get(String(tokenHash || ''), userId),
-    // A password set from an emailed Forgot password link.
-    resetByEmail(userId) {
+    // Anyone here uses it, so it guards something.
+    inUse: () => !!db.prepare('SELECT 1 FROM second_steps WHERE confirmed_at IS NOT NULL').get(),
+    // A password somebody else may know: set from an emailed link, or chosen for them by an admin.
+    passwordFromOthers(userId) {
       if (!has(userId)) db.prepare('INSERT OR REPLACE INTO second_step_blocks VALUES (?, ?)').run(userId, now());
     },
     mayStart: (userId) => !db.prepare('SELECT 1 FROM second_step_blocks WHERE user_id = ?').get(userId),
@@ -124,7 +126,7 @@ export function createSecondStep({ db, box, now = Date.now, issuer = 'TechTeamUp
     // again: after a mistyped code, the key already on screen stays the one to use.
     start(userId, email, { again = false } = {}) {
       if (has(userId)) throw refuse('It’s already set up.', 409);
-      if (!this.mayStart(userId)) throw refuse('Your password was set from an emailed link, so another owner has to let you set this up.', 403);
+      if (!this.mayStart(userId)) throw refuse('Your password was set for you or from an emailed link, so an owner has to let you set this up.', 403);
       const open = again && row(userId);
       const secret = open ? secretOf(open) : crypto.randomBytes(20);
       if (!open) db.prepare('INSERT INTO second_steps (user_id, secret) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret, last_counter = 0').run(userId, box.seal(secret.toString('base64')));
