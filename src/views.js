@@ -24,6 +24,7 @@ import { nonceAttr } from './csp.js';
 import { scoreProgress } from './goals.js';
 import { runsOften, scheduleWords } from './schedule.js';
 import { weekStart } from './dashboard.js';
+import { STAFF_DAYS } from './staffoverview.js';
 import { viewer } from './viewer.js';
 
 
@@ -770,12 +771,13 @@ export const themeBoot = () => `<script${nonceAttr()}>try{var t=localStorage.get
 // filter: { active: [tags], base: the page the tag links filter ('/' or '/routines') }.
 // The main areas, in sidebar order. ONE list feeds the desktop sidebar and the phone's area menu, so
 // a new area can never reach one and not the other (Chats once went into the sidebar only, and a
-// phone had no way to open it). Members see Tasks only.
+// phone had no way to open it). Members see Tasks and, unless they are from outside, an Overview of their workspaces.
 export const mainAreas = (nav, q = '') => {
   const tasks = { key: 'inbox', label: 'Tasks', href: !q && nav.counts?.total ? '/?tab=needs_you' : `/${q}`, icon: I.inbox, extra: count(nav.counts?.total, 'total') };
-  if (nav.role === 'member') return [tasks];
+  const over = { key: 'overview', label: 'Overview', href: '/overview', icon: I.overview, extra: nav.projectReview ? `<span class="count c-review">${nav.projectReview}</span>` : '' };
+  if (nav.role === 'member') return nav.staffOverview ? [over, tasks] : [tasks];
   return [
-    { key: 'overview', label: 'Overview', href: '/overview', icon: I.overview, extra: nav.projectReview ? `<span class="count c-review">${nav.projectReview}</span>` : '' },
+    over,
     tasks,
     { key: 'chats', label: 'Chats', href: '/chats', icon: I.chat, extra: '' },
     { key: 'routines', label: 'Routines', href: `/routines${q}`, icon: I.routines, extra: '' },
@@ -788,7 +790,7 @@ const areaMenu = (active, nav, q) => {
   const areas = mainAreas(nav, q);
   const here = areas.find((a) => a.key === active);
   const links = areas.map((a) => `<a href="${a.href}" class="menu-link area-link${a.key === active ? ' on' : ''}"${a.key === active ? ' aria-current="page"' : ''}>${a.icon}<span>${a.label}</span>${a.extra}</a>`).join('');
-  return `<details class="area-menu"><summary aria-label="Go to: ${here ? `${here.label} (on screen)` : 'Overview, Tasks, Chats and more'}"><span class="area-here">${here ? here.label : 'Menu'}</span>${I.chevron}</summary><div class="menu" role="group" aria-label="Areas">${links}</div></details>`;
+  return `<details class="area-menu"><summary aria-label="Go to: ${here ? `${here.label} (on screen)` : areas.length > 2 ? 'Overview, Tasks, Chats and more' : 'Overview and Tasks'}"><span class="area-here">${here ? here.label : 'Menu'}</span>${I.chevron}</summary><div class="menu" role="group" aria-label="Areas">${links}</div></details>`;
 };
 
 // place: the workspace on screen ('ws:<slug>') when the page is one of its views, so the sidebar shows
@@ -837,7 +839,7 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
   </aside>
   <div class="col-resize" data-resize="side" role="separator" aria-orientation="vertical" aria-label="Sidebar width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>
   ${wide ? '' : `<div class="col-resize" data-resize="${own ? 'place' : 'list'}" role="separator" aria-orientation="vertical" aria-label="${own ? 'Page' : 'Task list'} width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>`}
-  <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.role === 'member' ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
+  <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${mainAreas(nav, q).length < 2 ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
   ${nav.signedIn ? holdStrip(nav.hold) : ''}
   ${chipsHtml}
   ${body}
@@ -3438,6 +3440,39 @@ export function dashboardHtml(d) {
   }<p class="sec-links"><a href="/?tab=upcoming">Repeating routines</a></p></section>`;
   const gaps = `<section class="sec dash-sec"><h2 class="sec-h">Process gaps</h2>${d.gaps.length ? `<div class="rows">${d.gaps.map(gapRow).join('')}</div>` : '<p class="empty">No gaps: every required step has work behind it.</p>'}<p class="sec-links"><a href="/processes">All processes</a></p></section>`;
   return `<div class="dash"><h1 class="headline">Overview</h1><nav class="dash-tiles" aria-label="Where the work stands">${tiles}</nav>${review}${cards}${winsHtml(d.wins || [], nowMs)}<div class="dash-two">${coming}${gaps}</div></div>`;
+}
+
+// The Overview for staff (staffoverview.js): their own workspaces, to read. Tasks are the only links.
+// A step's state in words for someone who isn't its owner.
+const STAFF_WORDS = { failing: 'Last run failed', gap: 'Nothing doing it yet', paused: 'Off', needs: 'Waiting for an answer', progress: 'In progress', live: 'Runs by itself', done: 'Done', person: 'As it comes up', optional: 'Not used here' };
+const staffWhere = (x, many) => [x.project, many || !x.project ? x.workspace : ''].filter(Boolean).join(' · ');
+const staffWhen = (at, time, nowMs) => `<span class="ov-d">${esc(shortDay(at, nowMs))}</span>${time ? `<span class="ov-tm">${esc(hmOf(at))}</span>` : ''}`;
+export function staffOverviewHtml(d) {
+  const nowMs = d.nowMs;
+  if (!d.workspaces.length && !d.open && !d.doneWeek) return '<div class="dash"><h1 class="headline">Overview</h1><p class="empty">You aren\'t in a workspace yet. An admin adds you, and its work shows here.</p></div>';
+  const many = d.workspaces.length > 1;
+  const row = (x, when, sub, trouble = '') => {
+    const inner = `<span class="ov-when">${when}</span><span class="row-body"><span class="row-title">${esc(shortLabel(x.label || x.name))}</span><span class="row-meta"><span class="meta-t">${esc(sub)}</span></span>${trouble ? `<span class="staff-bad">${I.alert}${esc(trouble)}</span>` : ''}</span>`;
+    return x.ref ? `<a class="row ov-c" href="/t/${esc(x.ref)}">${inner}</a>` : `<div class="row ov-c still">${inner}</div>`;
+  };
+  const tiles = [
+    dashTile({ label: 'Needs you', n: d.needs, href: '/?tab=needs_you', cls: d.needs ? 't-amber' : '', sub: d.review ? `${d.review} ready for review` : '' }),
+    dashTile({ label: 'Working', n: d.working, href: '/?tab=working', sub: d.inLine ? `${d.inLine} waiting in line` : '' }),
+    dashTile({ label: 'Waiting', n: d.waiting, href: '/?tab=waiting' }),
+    dashTile({ label: 'Done this week', n: d.doneWeek, href: '/?tab=done', cls: 't-done' }),
+  ].join('');
+  const card = (w) => `<a class="ws-card${w.next ? '' : ' no-next'}" href="/?tags=${esc(w.slug)}"><span class="ws-card-h">${wsIcon(w)}<b>${esc(w.name)}</b>${needsPill(w.needs)}</span><span class="ws-card-foot"><span>${plural(w.open, 'open task', 'open tasks')}</span><span>${plural(w.routines, 'routine', 'routines')}</span><span class="ws-card-next">${w.next ? `<b>${esc(shortDay(w.next.at, nowMs))}${w.next.time ? ` ${esc(hmOf(w.next.at))}` : ''}</b> ${esc(shortLabel(w.next.label))}` : 'Nothing dated coming up'}</span></span></a>`;
+  const fold = (rows, shown, what) => (rows.length <= shown + 2 ? `<div class="rows">${rows.join('')}</div>` : `<div class="rows">${rows.slice(0, shown).join('')}</div><details class="ov-all"><summary>See all ${rows.length} ${what}${I.chevron}</summary><div class="rows">${rows.slice(shown).join('')}</div></details>`);
+  const coming = `<section class="sec dash-sec"><h2 class="sec-h">Coming up <span class="sec-n">next ${STAFF_DAYS} days</span></h2>${d.coming.length ? fold(d.coming.map((c) => row(c, staffWhen(c.at, c.time, nowMs), staffWhere(c, many))), 8, 'dates') : `<p class="empty">Nothing dated in the next ${STAFF_DAYS} days.</p>`}</section>`;
+  const words = (r) => r.words || scheduleOf({ schedule: r.schedule, next_run_at: r.next ? new Date(r.next).toISOString() : null });
+  const routines = `<section class="sec dash-sec"><h2 class="sec-h">Routines <span class="sec-n">next run</span></h2>${d.routines.length ? fold(d.routines.map((r) => row(r, r.next ? staffWhen(r.next, true, nowMs) : '<span class="ov-d">Not set</span>', [words(r), staffWhere(r, many)].filter(Boolean).join(' · '), r.failed ? 'Last run failed' : '')), 8, 'routines') : '<p class="empty">No work here repeats by itself yet.</p>'}</section>`;
+  const process = (p, x) => {
+    const bad = x.steps.filter((s) => ST_BAD.has(s.state)).length;
+    return `<details class="staff-proc"><summary><span class="row-body"><span class="row-title">${esc(p.name)}</span><span class="row-meta"><span class="meta-t">${esc(staffWhere({ project: x.name, workspace: x.workspace }, many))}</span></span></span><span class="staff-proc-n">${plural(x.steps.length, 'step', 'steps')}${bad ? `<b>${bad} not running</b>` : ''}</span>${I.chevron}</summary><ol>${x.steps.map((s, i) => `<li><i>${i + 1}</i><span>${esc(s.title)}</span><small>${esc([STAFF_WORDS[s.state], s.who].filter(Boolean).join(' · '))}</small></li>`).join('')}</ol></details>`;
+  };
+  const procs = d.processes.flatMap((p) => p.projects.map((x) => process(p, x)));
+  const processes = procs.length ? `<section class="sec dash-sec"><h2 class="sec-h">Processes</h2><div class="rows">${procs.join('')}</div></section>` : '';
+  return `<div class="dash dash-staff"><h1 class="headline">Overview</h1><nav class="dash-tiles" aria-label="Where the work stands">${tiles}</nav>${many ? `<section class="sec dash-sec"><h2 class="sec-h">Your workspaces</h2><div class="ws-cards">${d.workspaces.map(card).join('')}</div></section>` : ''}<div class="dash-two">${coming}${routines}</div>${processes}</div>`;
 }
 
 // A workspace's own page: what is in it first (projects, dates), its goals and strategy beside them.

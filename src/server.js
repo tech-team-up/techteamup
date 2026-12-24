@@ -61,6 +61,7 @@ import { isSnoozed } from './snooze.js';
 import { isPaused } from './pause.js';
 import { createManage, DELETED_DAYS, putAway, sideProjects } from './manage.js';
 import { deletedTaskPage, putAwayPage } from './manageviews.js';
+import { hasStaffOverview, staffOverview } from './staffoverview.js';
 import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenProject } from './projects.js';
 import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
@@ -545,7 +546,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const approves = Object.keys(GATED_KINDS).some((k) => gate.mayKind(u, k)) && gate.systems().length > 0;
     return firstSteps(db, u.id, { needsCode: approves ? !second.has(u.id) : null, repeatsOn: !!repeats?.on });
   };
-  const nav = (req = null) => ({ side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav(), first: firstOf() });
+  const nav = (req = null) => ({ side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav(), staffOverview: hasStaffOverview(db, viewer()), first: firstOf() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -574,7 +575,8 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   });
   // What a member may reach: their tasks (each checked by app.param('ref')), the files on
   // them, search over them, the Ask box, notifications and their urgent requests. Everything else
-  // (the overview, routines, processes, usage, runs, settings, people) is an admin's.
+  // (the routines, processes, usage, runs, settings, people) is an admin's. Staff have an Overview of
+  // their own workspaces (staffoverview.js); people from outside the company don't.
   const MEMBER_ROUTES = [
     ['GET', /^\/$/], ['GET', /^\/inbox$/], ['GET', /^\/live-list$/], ['GET', /^\/events$/], ['GET', /^\/api\/tab$/],
     ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial|calls\/[^/]+|\d+\/calls\/[^/]+))?$/],
@@ -598,7 +600,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     ['GET', /^\/later$/], ['POST', /^\/later(\/[\w-]+\/\w+)?$/],
     ['POST', /^\/ask$/], ['PUT', /^\/ask\/upload$/], ['GET', /^\/ask\/[^/]+$/], ['POST', /^\/ask\/[^/]+\/cancel$/], ['GET', /^\/asks(\/[^/]+)?$/],
   ];
-  const memberMay = (method, p) => MEMBER_ROUTES.some(([m, re]) => m === method && re.test(p));
+  const memberMay = (method, p) => MEMBER_ROUTES.some(([m, re]) => m === method && re.test(p)) || (method === 'GET' && p === '/overview' && hasStaffOverview(db, viewer()));
   // The agents for Admin settings, each with whether a member's runs with it rest on its rules.
   // How many open tasks each agent works (the main agent: every task with no worker set, too).
   const OPEN = "status IN ('needs_you', 'review', 'working', 'waiting')";
@@ -638,6 +640,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   };
   // Routine runs waiting in the same line; with tags chosen, only those routines.
   const lineRoutines = (active = [], rows = null) => {
+    if (member()) return []; // the account's, never a member's
     const ws = (tasks.slots?.queue() || []).filter((w) => w.routine);
     if (!active.length || !ws.length) return ws;
     const ids = new Set((rows || routineRows(active)).map((t) => t.id));
@@ -1007,6 +1010,20 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     return f.needs ? 'needs_you' : f.working ? 'working' : f.waiting ? 'waiting' : 'needs_you';
   };
   const tabFor = (req, active) => (!req.query.tab && placeOfFilter(active) ? landTab(active) : tabOf(req));
+  // The Tasks tabs' counts for the person looking: what waits on them, and on someone else under Waiting.
+  function countsForMe(tags) {
+    const me = viewer();
+    const counts = statusCounts(db, tags);
+    if (me) {
+      const own = mineSql(db, me);
+      const sc = scopeFor(db, me);
+      const mineCounts = statusCounts(db, tags, { sql: [sc?.sql, own.sql.replace(/^ AND /, '')].filter(Boolean).join(' AND '), args: [...(sc?.args || []), ...own.args] }, { done: false });
+      counts.waiting += counts.needs_you + counts.review - mineCounts.needs_you - mineCounts.review;
+      counts.needs_you = mineCounts.needs_you;
+      counts.review = mineCounts.review;
+    }
+    return counts;
+  }
   // What the inbox shows, read once per change for every page that shows it: the pages differ only in
   // the tab open and the task selected (views.js inboxHtml, shared).
   function inbox(selected = '', active = [], tab = 'needs_you', period = 'today', opts) {
@@ -1024,15 +1041,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     // Waiting on someone else's answer or review: on the person's Waiting tab, not lost.
     const theirs = me ? ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, snoozed: false, mine: { ...me, not: true } })) : [];
     if (theirs.length) groups.waiting = [...theirs, ...(groups.waiting || [])];
-    const counts = statusCounts(db, tags);
-    if (me) {
-      const own = mineSql(db, me);
-      const sc = scopeFor(db, me);
-      const mineCounts = statusCounts(db, tags, { sql: [sc?.sql, own.sql.replace(/^ AND /, '')].filter(Boolean).join(' AND '), args: [...(sc?.args || []), ...own.args] }, { done: false });
-      counts.waiting += counts.needs_you + counts.review - mineCounts.needs_you - mineCounts.review;
-      counts.needs_you = mineCounts.needs_you;
-      counts.review = mineCounts.review;
-    }
+    const counts = countsForMe(tags);
     const placeOf = linePlaces();
     const going = runningTaskIds();
     const rowNow = (t) => nowOf(t, going);
@@ -1436,7 +1445,19 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     opened([d]);
     return d;
   };
-  const dashboardHtml = () => v.dashboardHtml(withOpen(dashboardData(db, { ov: ovNow(), usage: usage?.peek() || null })));
+  // The same figures as the Tasks tabs show them, for all their work and for each workspace.
+  const staffFigures = (active = []) => {
+    const c = countsForMe(slugsOf(active));
+    const f = openFigures(active);
+    return { needs: c.needs_you + c.review, review: c.review, working: f.working, inLine: f.inLine, waiting: c.waiting, open: c.needs_you + c.review + f.working + c.waiting };
+  };
+  const staffHtml = () => {
+    const d = staffOverview(db, viewer());
+    const f = staffFigures();
+    f.needs += openUrgent(db, Date.now(), viewerId()).length;
+    return v.staffOverviewHtml({ ...d, ...f, workspaces: d.workspaces.map((w) => ({ ...w, ...staffFigures([findTag(db, w.slug)]) })) });
+  };
+  const dashboardHtml = () => member() ? staffHtml() : v.dashboardHtml(withOpen(dashboardData(db, { ov: ovNow(), usage: usage?.peek() || null })));
   const workspaceListOf = (w, selected = '') => (w ? v.workspaceColumn(placeData(w), { selected }) : null);
   // A project's page is its own, with its chat beside it.
   const projectList = (slug) => {

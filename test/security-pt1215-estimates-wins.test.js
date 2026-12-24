@@ -72,14 +72,15 @@ test('a member run estimates only its own task and may not read the estimates re
   assert.equal(r.estimatesOf(r.mine.ref), 1, 'the member could not estimate their own task');
 });
 
-test('Admin settings > Estimates and the Overview are an admin\'s', async (t) => {
+test('Admin settings > Estimates and the owners\' Overview are an admin\'s', async (t) => {
   const r = await rig(t);
   const member = await r.login('priya@example.test');
   for (const p of ['/admin/estimates', '/admin/estimates?days=7', '/overview', `/live-list?path=${encodeURIComponent('/overview')}`]) {
     const res = await fetch(r.base + p, { redirect: 'manual', headers: { cookie: member, Accept: p.startsWith('/live-list') ? 'application/json' : 'text/html' } });
     const text = await res.text();
-    assert.ok(res.status >= 300, `${p} answered ${res.status} to a member`);
-    assert.doesNotMatch(text, /Kate task|Estimates<\/h2>|Wins<\/h2>/, p);
+    // A member's own Overview (staffoverview.js) answers, with none of the owners' in it.
+    if (p.startsWith('/admin')) assert.ok(res.status >= 300, `${p} answered ${res.status} to a member`);
+    assert.doesNotMatch(text, /Kate task|Estimates<\/h2>|Wins<\/h2>|dash-wins|Process gaps|strategy/i, p);
   }
   const owner = await r.login('owner@example.test');
   assert.equal((await fetch(`${r.base}/admin/estimates`, { headers: { cookie: owner } })).status, 200);
