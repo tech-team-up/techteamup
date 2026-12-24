@@ -81,6 +81,9 @@ for (const [size, viewport, touch] of [['computer', { width: 1280, height: 800 }
     await page.locator('.ask-open[data-task="ASK-3"]').click();
     await page.waitForSelector('[data-task-root][data-ref="ASK-3"]', { timeout: 10000 });
     assert.match(await page.locator('[data-part="thread"]').innerText(), /Finding where this belongs/);
+    // It shows that something is happening: marks with a size, moving.
+    const marks = await page.locator('[data-part="thread"] > li', { hasText: 'Finding where this belongs' }).evaluate((li) => [...li.querySelectorAll('i')].map((i) => ({ w: i.offsetWidth, h: i.offsetHeight, inline: getComputedStyle(i).display === 'inline', moving: i.getAnimations().some((a) => a.playState === 'running') })));
+    assert.ok(marks.length && marks.every((m) => m.w >= 5 && m.h >= 5 && !m.inline && m.moving), JSON.stringify(marks));
     await shot('3-open-while-filing');
     await page.fill('[data-task-root] .composer textarea', 'Half a thought');
     await tasks.create({ brand: 'SC', title: 'Leeds printer', brief: 'b', start: false, ask: askOf('Find a printer in Leeds').id });
