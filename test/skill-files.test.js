@@ -120,6 +120,31 @@ test('words changed on a skill with files are checked too, and a no keeps the ol
   assert.equal(db.prepare("SELECT COUNT(*) n FROM team_skill_files WHERE skill IS NOT NULL").get().n, 1);
 });
 
+test('a skill file nobody has said yes to opens for no agent, even by its id', async (t) => {
+  const { db, task, put, call, box, login, skill, open, sealOf } = await start(t);
+  const [mine, ops] = [await task('Finance', 'kate'), await task('Operations', 'omar')];
+  const kate = await login('kate');
+  const f = await put(mine, 'check.py', 'one');
+  const waiting = () => db.prepare('SELECT f.id FROM team_skill_files f JOIN team_skill_drafts d ON d.id = f.draft_id WHERE d.ended_at IS NULL').get().id;
+  const closed = async (id, why) => {
+    for (const x of [mine, ops]) assert.equal((await box(x, id)).status, 404, why);
+  };
+  await call('team_skill_save', { run: mine.run, ...skill, files: [f.id] });
+  const first = waiting();
+  await closed(first, 'a new skill, not answered');
+  await kate.post(`/skill-check/${open()}`, { answer: 'yes', seal: await sealOf(kate, open()) });
+  assert.equal(await (await box(mine, first)).text(), 'one');
+  assert.equal((await box(ops, first)).status, 404, 'another workspace');
+  // A new version waits the same way while the old one stays open to its own workspace.
+  await call('team_skill_save', { run: mine.run, ...skill, body: 'Two' });
+  const second = waiting();
+  assert.notEqual(second, first);
+  await closed(second, 'a new version, not answered');
+  await kate.post(`/skill-check/${open()}`, { answer: 'no', seal: await sealOf(kate, open()) });
+  await closed(second, 'said no to');
+  assert.equal(await (await box(mine, first)).text(), 'one');
+});
+
 test('only this task\'s files, a few and small; words alone save as before; private work teaches nobody', async (t) => {
   const { task, put, call, skill } = await start(t);
   const [mine, other, own] = [await task('Finance', 'kate'), await task('Finance', 'finn'), await task('Finance', 'kate', true)];
