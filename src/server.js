@@ -4298,7 +4298,8 @@ async function main() {
       }
       if (joinsItself(k)) ownKeys.set(a.id, issueAgentKey(db, a.id));
       const opts = optionsFor(cfg, () => ownKeys.get(a.id) || '');
-      const made = createAgent({ ...agentEnv, AGENT: k, AGENT_URL: cfg.url, AGENT_KEY: cfg.key, LABEL_SSH_KEY: '', LABEL_SSH_HOST: '' }, opts);
+      // Its outages are logged under its own name, told apart from the main agent's.
+      const made = createAgent({ ...agentEnv, AGENT: k, AGENT_URL: cfg.url, AGENT_KEY: cfg.key, LABEL_SSH_KEY: '', LABEL_SSH_HOST: '' }, { ...opts, ...(k === 'hermes' ? { agentName: a.name } : {}) });
       adapter.setAgent(a.id, made);
       attached.set(a.id, { made, opts });
       joinItself(made, opts, `${a.name}, attached`);
