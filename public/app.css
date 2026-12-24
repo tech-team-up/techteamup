@@ -761,7 +761,8 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 .st-ic svg { width: 13px; height: 13px; stroke-width: 2.4; }
 .st.err .st-ic { background: var(--coral-bg); color: var(--coral-ink); }
 .st.running .st-ic { background: var(--cyan-bg); }
-.spin { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--cyan-line); border-top-color: var(--brand-cyan); animation: spin 0.8s linear infinite; }
+/* A box of its own, or beside plain words it has no size and cannot turn. */
+.spin { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--cyan-line); border-top-color: var(--brand-cyan); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .st-label { flex: 1; min-width: 0; color: var(--ink); }
 /* Why a step ended in failure, one line under it: a red cross is never unexplained. */

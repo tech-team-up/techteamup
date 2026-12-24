@@ -1852,8 +1852,9 @@ function earlierChecksEntry(ref, w, ts) {
 // " · 18:05" after a one-line row's words.
 const sep = (ms) => (ms ? ` · ${timeTag(ms, { cls: 'tm' })}` : '');
 
-// Under the request of a task the Ask box is still filing: what is happening to it.
-export const sortingHtml = (line) => `<li class="t-sys t-note"><i class="spin"></i> ${esc(line)}</li>`;
+// Under the request of a task the Ask box is still filing: what is happening to it, with the same
+// moving dots as when its first run starts (public/task.js showTyping).
+export const sortingHtml = (line) => `<li class="t-typing"><span class="avatar">${esc(names.assistant.slice(0, 1).toUpperCase())}</span><div class="typing" role="status"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>${esc(line)}</span></div></li>`;
 
 // The exchange a task filed from an Ask box reply continued, when the box had replies (tasks.request_thread).
 function parseThread(t) {
