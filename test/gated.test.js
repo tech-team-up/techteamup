@@ -338,3 +338,20 @@ test('the copy of the record keeps its order, and catches up after a write that 
   odd(db.prepare('SELECT * FROM gated_log ORDER BY id DESC LIMIT 1').get());
   assert.deepEqual(ids().slice(-2), [500, all().at(-1)]);
 });
+
+test('a choice for a kind ends its old written permissions, so always ask means always', async () => {
+  const { db, g, sent, go, choose, log } = shop();
+  const sys = db.prepare("SELECT id, version FROM gated_systems WHERE name = 'Books'").get();
+  const old = (action) => db.prepare("INSERT INTO gated_permits (system_id, action, words, per_day, version, made_by, made_at, ends_at) VALUES (?, ?, 'from before', 9, ?, 1, 1, ?)").run(sys.id, action, sys.version, Date.UTC(2027, 5, 1));
+  old('order');
+  old('note');
+  choose('order', 'ask');
+  assert.equal(await go('order', { sku: 'A', total: 5 }), null);
+  assert.deepEqual(g.permits().map((p) => p.action), ['note'], 'another kind keeps its own');
+  const ended = log().filter((w) => w.event === 'permission ended');
+  assert.deepEqual([ended.length, ended[0].kind, ended[0].by], [1, 'order', 1]);
+  old('order');
+  choose('order', 'over', { eachPence: 1000 });
+  assert.equal(await go('order', { sku: 'B', total: 50 }), null, 'over the limit asks, whatever was agreed before');
+  assert.equal(sent.length, 0);
+});

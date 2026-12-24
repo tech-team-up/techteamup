@@ -21,6 +21,7 @@ import { createLinkNames } from '../src/linknames.js';
 import { migrateCalls } from '../src/voice.js';
 import { setupSearch } from '../src/search.js';
 import { createSignInAsks } from '../src/signinasks.js';
+import { setupFirstSteps } from '../src/firststeps.js';
 
 const SRC = new URL('../src/', import.meta.url);
 
@@ -72,6 +73,7 @@ test('every lookup by a value on a growing table uses an index (no full scans)',
     db.exec(HELP_SCHEMA);
     createLinkNames({ db, log: { log() {}, error() {} } });
     createSignInAsks({ db });
+    setupFirstSteps(db);
     const statements = literalStatements();
     assert.ok(statements.length > 100, `found only ${statements.length} statements: the source reader is broken`);
     const scans = [];

@@ -805,7 +805,7 @@ export function layout({ title, page, nav, list = '', detail = '', wide = '', ch
   const setupHtml = nav.setup ? setupStrip(nav.setup, active) : '';
   const body = wide
     ? `<main class="col-wide">${setupHtml}${wide}</main>${dock}`
-    : `${dock}<section class="col-list">${setupHtml}${page === 'home' ? '<div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications</button><button type="button" class="push-close" aria-label="Close, turn on later in My settings" title="Close">×</button></div>' : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines', 'chats'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;
+    : `${dock}<section class="col-list">${setupHtml}${page === 'home' && active === 'inbox' ? firstStepsCard(nav.first) : ''}${page === 'home' ? '<div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications</button><button type="button" class="push-close" aria-label="Close, turn on later in My settings" title="Close">×</button></div>' : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines', 'chats'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;
   return `<!doctype html>
 <html lang="en" data-assistant="${esc(names.assistant)}"${nav.role === 'member' ? ' data-member' : ''} data-tz="${esc(appClock.zone)}" data-tz-label="${esc(appClock.label)}" data-build="${esc(buildId)}"${tab ? ` data-tab-needs="${tab.needs}" data-tab-left="${tab.left ?? ''}"` : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -1378,6 +1378,22 @@ export function laterHtml(items = []) {
       return `<li class="t-owner pending later-item${failed ? ' failed' : ''}" data-lid="${esc(x.id)}" data-words="${esc(x.text)}" data-at="${esc(x.at)}"><div class="bubble"><div class="who sendstate">${head}</div><div class="later-words">${richText(x.text)}</div>${files}${acts}</div></li>`;
     })
     .join('');
+}
+
+// Getting started (firststeps.js). The starters fill the Ask box; nothing is sent until they press Send.
+const STARTERS = ['Read the file I’ve attached and give me the main points in five lines', 'Find three UK suppliers of ... and put their prices in a spreadsheet', 'Draft a friendly reply to this customer: ...'];
+const STEP_WORDS = {
+  ask: ['Ask for something', () => `Type a job in the box below, as you’d say it to a colleague. Or start with one of these.<span class="fs-try">${STARTERS.map((t) => `<button type="button" class="btn secondary" data-ask-fill="${esc(t)}">${esc(t)}</button>`).join('')}</span>`],
+  file: ['Send a file with it', () => 'Use the paperclip by the box. It can read PDFs, Word, Excel and photos, and hand a finished file back.'],
+  approve: ['Check what comes back', () => 'Open the task when it says it’s ready. Approve it, or say what to change in your own words.'],
+  code: ['Set up your phone code', () => 'You need it before you can say yes to things like orders and messages. It takes a minute. <a href="/second-step?next=/">Set it up</a>'],
+  repeat: ['Have it done every week', () => 'Once a job comes back right, say so on its task, like “do this every Monday at 9”.'],
+};
+export function firstStepsCard(steps) {
+  if (!steps) return '';
+  const next = steps.find((s) => !s.done);
+  const left = steps.filter((s) => !s.done).length;
+  return `<section class="first-steps" aria-label="Getting started"><div class="fs-top"><h2>Getting started</h2><span>${left === 1 ? 'One' : left} to go</span><form method="post" action="/first-steps/hide"><button class="btn link">Hide</button></form></div><ol>${steps.map((s) => `<li class="${s.done ? 'is-done' : s === next ? 'is-next' : ''}"><span class="fs-tick" aria-hidden="true">${s.done ? I.check : ''}</span><div><b>${STEP_WORDS[s.key][0]}${s.done ? '<span class="sr-only"> (done)</span>' : ''}</b>${s === next ? `<p>${STEP_WORDS[s.key][1]()}</p>` : ''}</div></li>`).join('')}</ol></section>`;
 }
 
 export function askBox() {

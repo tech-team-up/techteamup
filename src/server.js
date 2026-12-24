@@ -37,8 +37,9 @@ import { createMailer, mailBody } from './mail.js';
 import { createSecretBox, loadMasterKey } from './secretbox.js';
 import { createUrgent, openUrgent, MAX_WAIT_S } from './urgent.js';
 import { createKeyAsks } from './keyasks.js';
-import { createGate, recordFile } from './gated.js';
+import { createGate, KINDS as GATED_KINDS, recordFile } from './gated.js';
 import { createSignInAsks } from './signinasks.js';
+import { firstSteps, hideFirstSteps, setupFirstSteps } from './firststeps.js';
 import { createSecondStep } from './secondstep.js';
 import { gatedRoutes, money } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
@@ -529,7 +530,15 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   };
   // The sidebar's projects, which workspaces are unfolded on this device, and whether this person may change them.
   const sideOf = (req) => (member() ? null : { projects: sideProjects(db), open: new Set(String((req && cookieOf(req, cookieName('ttu_open'))) || '').split('.').map(Number)), change: true });
-  const nav = (req = null) => ({ side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav() });
+  setupFirstSteps(db);
+  // The person's own getting-started list. A code is asked of whoever may approve something set up here.
+  const firstOf = () => {
+    const u = viewer();
+    if (!u || !auth) return null;
+    const approves = Object.keys(GATED_KINDS).some((k) => gate.mayKind(u, k)) && gate.systems().length > 0;
+    return firstSteps(db, u.id, { needsCode: approves ? !second.has(u.id) : null, repeatsOn: !!repeats?.on });
+  };
+  const nav = (req = null) => ({ side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav(), first: firstOf() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -570,7 +579,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     // Whether they may approve it is asked in gated.js, every time.
     ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/done)?$/], ['POST', /^\/second-step$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
-    ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
+    ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
     // Help & feedback: anyone signed in can tell the TechTeamUp team (src/help.js).
     ['GET', /^\/api\/help(\/\d+)?$/], ['POST', /^\/api\/help(\/\d+\/retry|\/seen)?$/],
@@ -2787,6 +2796,10 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // POST /api/urgent/:id/report {text}: an armed action's runner says what it did with the answer.
   app.post('/api/urgent/:id/report', express.json(), urgentApi((req) => urgent.report(req.params.id, req.body?.text)));
 
+  app.post('/first-steps/hide', (req, res) => {
+    if (req.user) hideFirstSteps(db, req.user.id);
+    res.redirect(303, '/');
+  });
   app.get('/push/key', (req, res) => res.json({ key: notifier?.publicKey || null }));
   app.post('/push/subscribe', express.json(), (req, res) => {
     try {

@@ -232,6 +232,7 @@ test('an owner chooses what goes ahead without asking; payments can’t be chose
   assert.match(html, /Shop, orders<\/b><span class="set-note">Always asks</);
   assert.equal((await set({ system: 'Shop', kind: 'order', mode: 'over', each: '£250', per_day: '3' })).status, 303);
   assert.match(await (await me.get('/admin/approvals')).text(), /Asks above £250\.00, up to 3 a day[\s\S]*Asking switched off[\s\S]*by Owner|Asks above £250\.00, up to 3 a day[\s\S]*Asking switched off/);
+  assert.match(await (await me.get('/admin/approvals')).text(), /Asking switched off<\/b> <span>Shop · Orders: now ask above £250\.00, up to 3 a day, was always ask · by /);
   const her = await x.login('priya@example.test');
   await x.setUpStep(her);
   assert.equal((await set({ system: 'Shop', kind: 'order', mode: 'go', per_day: '9' }, her)).status, 403);

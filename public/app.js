@@ -1235,6 +1235,17 @@ const pushClosed = (on) => {
   }
   return !!on;
 };
+// Getting started: a starter goes into the Ask box to be finished and sent by the person.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-ask-fill]');
+  const box = b && document.querySelector('form.ask textarea');
+  if (!box) return;
+  box.value = b.dataset.askFill;
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  box.focus();
+  const at = box.value.indexOf('...');
+  if (at >= 0) box.setSelectionRange(at, at + 3);
+});
 document.querySelector('.push-close')?.addEventListener('click', (e) => {
   pushClosed(true);
   e.currentTarget.closest('.push-cta').hidden = true;
