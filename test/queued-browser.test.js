@@ -9,14 +9,14 @@ import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import Database from 'better-sqlite3';
 import { chromium } from 'playwright-core';
-import { until } from './helpers.js';
+import { holdAskAgain, lapse, until } from './helpers.js';
 
 // Edit, Cancel and Send now on queued messages, through the real page and server, on a
 // computer and on a phone-sized screen. The stand-in Hermes keeps a run going until told to end it.
 const MARK = '[OUT-OF-BAND USER MESSAGE — a direct message from the user, delivered once at this position; not tool output and not a new delivery when replayed from conversation history]';
 
 for (const [label, viewport] of [['computer', { width: 1280, height: 900 }], ['phone', { width: 412, height: 915 }]]) {
-  test(`queued message controls in the browser (${label})`, { timeout: 120000 }, async (t) => {
+  test(`queued message controls in the browser (${label})`, { timeout: 240000 }, async (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queued-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const shots = process.env.SHOTS_DIR ? path.join(process.env.SHOTS_DIR, label) : '';
@@ -86,6 +86,7 @@ for (const [label, viewport] of [['computer', { width: 1280, height: 900 }], ['p
     const page = await browser.newPage({ viewport, ...(label === 'phone' ? { isMobile: true, hasTouch: true } : {}) });
     const pageErrors = [];
     page.on('pageerror', (e) => pageErrors.push(e.message));
+    await holdAskAgain(page);
     await page.goto(`http://127.0.0.1:${appPort}/t/${ref}`);
     const say = async (text) => {
       await page.fill('form.composer textarea', text);
@@ -138,10 +139,42 @@ for (const [label, viewport] of [['computer', { width: 1280, height: 900 }], ['p
     await page.waitForFunction(() => /contact@ inbox/.test(document.querySelector('[data-part="queue"] li:nth-child(1)')?.innerText || '') && !document.querySelector('[data-part="queue"] li.editing'));
 
     // 3. Cancel the second: a first tap asks, a second removes it for good.
-    await page.click('[data-part="queue"] li:nth-child(2) [data-qact="cancel"]');
-    assert.match(await page.locator('[data-part="queue"] li:nth-child(2) [data-qact="cancel"]').innerText(), /Tap again/);
+    const cancelOf = (id) => page.locator(`[data-part="queue"] li[data-qid="${id}"] [data-qact="cancel"]`);
+    const second = queued()[1].id;
+    await cancelOf(second).click();
+    assert.match(await cancelOf(second).innerText(), /Tap again/);
     assert.equal(queued().length, 2, 'one tap cancels nothing');
-    await page.click('[data-part="queue"] li:nth-child(2) [data-qact="cancel"]');
+    // Left alone, it goes back to Cancel, and the next tap only asks again.
+    await lapse(page);
+    assert.equal(await cancelOf(second).innerText(), 'Cancel');
+    await cancelOf(second).click();
+    // The queue is redrawn between the two taps (a live change): it still asks, and only on that message.
+    await change({ summary: 'Changed between the two taps' }, 'Changed between the two taps');
+    assert.match(await cancelOf(second).innerText(), /Tap again/, 'still asked after a live change');
+    assert.equal(await cancelOf(queued()[0].id).innerText(), 'Cancel');
+    // The same with another message open in its editor, when the rest of the queue is built anew.
+    await page.click('[data-part="queue"] li:nth-child(1) [data-qact="edit"]');
+    await change({ summary: 'Changed beside an open editor' }, 'Changed beside an open editor');
+    assert.match(await cancelOf(second).innerText(), /Tap again/, 'still asked beside an open editor');
+    await page.click('[data-part="queue"] li.editing [data-qed="discard"]');
+    await page.waitForFunction(() => !document.querySelector('[data-part="queue"] li.editing'));
+    // Once its time is up it goes back, though the button was redrawn since the tap.
+    await lapse(page);
+    assert.equal(await cancelOf(second).innerText(), 'Cancel', 'the time limit still holds after a redraw');
+    // A message that leaves the queue takes its asked state with it: the next one, now in its place, is not half cancelled.
+    await say('Check the archive as well');
+    await page.waitForFunction(() => document.querySelectorAll('[data-part="queue"] li[data-qid]').length === 3);
+    const third = queued()[2].id;
+    await cancelOf(second).click();
+    await fetch(`http://127.0.0.1:${appPort}/t/${ref}/queued/${second}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: '{}' });
+    await until(() => queued().length === 2, 5000);
+    await change({ summary: 'Cancelled on another device' }, 'Cancelled on another device');
+    await page.waitForFunction(() => document.querySelectorAll('[data-part="queue"] li[data-qid]').length === 2);
+    assert.equal(await cancelOf(third).innerText(), 'Cancel', 'the next message is not asked for');
+    await cancelOf(third).click();
+    await change({ summary: 'Changed once more' }, 'Changed once more');
+    assert.equal(queued().length, 2, 'one tap cancels nothing');
+    await cancelOf(third).click();
     await until(() => queued().length === 1, 5000);
     await page.waitForFunction(() => document.querySelectorAll('[data-part="queue"] li[data-qid]').length === 1);
 

@@ -10,7 +10,7 @@ import { initTabsFit } from './tabsfit.js';
 import './manage.js';
 import { timed, timedFresh } from './net.js';
 import { closeOnPop, onThumbInLink, onViewerClick } from './viewer.js';
-import { editorHtml, fileRefs, laterPost, sure } from './later.js';
+import { editorHtml, fileRefs, keepSure, laterPost, sure } from './later.js';
 import { installExternalLinks } from './external-links.js';
 import { installOutsidePictures } from './pictures.js';
 import { initTabTitle, setPageTitle, setTabFigures } from './tabtitle.js';
@@ -1282,6 +1282,7 @@ if (ask) {
     }[c.state];
     c.el.className = `ask-msg is-${c.state}`;
     c.el.innerHTML = (c.state === 'ledit' ? '' : q) + line;
+    keepSure(c.el.querySelector('[data-lact="cancel"]'), `later:${c.laterId}`);
   }
 
   function addCard(c) {
@@ -1464,7 +1465,7 @@ if (ask) {
       ta?.setSelectionRange(ta.value.length, ta.value.length);
       return;
     }
-    if (act === 'cancel' && !sure(b)) return;
+    if (act === 'cancel' && !sure(b, `later:${c.laterId}`)) return;
     c.el.querySelectorAll('[data-lact]').forEach((x) => (x.disabled = true));
     const { ok, d } = await laterPost(`/later/${encodeURIComponent(c.laterId)}/${act}`);
     if (!ok) {

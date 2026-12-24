@@ -1,4 +1,4 @@
-/* global document, requestAnimationFrame */
+/* global document, requestAnimationFrame, window */
 import fs from 'node:fs';
 import { importSeed, openDb } from '../src/db.js';
 import { createTaskService } from '../src/tasks.js';
@@ -163,3 +163,15 @@ export async function kept(promise) {
 
 // A proper outside wait: who, the next check and the give-up date.
 export const WAIT = (o = {}) => ({ waiting_on: "Bob at the supplier", owner_action: "nothing", our_action: "nothing", check_at: new Date(Date.now() + 3600_000).toISOString(), give_up_at: new Date(Date.now() + 7 * 86400_000).toISOString(), ...o });
+
+// "Tap again to cancel" goes back to "Cancel" after 4 seconds. On a busy machine two taps can be
+// further apart than that, so the page's own timer is held here and runs only when lapse(page) is
+// called. Only timers set by the tap itself are held (the page's polls keep theirs). Call before goto.
+export const holdAskAgain = (page) =>
+  page.addInitScript(() => {
+    const real = window.setTimeout;
+    const held = [];
+    window.setTimeout = (fn, ms, ...rest) => (ms === 4000 && window.event?.type === 'click' ? held.push(fn) && 0 : real(fn, ms, ...rest));
+    window.lapseAskAgain = () => held.splice(0).forEach((fn) => fn());
+  });
+export const lapse = (page) => page.evaluate(() => window.lapseAskAgain());
