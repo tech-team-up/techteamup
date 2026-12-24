@@ -96,3 +96,27 @@ test('wrong keys are cut off, and an agent gets a ceiling', async (t) => {
   const wrong = await go(BOX_WRONG_MAX + 5, 'guess');
   assert.deepEqual([wrong.filter((s) => s === 401).length, wrong.at(-1)], [BOX_WRONG_MAX, 429]);
 });
+
+test('listing, opening and handing over count towards one ceiling, each agent its own', async (t) => {
+  const { db, kate, task, put, call } = await start(t);
+  const mine = await task(kate);
+  const f = await put(mine, 'prices.csv', 'cup,1', kate);
+  const ways = [() => call(`?session=${mine.session}`), () => call(`/${f.id}?session=${mine.session}`), () => call(`?session=${mine.session}&name=run.sh`, { method: 'PUT', body: 'x' })];
+  for (let i = 0; i < BOX_CALLS_MAX; i++) assert.notEqual((await ways[i % 3]()).status, 429);
+  for (const go of ways) {
+    const r = await go();
+    assert.deepEqual([r.status, await r.json()], [429, { error: 'Too many files at once. Wait a minute.' }]);
+  }
+  const other = issueAgentKey(db, addAgent(db, { name: 'Stock assistant' }).id);
+  assert.equal((await call(`?session=${mine.session}`, { key: other })).status, 404, 'another agent has its own ceiling');
+});
+
+test('a wrong key of any letters is refused and counted', async (t) => {
+  const { kate, task, call } = await start(t);
+  const mine = await task(kate);
+  const odd = 'accoun\u00e9'; // as many letters as the real key, one byte more
+  const all = [];
+  for (let i = 0; i < BOX_WRONG_MAX + 1; i++) all.push((await call(`?session=${mine.session}`, { key: odd })).status);
+  assert.deepEqual([all.filter((s) => s === 401).length, all.at(-1)], [BOX_WRONG_MAX, 429]);
+  assert.equal((await call('/../may', { key: odd, method: 'POST' })).status, 401, 'the question about a connection too');
+});

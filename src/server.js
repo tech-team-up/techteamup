@@ -6,6 +6,7 @@ import { createVoice } from './voice.js';
 import { showTests, TESTS_COOKIE, withTests, notTest } from './testview.js';
 import crypto from 'node:crypto';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -826,14 +827,19 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     }
     next();
   }, mcpHandler({ db, tasks, workers, urgent, keyAsks, gate, signIns, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  // The agent whose key a call carries, or null.
+  const agentCalling = (req) => {
+    const key = (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
+    if (!key) return null;
+    const got = Buffer.from(key);
+    const want = Buffer.from(String((typeof mcpKey === 'function' ? mcpKey() : mcpKey) || ''));
+    const id = got.length === want.length && crypto.timingSafeEqual(got, want) ? mainAgent(db)?.id : agentOfKey(db, key);
+    return id == null ? null : agentById(db, id);
+  };
   // The guard in an agent asks before each use of a connected account (teamuse.js mayUse), with the key it
   // already has for the tools above. Anything but a clear yes is a no there.
   app.post('/api/agent/may', express.json({ limit: '16kb' }), (req, res) => {
-    const key = (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
-    const account = String(typeof mcpKey === 'function' ? mcpKey() : mcpKey || '');
-    const same = (x, y) => x.length === y.length && crypto.timingSafeEqual(Buffer.from(x), Buffer.from(y));
-    const id = key && account && same(key, account) ? mainAgent(db)?.id : key ? agentOfKey(db, key) : null;
-    const agent = id == null ? null : agentById(db, typeof id === 'object' ? id.id : id);
+    const agent = agentCalling(req);
     if (!agent) return res.status(401).json({ ok: false, why: 'Unknown key.' });
     const b = req.body || {};
     if (Array.isArray(b.seen)) sawConnections(db, agent.id, b.seen.slice(0, 100));
@@ -850,31 +856,32 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
   // Files for an agent whose commands run in a box with no network (scripts/hermes-task-files): its add-on
   // carries a task's files in and what was made back out. Which task it is comes from the conversation the
   // agent is in (teamuse.js workOf), never from anything the model says, and only that task's files pass.
-  // Calls in the last minute: wrong keys by address (looked at before anything is read), and each agent's own.
-  const boxCalls = new Map();
-  const boxOver = (who, most, add = true) => {
+  // Every call passes two limits before any of its work is looked up: wrong keys in the last minute by address
+  // (looked at before the key is), then each agent's own calls. The second is express-rate-limit, which code
+  // scanning knows, so a route here that loses its limit is reported and one that has it isn't.
+  const boxWrong = new Map();
+  const boxAgent = (req, res, next) => {
     const now = Date.now();
-    if (boxCalls.size > 5000) boxCalls.clear();
-    const c = boxCalls.get(who);
-    if (!c || now - c.at > 60_000) {
-      if (add) boxCalls.set(who, { at: now, n: 1 });
-      return false;
-    }
-    if (add) c.n++;
-    return c.n > most;
+    if (boxWrong.size > 5000) boxWrong.clear();
+    let w = boxWrong.get(req.ip);
+    if (w && now - w.at > 60_000) w = null;
+    if (w?.n >= BOX_WRONG_MAX) return res.status(429).json({ error: 'Too many tries. Wait a minute.' });
+    req.boxAgent = files ? agentCalling(req) : null;
+    if (req.boxAgent) return next();
+    boxWrong.set(req.ip, { at: w?.at ?? now, n: (w?.n || 0) + 1 });
+    res.status(401).json({ error: 'Unknown key.' });
   };
+  const boxCalls = rateLimit({
+    windowMs: 60_000,
+    limit: BOX_CALLS_MAX,
+    keyGenerator: (req) => `agent ${req.boxAgent.id}`,
+    message: { error: 'Too many files at once. Wait a minute.' },
+    standardHeaders: false,
+    legacyHeaders: false,
+  });
+  app.use('/api/agent/files', boxAgent, boxCalls);
   const boxWork = (req, res) => {
-    if (boxOver(`ip ${req.ip}`, BOX_WRONG_MAX - 1, false)) return void res.status(429).json({ error: 'Too many tries. Wait a minute.' });
-    const key = (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
-    const account = String(typeof mcpKey === 'function' ? mcpKey() : mcpKey || '');
-    const same = (x, y) => x.length === y.length && crypto.timingSafeEqual(Buffer.from(x), Buffer.from(y));
-    const id = key && account && same(key, account) ? mainAgent(db)?.id : key ? agentOfKey(db, key) : null;
-    const agent = id == null ? null : agentById(db, typeof id === 'object' ? id.id : id);
-    if (!agent || !files) {
-      boxOver(`ip ${req.ip}`, BOX_WRONG_MAX);
-      return void res.status(401).json({ error: 'Unknown key.' });
-    }
-    if (boxOver(`agent ${agent.id}`, BOX_CALLS_MAX)) return void res.status(429).json({ error: 'Too many files at once. Wait a minute.' });
+    const agent = req.boxAgent;
     const sid = String(req.query.session || '');
     const w = workOf(db, agent, sid);
     const askId = w && typeof w.at === 'number' ? null : db.prepare('SELECT id FROM asks WHERE session_id = ? ORDER BY started DESC LIMIT 1').get(sid)?.id ?? null;
