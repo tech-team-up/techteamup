@@ -118,7 +118,7 @@ test('memory from before: put in its place a few at a time, and a moved task is 
   db.prepare('UPDATE tasks SET brand_id = ? WHERE id = ?').run(team.Pay, x.id);
   assert.deepEqual(m().forget, [x.sid]);
   T.setSharing(db, false, 1);
-  assert.deepEqual(m(), { on: false, forget: [x.sid] }, 'sharing off: memory works as it did, but what must go still goes');
+  assert.deepEqual(m(), { on: false, apart: true, forget: [x.sid] }, 'sharing off: memory works as it did, but what must go still goes');
 });
 
 test('what the assistant learns: in its own skills when everyone it works for may know it', async (t) => {

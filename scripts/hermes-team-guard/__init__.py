@@ -52,6 +52,7 @@ BROWSER_IDLE = 90
 _browser = {"who": "", "at": 0.0}
 # What each conversation was last told to keep its memory in, so Honcho is asked only when that changes.
 _kept: dict[str, str] = {}
+APART = "Each workspace's memory is its own here, and so is each person's, so they can't be asked all at once. Ask without workspace or scope."
 MEMORY_OUT = "Memory can't be used right now, so nothing was looked up. Carry on with what is in this task."
 _parents: dict[str, str] = {}
 _lock = threading.Lock()
@@ -168,7 +169,7 @@ def _places(session_id: str) -> Optional[dict]:
     if gone:
         _ask({"forgotten": gone})
     if not m.get("on"):
-        return None
+        return {"apart": True} if m.get("apart") else None
     # Conversations from before places were kept. Honcho copies what each one taught into its place.
     done = [x["session"] for x in m.get("file") or [] if x["session"] in _kept
             or _call(h, "POST", "/sessions", {"id": _name(x["session"]), "scopes": [x["keep"]]}) in (200, 201)]
@@ -194,6 +195,9 @@ def _recall(name: str, args: Any, session_id: str) -> Optional[dict[str, Any]]:
     m = _places(session_id)
     if m is None or name != "honcho_chat":
         return None
+    if m.get("apart"):  # sharing off: one memory at a time, never everybody's at once
+        everyone = isinstance(args, dict) and (args.get("workspace") or args.get("scope"))
+        return {"action": "block", "message": APART} if everyone else None
     read = [x for x in m.get("read") or [] if x in _made]
     if not read:
         return {"action": "block", "message": MEMORY_OUT}
@@ -216,7 +220,7 @@ def _on_transform_tool_result(tool_name: str = "", result: Any = None, session_i
         m = _places(session_id)
     except Exception:
         return None
-    if not m:
+    if not m or m.get("apart"):
         return None
     if tool_name == "honcho_chat":
         return f"{result}\n\n[{CLEARED}]"

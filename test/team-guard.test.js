@@ -114,5 +114,7 @@ test('the Hermes team guard: memory is recalled only from the places this work m
   assert.deepEqual((await go()).map((x) => x.action), ['block', 'block'], 'no answer from the app');
   refuse = '';
   memory = { on: false, forget: [] };
-  assert.deepEqual(await go(), [null, null], 'sharing off: the agent\'s memory as it set it up');
+  assert.deepEqual(await go(), [null, null], 'no workspace access: the agent\'s memory as it set it up');
+  memory = { on: false, apart: true, forget: [] };
+  assert.deepEqual((await go()).map((x) => x && x.action), ['block', null], 'sharing off: nobody asks everyone\'s memory at once');
 });

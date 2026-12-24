@@ -201,7 +201,7 @@ export function mayLearn(db, agent, sessionId) {
 export function memoryFor(db, agent, sessionId) {
   const forget = db.prepare('SELECT session_id FROM memory_forget WHERE agent_id = ? ORDER BY created_at LIMIT 200').all(agent.id).map((r) => r.session_id);
   // Sharing off: each memory is the workspace's or the person's, as the turn's author says, and nothing is placed.
-  if (!sharesByDefault(db) || allOwners(db)) return { on: false, forget };
+  if (!sharesByDefault(db) || allOwners(db)) return { on: false, apart: teamsOn(db) && !allOwners(db), forget };
   const w = workOf(db, agent, sessionId);
   // A conversation TechTeamUp doesn't know keeps to itself and recalls nothing.
   return { on: true, ...((w && memoryScopes(db, w.uid, w.at)) || { keep: null, read: [] }), forget, file: unfiled(db, agent) };
