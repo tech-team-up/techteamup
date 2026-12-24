@@ -9,7 +9,7 @@ import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import Database from 'better-sqlite3';
 import { chromium } from 'playwright-core';
-import { until } from './helpers.js';
+import { holdAskAgain, until } from './helpers.js';
 
 for (const [label, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
   test(`Send later real UI: schedule/edit/cancel/restart/deliver/send-now (${label}, non-UK browser)`, { timeout: 120000 }, async (t) => {
@@ -51,6 +51,7 @@ for (const [label, viewport] of [['desktop', { width: 1280, height: 900 }], ['ph
     const page = await browser.newPage({ viewport, timezoneId: 'America/New_York', ...(label === 'phone' ? { isMobile: true, hasTouch: true } : {}) });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    await holdAskAgain(page);
     await page.goto(`http://127.0.0.1:${port}`);
     const postResponse = (suffix) => page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(suffix));
     const schedule = async (text, form = 'form.ask') => {
@@ -84,7 +85,16 @@ for (const [label, viewport] of [['desktop', { width: 1280, height: 900 }], ['ph
     // Cancel another one, leaving this one to fire automatically.
     const other = await schedule('UI cancelled ask');
     const cancel = page.locator('.ask-msg').filter({ hasText: 'UI cancelled ask' }).locator('[data-lact="cancel"]');
-    await cancel.click(); response = postResponse(`/later/${other.id}/cancel`); await cancel.click(); await response;
+    await cancel.click();
+    // The cards are redrawn between the two taps (another one is held on another device): it still asks.
+    const elsewhere = (body) => fetch(`http://127.0.0.1:${port}/later`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ files: [], at: 'hour', ...body }) }).then((r) => r.json());
+    const third = (await elsewhere({ kind: 'ask', text: 'Held on another device' })).item;
+    await page.evaluate(() => document.dispatchEvent(new Event('later-changed')));
+    await page.locator('.ask-msg').filter({ hasText: 'Held on another device' }).waitFor();
+    assert.match(await cancel.innerText(), /Tap again/, 'still asked after the cards are redrawn');
+    assert.equal(db.prepare('SELECT status FROM later WHERE id=?').get(other.id).status, 'pending', 'one tap cancels nothing');
+    response = postResponse(`/later/${other.id}/cancel`); await cancel.click(); await response;
+    db.prepare('DELETE FROM later WHERE id=?').run(third.id);
     assert.equal(db.prepare('SELECT status FROM later WHERE id=?').get(other.id).status, 'cancelled');
     // Deterministic time travel of the persisted due time, then a real restart starts the timer.
     await kill();
@@ -117,6 +127,16 @@ for (const [label, viewport] of [['desktop', { width: 1280, height: 900 }], ['ph
       await page.screenshot({ path: path.join(shots, 'task-control.png') });
       await page.click('form.composer .later-btn');
     }
+    // A held message on the task keeps asking through a live change too.
+    const spare = await schedule('UI spare message', 'form.composer');
+    const spareCancel = page.locator(`[data-lid="${spare.id}"] [data-lact="cancel"]`);
+    await spareCancel.click();
+    await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: 'Bearer test' }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'task_update', arguments: { ref, summary: 'Changed between the two taps' } } }) }).then((r) => r.json());
+    await page.waitForFunction(() => document.body.innerText.includes('Changed between the two taps'));
+    assert.match(await spareCancel.innerText(), /Tap again/, 'still asked after a live change');
+    assert.equal(await li.locator('[data-lact="cancel"]').innerText(), 'Cancel');
+    response = postResponse(`/later/${spare.id}/cancel`); await spareCancel.click(); await response;
+    assert.equal(db.prepare('SELECT status FROM later WHERE id=?').get(spare.id).status, 'cancelled');
     response = postResponse(`/later/${taskHeld.id}/now`);
     await li.locator('[data-lact="now"]').click(); await response;
     await until(() => runs.some((r) => r.input.includes('UI task message changed')), 5000);

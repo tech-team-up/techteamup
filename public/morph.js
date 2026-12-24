@@ -1,6 +1,8 @@
 // Live updates patch the page in place instead of rebuilding it: only what changed is
 // touched, so the owner's place is kept. Scroll positions (page, list, thread, any long
 // box), focus, open sections, expanded steps and typed text all stay as they were.
+// Anything else the page puts on a server-drawn part (a class not in OWN_CLASSES, changed words) is wiped
+// by the next patch: remember it by the item id and put it back after each redraw (keepSure in later.js).
 
 // Classes the page adds itself (selected row, expanded steps, the fade on a long box).
 // can-send, has-files, dropping and sending belong to a message box (the question panel's answer box is patched live).

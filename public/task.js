@@ -6,7 +6,7 @@ import { timed, timedFresh } from './net.js';
 import { morph } from './morph.js';
 import { tickProgress } from './progress.js';
 import { hm, timeTag } from './when.js';
-import { editorHtml, fileRefs, laterPost, sure } from './later.js';
+import { editorHtml, fileRefs, keepSure, laterPost, sure } from './later.js';
 
 // One open task: live steps while the assistant works, the owner's messages with their send state,
 // and a refresh from the stored transcript when a run ends. Returns a cleanup function
@@ -398,7 +398,7 @@ export function initTask(root) {
           boxWording();
           initQReply();
           if (asked >= queueAt) setQueue(d.queue);
-          if (asked >= laterAt && d.later != null && !laterEditing && laterPart) morph(laterPart, d.later);
+          if (asked >= laterAt && d.later != null) drawLater(d.later);
           // A run seen starting on the live stream wins over an older "not running" answer.
           if (runSince && !d.running && Date.now() - runSince > 15000) runSince = 0;
           if (!d.error && !d.running && !runSince) {
@@ -613,11 +613,11 @@ export function initTask(root) {
       if (keep.parentNode !== queue) queue.append(keep);
       keep.before(...before);
       keep.after(...later);
-      return dropHeld();
-    }
-    morph(queue, html || '');
+    } else morph(queue, html || '');
+    for (const b of queue.querySelectorAll('[data-qact="cancel"]')) keepSure(b, queuedKey(b));
     dropHeld();
   }
+  const queuedKey = (b) => `queued:${b.closest('li').dataset.qid}`;
   // A send the server already holds (its answer was lost and it is being sent again)
   // shows once, as the server's: the page's own bubble for it goes, and with it the resend.
   function dropHeld() {
@@ -721,18 +721,7 @@ export function initTask(root) {
     if (!id) return;
     const act = b.dataset.qact;
     if (act === 'edit') return openEditor(li);
-    // Cancel asks once more on the same spot (an accidental tap on a phone loses nothing).
-    if (act === 'cancel' && !b.classList.contains('sure')) {
-      b.classList.add('sure');
-      b.textContent = 'Tap again to cancel';
-      setTimeout(() => {
-        if (b.isConnected) {
-          b.classList.remove('sure');
-          b.textContent = 'Cancel';
-        }
-      }, 4000);
-      return;
-    }
+    if (act === 'cancel' && !sure(b, queuedKey(b))) return;
     li.querySelectorAll('[data-qact]').forEach((x) => (x.disabled = true));
     qnote(li, act === 'cancel' ? 'Cancelling…' : 'Sending now…');
     const { ok, status, d } = await qpost(id, act);
@@ -751,8 +740,13 @@ export function initTask(root) {
   let laterAt = 0;
   const setLater = (html) => {
     laterAt = Date.now();
-    if (html != null && !laterEditing && laterPart) keepDown(() => morph(laterPart, html));
+    if (html != null) keepDown(() => drawLater(html));
   };
+  function drawLater(html) {
+    if (laterEditing || !laterPart) return;
+    morph(laterPart, html);
+    for (const b of laterPart.querySelectorAll('[data-lact="cancel"]')) keepSure(b, `later:${b.closest('li').dataset.lid}`);
+  }
   const closeLater = () => {
     laterEditing = null;
     refresh();
@@ -801,7 +795,7 @@ export function initTask(root) {
       ta.setSelectionRange(ta.value.length, ta.value.length);
       return;
     }
-    if (act === 'cancel' && !sure(b)) return;
+    if (act === 'cancel' && !sure(b, `later:${id}`)) return;
     li.querySelectorAll('[data-lact]').forEach((x) => (x.disabled = true));
     qnote(li, act === 'cancel' ? 'Cancelling…' : act === 'now' ? 'Sending now…' : '…');
     const { ok, d } = await laterPost(`/later/${encodeURIComponent(id)}/${act}`);
