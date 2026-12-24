@@ -283,7 +283,8 @@ export function rulesForAgent(text, caps = null) {
 export function runInstructions(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null, caps = null, repeats = false } = {}) {
   const text = rulesForAgent(runInstructionsAll(task, baseUrl, { strategies, routine, process, hold, workspace, goal, repeats }), caps);
   // After the opening line, ahead of the strategies, whose lines are told apart by the block they are in.
-  return text.replace(/\n|$/, (end) => `\n${NOTE_RULE}${end}`);
+  const [first, ...rest] = text.split('\n');
+  return [first, NOTE_RULE, ...rest].join('\n');
 }
 
 function runInstructionsAll(task, baseUrl, { strategies = [], routine = null, process = null, hold = null, workspace = null, goal = null, repeats = false } = {}) {

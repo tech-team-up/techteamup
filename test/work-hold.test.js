@@ -101,8 +101,8 @@ test('the owner can still deal with any one task: Resume, a message, Run now or 
   await tasks.resumeTask('SC-1', { via: 'owner' });
   await until(() => runsFor(adapter, db, 'SC-1').length === 3, 2000);
   const resumed = runsFor(adapter, db, 'SC-1')[2];
-  assert.match(resumed.instructions, /let THIS task through by hand/);
-  assert.match(resumed.instructions, /approved fallback model/);
+  assert.match(resumed.input, /let THIS task through by hand/);
+  assert.match(resumed.input, /approved fallback model/);
   assert.match(resumed.input, /All other work is still on hold/);
   assert.ok(getTask(db, 'SC-2').paused_at);
   // A message on an idle task lets it through too.
