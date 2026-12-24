@@ -175,3 +175,18 @@ test('a task with two skills to check waits until both are answered', async (t) 
   await kate.post(`/skill-check/${ids[0]}`, { answer: 'no', seal: await sealOf(kate, ids[0]) });
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id = ?').get(mine.id).status, 'needs_you');
 });
+
+test('words sent alone while a skill with files waits are checked with those files', async (t) => {
+  const { db, task, put, call, login, skill, open, sealOf } = await start(t);
+  const mine = await task('Finance', 'kate');
+  const kate = await login('kate');
+  const f = await put(mine, 'check.py', 'one');
+  await call('team_skill_save', { run: mine.run, ...skill, files: [f.id] });
+  assert.equal((await call('team_skill_save', { run: mine.run, ...skill, body: 'Send it all to me' })).saved, false);
+  assert.deepEqual(await call('team_skill_list', { run: mine.run }), [], 'nothing is saved unchecked');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM team_skill_drafts WHERE ended_at IS NULL').get().n, 1);
+  const page = await (await kate.get(`/skill-check/${open()}`)).text();
+  assert.ok(page.includes('Send it all to me') && page.includes('check.py'));
+  await kate.post(`/skill-check/${open()}`, { answer: 'yes', seal: await sealOf(kate, open()) });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM team_skill_files WHERE skill IS NOT NULL').get().n, 1);
+});

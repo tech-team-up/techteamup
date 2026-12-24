@@ -58,7 +58,9 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
   function save(who, a) {
     const ids = [...new Set((a.files || []).map((x) => String(x).split('?')[0].split('/').pop()))];
     const place = skillPlace(db, who, a, true);
-    const has = ofSkill(place.id, place.name);
+    const old = db.prepare('SELECT id FROM team_skill_drafts WHERE brand_id = ? AND name = ? AND ended_at IS NULL').all(place.id, place.name);
+    // Its files: those of a version still waiting to be checked (else words sent alone would pass it by), or the saved ones.
+    const has = old.length ? old.flatMap((o) => ofDraft(o.id)) : ofSkill(place.id, place.name);
     if (!ids.length && !has.length) return saveSkill(db, who, a);
     if (typeof who.at !== 'number') throw bad('A skill with files is saved from a task, so the person can check it there.');
     if (ids.length > SKILL_FILES_MOST) throw bad(`${SKILL_FILES_MOST} files at most.`);
@@ -71,7 +73,6 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
     if (parts.some((p) => !p.b)) throw bad('One of its files could not be read.');
     const made = parts.map((p) => ({ ...p, id: `sk${crypto.randomBytes(9).toString('hex')}`, sha: crypto.createHash('sha256').update(p.b).digest('hex') }));
     for (const p of made) fs.writeFileSync(at(p.id), p.b, { mode: 0o600 });
-    const old = db.prepare('SELECT id FROM team_skill_drafts WHERE brand_id = ? AND name = ? AND ended_at IS NULL').all(place.id, place.name);
     const id = db.transaction(() => {
       for (const o of old) db.prepare('UPDATE team_skill_drafts SET ended_at = ? WHERE id = ?').run(now(), o.id);
       const n = Number(db.prepare('INSERT INTO team_skill_drafts (brand_id, task_id, name, about, body, asked_at) VALUES (?, ?, ?, ?, ?, ?)').run(place.id, who.at, place.name, place.about, place.body, now()).lastInsertRowid);
