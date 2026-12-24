@@ -554,7 +554,7 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 .qrun .btn.link { min-height: 36px; padding: 4px 6px; border: 0; background: none; color: var(--link); font-weight: 600; }
 .qrun .btn.link .chev { width: 16px; height: 16px; transform: rotate(-90deg); }
 @media (max-width: 1099px) { .qrun .btn.link { min-height: 44px; } }
-@media (min-width: 1100px) { .qrun { padding-left: max(40px, calc((100% - 820px) / 2)); padding-right: max(40px, calc((100% - 820px) / 2)); } }
+@media (min-width: 1100px) { .qrun { padding-left: var(--pane-x); padding-right: var(--pane-x); } }
 .answer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .answered { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
 
@@ -872,7 +872,9 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
   .col-main, .p-home .col-main, .p-list .col-main, .p-overview .col-main, .p-task .col-main { display: block; overflow: hidden; padding: 0; background: var(--surface); }
   .task { height: 100vh; }
   .p-run .col-wide { overflow: hidden; padding: 0; }
-  .task-top, .task-flow, .task .composer { padding-left: max(40px, calc((100% - 820px) / 2)); padding-right: max(40px, calc((100% - 820px) / 2)); }
+  /* The task fills its pane: the pane is dragged to the width wanted, so nothing in it is held to a centre column. */
+  .col-main, .col-wide { --pane-x: 32px; }
+  .task-top, .task-flow, .task .composer { padding-left: var(--pane-x); padding-right: var(--pane-x); }
   .task-top { padding-top: 14px; padding-bottom: 14px; flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .task-scroll { min-height: min(30%, 280px); }
   /* A live browser open on the task: it gets the room, the conversation keeps its last lines. */
@@ -2763,6 +2765,7 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .task-top .note-card .context.all { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
 .task-top .note-card .context.all .ctx-body { max-height: 50vh; overflow-y: auto; overscroll-behavior: contain; }
 .sum-log { margin: 8px 0 0; }
+.decide-box .sum-log { padding-bottom: 6px; } /* clear of the soft edge above the pinned answers */
 .sum-log > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; color: var(--muted); font-size: 13px; font-weight: 600; }
 .sum-log > summary::-webkit-details-marker { display: none; }
 .sum-log > summary .chev { width: 14px; height: 14px; transition: transform 0.15s; }
@@ -2963,6 +2966,30 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .task.solo > .task-top .answer a[data-reply]:not([data-notdone]) { display: none; }
 }
 
+/* A wide pane has room for both: a task with a card, a note or a live browser up shows it on the left at
+   full height and the conversation beside it, instead of the card squeezing the conversation to a strip.
+   Measured on the pane, not the screen, so dragging the list wider stacks them again. */
+@media (min-width: 1100px) {
+  .col-main, .beside { container: pane / inline-size; }
+  @container pane (min-width: 1300px) {
+    .task:not(.solo):has(> .task-top > :is(.decide-box, .note-card, .live-browser[open])) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 0 auto; }
+    .task:not(.solo):has(> .task-top > :is(.decide-box, .note-card, .live-browser[open])) > .task-top.task-top[data-part] { grid-column: 1; grid-row: 1 / -1; position: relative; max-height: none; min-height: 0; overflow-y: auto; border-bottom: 0; border-right: 1px solid var(--line); box-shadow: none; }
+    .task:not(.solo):has(> .task-top > :is(.decide-box, .note-card, .live-browser[open])):has(> .qrun:not([hidden])) > .task-top.task-top[data-part] { grid-row: 1 / 3; }
+    .task:not(.solo) > .task-top:has(> :is(.decide-box, .note-card, .live-browser[open])) ~ .qrun { grid-column: 1; grid-row: 3; border-top: 1px solid var(--line); border-right: 1px solid var(--line); border-bottom: 0; }
+    .task:not(.solo) > .task-top:has(> :is(.decide-box, .note-card, .live-browser[open])) ~ .task-scroll { grid-column: 2; grid-row: 1; min-height: 0; opacity: 1; pointer-events: auto; user-select: auto; }
+    .task:not(.solo) > .task-top:has(> :is(.decide-box, .note-card, .live-browser[open])) ~ .jump-wrap { grid-column: 2; grid-row: 2; opacity: 1; pointer-events: auto; user-select: auto; }
+    .task:not(.solo) > .task-top:has(> :is(.decide-box, .note-card, .live-browser[open])) ~ .composer { grid-column: 2; grid-row: 3; }
+    /* The card has the height too: its text shows whole and the column scrolls as one, answers at its foot. */
+    .task:not(.solo) > .task-top[data-part]:not(:has(> .live-browser[open])) :is(.decide-card, .note-card) .context.context { max-height: none; overflow: visible; overscroll-behavior: auto; -webkit-mask-image: none; mask-image: none; cursor: auto; }
+    .task:not(.solo) > .task-top[data-part]:not(:has(> .live-browser[open])) :is(.decide-card, .note-card) .context.context .ctx-body { display: block; -webkit-line-clamp: unset; line-clamp: none; max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+    .task:not(.solo) > .task-top[data-part]:not(:has(> .live-browser[open])) :is(.decide-card, .note-card) .context.context + .ctx-toggle { display: none; }
+    .task:not(.solo) > .task-top[data-part]:not(:has(> .live-browser[open])) :is(.decide-card, .note-card) .copybox .copy-text { max-height: none; overflow: visible; overscroll-behavior: auto; }
+    .task:not(.solo) > .task-top[data-part]:not(:has(> .live-browser[open])) :is(.decide-card, .note-card) .copy-grip { display: none; }
+    /* A card in a chat: answers at a size to press, not stretched across the pane. */
+    .t-chat-card .answer .btn { max-width: 360px; }
+  }
+}
+
 /* Admin settings > Agent keys and AI accounts: one row per key or account, its action on the right. */
 .key-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .key-list > li, .key-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -3012,7 +3039,7 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .chat-split > .beside { position: relative; display: flex; flex-direction: column; flex: 0 0 var(--beside-w, 48%); min-width: 0; border-left: 1px solid var(--line); background: var(--surface); }
   .beside.loading::before { content: ''; position: absolute; z-index: 6; top: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, transparent, var(--brand-cyan), transparent); background-size: 50% 100%; background-repeat: no-repeat; animation: loadbar 0.9s linear infinite; }
   .beside > .task { flex: 1 1 auto; height: auto; min-height: 0; }
-  .beside .task-top, .beside .task-flow, .beside .task .composer { padding-left: 24px; padding-right: 24px; }
+  .beside { --pane-x: 24px; }
   .beside-bar { display: flex; justify-content: flex-end; gap: 8px; flex: none; padding: 8px 16px; border-bottom: 1px solid var(--line); }
   .beside-resize { flex: none; width: 9px; margin: 0 -4px; position: relative; z-index: 5; cursor: col-resize; touch-action: none; }
   .beside-resize::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background 0.12s; }
