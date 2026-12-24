@@ -73,6 +73,8 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
   // Each session's history as last read from Hermes (raw rows, before fullHistory), newest-used last.
   const history = new Map();
   const HISTORY_HELD = 150;
+  // Step-label sessions (complete) still to be removed from Hermes.
+  const labelSessions = new Set();
   const PAGE = 500;
   const page = (sessionId, offset) => call('GET', `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false&order=oldest&limit=${PAGE}&offset=${offset}&include_compacted=true`);
   // Whole reads of a session already read whole within the hour (see REREAD_ALERT).
@@ -382,12 +384,16 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
     // 405) gets the chat completions call as before.
     async complete(system, user) {
       if (labelComplete) return labelComplete(system, user);
-      const sid = `ttu-label-${crypto.randomUUID()}`;
+      // Each session has a name of its own: Hermes allows a title on one session at a time, so a shared
+      // one was refused whenever the session before was still there (its removal under way, or lost).
+      // Without a title Hermes would spend a second model call on naming it.
+      const uid = crypto.randomUUID();
+      const sid = `ttu-label-${uid}`;
       try {
         const d = await gate.run('background', async () => {
           let chat = null;
           try {
-            await call('POST', '/api/sessions', { title: 'Step labels', id: sid });
+            await call('POST', '/api/sessions', { title: `Step labels ${uid}`, id: sid });
             chat = await call('POST', `/api/sessions/${sid}/chat`, { message: user, system_message: system, author: APP_AUTHOR, model: labelModel, provider: labelProvider }, {}, 240_000);
           } catch (e) {
             if (e.status !== 404 && e.status !== 405) throw e;
@@ -409,7 +415,13 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
         if (failure) throw Object.assign(new Error(`label model unavailable: ${failure}`), { modelUnavailable: true });
         return d.choices?.[0]?.message?.content || '';
       } finally {
-        call('DELETE', `/api/sessions/${sid}`).catch(() => {});
+        // Not waited for. One whose removal didn't get through is tried again after the next request.
+        labelSessions.add(sid);
+        for (const id of labelSessions) {
+          call('DELETE', `/api/sessions/${id}`).then(() => labelSessions.delete(id), (e) => {
+            if (e.status === 404 || e.status === 405) labelSessions.delete(id);
+          });
+        }
       }
     },
     async session(id) {
