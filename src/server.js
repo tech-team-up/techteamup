@@ -4393,15 +4393,22 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   };
   app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 300) }));
   if (systems?.on && second) {
+    const sysAgent = (k) => (k === 'main' ? mainAgent(db) : listAgents(db).find((x) => x.key === k));
     systemsRoutes(app, {
       systems, second, sameSite: (req) => sameSite(req), refuse, record: gate.record, nameOf: someone,
       owner: (req) => {
         const s = auth?.session(req);
         return s && req.user && s.user_id === req.user.id && gateOwner(req.user) ? s.token_hash : null;
       },
-      agentName: (k) => (k === 'main' ? mainAgent(db)?.name : listAgents(db).find((a) => a.key === k)?.name),
+      agentName: (k) => sysAgent(k)?.name,
+      held: (k) => teamsOn(db) && listConnections(db, sysAgent(k)?.id ?? 0).length > 0,
+      // Where a guard holds the choice, a new system is on the agent's card at once, not after its first use.
+      listed: (k, name) => {
+        const a = sysAgent(k);
+        if (a && listConnections(db, a.id).length) sawConnections(db, a.id, name);
+      },
       ownersOnly: (k, name, by) => {
-        const a = k === 'main' ? mainAgent(db) : listAgents(db).find((x) => x.key === k);
+        const a = sysAgent(k);
         const c = a && listConnections(db, a.id).find((x) => x.name === name);
         if (c && c.used_by !== 'owners') setConnection(db, a.id, name, { used_by: 'owners' }, by);
       },
