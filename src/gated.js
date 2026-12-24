@@ -179,8 +179,12 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   const get = (id) => db.prepare('SELECT * FROM gated_requests WHERE id = ?').get(Number(id));
 
   // One the server comes with (the assistant's browser): its address and key are the server's, set at start.
+  // agent: whose it is (an agents table key). Several agents can each have a browser: each calls its own
+  // "Browser" (as), and one agent's is never asked for by another, whatever name it gives.
   const builtIns = new Set();
-  function builtIn({ name, baseUrl, headers, actions }) {
+  const owned = new Map(); // system name -> { agent, as }
+  function builtIn({ name, baseUrl, headers, actions, agent = 'main', as = name }) {
+    owned.set(name, { agent, as });
     const acts = JSON.stringify(checkActions(actions));
     const old = db.prepare('SELECT * FROM gated_systems WHERE name = ?').get(name);
     builtIns.add(name);
@@ -286,8 +290,11 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   }
 
   // ---- what the assistant may do: ask ----
-  function request({ taskId, system, action, details }) {
-    const s = db.prepare('SELECT * FROM gated_systems WHERE name = ? AND off_at IS NULL').get(String(system));
+  const mineOf = (agent, name) => !owned.has(name) || owned.get(name).agent === agent;
+  const calledBy = (agent, system) => [...owned].find(([, o]) => o.agent === agent && o.as === system)?.[0] || system;
+  function request({ taskId, system, action, details, agent = 'main' }) {
+    const found = db.prepare('SELECT * FROM gated_systems WHERE name = ? AND off_at IS NULL').get(calledBy(agent, String(system)));
+    const s = found && mineOf(agent, found.name) ? found : null;
     if (!s) throw refuse(`No system called "${system}" is set up for approvals.`, 404);
     const acts = JSON.parse(s.actions);
     const a = Object.hasOwn(acts, action) ? acts[action] : null;
@@ -397,7 +404,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     return { id: r.id, taskId: r.task_id, kind: r.kind, hash: r.hash, pence: r.pence, status: r.status, ...JSON.parse(r.detail), askedAt: r.asked_at, answeredBy: r.answered_by, answeredAt: r.answered_at, fields: JSON.parse(db.prepare('SELECT actions FROM gated_systems WHERE id = ?').get(r.system_id)?.actions || '{}')[r.action]?.fields || {}, amountField: JSON.parse(db.prepare('SELECT actions FROM gated_systems WHERE id = ?').get(r.system_id)?.actions || '{}')[r.action]?.amount || null, permit: r.answered_by ? null : (db.prepare('SELECT permit_id FROM gated_permit_uses WHERE request_id = ?').get(r.id)?.permit_id ?? null), outcome: r.outcome, doneBefore: same?.answered_at || null };
   }
   const waiting = (taskId) => db.prepare("SELECT * FROM gated_requests WHERE task_id = ? AND status = 'waiting' ORDER BY id").all(taskId).map(view);
-  const canAsk = () => db.prepare('SELECT name, actions FROM gated_systems WHERE off_at IS NULL ORDER BY name').all().map((s) => ({ system: s.name, actions: Object.fromEntries(Object.entries(JSON.parse(s.actions)).map(([k, a]) => [k, { label: a.label, kind: a.kind, details: a.fields }])) }));
+  const canAsk = (agent = 'main') => db.prepare('SELECT name, actions FROM gated_systems WHERE off_at IS NULL ORDER BY name').all().filter((s) => mineOf(agent, s.name)).map((s) => ({ system: owned.get(s.name)?.as || s.name, actions: Object.fromEntries(Object.entries(JSON.parse(s.actions)).map(([k, a]) => [k, { label: a.label, kind: a.kind, details: a.fields }])) }));
   const everyWaiting = () => db.prepare("SELECT * FROM gated_requests WHERE status = 'waiting' ORDER BY id").all().map(view);
   const systems = () => db.prepare('SELECT name, base_url, actions FROM gated_systems WHERE off_at IS NULL ORDER BY name').all().map((s) => ({ name: s.name, builtIn: builtIns.has(s.name), address: s.base_url, actions: JSON.parse(s.actions) }));
   const approvers = () => db.prepare('SELECT * FROM gated_approvers ORDER BY user_id, kind').all();

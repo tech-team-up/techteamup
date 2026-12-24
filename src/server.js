@@ -38,7 +38,7 @@ import { createKeyAsks } from './keyasks.js';
 import { createGate } from './gated.js';
 import { createSecondStep } from './secondstep.js';
 import { gatedRoutes, money } from './gatedroutes.js';
-import { commandAgents } from './agentcommand.js';
+import { browserGates, commandAgents } from './agentcommand.js';
 import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
@@ -3436,16 +3436,22 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     const told = notifier?.tell?.({ ...task, title: 'Waiting for your yes' }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
     told?.catch?.((e) => log.error(`approval alert: ${e.message}`));
   };
-  // The assistant's own browser, on a server that has one: its web gate holds what a page would send.
-  if (browserGate) gate.builtIn({ name: 'Browser', baseUrl: browserGate.url, headers: { authorization: `Bearer ${browserGate.key}` }, actions: { send: { kind: 'web', label: 'Send this on a website', method: 'POST', path: '/send', fields: { site: 'text', sends: 'text', address: 'text', id: 'text' } } } });
-  const browser = browserGate && (async (method, path, body) => {
-    const r = await fetch(browserGate.url + path, { method, signal: AbortSignal.timeout(40_000), headers: { authorization: `Bearer ${browserGate.key}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(r.status === 422 && j.error ? `${j.error}.` : 'The browser didn’t answer. Try again in a minute.'), { status: 400 });
-    return j;
-  });
+  // An agent's own browser, on a server that has one: its web gate holds what a page would send. One each, so
+  // no agent sees another's pages or sign-ins, and each asks only for what its own is holding.
+  const browsers = new Map();
+  for (const g of [].concat(browserGate || [])) {
+    const agent = g.agent || 'main';
+    const call = async (method, path, body) => {
+      const r = await fetch(g.url + path, { method, signal: AbortSignal.timeout(40_000), headers: { authorization: `Bearer ${g.key}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw Object.assign(new Error(r.status === 422 && j.error ? `${j.error}.` : 'The browser didn’t answer. Try again in a minute.'), { status: 400 });
+      return j;
+    };
+    browsers.set(agent, { call, name: () => (agent === 'main' ? mainAgent(db)?.name : listAgents(db).find((a) => a.key === agent)?.name) || null });
+    gate.builtIn({ name: agent === 'main' ? 'Browser' : `Browser ${agent}`, as: 'Browser', agent, baseUrl: g.url, headers: { authorization: `Bearer ${g.key}` }, actions: { send: { kind: 'web', label: 'Send this on a website', method: 'POST', path: '/send', fields: { site: 'text', sends: 'text', address: 'text', id: 'text' } } } });
+  }
   gatedRoutes(app, {
-    browser,
+    browsers,
     gate, second, auth, sameSite: (req) => sameSite(req),
     // Reading it is an owner's too: the record holds the details of requests on tasks others can't open.
     adminOnly: (req, res) => adminOnly(req, res) || (gateOwner(req.user) ? null : refuse(req, res, 'Only a company owner can open this.')),
@@ -3455,7 +3461,7 @@ export function createApp({ browserGate = null, gateBox = null, gateShip = null,
     taskOf: (id) => getTaskById(db, id),
     canSee: (u, task) => canSee(db, u, task),
     nameOf: someone,
-    assistant: () => names.assistant,
+    assistant: (task) => (task && workerOf(db, task).type === 'agent' ? workerOf(db, task).name : names.assistant),
     when: (ms) => localeString(ms, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
     tell: (task, r, who) => {
       if (!task) return;
@@ -4596,7 +4602,7 @@ async function main() {
   // (APPROVALS_LOG names another place; "off" writes none).
   const approvalsFile = env.APPROVALS_LOG || path.join(dataDir, 'approvals.jsonl');
   const gateShip = approvalsFile === 'off' ? null : (row) => fs.promises.appendFile(approvalsFile, `${JSON.stringify(row)}\n`, { mode: 0o600 });
-  const browserGate = env.BROWSER_GATE_URL && env.BROWSER_GATE_KEY ? { url: env.BROWSER_GATE_URL.replace(/\/$/, ''), key: env.BROWSER_GATE_KEY } : null;
+  const browserGate = browserGates(env);
   const app = createApp({ browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   const port = Number(env.PORT || 3140);
   // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container

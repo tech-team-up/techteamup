@@ -60,13 +60,15 @@ const rowOf = (r) => `<div class="grant-row"><span class="grant-text"><span clas
 export const waitingRows = (list) => (list || []).map(rowOf).join('');
 
 const LOG_WORDS = { asked: 'Asked', approved: 'Approved', declined: 'Turned down', done: 'Done', failed: 'Refused by the system', unknown: 'Unclear', replaced: 'Taken back', 'went ahead under a permission': 'Went ahead under a written permission', 'system set': 'System set up', 'system removed': 'System removed', 'approver set': 'Who can approve changed', 'sign-in started': 'Took over the assistant’s browser', 'sign-in finished': 'Gave the browser back', 'free sites set': 'Sites it can use without asking', 'permission given': 'Written permission added', 'permission ended': 'Written permission ended', 'second step cleared': 'Second sign-in step cleared', 'second step allowed': 'Second sign-in step allowed' };
-// The assistant's own browser, where the server has one (BROWSER_GATE_URL).
-export function browserCard({ sites, owner, error = '' }) {
-  return `<section class="set-card" id="browser"><h2 class="sec-h">The assistant’s browser</h2><p class="set-note">It can open and read any page. Anything it would send, like a form or a payment, waits for a yes${owner ? ', except on sites you list below' : ''}.</p>${errLine(error)}
-    <form method="post" action="/assistant-browser" class="ga-form"><label class="set-field">Sign the browser in to a site<input name="url" required maxlength="500" inputmode="url" placeholder="https://"><span class="set-note">You type the password yourself. The assistant can’t see it.</span></label><div class="set-acts"><button class="btn primary">Open the site</button></div></form>
-    ${owner ? `<details class="ga-more"><summary>Sites it can use without asking</summary><form method="post" action="/admin/approvals/free-sites" class="ga-form"><label class="set-field">One site per line<textarea name="sites" rows="4" maxlength="5000" spellcheck="false" placeholder="example.com">${esc((sites || []).join('\n'))}</textarea></label><label class="ga-tick"><input type="checkbox" name="sure" value="1" required> I’ve checked none of these handles money, prices, orders, stock or email</label><div class="set-acts"><button class="btn primary">Save</button></div></form></details>` : ''}</section>`;
+// An agent's own browser, where the server has one (BROWSER_GATE_URL). agent: whose (its key); name is said when
+// there is more than one.
+export function browserCard({ agent = 'main', name = '', sites, owner, error = '' }) {
+  const whose = `<input type="hidden" name="agent" value="${esc(agent)}">`;
+  return `<section class="set-card" id="browser${agent === 'main' ? '' : `-${esc(agent)}`}"><h2 class="sec-h">${name ? `${esc(name)}’s browser` : 'The assistant’s browser'}</h2><p class="set-note">It can open and read any page. Anything it would send, like a form or a payment, waits for a yes${owner ? ', except on sites you list below' : ''}.</p>${errLine(error)}
+    <form method="post" action="/assistant-browser" class="ga-form">${whose}<label class="set-field">Sign the browser in to a site<input name="url" required maxlength="500" inputmode="url" placeholder="https://"><span class="set-note">You type the password yourself. The assistant can’t see it.</span></label><div class="set-acts"><button class="btn primary">Open the site</button></div></form>
+    ${owner ? `<details class="ga-more"><summary>Sites it can use without asking</summary><form method="post" action="/admin/approvals/free-sites" class="ga-form">${whose}<label class="set-field">One site per line<textarea name="sites" rows="4" maxlength="5000" spellcheck="false" placeholder="example.com">${esc((sites || []).join('\n'))}</textarea></label><label class="ga-tick"><input type="checkbox" name="sure" value="1" required> I’ve checked none of these handles money, prices, orders, stock or email</label><div class="set-acts"><button class="btn primary">Save</button></div></form></details>` : ''}</section>`;
 }
-export const signInPage = ({ live, site = '', until, when }) => `<div class="widepage set-form"><section class="set-card"><h1 class="headline">Sign in${site ? ` to ${esc(site)}` : ' below'}</h1><p class="set-note">Tap a box in the page, then type in the bar under it. Check the address above the page before you type a password. The assistant can’t use its browser until you finish. This closes by itself at ${esc(when(until * 1000))}.</p><iframe class="ga-live" src="${esc(live)}" title="The assistant’s browser"></iframe><form method="post" action="/assistant-browser/done"><div class="set-acts"><button class="btn primary">I’ve finished</button></div></form></section></div>`;
+export const signInPage = ({ agent = 'main', live, site = '', until, when }) => `<div class="widepage set-form"><section class="set-card"><h1 class="headline">Sign in${site ? ` to ${esc(site)}` : ' below'}</h1><p class="set-note">Tap a box in the page, then type in the bar under it. Check the address above the page before you type a password. The assistant can’t use its browser until you finish. This closes by itself at ${esc(when(until * 1000))}.</p><iframe class="ga-live" src="${esc(live)}" title="The assistant’s browser"></iframe><form method="post" action="/assistant-browser/done"><input type="hidden" name="agent" value="${esc(agent)}"><div class="set-acts"><button class="btn primary">I’ve finished</button></div></form></section></div>`;
 
 export function settingsPage({ passed, on, browser = '', systems = [], people = [], approvers = [], permits = [], log = [], broken = null, when = String }) {
   if (!passed) return `<section class="set-card"><h2 class="sec-h">Approvals</h2><p>${on ? 'Confirm it’s you on this device to see and change these.' : 'Set up your second sign-in step first. It takes a minute.'}</p><div class="set-acts"><a class="btn primary" href="/second-step?next=/admin/approvals">${on ? 'Confirm it’s me' : 'Set it up'}</a></div></section>`;
@@ -106,7 +108,7 @@ const pairs = (text, fields) => Object.fromEntries(String(text || '').split('\n'
   return [k, fields[k] && fields[k] !== 'text' ? Number(v.replace(/[£,]/g, '')) : v];
 }));
 
-export function gatedRoutes(app, { browser = null, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, tell, sameSite, assistant, when }) {
+export function gatedRoutes(app, { browsers = new Map(), gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, tell, sameSite, assistant, when }) {
   const form = express.urlencoded({ extended: false, limit: '64kb' });
   const show = (res, title, wide, status = 200) => res.status(status).set('Cache-Control', 'no-store').type('html').send(layout({ title, wide }, res));
   const no = (res, status = 404) => res.status(status).type('text').send(status === 403 ? 'Forbidden' : 'Not found.');
@@ -129,7 +131,7 @@ export function gatedRoutes(app, { browser = null, gate, second, auth, layout, a
     return sees || !gate.whyNot(req.user, r.id) ? { r, task, sees } : null;
   };
   const page = (req, res, { r, task, sees }, error = '', status = 200) => {
-    show(res, r.label, approvalPage({ r, task: sees ? task : null, assistant: assistant(), error, when, why: gate.whyNot(req.user, r.id), needSetUp: !second.has(req.user.id), needCode: !second.passed(req.user.id, device(req)), who: r.answeredBy ? nameOf(r.answeredBy) : '' }), status);
+    show(res, r.label, approvalPage({ r, task: sees ? task : null, assistant: assistant(task), error, when, why: gate.whyNot(req.user, r.id), needSetUp: !second.has(req.user.id), needCode: !second.passed(req.user.id, device(req)), who: r.answeredBy ? nameOf(r.answeredBy) : '' }), status);
   };
   app.get('/approvals', (req, res) => {
     if (!device(req)) return no(res);
@@ -186,52 +188,67 @@ export function gatedRoutes(app, { browser = null, gate, second, auth, layout, a
     }
   });
 
-  // ---- a person signs the assistant's browser in ----
-  // Whoever may approve what it sends may drive it: while they do, what they send goes.
+  // ---- a person signs an agent's browser in ----
+  // Whoever may approve what it sends may drive it: while they do, what they send goes. Several agents:
+  // `agent` says whose, on every form and on the web server's own question.
+  const whose = (req) => {
+    const k = String(req.body?.agent || req.query?.agent || 'main');
+    return browsers.has(k) ? k : null;
+  };
+  const called = (k) => (browsers.size > 1 ? browsers.get(k)?.name() || '' : '');
   const mayDrive = (req) => {
-    if (!browser || !device(req)) return 404;
+    if (!whose(req) || !device(req)) return 404;
     if (!gate.mayKind(req.user, 'web')) return 403;
     return second.passed(req.user.id, device(req)) ? 0 : 401;
   };
-  const driver = { user: null, session: null, until: 0 };
-  const drives = (req) => driver.until > Date.now() && driver.session === device(req) && driver.user === req.user?.id;
+  const drivers = new Map([...browsers.keys()].map((k) => [k, { user: null, session: null, until: 0 }]));
+  const drives = (req) => {
+    const d = drivers.get(whose(req));
+    return !!d && d.until > Date.now() && d.session === device(req) && d.user === req.user?.id;
+  };
+  const back = (k) => `/assistant-browser${k === 'main' ? '' : `?agent=${k}`}`;
+  const cardPage = (req, res, error = '', status = 200) => show(res, 'The assistant’s browser', `<div class="widepage set-form">${browserCard({ agent: whose(req), name: called(whose(req)), owner: false, error })}</div>`, status);
   app.get('/assistant-browser', async (req, res) => {
     const no_ = mayDrive(req);
-    if (no_ === 401) return res.redirect(303, '/second-step?next=/assistant-browser');
+    if (no_ === 401) return res.redirect(303, `/second-step?next=${encodeURIComponent(back(whose(req)))}`);
     if (no_) return no(res, no_);
-    if (drives(req) && driver.live) return show(res, 'Sign in', signInPage({ live: driver.live, site: driver.site, until: driver.until / 1000, when }));
-    show(res, 'The assistant’s browser', `<div class="widepage set-form">${browserCard({ owner: false })}</div>`);
+    const driver = drivers.get(whose(req));
+    if (drives(req) && driver.live) return show(res, 'Sign in', signInPage({ agent: whose(req), live: driver.live, site: driver.site, until: driver.until / 1000, when }));
+    cardPage(req, res);
   });
   app.post('/assistant-browser', form, async (req, res) => {
     const no_ = mayDrive(req);
     if (no_) return no(res, no_);
     if (!sameSite(req)) return no(res, 403);
+    const k = whose(req);
+    const driver = drivers.get(k);
     let url = String(req.body?.url || '').trim();
     if (!/^[a-z]+:\/\//i.test(url)) url = `https://${url}`;
     try {
       if (driver.until > Date.now() && !drives(req)) throw new Error('Someone else is using it just now.');
       const u = new URL(url);
-      const r = await browser('POST', '/person', { minutes: 10, url: u.href });
+      const r = await browsers.get(k).call('POST', '/person', { minutes: 10, url: u.href });
       Object.assign(driver, { user: req.user.id, session: device(req), until: r.until * 1000, live: r.live, site: u.host });
-      gate.record({ event: 'sign-in started', site: u.host, by: req.user.id, name: nameOf(req.user.id) });
-      res.redirect(303, '/assistant-browser');
+      gate.record({ event: 'sign-in started', site: u.host, by: req.user.id, name: nameOf(req.user.id), ...(k === 'main' ? {} : { agent: k }) });
+      res.redirect(303, back(k));
     } catch (e) {
-      show(res, 'The assistant’s browser', `<div class="widepage set-form">${browserCard({ owner: false, error: e.code === 'ERR_INVALID_URL' ? 'Give the site’s address.' : e.message })}</div>`, 400);
+      cardPage(req, res, e.code === 'ERR_INVALID_URL' ? 'Give the site’s address.' : e.message, 400);
     }
   });
   app.post('/assistant-browser/done', form, async (req, res) => {
-    if (!browser || !device(req)) return no(res);
+    if (!whose(req) || !device(req)) return no(res);
     if (!sameSite(req) || !drives(req)) return no(res, 403);
+    const k = whose(req);
     try {
-      await browser('POST', '/person', { minutes: 0 });
-      Object.assign(driver, { user: null, session: null, until: 0, live: '' });
-      gate.record({ event: 'sign-in finished', by: req.user.id, name: nameOf(req.user.id) });
-      res.redirect(303, isOwnerReq(req) ? '/admin/approvals#browser' : '/assistant-browser');
+      await browsers.get(k).call('POST', '/person', { minutes: 0 });
+      Object.assign(drivers.get(k), { user: null, session: null, until: 0, live: '' });
+      gate.record({ event: 'sign-in finished', by: req.user.id, name: nameOf(req.user.id), ...(k === 'main' ? {} : { agent: k }) });
+      res.redirect(303, isOwnerReq(req) ? `/admin/approvals#browser${k === 'main' ? '' : `-${k}`}` : back(k));
     } catch (e) {
       show(res, 'The assistant’s browser', `<div class="widepage set-form"><section class="set-card">${errLine(`It didn’t close: ${e.message} It shuts by itself within 10 minutes.`)}</section></div>`, 502);
     }
   });
-  // The web server asks this before it opens the live view to anyone (Caddy forward_auth).
+  // The web server asks this before it opens the live view to anyone (Caddy forward_auth), naming whose browser.
   app.get('/assistant-browser/ok', (req, res) => res.status(!mayDrive(req) && drives(req) ? 204 : 403).end());
   const isOwnerReq = (req) => gate.mayKind(req.user, 'web') && !!people().find((p) => p.id === req.user.id)?.owner;
 
@@ -239,11 +256,11 @@ export function gatedRoutes(app, { browser = null, gate, second, auth, layout, a
   const settings = async (req, res, msg = {}, status = 200) => {
     const passed = second.passed(req.user.id, device(req));
     let card = '';
-    if (passed && browser) {
+    for (const [k, b] of passed ? browsers : []) {
       try {
-        card = browserCard({ sites: (await browser('GET', '/free-sites')).sites, owner: true });
+        card += browserCard({ agent: k, name: called(k), sites: (await b.call('GET', '/free-sites')).sites, owner: true });
       } catch {
-        card = browserCard({ sites: null, owner: false, error: 'The browser isn’t answering just now.' });
+        card += browserCard({ agent: k, name: called(k), sites: null, owner: false, error: 'The browser isn’t answering just now.' });
       }
     }
     const on = second.has(req.user.id);
@@ -288,11 +305,12 @@ export function gatedRoutes(app, { browser = null, gate, second, auth, layout, a
     return 'Saved.';
   });
   change('free-sites', async (u, s, b) => {
-    if (!browser) throw bad('There is no browser here.');
+    const k = b.agent ? String(b.agent) : 'main';
+    if (!browsers.has(k)) throw bad('There is no browser here.');
     if (!b.sure) throw bad('Tick the box to say none of these handles money, prices, orders, stock or email.');
     const sites = [...new Set(String(b.sites || '').split(/[\s,]+/).map((x) => x.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '')).filter(Boolean))];
-    const r = await browser('POST', '/free-sites', { sites });
-    gate.record({ event: 'free sites set', sites: r.sites, by: u.id });
+    const r = await browsers.get(k).call('POST', '/free-sites', { sites });
+    gate.record({ event: 'free sites set', sites: r.sites, by: u.id, ...(k === 'main' ? {} : { agent: k }) });
     return 'Saved.';
   });
   change('system-off', (u, s, b) => {
