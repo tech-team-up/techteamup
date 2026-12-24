@@ -1308,7 +1308,7 @@ if (ask) {
     render(c);
     remember();
     try {
-      const r = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ id: c.id, text: c.text, files: c.fileIds, ...(c.team ? { team: c.team, ...(c.own ? { private: true } : {}) } : {}) }) });
+      const r = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ id: c.id, text: c.text, files: c.fileIds, ...(c.team ? { team: c.team, ...(c.own == null ? {} : { private: c.own }) } : {}) }) });
       const d = await r.json();
       // Refused for a reason worth reading.
       if (r.status >= 400 && r.status < 500) c.error = d.error;
@@ -1357,7 +1357,7 @@ if (ask) {
   // Teams on: who this ask is for, as chosen in the box (teams.js asks before anything is sent).
   const teamPicked = () => {
     const t = Number(ask.querySelector('input[name=team]:checked')?.value) || null;
-    return t ? { team: t, ...(ask.querySelector('.tm-to-me input')?.checked ? { private: true } : {}) } : {};
+    return t ? { team: t, private: !!ask.querySelector('.tm-priv input')?.checked } : {};
   };
   const composer = initComposer(ask, {
     draftKey: 'draft:ask',
@@ -1368,12 +1368,14 @@ if (ask) {
       const { ok, d } = await laterPost('/later', { kind: 'ask', text, files: fileRefs(files), at, ...teamPicked() });
       if (!ok) throw new Error(d.error || 'Could not hold it. Try again.');
       showLater(d.item);
+      document.dispatchEvent(new Event('ask-taken'));
     },
     onSend: (text, files) => {
       // Cards for tasks already filed give way to the new one.
       for (const c of [...cards]) if (c.state === 'late' || (c.state === 'task' && !c.sorting)) drop(c);
       const t = teamPicked();
       send(addCard({ text, label: fileLabel(files), files, fileIds: files.map((f) => f.id), state: 'sending', team: t.team, own: t.private }));
+      document.dispatchEvent(new Event('ask-taken'));
     },
   });
   // Send later. Held asks live on the server, so every device shows them and they

@@ -52,16 +52,19 @@ export function lockedPage(db, t, { error = '' } = {}) {
 }
 
 // --- Choosing the team before sending ----------------------------------------------------------------
-const seenLine = (db, t, people) => (t.new_tasks === 'private' ? 'Only you, until you share it' : `${pp(readers(db, t.brand_id, people).length)} will see it`);
+const seenLine = (db, t, people) => {
+  const count = readers(db, t.brand_id, people).length;
+  return count > 1 ? `Seen by ${pp(count)}` : 'Only you';
+};
 export function askTeam(db, me) {
   if (!me || !T.asksWho(db)) return '';
   const mine = T.startsIn(db, me.id);
   if (!mine.length) return '';
   const people = peopleOf(db);
   const one = mine.length === 1 ? mine[0] : null;
-  const row = (t) => `<label class="tm-to-o"><input type="radio" name="team" value="${t.brand_id}"${one ? ' checked' : ''}>${tile(db, t.brand_id)}<span><b>${esc(t.name)}</b><small>${seenLine(db, t, people)}</small></span><i>${IC.tick}</i></label>`;
-  return `<div class="tm-to"${one ? ' data-chosen' : ''}><button type="button" class="tm-tob" popovertarget="tm-to-pop"><span class="tm-to-l">${one ? `${tile(db, one.brand_id)}<b>${esc(one.name)}</b><small>${seenLine(db, one, people)}</small>` : '<b>Who is this for?</b>'}</span>${IC.down}</button>
-  <div class="tm-to-menu" id="tm-to-pop" popover role="group" aria-label="Who is this for"><h2 class="tm-to-h">Who is this for?</h2><div class="tm-to-list">${mine.map(row).join('')}</div><label class="tm-to-o tm-to-me"><input type="checkbox" name="private" value="1"><span class="tm-to-ic">${IC.lock}</span><span><b>Keep this one private</b><small>Filed in the team, but only you can see it</small></span><em class="tm-sw"></em></label></div></div>`;
+  const row = (t) => `<label class="tm-to-o"><input type="radio" name="team" value="${t.brand_id}"${one ? ' checked' : ''}${t.new_tasks === 'private' ? ' data-own' : ''}${readers(db, t.brand_id, people).length > 1 ? '' : ' data-alone'}>${tile(db, t.brand_id)}<span><b>${esc(t.name)}</b><small>${seenLine(db, t, people)}</small></span><i>${IC.tick}</i></label>`;
+  return `<div class="tm-to"${one ? ' data-chosen' : ''}><button type="button" class="tm-tob" popovertarget="tm-to-pop"><span class="tm-to-l">${one ? `${tile(db, one.brand_id)}<b>${esc(one.name)}</b><small>${one.new_tasks === 'private' ? 'Only you' : seenLine(db, one, people)}</small>` : '<b>Who is this for?</b>'}</span>${IC.down}</button><label class="tm-priv"${one && readers(db, one.brand_id, people).length < 2 ? ' hidden' : ''}><input type="checkbox" name="private" value="1"${one?.new_tasks === 'private' ? ' checked' : ''}>${IC.lock}<b>Private</b><em class="tm-sw"></em></label>
+  <div class="tm-to-menu" id="tm-to-pop" popover role="group" aria-label="Who is this for"><h2 class="tm-to-h">Who is this for?</h2><div class="tm-to-list">${mine.map(row).join('')}</div></div></div>`;
 }
 // The Share page's choices of a team for a new ask: [{ id, name }].
 export const askTeams = (db, me) => (me && T.asksWho(db) ? T.startsIn(db, me.id).map((t) => ({ id: t.brand_id, name: t.name })) : []);
