@@ -4380,9 +4380,10 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return ok;
   };
   // With this server's CPU, memory and GPU, and what fits it, on the cards of services run on it.
+  // Your own systems is offered only to someone its page lets in.
   const connectionsPage = async (res, { error = '', ok = '' } = {}) => {
     const cap = await hostCapability().catch(() => null);
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list(), host: describeHost(cap), fit: fits(cap), addons, systems: !!systems?.on }), { error, ok }) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list(), host: describeHost(cap), fit: fits(cap), addons, systems: !!systems?.on && !!res.req.user && gateOwner(res.req.user) }), { error, ok }) });
   };
   // Telegram's test messages the admin's own chat; Email's, the admin's own address.
   const testCtx = () => ({ chat: readPrefs(db, meId()).telegram.chat, to: person(db, meId() ?? accountOwnerId(db))?.email || '' });
@@ -4392,15 +4393,22 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   };
   app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 300) }));
   if (systems?.on && second) {
+    const sysAgent = (k) => (k === 'main' ? mainAgent(db) : listAgents(db).find((x) => x.key === k));
     systemsRoutes(app, {
       systems, second, sameSite: (req) => sameSite(req), refuse, record: gate.record, nameOf: someone,
       owner: (req) => {
         const s = auth?.session(req);
         return s && req.user && s.user_id === req.user.id && gateOwner(req.user) ? s.token_hash : null;
       },
-      agentName: (k) => (k === 'main' ? mainAgent(db)?.name : listAgents(db).find((a) => a.key === k)?.name),
+      agentName: (k) => sysAgent(k)?.name,
+      held: (k) => teamsOn(db) && listConnections(db, sysAgent(k)?.id ?? 0).length > 0,
+      // Where a guard holds the choice, a new system is on the agent's card at once, not after its first use.
+      listed: (k, name) => {
+        const a = sysAgent(k);
+        if (a && listConnections(db, a.id).length) sawConnections(db, a.id, name);
+      },
       ownersOnly: (k, name, by) => {
-        const a = k === 'main' ? mainAgent(db) : listAgents(db).find((x) => x.key === k);
+        const a = sysAgent(k);
         const c = a && listConnections(db, a.id).find((x) => x.name === name);
         if (c && c.used_by !== 'owners') setConnection(db, a.id, name, { used_by: 'owners' }, by);
       },
