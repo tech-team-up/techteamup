@@ -15,6 +15,7 @@
 // so a restart of the app keeps every task on its own agent. With one agent the pool passes every call
 // straight to it: a one-agent install behaves exactly as before.
 import { CAPABILITIES, REQUIRED } from './contract.js';
+import { isUnreachable } from './shared.js';
 import { agentWorkspaces } from '../people.js';
 
 export const POOL_SCHEMA = `
@@ -218,7 +219,7 @@ export function createAgentPool({ db, main, mainId, now = Date.now, log = consol
           }
         } catch (e) {
           if (id === mainId) throw e;
-          log.error?.(`helpers of agent ${id}: ${e.message}`);
+          if (!isUnreachable(e)) log.error?.(`helpers of agent ${id}: ${e.message}`); // restarting: its helpers are asked for again next time
         }
       }
       return out;
