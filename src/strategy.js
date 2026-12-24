@@ -372,9 +372,10 @@ export function strategiesFor(db, task, { all = false } = {}) {
 // A strategy as staff's work is given it: what the workspace always and never does, and its working
 // rules. Where the business is going, its goals and its figures are on its page for admins only, so
 // they never reach a member's run or an agent limited to workspaces (which staff can ask anything).
-export function forStaff(list, seen) {
+// company: the whole company's own too (sharing on: every task is worked by the same values and rules).
+export function forStaff(list, seen, { company = false } = {}) {
   return list
-    .filter((s) => s.brand_id !== GROUP && seen?.has(s.brand_id) && (s.values || s.rules))
+    .filter((s) => (s.brand_id === GROUP ? company : seen?.has(s.brand_id)) && (s.values || s.rules))
     .map((s) => ({ ...s, vision: '', strategy: '', text: '', goals: [], scorecard: [], via: '', length: 0, room_left: undefined, limit: undefined }));
 }
 

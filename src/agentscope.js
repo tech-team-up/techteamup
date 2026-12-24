@@ -54,6 +54,7 @@ export async function agentGate(db, name, agent, a = {}, { adapter = null, membe
     const t = getTask(db, a.ref);
     if (!t || !agentCanSee(db, agent, t)) throw new Error(`No task ${a.ref}.`);
     if (!READ_TOOLS.has(name)) {
+      if (!agentCanSee(db, agent, t, { own: true })) throw no(`${t.ref} is open to read here, but ${agent.name} changes only its own workspaces' tasks.`);
       const w = workerOf(db, t);
       if (w.type === 'agent' && w.key !== mine) throw no(`${t.ref} is worked by another agent, so ${agent.name} can read it but not change it.`);
     }

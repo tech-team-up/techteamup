@@ -4,8 +4,12 @@ TechTeamUp decides who may use what; this asks it, so nothing rests on what the 
 
 - A connected account (an MCP server, or a hosted connector) is used only when TechTeamUp says this
   conversation's team may (POST /api/agent/may with the agent's own key). No answer is a no.
-- Tools that read other conversations, or change notes, skills and jobs every team shares, are refused.
+- Tools that read other conversations, or change notes and jobs every team shares, are refused. A skill is saved
+  only when TechTeamUp says everyone this agent works for may know it.
   The settings switch them off too; this holds if a setting is changed or a new release renames one.
+
+- Memory (Honcho) is kept and recalled by place. TechTeamUp says where this conversation's words are kept, which
+  places it may recall from, and which conversations to forget first; honcho_chat is held to those places here.
 
 A helper the agent starts has a conversation of its own, so it is answered for as the one that started it.
 TechTeamUp's own tools pass: they check the run key themselves.
@@ -15,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -30,7 +35,6 @@ JOBS = "Your own scheduled jobs run outside any workspace, so they are off here.
 SHARED = {
     "session_search": "Past conversations hold other workspaces' work, so they can't be searched here. Look in TechTeamUp (task_list) for what this task may use.",
     "memory": "Notes kept here are read by every workspace. Save how a job is done with team_skill_save.",
-    "skill_manage": "Skill files are read by every workspace. Save how a job is done with team_skill_save.",
     "cronjob_manage": JOBS,
     "cronjob": JOBS,
     "manage_connections": "A company owner connects accounts in TechTeamUp, Admin settings.",
@@ -46,6 +50,9 @@ NO_ANSWER = "TechTeamUp didn't answer whether this workspace may use that accoun
 BROWSER_SERVER = "web-browser"   # not "browser": switching that toolset off would switch this off too
 BROWSER_IDLE = 90
 _browser = {"who": "", "at": 0.0}
+# What each conversation was last told to keep its memory in, so Honcho is asked only when that changes.
+_kept: dict[str, str] = {}
+MEMORY_OUT = "Memory can't be used right now, so nothing was looked up. Carry on with what is in this task."
 _parents: dict[str, str] = {}
 _lock = threading.Lock()
 
@@ -105,6 +112,125 @@ def _may(session_id: str, name: str) -> Optional[str]:
         return NO_ANSWER
 
 
+# --- Memory by place (Honcho scopes) ---
+def _ask(body: dict) -> dict:
+    url, key = _address()
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        return json.loads(r.read(200000))
+
+
+def _honcho() -> Optional[tuple[str, str, str]]:
+    """(address, workspace, key) of the agent's Honcho, or None when it isn't its memory."""
+    from hermes_cli.config import load_config_readonly  # noqa: PLC0415
+    if str((load_config_readonly().get("memory") or {}).get("provider") or "") != "honcho":
+        return None
+    home = os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes")
+    with open(os.path.join(home, "honcho.json"), encoding="utf-8") as f:
+        raw = json.load(f)
+    c = {**{k: v for k, v in raw.items() if k != "hosts"}, **((raw.get("hosts") or {}).get("hermes") or {})}
+    url, ws, key = str(c.get("baseUrl") or "").rstrip("/"), str(c.get("workspace") or "hermes"), str(c.get("apiKey") or "")
+    if not url:
+        raise ValueError("no Honcho address")
+    return url, ws, key
+
+
+def _call(h: tuple[str, str, str], method: str, path: str, body: Any = None) -> int:
+    url, ws, key = h
+    req = urllib.request.Request(f"{url}/v3/workspaces/{ws}{path}", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+# As the Honcho plugin names a conversation, so both mean the same one.
+_name = lambda sid: re.sub(r"[^a-zA-Z0-9_-]+", "-", sid).strip("-")
+
+
+def _places(session_id: str) -> Optional[dict]:
+    """Settles this conversation's memory and returns where it may recall from; None when places don't apply.
+    What must be forgotten goes first: nothing is recalled while any of it is still there."""
+    h = _honcho()
+    if h is None:
+        return None
+    sid = _root(session_id)
+    m = _ask({"session": sid, "memory": True})["memory"]
+    gone = [x for x in m.get("forget") or []]
+    for x in gone:
+        if _call(h, "DELETE", f"/sessions/{_name(x)}") not in (200, 202, 204, 404):
+            raise RuntimeError("could not forget")
+        _kept.pop(x, None)
+    if gone:
+        _ask({"forgotten": gone})
+    if not m.get("on"):
+        return None
+    # Conversations from before places were kept. Honcho copies what each one taught into its place.
+    done = [x["session"] for x in m.get("file") or [] if x["session"] in _kept
+            or _call(h, "POST", "/sessions", {"id": _name(x["session"]), "scopes": [x["keep"]]}) in (200, 201)]
+    if done:
+        _ask({"filed": done})
+    keep = m.get("keep")
+    if keep and _kept.get(sid) != keep:
+        if _call(h, "POST", "/sessions", {"id": _name(sid), "scopes": [keep]}) not in (200, 201):
+            raise RuntimeError("could not file")
+        _kept[sid] = keep
+        _ask({"filed": [sid]})
+    for x in m.get("read") or []:  # one nobody has said anything in yet doesn't exist, and a list naming it is refused
+        if x not in _made and _call(h, "POST", "/scopes", {"id": x}) in (200, 201):
+            _made.add(x)
+    return m
+
+
+_made: set[str] = set()
+
+
+def _recall(name: str, args: Any, session_id: str) -> Optional[dict[str, Any]]:
+    """Holds a memory question to the places this work may recall from, whatever the agent asked for."""
+    m = _places(session_id)
+    if m is None or name != "honcho_chat":
+        return None
+    read = [x for x in m.get("read") or [] if x in _made]
+    if not read:
+        return {"action": "block", "message": MEMORY_OUT}
+    return {"action": "modify", "args": {"workspace": True, "scope": read}}
+
+
+# Honcho's search reads one memory only (this workspace's, or the person's), so an answer from it says so.
+WIDER = ("This looked only in the memory of this workspace (or this person, in private work). What the rest of the company "
+         "knows isn't in it. Ask honcho_chat before you answer, or say that something isn't known.")
+
+# And its answers from every place this work may use have been held to what its readers may know, so use them.
+CLEARED = ("Checked by TechTeamUp: everyone who can read this task may know all of this, whichever workspace it came from. "
+           "Use it, and say which workspace it is from when that helps.")
+
+
+def _on_transform_tool_result(tool_name: str = "", result: Any = None, session_id: str = "", **_: Any) -> Optional[str]:
+    if tool_name not in ("honcho_search", "honcho_chat") or not isinstance(result, str):
+        return None
+    try:
+        m = _places(session_id)
+    except Exception:
+        return None
+    if not m:
+        return None
+    if tool_name == "honcho_chat":
+        return f"{result}\n\n[{CLEARED}]"
+    return f"{result}\n\n[{WIDER}]" if len(m.get("read") or []) > 1 else None
+
+
+def _on_pre_llm_call(session_id: str = "", **_: Any) -> None:
+    # Before the turn's own recall: file this conversation, and forget what has to be forgotten.
+    try:
+        _places(session_id)
+    except Exception:
+        pass  # recall itself checks again, and refuses
+
+
 def _browser_turn(session_id: str) -> Optional[str]:
     who, now = _root(session_id), time.monotonic()
     with _lock:
@@ -118,6 +244,9 @@ def check(tool_name: str, session_id: str = "", args: Any = None) -> Optional[st
     name = str(tool_name or "")
     if name in SHARED:
         return SHARED[name]
+    if name == "skill_manage":  # the agent's own skills: where everyone it works for may know what it learned
+        said = _ask({"session": _root(session_id), "learn": True})
+        return None if said.get("ok") is True else str(said.get("why") or NO_ANSWER)
     if name.startswith(CONNECTOR_PREFIX):
         parts = name.split("__")
         app = parts[1].strip() if len(parts) > 1 else ""
@@ -141,6 +270,11 @@ def check(tool_name: str, session_id: str = "", args: Any = None) -> Optional[st
 
 
 def _on_pre_tool_call(tool_name: str = "", args: Any = None, session_id: str = "", **_: Any) -> Optional[dict[str, str]]:
+    if str(tool_name or "").startswith("honcho_"):
+        try:
+            return _recall(tool_name, args, session_id)
+        except Exception:
+            return {"action": "block", "message": MEMORY_OUT}
     try:
         message = check(tool_name, session_id, args)
     except Exception:
@@ -175,5 +309,7 @@ def _on_subagent_start(parent_session_id: Any = None, child_session_id: Any = No
 
 def register(ctx) -> None:
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
+    ctx.register_hook("pre_llm_call", _on_pre_llm_call)
+    ctx.register_hook("transform_tool_result", _on_transform_tool_result)
     ctx.register_hook("subagent_start", _on_subagent_start)
     threading.Thread(target=_tell_accounts, daemon=True, name="ttu-team-guard").start()

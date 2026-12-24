@@ -20,10 +20,10 @@ import { brandNames, forStaff, getStrategy, listStrategies, PART_MAX, PROJECT_NO
 import { GOAL_AIMS, GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
 import { appClock } from './clock.js';
 import { noteHeard } from './heard.js';
-import { agentById, agentCanSee, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mainAgent, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
+import { agentById, agentCanSee, agentReads, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mainAgent, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
 import { runKey } from './runscope.js';
 import { getSkill, listSkills, saveSkill, SKILL_ABOUT_MAX, SKILL_NAME_MAX } from './teamuse.js';
-import { allOwners, commonSees, commonTeams, isOwner as companyOwner, isPrivate, ownersOnly, runSees, runStarts, runTeams, runWrites, teamsOn } from './teams.js';
+import { allOwners, commonSees, commonTeams, isOwner as companyOwner, isPrivate, ownersOnly, runSees, runStarts, runTeams, runWrites, teamsOn, sharesByDefault } from './teams.js';
 import { inView, projectInView, withProjectScope } from './projectscope.js';
 import { agentGate, LIMITED_TOOLS, limitedCaller, trimResult } from './agentscope.js';
 import { optionsRule } from './questions.js';
@@ -321,7 +321,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       // Projects are named and found only in the workspaces this person sees (projectscope.js), and a
       // limited agent's own: both when both apply. A limited agent isn't told other workspaces' names.
       const theirs = viewer ? (teamsOn(db) ? runTeams(db, viewer.id, runAt(scope)) : visibleWorkspaces(db, viewer)) : null;
-      const its = agent ? agentWorkspaces(db, agent) : null;
+      const its = agent ? (name === 'task_create' ? agentWorkspaces(db, agent) : agentReads(db, agent)) : null;
       const seen = theirs && its ? new Set([...its].filter((id) => theirs.has(id))) : its || theirs;
       const r = await withProjectScope(seen, () => handler(given, { ...(extra || {}), ...(scope ? { scope } : {}), agent }), { brands: !!agent || (!!scope && teamsOn(db)) });
       return agent ? trimResult(db, agent, r) : r;
@@ -922,9 +922,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       history: z.boolean().optional().describe('Also return the last changes with the words that led to each'),
     },
   }, wrap('strategy_get', (a, extra) => {
-    const its = extra?.agent ? agentWorkspaces(db, extra.agent) : null;
+    const its = extra?.agent ? agentReads(db, extra.agent) : null;
     if (!a.brand) {
-      const all = its ? forStaff(listStrategies(db), its) : listStrategies(db);
+      const all = its ? forStaff(listStrategies(db), its, { company: sharesByDefault(db) }) : listStrategies(db);
       for (const s of all) delete s.rule_list;
       return { strategies: all };
     }

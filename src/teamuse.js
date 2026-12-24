@@ -7,8 +7,9 @@
 //   One nobody has set yet is used only in work that company owners alone read. A guard in the agent asks
 //   here before every such call (server.js /api/agent/may), so it never rests on what the agent decides.
 import { POOL_SCHEMA } from './agents/pool.js';
-import { agentWorkspaces, isMainAgent, ownerIdOf } from './people.js';
-import { allOwners, mustBeOwner, noteChange, ownersOnly, runTeams, startsIn, team, teachesTeam, teamsOn } from './teams.js';
+import { getTaskById } from './db.js';
+import { agentWorkspaces, isMainAgent, mainAgent, ownerIdOf } from './people.js';
+import { allOwners, isOutside, memoryScopes, mustBeOwner, openTeams, sharesByDefault, noteChange, ownersOnly, runTeams, startsIn, team, teachesTeam, teamsOn } from './teams.js';
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 const line = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -83,6 +84,7 @@ function saveTo(db, { uid = null, at = null, agent = null }, named) {
   }
   const id = teachesTeam(db, uid, at);
   if (id == null) throw bad('This work is read by fewer people than the workspace, so what was learned on it can\'t be saved as a workspace skill.', 403);
+  if (learnsItself(db, agent || mainAgent(db), id)) throw bad('Save this in your own skills (skill_manage): this workspace\'s work is open to everyone you work for.', 409);
   const its = agent ? agentWorkspaces(db, agent) : null;
   if (its && !its.has(id)) throw bad('That workspace is not one of yours.', 403);
   return id;
@@ -148,7 +150,7 @@ export function setConnection(db, agentId, name, { used_by, teams = [] }, by) {
 export function workOf(db, agent, sessionId) {
   const sid = String(sessionId ?? '');
   if (!sid) return null;
-  const holder = db.prepare('SELECT agent_id FROM agent_sessions WHERE session_id = ?').get(sid)?.agent_id;
+  const holder = db.prepare('SELECT agent_id FROM agent_sessions WHERE session_id = ? ORDER BY since DESC, rowid DESC LIMIT 1').get(sid)?.agent_id;
   if (holder != null ? holder !== agent.id : !isMainAgent(agent)) return null;
   const t = db.prepare('SELECT * FROM tasks WHERE session_id = ? LIMIT 1').get(sid);
   if (t) return { uid: ownerIdOf(db, t), at: t.id, home: t.brand_id };
@@ -171,3 +173,51 @@ export function mayUse(db, agent, sessionId, name) {
   if (w && ownersOnly(db, w.uid, w.at)) return { ok: true };
   return { ok: false, why: `${name} isn't connected for this workspace. A company owner chooses who uses it in Admin settings, Agents. Nothing was done; don't look for another way to reach it.` };
 }
+
+// --- The agent's own skills ------------------------------------------------------------------------
+// With sharing on, an agent learns in its own skills (Hermes: skill_manage) wherever everyone it works for may
+// know what it learned: a workspace of its own, or an open one. It shows every skill's name to all of them, so a
+// closed workspace that shares its agent keeps its skills here instead (team_skill_save).
+const theirs = (db, agent, home) => agentWorkspaces(db, agent)?.size === 1 && agentWorkspaces(db, agent).has(home);
+const outsiders = (db) => db.prepare('SELECT DISTINCT user_id AS id FROM team_people').all().some((r) => isOutside(db, r.id));
+export function learnsItself(db, agent, home) {
+  if (!sharesByDefault(db)) return false;
+  return theirs(db, agent, home) || (openTeams(db).includes(home) && !outsiders(db));
+}
+export function mayLearn(db, agent, sessionId) {
+  if (!teamsOn(db) || allOwners(db)) return { ok: true };
+  const here = 'Save how a job is done with team_skill_save.';
+  if (!sharesByDefault(db)) return { ok: false, why: `Skill files are read by everyone this assistant works for. ${here}` };
+  const w = workOf(db, agent, sessionId);
+  const home = w && teachesTeam(db, w.uid, w.at);
+  if (home == null) return { ok: false, why: "This work is private, or read by fewer people than its workspace, so nothing is learned from it. Don't save it anywhere else." };
+  if (learnsItself(db, agent, home)) return { ok: true };
+  return { ok: false, why: `This workspace is closed and shares its assistant, which shows its skills to everyone it works for. ${here}` };
+}
+
+// --- Memory ----------------------------------------------------------------------------------------
+// Where this conversation's memory is kept and which places it may recall from (teams.js memoryScopes), with the
+// conversations of this agent's to forget first. on: false = no teams, so memory works as the agent set it up.
+export function memoryFor(db, agent, sessionId) {
+  const forget = db.prepare('SELECT session_id FROM memory_forget WHERE agent_id = ? ORDER BY created_at LIMIT 200').all(agent.id).map((r) => r.session_id);
+  // Sharing off: each memory is the workspace's or the person's, as the turn's author says, and nothing is placed.
+  if (!sharesByDefault(db) || allOwners(db)) return { on: false, forget };
+  const w = workOf(db, agent, sessionId);
+  // A conversation TechTeamUp doesn't know keeps to itself and recalls nothing.
+  return { on: true, ...((w && memoryScopes(db, w.uid, w.at)) || { keep: null, read: [] }), forget, file: unfiled(db, agent) };
+}
+// Past conversations of this agent's still to be put in their place: [{ session, keep }].
+const FILE_AT_ONCE = 10;
+function unfiled(db, agent) {
+  const rows = db.prepare(`SELECT t.id, t.session_id FROM tasks t WHERE t.session_id IN (SELECT h.session_id FROM agent_sessions h WHERE h.agent_id = ? AND NOT EXISTS (SELECT 1 FROM memory_filed f WHERE f.session_id = h.session_id AND f.agent_id = h.agent_id)
+    ORDER BY h.since DESC LIMIT ?) AND EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id = t.id)`).all(agent.id, FILE_AT_ONCE);
+  return rows.map((t) => ({ session: t.session_id, keep: memoryScopes(db, ownerIdOf(db, getTaskById(db, t.id)), t.id)?.keep })).filter((x) => x.keep);
+}
+export const filed = (db, agent, ids) => {
+  const add = db.prepare('INSERT OR IGNORE INTO memory_filed (session_id, agent_id) VALUES (?, ?)');
+  for (const x of [].concat(ids ?? []).map(String).slice(0, 50)) add.run(x, agent.id);
+};
+export const forgotten = (db, agent, ids) => {
+  const del = db.prepare('DELETE FROM memory_forget WHERE session_id = ? AND agent_id = ?');
+  for (const x of [].concat(ids ?? []).map(String).slice(0, 200)) del.run(x, agent.id);
+};

@@ -15,6 +15,7 @@ test('a call brings up only what everyone who reads its task may know, and only 
   const { db, tasks, adapter } = setup();
   await setOwner(db, 'owner@example.test', PW);
   T.startTeams(db, 'departments', (n) => ensureTag(db, n, 'brand').brand_id, 1);
+  for (const x of T.allTeams(db)) if (x.name !== 'Company-wide') T.saveTeam(db, x.brand_id, { entry: 'closed' }, 1); // closed teams
   const team = Object.fromEntries(T.allTeams(db).map((x) => [x.name, x.brand_id]));
   const add = async (k, role) => Number(await addPerson(db, { email: `${k}@example.test`, name: k, role, password: PW }));
   const [fin, ops] = [await add('fin', 'member'), await add('ops', 'member')];

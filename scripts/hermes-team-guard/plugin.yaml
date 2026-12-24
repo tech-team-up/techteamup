@@ -1,7 +1,9 @@
 name: ttu-team-guard
-version: "1.0.0"
+version: "2.0.0"
 description: "Keeps teams apart on a shared agent: asks TechTeamUp before every use of a connected account whether this conversation's team may use it, and refuses the tools that read other people's conversations or change what every team shares. Anything but a clear yes is a no."
 author: "TechTeamUp"
 provides_hooks:
   - pre_tool_call
   - subagent_start
+  - pre_llm_call
+  - transform_tool_result
