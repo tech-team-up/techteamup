@@ -219,6 +219,9 @@ export async function postToRelay(relay, report, { fetchImpl = fetch, timeoutMs 
   return { url: String(j.url), number: Number(j.number) || null };
 }
 
+// HELP_PRIVATE keeps words off a public page, so anything but a plain no means private.
+export const wantsPrivate = (v) => !/^(off|false|no|0)?$/i.test(String(v ?? '').trim());
+
 export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAULT_RELAY, version = 'dev', baseUrl = '', names = null, fetchImpl = fetch, now = Date.now, log = console, typingWaitMs = 20 * 60_000, pollMs = 3000, retryMs = 60_000, keepPrivate = false }) {
   db.exec(HELP_SCHEMA);
   const have = new Set(db.prepare('PRAGMA table_info(help_reports)').all().map((c) => c.name));
@@ -298,6 +301,8 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     try {
       let r = get(id);
       if (!r || r.status === 'posted' || r.status === 'sent') return;
+      // Written up for GitHub before this install went private, and not posted yet: it stays here too.
+      if (keepPrivate && r.title) return set(id, { status: 'sent', body: null, posted_at: now(), error: null });
       if (!r.title) {
         let words = strip(r.words);
         if (r.voice_file) {
@@ -388,7 +393,12 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     const r = get(id);
     return r && (userId == null || r.user_id == null || r.user_id === userId) ? shown(r) : null;
   };
-  const mine = (userId, limit = 5) => db.prepare('SELECT * FROM help_reports WHERE user_id IS ? ORDER BY created_at DESC LIMIT ?').all(userId, limit).map(shown);
+  // The newest few, and every one with an answer not read yet, however old: the dot must lead to it.
+  const mine = (userId, limit = 5) =>
+    db
+      .prepare('SELECT * FROM help_reports WHERE user_id IS @u AND ((answer IS NOT NULL AND answer_seen_at IS NULL) OR id IN (SELECT id FROM help_reports WHERE user_id IS @u ORDER BY created_at DESC, id DESC LIMIT @n)) ORDER BY (answer IS NOT NULL AND answer_seen_at IS NULL) DESC, created_at DESC, id DESC')
+      .all({ u: userId, n: limit })
+      .map(shown);
 
   // Private reports, for the people who run the server (the operator's socket).
   const inbox = () =>

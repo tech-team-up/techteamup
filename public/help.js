@@ -48,7 +48,7 @@ function build() {
       <label class="help-l" for="help-words">${LABEL.problem}</label>
       <div class="help-box"><textarea id="help-words" name="message" rows="5" maxlength="5000" placeholder="${esc(PLACE.problem)}"></textarea>${voiceOn ? `<button type="button" class="help-mic" aria-label="Record a voice note" title="Record a voice note">${MIC}</button>` : ''}</div>
       <p class="help-voice" hidden><span></span> <button type="button" class="help-linkbtn" data-voice-remove>Remove</button></p>
-      <p class="help-note">${priv ? 'This is private. Support sees your words, your name and email, and which screen you were on. Leave out passwords and keys.' : "It's posted in public on GitHub. Names, emails, links and anything about your tasks are left out, and no screenshot is sent."}</p>
+      <p class="help-note">${priv ? 'This is private. Support sees your words, your name and email, which page you were on, and your browser and screen size. No picture of your screen is sent. Leave out passwords and keys.' : "It's posted in public on GitHub. Names, emails, links and anything about your tasks are left out, and no screenshot is sent."}</p>
       <p class="help-err" role="alert" hidden></p>
       <div class="help-acts"><button type="button" class="btn secondary" data-help-close>Cancel</button><button type="submit" class="btn primary" data-help-send>Send</button></div>
     </form>

@@ -7,7 +7,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { addPerson, setOwner } from '../src/auth.js';
-import { createHelp } from '../src/help.js';
+import { createHelp, wantsPrivate } from '../src/help.js';
 import { operatorSocket } from '../src/operator.js';
 import { createApp } from '../src/server.js';
 import { quiet, setup, until } from './helpers.js';
@@ -84,4 +84,31 @@ test('the page says it is private, and shows a dot only for an answer not read y
   assert.match(await page(), /<span class="account-label">[^<]*<\/span><i class="help-dot"/, "on phones the button is inside the Account menu, so its icon has the dot too");
   assert.equal((await (await fetch(`${base}/api/help/seen`, { method: 'POST' })).json()).seen, 1);
   assert.doesNotMatch(await page(), /help-dot/);
+});
+
+test('a report written up for GitHub before the switch, and not posted, stays here after it', async (t) => {
+  const { db, help, owner, out } = await rig(t);
+  const add = (status) => Number(db.prepare("INSERT INTO help_reports (user_id, kind, words, title, body, status, created_at) VALUES (?, 'problem', 'It broke', 'It broke', 'Body', ?, ?)").run(owner, status, Date.now()).lastInsertRowid);
+  const failed = add('failed');
+  const midway = add('posting');
+  help.retry(failed, owner);
+  help.resume();
+  await until(() => [failed, midway].every((id) => help.one(id, owner).status === 'sent'));
+  assert.equal(out.length, 0, 'nothing went to the relay');
+  assert.deepEqual(help.inbox().map((r) => r.id), [failed, midway]);
+});
+
+test('an answer to an older report is listed until it is read, past the newest five', async (t) => {
+  const { db, help, owner } = await rig(t);
+  const ids = Array.from({ length: 7 }, (_, i) => Number(db.prepare("INSERT INTO help_reports (user_id, kind, words, title, status, created_at) VALUES (?, 'question', 'How?', 'How?', 'sent', ?)").run(owner, 1000 + i).lastInsertRowid));
+  assert.deepEqual(help.mine(owner).map((r) => r.id), ids.slice(2).reverse());
+  help.answer(ids[0], 'Like this.');
+  assert.deepEqual(help.mine(owner).map((r) => r.id), [ids[0], ...ids.slice(2).reverse()]);
+  help.seen(owner);
+  assert.equal(help.mine(owner).length, 5);
+});
+
+test('HELP_PRIVATE is private unless it plainly says no', () => {
+  for (const v of ['on', 'true', '1', 'ON', 'yes']) assert.ok(wantsPrivate(v), v);
+  for (const v of [undefined, '', 'off', 'false', '0', 'no']) assert.ok(!wantsPrivate(v), String(v));
 });
