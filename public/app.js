@@ -1357,7 +1357,7 @@ if (ask) {
   // Teams on: who this ask is for, as chosen in the box (teams.js asks before anything is sent).
   const teamPicked = () => {
     const t = Number(ask.querySelector('input[name=team]:checked')?.value) || null;
-    return t ? { team: t, private: !!ask.querySelector('.tm-priv input')?.checked } : {};
+    return t ? { team: t, private: !!ask.querySelector('.tm-only input')?.checked } : {};
   };
   const composer = initComposer(ask, {
     draftKey: 'draft:ask',

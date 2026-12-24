@@ -22,7 +22,7 @@ function showChosen(d) {
   const o = r.closest('.tm-to-o');
   const small = document.createElement('small');
   // A workspace only you are in has nobody to keep it from, so there the switch is not shown.
-  $('.tm-priv', d).hidden = 'alone' in r.dataset;
+  $('.tm-only', d).hidden = 'alone' in r.dataset;
   small.textContent = $('input[name=private]', d).checked ? 'Only you' : $('small', o).textContent;
   $('.tm-to-l', d).replaceChildren($('.ws-icon', o).cloneNode(true), $('b', o).cloneNode(true), small);
 }
@@ -36,7 +36,7 @@ document.addEventListener('change', (e) => {
     m.hidePopover();
     $('form.ask textarea')?.focus();
   }
-  if (e.target.matches?.('.tm-priv input')) {
+  if (e.target.matches?.('.tm-only input')) {
     e.target.dataset.set = '';
     showChosen(e.target.closest('.tm-to'));
   }

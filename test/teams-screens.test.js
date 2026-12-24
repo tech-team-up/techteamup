@@ -162,9 +162,9 @@ test('Private sits beside the ask box, starts as the workspace has it, and can b
   T.setPeople(db, team['Company-wide'], [], 1);
   const clerk = await as('clerk');
   const box = async () => (await clerk('/')).text.match(/<form[^>]*class="ask[\s\S]*?<\/form>/)[0];
-  const sw = (html) => html.match(/<label class="tm-priv"[\s\S]*?<\/label>/)[0];
+  const sw = (html) => html.match(/<label class="tm-only"[\s\S]*?<\/label>/)[0];
   const shut = (html) => html.slice(0, html.indexOf('id="tm-to-pop"'));
-  assert.match(shut(await box()), /class="tm-priv"/, 'shown without opening the chooser');
+  assert.match(shut(await box()), /class="tm-only"/, 'shown without opening the chooser');
   assert.doesNotMatch(sw(await box()), / checked/);
   T.saveTeam(db, team.Finance, { new_tasks: 'private' }, 1);
   assert.match(sw(await box()), / checked/, 'a workspace whose tasks start private starts it on');
