@@ -2864,7 +2864,7 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   /* My settings and Admin settings: cards side by side; a page with one card uses the whole width. */
   .set-form.my-settings, .ppl-wrap { max-width: none; display: block; columns: 520px 2; column-gap: 16px; }
   .set-form.my-settings > *, .ppl-wrap > * { break-inside: avoid; margin: 0 0 16px; }
-  .set-form.my-settings > :not(section), .ppl-wrap > :is(p, .set-note) { column-span: all; }
+  .set-form.my-settings > :not(section), .ppl-wrap > :is(p, .set-note, .set-msg) { column-span: all; }
   .ppl-wrap:has(> :only-child) { columns: auto; }
   .set-form.my-settings { columns: 440px 3; }
   /* Admin settings: the tab bar spans the cards beneath it. */
