@@ -431,6 +431,12 @@ export function setShares(db, id, toIds, by = null) {
   })();
 }
 export const sharesOf = (db, id) => db.prepare('SELECT to_id FROM team_shares WHERE from_id = ?').all(id).map((r) => r.to_id);
+// Whether a workspace is for more than company owners: open to everyone, somebody else in it, or shared with another.
+export function forStaff(db, id) {
+  const t = team(db, id);
+  return !!t && (t.entry === 'open' || !!t.share_up || !!t.share_down || sharesOf(db, id).length > 0
+    || !!db.prepare("SELECT 1 FROM team_people p JOIN users u ON u.id = p.user_id WHERE p.brand_id = ? AND u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM team_standing s WHERE s.user_id = u.id AND s.standing = 'owner') LIMIT 1").get(id));
+}
 
 // 'owner', 'outside' or null (staff). There is always a company owner, and the account's owner is one.
 export function setStanding(db, uid, value = null, by = null) {

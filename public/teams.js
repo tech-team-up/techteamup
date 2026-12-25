@@ -65,7 +65,7 @@ function followAssistant(assist) {
   const f = new FormData(assist.closest('form'));
   const ids = (k) => (assist.dataset[k] || '').split(',');
   const staff = f.has('who') ? f.get('who') !== 'owners'
-    : f.get('entry') === 'open' || f.getAll('people').some((p) => p && !ids('owners').includes(p)) || f.has('share_up') || f.has('share_to') || ids('down').includes(f.get('parent_id') || '-');
+    : f.get('entry') === 'open' || f.getAll('people').some((p) => p && !ids('owners').includes(p)) || f.has('share_up') || f.has('share_down') || f.has('share_to') || ids('down').includes(f.get('parent_id') || '-');
   const want = staff ? assist.dataset.staff : 'main';
   for (const r of assist.querySelectorAll('input[name=agent]')) r.checked = r.value === want;
 }

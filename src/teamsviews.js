@@ -2,8 +2,8 @@
 // team chosen in the Ask box, and Admin settings > Teams.
 import * as T from './teams.js';
 import { appClock, formatter } from './clock.js';
-import { agentsToGive, listAgents, mainAgent, teamAgent } from './people.js';
-import { assistantField } from './whosees.js';
+import { listAgents, mainAgent, teamAgent } from './people.js';
+import { asksAssistant, assistantField } from './whosees.js';
 import { learnsItself, skillsOf } from './teamuse.js';
 import { workspaceIcon } from './workspaces.js';
 
@@ -143,6 +143,14 @@ function panel(db, t, { all, people, kids, own, skillFiles }) {
   const others = all.filter((x) => x.brand_id !== t.brand_id && x.brand_id !== t.parent_id && x.parent_id !== t.brand_id && (x.entry !== 'hidden' || own));
   const block = fresh ? '' : T.removeBlock(db, t.brand_id);
   const agents = listAgents(db).filter((a) => a.key !== 'main');
+  // An existing one asks too, once a change would put staff's work with the main assistant (whosees.js askFirst).
+  const several = asksAssistant(db);
+  const asks = (fresh || t.asks) && several;
+  const worker = t.default_worker ?? b?.default_worker;
+  const lead = t.default_owner ?? b?.default_owner_id ?? '';
+  const rest = fresh ? '' : `<div class="tm-three"><label>New tasks go to<select name="assign_to">${[['agent', 'The assistant'], ['person', 'A person in the workspace'], ['both', 'Either, chosen each time']].map(([v, l]) => opt(v, l, t.assign_to || b.assign_to || 'both')).join('')}</select></label>
+    <label>Done by, unless the task says<select name="default_worker">${opt('', asks ? 'The one chosen above' : 'The shared assistant', worker)}${asks ? '' : agents.map((a) => opt(`agent:${a.id}`, a.name, worker)).join('')}${people.filter((p) => inn.includes(p.id)).map((p) => opt(`user:${p.id}`, p.name, worker)).join('')}</select></label>
+    <label>Led by, unless the task says<select name="default_owner">${opt('', 'Whoever asks', lead)}${people.map((p) => opt(p.id, p.name, lead)).join('')}</select></label></div>`;
   return `<form method="post" action="/admin/teams/${t.brand_id}" class="set-card tm-panel" id="team"><fieldset class="tm-all"${own ? '' : ' disabled'}><div class="tm-ph"><a class="tm-back" href="/admin/teams">← All workspaces</a><h2 class="tm-h">${fresh ? 'New workspace' : `${tile(db, t.brand_id)}${esc(t.name)}`}</h2>${own ? '' : '<p class="set-note">Only a company owner can change this.</p>'}</div>
   <div class="tm-two"><label>Name<input name="name" value="${esc(t.name)}" maxlength="40" required autocomplete="off"></label><label>Part of<select name="parent_id">${opt('', 'Nothing, it stands alone', t.parent_id ?? '')}${all.filter((x) => x.brand_id !== t.brand_id).map((x) => opt(x.brand_id, x.name, t.parent_id)).join('')}</select></label></div>
   <fieldset><legend>People in this workspace</legend><ul class="tm-people">${people.filter((p) => inn.includes(p.id)).map((p) => `<li><input type="hidden" name="people" value="${p.id}">${esc(p.name)}${own ? `<button type="button" data-out aria-label="Remove ${esc(p.name)}">×</button>` : ''}</li>`).join('')}${own ? `<li class="tm-addp"><select name="people" aria-label="Add someone"><option value="">Add someone</option>${people.filter((p) => !inn.includes(p.id)).map((p) => opt(p.id, p.name)).join('')}</select></li>` : ''}</ul></fieldset>
@@ -153,11 +161,9 @@ function panel(db, t, { all, people, kids, own, skillFiles }) {
     ${fresh ? '' : `<div class="tm-now"><b>${IC.eye}${pp(see.length)} can see it now</b><ul>${[...see].sort((x, y) => inn.includes(y.id) - inn.includes(x.id)).map((p) => `<li>${esc(p.name)}<span>${why(p)}</span></li>`).join('')}</ul></div>`}</fieldset>
   <div class="tm-two"><fieldset><legend>New tasks start</legend>${radios('new_tasks', t.new_tasks, [['team', 'Shared with the people in it'], ['private', 'Private to whoever asks']])}</fieldset>
   <fieldset><legend>Private tasks and company owners</legend>${radios('owner_view', t.owner_view, [['logged', 'Owners can open one with a reason'], ['all', 'Owners can see them all'], ['none', "Owners can't open them"]])}${priv.length && t.owner_view !== 'none' ? `<b class="tm-privh">${n(priv.length, 'private task')} here now</b><ul class="tm-priv">${priv.map((x) => `<li>${IC.lock}<span>${esc(people.find((p) => p.id === leadOf(db, x))?.name || '')}</span><a href="/t/${esc(x.ref)}">Open</a></li>`).join('')}</ul>` : ''}</fieldset></div>
-  ${fresh && agentsToGive(db).length > 1 ? assistantField(db, { staff: t.entry === 'open', cur: t.agent }) : `<fieldset><legend>Who does its work</legend>${radios('own_agent', t.own_agent, [[0, `The shared assistant${agentsToGive(db).length > 1 ? ` (${mainAgent(db).name})` : ''}`, agentsToGive(db).length > 1 ? "Works everywhere, including on owners' own work." : ''], [1, 'Its own assistant, not the shared one', `Separate history, memory and keys, working only in the workspaces you give it. ${T.sharesByDefault(db) ? 'It can still read the tasks and files open to the whole company. ' : ''}It needs its own AI sign-in and room on the server.`]])}
+  ${asks ? assistantField(db, { staff: t.entry === 'open' || !fresh, cur: t.agent, now: t.asks === 'now' }) : `<fieldset><legend>Who does its work</legend>${radios('own_agent', t.own_agent, [[0, `The shared assistant${several ? ` (${mainAgent(db).name})` : ''}`, several ? "Works everywhere, including on owners' own work." : ''], [1, 'Its own assistant, not the shared one', `Separate history, memory and keys, working only in the workspaces you give it. ${T.sharesByDefault(db) ? 'It can still read the tasks and files open to the whole company. ' : ''}It needs its own AI sign-in and room on the server.`]])}
     ${fresh ? '' : `${t.own_agent && !teamAgent(db, t.brand_id) ? `<p class="set-msg set-err">Its assistant isn't set up yet, so its work waits. Add one in <a href="/admin/agents">Agents</a>, limit it to ${esc(t.name)}, then choose it below.</p>` : ''}
-    <div class="tm-three"><label>New tasks go to<select name="assign_to">${[['agent', 'The assistant'], ['person', 'A person in the workspace'], ['both', 'Either, chosen each time']].map(([v, l]) => opt(v, l, b.assign_to || 'both')).join('')}</select></label>
-    <label>Done by, unless the task says<select name="default_worker">${opt('', 'The shared assistant', b.default_worker)}${agents.map((a) => opt(`agent:${a.id}`, a.name, b.default_worker)).join('')}${people.filter((p) => inn.includes(p.id)).map((p) => opt(`user:${p.id}`, p.name, b.default_worker)).join('')}</select></label>
-    <label>Led by, unless the task says<select name="default_owner">${opt('', 'Whoever asks', b.default_owner_id ?? '')}${people.map((p) => opt(p.id, p.name, b.default_owner_id ?? '')).join('')}</select></label></div>`}</fieldset>`}
+    ${rest}`}</fieldset>`}${asks && !fresh ? rest : ''}
   ${fresh ? '' : skillsBlock(db, t, own, skillFiles)}
   <div class="set-acts tm-save"><button class="btn primary">${fresh ? 'Add the workspace' : 'Save changes'}</button>${fresh || !own ? '' : `<details class="tm-rm"><summary class="btn link danger">Remove this workspace</summary>${block ? `<p class="set-note">${esc(block)}</p>` : `<button class="btn secondary danger" formnovalidate formaction="/admin/teams/${t.brand_id}/remove">Yes, remove ${esc(t.name)}</button>`}</details>`}</div></fieldset></form>`;
 }

@@ -65,7 +65,7 @@ import { isPaused } from './pause.js';
 import { createManage, DELETED_DAYS, putAway, sideProjects } from './manage.js';
 import { deletedTaskPage, putAwayPage } from './manageviews.js';
 import { hasStaffOverview, staffOverview } from './staffoverview.js';
-import { answerWho, chosenAssistant, giveAssistant, whoCards, whoHref, whoPage } from './whosees.js';
+import { answerWho, askFirst, chosenAssistant, giveAssistant, whoCards, whoHref, whoPage } from './whosees.js';
 import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenProject } from './projects.js';
 import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
@@ -98,7 +98,7 @@ import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
-import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, agentsToGive, ownTakesTask, walledFrom } from './people.js';
+import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, ownTakesTask, walledFrom } from './people.js';
 import { captureConsole, createErrorLog } from './errors.js';
 import { operatorSocket } from './operator.js';
 import { agentsHeard } from './heard.js';
@@ -3472,7 +3472,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       res.redirect(303, to);
     } catch (e) {
       res.status(e.status || 400);
-      teamsScreen(req, res, draft ? draft(req.body || {}) : {}, { error: e.message });
+      teamsScreen(req, res, draft ? draft(req.body || {}, e) : {}, { error: e.message });
     }
   };
   const teamForms = express.urlencoded({ extended: false });
@@ -3548,6 +3548,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     ...(b.owner_view ? { owner_view: String(b.owner_view) } : {}),
     ...(b.own_agent != null ? { own_agent: Number(b.own_agent) || 0 } : {}),
     ...(b.agent != null ? { agent: String(b.agent) } : {}),
+    ...(b.assign_to ? { assign_to: String(b.assign_to), default_worker: String(b.default_worker || ''), default_owner: String(b.default_owner || '') } : {}),
     parent_id: Number(b.parent_id) || null,
     share_up: b.share_up ? 1 : 0,
     share_down: b.share_down ? 1 : 0,
@@ -3561,14 +3562,12 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     if (!name) throw new Error('Give the workspace a name.');
     const fresh = req.params.id === 'new';
     let id = Number(req.params.id);
-    let picked = null;
+    const picked = chosenAssistant(db, b.agent);
     // All of it or none: a refused part must not leave the rest saved (its own assistant switched on, say, with
     // nobody to be it, stops the workspace's work).
-    db.transaction(() => {
+    askFirst(db, () => {
       if (fresh) {
         if (findTag(db, name)) throw new Error(`There is already something called ${name}. Choose another name.`);
-        // Asked before anything is made, so a missing answer leaves nothing half done.
-        if (b.own_agent == null || agentsToGive(db).length > 1) picked = chosenAssistant(db, b.agent);
         id = ensureTag(db, name, 'brand').brand_id;
       } else {
         const old = teamRow(db, id);
@@ -3578,10 +3577,12 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       saveTeam(db, id, { parent_id: b.parent_id || null, entry: b.entry, new_tasks: b.new_tasks, owner_view: b.owner_view, own_agent: picked ? giveAssistant(db, id, picked) : b.own_agent, share_up: b.share_up ? 1 : 0, share_down: b.share_down ? 1 : 0 }, req.user.id);
       setPeople(db, id, list(b.people), req.user.id);
       setShares(db, id, list(b.share_to), req.user.id);
-      if (!fresh) saveWorkspaceRule(db, id, { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: b.default_worker || '' });
-    })();
+      // The assistant just chosen is who does its work: the list below it still names the one before.
+      const worker = !picked ? b.default_worker || '' : !isMainAgent(picked) ? `agent:${picked.id}` : String(b.default_worker || '').replace(/^agent:.*/, '');
+      if (!fresh) saveWorkspaceRule(db, id, { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: worker });
+    }, { chosen: () => (picked ? id : null) });
     return `/admin/teams?team=${id}&saved=1#team`;
-  }, (b) => ({ sel: req.params.id === 'new' ? 'new' : Number(req.params.id), draft: teamDraft(b) })));
+  }, (b, e) => ({ sel: req.params.id === 'new' ? 'new' : Number(req.params.id), draft: { ...teamDraft(b), asks: e?.asksAssistant ? 'now' : b.agent != null } })));
   // A workspace an assistant made: who sees it, and which assistant works on it (whosees.js).
   const whoScreen = (req, res, o = {}) => page(res, { title: 'Who should see it', page: 'wide', active: 'inbox', wide: whoPage(db, Number(req.params.id), o) });
   const whoOwner = (req, res) => {
@@ -3671,7 +3672,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       if ((b.role === 'admin' && person(db, id)?.role !== 'admin') || (b.standing === 'owner' && !companyOwner(db, id))) confirmed(req);
       if (teamsOn(db)) {
         ownersOnlyFor(req, id);
-        db.transaction(() => {
+        askFirst(db, () => {
           savePerson(db, id, { name: b.name, role: b.role });
           if (!b.teams_shown || !companyOwner(db, req.user?.id)) return;
           setStanding(db, id, String(b.standing || '') || null, req.user.id);
@@ -3682,7 +3683,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
             const inn = peopleIn(db, t.brand_id);
             if (want.includes(t.brand_id) !== inn.includes(id)) setPeople(db, t.brand_id, want.includes(t.brand_id) ? [...inn, id] : inn.filter((u) => u !== id), req.user.id);
           }
-        })();
+        }, { instead: (place, main) => `Only company owners see ${place} so far, with ${main} doing the work there. Untick ${place} and save, then add ${b.name || 'them'} in Admin settings, Workspaces, where you choose which assistant works there.` });
         tasks.changed?.();
       } else savePerson(db, id, { name: b.name, role: b.role, access: { workspace: list(b.workspace), process: list(b.process), function: list(b.function) }, agents: list(b.agent).map(Number) });
       res.redirect(303, `/admin/people#p${Number(req.params.id)}`);
