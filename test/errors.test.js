@@ -55,6 +55,72 @@ test('a fixed error that comes back in a later build is new again; ignored stays
   assert.throws(() => e2.mark([id], { status: 'nope' }), /status must be/);
 });
 
+// A check of ours hits a rule on purpose and marks that entry ignored. The next hit is somebody's real work.
+test('an ignored refusal opens again on its next hit, whoever marked it and with whatever task', () => {
+  const { db, tasks } = setup();
+  tasks.stop();
+  const errors = createErrorLog({ db, build: 'b1' });
+  const short = (q) => errors.record({ source: 'server', kind: 'mcp', message: 'task_list: That search text is too short to look up.', where: 'mcp task_list', detail: { tool: 'task_list', args: JSON.stringify({ query: q }) } });
+  const id = short('a'); // the check's own
+  errors.mark([id], { status: 'ignored', note: 'Deliberate probe after the release.', task_ref: 'SYS-1' });
+  assert.equal(errors.group(id).status, 'ignored');
+  assert.equal(errors.list({ status: 'new' }).length, 0);
+  assert.equal(short('b'), id); // an agent at work
+  const [g] = errors.list({ status: 'new' });
+  assert.equal(g.id, id);
+  assert.equal(g.count, 2);
+  assert.match(g.note, /Deliberate probe/); // what the last verdict was stays readable
+});
+
+test('an ignored entry seen only in our checks opens again when a person or a real task hits it', async () => {
+  const { db, tasks } = setup();
+  const errors = createErrorLog({ db, build: 'b1' });
+  const blur = (detail) => errors.record({ source: 'browser', kind: 'keyboard', message: 'Text box lost focus', where: '/t/:ref', detail });
+  const id = blur({ automated: true });
+  const person = blur({ automated: true });
+  assert.equal(person, id);
+  errors.mark([id], { status: 'ignored', note: 'our scripted blur()' });
+  blur({ automated: true }); // the check again
+  blur({ ua: 'Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/145.0.0.0 Safari/537.36' }); // and one that doesn't say so
+  assert.equal(errors.group(id).status, 'ignored');
+  blur({ ua: 'Mozilla/5.0 (Linux; Android 10; K) Chrome/159.0.0.0 Mobile Safari/537.36' }); // a phone
+  assert.equal(errors.group(id).status, 'new');
+  // Ignored with a person's hits already looked at: expected noise, it stays so.
+  errors.mark([id], { status: 'ignored', note: 'the phone losing signal' });
+  blur({ ua: 'Mozilla/5.0 (Linux; Android 10; K) Chrome/159.0.0.0 Mobile Safari/537.36' });
+  assert.equal(errors.group(id).status, 'ignored');
+
+  // The same for a failed run on a check's own test task, then on a real one.
+  const probe = await tasks.create({ brand: 'SC', title: 'Test: failing run', brief: 'b', start: false, test: true });
+  const real = await tasks.create({ brand: 'SC', title: 'Banner order', brief: 'b', start: false });
+  tasks.stop();
+  const fail = (ref) => errors.record({ source: 'server', kind: 'run', message: 'Run failed: no answer from the model', where: 'run start', ref });
+  const run = fail(probe.ref);
+  errors.mark([run], { status: 'ignored', note: 'test' });
+  fail(probe.ref);
+  assert.equal(errors.group(run).status, 'ignored');
+  fail(real.ref);
+  assert.equal(errors.group(run).status, 'new');
+});
+
+test('an empty task_ref takes the task off an entry, so its repeats show again', async () => {
+  const { db, tasks } = setup();
+  const t = await tasks.create({ brand: 'SC', title: 'A check', brief: 'b', start: false });
+  tasks.stop();
+  const errors = createErrorLog({ db, build: 'b1' });
+  const hit = () => errors.record({ source: 'server', kind: 'mcp', message: 'task_list: too short', where: 'mcp task_list' });
+  const id = hit();
+  errors.mark([id], { status: 'reviewed', task_ref: t.ref });
+  hit();
+  assert.equal(errors.group(id).status, 'reviewed'); // its fix task is still on it
+  errors.mark([id], { status: 'reviewed', note: 'our own probe' });
+  assert.equal(errors.group(id).task_ref, t.ref); // left out: kept
+  errors.mark([id], { status: 'reviewed', task_ref: '' });
+  assert.equal(errors.group(id).task_ref, null);
+  hit();
+  assert.equal(errors.group(id).status, 'new');
+});
+
 test('only the newest 20 occurrences of a group are kept, the count keeps going', () => {
   const { db, tasks } = setup();
   tasks.stop();
@@ -162,6 +228,11 @@ test('browser reports, route errors, Hermes failures and refused MCP calls are r
   // The reviewer's tools.
   const listed = await callTool(base, 'errors_list', {});
   assert.equal(listed.data.length, 3);
+  // The assistant ignores a refusal its own check caused; the next one to hit it shows as new.
+  assert.equal((await callTool(base, 'errors_mark', { ids: [mcp.id], status: 'ignored', note: 'own probe' })).data.marked, 1);
+  assert.equal((await callTool(base, 'errors_list', {})).data.some((g) => g.id === mcp.id), false);
+  await callTool(base, 'task_update', { ref: 'SC-99', summary: 'y' });
+  assert.equal((await callTool(base, 'errors_list', {})).data.some((g) => g.id === mcp.id), true);
   const marked = await callTool(base, 'errors_mark', { ids: [browser.id], status: 'reviewed', task_ref: task.ref, note: 'null check' });
   assert.equal(marked.data.marked, 1);
   // The pages.

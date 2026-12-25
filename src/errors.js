@@ -46,8 +46,8 @@ CREATE INDEX IF NOT EXISTS error_events_group ON error_events(group_id, at);
 
 export const SOURCES = ['server', 'browser'];
 // new = not looked at; reviewed = looked at (a fix task filed, or noted); fixed = a release fixed it
-// (it opens again if it comes back); ignored = expected noise (still counted, never reopens, except a
-// long outage: ignoring one says nothing about the next).
+// (it opens again if it comes back); ignored = expected noise (still counted, stays closed, except where
+// ignoring one says nothing about the next: see ignoredOpens).
 export const ERROR_STATUSES = ['new', 'reviewed', 'fixed', 'ignored'];
 export const ERROR_STATUS_LABELS = { new: 'New', reviewed: 'Reviewed', fixed: 'Fixed', ignored: 'Ignored' };
 
@@ -185,8 +185,10 @@ export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNe
   // unseen (one ran 101 more times after its task was done). While its task is open, a repeat
   // only counts: that task is still on it.
   let taskStatus = null;
+  let taskTest = null;
   try {
     taskStatus = db.prepare('SELECT status FROM tasks WHERE ref = ? COLLATE NOCASE');
+    taskTest = db.prepare('SELECT test FROM tasks WHERE ref = ? COLLATE NOCASE');
   } catch {
     // no tasks table (a bare error log): every reviewed error reopens on a repeat
   }
@@ -195,9 +197,17 @@ export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNe
     const st = taskStatus.get(String(ref))?.status;
     return !!st && st !== 'done';
   };
-  const reopens = (g, b) => (g.status === 'fixed' && (!g.fixed_build || (g.fixed_build !== b && !isOlderBuild(b, g.fixed_build))))
+  // One of our own checks caused it: a scripted browser, or a test task (one since deleted counts too).
+  const fromCheck = (detail, ref) => /"automated":true|HeadlessChrome/.test(detail || '') || (!!ref && !!taskTest && (taskTest.get(String(ref)) || { test: 1 }).test === 1);
+  const kept = db.prepare('SELECT ref, detail FROM error_events WHERE group_id = ?');
+  // Ignored entries that open again. A long outage. A refused tool call, each time: any agent can hit
+  // the same rule, and nothing in a call tells a check's own probe from real work, so an entry ignored
+  // after a probe hid the real ones. And anything seen only in our own checks, once somebody real hits it.
+  const ignoredOpens = (g, e) => !!outageOf(g.message)?.long || g.kind === 'mcp'
+    || (!fromCheck(e.detail, e.ref) && kept.all(g.id).every((ev) => fromCheck(ev.detail, ev.ref)));
+  const reopens = (g, b, e) => (g.status === 'fixed' && (!g.fixed_build || (g.fixed_build !== b && !isOlderBuild(b, g.fixed_build))))
     || (g.status === 'reviewed' && !taskOpen(g.task_ref))
-    || (g.status === 'ignored' && !!outageOf(g.message)?.long);
+    || (g.status === 'ignored' && ignoredOpens(g, e));
   const insertEvent = db.prepare('INSERT INTO error_events (group_id, at, build, route, ref, action, message, stack, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const trim = db.prepare(`DELETE FROM error_events WHERE group_id = ? AND id NOT IN (SELECT id FROM error_events WHERE group_id = ? ORDER BY at DESC, id DESC LIMIT ${KEEP_EVENTS})`);
 
@@ -213,6 +223,8 @@ export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNe
       const b = clip(e.build || build, 40);
       const at = now();
       const fp = fingerprint({ source, kind, message, stack, where });
+      const detail = e.detail && typeof e.detail === 'object' ? clip(JSON.stringify(e.detail), 4000) : e.detail ? clip(e.detail, 4000) : null;
+      const ref = clip(e.ref, 40) || null;
       const run = db.transaction(() => {
         let g = findGroup.get(fp);
         let fresh = false;
@@ -220,9 +232,8 @@ export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNe
           insertGroup.run(fp, source, kind, message, stack, where, at, at, b, b);
           g = findGroup.get(fp);
           fresh = true;
-        } else bump.run(at, b, stack, reopens(g, b) ? 1 : 0, g.id);
-        const detail = e.detail && typeof e.detail === 'object' ? clip(JSON.stringify(e.detail), 4000) : e.detail ? clip(e.detail, 4000) : null;
-        insertEvent.run(g.id, at, b, clip(e.route, 500) || null, clip(e.ref, 40) || null, clip(e.action, 300) || null, message, stack, detail);
+        } else bump.run(at, b, stack, reopens(g, b, { detail, ref }) ? 1 : 0, g.id);
+        insertEvent.run(g.id, at, b, clip(e.route, 500) || null, ref, clip(e.action, 300) || null, message, stack, detail);
         trim.run(g.id, g.id);
         return { id: g.id, fresh };
       });
@@ -303,14 +314,16 @@ export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNe
   }
 
   // The reviewer's verdict on groups: reviewed (with the fix task), fixed (in this build), ignored, or new again.
+  // task_ref left out keeps the one it has; an empty one takes it off.
   function mark(ids, { status, note, task_ref } = {}) {
     if (!ERROR_STATUSES.includes(status)) throw new Error(`status must be one of ${ERROR_STATUSES.join(', ')}.`);
     const list = (Array.isArray(ids) ? ids : [ids]).map(Number).filter((n) => Number.isInteger(n) && n > 0);
     if (!list.length) throw new Error('ids: give the ids from errors_list.');
     const at = now();
-    const stmt = db.prepare(`UPDATE error_groups SET status = ?, reviewed_at = ?, note = COALESCE(?, note), task_ref = COALESCE(?, task_ref),
+    const stmt = db.prepare(`UPDATE error_groups SET status = ?, reviewed_at = ?, note = COALESCE(?, note), task_ref = CASE WHEN ? = '' THEN NULL ELSE COALESCE(?, task_ref) END,
       fixed_build = CASE WHEN ? = 'fixed' THEN ? ELSE fixed_build END WHERE id = ?`);
-    const done = db.transaction(() => list.filter((id) => stmt.run(status, at, note ? clip(note, 2000) : null, task_ref ? clip(task_ref, 40) : null, status, build, id).changes))();
+    const ref = task_ref == null ? null : clip(String(task_ref).trim(), 40);
+    const done = db.transaction(() => list.filter((id) => stmt.run(status, at, note ? clip(note, 2000) : null, ref, ref, status, build, id).changes))();
     const missing = list.filter((id) => !done.includes(id));
     return { marked: done.length, status, ...(missing.length ? { not_found: missing } : {}) };
   }

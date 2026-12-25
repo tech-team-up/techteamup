@@ -671,11 +671,11 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     }, wrap('errors_list', (a) => errors.list(a)));
 
     server.registerTool('errors_mark', {
-      description: 'Record your verdict on errors_list entries: reviewed (looked at; give task_ref of the fix task when one was filed, or a note), fixed (a release fixed it; it opens again if it comes back in a later build), ignored (expected noise, e.g. the phone losing signal; still counted, and an outage over 15 minutes opens again each time), or new (open again).',
+      description: 'Record your verdict on errors_list entries: reviewed (looked at; give task_ref of the fix task when one was filed, or a note), fixed (a release fixed it; it opens again if it comes back in a later build), ignored (expected noise, e.g. the phone losing signal; still counted, and an outage over 15 minutes opens again each time), or new (open again). A refused tool call never stays ignored: any agent can hit the same rule, so the next hit opens it again. One your own check caused on purpose is reviewed, with a note saying so and no task_ref. An entry seen only in checks (a scripted browser, a test task) opens again when somebody real hits it.',
       inputSchema: {
         ids: z.array(z.number().int()).min(1).describe('ids from errors_list'),
         status: z.enum(['reviewed', 'fixed', 'ignored', 'new']),
-        task_ref: z.string().optional().describe('The fix task'),
+        task_ref: z.string().optional().describe('The task that will fix it: while it is open, repeats only count. Never the task whose check caused it. "" takes it off.'),
         note: z.string().optional().describe('What it is and what was done'),
       },
     }, wrap('errors_mark', (a) => {
