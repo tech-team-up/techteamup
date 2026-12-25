@@ -120,6 +120,7 @@ Everything is at [techteamup.com/docs](https://techteamup.com/docs/).
 - [How it works](https://techteamup.com/docs/how-it-works/), with tasks, answers, routines, alerts, Hold all work and Send later
 - [People and access](https://techteamup.com/docs/people-and-access/), [approvals](https://techteamup.com/docs/approvals/) and [settings and connections](https://techteamup.com/docs/settings-and-connections/)
 - [Security and HTTPS](https://techteamup.com/docs/security/) and [updating and backups](https://techteamup.com/docs/updating/)
+- [The iPhone app](https://techteamup.com/docs/mobile-app/), free [on the App Store](https://apps.apple.com/app/techteamup/id6850646248), for iPhone and iPad with your own server or the managed service
 - [Agent adapters](https://techteamup.com/docs/agent-adapters/), how each agent is connected and how to add another
 
 ## Contributing
