@@ -60,14 +60,15 @@ export function assistantField(db, { staff = null, cur } = {}) {
   return `<fieldset data-assist data-staff="${forStaff}" data-owners="${peopleOf(db).filter((p) => T.isOwner(db, p.id)).map((p) => p.id).join(',')}" data-down="${T.allTeams(db).filter((w) => w.share_down).map((w) => w.brand_id).join(',')}"><legend>Which assistant works here</legend><div class="tm-radios">${radio('agent', 'main', main.name, "Works everywhere, including on owners' own work.", on === 'main')}${given.map((a) => (agentAway(db, a) ? `<label class="tm-radio away"><input type="radio" name="agent" value="${a.id}" disabled><span><b>${esc(a.name)}</b><small>${esc(awayWhy(db, a))}</small></span></label>` : radio('agent', a.id, a.name, also(a), on === String(a.id)))).join('')}</div></fieldset>`;
 }
 const awayWhy = (db, a) => (a.paused_at ? "Can't be chosen while it's paused. Carry it on in Admin settings, Agents." : "Can't be chosen until it's connected, in Admin settings, Agents.");
+const awaySays = (db, a) => `${a.name} is ${agentAway(db, a)}, so it can't be picked until you ${a.paused_at ? 'carry it on' : 'connect it'} in Admin settings, Agents.`;
 // The assistant chosen there, or an error to show: never the main one because nothing was sent.
 export function chosenAssistant(db, given) {
   const all = agentsToGive(db);
   if (all.length < 2) return all.find(isMainAgent) || null;
-  if (given == null || given === '') throw bad(['Choose which assistant works here.', ...all.filter((a) => agentAway(db, a)).map((a) => `${a.name} is ${agentAway(db, a)}. ${awayWhy(db, a)}`)].join(' '));
+  if (given == null || given === '') throw bad(['Choose which assistant works here.', ...all.filter((a) => agentAway(db, a)).map((a) => awaySays(db, a))].join(' '));
   const a = all.find((x) => (given === 'main' ? isMainAgent(x) : String(x.id) === String(given)));
   if (!a) throw bad('That assistant has gone. Choose another.');
-  if (agentAway(db, a)) throw bad(`${a.name} is ${agentAway(db, a)}. ${awayWhy(db, a)}`);
+  if (agentAway(db, a)) throw bad(awaySays(db, a));
   return a;
 }
 // Give a workspace its assistant. Returns what its own_agent setting should be (teams.js).
