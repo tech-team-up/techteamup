@@ -3249,6 +3249,7 @@ a.mi-i:hover { text-decoration: none; }
 /* A workspace an assistant made: who should see it (src/whosees.js). */
 .who-card .card-title { display: flex; align-items: center; gap: 10px; }
 .who-form { max-width: 620px; } .who-form .headline { margin: 0; } .who-form > p { margin: 0; } .who-form .tm-checks { grid-template-columns: 1fr; } .who-form fieldset { margin: 0; padding: 0; border: 0; } .who-form legend { padding: 0; margin-bottom: 4px; font-weight: 650; }
+.tm-radio.away { cursor: default; } .tm-radio.away b { color: var(--muted); }
 .who-form .who-some { display: none; padding-left: 30px; } .who-form:has([name=who][value=some]:checked) .who-some { display: grid; }
 .mi-s { height: 1px; margin: 6px 4px; background: var(--line); }
 .mi-f { padding: 4px; }
