@@ -229,7 +229,9 @@
   // box saw (keys, edits, focus, taps, the keyboard's own resize, and who called blur) are kept,
   // and sent when the box loses focus with no tap anywhere else, or the keyboard closes while the
   // box is still focused just after an edit or a tap in it. Typing, a tap elsewhere, sending and
-  // the page going to the background are left alone. At most 3 per page.
+  // the page going to the background are left alone. At most 3 per page. A box can also lose the focus
+  // with no blur() and without leaving the page (hidden, switched off or covered by a dialog), so the
+  // report says which of those it was and where (away), and whether a script was driving the browser.
   (function () {
     var vv = window.visualViewport;
     if (!vv || !window.matchMedia || !matchMedia('(pointer: coarse)').matches) return;
@@ -250,7 +252,24 @@
       if (trail.length > 40) trail.shift();
     }
     function since() { return Math.round(performance.now()); }
-    function tell(message, el) {
+    function part(n) {
+      return n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/).slice(0, 5).join('.') : '');
+    }
+    // Why a box can't hold the focus just now, or '' when nothing on the page says so.
+    function whyAway(el) {
+      if (!el.isConnected) return 'taken off the page';
+      if (el.disabled || (el.matches && el.matches(':disabled'))) return 'switched off';
+      for (var n = el; n && n.nodeType === 1; n = n.parentElement) {
+        if (n.inert) return part(n) + ' made inert';
+        if (n.tagName === 'DETAILS' && !n.open && n !== el) return part(n) + ' folded';
+        var s = getComputedStyle(n);
+        if (s.display === 'none') return part(n) + ' hidden';
+        if (n === el && s.visibility !== 'visible') return part(n) + ' not visible';
+      }
+      var d = document.querySelector('dialog[open]');
+      return d && !d.contains(el) ? part(d) + ' opened' : '';
+    }
+    function tell(message, el, away) {
       if (told >= 3 || leaving || document.visibilityState !== 'visible') return;
       told++;
       var standalone = matchMedia('(display-mode: standalone)').matches;
@@ -259,6 +278,8 @@
         at: since(),
         trail: trail.slice(),
         installed: standalone,
+        away: away || undefined,
+        automated: navigator.webdriver === true || undefined,
         viewport: Math.round(vv.height) + ' of ' + Math.round(fullH),
       });
     }
@@ -315,13 +336,17 @@
       // The tap in the box no longer stands once focus has left it (keyboard.js disarms here too).
       tapIn = 0;
       rec('focus left the box' + (e.relatedTarget ? ' for ' + describe(e.relatedTarget) : ''));
+      var away = e.relatedTarget ? '' : whyAway(el);
       // Wait a moment: the tap that moved focus may arrive just after, and a box re-made by a
       // live update takes the focus back at once.
       setTimeout(function () {
         if (Date.now() - tapOut < 1000 || Date.now() - sentAt < 1000 || document.visibilityState !== 'visible') return;
         if (isField(document.activeElement) || (e.relatedTarget && e.relatedTarget !== document.body)) return;
-        if (!el.isConnected) rec('the box was taken off the page');
-        tell('Message box lost the keyboard with no tap elsewhere', el);
+        // A tap in a frame (the live browser's picture) is a tap elsewhere this page never hears of.
+        if (document.activeElement && document.activeElement.tagName === 'IFRAME') return;
+        away = away || whyAway(el);
+        if (away) rec('the box was ' + (/^(taken|switched)/.test(away) ? away : 'put away: ' + away));
+        tell('Message box lost the keyboard with no tap elsewhere', el, away);
       }, 300);
     }, true);
     vv.addEventListener('resize', function () {

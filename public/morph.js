@@ -15,10 +15,32 @@
 const OWN_CLASSES = ['more-below', 'sel', 'all', 'up', 'more', 'long', 'can-send', 'has-files', 'dropping', 'sending', 'recording', 'has-mic', 'uploading', 'acting', 'resizing'];
 // Attributes the page adds itself (the server never sends inline styles; the page sizes decision boxes).
 // data-fit: the status tabs on two rows (tabsfit.js). Wiped, the row went back to one that scrolls until a count changed.
-const OWN_ATTRS = ['data-fit', 'data-fade', 'style', 'aria-expanded'];
+// data-hold: a part someone is typing in, which stays until they leave it (an urgent request's card, app.js).
+const OWN_ATTRS = ['data-fit', 'data-fade', 'data-hold', 'style', 'aria-expanded'];
 
 // Task rows and cards are matched by their task, so a row that moves keeps its node.
-const key = (n) => (n.nodeType === 1 && n.dataset.task ? `${n.tagName}:${n.dataset.task}:${n.hasAttribute('data-reply')}` : n.nodeType === 1 && n.id ? `#${n.id}` : null);
+// data-key names a part that can't have an id (the same card shown in two places).
+const keyOf = (n) => (n.nodeType !== 1 ? null : n.dataset.task ? `${n.tagName}:${n.dataset.task}:${n.hasAttribute('data-reply')}` : n.dataset.key ? `=${n.dataset.key}` : n.id ? `#${n.id}` : null);
+
+// The box being typed in keeps its node whatever comes, goes or moves beside it: built again or taken out
+// and put back, it loses the focus (and a phone its keyboard) or the words in it. So the part of the page
+// holding it is matched to the part of the new html holding the same box, as if it had an id.
+const FIELD = 'textarea, input';
+const inUse = (a) => {
+  const f = document.activeElement;
+  return f && f !== a && a.contains(f) && f.matches(FIELD) ? f : null;
+};
+const sameBox = (f, x) => x.tagName === f.tagName && x.name === f.name && (x.getAttribute('form') || x.closest('form')?.getAttribute('action')) === (f.getAttribute('form') || f.closest('form')?.getAttribute('action'));
+function keysFor(a, b) {
+  const f = inUse(a);
+  const mine = f && [...a.children].find((n) => n.contains(f));
+  if (!mine || keyOf(mine)) return keyOf;
+  const next = [...b.children].find((n) => !keyOf(n) && n.nodeName === mine.nodeName && [...(n.matches(FIELD) ? [n] : n.querySelectorAll(FIELD))].some((x) => sameBox(f, x)));
+  return next ? (n) => (n === mine || n === next ? '*in use' : keyOf(n)) : keyOf;
+}
+// Moved without leaving the page where the browser can (focus, a live browser's frame and a playing voice
+// note all carry on); older ones take it out and put it back, and keepFocus gives the focus back.
+const place = (a, n, before) => (a.moveBefore && a.isConnected && n.isConnected ? a.moveBefore(n, before) : a.insertBefore(n, before));
 
 function patchAttrs(a, b) {
   for (const { name, value } of [...b.attributes]) {
@@ -55,22 +77,26 @@ function patchNode(a, b) {
 
 // Nodes the page adds itself (data-own, e.g. a voice note's recording bar) stay where they are.
 const own = (n) => n.nodeType === 1 && n.hasAttribute('data-own');
+const held = (n) => n.nodeType === 1 && (n.hasAttribute('data-hold') || !!n.querySelector('[data-hold]'));
 
 function patchChildren(a, b) {
   // A keyed node the new html no longer has goes first, so it never stands in the way of the
   // nodes after it (they would be built again instead of patched, losing what the page holds).
+  const key = keysFor(a, b);
   const keys = new Set([...b.childNodes].map(key).filter(Boolean));
-  for (const x of [...a.childNodes]) if (key(x) && !keys.has(key(x))) x.remove();
+  // A part being typed in that the new html no longer has: left where it is until they leave it.
+  const stays = (n) => own(n) || (!!key(n) && !keys.has(key(n)) && held(n));
+  for (const x of [...a.childNodes]) if (key(x) && !keys.has(key(x)) && !stays(x)) x.remove();
   let cur = a.firstChild;
   for (const nb of [...b.childNodes]) {
-    while (cur && own(cur)) cur = cur.nextSibling;
+    while (cur && stays(cur)) cur = cur.nextSibling;
     const k = key(nb);
     let match = null;
     if (k) {
       for (let x = cur; x; x = x.nextSibling) if (key(x) === k) { match = x; break; }
     } else if (cur && !key(cur) && cur.nodeType === nb.nodeType && cur.nodeName === nb.nodeName) match = cur;
     if (match) {
-      if (match !== cur) a.insertBefore(match, cur);
+      if (match !== cur) place(a, match, cur);
       patchNode(match, nb);
       cur = match.nextSibling;
     } else {
@@ -79,7 +105,7 @@ function patchChildren(a, b) {
   }
   while (cur) {
     const next = cur.nextSibling;
-    if (!own(cur)) cur.remove();
+    if (!stays(cur)) cur.remove();
     cur = next;
   }
 }

@@ -205,7 +205,8 @@ function typeOver(spot, value, save) {
     if (over) return;
     over = true;
     const v = input.value.trim();
-    input.replaceWith(spot);
+    input.remove();
+    spot.style.display = '';
     if (keep && v && v !== value) {
       spot.textContent = v;
       save(v)?.then?.((ok) => ok || (spot.textContent = value));
@@ -220,7 +221,11 @@ function typeOver(spot, value, save) {
   });
   input.addEventListener('click', (e) => (e.preventDefault(), e.stopPropagation()));
   input.addEventListener('blur', () => end(true));
-  spot.replaceWith(input);
+  // The name stays under the box, out of sight, for live updates to patch; the box is the page's own.
+  // Swapped for the box, the next update put the name back and took the box, saving a half-typed name.
+  input.dataset.own = '';
+  spot.style.display = 'none';
+  spot.after(input);
   input.focus();
   input.select();
 }

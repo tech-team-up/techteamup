@@ -2221,6 +2221,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       // An answer to an open question is saved at once, not after Whisper types up a voice note
       // sent with it (the card sat on the question for the 20s that took, the note gone).
       const asking = !!(task && task.status === 'needs_you' && openSet(db, task.id));
+      // A message begun before the questions came: it reaches the task as one, never as an answer.
+      const beside = asking && !!req.body.beside;
       // The page's own id for this send: a retry after a dropped connection is the same message.
       const receipt = typeof req.body.receipt === 'string' && /^[\w-]{8,64}$/.test(req.body.receipt) ? `web-${req.body.receipt}` : null;
       // A voice note still being typed up (or an earlier message to the task still waiting for
@@ -2240,7 +2242,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         return res.redirect(303, `/t/${task.ref}`);
       }
       const tap = req.body.tap === true || req.body.tap === 1 || req.body.tap === '1';
-      const r = await tasks.message(req.params.ref, req.body.text, { files: files ? await attachmentsFor(ids, { wait: !asking }) : null, q: req.body.q ?? null, device, receipt, tap, user: req.user || null, bystander: !!task && !ownsOrAdmin(req, task) });
+      const r = await tasks.message(req.params.ref, req.body.text, { files: files ? await attachmentsFor(ids, { wait: !asking || beside }) : null, q: req.body.q ?? null, device, receipt, tap, ...(beside ? { aside: true, via: 'the message box' } : {}), user: req.user || null, bystander: !!task && !ownsOrAdmin(req, task) });
       if (r.answered) console.log(`answer ${r.ref}${req.body.q != null ? ` q${req.body.q}` : ''}${r.repeat ? ' (repeat)' : ''} from ${device || 'unknown device'}: ${String(req.body.text || '').replace(/\s+/g, ' ').slice(0, 60)}`);
       const t = getTask(db, r.ref);
       if (t) tasks.markSeen(t.id);

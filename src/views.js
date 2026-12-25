@@ -1302,7 +1302,7 @@ export function urgentCard(u, nowMs = Date.now(), { dock = false } = {}) {
   const form = u.kind === 'code'
     ? `<div class="u-code"><input${id(`u-in-${u.id}`)} name="answer" type="text" inputmode="${u.numeric === 0 ? 'text' : 'numeric'}" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" enterkeyhint="send" placeholder="Code" maxlength="40" required aria-label="${esc(u.question)}"><button class="btn primary">Send</button></div><button class="btn link u-cant" name="answer" value="Can't now" formnovalidate>Can't now</button>`
     : `<div class="u-opts">${options.filter((o) => o !== "Can't now").map((o, i) => `<button class="btn ${i === 0 ? 'primary' : 'secondary'}" name="answer" value="${esc(o)}">${esc(o)}</button>`).join('')}</div><button class="btn link u-cant" name="answer" value="Can't now">Can't now</button>`;
-  return `<article class="ucard${low}"${id(`u-${u.id}`)} data-urgent="${u.id}" data-expires="${u.expires_at}" role="alert">
+  return `<article class="ucard${low}"${id(`u-${u.id}`)} data-key="urgent-${u.id}" data-urgent="${u.id}" data-expires="${u.expires_at}" role="alert">
   <p class="u-head"><span class="u-kind">${I.alert}<span>${head}</span></span><span class="u-left"><time data-keep data-expires="${u.expires_at}">${urgentLeft(u.expires_at, nowMs)}</time> left</span></p>
   <p class="u-q">${esc(u.question)}</p>
   ${meta ? `<p class="u-meta">${meta}</p>` : ''}
@@ -1310,7 +1310,7 @@ export function urgentCard(u, nowMs = Date.now(), { dock = false } = {}) {
 </article>`;
 }
 // The dock copy (over pages where the inbox column is not on screen) carries no element ids.
-export const urgentHtml = (list = [], nowMs = Date.now(), { dock = false } = {}) => (list.length ? `<section class="urgent" aria-label="Needs you now">${list.map((u) => urgentCard(u, nowMs, { dock })).join('')}</section>` : '');
+export const urgentHtml = (list = [], nowMs = Date.now(), { dock = false } = {}) => (list.length ? `<section class="urgent" data-key="urgent" aria-label="Needs you now">${list.map((u) => urgentCard(u, nowMs, { dock })).join('')}</section>` : '');
 
 export function inboxHtml({ tabsShown = INBOX_TABS, asks = '', askCount = 0, urgent = [], groups, counts, unread = 0, tab = 'needs_you', optionsOf, nowOf, placeOf = () => null, lineRoutines = [], lineTasks = [], selected = '', active = [], routines = 0, upcoming = [], parked = [], runs = null, shared = null, nowMs = Date.now(), placed = false }) {
   // shared: an object the caller keeps with this data and hands in again for the next page that shows

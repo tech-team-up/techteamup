@@ -484,7 +484,8 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 .u-cant { min-height: 44px; margin: 2px 0 -12px; padding-left: 0; padding-right: 0; border: 0; background: none; color: var(--link); font-size: 14px; font-weight: 600; }
 .u-opts { display: flex; flex-wrap: wrap; gap: 10px; }
 .u-opts .btn { flex: 1 1 0; min-height: 44px; }
-.ucard.gone { opacity: 0.55; }
+/* Over: all of it fades but the line that says so. */
+.ucard.gone > :not(form), .ucard.gone form > :not(.u-err) { opacity: 0.55; }
 .u-err { margin: 8px 0 0; color: var(--coral-ink); font-size: 14px; }
 .urgent-dock { position: fixed; z-index: 60; left: 8px; right: 8px; top: max(8px, env(safe-area-inset-top)); }
 .urgent-dock:empty, .urgent-dock:not(:has(.ucard)) { display: none; }
@@ -1268,13 +1269,14 @@ body.viewing .fbt-tab { display: none !important; }
 .task:has(> .task-top .qreply):has(> .qrun:not([hidden])) > .task-top { max-height: calc(100% - 58px); }
 .task:has(> .task-top .qreply) > .qrun { order: 10; position: relative; z-index: 7; border-bottom: 0; border-top: 1px solid var(--line); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
 .task:has(> .task-top .qreply) > .task-scroll, .task:has(> .task-top .qreply) > .jump-wrap { opacity: 0.25; pointer-events: none; user-select: none; }
-.task:has(> .task-top .qreply) > .composer { display: none; }
-/* Something was asked from the Ask box while the questions were up: the panel keeps its place at the
-   top and the conversation shows under it, where the reply comes. */
+/* Unless it was in use when they arrived (.writing, public/task.js): it stays until it is sent or left empty. */
+.task:not(.writing):has(> .task-top .qreply) > .composer { display: none; }
+/* Something was asked from the Ask box while the questions were up, or a message was being written as they
+   arrived: the panel keeps its place at the top and the conversation shows under it. */
 @media (min-width: 1100px) {
-  .task:has(> .task-top > .decide-box[data-aside] .qreply) > .task-top { position: relative; flex: 0 1 auto; min-height: 0; max-height: 74%; box-shadow: none; }
-  .task:has(> .task-top > .decide-box[data-aside] .qreply) > .task-top .decide-card .context:not(.all) .ctx-body { -webkit-line-clamp: 2; line-clamp: 2; }
-  .task:has(> .task-top > .decide-box[data-aside] .qreply) > .task-scroll, .task:has(> .task-top > .decide-box[data-aside] .qreply) > .jump-wrap { opacity: 1; pointer-events: auto; user-select: auto; }
+  .task:has(> .task-top > .decide-box[data-aside] .qreply) > .task-top, .task.writing:has(> .task-top .qreply) > .task-top { position: relative; flex: 0 1 auto; min-height: 0; max-height: 74%; box-shadow: none; }
+  .task:has(> .task-top > .decide-box[data-aside] .qreply) > .task-top .decide-card .context:not(.all) .ctx-body, .task.writing:has(> .task-top .qreply) > .task-top .decide-card .context:not(.all) .ctx-body { -webkit-line-clamp: 2; line-clamp: 2; }
+  .task:has(> .task-top > .decide-box[data-aside] .qreply) > :is(.task-scroll, .jump-wrap), .task.writing:has(> .task-top .qreply) > :is(.task-scroll, .jump-wrap) { opacity: 1; pointer-events: auto; user-select: auto; }
 }
 .qreply { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .qreply-l { flex-basis: 100%; color: var(--ink-2); font-size: 13.5px; font-weight: 650; }

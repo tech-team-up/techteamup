@@ -695,6 +695,7 @@ async function refreshLive() {
       holder.__html = d.list;
       holder.__v = d.v || null;
       holdRows(holder, () => morph(holder, d.list));
+      endHeld(holder, d.list);
       tickProgress();
       // A tab chosen while this refresh was on its way wins over the tab it was rendered for.
       if (chosenTab) showTab(chosenTab);
@@ -1090,6 +1091,7 @@ async function refreshUrgent() {
       if (html !== dock.__html) {
         dock.__html = html;
         morph(dock, html);
+        endHeld(dock, html);
         tickUrgent();
       }
     }
@@ -1123,6 +1125,37 @@ function showArrived() {
     first.scrollIntoView({ block: 'start' });
   }
 }
+// A request whose box is being typed in stays until they leave it, with what they typed, though its time
+// runs out or it is dealt with elsewhere: switching the box off or taking it away closed a phone's
+// keyboard mid-code with nothing said. The card says it is over, and goes when they leave the box.
+const inCard = (c) => c.contains(document.activeElement) && document.activeElement.matches('input');
+function endCard(card, why) {
+  card.classList.add('gone');
+  const using = inCard(card);
+  card.querySelectorAll('button, input').forEach((x) => (x.disabled = !(using && x === document.activeElement)));
+  const err = using && card.querySelector('.u-err');
+  if (!err) return;
+  err.textContent = why;
+  err.hidden = false;
+}
+// After a refresh: the held cards the server no longer lists.
+function endHeld(holder, html) {
+  for (const c of holder.querySelectorAll('.ucard[data-hold]:not(.gone)')) if (!html.includes(`data-urgent="${c.dataset.urgent}"`)) endCard(c, "This isn't needed any more, so it can't be sent.");
+}
+document.addEventListener('focusin', (e) => e.target.matches?.('.ucard input') && (e.target.closest('.ucard').dataset.hold = ''));
+document.addEventListener('focusout', (e) => {
+  const card = e.target.closest?.('.ucard[data-hold]');
+  if (!card) return;
+  setTimeout(() => {
+    // Leaving the app keeps the box the page's own active one: it is still theirs when they are back.
+    if (inCard(card)) return;
+    delete card.dataset.hold;
+    if (!card.classList.contains('gone')) return;
+    const list = card.closest('section.urgent');
+    card.remove();
+    if (list && !list.childElementCount) list.remove();
+  }, 0);
+});
 function tickUrgent() {
   showArrived();
   const at = Date.now();
@@ -1132,8 +1165,7 @@ function tickUrgent() {
     if (t) t.textContent = urgentLeft(left);
     card.classList.toggle('low', left < 60_000);
     if (left <= 0 && !card.classList.contains('gone')) {
-      card.classList.add('gone');
-      card.querySelectorAll('button, input').forEach((x) => (x.disabled = true));
+      endCard(card, "Time ran out before this was sent. If it's still needed, a new request will show here.");
       setTimeout(() => {
         refreshInbox();
         refreshUrgent();
