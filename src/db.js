@@ -1264,29 +1264,40 @@ export function needsCounts(db, user = viewer()) {
 // With the task's standing approvals (grants.js), so the task page can show them.
 const withGrants = (db, t) => (t ? Object.assign(t, { grants: activeGrants(db, t.id) }) : t);
 
-// What a search looks in (task_list query, the Find page): ref, title, summary and brief, kept in
-// a trigram index by triggers. It finds any piece of text of SEARCH_MIN or more
+// What a task_list query looks in: ref, title, summary and brief, kept in two indexes by triggers.
+// tasks_text, a trigram index, finds any piece of text of SEARCH_PART or more
 // characters in any case, as LIKE '%text%' did, without reading the tasks: LIKE had to read every
 // task's brief, the whole 20 MB tasks table (21 MB from disk when the host had dropped it), so one
 // agent's search that matched nothing froze the app for 24 s on a busy disk.
-export const SEARCH_MIN = 3;
-export const SEARCH_SHORT = `Search text needs at least ${SEARCH_MIN} characters. Nothing was listed: send a longer query, or leave query out and filter by tags, project or status.`;
+// tasks_words, a word index, finds two-character words (QA, T2, HR), which trigrams can't hold: as
+// whole words only, since a piece that short is in half of all text ("hr" in "through").
+const SEARCH_PART = 3;
+export const SEARCH_RULE = '3 or more characters match any piece of the text; 2 letters or digits (QA, T2) match only as a whole word; 1 is refused';
+export const SEARCH_SHORT = `That search text is too short to look up: ${SEARCH_RULE}. Nothing was listed, which does not mean there is no such task: send a longer query, or leave query out and filter by tags, project or status.`;
+// Scripts written without spaces between words: a word index can't pick two characters out of them.
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const isShortWord = (q) => /^[\p{L}\p{N}]{2}$/u.test(q) && !UNSPACED.test(q);
+
 function setupTaskText(db) {
-  const had = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'tasks_text'").get();
-  db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS tasks_text USING fts5(ref, title, summary, brief, content='tasks', content_rowid='id', tokenize='trigram');
-    CREATE TRIGGER IF NOT EXISTS tasks_text_ai AFTER INSERT ON tasks BEGIN
-      INSERT INTO tasks_text(rowid, ref, title, summary, brief) VALUES (new.id, new.ref, new.title, new.summary, new.brief);
-    END;
-    CREATE TRIGGER IF NOT EXISTS tasks_text_ad AFTER DELETE ON tasks BEGIN
-      INSERT INTO tasks_text(tasks_text, rowid, ref, title, summary, brief) VALUES ('delete', old.id, old.ref, old.title, old.summary, old.brief);
-    END;
-    CREATE TRIGGER IF NOT EXISTS tasks_text_au AFTER UPDATE OF ref, title, summary, brief ON tasks BEGIN
-      INSERT INTO tasks_text(tasks_text, rowid, ref, title, summary, brief) VALUES ('delete', old.id, old.ref, old.title, old.summary, old.brief);
-      INSERT INTO tasks_text(rowid, ref, title, summary, brief) VALUES (new.id, new.ref, new.title, new.summary, new.brief);
-    END;`);
-  // Tasks from before the index (once, about 5 s on the live data).
-  if (!had) db.exec("INSERT INTO tasks_text(tasks_text) VALUES ('rebuild')");
+  taskTextIndex(db, 'tasks_text', "tokenize='trigram'"); // first fill about 5 s on the live data
+  taskTextIndex(db, 'tasks_words', "tokenize='unicode61 remove_diacritics 2', detail='none'"); // half a second
 }
+// Made and filled in one go: an index left empty by a stop in between would never be filled.
+const taskTextIndex = (db, name, options) => db.transaction(() => {
+  const had = db.prepare('SELECT 1 FROM sqlite_master WHERE name = ?').get(name);
+  db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS ${name} USING fts5(ref, title, summary, brief, content='tasks', content_rowid='id', ${options});
+    CREATE TRIGGER IF NOT EXISTS ${name}_ai AFTER INSERT ON tasks BEGIN
+      INSERT INTO ${name}(rowid, ref, title, summary, brief) VALUES (new.id, new.ref, new.title, new.summary, new.brief);
+    END;
+    CREATE TRIGGER IF NOT EXISTS ${name}_ad AFTER DELETE ON tasks BEGIN
+      INSERT INTO ${name}(${name}, rowid, ref, title, summary, brief) VALUES ('delete', old.id, old.ref, old.title, old.summary, old.brief);
+    END;
+    CREATE TRIGGER IF NOT EXISTS ${name}_au AFTER UPDATE OF ref, title, summary, brief ON tasks BEGIN
+      INSERT INTO ${name}(${name}, rowid, ref, title, summary, brief) VALUES ('delete', old.id, old.ref, old.title, old.summary, old.brief);
+      INSERT INTO ${name}(rowid, ref, title, summary, brief) VALUES (new.id, new.ref, new.title, new.summary, new.brief);
+    END;`);
+  if (!had) db.exec(`INSERT INTO ${name}(${name}) VALUES ('rebuild')`);
+})();
 
 export function getTask(db, ref) {
   const r = String(ref || '').trim();
@@ -1402,7 +1413,8 @@ export function taskIds(db, { tags = [], brand, project, status, query, typeId, 
   const wanted = filterTags(db, [...(Array.isArray(tags) ? tags : [tags]), brand].filter(Boolean));
   if (!wanted) return [];
   const q = query == null ? '' : String(query).trim();
-  if (q && [...q].length < SEARCH_MIN) throw new Error(SEARCH_SHORT);
+  const short = [...q].length < SEARCH_PART;
+  if (q && short && !isShortWord(q)) throw new Error(SEARCH_SHORT);
   if (project) {
     const p = findProject(db, project);
     if (!p) return [];
@@ -1433,7 +1445,8 @@ export function taskIds(db, { tags = [], brand, project, status, query, typeId, 
     if (snoozed && !status) where.push(`t.status IN (${STATUSES.filter((s) => s !== 'done').map((s) => `'${s}'`).join(', ')})`);
   }
   if (q) {
-    where.push('t.id IN (SELECT rowid FROM tasks_text WHERE tasks_text MATCH ?)');
+    const index = short ? 'tasks_words' : 'tasks_text';
+    where.push(`t.id IN (SELECT rowid FROM ${index} WHERE ${index} MATCH ?)`);
     args.push(`"${q.replace(/"/g, '""')}"`);
   }
   // First the tasks to show, newest first, from the indexes: the walk tests each task's
