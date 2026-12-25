@@ -14,9 +14,18 @@ const reveal = (row) => {
   const b = tab.getBoundingClientRect();
   row.scrollLeft += b.left + b.width / 2 - (a.left + a.width / 2);
 };
+// A row that has gone onto two rows stays there while it is the same width with the same number of
+// tabs: a count losing a digit or the unread dot going must not flip it back and forth.
+const wrapped = new WeakMap(); // row -> the width and number of tabs it wrapped at
 const fit = (row) => {
-  delete row.dataset.fit; // measure the one-row layout
-  if (row.scrollWidth > row.clientWidth + 1) row.dataset.fit = 'wrap';
+  const at = `${row.clientWidth}/${row.childElementCount}`;
+  if (row.dataset.fit !== 'wrap' || wrapped.get(row) !== at) {
+    delete row.dataset.fit; // measure the one-row layout
+    if (row.scrollWidth > row.clientWidth + 1) {
+      row.dataset.fit = 'wrap';
+      wrapped.set(row, at);
+    }
+  }
   reveal(row);
 };
 
@@ -46,6 +55,11 @@ export function initTabsFit() {
   };
   watch();
   fitAll();
+  // Measured again once the app's own font is in: the stand-in font can be wider.
+  document.fonts?.ready.then(() => {
+    for (const row of document.querySelectorAll('.tabs-fit > .tabs')) wrapped.delete(row);
+    fitAll();
+  });
   // Live refreshes redraw the inbox (new counts, a new row): watch any new row and re-check.
   new MutationObserver((records) => {
     if (records.some((r) => (r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest('.tabs-fit') || [...r.addedNodes].some((n) => n.nodeType === 1 && (n.matches('.tabs-fit') || n.querySelector('.tabs-fit'))))) {

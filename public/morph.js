@@ -1,7 +1,8 @@
 // Live updates patch the page in place instead of rebuilding it: only what changed is
 // touched, so the owner's place is kept. Scroll positions (page, list, thread, any long
 // box), focus, open sections, expanded steps and typed text all stay as they were.
-// Anything else the page puts on a server-drawn part (a class not in OWN_CLASSES, changed words) is wiped
+// Anything else the page puts on a server-drawn part (a class not in OWN_CLASSES, an attribute not in OWN_ATTRS,
+// changed words) is wiped
 // by the next patch: remember it by the item id and put it back after each redraw (keepSure in later.js).
 
 // Classes the page adds itself (selected row, expanded steps, the fade on a long box).
@@ -10,9 +11,11 @@
 // bar and state off the screen while the microphone ran on.
 // acting: a decision form whose tap is on its way: it keeps the state the page gave it
 // (buttons off) until the answer is back, so a refresh can't hand the same buttons back meanwhile.
-const OWN_CLASSES = ['sel', 'all', 'up', 'more', 'long', 'can-send', 'has-files', 'dropping', 'sending', 'recording', 'has-mic', 'uploading', 'acting', 'resizing'];
+// more-below: a card's "More to read" hint, measured on the page (moreBelow in app.js).
+const OWN_CLASSES = ['more-below', 'sel', 'all', 'up', 'more', 'long', 'can-send', 'has-files', 'dropping', 'sending', 'recording', 'has-mic', 'uploading', 'acting', 'resizing'];
 // Attributes the page adds itself (the server never sends inline styles; the page sizes decision boxes).
-const OWN_ATTRS = ['data-fade', 'style', 'aria-expanded'];
+// data-fit: the status tabs on two rows (tabsfit.js). Wiped, the row went back to one that scrolls until a count changed.
+const OWN_ATTRS = ['data-fit', 'data-fade', 'style', 'aria-expanded'];
 
 // Task rows and cards are matched by their task, so a row that moves keeps its node.
 const key = (n) => (n.nodeType === 1 && n.dataset.task ? `${n.tagName}:${n.dataset.task}:${n.hasAttribute('data-reply')}` : n.nodeType === 1 && n.id ? `#${n.id}` : null);
