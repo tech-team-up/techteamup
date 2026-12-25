@@ -21,6 +21,10 @@ export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 export const WHAT_MAX = 4000;
 const HOUR = 3600_000;
+// A start this much after its time is late, and its turn is told so. Sooner is only the look every few seconds.
+const LATE_MS = 2 * 60_000;
+// A one-off that could not start has no next time of its own, so it is tried again this much later.
+const RETRY_MS = 30 * 60_000;
 const bad = (message, status = 400) => Object.assign(new Error(message), { status, answer: status === 403 });
 
 export function setupRepeats(db) {
@@ -37,12 +41,14 @@ export function setupRepeats(db) {
     sent_at INTEGER,
     last_at INTEGER,
     skipped TEXT NOT NULL DEFAULT '',
+    held TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS repeats_task ON repeats(task_id, status);
   -- Tasks a turn started by the timetable made: nobody has asked for anything on them until a person writes there.
   CREATE TABLE IF NOT EXISTS repeat_tasks (task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE);
   CREATE INDEX IF NOT EXISTS repeats_user ON repeats(user_id);`);
+  if (!db.prepare('PRAGMA table_info(repeats)').all().some((c) => c.name === 'held')) db.exec("ALTER TABLE repeats ADD COLUMN held TEXT NOT NULL DEFAULT ''");
 }
 
 // --- When ------------------------------------------------------------------------------------------
@@ -160,7 +166,7 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
   const view = (r) => ({
     id: r.id, what: r.what, rule: rule(r), when: ruleWords(rule(r)), status: r.status, why: r.why, skipped: r.skipped,
     next: r.status === 'on' ? r.next_at : null, next_words: r.status === 'on' && r.next_at ? ukWhen(r.next_at, now()) : '',
-    due: r.status === 'on' && r.due_at != null, last_words: r.last_at ? ukWhen(r.last_at, now()) : '', user_id: r.user_id, who: label(r.user_id),
+    due: r.status === 'on' && r.due_at != null, due_words: r.status === 'on' && r.due_at != null ? ukWhen(r.due_at, now()) : '', held: r.status === 'on' && r.due_at != null ? r.held : '', last_words: r.last_at ? ukWhen(r.last_at, now()) : '', user_id: r.user_id, who: label(r.user_id),
   });
   const forTask = (taskId) => (on ? db.prepare("SELECT * FROM repeats WHERE task_id = ? AND status != 'done' ORDER BY id").all(taskId).map(view) : []);
 
@@ -195,13 +201,13 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
     const block = repeatBlock(db, task, userId);
     if (block) throw bad(`It can't be changed: ${block.why}.`, 403);
     const next = when.every == null ? rule(r) : ruleOf(when, now());
-    set(r.id, { what: what == null ? r.what : words(what), rule: JSON.stringify(next), ...(when.every == null ? {} : { next_at: nextAfter(next, now()), due_at: null }) });
+    set(r.id, { what: what == null ? r.what : words(what), rule: JSON.stringify(next), ...(when.every == null ? {} : { next_at: nextAfter(next, now()), due_at: null, held: '' }) });
     changed(r);
     return view(row(r.id));
   }
   function stop(task, id, why) {
     const r = mine(task, id);
-    set(r.id, { status: 'stopped', why, due_at: null, next_at: null });
+    set(r.id, { status: 'stopped', why, due_at: null, next_at: null, held: '' });
     changed(r);
     return view(row(r.id));
   }
@@ -211,7 +217,7 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
     if (block) throw bad(`It can't start again: ${block.why}.`, 403);
     const at = nextAfter(rule(r), now());
     if (at == null) throw bad('Its time has passed. Change the date first.');
-    set(r.id, { status: 'on', why: '', skipped: '', user_id: userId ?? null, next_at: at, due_at: null, sent_at: null });
+    set(r.id, { status: 'on', why: '', skipped: '', held: '', user_id: userId ?? null, next_at: at, due_at: null, sent_at: null });
     changed(r);
     return view(row(r.id));
   }
@@ -226,11 +232,16 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
   }
 
   // --- Running -----------------------------------------------------------------------------------
-  const inputOf = (r, t) => `[TechTeamUp] Repeating job ${r.id} (${ruleWords(rule(r))}). ${label(r.user_id) || 'The task\'s owner'} set this up earlier and TechTeamUp has started it now; nobody has just written, so it is not a yes to anything and answers no question. Do it afresh with today's information, whatever the last run found:
+  // A question its owner hasn't answered never holds the job up: the turn works beside it and leaves it alone.
+  const late = (r) => (now() - r.due_at >= LATE_MS ? ` Late: it was due ${ukWhen(r.due_at, now())} and waited because ${r.held || 'TechTeamUp was not running'}. Check it is still worth doing now, and say in the summary that it ran late.` : '');
+  const after = (t) => (t.status === 'needs_you'
+    ? `The task has a question ${label(ownerIdOf(db, t)) || 'its owner'} hasn't answered ("${t.needs}"), and it stays open exactly as it is: don't act on it or on any answer to it you expect, and leave out whatever depends on it. When this run is done, put what it found or did in the summary (task_update with ref and summary only) and in your reply. If this run needs a decision too, put the card up again with the open question and yours together.`
+    : `When this run is done, send ${t.ref} for review with what this run found or did (notify false when there is nothing worth telling anyone), unless other work on the task is still to finish: then leave its status and put it in the summary.`);
+  const inputOf = (r, t) => `[TechTeamUp] Repeating job ${r.id} (${ruleWords(rule(r))}).${late(r)} ${label(r.user_id) || 'The task\'s owner'} set this up earlier and TechTeamUp has started it now; nobody has just written, so it is not a yes to anything and answers no question. Do it afresh with today's information, whatever the last run found:
 
 ${r.what}
 
-It is already on the timetable: don't set it up again. When this run is done, send ${t.ref} for review with what this run found or did (notify false when there is nothing worth telling anyone); it runs again by itself, also once that is approved.`;
+It is already on the timetable: don't set it up again. ${after(t)}${rule(r).every === 'once' ? '' : ' It runs again by itself, also once the task is approved.'}`;
 
   // Asked by the task service in the moment before a turn starts, after any wait in line.
   function stopsStart(input) {
@@ -247,13 +258,25 @@ It is already on the timetable: don't set it up again. When this run is done, se
     if (r && r.status !== 'stopped') set(id, { due_at: now(), status: 'on' });
     return !!id;
   }
+  // Its turn was refused, so trying again at once can't help: it says so on the task, and goes again at its
+  // next time (a one-off a little later). It never just disappears.
+  function failed(input, why) {
+    const r = row(jobOfInput(input));
+    if (!r || r.status === 'stopped') return;
+    const t = getTaskById(db, r.task_id);
+    const line = `Couldn't start ${ukWhen(now(), now())}: ${why}`;
+    log.error?.(`repeating job ${r.id} on ${t?.ref} didn't start: ${why}`);
+    if (t && !r.skipped) tasks.tellOwner(t, `A repeating job couldn't start: ${why}`);
+    set(r.id, { status: 'on', due_at: null, sent_at: null, held: '', skipped: line, next_at: r.next_at ?? now() + RETRY_MS });
+    changed(r);
+  }
   const isDue = (taskId) => !!db.prepare("SELECT 1 FROM repeats WHERE task_id = ? AND status = 'on' AND due_at IS NOT NULL").get(taskId);
 
   // Its person lost the access they set it up with. The job stops for good, and if one of its turns is what
   // the task is doing now, that stops too: whoever has the task now never carries it on without knowing.
   function lose(r, block) {
     const t = getTaskById(db, r.task_id);
-    set(r.id, { status: 'stopped', why: block.why, due_at: null, next_at: null, sent_at: null });
+    set(r.id, { status: 'stopped', why: block.why, due_at: null, next_at: null, sent_at: null, held: '' });
     log.log?.(`repeating job ${r.id} on ${t?.ref} stopped: ${block.why}`);
     if (!t) return;
     const last = db.prepare("SELECT kind FROM task_runs WHERE task_id = ? AND kind IN ('start', 'message', 'repeat') ORDER BY created_at DESC, rowid DESC LIMIT 1").get(t.id);
@@ -270,16 +293,27 @@ It is already on the timetable: don't set it up again. When this run is done, se
     if (r.sent_at == null || going.has(r.task_id)) return;
     const ran = db.prepare("SELECT MAX(created_at) AS at FROM task_runs WHERE task_id = ? AND kind IN ('repeat', 'continue') AND created_at >= ?").get(r.task_id, r.sent_at).at;
     if (ran) {
-      set(r.id, { sent_at: null, last_at: ran, skipped: '', ...(r.next_at == null && r.due_at == null ? { status: 'done' } : {}) });
+      set(r.id, { sent_at: null, last_at: ran, skipped: '', held: '', ...(r.next_at == null && r.due_at == null ? { status: 'done' } : {}) });
       return changed(r);
     }
     const t = getTaskById(db, r.task_id);
     if (/"kind":"repeat"/.test(t?.turn_pending || '')) return; // start-up is starting it again
     set(r.id, { sent_at: null, due_at: r.due_at ?? r.sent_at });
   }
-  // Nothing of the task's is going or waiting on a person.
-  const helpers = (id) => !!db.prepare("SELECT 1 FROM workers WHERE task_id = ? AND kind != 'cron_job' AND status = 'running' LIMIT 1").get(id);
-  const free = (t) => !tasks.onHold() && !helpers(t.id) && t.status !== 'needs_you' && !t.sorting && !t.start_pending && !t.turn_pending && !t.ai_wait && !tasks.activeRun(t.id) && !tasks.queuedFor(t.id).length && !going.has(t.id);
+  // Helpers its own last run started: a job never starts on top of itself. Other work's helpers don't hold it.
+  const ownHelpers = (r) => db.prepare("SELECT created_at FROM workers WHERE task_id = ? AND kind != 'cron_job' AND status = 'running'").all(r.task_id)
+    .some((w) => jobOfInput(db.prepare("SELECT input FROM task_runs WHERE task_id = ? AND kind IN ('start', 'message', 'repeat') AND created_at <= ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(r.task_id, w.created_at)?.input) === r.id);
+  // Why a due job can't start now, in words for the task page, the agent and the log; '' when it can.
+  function heldBy(r, t, away) {
+    if (away) return 'the task is put away';
+    if (isPaused(t)) return 'the task is paused';
+    if (tasks.onHold()) return 'all work is on hold';
+    if (t.ai_wait) return 'there is no AI account to work with';
+    if (t.sorting || t.start_pending || t.turn_pending || tasks.activeRun(t.id) || going.has(t.id)) return 'another turn of the task was going';
+    if (tasks.queuedFor(t.id).length) return 'a message on the task goes first';
+    if (ownHelpers(r)) return 'its last run was still going';
+    return '';
+  }
 
   function look(r) {
     const t = getTaskById(db, r.task_id);
@@ -296,12 +330,18 @@ It is already on the timetable: don't set it up again. When this run is done, se
     if (r.due_at == null || r.sent_at != null) return;
     // Put away or on hold: this time is missed, and the timetable goes on. (A one-off waits.)
     const away = t.deleted_at || db.prepare('SELECT archived_at FROM brands WHERE id = ?').get(t.brand_id)?.archived_at;
-    if (away || isPaused(t)) {
-      if (r.next_at == null) return;
-      set(r.id, { due_at: null, skipped: `Missed ${ukWhen(r.due_at, at)}: the task was ${away ? 'put away' : 'paused'}` });
+    const held = heldBy(r, t, away);
+    if ((away || isPaused(t)) && r.next_at != null) {
+      set(r.id, { due_at: null, held: '', skipped: `Missed ${ukWhen(r.due_at, at)}: the task was ${away ? 'put away' : 'paused'}` });
       return changed(r);
     }
-    if (!free(t)) return; // it goes when the task is free again: once, however many times came round
+    // It goes as soon as that is over: once, however many times came round. Until then the task says why.
+    if (held) {
+      if (held === r.held) return;
+      set(r.id, { held });
+      log.log?.(`repeating job ${r.id} on ${t.ref} is due (${ukWhen(r.due_at, at)}) and waits: ${held}`);
+      return changed(r);
+    }
     going.add(t.id);
     const due = r.due_at;
     tasks
@@ -330,7 +370,7 @@ It is already on the timetable: don't set it up again. When this run is done, se
     }
   }
 
-  if (on) tasks.repeatsBy({ stopsStart, again, isDue });
+  if (on) tasks.repeatsBy({ stopsStart, again, failed, isDue });
   let timer = null;
   return {
     on, add, edit, stop, start, runNow, tick, forTask, stopsStart,

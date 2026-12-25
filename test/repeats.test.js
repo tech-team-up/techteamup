@@ -57,7 +57,8 @@ async function start(t, { on = true } = {}) {
     for (const x of teams) T.setPeople(db, team[x], [...T.peopleIn(db, team[x]), who[k]], 1);
   }
   const clock = { at: Date.now() };
-  const repeats = createRepeats({ db, tasks, on, log: quiet, now: () => clock.at });
+  const lines = [];
+  const repeats = createRepeats({ db, tasks, on, log: { ...quiet, log: (l) => lines.push(l) }, now: () => clock.at });
   const auth = createAuth({ db, log: quiet, delayMs: 1, bearer: 'account' });
   const app = createApp({ db, tasks, repeats, adapter, auth, mcpToken: 'account', urgentToken: 'u', log: quiet });
   const server = await new Promise((r) => {
@@ -113,7 +114,7 @@ async function start(t, { on = true } = {}) {
     return { ...x, job: r.repeats[0].id };
   };
   const one = (id) => db.prepare('SELECT * FROM repeats WHERE id = ?').get(id);
-  return { ...ctx, repeats, team, who, clock, call, as, task, last, key, end, pass, daily, one, base };
+  return { ...ctx, repeats, lines, team, who, clock, call, as, task, last, key, end, pass, daily, one, base };
 }
 const HOUR = 61 * MIN;
 
@@ -146,7 +147,7 @@ test('a job asked for in a task runs there as an ordinary turn, with its person\
   await c.end(x.id);
   await c.pass(1000);
   assert.equal(c.adapter.runs.length, n + 2);
-  assert.equal(appNudge(run.input), 'Repeating job started: every hour', 'one quiet line on the page');
+  assert.match(appNudge(run.input), /^Repeating job started( late)?: every hour/, 'one quiet line on the page');
 });
 
 test('a run on the timetable reaches no more than the person who set it up', async (t) => {
@@ -296,36 +297,137 @@ test('only the task\'s owner has jobs on it: not a colleague, a company owner, a
   assert.doesNotMatch((await c.as('owner', '/')).text, new RegExp(p.ref));
 });
 
-test('it waits for an answer, is never one, and a paused or put away task misses its times', async (t) => {
+test('it runs on time beside an open question, is never its answer, and a paused or put away task misses its times', async (t) => {
   const c = await start(t);
   const x = await c.daily();
   await c.tasks.message(x.ref, 'More', { user: { id: c.who.fin } });
   await until(() => c.adapter.runs.length === 2);
   await c.end(x.id, { status: 'needs_you', needs: 'Pay this bill?', context: 'c', action: 'Pay it' });
   const n = c.adapter.runs.length;
+  const card = () => { const k = getTask(c.db, x.ref); return [k.status, k.needs, k.context, k.action]; };
+  const was = card();
   await c.pass(HOUR);
-  await c.pass(HOUR);
-  assert.equal(c.adapter.runs.length, n);
-  assert.equal(getTask(c.db, x.ref).status, 'needs_you');
-  assert.match((await c.as('fin', `/t/${x.ref}`)).text, /Runs once this task has your answer/);
+  assert.equal(c.adapter.runs.length, n + 1, 'the question does not hold it up');
+  assert.match(c.last().input, /Repeating job[\s\S]*Quokka report[\s\S]*hasn't answered \("Pay this bill\?"\)[\s\S]*summary only/);
+  assert.deepEqual(card(), was);
+  // Its turn can say what it did, and can't take the question down.
+  const no = await c.call('task_update', { run: c.key(), ref: x.ref, status: 'review', result: 'r', purpose: 'p', next_step: 'nothing' });
+  assert.match(no.refused, /still has a question/);
+  assert.equal(no.fault, undefined);
+  assert.equal((await c.call('task_update', { run: c.key(), ref: x.ref, summary: 'Quokkas counted' })).summary, 'Quokkas counted');
+  await c.end(x.id, null);
+  assert.deepEqual(card(), was);
   assert.equal(c.db.prepare("SELECT COUNT(*) AS n FROM decisions WHERE outcome != ''").get().n, 0, 'nothing answered it');
+  await c.pass(HOUR);
+  assert.equal(c.adapter.runs.length, n + 2, 'and again at its next time');
+  await c.end(x.id, null);
   await c.tasks.message(x.ref, 'No', { user: { id: c.who.fin } });
-  await until(() => c.adapter.runs.length === n + 1);
+  await until(() => c.adapter.runs.length === n + 3);
   assert.match(c.last().input, /^No\n/);
-  await c.end(x.id);
-  await c.pass(1000);
-  assert.equal(c.adapter.runs.length, n + 2, 'then once');
   await c.end(x.id);
   c.db.prepare("UPDATE tasks SET status = 'working' WHERE id = ?").run(x.id);
   c.tasks.pause(x.ref, {});
   await c.pass(HOUR);
-  assert.equal(c.adapter.runs.filter((r) => /Repeating/.test(r.input)).length, 1);
+  assert.equal(c.adapter.runs.filter((r) => /Repeating/.test(r.input)).length, 2);
   assert.match(c.one(x.job).skipped, /the task was paused/);
   assert.equal(c.one(x.job).due_at, null);
   c.db.prepare('UPDATE tasks SET paused_at = NULL WHERE id = ?').run(x.id);
   c.tasks.remove(x.ref);
   await c.pass(HOUR);
   assert.match(c.one(x.job).skipped, /put away/);
+});
+
+// A one-off on a task of fin's, an hour away, its first turn over.
+async function onceIn(c, o = {}) {
+  const x = await c.task('fin');
+  const at = new Date(c.clock.at + HOUR);
+  const r = await c.call('task_repeat', { run: c.key(), ref: x.ref, what: 'Ring the bank', every: 'once', date: at.toISOString().slice(0, 10), time: at.toISOString().slice(11, 16) });
+  assert.equal(r.repeats?.length, 1, JSON.stringify(r));
+  await c.end(x.id, o);
+  return { ...x, job: r.repeats[0].id };
+}
+const helper = (c, id) => c.db.prepare("INSERT INTO workers (task_id, n, kind, source_id, title, status, started_at, created_at) VALUES (?, (SELECT COALESCE(MAX(n), 0) + 1 FROM workers WHERE task_id = ?), 'hermes_subagent', ?, 'Helper', 'running', ?, ?)").run(id, id, `h${Math.random()}`, Date.now(), Date.now()).lastInsertRowid;
+
+test('a one-off starts on time while its task waits for an answer, and while a helper works on something else', async (t) => {
+  const c = await start(t);
+  const asks = await onceIn(c, { status: 'needs_you', needs: 'Which one?', options: ['A', 'B'] });
+  const busy = await onceIn(c, { status: 'review', result: 'r', purpose: 'p' });
+  c.db.prepare("UPDATE tasks SET status = 'working' WHERE id = ?").run(busy.id);
+  helper(c, busy.id);
+  const n = c.adapter.runs.length;
+  await c.pass(HOUR + MIN);
+  assert.equal(c.adapter.runs.length, n + 2);
+  for (const r of c.adapter.runs.slice(n)) assert.match(r.input, /Repeating job \d+ \(Once[\s\S]*Ring the bank/);
+  assert.deepEqual([getTask(c.db, asks.ref).status, getTask(c.db, asks.ref).needs], ['needs_you', 'Which one?']);
+  for (const x of [asks, busy]) assert.equal(c.one(x.job).status, 'done');
+});
+
+test('a job never starts on top of its own last run\'s helper, and says that is why', async (t) => {
+  const c = await start(t);
+  const x = await c.daily();
+  await c.pass(HOUR);
+  await c.end(x.id);
+  const h = helper(c, x.id);
+  const n = c.adapter.runs.length;
+  await c.pass(HOUR);
+  assert.equal(c.adapter.runs.length, n);
+  assert.equal(c.one(x.job).held, 'its last run was still going');
+  c.db.prepare("UPDATE workers SET status = 'finished' WHERE id = ?").run(h);
+  await c.pass(1000);
+  assert.equal(c.adapter.runs.length, n + 1);
+  assert.equal(c.one(x.job).held, '');
+});
+
+test('a job that can\'t start on time says so to the person, the agent and the log, and its turn is told it is late', async (t) => {
+  const c = await start(t);
+  const x = await onceIn(c, { status: 'review', result: 'r', purpose: 'p' });
+  await c.tasks.message(x.ref, 'A long piece of work', { user: { id: c.who.fin } });
+  await until(() => /A long piece/.test(c.last().input));
+  const n = c.adapter.runs.length;
+  await c.pass(HOUR + MIN);
+  await c.pass(1000);
+  assert.equal(c.adapter.runs.length, n);
+  assert.match((await c.as('fin', `/t/${x.ref}`)).text, /Due [^<]*\d\d:\d\d\. Starts as soon as it can: another turn of the task was going/);
+  const [said] = (await c.call('task_repeat', { run: c.key(), ref: x.ref })).repeats;
+  assert.match(said.due, /\d\d:\d\d/);
+  assert.equal(said.waits_because, 'another turn of the task was going');
+  assert.equal(c.lines.filter((l) => /is due .* and waits: another turn/.test(l)).length, 1, 'once, not on every look');
+  await c.pass(10 * MIN);
+  await c.end(x.id);
+  await c.pass(1000);
+  assert.equal(c.adapter.runs.length, n + 1);
+  assert.match(c.last().input, /Late: it was due .* and waited because another turn of the task was going\. Check it is still worth doing/);
+  assert.match(appNudge(c.last().input), /^Repeating job started late: once, .* \(another turn of the task was going\)$/);
+});
+
+test('a job on a paused task keeps a one-off, with the reason, until the pause ends', async (t) => {
+  const c = await start(t);
+  const x = await onceIn(c, { status: 'waiting', waiting_on: 'Acme', check_at: new Date(Date.now() + 864e5).toISOString(), give_up_at: new Date(Date.now() + 1728e5).toISOString(), owner_action: 'nothing', our_action: 'nothing' });
+  c.db.prepare('UPDATE tasks SET paused_at = ? WHERE id = ?').run(Date.now(), x.id);
+  await c.pass(HOUR + MIN);
+  assert.deepEqual([c.one(x.job).status, c.one(x.job).held], ['on', 'the task is paused']);
+  assert.ok(c.one(x.job).due_at);
+});
+
+test('a start that is refused is said on the task and tried again, never in a tight loop and never over an open question', async (t) => {
+  const c = await start(t);
+  const x = await onceIn(c, { status: 'needs_you', needs: 'Which one?', options: ['A', 'B'] });
+  const good = c.adapter.startRun;
+  let tries = 0;
+  c.adapter.startRun = async () => { tries++; throw Object.assign(new Error('model not found'), { status: 400 }); };
+  await c.pass(HOUR + MIN);
+  await until(() => c.one(x.job).skipped);
+  await c.pass(1000);
+  await c.pass(1000);
+  assert.equal(tries, 1);
+  assert.match(c.one(x.job).skipped, /Couldn't start .*model not found/);
+  assert.equal(getTask(c.db, x.ref).needs, 'Which one?');
+  assert.match((await c.as('fin', `/t/${x.ref}`)).text, /start[^<]*model not found/);
+  c.adapter.startRun = good;
+  const n = c.adapter.runs.length;
+  await c.pass(31 * MIN);
+  assert.equal(c.adapter.runs.length, n + 1);
+  assert.equal(c.one(x.job).status, 'done');
 });
 
 test('its person\'s own message goes first, and the job still runs after it', async (t) => {

@@ -574,7 +574,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
 
   if (repeats?.on) {
     server.registerTool('task_repeat', {
-      description: `Work of a task that is done again and again (every morning, every Monday, every 3 hours), or once at a later time, because its owner asked. TechTeamUp keeps the timetable and starts a turn on the task each time, with the task's own access and approvals; anything that needs a person's yes still asks for it each time. Only what the task's owner asked for. ref alone lists what the task has. New: what, every, and when. Change: id with what is different. End it: id and stop true. In a run it works on that run's own task: for repeating work about something else, start a task for it. Then tell them in plain words when it will next run.`,
+      description: `Work of a task that is done again and again (every morning, every Monday, every 3 hours), or once at a later time, because its owner asked. TechTeamUp keeps the timetable and starts a turn on the task each time, with the task's own access and approvals; anything that needs a person's yes still asks for it each time. Only what the task's owner asked for. It starts on time beside a question they haven't answered and beside helpers on other work; when something does hold it up, the list says since when (due) and why (waits_because). ref alone lists what the task has. New: what, every, and when. Change: id with what is different. End it: id and stop true. In a run it works on that run's own task: for repeating work about something else, start a task for it. Then tell them in plain words when it will next run.`,
       inputSchema: {
         ref: z.string().describe('The task'),
         what: z.string().optional().describe('What to do each time, in full, so it makes sense without the conversation'),
@@ -591,7 +591,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       const t = getTask(db, a.ref);
       if (!t) throw new Error(`No task ${a.ref}.`);
       const { ref, id, stop, ...what } = a;
-      const list = () => ({ ref, repeats: repeats.forTask(t.id).map((r) => ({ id: r.id, what: r.what, when: r.when, status: r.status, ...(r.why ? { why: r.why } : {}), ...(r.next_words ? { next: r.next_words } : {}), ...(r.last_words ? { last: r.last_words } : {}) })) });
+      const list = () => ({ ref, repeats: repeats.forTask(t.id).map((r) => ({ id: r.id, what: r.what, when: r.when, status: r.status, ...(r.why ? { why: r.why } : {}), ...(r.next_words ? { next: r.next_words } : {}), ...(r.due ? { due: r.due_words, ...(r.held ? { waits_because: r.held } : {}) } : {}), ...(r.skipped ? { missed: r.skipped } : {}), ...(r.last_words ? { last: r.last_words } : {}) })) });
       if (id == null && what.what == null && what.every == null) return list();
       noToolRunOnTest(ref);
       const scope = extra?.scope;
