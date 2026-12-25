@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import * as z from 'zod/v4';
 import { names } from './names.js';
 import { HOME_BRAND_RULE, isRoutineSource, NEEDS_MAX, openQuestionRule, OWN_WORKER_RULE, SETTLED_MAX, WAITING_ON_MAX, DONE_EXCEPT_MAX } from './tasks.js';
+import { PARTY_FIRST } from './ownwork.js';
 import { brandAliases, brandTag, defaultBrand, findBrand, findTag, genericName, getTask, listTasks, SEARCH_RULE, normaliseStatus, parseTags, resolveTags, setTags, STATUSES, tagList, tagSet, TYPE_TAGS_SQL, getTaskById } from './db.js';
 import { fromAskBox, inAppChatVia, sameQuestion } from './chatcards.js';
 import { keepPersonSet, personSet } from './personset.js';
@@ -415,7 +416,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       status: status.optional(),
       summary: z.string().optional(),
       check_at: z.string().nullable().optional().describe('With Waiting (required): next useful check time as ISO timestamp including timezone, at or before give_up_at (a later one is set to give_up_at, the last useful check). The in-app review checks then; null clears it. Name who/what is awaited in summary.'),
-      waiting_on: z.string().optional().describe(`With Waiting (required): who or what outside it waits on, one short line of ${WAITING_ON_MAX} characters at most, e.g. "Jordan at Acme Supplies" or "5 publishers (invoices)"; the list of parties and dates goes in summary. Never our own job, run, test or usage limit (refused).`),
+      waiting_on: z.string().optional().describe(`With Waiting (required): who or what outside it waits on, one short line of ${WAITING_ON_MAX} characters at most, e.g. "Jordan at Acme Supplies" or "5 publishers (invoices)"; the list of parties and dates goes in summary. If the line also says what they are to do, ${PARTY_FIRST}. Never our own job, run, test or usage limit (refused).`),
       waiting_since: z.string().optional().describe('With Waiting: when that wait started (ISO with timezone), if earlier than now, e.g. when we first asked them. Never in the future: a later time is taken as now. Kept while the wait goes on.'),
       give_up_at: z.string().optional().describe(`With Waiting (required): when the wait has gone on long enough to come to ${names.owner}, from the real situation (the date they promised, the vendor's stated review time, when someone is back), ISO with timezone. When it passes, the app reviews the task and it comes to ${names.owner} with a recommended next step. A check that finds nothing new keeps it; moving it later needs give_up_reason. A wait resumed after the task was back in Working keeps its last give-up date only when waiting_on is the same party and that date is still ahead; otherwise send it again.`),
       give_up_reason: z.string().optional().describe(`Why give_up_at moves later: ${names.owner}'s say-so, or a new date the outside party itself gave (quote it). Logged on the task.`),
