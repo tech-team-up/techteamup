@@ -225,7 +225,10 @@ export function appNudge(content) {
   // A handover: who handed it, from whom, to which agent (read by position, no backtracking).
   const handed = handoverLabel(s);
   const job = /^Repeating job \d+ \(([^)]{1,120})\)\./.exec(s);
-  if (job) return `Repeating job started: ${job[1][0].toLowerCase()}${job[1].slice(1)}`;
+  if (job) {
+    const late = /^ Late: it was due .{1,60}? and was held up by (.{1,80}?)\. /.exec(s.slice(job[0].length));
+    return `Repeating job started${late ? ' late' : ''}: ${job[1][0].toLowerCase()}${job[1].slice(1)}${late ? ` (held up by ${late[1]})` : ''}`;
+  }
   if (handed) return handed;
   // Any other prompt the app wrote for the assistant: machine instructions, never the owner's words.
   if (/^\s*\[TechTeamUp\]/.test(String(content || ''))) return 'Automatic check';

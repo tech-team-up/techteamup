@@ -1227,10 +1227,11 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   let repeats = null;
   // Starts one's turn. handed: called as the turn becomes this service's to start (written down here from
   // then on). A task that was finished or ready for review opens again, as it does for its owner's message.
+  // One waiting on its owner's answer keeps its card just as it is: the turn works beside it.
   function startRepeat(task, input, key, handed) {
     return serial(task.id, async () => {
       const t = getTaskById(db, task.id);
-      if (!t || activeRun(t.id) || isPaused(t) || t.status === 'needs_you' || queuedFor(t.id).length) return null;
+      if (!t || activeRun(t.id) || isPaused(t) || queuedFor(t.id).length) return null;
       handed();
       const reopened = ['review', 'done'].includes(t.status);
       if (reopened) db.prepare("UPDATE tasks SET status = 'working', needs = '', options = '[]', context = '', action = '', updated_at = ? WHERE id = ?").run(now(), t.id);
@@ -1244,8 +1245,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
           emit(t.id, { type: 'task' });
           return null;
         }
-        log.error(`repeating job on ${t.ref}: ${e.message}`);
-        update(t.ref, { status: 'needs_you', needs: `${agentName(t)} could not start the repeating job: ${e.message}`, system: true });
+        repeats?.failed(input, e.message);
+        if (t.status !== 'needs_you') update(t.ref, { status: 'needs_you', needs: `${agentName(t)} could not start the repeating job: ${e.message}`, system: true });
         return null;
       }
     });
@@ -1427,9 +1428,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
           emit(task.id, { type: 'queued' });
         }
       }
-      if (kind === 'repeat') repeats?.again(runInputOf(runId));
+      if (kind === 'repeat') repeats?.[readyOf(task) ? 'again' : 'failed'](runInputOf(runId), 'there is no AI account to work with');
       if (readyOf(task)) aiWait(task, kind);
-      else update(task.ref, { status: 'needs_you', needs: otherNoAi(task), system: true });
+      else if (kind !== 'repeat' || task.status !== 'needs_you') update(task.ref, { status: 'needs_you', needs: otherNoAi(task), system: true });
       return;
     }
     if (status === 'failed' && isNoAiAccount(error)) return; // a review, pause or chat turn: nothing to put right
@@ -2210,6 +2211,12 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       assign(ref, args);
       const rest = Object.keys(args).filter((k) => !['ref', ...peopleArgs].includes(k) && args[k] != null);
       if (!rest.length) return publicTask(getTask(db, ref));
+    }
+    // A repeating job's turn works beside a question that was there before it: it never takes it down.
+    if (task.status === 'needs_you' && !args.system && ['review', 'working', 'done'].includes(args.status == null ? '' : normaliseStatus(args.status))) {
+      const run = activeRun(task.id);
+      const asked = run?.kind === 'repeat' && db.prepare('SELECT asked_at FROM decisions WHERE task_id = ? AND answered_at IS NULL ORDER BY id DESC LIMIT 1').get(task.id)?.asked_at;
+      if (asked && asked < run.created_at) throw Object.assign(new Error(`Nothing in this update was applied: ${task.ref} still has a question ${names.owner} hasn't answered ("${task.needs}"), and a repeating job's turn doesn't take it down. Send only summary, with what this run found or did, and the question stays as it is.`), { answer: true });
     }
     if (args.questions != null) return ask(task, args);
     const r = updateCore(ref, args);

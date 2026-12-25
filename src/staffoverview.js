@@ -58,8 +58,8 @@ export function staffOverview(db, user, { nowMs = Date.now() } = {}) {
     routines.push({ name: tt.name, schedule: tt.schedule, next, failed: tt.last_status === 'error', ...where(p), brand_id: p.brand_id });
   }
   // Jobs that repeat in a task: named by the task, which opens.
-  for (const r of db.prepare(`SELECT r.rule, r.next_at, t.ref, t.title, t.brand_id, pj.name AS project FROM repeats r JOIN tasks t ON t.id = r.task_id LEFT JOIN task_projects x ON x.task_id = t.id LEFT JOIN projects pj ON pj.id = x.project_id
-    WHERE r.status = 'on' AND r.next_at IS NOT NULL AND t.brand_id IN (${ids}) AND ${notTest()} AND ${scope.sql} ORDER BY r.next_at`).all(...scope.args)) {
+  for (const r of db.prepare(`SELECT r.rule, COALESCE(r.due_at, r.next_at) AS next_at, t.ref, t.title, t.brand_id, pj.name AS project FROM repeats r JOIN tasks t ON t.id = r.task_id LEFT JOIN task_projects x ON x.task_id = t.id LEFT JOIN projects pj ON pj.id = x.project_id
+    WHERE r.status = 'on' AND COALESCE(r.due_at, r.next_at) IS NOT NULL AND t.brand_id IN (${ids}) AND ${notTest()} AND ${scope.sql} ORDER BY 2`).all(...scope.args)) {
     const w = placeOf.get(r.brand_id);
     if (!w) continue;
     const rule = JSON.parse(r.rule);

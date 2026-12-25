@@ -31,9 +31,9 @@ export function repeatRows(task, list, { mine = false, mayStop = false, blocked 
   return list.map((r) => {
     const on = r.status === 'on';
     const act = (name, words, cls = 'secondary') => `<form class="rep-act" method="post" action="/t/${esc(task.ref)}/repeat/${r.id}/${name}"><button class="btn ${cls}">${words}</button></form>`;
-    const next = !on ? (/^stopped /.test(r.why) ? `S${r.why.slice(1)}` : r.why ? `Stopped: ${r.why}` : 'Stopped') : r.due ? (task.status === 'needs_you' ? 'Runs once this task has your answer' : 'Runs as soon as this task is free') : `Next ${r.next_words}`;
+    const next = !on ? (/^stopped /.test(r.why) ? `S${r.why.slice(1)}` : r.why ? `Stopped: ${r.why}` : 'Stopped') : r.due ? `Due ${r.due_words}. ${r.held ? `Held up by ${r.held}, and starts as soon as it can` : 'Starting'}` : `${r.skipped && r.rule.every === 'once' ? 'Trying again' : 'Next'} ${r.next_words}${r.skipped ? `. ${r.skipped}` : ''}`;
     const acts = [on && mine ? act('now', 'Run now') : '', mine ? editor(task.ref, r) : '', on && mayStop ? act('stop', 'Stop', 'link') : '', !on && mine && !blocked ? act('start', 'Start again') : ''].join('');
-    const meta = [r.who ? `Runs with ${r.who}'s access` : '', r.last_words ? `Last ran ${r.last_words}` : '', r.skipped].filter(Boolean).join('. ');
+    const meta = [r.who ? `Runs with ${r.who}'s access` : '', r.last_words ? `Last ran ${r.last_words}` : ''].filter(Boolean).join('. ');
     return `<details class="repeat${on ? '' : ' off'}" id="repeat-${r.id}"><summary>${ICON}<span class="rep-when-w"><b>${esc(r.when)}</b> <span class="rep-next">${esc(next)}</span></span>${CHEVRON}</summary>
       <div class="rep-body"><p class="rep-what">${esc(r.what)}</p>${meta ? `<p class="know-meta">${esc(meta)}</p>` : ''}${acts ? `<div class="rep-acts">${acts}</div>` : ''}</div></details>`;
   }).join('');
