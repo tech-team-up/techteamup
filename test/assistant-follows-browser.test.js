@@ -70,4 +70,14 @@ test('the assistant follows who will see a new workspace, on the card\'s page an
   await pick('entry', 'closed');
   await pick('entry', 'open');
   assert.equal(await on(), 'main');
+  // Away: it can't be picked, and nothing is picked in its place unless only owners will see the workspace.
+  db.prepare('UPDATE agents SET paused_at = 1 WHERE id = ?').run(a.id);
+  await page.goto(`${base}/workspaces/${made}/who`);
+  await pageReady(page);
+  assert.equal(await on(), undefined);
+  await pick('who', 'owners');
+  assert.equal(await on(), 'main');
+  await pick('who', 'all');
+  assert.equal(await on(), undefined);
+  assert.equal(await page.isDisabled(`input[name=agent][value="${staff}"]`), true);
 });

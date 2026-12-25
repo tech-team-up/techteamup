@@ -345,3 +345,39 @@ test('writing on a finished task sends it to the assistant its workspace has now
   assert.deepEqual([byAna, byApp, left].map(worked), ['Staff assistant', 'Staff assistant', c.main.name]);
   assert.notEqual(getTask(c.db, byApp).status, 'needs_you');
 });
+
+test('the staff assistant being away never hands staff\'s work to the owner\'s one unasked', async (t) => {
+  const c = await managed(t);
+  const owner = await c.as('owner');
+  const { id } = await c.made('Van hire');
+  const who = `/workspaces/${id}/who`;
+  const away = {
+    paused: () => c.db.prepare('UPDATE agents SET paused_at = 1 WHERE id = ?').run(c.a.id),
+    'not connected': () => {
+      c.db.prepare('UPDATE agents SET paused_at = NULL WHERE id = ?').run(c.a.id);
+      c.db.prepare('DELETE FROM connections WHERE key = ?').run(`agent:${c.a.key}`);
+    },
+  };
+  for (const [why, make] of Object.entries(away)) {
+    make();
+    const page = (await owner(who)).text;
+    assert.match(page, /Which assistant works here/, why);
+    assert.match(page, new RegExp(`value="${c.a.id}" disabled`), why);
+    // What the page sends with nothing picked, an old page naming it, and the form in Admin settings, old and new.
+    const form = { name: 'Lettings', entry: 'open', new_tasks: 'team', owner_view: 'logged' };
+    for (const [path, body] of [[who, { who: 'all' }], [who, { who: 'some', people: String(c.id.Ana) }], [who, { who: 'all', agent: String(c.a.id) }], ['/admin/teams/new', form], ['/admin/teams/new', { ...form, own_agent: '0' }]]) {
+      const r = await owner(path, body);
+      assert.equal(r.status, 400, `${why} ${path}`);
+      assert.match(r.text, new RegExp(`Staff assistant is ${why}`), `${why} ${path}`);
+    }
+    const fresh = (await owner('/admin/teams?team=new')).text;
+    assert.equal(picked(fresh), undefined, 'open to everyone, so none is picked');
+    assert.match(fresh, /Which assistant works here/);
+    assert.equal(findTag(c.db, 'Lettings'), null);
+    assert.equal(T.needsAsking(c.db).length, 1);
+    assert.equal(T.team(c.db, id).entry, 'hidden');
+  }
+  // One for owners alone is still saved, and so is the main one when the owner picks it himself.
+  assert.equal((await owner(who, { who: 'owners', agent: 'main' })).status, 303);
+  assert.equal(teamAgent(c.db, id).id, c.main.id);
+});

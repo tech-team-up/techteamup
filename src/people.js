@@ -502,8 +502,10 @@ export function walledFrom(db, brandId, agent) {
   return !(ids && ids.has(Number(brandId)));
 }
 
-// The agents a workspace can be given: the main one, and each ready one that is limited to workspaces.
-export const agentsToGive = (db) => listAgents(db).filter((a) => isMainAgent(a) || (isLimited(a) && agentReady(db, a)));
+// The agents a workspace can be given: the main one, and each one limited to workspaces. One that isn't ready is
+// still listed (agentAway says why it can't be picked): left out, the main one would look like the only choice.
+export const agentsToGive = (db) => listAgents(db).filter((a) => isMainAgent(a) || isLimited(a));
+export const agentAway = (db, a) => (isMainAgent(a) || agentReady(db, a) ? '' : a.paused_at ? 'paused' : 'not connected');
 
 // A workspace given its own agent brings its tasks along: any still with another agent would be refused every turn.
 // No turn starts; the next one makes its conversation on the new agent, told to read the task first (tasks.js).
