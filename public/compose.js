@@ -485,6 +485,15 @@ export function initComposer(form, { draftKey: firstKey, onSend, onLater = null,
       saveDraft();
       if (files) localStorage.setItem(filesKey, files);
     },
+    // What is being written here, taken out (its box is going), and put in after what this box has.
+    take() {
+      const got = { text: box.value, files: attached };
+      this.restore('', []);
+      return got;
+    },
+    add({ text, files }) {
+      this.restore([box.value.trimEnd(), text].filter((x) => x.trim()).join('\n\n'), [...attached, ...files]);
+    },
     // Put a message back (a send that failed) so nothing is lost.
     restore(text, files = []) {
       box.value = text;

@@ -123,7 +123,7 @@ export function initTask(root) {
     const t = form?.querySelector('textarea');
     const bar = top.querySelector('progress.qbar');
     if (!t) return;
-    const want = qForm() && bar ? `Type your answer to question ${bar.value} of ${bar.max}` : t.dataset.placeholder || t.placeholder;
+    const want = qForm() && bar && !root.classList.contains('writing') ? `Type your answer to question ${bar.value} of ${bar.max}` : t.dataset.placeholder || t.placeholder;
     if (t.placeholder !== want) t.placeholder = want;
   }
 
@@ -151,7 +151,7 @@ export function initTask(root) {
     const f = top.querySelector('form.qreply');
     if (!f || f.__ready) return;
     f.__ready = true;
-    const qc = initComposer(f, {
+    const qc = f.__box = initComposer(f, {
       draftKey: `qdraft:${ref}`,
       dropZone: f,
       onSend: (text, attached) => answerTyped(f, qc, text, attached),
@@ -165,6 +165,7 @@ export function initTask(root) {
       f.__for = null;
     }
     qc.box.addEventListener('input', () => {
+      f.__sent = false;
       if (!qc.box.value.trim()) f.__for = null;
       else if (!f.__for) f.__for = f.elements.q.value;
       qStore(f.__for);
@@ -195,6 +196,7 @@ export function initTask(root) {
       }
       if (!r.ok) throw new Error(d.error || '');
       f.__for = null;
+      f.__sent = true;
       qStore(null);
       root.__acted();
     } catch (ex) {
@@ -392,10 +394,18 @@ export function initTask(root) {
         if (!d) return null;
         // Patched in place, so the thread, the decision box and anything opened keep their place.
         keepDown(() => {
+          const answering = top.querySelector('form.qreply');
+          const at = document.activeElement;
+          // Typing into the live browser: its panel folds away with the status once they leave its box.
+          const lb = at?.closest?.('[data-live-browser]');
+          if (lb && top.contains(lb)) d.top = d.top.replace(/ id="live-browser-\w+"/, ` id="${lb.id}"`);
           morph(top, d.top);
           tickProgress();
           root.classList.toggle('has-decision', !!top.querySelector('.decide-card'));
+          const handBack = answering && !answering.isConnected && answerLeft(answering, at);
+          keepBox();
           syncDrawer();
+          if (handBack) handBack();
           boxWording();
           initQReply();
           if (asked >= queueAt) setQueue(d.queue);
@@ -523,7 +533,8 @@ export function initTask(root) {
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         // While questions are open the words answer the one on screen: say which, so they can't
         // land on a later one if it moved on meanwhile (another screen answered it).
-        body: JSON.stringify({ text: li.dataset.text, files: JSON.parse(li.dataset.files || '[]'), receipt: li.dataset.receipt, ...(li.dataset.tap ? { tap: 1 } : {}), ...(qForm()?.elements.q ? { q: qForm().elements.q.value } : {}) }),
+        // Words begun before the questions came are a message, not an answer to one of them (beside).
+        body: JSON.stringify({ text: li.dataset.text, files: JSON.parse(li.dataset.files || '[]'), receipt: li.dataset.receipt, ...(li.dataset.tap ? { tap: 1 } : {}), ...(li.dataset.beside ? { beside: 1 } : qForm()?.elements.q ? { q: qForm().elements.q.value } : {}) }),
       }, 30_000);
       if (r.status >= 500) throw Object.assign(new Error('the app is restarting'), { again: true });
       const d = await r.json().catch(() => ({}));
@@ -571,11 +582,12 @@ export function initTask(root) {
     }
   }
 
-  function send(text, attached = [], { tap = false } = {}) {
+  function send(text, attached = [], { tap = false, beside = false } = {}) {
     const li = document.createElement('li');
     li.dataset.text = text;
     // A card button's answer: the server takes it only while it is still on the card.
     if (tap) li.dataset.tap = '1';
+    if (beside) li.dataset.beside = '1';
     li.dataset.files = JSON.stringify(attached.map((a) => a.id));
     li.dataset.receipt = (crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`).replace(/[^\w-]/g, '');
     // Voice notes show as a player at once (it plays from the phone's copy while it sends).
@@ -833,7 +845,13 @@ export function initTask(root) {
   const composer = initComposer(form, {
     draftKey: `draft:${ref}`,
     dropZone: root,
-    onSend: (text, attached) => send(text, attached),
+    onSend: (text, attached) => {
+      const beside = root.classList.contains('writing');
+      send(text, attached, { beside });
+      // Sent: the questions take the page again.
+      root.classList.remove('writing');
+      boxWording();
+    },
     // Send later: held on the server until its time, shown under the thread until then.
     onLater: async (text, attached, at) => {
       const { ok, d } = await laterPost('/later', { kind: 'message', ref, text, files: fileRefs(attached), at });
@@ -997,6 +1015,51 @@ export function initTask(root) {
       history.back();
     }
   }
+  // Something is being written in the message box: words, a file, a recording, or the cursor is in it.
+  const writing = () => {
+    const t = form?.querySelector('textarea');
+    return !!t && (!!t.value.trim() || document.activeElement === t || form.matches('.has-files, .recording, .uploading'));
+  };
+  // While questions are open the message box is put away (app.css). One in use when they arrive stays, with
+  // its focus and its words, until it is sent or left empty: put away, it closed a phone's keyboard mid-word.
+  let questionsUp = !!top.querySelector('form.qreply');
+  function keepBox() {
+    const up = !!top.querySelector('form.qreply');
+    if (!up) root.classList.remove('writing');
+    else if (!questionsUp && writing()) root.classList.add('writing');
+    questionsUp = up;
+  }
+  form?.addEventListener('focusout', () => setTimeout(() => {
+    if (!root.classList.contains('writing') || writing() || form.contains(document.activeElement)) return;
+    root.classList.remove('writing');
+    boxWording();
+  }, 0));
+  // The question whose answer was being typed is gone (withdrawn, or put another way): the words go to the
+  // message box, and the cursor with them, once syncDrawer has that box on the screen.
+  function answerLeft(f, at) {
+    const q = f.__box;
+    if (!q) return null;
+    const typing = at === q.box && !f.__sent;
+    const back = box.value.trim() ? null : q.box.selectionStart;
+    const pass = () => f.classList.contains('can-send') && composer.add(q.take());
+    if (f.matches('.recording, .uploading')) {
+      // Spoken so far, or still going up: it follows once it is in.
+      if (q.voice?.recording()) q.voice.stop();
+      const wait = setInterval(() => {
+        if (f.matches('.recording, .uploading')) return;
+        clearInterval(wait);
+        pass();
+      }, 300);
+    } else pass();
+    qStore(null);
+    if (!typing) return null;
+    return () => {
+      if (root.classList.contains('drawer-open')) return;
+      box.focus({ preventScroll: true });
+      const n = back ?? box.value.length;
+      box.setSelectionRange(n, n);
+    };
+  }
   function syncDrawer() {
     const was = root.classList.contains('solo');
     const solo = isSolo();
@@ -1014,9 +1077,10 @@ export function initTask(root) {
     if (k === drawerShown) return;
     drawerShown = k;
     if (!k) return setDrawer(false, { remember: false });
+    // Typing in the header itself (the live browser's box, an answer): the page stays as it is.
+    if (top.contains(document.activeElement) && document.activeElement.matches('textarea, input')) return setDrawer(root.classList.contains('drawer-open'), { remember: false });
     // Never over words being typed: the new card waits on its bar.
-    const t = form?.querySelector('textarea');
-    const typing = !!t && (!!t.value.trim() || document.activeElement === t);
+    const typing = writing();
     // Nor over the reply to something asked from the Ask box while this card was up.
     const asked = 'aside' in drawerCard().dataset;
     setDrawer(shutKey() !== k && !typing && !asked, { remember: false });
