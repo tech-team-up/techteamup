@@ -381,3 +381,115 @@ test('the staff assistant being away never hands staff\'s work to the owner\'s o
   assert.equal((await owner(who, { who: 'owners', agent: 'main' })).status, 303);
   assert.equal(teamAgent(c.db, id).id, c.main.id);
 });
+
+test('a staff assistant that is paused or not connected is named, and staff\'s work never lands on the owner\'s own unasked', async (t) => {
+  for (const [stop, says] of [
+    [(c) => c.db.prepare('UPDATE agents SET paused_at = 1 WHERE id = ?').run(c.a.id), /Staff assistant is paused, so it can&#39;t be picked until you carry it on in Admin settings, Agents\./],
+    [(c) => c.db.prepare('DELETE FROM connections WHERE key = ?').run(`agent:${c.a.key}`), /Staff assistant is not connected, so it can&#39;t be picked until you connect it in Admin settings, Agents\./],
+  ]) {
+    const c = await managed(t);
+    stop(c);
+    const owner = await c.as('owner');
+    // The page after the +, and the one behind the card for a workspace an assistant made.
+    const go = JSON.parse((await owner('/manage', { m: 'workspace:', do: 'add', value: 'Van hire' }, 'application/json')).text).go;
+    const id = findTag(c.db, 'Van hire').brand_id;
+    const made = (await c.made('Made by it')).id;
+    for (const [at, w] of [[go, id], [`/workspaces/${made}/who`, made]]) {
+      const page = (await owner(at)).text;
+      assert.match(page, /Which assistant works here/);
+      assert.match(page, new RegExp(`name="agent" value="${c.a.id}" disabled`));
+      assert.equal(picked(page), undefined, 'neither starts chosen');
+      for (const who of [{ who: 'all' }, { who: 'some', people: String(c.id.Bo) }]) {
+        const r = await owner(at, who);
+        assert.equal(r.status, 400);
+        assert.match(r.text, says);
+      }
+      const forced = await owner(at, { who: 'all', agent: String(c.a.id) });
+      assert.equal(forced.status, 400, 'nor can it be sent');
+      assert.match(forced.text, says);
+      assert.equal(T.team(c.db, w).entry, 'hidden');
+      assert.deepEqual(T.peopleIn(c.db, w).filter((p) => p !== 1), []);
+    }
+    assert.equal(T.needsAsking(c.db).length, 2, 'both still ask');
+    // Owners only saves as it did, sent with or without the question.
+    assert.equal((await owner(go, { who: 'owners' })).status, 303);
+    assert.equal(teamAgent(c.db, id).id, c.main.id);
+    // The owner's own, picked by them, is their choice.
+    assert.equal((await owner(`/workspaces/${made}/who`, { who: 'all', agent: 'main' })).status, 303);
+    // Admin settings, a new one: also from a page opened before there was a second assistant.
+    const form = { name: 'Lettings', new_tasks: 'team', owner_view: 'logged' };
+    assert.match((await owner('/admin/teams?team=new')).text, /Which assistant works here/);
+    for (const o of [{ entry: 'open' }, { entry: 'open', own_agent: '0' }, { entry: 'closed', people: String(c.id.Bo) }, { entry: 'closed', share_to: String(c.shop) }]) {
+      const r = await owner('/admin/teams/new', { ...form, ...o });
+      assert.equal(r.status, 400, JSON.stringify(o));
+      assert.match(r.text, says);
+      assert.equal(findTag(c.db, 'Lettings'), null, 'nothing made');
+    }
+    assert.equal((await owner('/admin/teams/new', { ...form, entry: 'hidden', people: '1' })).status, 303);
+  }
+});
+
+test('opening an owners\' workspace to staff asks which assistant works there, whichever way it is done', async (t) => {
+  const c = await managed(t);
+  const owner = await c.as('owner');
+  const d = ensureTag(c.db, 'Directors', 'brand').brand_id;
+  T.saveTeam(c.db, d, { entry: 'hidden' }, 1);
+  const ref = (await c.tasks.create({ brand: 'Directors', title: 't', brief: 'b', start: false })).ref;
+  const base = { name: 'Directors', entry: 'hidden', new_tasks: 'team', owner_view: 'logged', own_agent: '0', assign_to: 'agent', default_worker: '' };
+  assert.equal((await owner(`/admin/teams/${d}`, { ...base, new_tasks: 'private' })).status, 303, 'a change that shows it to nobody new just saves');
+  const before = T.team(c.db, d);
+  for (const o of [{ entry: 'open' }, { people: String(c.id.Ana) }, { share_to: String(c.shop) }]) {
+    const r = await owner(`/admin/teams/${d}`, { ...base, ...o });
+    assert.equal(r.status, 400, JSON.stringify(o));
+    assert.match(r.text, /Choose which assistant works here/);
+    assert.match(r.text, /<legend>Which assistant works here<\/legend><p[^>]*>Not saved yet\./);
+    assert.match(r.text, /name="agent" value="main" required autofocus/, 'and the page opens at the question');
+    assert.equal(picked(r.text), String(c.a.id), 'the staff one is ready, so it starts there');
+    assert.match(r.text, /<option value="agent" selected>/, 'the rest of the form is as it was sent');
+    assert.deepEqual(T.team(c.db, d), before);
+    assert.deepEqual([T.peopleIn(c.db, d), T.sharesOf(c.db, d)], [[], []]);
+  }
+  // From a person's own card, or by making a company owner staff.
+  const card = { name: 'Bo', role: 'member', teams_shown: '1', standing: '', may_use_agent: '1' };
+  const r = await owner(`/people/${c.id.Bo}`, { ...card, team: String(d) });
+  assert.equal(r.status, 400);
+  assert.match(r.text, /Only company owners see Directors so far, with .+ doing the work there\. Untick Directors and save/);
+  assert.deepEqual(T.peopleIn(c.db, d), []);
+  T.setStanding(c.db, c.id.Bo, 'owner', 1);
+  T.setPeople(c.db, d, [c.id.Bo], 1);
+  assert.equal((await owner(`/people/${c.id.Bo}`, { ...card, team: String(d) })).status, 400);
+  assert.ok(T.isOwner(c.db, c.id.Bo));
+  assert.equal((await owner(`/people/${c.id.Bo}`, card)).status, 303, 'unticked, as it says, it saves');
+  // Paused: named, and the choice is there. Carried on: chosen, and its open tasks go with it.
+  c.db.prepare('UPDATE agents SET paused_at = 1 WHERE id = ?').run(c.a.id);
+  const off = await owner(`/admin/teams/${d}`, { ...base, entry: 'open' });
+  assert.match(off.text, /Staff assistant is paused, so it can&#39;t be picked/);
+  assert.equal(picked(off.text), undefined);
+  c.db.prepare('UPDATE agents SET paused_at = NULL WHERE id = ?').run(c.a.id);
+  const asked = { ...base };
+  delete asked.own_agent;
+  assert.equal((await owner(`/admin/teams/${d}`, { ...asked, entry: 'open', agent: String(c.a.id) })).status, 303);
+  assert.equal(teamAgent(c.db, d).id, c.a.id);
+  assert.equal(workerOf(c.db, getTask(c.db, ref)).id, c.a.id);
+  // Back to the owner's own while staff see it: asked once more, by name, and saved when picked.
+  assert.equal((await owner(`/admin/teams/${d}`, { ...base, entry: 'open' })).status, 400);
+  assert.equal((await owner(`/admin/teams/${d}`, { ...asked, entry: 'open', agent: 'main', default_worker: `agent:${c.a.id}` })).status, 303);
+  assert.equal(teamAgent(c.db, d).id, c.main.id);
+  // Picked once, it isn't asked again.
+  assert.equal((await owner(`/admin/teams/${d}`, { ...base, entry: 'open', people: String(c.id.Ana) })).status, 303);
+});
+
+test('with one assistant nothing is asked', async (t) => {
+  const c = await start(t);
+  const owner = await c.as('owner');
+  const d = ensureTag(c.db, 'Directors', 'brand').brand_id;
+  T.saveTeam(c.db, d, { entry: 'hidden' }, 1);
+  const { id } = await c.made();
+  assert.doesNotMatch((await owner(`/workspaces/${id}/who`)).text, /Which assistant works here/);
+  assert.equal((await owner(`/workspaces/${id}/who`, { who: 'all' })).status, 303);
+  assert.equal((await owner(`/admin/teams/${d}`, { name: 'Directors', entry: 'open', new_tasks: 'team', owner_view: 'logged', own_agent: '0' })).status, 303);
+  assert.equal((await owner(`/people/${c.id.Bo}`, { name: 'Bo', role: 'member', teams_shown: '1', standing: '', team: String(d) })).status, 303);
+  // One that isn't kept to chosen workspaces is nobody's own, so it changes nothing here.
+  addAgent(c.db, { name: 'Helper', kind: 'hermes' });
+  assert.equal((await owner('/admin/teams/new', { name: 'By hand', entry: 'open', new_tasks: 'team', owner_view: 'logged', own_agent: '0' })).status, 303);
+});
