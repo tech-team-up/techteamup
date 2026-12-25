@@ -472,7 +472,9 @@ test('opening an owners\' workspace to staff asks which assistant works there, w
   assert.equal(teamAgent(c.db, d).id, c.a.id);
   assert.equal(workerOf(c.db, getTask(c.db, ref)).id, c.a.id);
   // Back to the owner's own while staff see it: asked once more, by name, and saved when picked.
-  assert.equal((await owner(`/admin/teams/${d}`, { ...base, entry: 'open' })).status, 400);
+  const back = await owner(`/admin/teams/${d}`, { ...base, entry: 'open' });
+  assert.equal(back.status, 400);
+  assert.match(back.text, /Not saved yet\. This workspace is for more people than company owners, so choose who works here\./, 'true here too, where nobody new will see it');
   assert.equal((await owner(`/admin/teams/${d}`, { ...asked, entry: 'open', agent: 'main', default_worker: `agent:${c.a.id}` })).status, 303);
   assert.equal(teamAgent(c.db, d).id, c.main.id);
   // Picked once, it isn't asked again.
