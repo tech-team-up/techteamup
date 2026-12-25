@@ -42,6 +42,7 @@ import { memoryPlace, ownersOnly, runTeams, setPrivate, sharesByDefault, team as
 import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunNote, memberRunRules, teamRunNote, teamRunRules, scopeOfRun } from './runscope.js';
 import { isNoAiAccount } from './aiready.js';
 import { limitedRunRules } from './agentscope.js';
+import { isOwnWork, PARTY_FIRST } from './ownwork.js';
 
 // Clock difference allowed between this app and Hermes when matching a pushed message to its row.
 const STEER_SKEW_MS = 5000;
@@ -57,8 +58,6 @@ export const LOST_REASON = 'the turn was lost when the agent restarted before it
 // gateway/session_settlement_recovery.py), at the start of a line: it can follow an earlier line
 // such as 'Operation interrupted: waiting for model response'.
 export const RESTART_NOTICE = /(^|\n)Gateway (restarting|shutting down): this turn was interrupted and will not be run again\./;
-// What a task waits on that is our own work, not an outside party.
-const OWN_WORK = /\b(our|my|own)\b(\s+[\w-]+){0,3}?\s+(routine|job|cron|run|test|build|worker|helper|script|send|queue|limit|allowance|session|check|process)s?\b|\b(claude|codex)\b|\b(usage|weekly|session)\s+limit\b|\bnext run\b|\bpaper test\b/i;
 // Going into Waiting the assistant says what is left for the owner and for us right now.
 // Waiting is only for a task where the next move is someone else's: anything else is refused.
 const NOTHING = /^\s*(nothing|none|no|n\/a)\b[\s.!]*$/i;
@@ -2441,7 +2440,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const fix = (msg) => new Error(`Can't set ${task.ref} to Waiting: ${msg} Waiting is only for a named outside person, supplier or dated outside event: give waiting_on (who or what), check_at (next useful check) and give_up_at (when the wait comes to ${names.owner}, from the real situation), all ISO with timezone. Our own scheduled job or run still doing the asked-for work is Working with that job attached; delivered work that a routine keeps going is review naming the routine.`);
     if (!on) throw fix('waiting_on is missing.');
     if (on.length > WAITING_ON_MAX) throw fix(`waiting_on is ${on.length.toLocaleString('en-GB')} characters; the limit is ${WAITING_ON_MAX}: cut at least ${(on.length - WAITING_ON_MAX).toLocaleString('en-GB')}. Name who or what in one short line (e.g. "5 publishers (invoices and publish dates)"); the list of parties, dates and chases goes in summary. Send it again changed, not the same text.`);
-    if (OWN_WORK.test(on)) throw fix(`"${on}" is our own work, not an outside party.`);
+    if (isOwnWork(on)) throw fix(`"${on}" is our own work, not an outside party. If someone outside is the one to act, ${PARTY_FIRST} and send it again changed, not the same text.`);
     if (!system) {
       const w = db.prepare("SELECT n, title FROM workers WHERE task_id = ? AND status = 'running' AND kind != 'cron_job' ORDER BY n LIMIT 1").get(task.id);
       if (w) throw new Error(`Can't set ${task.ref} to Waiting: its worker ${task.ref}/${w.n} ("${w.title}") is still running, so the task is Working. Nothing in this update was applied. ${OWN_WORKER_RULE} Next: send this update again without status "waiting"; or, only if that worker's job is really over, worker_update(ref="${task.ref}", n=${w.n}, status="finished") and then this update again.`);
