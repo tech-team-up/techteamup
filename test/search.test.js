@@ -118,6 +118,19 @@ test('notes, questions, cards, messages, projects, processes and routines are se
   assert.equal(ws.results[0].kind, 'workspace');
 });
 
+test('a two-letter word is found in text too, as a whole word, after the titles', () => {
+  const { db, add } = make();
+  add('SC', 'Course shortlist', { brief: 'Asking about qatar flights, then the QA and testing courses.', ago: 2 });
+  add('SC', 'Flights', { brief: 'Qatar only', ago: 1 });
+  add('SC', 'QA of the new shop', { ago: 60 });
+  const s = createSearch({ db, workerVocab: false });
+  s.warm();
+  const r = s.search('QA', { now: NOW });
+  assert.deepEqual(titles(r), ['QA of the new shop', 'Course shortlist']);
+  assert.ok(r.results[1].line.includes('\u0001QA\u0002') && !r.results[1].line.includes('\u0001qatar\u0002'), r.results[1].line);
+  assert.equal(s.search('a', { now: NOW }).results.filter((x) => x.title === 'Course shortlist').length, 0, 'one letter: titles only');
+});
+
 test('the empty box lists tasks opened lately and places to go; chats are never results', () => {
   const { db, add } = make();
   const a = add('SC', 'Opened first', { ago: 2 });

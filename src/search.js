@@ -503,15 +503,15 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
   }
 
   // What text matches each typed word: its start, or a word it may have meant.
-  const textTerms = (tokens) => tokens.filter((t) => t.length >= 2).map((t) => ({ prefix: t, exact: corrections(t) }));
+  // whole: two letters are found in text as a whole word, so only that is marked there.
+  const textTerms = (tokens, inText = false) => tokens.filter((t) => t.length >= 2).map((t) => ({ prefix: t, exact: corrections(t), whole: inText && t.length === 2 }));
   const quote = (w) => `"${w.replace(/"/g, '""')}"`;
   function textQuery(tokens, mode) {
-    // One or two letters find plenty by title; in text they would match half of everything.
-    if (!tokens.some((t) => t.length >= 3)) return '';
     const parts = tokens
       .filter((t) => t.length >= 2)
       .map((t) => {
-        // Three letters as a whole word ("tax"); longer as the start of one ("neur").
+        // Two or three letters as a whole word ("qa", "tax"); longer as the start of one ("neur").
+        // One letter finds plenty by title and is left out of text.
         const alts = [t.length >= 4 ? `${quote(t)}*` : quote(t), ...corrections(t).map(quote)];
         return alts.length > 1 ? `(${alts.join(' OR ')})` : alts[0];
       });
@@ -649,6 +649,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
     // What each result shows: the title (marked where it matched) and the line under it.
     const bodyOf = bodyStmt();
     const terms = textTerms(tokens);
+    const inText = textTerms(tokens, true);
     const summaries = new Map(
       db
         .prepare('SELECT id, status, summary, needs FROM tasks WHERE id IN (SELECT value FROM json_each(?))')
@@ -660,7 +661,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
       let line = '';
       let where = '';
       if (f.hit && !f.title) {
-        line = snippet(bodyOf.get(f.hit.rowid)?.body, terms);
+        line = snippet(bodyOf.get(f.hit.rowid)?.body, inText);
         where = e.kind === 'ask' ? '' : WHERE[f.hit.kind] || '';
       }
       // A title match shows the task's summary, its matches marked too.
@@ -699,7 +700,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
 }
 
 // The piece of a long text around its best match: the 160 characters holding the most of the typed
-// words, with each match between \u0001 and \u0002 (the page marks them). terms: [{ prefix, exact }].
+// words, with each match between \u0001 and \u0002 (the page marks them). terms: [{ prefix, exact, whole }].
 export function snippet(text, terms, width = 160) {
   const body = plain(text, 100_000);
   if (!body) return '';
@@ -708,7 +709,7 @@ export function snippet(text, terms, width = 160) {
   let m;
   while ((m = re.exec(body)) && hits.length < 400) {
     const w = fold(m[0]);
-    const i = terms.findIndex((t) => w.startsWith(t.prefix) || t.exact.includes(w));
+    const i = terms.findIndex((t) => (t.whole ? w === t.prefix : w.startsWith(t.prefix)) || t.exact.includes(w));
     if (i >= 0) hits.push({ at: m.index, end: m.index + m[0].length, term: i });
   }
   if (!hits.length) return body.length > width ? `${body.slice(0, width).replace(/\s+\S*$/, '')}…` : body;

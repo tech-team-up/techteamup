@@ -44,7 +44,7 @@ function fixture(t) {
   const now = Date.now();
   const ins = db.prepare("INSERT INTO tasks (ref, brand_id, title, brief, summary, status, created_at, updated_at, run_key) VALUES (?, ?, ?, ?, ?, 'done', ?, ?, ?)");
   const tag = db.prepare('INSERT INTO task_tags (task_id, tag_id) VALUES (?, ?)');
-  const wide = `lorem ${'x'.repeat(2600)}`;
+  const wide = `lorem to ${'x'.repeat(2600)}`;
   db.transaction(() => {
     for (let i = 0; i < 6000; i++) {
       const at = now - 40 * 86400_000 + i * 1000;
@@ -92,9 +92,47 @@ test('a search reads its index, not every brief', { skip: !LINUX && 'needs /proc
   assert.deepEqual(refs('fridge'), ['KIT-7']);
   db.prepare('DELETE FROM tasks WHERE id = ?').run(id);
   assert.deepEqual(refs('fridge'), []);
-  assert.throws(() => listTasks(db, { query: 'ab' }), { message: SEARCH_SHORT });
   // The index still matches the tasks after the edits (FTS5 checks it against the table).
   assert.doesNotThrow(() => db.prepare("INSERT INTO tasks_text(tasks_text, rank) VALUES ('integrity-check', 1)").run());
+});
+
+test('a two-letter search finds the whole word, from its index and not every brief', { skip: !LINUX && 'needs /proc/self/io' }, (t) => {
+  const { db, brand, now } = fixture(t);
+  const none = readsOf(db, () => listTasks(db, { query: 'QA', runs: false, limit: 50 }));
+  assert.equal(none.out.length, 0);
+  assert.ok(none.pages < 100, `a two-letter search that matched nothing read ${none.pages} pages`);
+  const every = readsOf(db, () => listTasks(db, { query: 'to', runs: false, limit: 50 }));
+  assert.equal(every.out.length, 50);
+  assert.ok(every.pages < 600, `a two-letter word in every task read ${every.pages} pages`);
+
+  const ins = db.prepare("INSERT INTO tasks (ref, brand_id, title, brief, summary, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'working', ?, ?)");
+  const add = (ref, title, brief, summary, n) => Number(ins.run(ref, brand, title, brief, summary, now + n, now + n).lastInsertRowid);
+  const inTitle = add('KIT-1', 'Website QA', 'Check it', 'Booked', 1);
+  add('KIT-2', 'Kitchen', 'Is there a (qa) step?', 'Booked', 2);
+  add('KIT-3', 'Forms', 'The T2 return', 'QA: passed', 3);
+  add('KIT-4', 'Flights to Qatar', 'Not that word', 'Iraqa', 4);
+  const refs = (query) => listTasks(db, { query, runs: false }).map((x) => x.ref);
+  assert.deepEqual(refs('QA'), ['KIT-3', 'KIT-2', 'KIT-1'], 'title, brief or summary, any case, whole words, newest first');
+  assert.deepEqual(refs(' t2 '), ['KIT-3']);
+  // It follows edits and deletes.
+  db.prepare("UPDATE tasks SET title = 'Website HR' WHERE id = ?").run(inTitle);
+  assert.deepEqual(refs('qa'), ['KIT-3', 'KIT-2']);
+  assert.deepEqual(refs('hr'), ['KIT-1']);
+  db.prepare('DELETE FROM tasks WHERE id = ?').run(inTitle);
+  assert.deepEqual(refs('hr'), []);
+  assert.doesNotThrow(() => db.prepare("INSERT INTO tasks_words(tasks_words, rank) VALUES ('integrity-check', 1)").run());
+  // What it can't look up is refused, never answered with nothing: one character, two that are no
+  // word, and two of a script written without spaces between words.
+  for (const query of ['a', 'c#', '--', '東京']) assert.throws(() => listTasks(db, { query }), { message: SEARCH_SHORT });
+});
+
+test('tasks from before the word index are found once the app has started again', (t) => {
+  const { db, brand, now } = fixture(t);
+  db.prepare("INSERT INTO tasks (ref, brand_id, title, status, created_at, updated_at) VALUES ('KIT-5', ?, 'QA list', 'done', ?, ?)").run(brand, now, now);
+  db.exec('DROP TRIGGER tasks_words_ai; DROP TRIGGER tasks_words_ad; DROP TRIGGER tasks_words_au; DROP TABLE tasks_words');
+  const again = openDb(db.name);
+  t.after(() => again.close());
+  assert.deepEqual(listTasks(again, { query: 'QA' }).map((x) => x.ref), ['KIT-5']);
 });
 
 test('task_list tags name a project or are refused by name, never answered with nothing', (t) => {

@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import * as z from 'zod/v4';
 import { names } from './names.js';
 import { HOME_BRAND_RULE, isRoutineSource, NEEDS_MAX, openQuestionRule, OWN_WORKER_RULE, SETTLED_MAX, WAITING_ON_MAX, DONE_EXCEPT_MAX } from './tasks.js';
-import { brandAliases, brandTag, defaultBrand, findBrand, findTag, genericName, getTask, listTasks, SEARCH_MIN, normaliseStatus, parseTags, resolveTags, setTags, STATUSES, tagList, tagSet, TYPE_TAGS_SQL, getTaskById } from './db.js';
+import { brandAliases, brandTag, defaultBrand, findBrand, findTag, genericName, getTask, listTasks, SEARCH_RULE, normaliseStatus, parseTags, resolveTags, setTags, STATUSES, tagList, tagSet, TYPE_TAGS_SQL, getTaskById } from './db.js';
 import { fromAskBox, inAppChatVia, sameQuestion } from './chatcards.js';
 import { keepPersonSet, personSet } from './personset.js';
 import { fileType, findProject, listProjects, projectDate, projectOf, projectSet, splitTagNames } from './projects.js';
@@ -832,7 +832,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       brand: z.string().optional(),
       project: z.string().optional().describe('Only tasks in this project (name or slug)'),
       status: listStatus.optional(),
-      query: z.string().optional().describe(`Text to find in ref, title, summary or brief, any case (at least ${SEARCH_MIN} characters)`),
+      query: z.string().optional().describe(`Text to find in ref, title, summary or brief, any case. ${SEARCH_RULE}`),
       runs: z.boolean().optional().describe("true = only routine runs (each run of a routine that woke an agent is a task, ref RUN-n); left out, they are not listed"),
     },
   }, wrap('task_list', (a, extra) => {
