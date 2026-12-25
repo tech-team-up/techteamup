@@ -233,7 +233,7 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
 
   // --- Running -----------------------------------------------------------------------------------
   // A question its owner hasn't answered never holds the job up: the turn works beside it and leaves it alone.
-  const late = (r) => (now() - r.due_at >= LATE_MS ? ` Late: it was due ${ukWhen(r.due_at, now())} and waited because ${r.held || 'TechTeamUp was not running'}. Check it is still worth doing now, and say in the summary that it ran late.` : '');
+  const late = (r) => (now() - r.due_at >= LATE_MS ? ` Late: it was due ${ukWhen(r.due_at, now())} and was held up by ${r.held || 'TechTeamUp not running'}. Check it is still worth doing now, and say in the summary that it ran late.` : '');
   const after = (t) => (t.status === 'needs_you'
     ? `The task has a question ${label(ownerIdOf(db, t)) || 'its owner'} hasn't answered ("${t.needs}"), and it stays open exactly as it is: don't act on it or on any answer to it you expect, and leave out whatever depends on it. When this run is done, put what it found or did in the summary (task_update with ref and summary only) and in your reply. If this run needs a decision too, put the card up again with the open question and yours together.`
     : `When this run is done, send ${t.ref} for review with what this run found or did (notify false when there is nothing worth telling anyone), unless other work on the task is still to finish: then leave its status and put it in the summary.`);
@@ -303,15 +303,15 @@ It is already on the timetable: don't set it up again. ${after(t)}${rule(r).ever
   // Helpers its own last run started: a job never starts on top of itself. Other work's helpers don't hold it.
   const ownHelpers = (r) => db.prepare("SELECT created_at FROM workers WHERE task_id = ? AND kind != 'cron_job' AND status = 'running'").all(r.task_id)
     .some((w) => jobOfInput(db.prepare("SELECT input FROM task_runs WHERE task_id = ? AND kind IN ('start', 'message', 'repeat') AND created_at <= ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(r.task_id, w.created_at)?.input) === r.id);
-  // Why a due job can't start now, in words for the task page, the agent and the log; '' when it can.
+  // What holds a due job up now, in words for the task page, the agent and the log; '' when it can.
   function heldBy(r, t, away) {
-    if (away) return 'the task is put away';
-    if (isPaused(t)) return 'the task is paused';
-    if (tasks.onHold()) return 'all work is on hold';
-    if (t.ai_wait) return 'there is no AI account to work with';
-    if (t.sorting || t.start_pending || t.turn_pending || tasks.activeRun(t.id) || going.has(t.id)) return 'another turn of the task was going';
-    if (tasks.queuedFor(t.id).length) return 'a message on the task goes first';
-    if (ownHelpers(r)) return 'its last run was still going';
+    if (away) return 'the task being put away';
+    if (isPaused(t)) return 'the pause on the task';
+    if (tasks.onHold()) return 'the hold on all work';
+    if (t.ai_wait) return 'having no AI account to work with';
+    if (t.sorting || t.start_pending || t.turn_pending || tasks.activeRun(t.id) || going.has(t.id)) return 'another turn of the task';
+    if (tasks.queuedFor(t.id).length) return 'a message on the task, which goes first';
+    if (ownHelpers(r)) return 'its own last run';
     return '';
   }
 
@@ -339,7 +339,7 @@ It is already on the timetable: don't set it up again. ${after(t)}${rule(r).ever
     if (held) {
       if (held === r.held) return;
       set(r.id, { held });
-      log.log?.(`repeating job ${r.id} on ${t.ref} is due (${ukWhen(r.due_at, at)}) and waits: ${held}`);
+      log.log?.(`repeating job ${r.id} on ${t.ref} is due (${ukWhen(r.due_at, at)}) and is held up by ${held}`);
       return changed(r);
     }
     going.add(t.id);

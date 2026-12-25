@@ -371,7 +371,7 @@ test('a job never starts on top of its own last run\'s helper, and says that is 
   const n = c.adapter.runs.length;
   await c.pass(HOUR);
   assert.equal(c.adapter.runs.length, n);
-  assert.equal(c.one(x.job).held, 'its last run was still going');
+  assert.equal(c.one(x.job).held, 'its own last run');
   c.db.prepare("UPDATE workers SET status = 'finished' WHERE id = ?").run(h);
   await c.pass(1000);
   assert.equal(c.adapter.runs.length, n + 1);
@@ -387,17 +387,17 @@ test('a job that can\'t start on time says so to the person, the agent and the l
   await c.pass(HOUR + MIN);
   await c.pass(1000);
   assert.equal(c.adapter.runs.length, n);
-  assert.match((await c.as('fin', `/t/${x.ref}`)).text, /Due [^<]*\d\d:\d\d\. Starts as soon as it can: another turn of the task was going/);
+  assert.match((await c.as('fin', `/t/${x.ref}`)).text, /Due [^<]*\d\d:\d\d\. Held up by another turn of the task, and starts as soon as it can/);
   const [said] = (await c.call('task_repeat', { run: c.key(), ref: x.ref })).repeats;
   assert.match(said.due, /\d\d:\d\d/);
-  assert.equal(said.waits_because, 'another turn of the task was going');
-  assert.equal(c.lines.filter((l) => /is due .* and waits: another turn/.test(l)).length, 1, 'once, not on every look');
+  assert.equal(said.held_up_by, 'another turn of the task');
+  assert.equal(c.lines.filter((l) => /is due .* and is held up by another turn/.test(l)).length, 1, 'once, not on every look');
   await c.pass(10 * MIN);
   await c.end(x.id);
   await c.pass(1000);
   assert.equal(c.adapter.runs.length, n + 1);
-  assert.match(c.last().input, /Late: it was due .* and waited because another turn of the task was going\. Check it is still worth doing/);
-  assert.match(appNudge(c.last().input), /^Repeating job started late: once, .* \(another turn of the task was going\)$/);
+  assert.match(c.last().input, /Late: it was due .* and was held up by another turn of the task\. Check it is still worth doing/);
+  assert.match(appNudge(c.last().input), /^Repeating job started late: once, .* \(held up by another turn of the task\)$/);
 });
 
 test('a job on a paused task keeps a one-off, with the reason, until the pause ends', async (t) => {
@@ -405,7 +405,7 @@ test('a job on a paused task keeps a one-off, with the reason, until the pause e
   const x = await onceIn(c, { status: 'waiting', waiting_on: 'Acme', check_at: new Date(Date.now() + 864e5).toISOString(), give_up_at: new Date(Date.now() + 1728e5).toISOString(), owner_action: 'nothing', our_action: 'nothing' });
   c.db.prepare('UPDATE tasks SET paused_at = ? WHERE id = ?').run(Date.now(), x.id);
   await c.pass(HOUR + MIN);
-  assert.deepEqual([c.one(x.job).status, c.one(x.job).held], ['on', 'the task is paused']);
+  assert.deepEqual([c.one(x.job).status, c.one(x.job).held], ['on', 'the pause on the task']);
   assert.ok(c.one(x.job).due_at);
 });
 
@@ -422,7 +422,7 @@ test('a start that is refused is said on the task and tried again, never in a ti
   assert.equal(tries, 1);
   assert.match(c.one(x.job).skipped, /Couldn't start .*model not found/);
   assert.equal(getTask(c.db, x.ref).needs, 'Which one?');
-  assert.match((await c.as('fin', `/t/${x.ref}`)).text, /rep-next">Next [^<]*Couldn[^<]*start[^<]*model not found/);
+  assert.match((await c.as('fin', `/t/${x.ref}`)).text, /rep-next">Trying again [^<]*Couldn[^<]*start[^<]*model not found/);
   c.adapter.startRun = good;
   const n = c.adapter.runs.length;
   await c.pass(31 * MIN);
