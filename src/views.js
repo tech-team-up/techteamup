@@ -1230,7 +1230,7 @@ export const TABS = ['needs_you', 'working', 'waiting', 'done'];
 // Needs you, so the other six keep their room.
 export const LIST_TABS = ['needs_you', 'working', 'waiting', 'open', 'done'];
 export const INBOX_TABS = [...LIST_TABS, 'upcoming', 'runs'];
-const TAB_LABELS = { ...STATUS_LABELS, review: 'Review', open: 'All open', upcoming: 'Upcoming', runs: 'Runs' };
+export const TAB_LABELS = { ...STATUS_LABELS, review: 'Review', open: 'All open', upcoming: 'Upcoming', runs: 'Runs' };
 const EMPTY = {
   needs_you: 'Nothing needs you.',
   review: 'Nothing is ready for your review.',

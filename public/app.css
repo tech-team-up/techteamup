@@ -3464,8 +3464,11 @@ a.mi-i:hover { text-decoration: none; }
   .col-list:not(:has(.place-head)) .tabs-fit { position: sticky; top: -20px; z-index: 5; margin-top: -16px; padding-top: 16px; background: var(--bg); }
   .col-list:not(:has(.place-head)) [data-panel='upcoming'] .up-day { top: 52px; }
 }
-/* With All open there are seven tabs: in a list too narrow for one row, four and three. */
+/* With All open there are seven tabs: in a list too narrow for one row, four and three. Every phone
+   and the usual desktop list are too narrow, so the stylesheet says so itself and the page never opens
+   on one row and then jumps to two. */
 .tabs-fit .tabs[data-fit='wrap']:has(.tab-open) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@container (max-width: 480px) { .tabs-fit .tabs:has(.tab-open) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); } .tabs-fit .tabs:has(.tab-open) .tab { font-size: 12px; } }
 /* A card's text never holds on to the mouse wheel: the header it sits in is what scrolls. */
 .task-top .decide-card .context, .task-top .decide-card .context:not(.all) .ctx-body { overscroll-behavior: auto; }
 .task-top .decide-card .context:not(.all) { overflow: clip; }

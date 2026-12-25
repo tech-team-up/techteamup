@@ -1731,7 +1731,7 @@ document.addEventListener('click', (e) => {
   if (b) b.closest('.task-top').scrollBy({ top: b.closest('.task-top').clientHeight * 0.6, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   setTimeout(moreBelow, 60); // a drawer opened, a text unfolded
 });
-new MutationObserver(moreBelow).observe(document.body, { childList: true, subtree: true });
+new MutationObserver(moreBelow).observe(document.body, { childList: true, subtree: true, characterData: true });
 moreBelow();
 // A long context box fades at the bottom while there is more to scroll, so no line is cut in half.
 // Shut, it is marked long when it holds more than shows, which brings up its Show all button.
