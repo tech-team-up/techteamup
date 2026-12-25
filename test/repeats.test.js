@@ -422,7 +422,7 @@ test('a start that is refused is said on the task and tried again, never in a ti
   assert.equal(tries, 1);
   assert.match(c.one(x.job).skipped, /Couldn't start .*model not found/);
   assert.equal(getTask(c.db, x.ref).needs, 'Which one?');
-  assert.match((await c.as('fin', `/t/${x.ref}`)).text, /start[^<]*model not found/);
+  assert.match((await c.as('fin', `/t/${x.ref}`)).text, /rep-next">Next [^<]*Couldn[^<]*start[^<]*model not found/);
   c.adapter.startRun = good;
   const n = c.adapter.runs.length;
   await c.pass(31 * MIN);
