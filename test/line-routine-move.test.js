@@ -111,7 +111,7 @@ test("changing the routine's priority re-places its runs, except one the owner m
   slots.stop();
 });
 
-test('In line list and Runs tab: a routine run row has the arrows to its own route, ends greyed', () => {
+test('In line list and Runs and limits: a routine run row has the arrows to its own route, ends greyed', () => {
   const rows = [
     { position: 1, count: 2, held: false, routine: { title: 'Inbox tidy', href: '/type/7', sessionId: 'cron_ab12_2026' } },
     { position: 2, count: 2, held: false, routine: { title: 'Sites inbox', href: '/type/8', sessionId: 'cron_cd34_2026' } },

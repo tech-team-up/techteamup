@@ -117,7 +117,7 @@ test('a helper never waits on the task line: with every run slot held by tasks i
   assert.equal(slots.helperAsk({ parent: 's1', taskId: 1, n: 1 }).granted, true);
 });
 
-test('live usage and limits on the Runs tab: what each limit is, its suggestion and why, and saving health', () => {
+test('live usage and limits on Runs and limits: what each limit is, its suggestion and why, and saving health', () => {
   const host = {
     readAt: Date.now() - 30_000, cores: 8, load5: 4.2, mem_avail_gb: 22.6, mem_total_gb: 31.3, browsers: 3, browsers_max: 5,
     mutex10: 9, refused10: 0, slowhold10: 0, loop_stall10: 0,
@@ -135,7 +135,7 @@ test('live usage and limits on the Runs tab: what each limit is, its suggestion 
   assert.match(html, /action="\/runs\/helper-limit"/);
   assert.match(html, /Suggested up to 7: the most helpers/);
   assert.match(html, /<p class="lim-sug over">Suggested up to 7[^<]*It is set to 8 now, above that\./, 'a limit set above its suggestion says so');
-  assert.match(html, /3 per task/);
+  assert.match(html, /aria-label="helpers per task">3</);
   assert.match(html, /<b>0 of 3<\/b> in the busiest task/);
   assert.doesNotMatch(html, /over this limit/, 'within every limit: no over-limit line');
   const over = runsHtml({ period: 'today', slots: { ...slots, used: 19, helpers: 10 }, host, live: [], used: [], accounts: [], total: { cost: 0, tokens: 0 } });

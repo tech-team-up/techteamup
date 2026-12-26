@@ -240,6 +240,8 @@ button.icon-btn[data-call] svg { width: 20px; height: 20px; fill: none; stroke: 
 .chips { position: relative; background: var(--surface); border-bottom: 1px solid var(--line); }
 .chips-in { display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
 .chips-in::-webkit-scrollbar { display: none; }
+/* The cog stays put at the end of the row while the filters scroll. */
+@media (max-width: 1099px) { .chips:has(> .runs-cog) { display: flex; align-items: center; padding-right: 8px; } .p-task .chips:has(> .runs-cog) { display: none; } .chips:has(> .runs-cog) .chips-in { flex: 1; min-width: 0; } }
 .chip { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-2); font-size: 14px; font-weight: 500; white-space: nowrap; }
 .chip:hover { text-decoration: none; border-color: var(--line-strong); }
 .chip.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
@@ -424,6 +426,10 @@ code { font: 13.5px var(--mono); background: var(--line-2); padding: 1px 4px; bo
 .search input::placeholder { color: var(--muted); }
 /* A phone has the search in its top bar and Filter at the end of the workspace row. */
 .find-row, .filter-link { display: none; }
+.runs-cog { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--r-sm); color: var(--muted); }
+.runs-cog:hover { background: var(--line-2); color: var(--ink); text-decoration: none; }
+.find-row .runs-cog { margin-right: -10px; }
+.runs-cog svg { width: 20px; height: 20px; }
 .p-list .listpage .search { display: block; }
 
 /* Rows and cards ----------------------------------------------------------- */
@@ -1726,7 +1732,7 @@ body.viewing .fbt-tab { display: none !important; }
 }
 
 
-/* Run slots: priority and the line under Pause / Delay; slots on What's running. */
+/* Run slots: priority and the line under Pause / Delay; slots on Runs and limits. */
 .slot-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin: -4px 0 10px; }
 .slotctl { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0; }
 .slotctl .warn { flex-basis: 100%; margin: 0; }
@@ -1799,23 +1805,48 @@ body.viewing .fbt-tab { display: none !important; }
   .run-wait > .slotctl:last-child { margin-left: auto; }
 }
 /* Both run-slot steppers line up: the middle figure has one width. */
-.slots .limit span.seg.on { min-width: 8.5em; text-align: center; }
-/* What's running: live usage of the agents' host, then each limit with what it is and its suggested
+.slots .limit .seg { display: inline-flex; align-items: center; justify-content: center; }
+.slots .limit span.seg.on { min-width: 3.5em; font-variant-numeric: tabular-nums; }
+/* Runs and limits: live usage of the agents' host, then each limit with what it is and its suggested
    maximum. */
-.hostuse { margin: 4px 0 10px; }
+/* Runs and limits (/runs): cards as in My settings, the limits first. Their lists reach the card's edges. */
+.runs-page .set-card { gap: 0; margin: 0; }
+.runs-page .set-card > .sec-h { margin: 0 0 10px; }
+.runs-page .set-card > .rows { margin: 0 -16px; border: 0; border-top: 1px solid var(--line-2); border-radius: 0; background: none; }
+.runs-page .set-card:not(.run-used) > .rows { margin-bottom: -16px; border-radius: 0 0 var(--r) var(--r); }
+.runs-page .set-card > .empty { margin: 0; }
+.runs-page .u-period { margin: 0; }
+.run-cols, .run-col { display: grid; gap: 16px; align-content: start; min-width: 0; }
+.runs-page .run-used { margin-top: 16px; }
+.runs-page .rows .row { padding-left: 16px; padding-right: 16px; }
+.runs-page .u-note { margin-left: 0; }
+.lim-name { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.slots .lim .slotctl { flex-wrap: nowrap; justify-content: space-between; }
+.slots .lim .slotctl:has(.warn) { flex-wrap: wrap; }
+.lim-now { margin: 4px 0 0; }
+@media (pointer: coarse) { .slots .limit button.seg { min-width: 44px; min-height: 40px; } }
+@media (min-width: 1100px) {
+  .run-cols:has(> .run-col + .run-col) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .run-used > .rows { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16px; }
+  .run-used > .rows > .row:nth-child(2) { border-top: 0; }
+  .run-used > .rows > .row:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
 .hostuse .hu { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .hostuse .hu li { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
 .hostuse .hu-k { min-width: 9.5em; color: var(--muted); font-size: 0.92em; }
-.hostuse .hu-v { color: var(--ink-2); }
+.hostuse .hu-v { flex: 1 1 12em; min-width: 0; color: var(--ink-2); }
+/* A line that wraps drops the dot it would start with, as the rows' own lines do. */
+.hostuse .hu-v:has(> .m-seg) { overflow: hidden; }
 .hostuse .hu-bad .hu-v { color: var(--amber-ink); font-weight: 600; }
-.slots .lim { padding: 8px 0 10px; border-top: 1px solid var(--line); }
-.slots .lim:first-of-type { border-top: 0; }
+.slots .lim { padding: 12px 0 14px; border-top: 1px solid var(--line); }
+.slots .lim:first-of-type { border-top: 0; padding-top: 0; }
+.slots .lim:last-child { padding-bottom: 0; }
 .slots .lim .limit { margin-bottom: 2px; }
-.lim-why, .lim-sug { margin: 2px 0 0; max-width: 72ch; color: var(--muted); font-size: 0.9em; line-height: 1.4; }
+.lim-why, .lim-sug { margin: 4px 0 0; max-width: 72ch; color: var(--muted); font-size: 0.9em; line-height: 1.4; }
 .lim-sug { margin-top: 4px; }
 .lim.over .slots-l b { color: var(--amber-ink); }
 /* Phones: each live usage reading sits under its label, the same for every row. */
-@media (max-width: 480px) { .hostuse .hu li { flex-direction: column; gap: 0; } }
+@media (max-width: 480px) { .hostuse .hu li { flex-direction: column; gap: 0; } .hostuse .hu-v { flex: none; } }
 .lim-sug.over { color: var(--amber-ink); }
 
 /* Voice notes: the microphone stands in for Send while the box is empty, as in a phone's

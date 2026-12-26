@@ -4,7 +4,7 @@ import { routineLineRow, slotRow, taskRow } from '../src/views.js';
 import { PRIORITIES } from '../src/slots.js';
 
 // Run now on every row in line: a waiting task or routine run can be started by hand from
-// the lists, not only from its own page or the Runs tab.
+// the lists, not only from its own page or Runs and limits.
 
 test('a task row in line has Run now beside its arrows; a row not in line has neither', () => {
   const t = { ref: 'SC-4', title: 'Waiting one', status: 'working', priority: 'normal', summary: 'x' };

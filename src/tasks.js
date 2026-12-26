@@ -537,7 +537,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // agent, so it holds none: otherwise a timer can hold a slot for days while owner work queues.
   // Running helper agents of tasks not done: each takes a run slot of its own.
   const runningHelpers = () => db.prepare("SELECT COUNT(*) AS n FROM workers w JOIN tasks t ON t.id = w.task_id WHERE w.status = 'running' AND w.kind = 'hermes_subagent' AND t.status != 'done'").get().n;
-  // The same helpers by task (What's running's busiest task against the per-task limit).
+  // The same helpers by task (the busiest task on Runs and limits, against the per-task limit).
   const helperTasks = () => db.prepare("SELECT w.task_id AS taskId, COUNT(*) AS n FROM workers w JOIN tasks t ON t.id = w.task_id WHERE w.status = 'running' AND w.kind = 'hermes_subagent' AND t.status != 'done' GROUP BY w.task_id").all();
   const holders = () => db.prepare(`SELECT r.task_id FROM task_runs r WHERE r.status = 'running' UNION SELECT w.task_id FROM workers w JOIN tasks t ON t.id = w.task_id WHERE w.status = 'running' AND w.kind != 'cron_job' AND t.status != 'done'
     AND (w.kind != 'process' OR w.run_session IS NOT NULL OR COALESCE(w.run_sessions, '[]') NOT IN ('[]', ''))`).all().map((r) => r.task_id);

@@ -286,7 +286,7 @@ export function usagePop(u, { pushRight = false } = {}) {
   return `<details class="task-use${pushRight ? ' push' : ''}" data-usage-pop><summary title="What this task has used">${I.gauge}<span>${money(u.cost)}</span></summary><div class="task-use-card" popover="manual"><p class="u-head"><b>${money(u.cost)}</b> used so far · ${tokens(u.tokens)} · ${plural(u.runs, 'session', 'sessions')}</p>${accts ? `<ul class="u-accts">${accts}</ul>` : ''}${checks}<p class="u-note">${USAGE_NOTE}</p></div></details>`;
 }
 
-// --- What's running: live usage and limits ---------------------------------
+// --- Runs and limits: live usage and limits ---------------------------------
 // What the agents' host is doing right now, read every minute: agents running against the limits,
 // the server's load and memory, local browsers, and whether the agent is keeping up with saving its
 // progress (from its own log: short waits are normal, saves held 5 s+ or given up on are not).
@@ -311,7 +311,7 @@ export function hostUseHtml(s, h, nowMs = Date.now(), claude = '') {
   }
   if (claude) items.push(`<li><span class="hu-k">Claude</span><span class="hu-v">${esc(claude.replace(/\.$/, ''))}</span></li>`);
   const read = h?.readAt ? `<p class="u-note">Host read ${when(h.readAt, nowMs)}, every minute.</p>` : '<p class="u-note">The host has not been read yet.</p>';
-  return `<section class="hostuse" data-hostuse><h3 class="up-day">Live usage</h3><ul class="hu">${items.join('')}</ul>${read}</section>`;
+  return `<section class="set-card hostuse" data-hostuse><h2 class="sec-h">Live usage</h2><ul class="hu">${items.join('')}</ul>${read}</section>`;
 }
 
 // Suggested maximums, from the host's capacity readings (every 10 minutes, last few days): the
@@ -340,24 +340,25 @@ export function limitsHtml(s, sug = {}) {
     `<span class="segs"><button class="seg" name="limit" value="${Math.max(min, value - 1)}" aria-label="One fewer ${aria}"${value <= min ? ' disabled' : ''}>−</button><span class="seg on" aria-label="${esc(aria)}">${esc(label)}</span><button class="seg" name="limit" value="${Math.min(max, value + 1)}" aria-label="One more ${aria}"${value >= max ? ` disabled${maxWhy ? ` title="${esc(maxWhy)}"` : ''}` : ''}>+</button></span>`;
   const sugLine = (x, value, noneWhy) =>
     x ? `<p class="lim-sug${value > x.n ? ' over' : ''}">Suggested up to ${x.n}: ${esc(x.why)}.${value > x.n ? ` It is set to ${value} now, above that.` : ''}</p>` : noneWhy ? `<p class="lim-sug">${esc(noneWhy)}</p>` : '';
-  const row = ({ action, head, value, min, max, aria, label, why, x, noneWhy, maxWhy, over }) =>
-    `<div class="lim${over ? ' over' : ''}"><form class="slotctl limit" method="post" action="${action}">${head}${ctl({ label, value, min, max, aria, maxWhy })}</form><p class="lim-why">${esc(why)}</p>${over ? `<p class="lim-sug over">${esc(over)}</p>` : ''}${sugLine(x, value, noneWhy)}</div>`;
+  // As settings read: the name with its control beside it, what it does, then how much is in use now.
+  const row = ({ action, name, head, value, min, max, aria, why, x, noneWhy, maxWhy, over }) =>
+    `<div class="lim${over ? ' over' : ''}"><form class="slotctl limit" method="post" action="${action}"><h3 class="lim-name">${esc(name)}</h3>${ctl({ label: String(value), value, min, max, aria, maxWhy })}</form><p class="lim-why">${esc(why)}</p><p class="lim-now">${head}</p>${over ? `<p class="lim-sug over">${esc(over)}</p>` : ''}${sugLine(x, value, noneWhy)}</div>`;
   // Running more than a limit allows (helpers started before they asked, the owner's own messages
   // going past it): said plainly, so a calm grey line never hides it.
   const overBy = (used, lim, one, many, after) => (used > lim ? `${plural(used - lim, one, many)} over this limit right now. ${after}` : '');
   const hl = s.helperLimit ?? s.limit;
   const hpt = s.helpersPerTask ?? 3;
   return [
-    row({ action: '/runs/limit', head: `<span class="slots-l"><b>${s.used} of ${s.limit}</b> run slots in use</span>`, value: s.limit, min: 1, max: 20, aria: 'agents at once', label: `${s.limit} at once`, over: overBy(s.used, s.limit, 'agent', 'agents', 'New tasks wait until it drops back; your own messages still go at once.'), why: 'Agents at once: task turns, their helpers and scheduled jobs together. Tasks get whatever helpers and scheduled jobs are not using; the rest wait in line.', x: sug.agents, noneWhy: 'No suggestion yet: not enough readings of the host.' }),
-    row({ action: '/runs/helper-limit', head: `<span class="slots-l"><b>${s.helpers} of ${hl}</b> helpers running</span>`, value: hl, min: 1, max: s.limit, aria: 'helpers at once', label: `${hl} at once`, maxWhy: 'Helpers at once cannot be more than agents at once.', over: overBy(s.helpers, hl, 'helper', 'helpers', 'New helpers wait until it drops back.'), why: 'Helpers at once: helper agents that tasks start to work in parallel, all tasks together. A helper waits for a place before it starts.', x: sug.helpers }),
-    row({ action: '/runs/helpers-per-task', head: `<span class="slots-l"><b>${s.helpersTopTask ?? 0} of ${hpt}</b> in the busiest task</span>`, value: hpt, min: 1, max: Math.min(10, hl), maxWhy: hl < 10 ? 'Helpers per task cannot be more than helpers at once.' : 'Ten per task is the most.', aria: 'helpers per task', label: `${hpt} per task`, why: 'The most helpers one task can run at once. The agent is set to the same number.', x: sug.perTask }),
+    row({ action: '/runs/limit', name: 'Agents at once', head: `<span class="slots-l"><b>${s.used} of ${s.limit}</b> run slots in use</span>`, value: s.limit, min: 1, max: 20, aria: 'agents at once', over: overBy(s.used, s.limit, 'agent', 'agents', 'New tasks wait until it drops back; your own messages still go at once.'), why: 'Task turns, their helpers and scheduled jobs together. Tasks get whatever helpers and scheduled jobs are not using, and the rest wait in line.', x: sug.agents, noneWhy: 'No suggestion yet: not enough readings of the host.' }),
+    row({ action: '/runs/helper-limit', name: 'Helpers at once', head: `<span class="slots-l"><b>${s.helpers} of ${hl}</b> helpers running</span>`, value: hl, min: 1, max: s.limit, aria: 'helpers at once', maxWhy: 'Helpers at once cannot be more than agents at once.', over: overBy(s.helpers, hl, 'helper', 'helpers', 'New helpers wait until it drops back.'), why: 'Helper agents that tasks start to work in parallel, all tasks together. A helper waits for a place before it starts.', x: sug.helpers }),
+    row({ action: '/runs/helpers-per-task', name: 'Helpers per task', head: `<span class="slots-l"><b>${s.helpersTopTask ?? 0} of ${hpt}</b> in the busiest task</span>`, value: hpt, min: 1, max: Math.min(10, hl), maxWhy: hl < 10 ? 'Helpers per task cannot be more than helpers at once.' : 'Ten per task is the most.', aria: 'helpers per task', why: 'The most helpers one task can run at once. The agent is set to the same number.', x: sug.perTask }),
     s.routineLimit
-      ? row({ action: '/runs/routine-limit', head: `<span class="slots-l"><b>${s.routinesUsed} of ${s.routineLimit}</b> used by routines</span>`, value: s.routineLimit, min: 1, max: s.limit, aria: 'scheduled jobs at once', label: `${s.routineLimit} kept`, why: 'Scheduled jobs at once: routine runs. Their places are kept for them while one is waiting, so tasks never crowd them out.', x: sug.routines, noneWhy: 'No suggestion yet: not enough readings of scheduled jobs on the host.' })
+      ? row({ action: '/runs/routine-limit', name: 'Scheduled jobs at once', head: `<span class="slots-l"><b>${s.routinesUsed} of ${s.routineLimit}</b> used by routines</span>`, value: s.routineLimit, min: 1, max: s.limit, aria: 'scheduled jobs at once', why: 'Routine runs. Their places are kept for them while one is waiting, so tasks never crowd them out.', x: sug.routines, noneWhy: 'No suggestion yet: not enough readings of scheduled jobs on the host.' })
       : '',
   ].join('');
 }
 
-// --- What's running (/runs, opened from Usage) ---------------------------------------
+// --- Runs and limits (/runs, opened by the cog on Tasks) ---------------------------------------
 // Everything that runs, in one place: what is running right now (tasks, routine runs, helpers,
 // one-off runs, chats, other agents), then what used what today or over 7 days, biggest first,
 // with the split by account. Nothing spends in the background without showing up here.
@@ -372,21 +373,25 @@ export function runsHtml(d, { nowMs = Date.now() } = {}) {
   const stale = d.stale ? `<p class="warn">Usage last read ${when(d.syncedAt, nowMs)}: the agents' host isn't answering just now.</p>` : '';
   const agents = d.agentErrors?.length ? `<p class="warn">Not read: ${esc(d.agentErrors.join(', '))}.</p>` : '';
   const s = d.slots;
-  const slotsHtml = s
+  const parts = s
     ? (() => {
         const a = s.allowance;
         const claude = a ? `${a.free} of ${a.total} accounts free${a.pool != null ? `, pool week left ${Math.round(a.pool)}%` : ''}${a.free ? `${a.pool != null ? ' (' : ', '}${a.left}% left on the one in use${a.pool != null ? ')' : ''}` : ''}.` : '';
         const waitRow = (w) => `<div class="row run-wait"><a class="row-body" href="${esc(w.href)}"><span class="row-title">${esc(noRefs(w.title))}</span><span class="row-meta"><span class="meta-t">${segs(`${nth(w.position)} in line`, w.kind === 'routine' && 'Routine run', `${esc(w.priorityLabel)} priority`, w.owner && 'your request', `waiting since ${when(w.since, nowMs)}`, w.cost >= 0.005 && `${money(w.cost)} used so far`, w.allHeld ? `held: ${w.heldBy ? esc(w.heldBy) : 'all work is on hold'}` : w.claudeOut ? 'held: waiting for a free Claude account' : w.routineCap && `held: routines already use ${w.routineCap} slots`)}</span></span></a>${lineMove(w.ref, { position: w.position, count: s.waiting.length }, w.line || (w.kind === "routine" && w.runNow ? w.runNow.replace(/\/run-now$/, "/line") : `/t/${w.ref}/line`))}<form class="slotctl" method="post" action="${esc(w.runNow || `/t/${w.ref}/run-now`)}"><button class="btn secondary" name="go" value="now">Run now</button></form></div>`;
-        return `${hostUseHtml(s, d.host, nowMs, claude)}<div class="slots"><h3 class="up-day">Limits</h3>${limitsHtml(s, suggestedLimits(s, d.host))}${s.waiting.length ? `<h3 class="up-day">Waiting for a slot</h3><div class="rows">${s.waiting.map(waitRow).join('')}</div>` : ''}</div>`;
+        return { set: `<section class="set-card slots"><h2 class="sec-h">Limits</h2>${limitsHtml(s, suggestedLimits(s, d.host))}</section>${hostUseHtml(s, d.host, nowMs, claude)}`, line: s.waiting.length ? `<section class="set-card slots"><h2 class="sec-h">Waiting for a slot</h2><div class="rows">${s.waiting.map(waitRow).join('')}</div></section>` : '' };
       })()
-    : '';
-  return `${stale}${agents}${slotsHtml}<h3 class="up-day">Running now</h3>${live}
-  <div class="u-period"><h3 class="up-day">Used</h3><nav class="segs" aria-label="Period">${per('today', 'Today')}${per('7d', '7 days')}</nav></div>
+    : { set: '', line: '' };
+  const now = `${parts.line}<section class="set-card"><h2 class="sec-h">Running now</h2>${live}</section>`;
+  return `${stale}${agents}<div class="run-cols">${parts.set ? `<div class="run-col">${parts.set}</div>` : ''}<div class="run-col">${now}</div></div>
+  <section class="set-card run-used"><div class="u-period"><h2 class="sec-h">Used</h2><nav class="segs" aria-label="Period">${per('today', 'Today')}${per('7d', '7 days')}</nav></div>
   <p class="u-total"><b>${money(d.total.cost)}</b> · ${tokens(d.total.tokens)}${d.accounts.length ? `<span class="u-acct">${accountsLine(d.accounts)}</span>` : ''}</p>
-  ${used}<p class="u-note">${USAGE_NOTE}</p>`;
+  ${used}<p class="u-note">${USAGE_NOTE}</p></section>`;
 }
 
-export const runsPage = (d) => `<div class="widepage runs-page"><div class="crumb"><a href="/usage">Usage</a></div><h1 class="headline">What's running</h1><div data-live-list data-runs>${runsHtml(d)}</div></div>`;
+// A settings page: the limits first, then what is going on. The cog on Tasks opens it.
+export const runsPage = (d) => `<div class="widepage runs-page"><div class="crumb"><a href="/">Tasks</a></div><h1 class="headline">Runs and limits</h1><div data-live-list data-runs>${runsHtml(d)}</div></div>`;
+// The cog beside Filter on Tasks (on a phone, at the end of the filter row). Admins only, like the page.
+export const runsCog = () => `<a class="runs-cog" href="/runs" aria-label="Runs and limits" title="Runs and limits">${I.cog}</a>`;
 
 // A group of runs that belong to no task or routine (one-off runs, Telegram chats, another
 // agent's sessions...) or the Ask box: each run with what it used.
@@ -400,7 +405,7 @@ export function runGroupPage({ title, runs, nowMs = Date.now() }) {
       return link ? `<a class="row" href="${link}">${body}</a>` : `<div class="row">${body}</div>`;
     })
     .join('');
-  return `<div class="widepage"><div class="crumb"><a href="/runs">What's running</a></div><h1 class="headline">${esc(title)}</h1>
+  return `<div class="widepage"><div class="crumb"><a href="/runs">Runs and limits</a></div><h1 class="headline">${esc(title)}</h1>
   <p class="sub">${plural(runs.length, 'run', 'runs')}${runs.length >= 200 ? ' (newest 200)' : ''} · ${money(total)} in all</p>
   ${rows ? `<div class="rows">${rows}</div>` : '<p class="empty">No runs.</p>'}<p class="u-note">${USAGE_NOTE}</p></div>`;
 }
@@ -415,6 +420,7 @@ export function duration(ms) {
 export const pill = (status) => `<span class="pill s-${esc(status)}"><i></i>${esc(STATUS_LABELS[status] || status)}</span>`;
 
 const I = {
+  cog: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   phone: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 3.5h2.6l1.4 4-2 1.4a11 11 0 0 0 6.5 6.5l1.4-2 4 1.4v2.6a2 2 0 0 1-2 2A16.6 16.6 0 0 1 4.6 5.5a2 2 0 0 1 2-2z"/></svg>',
   target: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="0.6"/></svg>',
   inbox: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h5l1.5 3h5L16 13h5M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/></svg>',
@@ -562,8 +568,10 @@ function chipRow(nav, filter) {
   };
   const ordered = [...shown.filter((t) => active.includes(t.slug)), ...shown.filter((t) => !active.includes(t.slug))];
   const more = canFilter(nav.tags) ? `<a href="${filterHref(filter.base, active)}" class="chip more">${I.filter}Filter</a>` : '';
-  if (!shown.length && !more) return ''; // nothing to pick: no row with a lone All
-  return `<nav class="chips" aria-label="Filter by tag"><div class="chips-in"><a href="${filter.base}" class="chip${active.length ? '' : ' on'}">All</a>${ordered.map(chip).join('')}${more}</div></nav>`;
+  const cog = filter.base === '/' && nav.role !== 'member' ? runsCog() : '';
+  // Nothing to pick: no lone All. An admin's phone still gets its way to the limits, by name as it stands alone.
+  if (!shown.length && !more) return cog && `<div class="chips"><div class="chips-in"><a href="/runs" class="chip more">${I.cog}Runs and limits</a></div></div>`;
+  return `<nav class="chips" aria-label="Filter by tag"><div class="chips-in"><a href="${filter.base}" class="chip${active.length ? '' : ' on'}">All</a>${ordered.map(chip).join('')}${more}</div>${cog}</nav>`;
 }
 
 // Desktop: the filter in force, above the list, each tag with an x, and Clear.
@@ -898,7 +906,7 @@ const meta = (t, q = '', prog = '') => `<span class="row-meta">${prog}${wsMarks(
 export const lineText = (place) => (place.allHeld ? (place.heldBy ? `Waiting: ${place.heldBy}` : 'On hold') : place.claudeOut ? 'Waiting for a free Claude account' : place.routineCap ? `Held: routines already use ${place.routineCap} slots` : place.position === 1 ? 'Next to run' : `${nth(place.position)} in line`);
 
 // Run now on a row waiting in line: starts it now, whatever the limit (the same Run now as the task
-// page and the What's running page).
+// page and the Runs and limits page).
 // On a phone it is a play button in the same narrow column as the arrows, so the row keeps its width.
 export const lineGo = (action) => `<form class="slotctl line-go" method="post" action="${esc(action)}"><button class="btn-go" name="go" value="now" title="Run now: start it now, whatever the limit" aria-label="Run now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg><span class="go-t">Run now</span></button></form>`;
 
@@ -2260,7 +2268,7 @@ export function runTop({ type, run, usage = null, back = null }) {
   // A run of a routine goes back to its routine; any other run (one-off, chat, helper) to its group in Runs.
   const crumb = type.id
     ? `<a class="back" href="${esc(routineHref(type))}" aria-label="Back to ${esc(noRefs(type.name))}">${I.back}</a><nav class="crumb"><a href="/routines">Routines</a><span>/</span><a href="${esc(routineHref(type))}">${esc(noRefs(type.name))}</a></nav>`
-    : `<a class="back" href="${esc(back?.href || '/runs')}" aria-label="Back">${I.back}</a><nav class="crumb"><a href="/runs">What's running</a>${back ? `<span>/</span><a href="${esc(back.href)}">${esc(back.title)}</a>` : ''}</nav>`;
+    : `<a class="back" href="${esc(back?.href || '/runs')}" aria-label="Back">${I.back}</a><nav class="crumb"><a href="/runs">Runs and limits</a>${back ? `<span>/</span><a href="${esc(back.href)}">${esc(back.title)}</a>` : ''}</nav>`;
   const used = usage && usage.tokens > 0 ? ` · ${money(usage.cost)} · ${tokens(usage.tokens)}${usage.sessions > 1 ? ` across ${usage.sessions} sessions` : ''}${usage.accounts?.length ? ` (${accountsLine(usage.accounts)})` : ''}` : '';
   return `<header class="task-top">
     <div class="task-head">${crumb}</div>

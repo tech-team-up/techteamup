@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { runsHtml, runGroupPage, taskRow } from '../src/views.js';
 
-// On the Runs tab the grey line under a running card ("Not tied to a task · started 4m
+// On Runs and limits the grey line under a running card ("Not tied to a task · started 4m
 // ago · 6 sessions · $0.38 so far") was set never to wrap, so a long one ran on under the Running
 // pill and "so far" was hidden behind it. The line now wraps inside its own column, between its
 // pieces only (never "6 / sessions"). This renders

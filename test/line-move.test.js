@@ -188,7 +188,7 @@ test('task page priority buttons carry their level\'s colour class and a dot', (
   assert.match(html, /class="seg p-low on" name="priority" value="low" aria-pressed="true">/);
 });
 
-test('Runs tab waiting rows have the arrows beside Run now', () => {
+test('Runs and limits waiting rows have the arrows beside Run now', () => {
   const html = runsHtml({ period: 'today', live: [], used: [], total: { cost: 0, tokens: 0 }, accounts: [], slots: { limit: 1, used: 1, allowance: null, waiting: [
     { ref: 'SYS-1', href: '/t/SYS-1', title: 'A', position: 1, priorityLabel: 'Normal', since: now },
     { ref: 'SYS-2', href: '/t/SYS-2', title: 'B', position: 2, priorityLabel: 'Normal', since: now },
