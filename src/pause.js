@@ -33,7 +33,7 @@ export function ukWhen(ms, nowMs = Date.now()) {
   const days = Math.round((Date.UTC(b.year, b.month - 1, b.day) - Date.UTC(a.year, a.month - 1, a.day)) / DAY);
   if (days === 0) return `today ${clock(ms)}`;
   if (days === 1) return `tomorrow ${clock(ms)}`;
-  const d = localeDate(ms, 'en-GB', { timeZone: appClock.zone, weekday: 'short', day: 'numeric', month: 'short' });
+  const d = localeDate(ms, 'en-GB', { timeZone: appClock.zone, weekday: 'short', day: 'numeric', month: 'short', ...(Math.abs(days) > 300 ? { year: 'numeric' } : {}) }); // the year only when the day alone could be this year's
   return `${d.replace(',', '')} ${clock(ms)}`;
 }
 
