@@ -1071,15 +1071,15 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   const holder = () => (viewer() ? { id: viewerId(), account: accountOwnerId(db) } : null);
   // Jobs that repeat on the tasks this person sees, at their next run.
   const upcomingRepeats = (active) => (repeats?.upcoming() || []).map((r) => ({ r, t: getTaskById(db, r.task_id) })).filter(({ t }) => t && !t.deleted_at && !t.test && canSee(db, viewer(), t) && active.every((g) => t.tags?.some((x) => x.id === g.id))).map(({ r, t }) => ({ task: { ...t, parked: { next: r.next, line: `${r.when}: ${r.what}` } }, name: t.title, next: r.next }));
-  // The period on What's running (Today / 7 days), remembered so live refreshes keep it.
+  // The period on Runs and limits (Today / 7 days), remembered so live refreshes keep it.
   const periodOf = (p) => (p === '7d' ? '7d' : 'today');
   const periodFrom = (req) => periodOf(String(req.query.period || cookieOf(req, cookieName(PERIOD_COOKIE)) || ''));
   const inboxColumn = (selected, active = [], tab, opts) => {
     const place = placeOfFilter(active);
-    return `${place ? placeHeadOf(active, 'tasks') : ''}<div class="find-row">${place ? '' : '<h1 class="headline">Tasks</h1>'}${v.searchBox()}${v.filterLink(!visibleWorkspaces(db, viewer()) && tagsInUse(db), active)}</div>${inbox(selected, active, tab, opts)}`;
+    return `${place ? placeHeadOf(active, 'tasks') : ''}<div class="find-row">${place ? '' : '<h1 class="headline">Tasks</h1>'}${v.searchBox()}${v.filterLink(!visibleWorkspaces(db, viewer()) && tagsInUse(db), active)}${place || member() ? '' : v.runsCog()}</div>${inbox(selected, active, tab, opts)}`;
   };
 
-  // What's running (/runs): what is running now on every agent, and what used what in the period.
+  // Runs and limits (/runs): what is running now on every agent, and what used what in the period.
   const typeName = db.prepare('SELECT id, name, agent, link_code FROM task_types WHERE id = ?');
   const agentName = (a) => (a && !isSelfAgent(a) ? displayAgent(a) : '');
   // What naming an owner needs from its task (title, ref, status, routine, project), read for every
@@ -1196,7 +1196,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // Everything running now, the line for a slot, the limits, and what used what.
   app.get('/runs', (req, res) => {
     if (req.query.period) res.append('Set-Cookie', `${cookieName(PERIOD_COOKIE)}=${periodOf(String(req.query.period))}; Path=/; Max-Age=31536000; SameSite=Lax`);
-    page(res, { title: "What's running", page: 'wide', active: 'usage', wide: v.runsPage(runsData(periodFrom(req))) });
+    page(res, { title: 'Runs and limits', page: 'wide', active: 'inbox', wide: v.runsPage(runsData(periodFrom(req))) });
   });
 
   // A live stream is checked when it opens and then stays open for hours, so it is checked again as it
@@ -3157,7 +3157,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return { type, run, items, labelling, error, retry, resolve: resolver(null), usage: runTree(db, sid), back };
   }
 
-  // A group of runs tied to no task or routine (or the Ask box), from What's running.
+  // A group of runs tied to no task or routine (or the Ask box), from Runs and limits.
   // Readable run addresses: a run is /runs/<code>/<words>, a group of runs
   // /runs/ask or /runs/<agent>-<group words>. The old /run/<session id> and
   // /runs/none%3A<agent>%3A<group> links redirect there.
@@ -4929,7 +4929,7 @@ async function main() {
           if (r?.runTasks) tasks.broadcast('task');
           // A routine run a Hermes restart cut off carries on in its own run task.
           tasks.carryOnCutRuns().catch((e) => console.error(`carry on cut runs: ${e.message}`));
-          // Lists refresh when what is running changes (What's running), not every minute.
+          // Lists refresh when what is running changes (Runs and limits), not every minute.
           const sig = [...new Set(liveRuns(db).map((r) => r.owner_key))].sort().join(',');
           if (sig !== liveSig) {
             liveSig = sig;
@@ -5099,7 +5099,7 @@ async function main() {
   // (on or off) at the foot of Admin settings > Connections, so an admin can see they exist.
   const addons = [
     ['Model usage left', 'USAGE_SSH_KEY', 'The usage figure above Account.', !!usage?.enabled],
-    ['Every run on the agent\'s machine', 'RUNS_SSH_KEY', 'What\'s running (opened from Usage), with runs that belong to no task.', !!runSync],
+    ['Every run on the agent\'s machine', 'RUNS_SSH_KEY', 'Runs and limits (the cog on Tasks), with runs that belong to no task.', !!runSync],
     ['Usage ledger', 'LEDGER_SSH_KEY', 'The Usage page: tokens and cost per call.', !!(ledgerHost && env.LEDGER_SSH_KEY)],
     ['Background processes', 'PROCS_SSH_KEY', 'Whether a long command attached to a task is still running.', !!(procsHost && env.PROCS_SSH_KEY)],
     ['Google file names', 'DOCNAMES_SSH_KEY', 'The real names on Google Docs and Sheets links in tasks.', !!(docNamesHost && env.DOCNAMES_SSH_KEY)],

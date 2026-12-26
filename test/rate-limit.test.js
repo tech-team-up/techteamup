@@ -214,7 +214,7 @@ test('the back-off: shared by turns already going, doubles after a hold ends, en
   assert.equal(again.hit(), t0 + 100, 'after a completed turn it starts from the shortest again');
 });
 
-test('the task page, the line badge and the Runs tab name the Claude rate-limit wait', async (t) => {
+test('the task page, the line badge and Runs and limits name the Claude rate-limit wait', async (t) => {
   const { lineText, taskTop } = await import('../src/views.js');
   const place = { position: 1, held: true, claudeOut: true, since: Date.now() };
   assert.equal(lineText(place), 'Waiting for a free Claude account');

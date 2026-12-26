@@ -681,7 +681,7 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
-// Run slots: a task's priority, Run now, and the limits on What's running, saved in place.
+// Run slots: a task's priority, Run now, and the limits on Runs and limits, saved in place.
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.slotctl');
   if (!form) return;
@@ -841,7 +841,7 @@ document.addEventListener('click', (e) => {
   // Upcoming shows times to come: brought up to date as it opens.
   if (t.dataset.tab === 'upcoming') refreshInbox();
 });
-// While Upcoming or What's running is open, keep it current: "Next · in 12 min", what is running, what it used.
+// While Upcoming or Runs and limits is open, keep it current: "Next · in 12 min", what is running, what it used.
 setInterval(() => {
   const p = document.querySelector('[data-live-list] [data-panel="upcoming"]:not([hidden]), [data-live-list][data-runs]');
   if (p) refreshLive();

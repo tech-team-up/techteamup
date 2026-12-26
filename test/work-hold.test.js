@@ -427,7 +427,7 @@ test('Done with an attached process gets stop-only cleanup and never restarts on
 });
 
 
-test('the real Runs page counts admitted work, not a held scheduler process waiting for its slot', async (t) => {
+test('the real Runs and limits page counts admitted work, not a held scheduler process waiting for its slot', async (t) => {
   const { db, adapter, tasks } = service();
   t.after(() => tasks.stop());
   tasks.holdOn({});

@@ -289,7 +289,7 @@ test('the nav headline is the whole Claude pool\'s week left, labelled as the po
   const one = sanitise({ ...live, accounts: [live.accounts[0]] });
   assert.equal(one.pool, null);
   assert.match(usageBadge(one), /52%<\/span><span class="usage-k"><span class="k-long">week<\/span>/);
-  // Runs page slot line carries the pool figure too, and the one in use is named as such.
+  // Runs and limits slot line carries the pool figure too, and the one in use is named as such.
   const { allowance } = await import('../src/slots.js');
   assert.deepEqual(allowance(u), { total: 5, free: 2, left: 52, pool: 30, low: false, out: false });
 });

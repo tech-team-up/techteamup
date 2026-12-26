@@ -109,7 +109,7 @@ test('a beat from a run the app does not know (the app restarted) takes its slot
   assert.equal(slots.status().routines[0].title, 'Routine 4');
 });
 
-test('the Runs tab shows a waiting routine run with its name, page and its own Run now', () => {
+test('Runs and limits shows a waiting routine run with its name, page and its own Run now', () => {
   const html = runsHtml({
     period: 'today',
     slots: { limit: 1, used: 1, allowance: null, waiting: [{ kind: 'routine', title: 'Inbox routine', href: '/type/7', position: 1, priorityLabel: 'Normal', since: Date.now(), cost: 0, runNow: '/runs/routine/cron_a_20261029_140500/run-now' }] },

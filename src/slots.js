@@ -2,7 +2,7 @@
 //
 // A task holds a slot while anything is going for it: its turn, or any of its helpers and other
 // workers (a task whose turn has ended but whose helpers are still working is still using the
-// agent). The owner sets the limit (What's running). A task that already holds a slot never waits for
+// agent). The owner sets the limit (Runs and limits). A task that already holds a slot never waits for
 // its own next turn; a task without one waits here in a visible line when every slot is taken.
 //
 // Who goes next: the task's priority first (high, normal, low), then the owner's own words (a new
@@ -29,7 +29,7 @@
 // routines capped at, say, 3 of 8), so the owner's work always has the rest. A routine run past that
 // number keeps its place in the line but is skipped over: the tasks behind it go first, and it goes
 // as soon as another routine run ends. Run now still lets it through. The owner sets the number
-// next to the limit (What's running).
+// next to the limit (Runs and limits).
 //
 // Those slots are KEPT for routines too: the routine number is always theirs.
 // Tasks can hold more than the limit (the owner's own messages go at once, a task's next turn and
@@ -96,7 +96,7 @@ export function writeRoutineLimit(db, n) {
 }
 
 // Helper agents: how many may run at once in all, and how many for one task. The owner
-// sets both on What's running. A helper asks for its place before it starts: the agent's run-slots
+// sets both on Runs and limits. A helper asks for its place before it starts: the agent's run-slots
 // plugin asks /api/slots/helpers from delegate_task's pre-tool hook, so a helper that has to wait
 // never holds up other tasks' helper starts (Hermes builds every helper under one lock). Helpers
 // wait only on other helpers, never on the task line: the task asking already holds its own slot,
@@ -143,7 +143,7 @@ export function writeHelpersPerTask(db, n) {
   return v;
 }
 
-// The Claude allowance shown on What's running, from the usage host's reading (usage.js); it is a
+// The Claude allowance shown on Runs and limits, from the usage host's reading (usage.js); it is a
 // reading only and never holds a task start. Low: no Claude account is free, or only one is left and it has under a fifth
 // of its tightest window remaining (the week; Claude has no 5-hour session,
 // so usage.js never passes one). null reading: not low (unknown is not low).
@@ -617,7 +617,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     if (had) pump();
     return !!had;
   }
-  // The most helpers any one task has running or on their way now (What's running's per-task line).
+  // The most helpers any one task has running or on their way now (the per-task line on Runs and limits).
   // Like the total, the higher of the helpers the agent reported and those attached to the task as
   // workers, task by task (an agent without the add-on reports none).
   function busiestTask() {
@@ -635,7 +635,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     for (const w of workers) top = Math.max(top, Number(w.n) || 0);
     return top;
   }
-  // The helpers going now, for What's running: one entry per helper the agent told us about.
+  // The helpers going now, for Runs and limits: one entry per helper the agent told us about.
   const helperList = () => [...helperHolds.entries()].map(([sid, h]) => ({ sessionId: sid, taskId: h.taskId, since: h.since }));
 
   // --- Routine runs ---

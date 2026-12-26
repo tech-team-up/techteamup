@@ -263,7 +263,7 @@ test('task page: priority buttons with the current one marked; waiting line with
   assert.equal(slotRow({ ...t, status: 'done' }), '');
 });
 
-test('Runs tab: slots in use of the limit, the Claude line and who is waiting', () => {
+test('Runs and limits: slots in use of the limit, the Claude line and who is waiting', () => {
   const html = runsHtml({
     period: 'today',
     live: [],
@@ -273,7 +273,7 @@ test('Runs tab: slots in use of the limit, the Claude line and who is waiting', 
     slots: { limit: 6, used: 6, allowance: { total: 4, free: 1, left: 69, low: false }, waiting: [{ ref: 'SC-9', title: 'Wait here', href: '/t/SC-9', position: 1, priorityLabel: 'High', owner: true, since: Date.now() - 60_000, cost: 1.5, held: false }] },
   });
   assert.match(html, /<b>6 of 6<\/b> run slots in use/);
-  assert.match(html, /6 at once/);
+  assert.match(html, /Agents at once<\/h3>.*?<span class="seg on" aria-label="agents at once">6<\/span>/s);
   assert.match(html, /<span class="hu-k">Claude<\/span><span class="hu-v">1 of 4 accounts free, 69% left on the one in use<\/span>/, 'the Claude reading sits in the live usage list');
   assert.match(html, /Waiting for a slot/);
   // A low reading is shown, never described as holding anything (usage never holds a start).
