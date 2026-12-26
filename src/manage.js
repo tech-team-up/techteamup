@@ -86,13 +86,21 @@ export function createManage({ db, tasks }) {
   async function undo(user, id) {
     const u = undos.get(String(id || ''));
     if (!u || u.by !== (user?.id ?? null)) throw bad('That can no longer be undone.');
+    if (u.kind === 'task' && u.ref) task(user, u.ref);
+    else needAdmin(user);
+    if ((u.set || []).some((x) => x.read() !== x.is)) throw bad('This has been changed again since, so that can no longer be undone.', 409);
     undos.delete(String(id));
     const more = (await u.back()) || {};
     changed('projects');
     return { ok: true, text: 'Undone', ...more };
   }
+  // What a change set, read again before its undo: changed again since (by someone else, or on another
+  // screen), putting the old values back would undo that too.
+  let noting = null;
   const row = (table, id, cols) => {
-    const r = db.prepare(`SELECT ${cols.join(', ')} FROM ${table} WHERE id = ?`).get(id);
+    const read = () => db.prepare(`SELECT ${cols.join(', ')} FROM ${table} WHERE id = ?`).get(id);
+    const r = read();
+    noting?.push({ read: () => JSON.stringify(read() || null) });
     return () => db.prepare(`UPDATE ${table} SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map((c) => r[c]), id);
   };
 
@@ -355,6 +363,7 @@ export function createManage({ db, tasks }) {
         if (title === t.title) return said(user, 'No change');
         tasks.rename(t.ref, title);
         const unmark = markSet(db, 'task', t.id, 'name', user?.id);
+        row('tasks', t.id, ['title']);
         return said(user, 'Renamed', () => { tasks.rename(t.ref, t.title); unmark(); });
       },
       // value: a project's id, or w<workspace id> for that workspace's Other. create: a new project's name.
@@ -412,6 +421,7 @@ export function createManage({ db, tasks }) {
         needAdmin(user);
         const t = task(user, ref);
         tasks.setPriority(t.ref, value);
+        row('tasks', t.id, ['priority']);
         return said(user, `Priority ${value}`, () => void tasks.setPriority(t.ref, t.priority));
       },
       done(user, ref) {
@@ -451,7 +461,17 @@ export function createManage({ db, tasks }) {
     const fn = CHANGES.get(`${kind}.${what}`);
     if (typeof fn !== 'function') throw bad('Reload the page and try again.');
     if (kind === 'task' && what !== 'add' && what !== 'restore' && getTask(db, rest.join(':'))?.deleted_at) throw bad('That task was deleted.', 404);
-    const r = await fn(user, rest.join(':'), args);
+    const set = [];
+    noting = set;
+    let going;
+    try {
+      going = fn(user, rest.join(':'), args);
+    } finally {
+      noting = null;
+    }
+    const r = await going;
+    const u = r.undo && undos.get(r.undo);
+    if (u) Object.assign(u, { kind, ref: kind === 'task' ? r.ref || rest.join(':') : null, set: set.map((x) => ({ ...x, is: x.read() })) });
     changed(kind === 'task' ? 'task' : kind === 'project' ? 'projects' : 'tags');
     return r;
   }

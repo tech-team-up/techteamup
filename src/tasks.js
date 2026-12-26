@@ -3908,7 +3908,11 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const job = pausing.get(task.id);
     if (job) job.finally(tidy);
     else tidy();
+    const doneAt = db.prepare('SELECT done_at FROM tasks WHERE id = ?').get(task.id)?.done_at;
     return async () => {
+      const is = db.prepare('SELECT status, done_at FROM tasks WHERE id = ?').get(task.id);
+      // Opened again or deleted since: putting back how it stood would undo what was said or done meanwhile.
+      if (is?.status !== 'done' || is.done_at !== doneAt || getTaskById(db, task.id)?.deleted_at) throw Object.assign(new Error('This task has moved on since, so that can no longer be undone.'), { status: 409 });
       back();
       emit(task.id, { type: 'task' });
       if (stop) carryOnSoon(ref);
