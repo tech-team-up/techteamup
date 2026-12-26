@@ -2,7 +2,7 @@
 //
 // Several people and several agents share one workspace:
 // - A person signs in. An admin sees and changes everything; a member sees only the workspaces,
-//   processes and departments an admin gave them, plus any task they own, work or watch.
+//   processes and areas of processes an admin gave them, plus any task they own, work or watch.
 // - Each person may use only the agents an admin allows (admins may use all).
 // - Every task has one owner (a person: their Needs you cards, their approval to Done), one worker
 //   (an agent or a person, never several) and any number of watchers (they follow it and may write
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS agents (
   kind TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
--- What a member may see: a workspace (brand id), a process (process id) or a department (function key).
+-- What a member may see: a workspace (brand id), a process (process id) or every process of an area (function: the area's key).
 CREATE TABLE IF NOT EXISTS access (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN ('workspace', 'process', 'function')),

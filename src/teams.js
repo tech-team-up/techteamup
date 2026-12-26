@@ -174,8 +174,8 @@ export const startsIn = (db, uid, all = allTeams(db)) => (isOwner(db, uid) ? all
 const list = (ids) => [...ids].map(Number).filter(Number.isInteger).join(', ') || '-1';
 const accountOwner = (db) => Number(db.prepare('SELECT owner_user_id FROM accounts WHERE id = 1').get()?.owner_user_id ?? 0);
 
-// The tasks linked to the processes, and the departments of processes, someone was given (access kinds
-// process and function). An owner gives these to staff besides their teams. col: t.ref or t.task_type_id.
+// The tasks linked to the processes, and to every process of the areas, someone was given (access
+// kinds process and function: function holds an area's key). An owner gives these to staff besides their teams. col: t.ref or t.task_type_id.
 export const viaProcess = (col, uid) => `${col} IN (SELECT l.${col === 't.task_type_id' ? 'type_id' : 'task_ref'} FROM step_links l JOIN process_steps s ON s.id = l.step_id JOIN processes p ON p.id = s.process_id
       WHERE p.id IN (SELECT CAST(value AS INTEGER) FROM access WHERE user_id = ${Number(uid)} AND kind = 'process') OR p.function IN (SELECT value FROM access WHERE user_id = ${Number(uid)} AND kind = 'function'))`;
 export const processAccess = (db, uid) => db.prepare("SELECT kind, value FROM access WHERE user_id = ? AND kind IN ('process', 'function') ORDER BY kind, value").all(uid);
@@ -191,7 +191,7 @@ export function keepProcessAccess(db, uid, keep, by = null) {
   mustBeOwner(db, by);
   for (const r of processAccess(db, uid)) if (!keep.includes(`${r.kind}:${r.value}`)) {
     db.prepare('DELETE FROM access WHERE user_id = ? AND kind = ? AND value = ?').run(uid, r.kind, r.value);
-    note(db, by, `${nameOf(db, uid)} no longer sees the work of a ${r.kind === 'function' ? 'department' : 'process'}`);
+    note(db, by, `${nameOf(db, uid)} no longer sees the work of a ${r.kind === 'function' ? 'whole area of processes' : 'process'}`);
   }
 }
 

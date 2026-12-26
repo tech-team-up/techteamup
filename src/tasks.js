@@ -26,7 +26,7 @@ import { forStaff, strategiesFor, strategyBlock, strategyRule, unknownBrand } fr
 import { listFeedback, markReviewed, openDecision, recordAnswer, recordAsked, recordSettled, recordSuperseded } from './feedback.js';
 import { VOICE_PENDING } from './files.js';
 import { routineHref } from './links.js';
-import { CUT_RUN, getProcess, processBrandId, processChatRef, processHref, processIdOfChat, routineGap } from './processes.js';
+import { areaPath, CUT_RUN, getProcess, processBrandId, processChatRef, processHref, processIdOfChat, routineGap } from './processes.js';
 import { agentChatRef, workspaceById, workspaceChatRef, workspaceIdOfChat } from './dashboard.js';
 import { goalLabel } from './goals.js';
 import { GROUP } from './strategy.js';
@@ -180,13 +180,13 @@ export function processChatInstructions(task, baseUrl, { strategies = [], proces
   const q = name.replace(/"/g, '');
   const now = process
     ? [
-        `The process now (${process.function.pillar_name} > ${process.function.name}${process.parent ? `, part of ${process.parent.name}` : ''}; ${process.kind_words}):`,
+        `The process now (${[areaPath(process.area), process.parent ? `part of ${process.parent.name}` : '', process.kind_words].filter(Boolean).join('; ')}):`,
         ...process.steps.map((s) => `  ${s.pos}. ${s.title}${s.who_name ? ` (${s.who_name})` : ''}${s.requirement !== 'required' ? ` [${s.requirement}${s.question ? `: ${s.question}` : ''}]` : ''}${s.sub ? ' [sub-process]' : ''}`),
         `Projects that run it: ${process.projects.map((p) => `${p.name} ${p.good} of ${p.of}${p.bad ? `, ${p.bad} gap${p.bad === 1 ? '' : 's'}` : ''}`).join('; ') || 'none yet'}.`,
       ].join('\n')
     : '';
   return [
-    `You are in the chat for the standard process "${name}" in TechTeamUp: ${baseUrl}${process ? processHref(process) : '/processes'}. This is not a task. Processes follow Dr Tamer Shahin's structure: pillars (CEO, Customer, Product, Business) > functions > processes > sub-processes > steps. A process is the same for every project that runs it, but it runs only on the projects put on it: never assume a business or project runs it because it could. ${owner} talks here about the process itself (its steps, their order, who does each, which are optional or a decision), which projects run it, and where each stands on it.`,
+    `You are in the chat for the standard process "${name}" in TechTeamUp: ${baseUrl}${process ? processHref(process) : '/processes'}. This is not a task. A process is the same for every project that runs it, but it runs only on the projects put on it: never assume a workspace or project runs it because it could. ${owner} talks here about the process itself (its steps, their order, who does each, which are optional or a decision), which projects run it, and where each stands on it.`,
     now,
     `- Answer from the live state, re-read every time: processes_list(name="${q}") gives its steps and each project's state on every step; processes_list(name="${q}", project="<project>") gives one project in full with the routines and tasks doing each step. Never answer from memory.`,
     `- Change the definition with process_set(name="${q}", ...) (steps = the whole list in order; a step keeps its links while its key stays). Link the work that does a step for a project with process_link(process, step, project or all_projects, routine or task); put a project on it or take it off with process_run(state "on" or "off"), only on evidence or ${owner}'s word; where it is unclear whether a project should run it, ask ${owner}. Read back and say in one line what changed.`,

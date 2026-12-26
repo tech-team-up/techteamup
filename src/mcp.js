@@ -16,7 +16,7 @@ import { fromAskBox, inAppChatVia, sameQuestion } from './chatcards.js';
 import { keepPersonSet, personSet } from './personset.js';
 import { fileType, findProject, listProjects, projectDate, projectOf, projectSet, splitTagNames } from './projects.js';
 import { addJob } from './cronsync.js';
-import { FUNCTIONS, listProcesses, mainWho, processLink, processRun, processSet, whoChoices } from './processes.js';
+import { areaPath, listProcesses, mainWho, processAreaSet, processAreas, processLink, processRun, processSet, whoChoices } from './processes.js';
 import { closestNames, isGroupWord, lookupProject, nameList } from './lookup.js';
 import { brandNames, forStaff, getStrategy, listStrategies, PART_MAX, PROJECT_NOT_BRAND, RULE_MAX, setRule, setStrategy, STEP_MAX, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand } from './strategy.js';
 import { GOAL_AIMS, GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
@@ -183,7 +183,7 @@ const typeTags = (db, typeId) => parseTags(db.prepare(`SELECT ${TYPE_TAGS_SQL} A
 
 // --- Member runs (runscope.js) --------------------------------------------------------------------
 // Tools a member's run never uses: they act on the whole account (an admin's in the app).
-export const ACCOUNT_TOOLS = new Set(['estimates_report', 'tag_set', 'work_hold', 'task_review_open', 'feedback_list', 'feedback_mark_reviewed', 'errors_list', 'errors_mark', 'task_type_set', 'projects_list', 'project_set', 'project_date', 'strategy_get', 'strategy_set', 'rule_set', 'goal_set', 'scorecard_set', 'processes_list', 'process_set', 'process_link', 'process_run']);
+export const ACCOUNT_TOOLS = new Set(['estimates_report', 'tag_set', 'work_hold', 'task_review_open', 'feedback_list', 'feedback_mark_reviewed', 'errors_list', 'errors_mark', 'task_type_set', 'projects_list', 'project_set', 'project_date', 'strategy_get', 'strategy_set', 'rule_set', 'goal_set', 'scorecard_set', 'processes_list', 'process_set', 'process_area_set', 'process_link', 'process_run']);
 // Tools on one task (ref): only one the member can see.
 const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'key_request', 'action_request', 'browser_sign_in', 'task_repeat']);
 const RUN_ARG = z.string().optional().describe('The run key, when this run\'s rules give one: pass it on every call of that run.');
@@ -1052,6 +1052,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     const named = (sql) => { try { return db.prepare(sql).pluck().all(); } catch { return []; } };
     return whoChoices([...named("SELECT name FROM users WHERE name != '' AND deleted_at IS NULL"), ...named("SELECT DISTINCT role FROM process_steps WHERE role != '' ORDER BY role")]);
   };
+  const areaNames = () => { try { return processAreas(db).map(areaPath); } catch { return []; } };
   const stepSchema = z.object({
     title: z.string().optional().describe('Short plain verb phrase, the same for every project, e.g. "Find prospects", "Publish an article", "Owner approves each order". A sub-process step may leave it out (it takes the sub-process name).'),
     key: z.string().optional().describe('Its stable key (default: made from the title). Keep a step\'s key when you reword it, so the routines and tasks linked to it stay linked.'),
@@ -1064,7 +1065,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     sub_process: z.string().optional().describe('This step is a whole sub-process (made first with process_set part_of this process): its name'),
   });
   server.registerTool('processes_list', {
-    description: `The standard processes, laid out on Dr Tamer Shahin's structure: pillars (CEO, Customer, Product, Business) > functions > processes > sub-processes > steps. A process is defined once and can be reused by several projects and businesses, but it runs only on the projects put on it (process_run): no business runs a process just because it could. ${names.owner} sees on the Processes page which projects run which processes and how far along each is. No arguments: the systems map in brief (each process with the projects running it), the routines doing no step of any process, and the projects running no process. name: one process in full, with each project's state on each step. project: the processes that project runs, with progress. name + project: that project on the process, step by step, with the routines and tasks doing each step.`,
+    description: `The standard processes: processes > sub-processes > steps, filed under areas where there are enough to need them. The areas are this install's own (process_area_set). A process is defined once and can be reused by several projects and workspaces, but it runs only on the projects put on it (process_run): no project runs a process just because it could. ${names.owner} sees on the Processes page which projects run which processes and how far along each is. No arguments: the map in brief (each area with its processes, each process with the projects running it), the routines doing no step of any process, and the projects running no process. name: one process in full, with each project's state on each step. project: the processes that project runs, with progress. name + project: that project on the process, step by step, with the routines and tasks doing each step.`,
     inputSchema: {
       name: z.string().optional().describe('One process (name or slug). A name that is no process answers found false, processes [] and the closest names, so use it to check before making one.'),
       project: z.string().optional().describe('One project: the processes it runs; with name, that project on that process step by step'),
@@ -1072,17 +1073,18 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   }, wrap('processes_list', (a) => listProcesses(db, a)));
 
   server.registerTool('process_set', {
-    description: `Make, change or remove a process: one definition, reused by every project that runs it (never one copy per project). Making or changing one puts no project on it: projects are put on with process_run. function = where it sits in Tamer Shahin's structure: ${[...FUNCTIONS.values()].map((f) => `${f.key} (${f.pillar_name} > ${f.name})`).join(', ')}. A sub-process is a process with part_of its parent, then given as a step of the parent (sub_process). steps = the WHOLE list in order (leave it out to keep the steps); steps keep their links while their keys stay. What does a step on a project is linked with process_link. Nothing is saved when anything can't be resolved; the refusal lists each problem.`,
+    description: `Make, change or remove a process: one definition, reused by every project that runs it (never one copy per project). Making or changing one puts no project on it: projects are put on with process_run. area = where it sits on the map; a few processes need no area. A sub-process is a process with part_of its parent, then given as a step of the parent (sub_process). steps = the WHOLE list in order (leave it out to keep the steps); steps keep their links while their keys stay. What does a step on a project is linked with process_link. Nothing is saved when anything can't be resolved; the refusal lists each problem.`,
     inputSchema: {
       name: z.string().describe('The process (name or slug); a new name makes one'),
       rename_to: z.string().optional(),
-      function: z.string().optional().describe('Its function key (needed to make a top-level process)'),
+      area: z.string().optional().describe(`The area it sits in, by name${areaNames().length ? `: ${areaNames().join(', ')}` : ''}. A new name makes that area (process_area_set names, orders and groups them); "" takes it out of any. Left out, a new process sits in no area and a sub-process in its parent's.`),
+      function: z.string().optional().describe('The older name for area'),
       part_of: z.string().optional().describe('The process this is a sub-process of'),
       purpose: z.string().optional().describe('The outcome it exists for, one plain line'),
       kind: z.enum(['loop', 'once', 'per_item']).optional().describe('loop = runs continuously (SEO, bookkeeping); once = once per project (a launch, an event); per_item = each time something comes in (an order, an enquiry)'),
       owner: z.string().optional().describe('The role that owns its outcome, a first name'),
       done_when: z.string().optional().describe('How a project is judged on it, one plain line (its measure)'),
-      pos: z.number().optional().describe('Its order within its function'),
+      pos: z.number().optional().describe('Its order within its area'),
       steps: z.array(stepSchema).optional().describe('Every step in order'),
       remove: z.boolean().optional().describe('true = delete it (and its sub-processes and links)'),
     },
@@ -1092,8 +1094,24 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     return r;
   }));
 
+  server.registerTool('process_area_set', {
+    description: `Make, rename, order, group or remove an area the processes are filed under on the Processes page. The areas are this install's own, named for how its work divides (Marketing and Finance for a company; Fundraising, Volunteers and Trustees for a charity), and only an area holding a process shows. An area can sit under one other (part_of), one level deep. Change them when ${names.owner} asks or agrees. The answer lists the areas as they now stand.`,
+    inputSchema: {
+      name: z.string().describe('The area, by name; a new name makes one'),
+      rename_to: z.string().optional(),
+      part_of: z.string().optional().describe('The area it sits under; "" = under none'),
+      about: z.string().optional().describe('A few words shown beside its name when it has areas under it'),
+      pos: z.number().optional().describe('Its place among the areas beside it, lowest first'),
+      remove: z.boolean().optional().describe('true = remove it. Refused while a process or another area sits in it'),
+    },
+  }, wrap('process_area_set', (a) => {
+    const r = processAreaSet(db, a);
+    tasks.broadcast?.('processes');
+    return r;
+  }));
+
   server.registerTool('process_link', {
-    description: `Say which routine, task or system (an app automation, a Hub job, a site plugin) does a step of a process for a project (or for every project the process runs on, all_projects, e.g. one routine that updates every WordPress site). A project must already run the process (process_run); linking work never puts one on. The step's state on that project is then read live from it (running, failing, off, needs you, in progress, done). Every scheduled routine should do some step; processes_list lists the ones that don't. remove = undo a link.`,
+    description: `Say which routine, task or system (an automation in another app, a plugin) does a step of a process for a project (or for every project the process runs on, all_projects, e.g. one routine that backs up every site). A project must already run the process (process_run); linking work never puts one on. The step's state on that project is then read live from it (running, failing, off, needs you, in progress, done). Every scheduled routine should do some step; processes_list lists the ones that don't. remove = undo a link.`,
     inputSchema: {
       process: z.string().describe('The process (name or slug)'),
       step: z.string().describe('The step: its key, title or number. A step of a sub-process can be given by its key or title under the parent process (e.g. a Link building step under SEO) or under the sub-process itself'),
@@ -1112,7 +1130,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   }));
 
   server.registerTool('process_run', {
-    description: `Say which projects run a process. A process runs only on the projects put on it: never assume a business runs a process because it could, or because similar projects do. state "on" = this project really runs it (work for it exists, or ${names.owner} has said it should); "off" = it does not (its links for that project go). Where it is unclear whether a project should run a process, ask ${names.owner}; don't guess.`,
+    description: `Say which projects run a process. A process runs only on the projects put on it: never assume a project runs a process because it could, or because similar projects do. state "on" = this project really runs it (work for it exists, or ${names.owner} has said it should); "off" = it does not (its links for that project go). Where it is unclear whether a project should run a process, ask ${names.owner}; don't guess.`,
     inputSchema: {
       process: z.string().describe('The process (name or slug); a sub-process runs where its top process runs'),
       project: z.string().describe('The project'),

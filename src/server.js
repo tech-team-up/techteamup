@@ -68,7 +68,7 @@ import { hasStaffOverview, staffOverview } from './staffoverview.js';
 import { answerWho, askFirst, chosenAssistant, giveAssistant, whoCards, whoHref, whoPage } from './whosees.js';
 import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenProject } from './projects.js';
 import { getStrategy } from './strategy.js';
-import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
+import { getProcess, processAreas, processHref, processIdOfChat, processMap, processOnProject, projectProcesses, setAgentNames } from './processes.js';
 import { mcpHandler } from './mcp.js';
 import { shownCall } from './stepsecrets.js';
 import { groupSteps, grownTranscriptSoon, isInjected, refsIn, steerText, transcriptWorkSoon, unlookMade } from './timeline.js';
@@ -1393,16 +1393,16 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     page(res, { title: 'Routines', page: 'wide', active: 'routines', place: placeSlug(active), chips: true, filter: { active, base: '/routines' }, wide: v.routinesPage({ head: placeHeadOf(active, 'routines'), groups, tags: tagsFor(), active, status: String(req.query.status || '') }) });
   });
 
-  // Processes: the standard processes on Tamer Shahin's structure (pillars > functions >
-  // processes > sub-processes > steps), each drawn once with where every project it runs on stands.
-  // Brand tags pick which brands' projects are counted and shown.
+  // Processes: the standard processes (areas > processes > sub-processes > steps), each drawn once
+  // with where every project it runs on stands. Workspace tags pick which
+  // workspaces' projects are counted and shown.
   const brandIdsOf = (active) => {
     const ids = active.filter((t) => t.kind === 'brand' && t.brand_id).map((t) => t.brand_id);
     return ids.length ? ids : null;
   };
   app.get('/processes', (req, res) => {
     const active = activeTags(req.query.tags);
-    const map = systemsMap(db, { brandIds: brandIdsOf(active) });
+    const map = processMap(db, { brandIds: brandIdsOf(active) });
     page(res, { title: 'Processes', page: 'wide', active: 'processes', place: placeSlug(active), chips: true, filter: { active, base: '/processes' }, wide: v.processesPage({ head: placeHeadOf(active, 'processes'), map, tags: tagsFor(), active, tab: String(req.query.tab || '') }) });
   });
   // A process: its map with where each project stands; its chat beside it on a computer (on a
@@ -3484,7 +3484,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   const peoplePage = (res, { error = '', step = false, added = null, sent = null } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
     const processes = db.prepare('SELECT id, name, function FROM processes WHERE parent_id IS NULL ORDER BY function, pos, name').all();
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ markOf, teams: viewer() && teamsOn(db) ? (p) => personTeams(db, p, viewer()) : null, people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, step, added, mailOn: !!mailer?.on, sent })) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ markOf, teams: viewer() && teamsOn(db) ? (p) => personTeams(db, p, viewer()) : null, people: listPeople(db), agents: agentsShown(), brands, processes, areas: processAreas(db), assign: ASSIGN, me: viewer(), error, step, added, mailOn: !!mailer?.on, sent })) });
   };
   const newTasksPage = (res, { error = '' } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();

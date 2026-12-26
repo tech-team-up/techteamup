@@ -2630,17 +2630,21 @@ const agentLimit = (a) => (a.ruleLimited && !a.reach ? `<span class="agent-limit
 // People and access (admins): who can sign in, what each person sees and which agents they may use,
 // and who each workspace's new tasks go to.
 const ASSIGN_WORDS = { agent: 'An agent', person: 'A person', both: 'An agent or a person' };
-export function peoplePage({ markOf = () => '', teams = null, people, agents, brands, processes, functions, me, error = '', step = false, mailOn = false, sent = null }) {
+export function peoplePage({ markOf = () => '', teams = null, people, agents, brands, processes, areas = [], me, error = '', step = false, mailOn = false, sent = null }) {
   const sentTo = sent ? people.find((p) => p.id === sent) : null;
   const err = error ? `<div class="set-msg set-err" role="alert">${esc(error)}${step ? '<div class="set-acts"><a class="btn primary" href="/second-step?next=/admin/people">Confirm it’s me</a></div>' : ''}</div>` : sentTo ? `<p class="set-msg set-ok" role="status">Emailed ${esc(sentTo.email)} a link to set a new password.</p>` : '';
   const ownerP = people.find((p) => p.is_owner);
-  const byFn = new Map();
-  for (const pr of processes) byFn.set(pr.function, [...(byFn.get(pr.function) || []), pr]);
+  // The processes someone can be shown, under the area each sits in; the ones in no area come first.
+  // An area holding no process is listed only for someone already given all of it.
+  const inArea = new Map(areas.map((a) => [a.key, []]));
+  const inNone = [];
+  for (const pr of processes) (inArea.get(pr.function) || inNone).push(pr);
   const personCard = (p) => {
+    const procTick = (pr) => `<label class="set-check"><input type="checkbox" name="process" value="${pr.id}"${p.access.process.includes(String(pr.id)) ? ' checked' : ''}><span>${esc(pr.name)}</span></label>`;
     const sees = teams ? teams(p) : p.role === 'admin'
       ? '<p class="set-note">Admins see every workspace and may use every agent.</p>'
       : `<fieldset class="set-group"><legend>Workspaces they see</legend><div class="ppl-checks">${brands.map((b) => `<label class="set-check"><input type="checkbox" name="workspace" value="${b.id}"${p.access.workspace.includes(String(b.id)) ? ' checked' : ''}><span>${esc(b.name)}</span></label>`).join('')}</div></fieldset>
-        <details class="ppl-procs"${p.access.process.length || p.access.function.length ? ' open' : ''}><summary>Processes and departments they see${p.access.process.length + p.access.function.length ? ` (${p.access.process.length + p.access.function.length})` : ''}</summary>${functions.filter((fn) => byFn.has(fn.key)).map((fn) => `<fieldset class="set-group"><legend><label class="set-check"><input type="checkbox" name="function" value="${esc(fn.key)}"${p.access.function.includes(fn.key) ? ' checked' : ''}><span>All of ${esc(fn.name)}</span></label></legend><div class="ppl-checks">${byFn.get(fn.key).map((pr) => `<label class="set-check"><input type="checkbox" name="process" value="${pr.id}"${p.access.process.includes(String(pr.id)) ? ' checked' : ''}><span>${esc(pr.name)}</span></label>`).join('')}</div></fieldset>`).join('')}</details>
+        <details class="ppl-procs"${p.access.process.length || p.access.function.length ? ' open' : ''}><summary>Processes they see${p.access.process.length + p.access.function.length ? ` (${p.access.process.length + p.access.function.length})` : ''}</summary>${inNone.length ? `<div class="ppl-checks">${inNone.map(procTick).join('')}</div>` : ''}${areas.filter((a) => inArea.get(a.key).length || p.access.function.includes(a.key)).map((a) => `<fieldset class="set-group"><legend><label class="set-check"><input type="checkbox" name="function" value="${esc(a.key)}"${p.access.function.includes(a.key) ? ' checked' : ''}><span>All of ${esc(a.name)}</span></label></legend><div class="ppl-checks">${inArea.get(a.key).map(procTick).join('')}</div></fieldset>`).join('')}</details>
         <fieldset class="set-group"><legend>Agents they may use</legend><div class="ppl-checks">${agents.map((a) => `<label class="set-check"><input type="checkbox" name="agent" value="${a.id}"${p.agents.includes(a.id) ? ' checked' : ''}><span>${esc(a.name)}${agentLimit(a)}</span></label>`).join('')}</div></fieldset>
         <p class="set-note">They also see any task they own, work on or watch.</p>`;
     return `<section class="set-card" id="p${p.id}"><h2 class="sec-h">${esc(p.label)} <span class="ppl-email">${esc(p.email)}</span></h2>
@@ -3483,7 +3487,7 @@ export function dashboardHtml(d) {
   const coming = `<section class="sec dash-sec"><h2 class="sec-h">Coming up <span class="sec-n">next ${DASH_HOURS} hours</span></h2>${
     d.coming.length ? `<div class="rows">${d.coming.map((it) => comingRow(it, nowMs)).join('')}</div>` : '<p class="empty">Nothing dated in the next two days.</p>'
   }<p class="sec-links"><a href="/?tab=upcoming">Repeating routines</a></p></section>`;
-  const gaps = `<section class="sec dash-sec"><h2 class="sec-h">Process gaps</h2>${d.gaps.length ? `<div class="rows">${d.gaps.map(gapRow).join('')}</div>` : '<p class="empty">No gaps: every required step has work behind it.</p>'}<p class="sec-links"><a href="/processes">All processes</a></p></section>`;
+  const gaps = `<section class="sec dash-sec"><h2 class="sec-h">Process gaps</h2>${d.gaps.length ? `<div class="rows">${d.gaps.map(gapRow).join('')}</div>` : `<p class="empty">${d.processes === 0 ? 'No processes yet.' : 'No gaps: every required step has work behind it.'}</p>`}<p class="sec-links"><a href="/processes">All processes</a></p></section>`;
   return `<div class="dash"><h1 class="headline">Overview</h1><nav class="dash-tiles" aria-label="Where the work stands">${tiles}</nav>${review}${cards}${winsHtml(d.wins || [], nowMs)}<div class="dash-two">${coming}${gaps}</div></div>`;
 }
 
@@ -3553,8 +3557,8 @@ export function workspaceChatTop({ w }) {
 }
 
 // --- Processes ---------------------------------------------------------------------------
-// The standard processes on Tamer Shahin's structure (pillars > functions > processes > steps), each
-// drawn once with where every project it runs on stands. Read-only: the assistant keeps the
+// The standard processes (areas > processes > steps), each drawn once with where every project it
+// runs on stands. Read-only: the assistant keeps the
 // definitions; each step's state on a project is read live from the routines and tasks doing it.
 // Who does a step, as a colour: the main agent, another agent, the owner, then each other person one
 // of a few colours worked out from their name, so the same person always has the same one.
@@ -3596,7 +3600,7 @@ const healthPill = (p) => {
   return `<span class="pill ${h.cls}"><i></i>${esc(h.text)}</span>`;
 };
 
-// A process on the systems map: its name, how it stands, a bar of every step on every project it
+// A process on the map: its name, how it stands, a bar of every step on every project it
 // runs on, and its sub-processes, each with its own bar.
 const cellsCount = (p) => {
   const all = {};
@@ -3615,41 +3619,58 @@ const looseRow = (o) =>
   `<a class="row" href="${esc(o.href)}"><span class="row-body"><span class="row-title">${esc(noRefs(o.name))}</span><span class="row-meta">${o.task ? `<span class="meta-t">For ${esc(noRefs(o.task.title))}</span>` : ''}${o.when ? `<span class="meta-t">${esc(o.when)}</span>` : ''}${o.agent && !isSelfAgent(o.agent) ? `<span class="meta-t">${esc(whoName(o.agent))}</span>` : ''}${o.failed ? '<span class="meta-t warn-t">Last run failed</span>' : ''}</span></span></a>`;
 
 export const PROCESS_TABS = [
-  ['map', 'Systems map'],
-  ['business', 'By business'],
+  ['map', 'Process map'],
+  ['workspace', 'By workspace'],
   ['gaps', 'Gaps'],
   ['loose', 'Not in a process'],
 ];
-export const processTab = (s) => (PROCESS_TABS.some(([k]) => k === s) ? s : 'map');
+// The tab a link names. business is another name for workspace.
+export const processTab = (s) => (s === 'business' ? 'workspace' : PROCESS_TABS.some(([k]) => k === s) ? s : 'map');
 const processesHref = (slugs, tab) => {
   const q = tagQuery(slugs);
   return `/processes${tab === 'map' ? q : `${q ? `${q}&` : '?'}tab=${tab}`}`;
 };
 
-// The Processes page: the systems map (pillars > functions > processes), the gaps, and the work in
-// no process.
+// The Processes page: the map (the processes, under the install's own areas), who runs what, the
+// gaps, and the work in no process. With a workspace's head it is that workspace's own.
 export function processesPage({ map, tags = [], active = [], tab = 'map', head = '' }) {
-  const cur = head && processTab(tab) === 'business' ? 'map' : processTab(tab);
+  const cur = head && processTab(tab) === 'workspace' ? 'map' : processTab(tab);
   const slugs = active.map((t) => t.slug);
-  const top = map.pillars.flatMap((pl) => pl.functions.flatMap((f) => f.processes));
+  const top = map.top;
   const withGaps = map.all.filter((p) => p.gaps && !p.subs.length);
   const loose = map.looseGroups.flatMap((g) => g.orphans.filter((o) => o.kind === 'recurring'));
-  const counts = { map: top.length, business: map.byProject.reduce((n, b) => n + b.projects.length, 0), gaps: top.reduce((n, p) => n + p.gaps, 0), loose: loose.length };
-  const tabs = PROCESS_TABS.filter(([k]) => !head || k !== 'business').map(([k, label]) => {
+  const counts = { map: top.length, workspace: map.byProject.reduce((n, b) => n + b.projects.length, 0), gaps: top.reduce((n, p) => n + p.gaps, 0), loose: loose.length };
+  const tabs = PROCESS_TABS.filter(([k]) => !head || k !== 'workspace').map(([k, label]) => {
     const n = counts[k] || 0;
     return `<a class="tab tab-p${k}${n ? '' : ' zero'}" role="tab" href="${processesHref(slugs, k)}" data-rtab="${k}" id="ptab-${k}" aria-controls="ppanel-${k}" aria-selected="${k === cur}"${k === cur ? '' : ' tabindex="-1"'}><span class="tab-l" data-l="${esc(label)}">${esc(label)}</span><span class="tab-n">${n}</span></a>`;
   }).join('');
-  const mapBody = () =>
-    `${KEY_LINE}<div class="smap">${map.pillars
-      .map(
-        (pl) =>
-          `<section class="spillar sp-${pl.key}" id="${mapAnchor('pillar', pl.key)}"><header class="sp-h"><h2>${esc(pl.name)}</h2><p>${esc(pl.about)}</p></header><div class="sfns">${pl.functions
-            .map((f) => `<div class="sfn" id="${mapAnchor('fn', f.key)}"><h3 class="sfn-h">${esc(f.name)}</h3>${f.processes.length ? f.processes.map(processCard).join('') : '<p class="sfn-none">No process yet</p>'}</div>`)
-            .join('')}</div></section>`,
-      )
-      .join('')}</div>`;
-  // Who runs what: each business, its projects, the processes each runs and how far along.
-  const businessBody = () => {
+  // What the map and the gaps say when there is no process to show.
+  const none = '<p class="empty tab-empty">No processes yet.</p>';
+  // The map: the processes in no area, then the areas in order. An area with others under it is a
+  // band with those side by side in it; areas with none under them stand side by side themselves.
+  const mapBody = () => {
+    if (!top.length) return none;
+    const column = (a, h) => `<div class="sarea" id="${mapAnchor(a.key)}"><${h} class="sarea-h">${esc(a.name)}</${h}>${a.processes.map(processCard).join('')}</div>`;
+    const parts = map.loose.length ? [`<div class="sareas">${map.loose.map(processCard).join('')}</div>`] : [];
+    let row = [];
+    const endRow = () => {
+      if (row.length) parts.push(`<div class="sareas">${row.join('')}</div>`);
+      row = [];
+    };
+    for (const a of map.areas) {
+      if (!a.areas.length) {
+        row.push(column(a, 'h2'));
+        continue;
+      }
+      endRow();
+      const own = a.processes.length ? `<div class="sarea">${a.processes.map(processCard).join('')}</div>` : '';
+      parts.push(`<section class="sgroup" id="${mapAnchor(a.key)}"><header class="sg-h"><h2>${esc(a.name)}</h2>${a.about ? `<p>${esc(a.about)}</p>` : ''}</header><div class="sareas">${own}${a.areas.map((x) => column(x, 'h3')).join('')}</div></section>`);
+    }
+    endRow();
+    return `${KEY_LINE}<div class="smap">${parts.join('')}</div>`;
+  };
+  // Who runs what: each workspace, its projects, the processes each runs and how far along.
+  const workspaceBody = () => {
     if (!map.byProject.length) return '<p class="empty tab-empty">No project runs a process yet.</p>';
     return KEY_LINE + map.byProject
       .map((b) => {
@@ -3663,11 +3684,12 @@ export function processesPage({ map, tags = [], active = [], tab = 'map', head =
           })
           .join('');
         const idle = b.idle.length ? `<details class="fold pp-idle"><summary>Runs no process (${b.idle.length})${I.chevron}</summary><p class="pp-idle-l">${b.idle.map((x) => `<a href="/projects/${esc(x.slug)}">${esc(x.name)}</a>`).join(', ')}</p></details>` : '';
-        return `<section class="sec pp-brand"><h2 class="sec-h">${mono(b.key)}${esc(b.name)}</h2>${cards ? `<div class="sfns">${cards}</div>` : ''}${idle}</section>`;
+        return `<section class="sec pp-ws"><h2 class="sec-h">${mono(b.key)}${esc(b.name)}</h2>${cards ? `<div class="sareas">${cards}</div>` : ''}${idle}</section>`;
       })
       .join('');
   };
   const gapsBody = () => {
+    if (!top.length) return none;
     if (!withGaps.length) return '<p class="empty tab-empty">No gaps: every required step is done on every project.</p>';
     return withGaps
       .map((p) => {
@@ -3696,7 +3718,7 @@ export function processesPage({ map, tags = [], active = [], tab = 'map', head =
   };
   const panels = [
     ['map', mapBody],
-    ['business', businessBody],
+    ['workspace', workspaceBody],
     ['gaps', gapsBody],
     ['loose', looseBody],
   ]
@@ -3707,11 +3729,13 @@ export function processesPage({ map, tags = [], active = [], tab = 'map', head =
   return head && active[0] ? out.replace(/href="(\/processes\/[a-z0-9-]+)"/g, `href="$1${tagQuery([active[0].slug])}"`) : out;
 }
 
-// Every part of the trail opens something: the pillar and the function open the systems
-// map at that band or column, where the processes under them are.
-export const mapAnchor = (kind, key) => `${kind === 'pillar' ? 'pillar' : 'fn'}-${String(key || '').toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-const crumbOf = (p, extra = '') =>
-  `<nav class="crumb" aria-label="Breadcrumb"><a href="/processes">Processes</a>${p.function.pillar ? `<span>/</span><a href="/processes#${mapAnchor('pillar', p.function.pillar)}">${esc(p.function.pillar_name)}</a>` : ''}<span>/</span>${p.function.pillar ? `<a href="/processes#${mapAnchor('fn', p.function.key)}">${esc(p.function.name)}</a>` : `<span>${esc(p.function.name)}</span>`}${p.parent ? `<span>/</span><a href="${esc(p.parent.href)}">${esc(p.parent.name)}</a>` : ''}${extra}</nav>`;
+// Every part of the trail opens something: an area opens the map at its band or column, where the
+// processes in it are.
+export const mapAnchor = (key) => `area-${String(key || '').toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+const crumbOf = (p, extra = '') => {
+  const area = (key, name) => (key ? `<span>/</span><a href="/processes#${mapAnchor(key)}">${esc(name)}</a>` : '');
+  return `<nav class="crumb" aria-label="Breadcrumb"><a href="/processes">Processes</a>${area(p.area?.group, p.area?.group_name)}${area(p.area?.key, p.area?.name)}${p.parent ? `<span>/</span><a href="${esc(p.parent.href)}">${esc(p.parent.name)}</a>` : ''}${extra}</nav>`;
+};
 const badges = (s) =>
   [
     s.requirement === 'optional' ? '<span class="pbadge b-opt">Optional</span>' : '',
@@ -3814,12 +3838,12 @@ export function processColumn({ p }) {
 
 // A process as one row on a project's page: where the project is on it.
 export function processRow(pr) {
-  return `<a class="row prow" href="${esc(pr.href)}"><span class="row-body"><span class="row-title">${esc(pr.name)}</span><span class="row-meta"><span class="meta-t">${esc(pr.function)}</span>${pr.bad ? `<span class="meta-t warn-t">${plural(pr.bad, 'gap', 'gaps')}</span>` : ''}</span>${stateBar(countsOf(pr.cells))}</span><span class="pm-of${pr.bad ? ' bad' : ''}">${pr.good}/${pr.of}</span></a>`;
+  return `<a class="row prow" href="${esc(pr.href)}"><span class="row-body"><span class="row-title">${esc(pr.name)}</span><span class="row-meta">${pr.area ? `<span class="meta-t">${esc(pr.area)}</span>` : ''}${pr.bad ? `<span class="meta-t warn-t">${plural(pr.bad, 'gap', 'gaps')}</span>` : ''}</span>${stateBar(countsOf(pr.cells))}</span><span class="pm-of${pr.bad ? ' bad' : ''}">${pr.good}/${pr.of}</span></a>`;
 }
 
 // The header of a process's chat.
 export function processChatTop({ p }) {
-  const sub = [esc(`${p.function.pillar_name} · ${p.function.name}`), esc(plural(p.projects.length, 'project', 'projects')), p.gaps ? `<b class="warn-t">${esc(plural(p.gaps, 'gap', 'gaps'))}</b>` : ''].filter(Boolean).join(' · ');
+  const sub = [esc([p.area?.group_name, p.area?.name].filter(Boolean).join(' · ')), esc(plural(p.projects.length, 'project', 'projects')), p.gaps ? `<b class="warn-t">${esc(plural(p.gaps, 'gap', 'gaps'))}</b>` : ''].filter(Boolean).join(' · ');
   return `<div class="task-head"><a class="back" href="${esc(p.href)}" aria-label="Back to the process">${I.back}</a><nav class="crumb"><a href="/processes">Processes</a><span>/</span><a href="${esc(p.href)}">${esc(p.name)}</a></nav></div>
   <div class="title-row"><h1 title="${esc(p.name)}">Chat: ${esc(p.name)}</h1></div>
   <p class="sub r-chat-sub"><span>${sub}</span></p>`;
