@@ -61,6 +61,7 @@ export function nameByNumber(db, e, sees) {
   const names = found.slice(0, NAMED).map(said);
   const list = more ? `${names.join(', ')} and others` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
   const use = more ? 'use the ref of the one you mean, or task_list with it as the query for them all' : names.length > 1 ? 'use the ref of the one you mean' : 'use that ref if it is the task you mean';
+  e.stack = String(e.stack); // as it reads now: left alone, it is written on first use, from the message below
   e.logged = `No task ${ref}. The answer named the task with it in the title.`;
   e.message = `No task ${ref}. It is in the title${names.length > 1 ? 's' : ''} of ${list}: ${use}.${rule && ` ${rule}`}`;
   return e;
