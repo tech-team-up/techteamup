@@ -4,7 +4,7 @@ import { getTask, importSeed, openDb } from '../src/db.js';
 import { createTaskService } from '../src/tasks.js';
 import { createSlots, allowance, readLimit, writeLimit, DEFAULT_LIMIT } from '../src/slots.js';
 import { dueReason, NEVER_STARTED_MS } from '../src/stale.js';
-import { runsHtml, slotRow } from '../src/views.js';
+import { limitsHtml, runsHtml, slotRow } from '../src/views.js';
 import { fakeAgent, quiet, seed, settling, tick, until } from './helpers.js';
 
 // --- the line itself ------------------------------------------------------------------------
@@ -18,13 +18,19 @@ function line({ limit = 2, held = [], usage = null } = {}) {
 }
 const task = (id, priority = 'normal') => ({ id, ref: `T-${id}`, priority });
 
-test('the limit defaults to 6, is kept, and only takes whole numbers from 1 to 20', () => {
+test('the limit defaults to 6, is kept, and only takes whole numbers from 1 to 25', () => {
   const db = openDb(':memory:');
   assert.equal(readLimit(db), 6);
   assert.equal(writeLimit(db, 3), 3);
   assert.equal(readLimit(db), 3);
-  for (const bad of [0, 21, 2.5, 'x']) assert.throws(() => writeLimit(db, bad), /whole number from 1 to 20/);
+  for (const bad of [0, 26, 2.5, 'x']) assert.throws(() => writeLimit(db, bad), /whole number from 1 to 25/);
   assert.equal(readLimit(db), 3);
+  writeLimit(db, 25);
+  assert.equal(readLimit(db), 25);
+  // The page's + stops at the same number.
+  const row = (limit) => limitsHtml({ limit, used: 1, helpers: 0, routineLimit: 0 });
+  assert.match(row(24), /value="25" aria-label="One more agents at once">/);
+  assert.match(row(25), /aria-label="One more agents at once" disabled/);
 });
 
 test('free slots let a task straight through; a full house makes it wait until a slot frees', async () => {
