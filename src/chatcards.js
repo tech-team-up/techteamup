@@ -65,13 +65,13 @@ export function chatCards(db, scope, { me = null } = {}) {
   const s = scopeSql(db, scope);
   const ended = db
     .prepare(`SELECT d.id, d.task_id, d.asked_at, d.needs, d.context, d.action, d.options, d.outcome, d.answer, d.reply, d.via, d.answered_at, d.ended_status, t.ref, t.title
-      FROM decisions d JOIN tasks t ON t.id = d.task_id
+      FROM decisions d INDEXED BY decisions_ended CROSS JOIN tasks t ON t.id = d.task_id
       WHERE d.outcome IS NOT NULL AND COALESCE(d.ended_status, '') != 'question' AND COALESCE(d.answered_at, d.asked_at) >= ? AND ${s.sql} AND ${notTest()}
       ORDER BY COALESCE(d.answered_at, d.asked_at) DESC LIMIT ?`)
     .all(scope.since, ...s.args, CHAT_HISTORY_MAX)
     .reverse();
   const done = db
-    .prepare(`SELECT t.id, t.ref, t.title, t.summary, t.done_at FROM tasks t
+    .prepare(`SELECT t.id, t.ref, t.title, t.summary, t.done_at FROM tasks t INDEXED BY tasks_done_own
       WHERE t.status = 'done' AND t.done_at IS NOT NULL AND t.done_at >= ? AND t.run_key IS NULL AND ${s.sql} AND ${notTest()}
       ORDER BY t.done_at DESC LIMIT ?`)
     .all(scope.since, ...s.args, CHAT_HISTORY_MAX)
@@ -82,19 +82,25 @@ export function chatCards(db, scope, { me = null } = {}) {
 // When a card went up (needs_at: when it was put to the owner, a question or work for review).
 const openedAt = (t) => t.needs_at || t.updated_at || 0;
 
-// Whether anything came back to the chat after the owner last looked at it: a card raised, work
-// sent for review or finished. Drives the dot on a chat in the Chats list.
-export function cameBack(db, scope, seenAt) {
-  if (!scope) return false;
-  const s = scopeSql(db, scope);
-  const since = Math.max(seenAt || 0, scope.since || 0);
-  return !!db
-    .prepare(`SELECT 1 FROM tasks t WHERE ${s.sql} AND ${notTest()} AND (
-        (t.status IN ('needs_you', 'review') AND COALESCE(t.needs_at, t.updated_at) > ?)
-        OR (t.status = 'done' AND t.run_key IS NULL AND COALESCE(t.done_at, 0) > ?)) LIMIT 1`)
-    .get(...s.args, since, since);
+// When something last came back in each project and each workspace: a card raised, work sent for review
+// or finished. One read answers every chat's dot in the Chats list. (Asking chat by chat went through
+// every task that chat covers, for a list drawn again after each change.) since: the oldest time any of the
+// chats was last looked at, so finished work before it is never read.
+function newestBack(db, since) {
+  // Only what the person looking may see (null = all of it).
+  const see = scopeFor(db, viewer());
+  const own = see ? ` AND ${see.sql}` : '';
+  const mine = see?.args || [];
+  const back = `WITH back AS MATERIALIZED (
+      SELECT t.id, COALESCE(t.needs_at, t.updated_at) AS at FROM tasks t WHERE t.status IN ('needs_you', 'review') AND ${notTest()}${own}
+      UNION ALL
+      SELECT t.id, t.done_at FROM tasks t INDEXED BY tasks_done_own WHERE t.status = 'done' AND t.run_key IS NULL AND t.done_at > ? AND ${notTest()}${own})`;
+  const read = (sql) => new Map(db.prepare(`${back} ${sql}`).all(...mine, since, ...mine).map((r) => [r.id, r.at]));
+  return {
+    project: read('SELECT p.project_id AS id, MAX(b.at) AS at FROM back b JOIN task_projects p ON p.task_id = b.id GROUP BY p.project_id'),
+    workspace: read("SELECT g.brand_id AS id, MAX(b.at) AS at FROM back b JOIN task_tags x ON x.task_id = b.id JOIN tags g ON g.id = x.tag_id AND g.kind = 'brand' GROUP BY g.brand_id"),
+  };
 }
-
 
 // The Chats list (sidebar > Chats): the Group, then each workspace with its projects, each with how
 // many of its tasks need the owner (questions and work to review, as in Tasks) and whether anything
@@ -105,23 +111,26 @@ export function chatsList(db, nowMs = Date.now()) {
   const byProject = new Map(db.prepare(`SELECT tp.project_id id, COUNT(*) n FROM tasks t JOIN task_projects tp ON tp.task_id = t.id WHERE ${OPEN_NEEDS} AND ${notTest()} GROUP BY tp.project_id`).all(nowMs).map((r) => [r.id, r.n]));
   const byBrand = new Map(db.prepare(`SELECT g.brand_id id, COUNT(DISTINCT t.id) n FROM tasks t JOIN task_tags x ON x.task_id = t.id JOIN tags g ON g.id = x.tag_id AND g.kind = 'brand' WHERE ${OPEN_NEEDS} AND ${notTest()} GROUP BY g.brand_id`).all(nowMs).map((r) => [r.id, r.n]));
   const total = db.prepare(`SELECT COUNT(*) n FROM tasks t WHERE ${OPEN_NEEDS} AND ${notTest()}`).get(nowMs).n;
-  const chatOf = db.prepare("SELECT id, ref, seen_at, created_at, updated_at FROM tasks WHERE ref = ? AND status = 'chat'");
+  const chats = new Map(db.prepare("SELECT id, ref, seen_at, created_at, updated_at FROM tasks WHERE status = 'chat'").all().map((c) => [c.ref, c]));
+  const seen = (c) => Math.max(c.seen_at || 0, c.created_at || 0);
   const used = (c) => !!c && (c.updated_at || 0) > (c.created_at || 0);
   const projects = db.prepare("SELECT id, brand_id, name, slug FROM projects WHERE status != 'finished' ORDER BY name COLLATE NOCASE").all();
-  const group = chatOf.get('CHAT-0');
-  const rows = [{ key: 'group', name: 'Group', group: true, needs: total, back: false, at: group?.updated_at || 0 }];
+  const group = chats.get('CHAT-0');
+  const listed = [...workspaces(db).map((w) => chats.get(`WCHAT-${w.id}`)), ...projects.map((p) => chats.get(`CHAT-${p.id}`))].filter(Boolean);
+  const newest = newestBack(db, listed.length ? Math.min(...listed.map(seen)) : nowMs);
+  const cameBack = (chat, at) => !!chat && (at || 0) > seen(chat);
+  const rows = [{ key: 'group', chat: group?.id, name: 'Group', group: true, needs: total, back: false, at: group?.updated_at || 0 }];
   for (const w of workspaces(db)) {
-    const wc = chatOf.get(`WCHAT-${w.id}`);
-    const ws = { kind: 'workspace', id: w.id, slug: w.slug, since: wc?.created_at || 0 };
+    const wc = chats.get(`WCHAT-${w.id}`);
     const kids = [];
     for (const p of projects.filter((x) => x.brand_id === w.id)) {
-      const pc = chatOf.get(`CHAT-${p.id}`);
+      const pc = chats.get(`CHAT-${p.id}`);
       const needs = byProject.get(p.id) || 0;
       if (!used(pc) && !needs) continue;
-      kids.push({ key: `p/${p.slug}`, name: p.name, needs, back: !!pc && cameBack(db, { kind: 'project', id: p.id, slug: p.slug, since: pc.created_at || 0 }, pc.seen_at), at: Math.max(pc?.updated_at || 0, pc?.seen_at || 0) });
+      kids.push({ key: `p/${p.slug}`, chat: pc?.id, name: p.name, needs, back: cameBack(pc, newest.project.get(p.id)), at: Math.max(pc?.updated_at || 0, pc?.seen_at || 0) });
     }
     kids.sort((a, b) => b.needs - a.needs || b.at - a.at || a.name.localeCompare(b.name));
-    rows.push({ key: `w/${w.slug}`, name: w.name, wkey: w.key, needs: byBrand.get(w.id) || 0, back: !!wc && cameBack(db, ws, wc.seen_at), projects: kids });
+    rows.push({ key: `w/${w.slug}`, chat: wc?.id, name: w.name, wkey: w.key, needs: byBrand.get(w.id) || 0, back: cameBack(wc, newest.workspace.get(w.id)), projects: kids });
   }
   return rows;
 }

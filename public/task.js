@@ -414,14 +414,17 @@ export function initTask(root) {
           if (runSince && !d.running && Date.now() - runSince > 15000) runSince = 0;
           if (!d.error && !d.running && !runSince) {
             morph(thread, d.thread);
+            root.removeAttribute('data-reading');
             resetLive();
             outbox.querySelectorAll('li.sent').forEach((li) => li.remove());
           } else if (!d.error && d.running && d.runId && d.runId === liveRun) {
             // Taken during the run the live area shows: its history is everything before that
             // run, so a run that ended just before this one started joins the thread now.
             morph(thread, d.thread);
+            root.removeAttribute('data-reading');
             dropCarried();
           }
+          if (d.error) root.removeAttribute('data-reading');
           err.hidden = !d.error;
           err.textContent = d.error || '';
         });
@@ -963,6 +966,13 @@ export function initTask(root) {
   labelling = thread.hasAttribute('data-labelling');
   if (labelling) labelLater();
   if (!err.hidden && err.hasAttribute('data-retry')) retryLater();
+  // Opened before its conversation came from the agent (server.js OPEN_WAIT_MS): asked for now, and
+  // again until it is here.
+  const fetchThread = () => {
+    if (disposed || !root.hasAttribute('data-reading')) return;
+    refresh().finally(() => setTimeout(fetchThread, 1500));
+  };
+  fetchThread();
   // Not done (Ready for review): the message box opens with "Not done: " for what is missing.
   root.__notDone = () => {
     setDrawer(false);
