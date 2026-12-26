@@ -15,6 +15,12 @@ export const brandInView = (id) => {
   const s = store.getStore();
   return !s?.brands || s.seen.has(id);
 };
+// Whether the call running now sees this workspace's work (brand id). A name for it beyond its own (its
+// other names, web address, company name) is read only then, so none is confirmed to anyone else.
+export const workspaceInView = (id) => {
+  const s = store.getStore();
+  return !s || s.seen.has(id);
+};
 // Whether a project (a row with brand_id) is in view of the call running now.
 export const projectInView = (p) => {
   const s = store.getStore();

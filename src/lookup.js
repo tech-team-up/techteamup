@@ -8,8 +8,10 @@
 // brand by its key, slug, company name or web address ("sample-co", "Sample Co Ltd",
 // sampleco.co.uk), or "group" for every business. Writes keep their exact lookups (findBrand,
 // findProject): a loose match must never file work into the wrong project.
-import { brandAliases, findBrand, nameKey, slugify } from './db.js';
-import { brandInView, projectInView } from './projectscope.js';
+// Any new reader of a brand name comes here (resolveBrandName, or listName where a tag or project may
+// be meant too) and joins the table in test/brand-names.test.js.
+import { brandAliases, brandTag, findBrand, findTag, nameKey, slugify } from './db.js';
+import { brandInView, projectInView, workspaceInView } from './projectscope.js';
 
 // The whole group: every business at once.
 export const GROUP_WORDS = new Set(['group', 'all', 'every business', 'everything', 'whole group', 'big picture', 'all brands', 'every brand']);
@@ -143,54 +145,111 @@ export function projectMatches(db, s, { brandId = null } = {}) {
   return { matches: [], how: null };
 }
 
-// A project for reading: the one project a name means, else null (none, or several).
+// A project for reading: the one project a name means, else null (none, or several). A brand's own
+// name is never read as the one project that sounds like it: that would answer for part of the
+// brand as if it were all of it (brandInstead says what to use).
 export function lookupProject(db, s, { brandId = null } = {}) {
-  const { matches } = projectMatches(db, s, { brandId });
-  return matches.length === 1 ? matches[0] : null;
+  const { matches, how } = projectMatches(db, s, { brandId });
+  return matches.length === 1 && (how === 'exact' || !brandInstead(db, s)) ? matches[0] : null;
+}
+
+// The projects carrying exactly this name or slug, open ones first; brandId narrows it to one brand.
+export function projectsNamed(db, s, { brandId = null } = {}) {
+  const q = String(s ?? '').replace(/\s+/g, ' ').trim();
+  if (!q) return [];
+  const slug = slugify(q);
+  return preferOpen(allProjects(db).filter((p) => (brandId == null || p.brand_id === brandId) && (p.slug === q || (slug && p.slug === slug) || p.name.toLowerCase() === q.toLowerCase())));
 }
 
 // A brand named with extra words after it ("Harbour Coffee Ltd", "Sample Co website"), for
 // reading only. A one-word brand needs only company words after it ("Acme Group").
 const COMPANY_WORDS = new Set(['ltd', 'limited', 'inc', 'plc', 'llp', 'llc', 'group', 'co', 'company', 'uk', 'the', 'business', 'brand', 'workspace']);
-function brandByLeadingWords(db, s) {
+function brandByLeadingWords(db, s, { companyOnly = false } = {}) {
   const q = words(s);
   if (q.length < 2) return null;
-  const hits = db
-    .prepare('SELECT * FROM brands ORDER BY sort, id')
-    .all()
-    .filter((b) => [b.name, ...brandAliases(b)].some((n) => {
-      const w = words(n);
-      if (!w.length || w.length >= q.length || !w.every((x, i) => q[i] === x)) return false;
-      return w.length >= 2 || q.slice(w.length).every((x) => COMPANY_WORDS.has(x));
-    }));
-  return hits.length === 1 ? hits[0] : null;
+  const hits = brandsInView(db).filter((b) => [b.name, ...brandAliases(b)].some((n) => {
+    const w = words(n);
+    if (!w.length || w.length >= q.length || !w.every((x, i) => q[i] === x)) return false;
+    return (!companyOnly && w.length >= 2) || q.slice(w.length).every((x) => COMPANY_WORDS.has(x));
+  }));
+  return hits.length === 1 && workspaceInView(hits[0].id) ? hits[0] : null;
 }
+const brandsInView = (db) => db.prepare('SELECT * FROM brands ORDER BY sort, id').all().filter((x) => brandInView(x.id));
+
+// The ways a name is plainly a brand's: a recorded name, its company name ("Harbour Coffee Ltd"), its
+// web address (sampleco.co.uk).
+const recordedBrand = (db, s) => {
+  const b = findBrand(db, s);
+  return b && workspaceInView(b.id) ? b : null;
+};
+const brandByCompanyName = (db, s) => brandByLeadingWords(db, s, { companyOnly: true });
+function brandByAddress(db, s) {
+  if (!isDomain(s)) return null;
+  const site = brandsInView(db).filter((x) => [x.name, ...brandAliases(x)].some((n) => nameKey(n) && nameKey(n) === nameKey(dropDomain(s))));
+  return site.length === 1 && workspaceInView(site[0].id) ? site[0] : null;
+}
+export const plainBrand = (db, s) => recordedBrand(db, s) || brandByAddress(db, s) || brandByCompanyName(db, s);
+// The brand a name given for a project really is (an address is as likely the site's own project).
+export const brandInstead = (db, s) => recordedBrand(db, s) || brandByCompanyName(db, s);
 
 // What a name means where a brand is read: the whole group, a brand, or the brand of the one
-// project it plainly names. { group } | { brand } | { brand, project } | { ambiguous: [projects] } | null.
+// project it plainly names. A brand's own names, address and company name come before a project that
+// only sounds like one. { group } | { brand } | { brand, loose } (extra words after its name) |
+// { brand, project, projects, matches } | { ambiguous: [projects] } | null.
 export function resolveBrandName(db, s) {
   const q = String(s ?? '').trim();
   if (!q || isGroupWord(q)) return { group: true };
   // Its name, key or another name, "&" and punctuation aside ("Fish & Chips Co").
-  const all = db.prepare('SELECT * FROM brands ORDER BY sort, id').all().filter((x) => brandInView(x.id));
-  const b = findBrand(db, q) || all.find((x) => [x.name, x.key].some((n) => nameKey(n) && nameKey(n) === nameKey(q)));
+  const b = recordedBrand(db, q) || brandsInView(db).find((x) => nameKey(x.key) && nameKey(x.key) === nameKey(q) && workspaceInView(x.id));
   if (b) return { brand: b };
   // Its web address (sampleco.co.uk), before any project: a project elsewhere named like the brand
   // must not take the brand's own site.
-  if (isDomain(q)) {
-    const site = all.filter((x) => [x.name, ...brandAliases(x)].some((n) => nameKey(n) && nameKey(n) === nameKey(dropDomain(q))));
-    if (site.length === 1) return { brand: site[0] };
-  }
-  const { matches } = projectMatches(db, q);
+  const site = brandByAddress(db, q);
+  if (site) return { brand: site };
+  const { matches, how } = projectMatches(db, q);
+  const company = how === 'exact' ? null : brandByCompanyName(db, q);
+  if (company) return { brand: company };
   const brands = new Set(matches.map((r) => r.brand_id));
   if (brands.size === 1) {
     const p = matches.length === 1 ? matches[0] : null;
-    return { brand: db.prepare('SELECT * FROM brands WHERE id = ?').get(matches[0].brand_id), project: p ? p.name : null, projects: matches.map((r) => r.name) };
+    return { brand: db.prepare('SELECT * FROM brands WHERE id = ?').get(matches[0].brand_id), project: p ? p.name : null, projects: matches.map((r) => r.name), matches };
   }
   const lead = brandByLeadingWords(db, q);
-  if (lead) return { brand: lead };
+  if (lead) return { brand: lead, loose: true };
   if (matches.length) return { ambiguous: matches };
   return null;
+}
+
+// The brand a tool's brand argument names for reading, or null: never a project's name.
+export function readBrand(db, s) {
+  const r = resolveBrandName(db, s);
+  return r?.brand && !r.matches ? r.brand : null;
+}
+
+// A tag by name, slug or key, or the tag of the brand with that recorded name ("H&C Trading").
+export function recordedTag(db, s) {
+  const t = findTag(db, s);
+  if (t) return t;
+  const b = recordedBrand(db, s);
+  return b ? brandTag(db, b.id) : null;
+}
+
+// What a name in a list's filters means: { tag }, { project } (its row), { group } (no filter),
+// { several: [projects] } or null. brand: it was given as the brand, so it is read exactly as
+// resolveBrandName reads it for every tool. In tags it may as well be a project: one of that very
+// name comes first, and a name that only starts with a brand's is not the whole brand.
+export function listName(db, s, { brand = false } = {}) {
+  const tag = findTag(db, s);
+  if (tag) return { tag };
+  if (!brand) {
+    const named = projectsNamed(db, s);
+    if (named.length) return named.length === 1 ? { project: named[0] } : { several: named };
+  }
+  const r = resolveBrandName(db, s);
+  if (!r || r.group) return r;
+  const rows = r.ambiguous || r.matches;
+  if (rows) return rows.length === 1 ? { project: rows[0] } : { several: rows };
+  return r.loose && !brand ? null : { tag: brandTag(db, r.brand.id) };
 }
 
 // How alike two names are, 0..1: shared words first, then spelling (edit distance on the words-only key).

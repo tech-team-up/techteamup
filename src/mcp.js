@@ -17,7 +17,7 @@ import { keepPersonSet, personSet } from './personset.js';
 import { fileType, findProject, listProjects, projectDate, projectOf, projectSet, splitTagNames } from './projects.js';
 import { addJob } from './cronsync.js';
 import { areaPath, listProcesses, mainWho, processAreaSet, processAreas, processLink, processRun, processSet, whoChoices } from './processes.js';
-import { closestNames, isGroupWord, lookupProject, nameList } from './lookup.js';
+import { brandInstead, closestNames, listName, lookupProject, nameList, projectsNamed, recordedTag } from './lookup.js';
 import { brandNames, forStaff, getStrategy, listStrategies, PART_MAX, PROJECT_NOT_BRAND, RULE_MAX, setRule, setStrategy, STEP_MAX, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand } from './strategy.js';
 import { GOAL_AIMS, GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
 import { appClock } from './clock.js';
@@ -26,7 +26,7 @@ import { agentById, agentCanSee, agentReads, agentScopeFor, agentWorkspaces, can
 import { runKey } from './runscope.js';
 import { getSkill, listSkills, saveSkill, SKILL_ABOUT_MAX, SKILL_NAME_MAX } from './teamuse.js';
 import { allOwners, commonSees, commonTeams, isOwner as companyOwner, isPrivate, ownersOnly, runSees, runStarts, runTeams, runWrites, teamsOn, sharesByDefault } from './teams.js';
-import { inView, projectInView, withProjectScope } from './projectscope.js';
+import { projectInView, withProjectScope } from './projectscope.js';
 import { agentGate, LIMITED_TOOLS, limitedCaller, trimResult } from './agentscope.js';
 import { optionsRule } from './questions.js';
 
@@ -71,7 +71,7 @@ function keepOnTask(db, ref, args) {
     if (given[k] == null) continue;
     const list = (Array.isArray(given[k]) ? given[k] : String(given[k]).split(',')).map((x) => String(x).trim()).filter(Boolean);
     given[k] = list.filter((n) => {
-      const g = findTag(db, n);
+      const g = recordedTag(db, n);
       // A name that is no tag files the task into a project of that name.
       if (!g && personSet(db, 'task', t.id, 'project')) return void kept.add('its project');
       if (!g || !personSet(db, 'task', t.id, `tag:${g.id}`)) return true;
@@ -87,42 +87,54 @@ export function argsLine(args) {
   return JSON.stringify(Object.fromEntries(Object.entries(args || {}).map(([k, x]) => [k, clean(x)])));
 }
 
-// task_list's tags and brand: a name that is a project, not a tag (agents send
-// {"tags": ["TechTeamUp"]}), lists that project; a name that is neither is refused by name instead of
-// answering [] as if no task matched.
 // The open projects a call may name (projectscope.js), for closest-name hints.
 const projectNamesInView = (db) => listProjects(db).filter((x) => projectInView(findProject(db, x.slug))).map((x) => x.name);
 
+// task_list's filters. brand and tags are read by listName (lookup.js), as every tool reads them: a
+// brand by any of its names, a project where one is meant (agents send {"tags": ["TechTeamUp"]}).
+// A name that means nothing, or several things, is refused by name instead of answering [] as if
+// no task matched. A project several brands have ("Other") is read in the brand named with it.
 export function taskListArgs(db, a = {}) {
-  // brand "group" is every business: no brand filter.
-  const names = [...nameList(a.tags), ...(a.brand && !isGroupWord(a.brand) ? [a.brand] : [])].map((s) => String(s).trim()).filter(Boolean);
   const tags = [];
-  // project by any name that plainly means one, refused by name when it means none
-  // rather than answering [] as if the project had no tasks.
+  const brandIds = new Set();
+  const wanted = []; // projects: { s, rows }
+  const none = (s) => {
+    const near = closestNames([...tagList(db).map((t) => t.name), ...projectNamesInView(db)], s);
+    return new Error(`No tag or project called "${s}". Nothing was listed: tags_list and projects_list show the names to use.${near.length ? ` Closest names: ${near.join(', ')}.` : ''}`);
+  };
+  const given = [...nameList(a.tags).map((s) => [s, false]), ...(a.brand ? [[a.brand, true]] : [])].map(([s, brand]) => [String(s).trim(), brand]).filter(([s]) => s);
+  for (const [s, brand] of given) {
+    const r = listName(db, s, { brand });
+    if (!r) throw none(s);
+    if (r.group) continue; // every business: no filter
+    if (r.tag) {
+      tags.push(r.tag.name);
+      if (r.tag.brand_id) brandIds.add(r.tag.brand_id);
+    } else wanted.push({ s, rows: r.project ? [r.project] : r.several });
+  }
+  const within = brandIds.size === 1 ? [...brandIds][0] : null;
+  if (a.project) wanted.unshift({ s: String(a.project).trim(), rows: projectAsked(db, String(a.project).trim(), within) });
   let project;
-  if (a.project) {
-    const p = inView(findProject(db, a.project)) || lookupProject(db, a.project);
-    if (!p) {
-      const near = closestNames(projectNamesInView(db), a.project);
-      throw new Error(`No project called "${a.project}". Nothing was listed: projects_list shows them.${near.length ? ` Closest names: ${near.join(', ')}.` : ''}`);
-    }
-    project = p.name;
+  for (const { s, rows } of wanted) {
+    const here = rows.length > 1 && within ? rows.filter((p) => p.brand_id === within) : rows;
+    if (here.length !== 1) throw new Error(`"${s}" could be any of: ${rows.map((p) => `${p.name} (${p.brand})`).join(', ')}. Nothing was listed: name one of them, or give its brand as well.`);
+    if (project && project.id !== here[0].id) throw new Error(`"${s}" is a project, and project is already "${project.name}": a task is in one project, so list them one at a time. Nothing was listed.`);
+    project = here[0];
   }
-  for (const s of names) {
-    if (findTag(db, s)) {
-      tags.push(s);
-      continue;
-    }
-    const p = inView(findProject(db, s)) || lookupProject(db, s);
-    if (!p) {
-      const near = closestNames([...tagList(db).map((t) => t.name), ...projectNamesInView(db)], s);
-      throw new Error(`No tag or project called "${s}". Nothing was listed: tags_list and projects_list show the names to use.${near.length ? ` Closest names: ${near.join(', ')}.` : ''}`);
-    }
-    const had = project && (inView(findProject(db, project)) || lookupProject(db, project));
-    if (had && had.id !== p.id) throw new Error(`"${s}" is a project, and project is already "${project}": a task is in one project, so list them one at a time. Nothing was listed.`);
-    project = p.name;
-  }
-  return { ...a, tags, brand: undefined, project, runs: !!a.runs, limit: 50 };
+  return { ...a, tags, brand: undefined, project: project?.name, projectId: project?.id, runs: !!a.runs, limit: 50 };
+}
+
+// The projects a name in task_list's project means: in the brand named with it first, then anywhere.
+function projectAsked(db, s, within) {
+  const mine = within ? projectsNamed(db, s, { brandId: within }) : [];
+  const rows = mine.length ? mine : projectsNamed(db, s);
+  if (rows.length) return rows;
+  const p = (within && lookupProject(db, s, { brandId: within })) || lookupProject(db, s);
+  if (p) return [p];
+  const b = brandInstead(db, s);
+  if (b) throw new Error(`"${s}" is the brand ${b.name}, not a project. Nothing was listed: for all of its tasks give brand "${b.name}" and no project.`);
+  const near = closestNames(projectNamesInView(db), s);
+  throw new Error(`No project called "${s}". Nothing was listed: projects_list shows them.${near.length ? ` Closest names: ${near.join(', ')}.` : ''}`);
 }
 
 // Every tag, grouped by kind, with how many tasks and routines carry it, plus the routines
@@ -830,8 +842,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     description: 'List tasks, newest activity first. All filters optional; tags must all be on a task. status review = ready for the owner\'s review; done = approved by the owner.',
     inputSchema: {
       tags: tagsParam.optional().describe('e.g. ["Sample Co", "SEO"]; a project name here lists that project'),
-      brand: z.string().optional(),
-      project: z.string().optional().describe('Only tasks in this project (name or slug)'),
+      brand: z.string().optional().describe('Only this brand: its name, key, another of its names or its web address. "group" or left out: every business.'),
+      project: z.string().optional().describe('Only tasks in this project (name or slug); with brand, that brand\'s project of the name'),
       status: listStatus.optional(),
       query: z.string().optional().describe(`Text to find in ref, title, summary or brief, any case. ${SEARCH_RULE}`),
       runs: z.boolean().optional().describe("true = only routine runs (each run of a routine that woke an agent is a task, ref RUN-n); left out, they are not listed"),
