@@ -475,8 +475,7 @@ test('chats: a member reaches no workspace chat or Group chat, by page, pane, pa
   const wchat = await a.tasks.ensureWorkspaceChat(sc);
   // Make SC the account's first workspace, so the Group chat lands in a workspace Priya sees.
   a.db.prepare('UPDATE brands SET sort = -1 WHERE id = ?').run(sc.id);
-  a.db.prepare("UPDATE brands SET key = 'SCX' WHERE key = 'SYS'").run();
-  a.db.prepare("UPDATE brands SET name = 'Sys2' WHERE name = 'Systems'").run();
+  a.db.prepare('UPDATE brands SET is_default = 0').run();
   const group = await a.tasks.ensureChat();
   assert.equal(group.brand_id, sc.id);
   const priya = a.as(await a.login('priya@example.test'));
