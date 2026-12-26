@@ -514,6 +514,8 @@ export function initTask(root) {
       Promise.resolve(refreshing).then(refresh);
     } else if (msg.type === 'event') {
       keepDown(() => onEvent(msg.ev));
+    } else if (msg.type === 'gone') {
+      location.replace('/');
     } else if (msg.type === 'moved') {
       moved(msg);
     } else if (msg.type === 'run_end') {

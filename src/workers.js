@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describeCall } from '../public/describe.js';
+import { hideInStep } from './stepsecrets.js';
 import { names } from './names.js';
 import { getTask, getMeta, setMeta } from './db.js';
 import { isUnreachable } from './agents/shared.js';
@@ -222,7 +223,7 @@ export const sessionsOf = (w) =>
 export const PROGRESS_PATH = /^(?:\/|~\/)[A-Za-z0-9._@+~/=,:%-]+$/;
 // A progress line as words: a JSON line's values in order ("Cybo · Live · Submitted edit"), else as written.
 export function itemText(s) {
-  const raw = String(s || '').trim();
+  const raw = hideInStep(String(s || '').trim());
   try {
     const v = JSON.parse(raw);
     if (v && typeof v === 'object') {
@@ -434,11 +435,11 @@ export function nowLine(msgs) {
     if (m.role !== 'assistant') continue;
     const calls = parseToolCalls(m.tool_calls);
     const said = String(m.content || '').trim().split('\n').find((l) => l.trim());
-    if (said && (calls.length || i < msgs.length - 1)) return said.slice(0, 140);
+    if (said && (calls.length || i < msgs.length - 1)) return hideInStep(said).slice(0, 140);
     if (calls.length) {
       const fn = calls[calls.length - 1].function || {};
       const u = unwrapCall(fn.name, parseArgs(fn.arguments));
-      return describeCall(u.rawTool, u.inner);
+      return hideInStep(describeCall(u.rawTool, u.inner));
     }
   }
   return null;

@@ -10,6 +10,7 @@ import { KIND_LABELS, STATUS_LABELS } from './db.js';
 import { isSnoozed, snoozeLabel, ukParts } from './snooze.js';
 import { delayChoices, holdAsked, isPaused, pauseLabel, pauseNote, ukWhen } from './pause.js';
 import { cronRunState } from './cronsync.js';
+import { hideInStep, shownCall } from './stepsecrets.js';
 import { queuedParts, toThread } from './timeline.js';
 import { extractFiles, fileSpans, ownerFiles, stripAttachmentLines } from './files.js';
 import { names, refsToTitles } from './names.js';
@@ -1660,21 +1661,22 @@ function longPart(label, part, text, c, calls) {
 
 function callHtml(c, calls = '') {
   let args = '';
-  if (Object.keys(c.args || {}).length) {
-    const a = JSON.stringify(c.args, null, 2);
+  const may = shownCall(c);
+  if (may.args) {
+    const a = may.args;
     args = a.length > LONG && calls && c.id ? longPart('Input', 'input', a, c, calls) : `<div class="lbl">Input</div><pre>${esc(a)}</pre>`;
   }
   let res = '<div class="lbl">No result recorded</div>';
-  if (c.result != null) {
-    const r = String(c.result);
+  if (may.result != null) {
+    const r = may.result;
     res = r.length > LONG ? longPart('Result', 'result', r, c, calls) : `<div class="lbl">Result</div><pre>${esc(r || '(empty)')}</pre>`;
   }
-  return `<div class="call"><div class="call-h"><b>${esc(c.tool)}</b> ${esc(noRefs(c.preview))}${c.error ? ' <span class="bad">error</span>' : ''}</div>${args}${res}</div>`;
+  return `<div class="call"><div class="call-h"><b>${esc(c.tool)}</b> ${esc(noRefs(may.preview))}${c.error ? ' <span class="bad">error</span>' : ''}</div>${args}${res}</div>`;
 }
 
 // What a step shows when it is opened: the words before its calls, then each call.
 export function stepDetail(s, calls = '') {
-  return `${s.note ? `<p class="note">${richText(s.note)}</p>` : ''}${s.calls.map((c) => callHtml(c, calls)).join('')}`;
+  return `${s.note ? `<p class="note">${richText(hideInStep(s.note))}</p>` : ''}${s.calls.map((c) => callHtml(c, calls)).join('')}`;
 }
 
 // A step whose detail is bigger than this is folded empty and read when it is opened (calls): a
@@ -1701,7 +1703,7 @@ export function stepHtml(s, calls = '') {
   const id = s.calls[0]?.id;
   const later = calls && id && stepWeight(s) > STEP_INLINE;
   const box = later ? `<details id="${esc(`step-${id}`)}" data-call="${esc(`${calls}/${encodeURIComponent(id)}?part=step`)}">` : '<details>';
-  return `<li class="st${s.error ? ' err' : ''}">${box}<summary><span class="st-ic">${s.error ? I.cross : I.check}</span><span class="st-label">${esc(noRefs(s.label))}${s.error && s.reason ? `<span class="st-why">${esc(stepWhy(s.reason))}</span>` : ''}</span>${timeTag(s.calls[0]?.ts, { cls: 'st-t', short: true })}</summary>${
+  return `<li class="st${s.error ? ' err' : ''}">${box}<summary><span class="st-ic">${s.error ? I.cross : I.check}</span><span class="st-label">${esc(hideInStep(noRefs(s.label)))}${s.error && s.reason ? `<span class="st-why">${esc(stepWhy(hideInStep(s.reason)))}</span>` : ''}</span>${timeTag(s.calls[0]?.ts, { cls: 'st-t', short: true })}</summary>${
     later ? '<div class="st-detail" data-keep></div>' : `<div class="st-detail">${stepDetail(s, calls)}</div>`
   }</details></li>`;
 }
