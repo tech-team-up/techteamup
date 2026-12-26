@@ -1335,8 +1335,11 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const pre = getTaskById(db, task.id);
       const before = !owners ? null : pre?.status === 'waiting' ? waitingSnapshot(pre) : pre?.reopened_from || null;
       if (owners && pre?.reopened_from) db.prepare('UPDATE tasks SET reopened_from = NULL WHERE id = ?').run(task.id);
-      // Answers sent one by one while questions are still open leave the task on Needs you.
-      if (owners) db.prepare("UPDATE tasks SET status = 'working', needs = '' WHERE id = ? AND status IN ('needs_you', 'waiting') AND NOT EXISTS (SELECT 1 FROM question_sets q WHERE q.task_id = tasks.id AND q.status = 'open')").run(task.id);
+      // Answers sent one by one while questions are still open leave the task on Needs you. So does a card
+      // the assistant put up after the last of these words was written: they were not said to it.
+      const card = owners && pre?.status === 'needs_you' ? db.prepare('SELECT asked_at FROM decisions WHERE task_id = ? AND outcome IS NULL ORDER BY id DESC LIMIT 1').get(task.id) : null;
+      const beside = !!card && rows.every((q) => q.note || q.created_at < card.asked_at);
+      if (owners && !beside) db.prepare("UPDATE tasks SET status = 'working', needs = '' WHERE id = ? AND status IN ('needs_you', 'waiting') AND NOT EXISTS (SELECT 1 FROM question_sets q WHERE q.task_id = tasks.id AND q.status = 'open')").run(task.id);
       // One person a turn: the agent's memory files a turn under the one person who wrote it, so when
       // two people's words wait together, the first one's go now and the next one's in the next turn
       // (startQueued runs again when this one ends). A routine's note goes with whoever's words it waits
