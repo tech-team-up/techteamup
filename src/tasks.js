@@ -41,7 +41,7 @@ import { viewer } from './viewer.js';
 import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantTap, SCOPES, useGrant } from './grants.js';
 import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeString, localeTime } from './clock.js';
-import { jobOfInput } from './repeats.js';
+import { jobOfInput, jobsAhead } from './repeats.js';
 import { memoryPlace, ownersOnly, runTeams, setPrivate, sharesByDefault, team as teamRow, teamsOn } from './teams.js';
 import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunNote, memberRunRules, teamRunNote, teamRunRules, scopeOfRun } from './runscope.js';
 import { isNoAiAccount } from './aiready.js';
@@ -1799,7 +1799,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // its live state (from its heartbeat, output and progress), for turns that must judge them.
   function workerLines(task) {
     const rows = db.prepare("SELECT * FROM workers WHERE task_id = ? AND (status IN ('running', 'scheduled') OR ended_at > ?) ORDER BY n").all(task.id, Date.now() - 24 * 3600_000);
-    return rows.length ? `\n\nWorkers on ${task.ref} as the app reads them now (${appClock.label} times):\n${rows.map((w) => `- ${workerLine(task.ref, w)}`).join('\n')}` : '';
+    const own = jobsAhead(db, task.id).map((j) => `- Repeating job ${j.id} (${j.line.replace(/\s+/g, ' ').slice(0, 200)}): scheduled, next run ${ukWhen(j.next)}. TechTeamUp starts it in this task by itself.`);
+    const all = [...rows.map((w) => `- ${workerLine(task.ref, w)}`), ...own];
+    return all.length ? `\n\nWorkers on ${task.ref} as the app reads them now (${appClock.label} times):\n${all.join('\n')}` : '';
   }
 
   // Eligibility is checked again inside the task lock: an owner message or a worker's results

@@ -1,6 +1,6 @@
 import { isHidden } from './testview.js';
 import { appClock, zoned } from './clock.js';
-import { jobsAhead } from './repeats.js';
+import { jobsAhead, lastOneOff } from './repeats.js';
 // One in-app review mechanism, formerly the quiet-Working stale check.
 // Eligibility uses an independent review clock: touching a summary or running a watcher is
 // not evidence that work remains. Never interrupt a live task turn or an owner's queued message.
@@ -179,18 +179,22 @@ export function dueReason(db, task, { now = Date.now() } = {}) {
   // check is a day after it. A job that never runs leaves its date behind and the daily clock applies.
   const nextRun = carried ? nextCarriedRun(db, task.id, now) : 0;
   const recurring = carried && !nextRun && carriedJobs(db, task.id, now).some((r) => !r.dated);
+  // A one-off of its own that has run carried the task until then, so the four hours count from that run.
   const dueAt = recurring
     ? baseline + (ranSince(db, task.id, baseline, now) ? IDLE_MS : CARRIED_FALLBACK_MS)
-    : Math.max(baseline + every, nextRun ? nextRun + IDLE_MS : 0);
+    : Math.max((carried ? baseline : Math.max(baseline, lastOneOff(db, task.id))) + every, nextRun ? nextRun + IDLE_MS : 0);
+  // Filed for later: a job still to come will start it, so having no turn or no summary yet is right.
+  const booked = carried && (jobsAhead(db, task.id, now).length > 0 || carriedJobs(db, task.id, now).some((r) => r.next > now));
   if (task.status === 'working' && now >= dueAt) {
     return { code: 'working_review', at: dueAt, last: baseline, why: carried ? 'its Working status, carried by its scheduled job, had not been independently checked for a day' : 'its Working status had not been independently checked for four hours' };
   }
-  if (task.status === 'working' && now - task.created_at >= NEVER_STARTED_MS
+  if (task.status === 'working' && !booked && now - task.created_at >= NEVER_STARTED_MS
     && !db.prepare('SELECT 1 FROM task_runs WHERE task_id = ?').get(task.id)
     && !db.prepare("SELECT 1 FROM workers WHERE task_id = ? AND status = 'running'").get(task.id)) {
     return { code: 'never_started', at: task.created_at + NEVER_STARTED_MS, last: task.updated_at, why: 'it was marked Working but nothing had ever started on it' };
   }
   if (task.status === 'working') {
+    if (booked) return null;
     const workers = db.prepare("SELECT COUNT(*) n FROM workers WHERE task_id = ? AND status = 'running'").get(task.id).n;
     if (!workers) {
       const last = lastActivity(db, task.id);

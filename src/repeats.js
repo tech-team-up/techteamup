@@ -25,6 +25,8 @@ const HOUR = 3600_000;
 const LATE_MS = 2 * 60_000;
 // A one-off that could not start has no next time of its own, so it is tried again this much later.
 const RETRY_MS = 30 * 60_000;
+// How a start that was refused opens in `skipped` (failed): the job is not working, so it carries nothing.
+const COULD_NOT = "Couldn't start";
 const bad = (message, status = 400) => Object.assign(new Error(message), { status, answer: status === 403 });
 
 export function setupRepeats(db) {
@@ -159,14 +161,17 @@ export const jobOfInput = (input) => Number(HEAD.exec(typeof input === 'string' 
 // The installs whose timetable is on: with it off, a job left in the table starts nothing and carries nothing.
 const timetables = new WeakSet();
 // The jobs carrying a task's unfinished work: on, with their next run ahead. One stopped or done has none,
-// and one overdue or held up is not about to run (just due still counts: the next look starts it).
+// and one overdue, held up or refused its last start can't be counted on (just due still counts: the next
+// look starts it).
 export function jobsAhead(db, taskId, nowMs = Date.now()) {
   if (!timetables.has(db)) return [];
-  return db.prepare("SELECT * FROM repeats WHERE task_id = ? AND status = 'on' AND COALESCE(due_at, next_at) > ? ORDER BY COALESCE(due_at, next_at), id").all(taskId, nowMs - LATE_MS).map((r) => {
+  return db.prepare("SELECT * FROM repeats WHERE task_id = ? AND status = 'on' AND COALESCE(due_at, next_at) > ? ORDER BY COALESCE(due_at, next_at), id").all(taskId, nowMs - LATE_MS).filter((r) => !r.skipped.startsWith(COULD_NOT)).map((r) => {
     const rule = JSON.parse(r.rule);
     return { id: r.id, next: r.due_at ?? r.next_at, due: r.due_at != null, last: r.last_at || 0, once: rule.every === 'once', line: `${ruleWords(rule)}: ${r.what}` };
   });
 }
+// When a one-off last ran on the task: it carried the work until then.
+export const lastOneOff = (db, taskId) => db.prepare("SELECT MAX(last_at) AS at FROM repeats WHERE task_id = ? AND status = 'done'").get(taskId).at || 0;
 // The tasks with any job on, for the lists: the rest skip the lookups.
 export const taskIdsWithJobs = (db) => (timetables.has(db) ? db.prepare("SELECT DISTINCT task_id FROM repeats WHERE status = 'on'").all().map((r) => r.task_id) : []);
 
@@ -282,7 +287,7 @@ It is already on the timetable: don't set it up again. ${after(t)}${rule(r).ever
     const r = row(jobOfInput(input));
     if (!r || r.status === 'stopped') return;
     const t = getTaskById(db, r.task_id);
-    const line = `Couldn't start ${ukWhen(now(), now())}: ${why}`;
+    const line = `${COULD_NOT} ${ukWhen(now(), now())}: ${why}`;
     log.error?.(`repeating job ${r.id} on ${t?.ref} didn't start: ${why}`);
     if (t && !r.skipped) tasks.tellOwner(t, `A repeating job couldn't start: ${why}`);
     set(r.id, { status: 'on', due_at: null, sent_at: null, held: '', skipped: line, next_at: r.next_at ?? now() + RETRY_MS });
