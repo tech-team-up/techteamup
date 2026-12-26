@@ -3,7 +3,7 @@
 // the assistant's keys open none of these (auth.js middleware), and there is no tool that answers one.
 import express from 'express';
 import qrcode from 'qrcode-generator';
-import { ALWAYS_ASK, KINDS, toPence } from './gated.js';
+import { ALWAYS_ASK, KINDS, inPounds, toPence } from './gated.js';
 import { appClock, localeDate, localeNumber } from './clock.js';
 import { hasHidden, showHidden } from './hidden.js';
 
@@ -13,6 +13,8 @@ const seen = (s) => `<bdi>${showHidden(esc(s), (c) => `<mark class="ga-hid">[${c
 const dayNo = (ms) => Date.parse(localeDate(ms, 'en-CA', { timeZone: appClock.zone })) / 86_400_000;
 const STATE = { waiting: 'waiting for a yes', doing: 'being done', done: 'done', failed: 'refused by the system', unknown: 'may have gone through', declined: 'turned down', replaced: 'taken back' };
 export const money = (p) => `£${localeNumber(p / 100, 'en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// What a request comes to, in words: pounds, or the number and the currency it names.
+export const amountOf = (r) => (r.pence != null ? money(r.pence) : r.cost ? showHidden(r.cost) : '');
 const nice = (s) => {
   const t = String(s).replace(/_/g, ' ');
   return /^(sku|id|vat|url)$/i.test(t) ? t.toUpperCase() : t[0].toUpperCase() + t.slice(1);
@@ -36,7 +38,7 @@ function movedNote(r) {
 function recordRows(r, read) {
   if (!r.show || r.status !== 'waiting') return '';
   if (!r.now) return `<p class="set-msg set-err" role="alert">TechTeamUp couldn’t read this in ${esc(r.system)} just now, so it can’t be approved yet. Open this page again in a minute.</p>`;
-  const say = (f, v) => (v == null || v === '' ? 'Nothing' : r.show[f] === 'money' && toPence(v) != null ? money(toPence(v)) : seen(v));
+  const say = (f, v) => (v == null || v === '' ? 'Nothing' : r.show[f] === 'money' && !r.cost && toPence(v) != null ? money(toPence(v)) : seen(v));
   const old = r.record?.facts;
   const rows = r.now.gone ? '' : Object.keys(r.show).map((f) => `<div class="ga-row"><dt>${esc(partName(r, f))}</dt><dd>${say(f, r.now.facts[f])}${old && old[f] !== r.now.facts[f] ? `<span class="ga-old">It was ${say(f, old[f])} when this was asked</span>` : ''}</dd></div>`).join('');
   return `<h2 class="sec-h">In ${esc(r.system)} ${read ? 'now' : 'when last read'}</h2>${read ? '' : `<p class="ga-old">TechTeamUp couldn’t read it again just now.</p>`}${r.now.gone ? `<p class="ga-old">This isn’t there${old ? ' any more' : ''}.</p>` : `<dl class="ga-list">${rows}</dl>`}`;
@@ -44,18 +46,18 @@ function recordRows(r, read) {
 // What else went, or is waiting to go, to the same supplier, customer or order.
 function otherRows(r, o, when) {
   if (!o || r.status !== 'waiting') return '';
-  const cost = (q) => (q.pence != null ? ` for ${money(q.pence)}` : '');
+  const cost = (q) => (amountOf(q) ? ` for ${esc(amountOf(q))}` : '');
   const e = o.earlier;
-  const past = e ? `<p class="ga-old"><a href="/approve/${e.id}">One like this${cost(e)}</a> ${e.status === 'waiting' ? `is still waiting for a yes, asked ${esc(when(e.askedAt))}` : `was ${STATE[e.status]} on ${esc(when(e.at))}`}.</p>` : '';
+  const past = e ? `<p class="ga-old"><a href="/approve/${e.id}">One like this${cost(e)}</a> ${e.status === 'waiting' ? `is still waiting for a yes, asked ${esc(when(e.askedAt))}` : `was ${STATE[e.status]} on ${esc(when(e.at))}`}. Ones like it wait until someone says yes.</p>` : '';
   if (!o.list.length && !o.unseen) return past;
   const total = (s, words) => (s.n ? `${s.n} ${words}${s.pence ? `, ${money(s.pence)} in all` : ''}` : '');
   const says = [total(o.today, `other${o.today.n === 1 ? '' : 's'} today`), o.week.n > o.today.n ? total(o.week, 'in the last 7 days') : ''].filter(Boolean).map((x) => `${x}.`).join(' ');
-  const rows = o.list.map((q) => `<li><a href="/approve/${q.id}">${esc(q.label)}${q.pence != null ? `, ${money(q.pence)}` : ''}</a><span class="set-note">${esc(when(q.askedAt))}, ${STATE[q.status]}</span></li>`).join('');
-  return `${past}<h2 class="sec-h">Same supplier, customer or order</h2>${says ? `<p>${says}</p>` : ''}${o.unseen ? '<p class="set-note">There are others that only an owner can see.</p>' : ''}${rows ? `<details class="ga-more"${o.list.length < 6 ? ' open' : ''}><summary>${o.list.length === 1 ? 'The other one' : `All ${o.list.length} from the last 7 days`}</summary><ul class="ga-log">${rows}</ul></details>` : ''}`;
+  const rows = o.list.map((q) => `<li><a href="/approve/${q.id}">${esc(q.label)}${amountOf(q) ? `, ${esc(amountOf(q))}` : ''}</a><span class="set-note">${esc(when(q.askedAt))}, ${STATE[q.status]}</span></li>`).join('');
+  return `${past}<h2 class="sec-h">Same supplier, customer or order</h2>${says ? `<p>${says}</p>` : ''}${o.list.some((q) => q.cost) ? '<p class="set-note">Any in another currency aren’t in the total.</p>' : ''}${o.unseen ? '<p class="set-note">There are others that only an owner can see.</p>' : ''}${rows ? `<details class="ga-more"${o.list.length < 6 ? ' open' : ''}><summary>${o.list.length === 1 ? 'The other one' : `All ${o.list.length} from the last 7 days`}</summary><ul class="ga-log">${rows}</ul></details>` : ''}`;
 }
 
 export function approvalPage({ r, others = null, read = true, now = Date.now(), task, assistant, why = null, needCode = false, needSetUp = false, error = '', who = '', when = String }) {
-  const val = (k, v) => (r.pence != null && k === r.amountField ? money(r.pence) : r.fields?.[k] === 'money' ? money(v * 100) : seen(v));
+  const val = (k, v) => (r.pence != null && k === r.amountField ? money(r.pence) : r.fields?.[k] === 'money' && !r.cost ? money(v * 100) : seen(v));
   // In the order its set-up lists them.
   const order = (k) => Object.keys(r.fields || {}).indexOf(k);
   const web = r.kind === 'web';
@@ -64,6 +66,7 @@ export function approvalPage({ r, others = null, read = true, now = Date.now(), 
   const again = r.doneBefore && r.status === 'waiting' ? `<p class="set-msg set-err" role="alert">The same thing already went ahead on ${esc(when(r.doneBefore))}. Check this isn’t a repeat.</p>` : '';
   const odd = Object.keys(r.details).filter((k) => hasHidden(r.details[k])).map((k) => names[k] || nice(k));
   const unseen = odd.length ? `<p class="set-msg set-err" role="alert">${esc(listed(odd))} ${odd.length > 1 ? 'have' : 'has'} characters that can’t normally be seen, shown here in square brackets. They would be sent too.</p>` : '';
+  const free = r.status === 'waiting' && r.amountField && r.details[r.amountField] === 0 ? '<p class="ga-old">The amount is nothing. Check a price isn’t missing.</p>' : '';
   const days = dayNo(now) - dayNo(r.askedAt);
   const asked = r.status !== 'waiting' ? '' : days > 0 ? `<p class="ga-old">Asked ${days === 1 ? 'yesterday' : `${days} days ago`}, ${esc(when(r.askedAt))}. Check it still needs doing.</p>` : `<p class="set-note">Asked ${esc(when(r.askedAt))}.</p>`;
   const by = r.choice ? 'It went ahead without asking, as an owner chose' : r.permit ? 'A written permission' : who;
@@ -73,9 +76,9 @@ export function approvalPage({ r, others = null, read = true, now = Date.now(), 
   else if (needSetUp) form = `<p>Before you can approve anything, set up a second sign-in step. It takes a minute.</p><div class="set-acts"><a class="btn primary" href="/second-step?next=/approve/${r.id}">Set it up</a></div>`;
   else form = `<form method="post" action="/approve/${r.id}" autocomplete="off"><input type="hidden" name="hash" value="${esc(r.hash)}"><input type="hidden" name="seen" value="${esc(r.seen)}">${needCode ? codeField('Asked once on each device.') : ''}<div class="set-acts"><button class="btn primary" name="answer" value="yes">${esc(r.label)}${r.doneBefore ? ' again' : ''}</button><button class="btn secondary" name="answer" value="no">Don’t do it</button></div></form>`;
   const about = task ? ` on the task <a href="/t/${esc(task.ref)}">${esc(task.title)}</a>` : '';
-  return `<div class="widepage set-form"><section class="set-card ga"><h1 class="headline">${esc(r.label)}</h1>${r.pence != null ? `<p class="ga-amount">${money(r.pence)}</p>` : ''}
+  return `<div class="widepage set-form"><section class="set-card ga"><h1 class="headline">${esc(r.label)}</h1>${amountOf(r) ? `<p class="ga-amount">${esc(amountOf(r))}</p>` : ''}
     <p class="set-note">${r.status === 'waiting' ? `${esc(assistant)} is asking${about}. ${web ? 'If you say yes, this is sent once, word for word. A page doesn’t always say who is paid or in what currency, so check the task if you’re unsure.' : `If you say yes, TechTeamUp does this in ${esc(r.system)}, once, exactly as shown.`}` : `${esc(assistant)} asked for this${about}, in ${esc(r.system)}.`}</p>
-    ${asked}${movedNote(r)}<dl class="ga-list">${rows}</dl>${unseen}${recordRows(r, read)}${otherRows(r, others, when)}${again}${errLine(error)}${form}</section></div>`;
+    ${asked}${free}${movedNote(r)}<dl class="ga-list">${rows}</dl>${unseen}${recordRows(r, read)}${otherRows(r, others, when)}${again}${errLine(error)}${form}</section></div>`;
 }
 
 export function secondStepPage({ setup = null, spares = null, blocked = false, on = false, passed = false, next = '/', error = '' }) {
@@ -95,7 +98,7 @@ export function secondStepPage({ setup = null, spares = null, blocked = false, o
   return `<div class="widepage set-form"><section class="set-card"><h1 class="headline">Second sign-in step</h1>${errLine(error)}${body}</section></div>`;
 }
 
-const rowOf = (r) => `<div class="grant-row"><span class="grant-text"><span class="gseg">${esc(r.label)}${r.pence != null ? ` · ${money(r.pence)}` : ''}</span></span><a class="btn primary" href="/approve/${r.id}">Check and approve</a></div>`;
+const rowOf = (r) => `<div class="grant-row"><span class="grant-text"><span class="gseg">${esc(r.label)}${amountOf(r) ? ` · ${esc(amountOf(r))}` : ''}</span></span><a class="btn primary" href="/approve/${r.id}">Check and approve</a></div>`;
 // On the task: what waits for a person's yes.
 export const waitingRows = (list) => (list || []).map(rowOf).join('');
 export const skillRows = (list) => (list || []).map((d) => `<div class="grant-row"><span class="grant-text"><span class="gseg">Check the skill “${esc(d.name)}”</span></span><a class="btn primary" href="/skill-check/${d.id}">Check it</a></div>`).join('');
@@ -143,7 +146,7 @@ export function settingsPage({ passed, on, browser = '', systems = [], people = 
     const as = (c) => (!c || c.mode === 'ask' ? 'always ask' : `${c.mode === 'over' ? `ask above ${money(c.eachPence)}` : 'go ahead and tell'}, up to ${c.perDay} a day`);
     const switched = /^asking switched/.test(w.event) ? `${KINDS[w.kind]}: now ${as(w)}, was ${as(w.was)}` : '';
     const sites = w.event === 'free sites set' ? [w.added?.length ? `added ${w.added.join(', ')}` : '', w.removed?.length ? `taken off ${w.removed.join(', ')}` : ''].filter(Boolean).join(', ') : '';
-    const bits = [w.label || w.system || w.site || (sites ? '' : w.sites?.join(', ')), w.agent_name && w.event.startsWith('look-ups') ? `for ${w.agent_name}` : '', switched, sites, w.why || '', w.details ? Object.entries(w.details).map(([k, v]) => `${nice(k)}: ${typeof v === 'number' && ['money', 'amount'].includes(systems.find((x) => x.name === w.system)?.actions[w.action]?.fields[k] || k) ? money(v * 100) : showHidden(v)}`).join(', ') : '', w.event === 'record changed' ? moved(w) : '', w.by ? `by ${w.name || nameOf(w.by)}` : '', w.request ? `request ${w.request}` : ''].filter(Boolean);
+    const bits = [w.label || w.system || w.site || (sites ? '' : w.sites?.join(', ')), w.agent_name && w.event.startsWith('look-ups') ? `for ${w.agent_name}` : '', switched, sites, w.why || '', w.details ? Object.entries(w.details).map(([k, v]) => `${nice(k)}: ${typeof v === 'number' && inPounds(w.details) && ['money', 'amount'].includes(systems.find((x) => x.name === w.system)?.actions[w.action]?.fields[k] || k) ? money(v * 100) : showHidden(v)}`).join(', ') : '', w.event === 'record changed' ? moved(w) : '', w.by ? `by ${w.name || nameOf(w.by)}` : '', w.request ? `request ${w.request}` : ''].filter(Boolean);
     return `<li><b>${esc(LOG_WORDS[w.event] || w.event)}</b> <span>${esc(bits.join(' · '))}</span>${w.agreed ? `<span class="set-note">Agreed to: ${esc(w.agreed)}</span>` : ''}<span class="set-note">${esc(when(l.at))}</span></li>`;
   }).join('');
   return `<section class="set-card"><h2 class="sec-h">Who can approve</h2><p class="set-note">Owners can approve everything. Add anyone else here.</p>${who ? `<ul class="key-list">${who}</ul>` : ''}
