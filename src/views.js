@@ -982,7 +982,7 @@ function answerForm(t, options, { reply = false } = {}) {
   // caught up can never be taken as the answer to a later question.
   const which = q ? whichQ(t) : '';
   // tap: the server takes it only while that answer is still on the card, and the card is still this one.
-  return `<form class="answer${act ? ' decide' : ''}${q ? ' q' : ''}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}">${which}<input type="hidden" name="tap" value="1">${cardIn(t)}${buttons}${replyBtn}</form>`;
+  return `<form class="answer${act ? ' decide' : ''}${q ? ' q' : ''}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}">${which}<input type="hidden" name="tap" value="1">${buttons}${replyBtn}${cardIn(t)}</form>`;
 }
 
 // The browser the assistant is working in, live: the owner can watch it and click, tap or type in it.

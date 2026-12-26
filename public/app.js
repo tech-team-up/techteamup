@@ -500,8 +500,9 @@ document.addEventListener('submit', async (e) => {
       form.classList.remove('acting');
       if (r.status === 409) {
         const d = await r.json().catch(() => ({}));
-        if (form.isConnected) form.insertAdjacentHTML('afterend', `<p class="warn">${esc(d.error || 'That question was already answered.')}</p>`);
-        if (root?.__refresh) root.__refresh();
+        const why = d.error || 'That question was already answered.';
+        if (root?.__refused) root.__refused(why);
+        else if (form.isConnected) form.insertAdjacentHTML('afterend', `<p class="warn">${esc(why)}</p>`);
         refreshInbox();
         return;
       }
@@ -563,9 +564,9 @@ document.addEventListener('submit', async (e) => {
     if (r.status === 409) {
       // The result changed after this page showed it: nothing was approved, and the one now up shows.
       const d = await r.json().catch(() => ({}));
-      form.parentElement.querySelector(':scope > .warn')?.remove();
-      form.insertAdjacentHTML('afterend', `<p class="warn" role="alert" data-keep>${esc(d.error || 'That changed, so nothing was approved.')}</p>`);
-      if (root?.__refresh) root.__refresh();
+      const why = d.error || 'That changed, so nothing was approved.';
+      if (root?.__refused) root.__refused(why);
+      else form.insertAdjacentHTML('afterend', `<p class="warn" role="alert">${esc(why)}</p>`);
       refreshInbox();
       return;
     }

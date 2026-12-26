@@ -2364,6 +2364,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const item = itemAt(db, qs.id, n);
     const same = (a, b) => String(a ?? '').replace(/\s+/g, ' ').trim().toLowerCase() === String(b ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
     if (item && item.answer != null && same(item.answer, text)) return 'repeat';
+    if (set && set.id !== qs.id) throw Object.assign(new Error('These questions replaced the ones you had up, so nothing was sent. Check the one now on screen.'), { status: 409 });
     const where = set ? `question ${set.pos} of ${itemsOf(db, set.id).length} is showing now` : 'those questions are finished';
     const was = item?.answer != null ? `was already answered ("${item.answer}")` : 'is no longer the one on screen';
     throw Object.assign(new Error(`Question ${n} ${was}; ${where}. Nothing was sent.`), { status: 409 });

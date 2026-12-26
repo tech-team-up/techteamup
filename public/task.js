@@ -30,6 +30,18 @@ export function initTask(root) {
   const queue = part('queue');
   const laterPart = part('later');
   const err = part('err');
+  let refused = '';
+  const showRefused = () => {
+    const at = refused && top.querySelector('.decide-box form.answer');
+    if (!at) return void (refused = '');
+    top.querySelector('[data-refused]')?.remove();
+    const p = document.createElement('p');
+    p.className = 'warn';
+    p.dataset.refused = '';
+    p.setAttribute('role', 'alert');
+    p.textContent = refused;
+    at.before(p);
+  };
   const form = root.querySelector('.composer');
   let disposed = false;
   let calls = {};
@@ -406,6 +418,7 @@ export function initTask(root) {
           const lb = at?.closest?.('[data-live-browser]');
           if (lb && top.contains(lb)) d.top = d.top.replace(/ id="live-browser-\w+"/, ` id="${lb.id}"`);
           morph(top, d.top);
+          showRefused();
           tickProgress();
           root.classList.toggle('has-decision', !!top.querySelector('.decide-card'));
           const handBack = answering && !answering.isConnected && answerLeft(answering, at);
@@ -939,7 +952,15 @@ export function initTask(root) {
     const q = await queueNow();
     if (q && !disposed) showBar(q);
   };
+  // A press refused because the card had changed under it. The card is drawn again to show what is up now,
+  // and the reason stays on it until something is answered, or a press would look as if it had done nothing.
+  root.__refused = (why) => {
+    refused = why;
+    showRefused(); // at once: the refresh may not get through
+    refresh();
+  };
   root.__acted = () => {
+    refused = '';
     // The list beside it moves on with the panel, not a beat after (the row still said
     // "1 of 5" while the panel showed question 2).
     document.dispatchEvent(new CustomEvent('task-acted'));
