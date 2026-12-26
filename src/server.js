@@ -86,7 +86,7 @@ import { nextReset } from './workhold.js';
 import { PRIORITIES, PRIORITY_LABELS, routineKey, writeHelperLimit, writeHelpersPerTask, writeLimit, writeRoutineLimit } from './slots.js';
 import { createTokenUse, sshLedgerReader } from './tokens.js';
 import { warmDb } from './dbcache.js';
-import { nameProcess, protection, protectionLine, protectionNeeded } from './memprotect.js';
+import { hugePageLine, nameProcess, protection, protectionLine, protectionNeeded } from './memprotect.js';
 import { cachedReads } from './cachedreads.js';
 import { createUsageReporter } from './usagereport.js';
 import { createWalSync } from './walsync.js';
@@ -106,7 +106,7 @@ import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnecte
 import { captureConsole, createErrorLog } from './errors.js';
 import { operatorSocket } from './operator.js';
 import { agentsHeard } from './heard.js';
-import { createStallWatch, createWaitSampler } from './stall.js';
+import { createGcWatch, createStallWatch, createWaitSampler } from './stall.js';
 import { pageTurns } from './turns.js';
 import Database from 'better-sqlite3';
 import inspector from 'node:inspector';
@@ -4671,6 +4671,8 @@ async function main() {
     try {
       const line = protectionLine({ have: protection(), need: protectionNeeded({ cacheKib: -db.pragma('cache_size', { simple: true }), fileBytes: fs.statSync(db.name).size }) });
       if (line) console.log(line);
+      const huge = hugePageLine();
+      if (huge) console.log(huge);
     } catch {
       // not worth stopping the start for
     }
@@ -4707,7 +4709,7 @@ async function main() {
   if (reads && !reads.active) (reads.missing ? console.log : console.error)(`database: long values are read from the file, not the app's own cache (cachedreads.js): ${reads.reason}`);
   // The server freezing for a second or more is an error too: nothing failed, so nothing
   // else recorded the freezes owners saw as disconnects.
-  const stalls = createStallWatch({ record: (e) => errors.record(e), sampler: createWaitSampler({ Database }) });
+  const stalls = createStallWatch({ record: (e) => errors.record(e), sampler: createWaitSampler({ Database }), gc: createGcWatch() });
   process.on('unhandledRejection', (e) => {
     errors.record({ source: 'server', kind: 'promise', message: `Unhandled rejection: ${e?.message || e}`, stack: e?.stack });
     process.stderr.write(`unhandled rejection: ${e?.stack || e}\n`);

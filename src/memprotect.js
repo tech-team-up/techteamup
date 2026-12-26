@@ -81,6 +81,23 @@ export function protectionLine({ have, need }) {
   return `memory protection: ${gb(have.bytes)} of the ${gb(need)} the app and its database need${where}: a busy host can push the database out of memory and pages then wait on the disk; see docs/internals.md "Keeping the database in memory"`;
 }
 
+// Programs that ask for a huge page (2 MB of memory in one piece: browsers, builds, emulators, language
+// runtimes) make the kernel move other programs' pages out of the way. With the kernel's default setting
+// the asking program does that itself, on its own priority; on a busy host it is put off the processor
+// halfway, and every thread that needs a page it was moving waits until it runs again. The app froze
+// 1-2.6 s that way, usually inside a garbage collection. With "defer" the kernel's own thread does it.
+// Only root can change it, so the start-up log says so; null when there is nothing to say.
+export function hugePageLine(read = (f) => fs.readFileSync(f, 'utf8')) {
+  let mode;
+  try {
+    mode = read('/sys/kernel/mm/transparent_hugepage/defrag').match(/\[([^\]]+)\]/)?.[1];
+  } catch {
+    return null; // not Linux, or no huge pages
+  }
+  if (!mode || mode === 'defer' || mode === 'never') return null;
+  return `huge pages: this machine lets any program move the app's memory while it waits (transparent_hugepage/defrag is "${mode}"): on a busy machine that can freeze the app for seconds; as root, set it to "defer" (docs/internals.md "Host settings")`;
+}
+
 // The name the app's process goes by in ps, top and /proc/<pid>/comm, instead of "node". memory.min
 // protects the app from the kernel's own reclaim and OOM killer, but a user-space out-of-memory killer
 // (earlyoom, systemd-oomd) ignores it and picks by size and oom_score: on a host whose test runs filled
@@ -89,6 +106,16 @@ export function protectionLine({ have, need }) {
 // list (earlyoom --avoid '^techteamup') without protecting every node program on the host. The kernel
 // keeps the first 15 characters as the name; the rest keeps the command line findable (src/server.js).
 export const PROCESS_TITLE = 'techteamup src/server.js';
+
+// The name of the calling worker thread in ps -L, top -H and the freeze records (stall.js), instead of
+// the app's own name on every one of them. At most 15 characters; Linux only.
+export function nameThread(name) {
+  try {
+    fs.writeFileSync('/proc/thread-self/comm', name);
+  } catch {
+    // not Linux
+  }
+}
 
 export function nameProcess(proc = process) {
   proc.title = PROCESS_TITLE;

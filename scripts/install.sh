@@ -243,6 +243,12 @@ EOF
   if command -v earlyoom >/dev/null 2>&1 && ! grep -qs "techteamup" /etc/default/earlyoom; then
     note "earlyoom runs here: ask an admin to add techteamup.* to its --avoid list in /etc/default/earlyoom, or it can kill the app when memory runs short"
   fi
+  # Programs asking for huge pages move the app's memory themselves, at their own priority, and on a busy
+  # machine they stop halfway while the app waits. Only root can hand that to the kernel's own thread
+  # (docs/internals.md, Host settings).
+  if grep -qsE '\[(always|madvise|defer\+madvise)\]' /sys/kernel/mm/transparent_hugepage/defrag; then
+    note "If this machine also runs other busy programs, they can freeze the app for seconds. An admin can stop that: echo 'w /sys/kernel/mm/transparent_hugepage/defrag - - - - defer' | sudo tee /etc/tmpfiles.d/hugepages.conf && sudo systemd-tmpfiles --create hugepages.conf"
+  fi
 else
   [ "$SERVICE" = 1 ] && note "No systemd user services here, so it is not set up as a service."
   say "Installed. Start it with:"
