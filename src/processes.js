@@ -17,6 +17,7 @@ import { routineHref } from './links.js';
 import { names } from './names.js';
 import { appClock, formatter } from './clock.js';
 import { selfAgent } from './self.js';
+import { noTask } from './unknownref.js';
 
 const now = () => Date.now();
 const cleanText = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
@@ -1131,7 +1132,7 @@ export function processLink(db, a) {
   const typeId = a.routine ? resolveRoutine(db, a.routine) : null;
   if (a.routine && !typeId) throw new Error(`No routine "${a.routine}" (give its scheduled job id or exact name).`);
   const ref = a.task ? cleanText(a.task, 20).toUpperCase() : '';
-  if (ref && !getTask(db, ref)) throw new Error(`No task ${ref}.`);
+  if (ref && !getTask(db, ref)) throw noTask(ref);
   const system = a.system ? cleanText(a.system, 80) : '';
   const url = a.system_url ? String(a.system_url).trim() : '';
   if (url && !/^https:\/\/[^\s"'<>]+$/i.test(url)) throw new Error('system_url must be a full https:// address.');

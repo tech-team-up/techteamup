@@ -9,6 +9,7 @@
 import { agentCanSee, agentById, agentWorkspaces, isLimited, parseWorker, resolveWorker, workerOf } from './people.js';
 import { findBrand, getTask } from './db.js';
 import { UPKEEP } from './goals.js';
+import { noTask } from './unknownref.js';
 
 // The tools a limited agent has. Everything else (strategy and rules, routines, processes, holds,
 // errors, estimates, feedback, tags, and keys, which go to the main agent's settings) acts on the whole account and stays with admins and the main agent.
@@ -52,7 +53,7 @@ export async function agentGate(db, name, agent, a = {}, { adapter = null, membe
   if (REF_TOOLS.has(name)) {
     if (!a.ref) throw no(`${name} names one of ${agent.name}'s tasks (ref).`);
     const t = getTask(db, a.ref);
-    if (!t || !agentCanSee(db, agent, t)) throw new Error(`No task ${a.ref}.`);
+    if (!t || !agentCanSee(db, agent, t)) throw noTask(a.ref);
     if (!READ_TOOLS.has(name)) {
       if (!agentCanSee(db, agent, t, { own: true })) throw no(`${t.ref} is open to read here, but ${agent.name} changes only its own workspaces' tasks.`);
       const w = workerOf(db, t);

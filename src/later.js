@@ -11,6 +11,7 @@ import { askPlace } from './teams.js';
 import { ukParts } from './snooze.js';
 import { appClock } from './clock.js';
 import { cardKey } from './cards.js';
+import { noTask } from './unknownref.js';
 
 const DAY = 86400_000;
 // The soonest a message can be held for: anything sooner is just sending it.
@@ -96,7 +97,7 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
     let card = null;
     if (kind === 'message') {
       const t = getTask(db, ref);
-      if (!t) throw Object.assign(new Error(`No task ${ref}.`), { status: 404 });
+      if (!t) throw noTask(ref, { status: 404 });
       taskId = t.id;
       card = cardKey(t);
     }

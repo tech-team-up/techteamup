@@ -12,6 +12,7 @@ import { parseToolCalls, parseArgs, unwrapCall } from './timeline.js';
 import { cronRunState } from './cronsync.js';
 import { heldNote, holdWait } from './heldwait.js';
 import { appClock, zoned } from './clock.js';
+import { noTask } from './unknownref.js';
 
 // Workers: anything the assistant starts to do part of a task (a Hermes subagent, a
 // Claude Code session, a Codex run, another Hermes session, or a scheduled check).
@@ -753,7 +754,7 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
 
   function attach(ref, { kind, id, title, brief = '', progress, total, expected_minutes }) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     if (!KINDS.includes(kind)) throw new Error(`kind must be one of: ${KINDS.join(', ')}.`);
     let sid = String(id || '').trim();
     if (!sid) throw new Error('id is required: the session id, transcript uuid or path, cron job id, or a process PID.');
@@ -831,7 +832,7 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
       return { ...r, pid: Number(pid), note: `"${sid}" is the systemd unit ${unit}, attached by its main process, PID ${pid}: it shows Running while that process runs. Next time give the unit's full name (${unit}).` };
     }
     if (args.kind !== 'process' || REMOTE_ID.test(sid) || !UNIT_ID.test(sid) || !procUnit) return attach(ref, args);
-    if (!getTask(db, ref)) throw new Error(`No task ${ref}.`);
+    if (!getTask(db, ref)) throw noTask(ref);
     let u;
     try {
       u = await procUnit(sid);
