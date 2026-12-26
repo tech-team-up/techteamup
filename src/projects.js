@@ -3,6 +3,7 @@
 // belongs to one project; the assistant files them, writes each project's one-line state and
 // keeps its dates. Projects replaced the reference tags (one way to group, not two); brands and
 // types of work stay tags.
+import { projectCard } from './cards.js';
 import { notTest } from './testview.js';
 import { brandAliases, brandTag, cleanTagName, findBrand, findTag, getMeta, nameKey, setMeta, slugify } from './db.js';
 import { GROUP, listStrategies, unknownBrand } from './strategy.js';
@@ -327,7 +328,10 @@ export function projectSet(db, { name, brand, rename_to, merge_into, ongoing, en
 }
 
 // The owner's answers on a project ready for review.
-export function approveProject(db, id) {
+// card: what the page showed (cards.js). An approval of an older result, or after someone pressed Not finished, counts for nothing.
+export function approveProject(db, id, card = null) {
+  const p = db.prepare('SELECT status, result FROM projects WHERE id = ?').get(id);
+  if (p?.status !== 'review' || (card && card !== projectCard(p))) return;
   db.prepare("UPDATE projects SET status = 'finished', finished_at = ?, updated_at = ? WHERE id = ?").run(now(), now(), id);
 }
 export function reopenProject(db, id) {

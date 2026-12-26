@@ -12,3 +12,6 @@ export function cardKey(t) {
   const shows = t.status === 'review' ? [t.result || t.summary, t.purpose, t.context] : [t.needs, t.context, t.action, t.options, t.grant_offer];
   return crypto.createHash('sha1').update(JSON.stringify([t.status, ...shows.map((x) => x || '')])).digest('base64url').slice(0, 16);
 }
+
+// The same for a project sent for review.
+export const projectCard = (p) => cardKey({ status: p.status, result: p.result });

@@ -549,7 +549,8 @@ document.addEventListener('submit', async (e) => {
 // Ready for review: Approve makes the task Done, in place (the open task or the inbox card).
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.approve');
-  if (!form) return;
+  // A project's own form holds Not finished as well, each with its own address: the browser sends it.
+  if (!form || !new URL(form.action).pathname.startsWith('/t/')) return;
   e.preventDefault();
   const root = ownRoot(form);
   const btns = form.querySelectorAll('button, a.btn');

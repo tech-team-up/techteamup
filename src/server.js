@@ -1641,11 +1641,11 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   const projectAnswer = (fn) => (req, res) => {
     const row = getProjectBySlug(db, req.params.slug);
     if (!row) return missing(res, 'No such project.');
-    fn(db, row.id);
+    fn(db, row.id, cardOf(req));
     tasks.broadcast?.('projects');
     res.redirect(303, `/projects/${row.slug}`);
   };
-  app.post('/projects/:slug/approve', projectAnswer(approveProject));
+  app.post('/projects/:slug/approve', express.urlencoded({ extended: false, limit: '4kb' }), projectAnswer(approveProject));
   app.post('/projects/:slug/reopen', projectAnswer(reopenProject));
 
   // Managing things where they are seen (manage.js): the menu for one thing, a change, its Undo.

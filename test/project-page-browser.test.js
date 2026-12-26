@@ -189,3 +189,17 @@ test('on a phone the answers stand clear of the text above them, and nothing sho
   for (const y of [400, 411, 700]) assert.equal(await strip(y), still, `nothing shows above the heading at ${y}`);
   assert.deepEqual(errors, []);
 });
+
+test('Not finished on a project ready for review opens it again; Approve finishes it', { timeout: 120000 }, async (t) => {
+  const { ctx, page, errors, base } = await start(t, { viewport: { width: 1440, height: 800 } });
+  const status = () => ctx.db.prepare("SELECT status FROM projects WHERE slug = 'zebra-crossing'").get().status;
+  for (const [button, becomes] of [['Not finished', 'open'], ['Approve', 'finished']]) {
+    projectSet(ctx.db, { name: 'zebra-crossing', status: 'review', result: 'The lines are painted.' });
+    await page.goto(`${base}/projects/zebra-crossing`);
+    await page.getByRole('button', { name: button, exact: true }).click();
+    await until(async () => status() !== 'review', `${button} to reach the server`);
+    assert.equal(status(), becomes);
+    await until(async () => (await at(page)) === '/projects/zebra-crossing' && !(await page.locator('.review-card').isVisible()), 'the card to go');
+  }
+  assert.deepEqual(errors, []);
+});

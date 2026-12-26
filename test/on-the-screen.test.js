@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
 import { cardKey } from '../src/cards.js';
+import { ensureProject, projectSet } from '../src/projects.js';
 import { createLater } from '../src/later.js';
 import { addPerson, setOwner } from '../src/auth.js';
 import { quiet, setup, tick, until } from './helpers.js';
@@ -184,4 +185,25 @@ test('the same words sent again after a lost reply arrive once, from a watcher t
   for (let i = 0; i < 2; i++) await x.tasks.message(ref, 'I think Tuesday', { user: { id: priya, role: 'member' }, bystander: true, receipt: 'web-again-01' });
   await tick(40);
   assert.equal(x.said().split('I think Tuesday').length - 1, 1);
+});
+
+test('a project is approved only as it stands on the screen, and only while it is up for review', async (t) => {
+  const x = await open(t);
+  const p = ensureProject(x.db, 'Spring launch', x.db.prepare("SELECT id FROM brands WHERE key = 'SC'").get().id);
+  const send = (result) => projectSet(x.db, { name: p.slug, status: 'review', result });
+  const card = async () => (await (await fetch(`${x.base}/projects/${p.slug}`)).text()).match(/name="card" value="([^"]+)"/)[1];
+  const press = (what, body = {}) => fetch(`${x.base}/projects/${p.slug}/${what}`, { method: 'POST', redirect: 'manual', body: new URLSearchParams(body) });
+  const status = () => x.db.prepare('SELECT status FROM projects WHERE id = ?').get(p.id).status;
+  send('The shop is live.');
+  const old = await card();
+  send('The shop is live, without the gift cards.');
+  await press('approve', { card: old });
+  assert.equal(status(), 'review');
+  const now = await card();
+  await press('reopen');
+  await press('approve', { card: now }); // another screen, still open on the review
+  assert.equal(status(), 'open');
+  send('The shop is live, gift cards too.');
+  await press('approve', { card: await card() });
+  assert.equal(status(), 'finished');
 });

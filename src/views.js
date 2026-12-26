@@ -1,5 +1,5 @@
 import { signInRows, skillRows, waitingRows } from './gatedroutes.js';
-import { cardKey } from './cards.js';
+import { cardKey, projectCard } from './cards.js';
 import { addButton, addTaskRow, moreButton, sideWorkspace } from './manageviews.js';
 import { cookieName } from './cookies.js';
 import { workspaceIcon, workspaceColour } from './workspaces.js';
@@ -3325,7 +3325,7 @@ export function projectColumn({ p, open = [], done = [], routines = [], processe
   const kind = projectKind(p, nowMs);
   const review =
     p.status === 'review'
-      ? `<div class="decide-box k-review"><section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Project ready for your review</span></p>${p.result ? `<div class="decide-sum">${richText(p.result)}</div>` : ''}</section><form class="answer approve" method="post" action="/projects/${esc(p.slug)}/approve"><button class="btn primary" name="approve" value="1">${I.check}<span>Approve</span></button><button class="btn secondary" name="reopen" value="1" formaction="/projects/${esc(p.slug)}/reopen">Not finished</button></form></div>`
+      ? `<div class="decide-box k-review"><section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Project ready for your review</span></p>${p.result ? `<div class="decide-sum">${richText(p.result)}</div>` : ''}</section><form class="answer approve" method="post" action="/projects/${esc(p.slug)}/approve"><input type="hidden" name="card" value="${esc(projectCard(p))}"><button class="btn primary" name="approve" value="1">${I.check}<span>Approve</span></button><button class="btn secondary" name="reopen" value="1" formaction="/projects/${esc(p.slug)}/reopen">Not finished</button></form></div>`
       : p.status === 'finished'
         ? `<form class="proj-fin" method="post" action="/projects/${esc(p.slug)}/reopen"><span>${I.done}Finished${p.finished_at ? ` ${esc(stamp(p.finished_at, { nowMs }))}` : ''}</span><button class="btn secondary">Reopen</button></form>`
         : '';
