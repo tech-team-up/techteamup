@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { accessOf, agentById, agentWorkspaces, person, workspaceRule } from './people.js';
 import { agentOff, peopleIn, processAccess, sharesOf, standing, team, teamsOf } from './teams.js';
 
-const mark = (...parts) => crypto.createHash('sha1').update(JSON.stringify(parts)).digest('base64url').slice(0, 16);
+const mark = (...parts) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('base64url').slice(0, 16);
 const sorted = (l) => [...l].sort((a, b) => a - b);
 
 export const MARKS = {
