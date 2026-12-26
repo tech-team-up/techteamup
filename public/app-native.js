@@ -52,6 +52,8 @@
     home: '/',
     isHome: isHome,
     onBack: foldCard,
+    // the 'new version of the app' bar waits while a task card is folded out or a call is on
+    updates: { blockSelector: '[data-task-root].drawer-open, .callbar, .call-frame' },
     onResume: function () { paint(); syncTray(); },
   });
 

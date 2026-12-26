@@ -16,6 +16,8 @@
  *   isHome: () => boolean,                         //   goes there, and back from it puts the app away like any Android app
  *   onBack: () => false,                           // optional: return true when the app handled the back press itself
  *   onResume: () => {},                            // app came back to the foreground (after a system-browser sign-in)
+ *   updates: { canPrompt, hasUnsent },             // the 'new version in the store' prompt (on by default; false = off):
+ *                                                  // canPrompt() false while the app is busy, hasUnsent() true while work waits to send
  * })
  *
  * Apps whose server is chosen in the app (app-shell runtimeOrigin, e.g. TechTeamUp): NativeBridge.serverChoice() is
@@ -308,6 +310,7 @@
   // after signing in) must never leave back doing nothing: the next press skips straight to the first screen / away.
   var lastBack = null;
   function goBack(canGoBack) {
+    if (up.wall) { report(P.App.minimizeApp()); return 'away'; }
     if (cfg.onBack && cfg.onBack({ canGoBack: !!canGoBack }) === true) return 'app';
     if (closeOverlay()) return 'overlay';
     var here = location.pathname + location.search;
@@ -434,6 +437,246 @@
     return Promise.resolve(P.ShellServer.change()).then(function () { return 'changed'; });
   }
 
+  /* ---------- a newer version of the app in the store ---------- */
+  // The web side of an app updates by itself; the installed app (its native side, and everything in an app or game that
+  // ships its own code) only changes through the store. This asks people whose installed app is behind the store to
+  // update. It is part of init(), so an app gets it with no code of its own, and it reaches versions installed long ago
+  // because it travels with the web side. Nothing here runs in a browser.
+  //  - What is on sale: Google Play answers for this very phone where the build has the AppUpdate plugin; older Android
+  //    builds use the version feed (app-shell version-feed/), which reads the public Play page; an iPhone asks Apple.
+  //  - A small bar at the bottom with Update and Later. Later hides it for a week. It waits while a field is in use,
+  //    something was typed on this screen, a dialog is open, or the app says it is busy.
+  //  - Android with the plugin downloads in the background and then offers Restart; otherwise Update opens the store page.
+  //  - A version older than the feed's `minimum` gets a full screen instead, only while online, only when the store has
+  //    the newer version for this phone, and never while something is waiting to send.
+  // No answer from the store or the feed means no prompt.
+  // init({ updates: false }) turns it off; init({ updates: { canPrompt: () => bool, hasUnsent: async () => bool,
+  //   blockSelector: 'css', accent: '#hex' } }) tunes it. A page that doesn't use init (a game) calls updates.start(opts).
+  var FEED = 'https://wdc-app-versions.pages.dev/v1/';
+  var LATER_KEY = 'native-update:later', FOUND_KEY = 'native-update:found';
+  var LATER_MS = 7 * 24 * 60 * 60 * 1000, RECHECK_MS = 60 * 60 * 1000;
+  var up = { on: false, opts: {}, info: null, found: null, state: 'idle', touched: '', bar: null, wall: null, busy: false };
+
+  function newer(a, b) { // is version a newer than b? Numbers part by part: 1.0.10 is newer than 1.0.9
+    var x = String(a || '').split('.'), y = String(b || '').split('.');
+    if (!/^\d+(\.\d+)*$/.test(String(a || '')) || !/^\d+(\.\d+)*$/.test(String(b || ''))) return false;
+    for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = Number(x[i] || 0) - Number(y[i] || 0); if (d) return d > 0; }
+    return false;
+  }
+  function store(k, v) { try { if (v === undefined) return JSON.parse(root.localStorage.getItem(k) || 'null'); root.localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage off */ } return null; }
+  function within(p, ms) { return Promise.race([Promise.resolve(p), new Promise(function (ok, no) { setTimeout(function () { no(new Error('no answer')); }, ms); })]); }
+
+  function get(url) {
+    // the shell's own HTTP client: no cross-site rules, and a site's content policy need not name the address
+    if (!P.CapacitorHttp || !P.CapacitorHttp.get) return Promise.resolve(null);
+    return within(P.CapacitorHttp.get({ url: url, connectTimeout: 8000, readTimeout: 8000 }), 12000)
+      .then(function (r) { var d = r && r.status === 200 ? r.data : null; return typeof d === 'string' ? JSON.parse(d) : d; }).catch(function () { return null; });
+  }
+  function askFeed() {
+    return get(FEED + encodeURIComponent(up.info.id) + '?platform=' + platform()).then(function (f) {
+      if (!f || !f.lookup || f.off) return f;
+      return get(f.lookup).then(function (a) { // iPhone: Apple's own answer, asked by the phone, for its country
+        var x = a && a.results && a.results[0];
+        if (x && x.bundleId === up.info.id) { f.latest = x.version; f.settled = Date.now() - Date.parse(x.currentVersionReleaseDate) >= 24 * 60 * 60 * 1000; }
+        return f;
+      });
+    });
+  }
+  function askPlay() {
+    if (platform() !== 'android' || !P.AppUpdate || !P.AppUpdate.getAppUpdateInfo) return Promise.resolve(undefined);
+    // a copy Google Play didn't install can't be updated by it: the call fails and nobody is asked
+    return within(P.AppUpdate.getAppUpdateInfo(), 12000).catch(function () { return null; });
+  }
+  // -> { version, how: 'flexible' | 'store' | 'restart', url, required } or null
+  function decide(feed, play) {
+    var f = feed || {}, below = !!(f.minimum && newer(f.minimum, up.info.version));
+    if (below && f.latest && newer(f.minimum, f.latest)) below = false; // the store has nothing new enough yet
+    if (f.off) return null;
+    if (play !== undefined) {
+      if (!play) return null;
+      if (play.installStatus === 11) return { how: 'restart', required: below };
+      if (play.updateAvailability !== 2) return null;
+      return { how: play.flexibleUpdateAllowed ? 'flexible' : 'store', url: f.url, required: below, version: f.latest };
+    }
+    if (!f.latest || !newer(f.latest, up.info.version)) return null;
+    if (!below && !f.settled) return null;
+    return { how: 'store', url: f.url, required: below, version: f.latest };
+  }
+  function checkStore(force) {
+    if (!up.on || up.busy || up.state === 'downloading' || root.navigator.onLine === false) return Promise.resolve(up.found);
+    var kept = store(FOUND_KEY);
+    // the last answer is good for an hour, so a site that loads a page per tap doesn't ask each time; a required update
+    // is never taken from it
+    if (!force && kept && kept.v === up.info.version && Date.now() - kept.at < RECHECK_MS && Date.now() >= kept.at && !(kept.found && kept.found.required)) {
+      up.found = kept.found; render(); return Promise.resolve(up.found);
+    }
+    up.busy = true;
+    return Promise.all([askFeed(), askPlay()]).then(function (r) {
+      up.found = decide(r[0], r[1]);
+      if (r[0] || r[1]) store(FOUND_KEY, { at: Date.now(), v: up.info.version, found: up.found });
+    }).catch(function () { up.found = null; }).then(function () { up.busy = false; render(); return up.found; });
+  }
+
+  function inField() {
+    var a = document.activeElement;
+    return !!(a && a !== document.body && a.matches && a.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]), textarea, select, [contenteditable=""], [contenteditable=true]'));
+  }
+  // A cookie notice still waiting for its answer: one thing at a time at the bottom of the screen.
+  function noticeUp() {
+    var all = document.querySelectorAll('[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [aria-label*="cookie" i]');
+    for (var i = 0; i < all.length; i++) if (getComputedStyle(all[i]).position === 'fixed' && visible(all[i])) return true;
+    return false;
+  }
+  function screenKey() { return location.pathname + location.search; }
+  function quiet() { // is this a moment to ask?
+    if (document.visibilityState === 'hidden' || inField() || up.touched === screenKey()) return false;
+    if (first('dialog[open], [aria-modal="true"]') || first(up.opts.blockSelector) || noticeUp()) return false;
+    try { return !up.opts.canPrompt || up.opts.canPrompt() !== false; } catch (e) { return false; }
+  }
+  function unsent() { return within(up.opts.hasUnsent ? up.opts.hasUnsent() : false, 5000).catch(function () { return true; }); }
+  function snoozed() { var t = store(LATER_KEY); return typeof t === 'number' && Date.now() >= t && Date.now() - t < LATER_MS; }
+
+  function openStore() {
+    // Outside addresses set on the page go to the phone, which opens them in the App Store or Google Play app.
+    // (The in-app browser would show the store's website, which can't update anything.)
+    var url = (up.found && up.found.url) || (platform() === 'android' ? 'https://play.google.com/store/apps/details?id=' + up.info.id : null);
+    if (!url) return;
+    var go = function () { root.location.href = url; }, id = /\/id(\d+)/.exec(url);
+    if (P.AppUpdate && P.AppUpdate.openAppStore) Promise.resolve(P.AppUpdate.openAppStore(id ? { appId: id[1] } : {})).catch(go); else go();
+  }
+  function act() {
+    var f = up.found; if (!f) return;
+    unsent().then(function (waiting) {
+      if (waiting) { say('Still sending your work. Try again shortly.'); return; }
+      if (f.how === 'restart') { report(P.AppUpdate.completeFlexibleUpdate()); return; }
+      if (f.how !== 'flexible') { openStore(); return; }
+      if (f.required && P.AppUpdate.performImmediateUpdate) {
+        P.AppUpdate.performImmediateUpdate().then(function (r) { if (r && r.code > 1) openStore(); }).catch(openStore); return;
+      }
+      P.AppUpdate.startFlexibleUpdate().then(function (r) {
+        var code = r ? r.code : 2;
+        if (code === 0) { if (up.state === 'idle') { up.state = 'downloading'; render(); } }
+        else if (code === 1) later(); // they said no on Google's own sheet
+        else openStore();
+      }).catch(openStore);
+    });
+  }
+  function progress(e) {
+    var s = e && e.installStatus;
+    if (s === 11) { up.state = 'idle'; up.found = Object.assign({}, up.found, { how: 'restart' }); store(FOUND_KEY, { at: Date.now(), v: up.info.version, found: up.found }); render(); }
+    else if (s === 1 || s === 2) { if (up.state !== 'downloading') { up.state = 'downloading'; render(); } }
+    else if (s === 5 || s === 6) { up.state = 'idle'; render(); }
+  }
+  function later() { store(LATER_KEY, Date.now()); up.state = 'idle'; render(); }
+
+  function dark() {
+    // the page's own colour decides, so the bar suits an app's dark mode however the app switches it
+    for (var el = document.body; el; el = el.parentElement) {
+      var m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/.exec(getComputedStyle(el).backgroundColor || '');
+      if (m && (m[4] === undefined || Number(m[4]) > 0.5)) return 0.2126 * m[1] + 0.7152 * m[2] + 0.0722 * m[3] < 110;
+    }
+    return false;
+  }
+  function make(tag, css, text) { var e = document.createElement(tag); e.style.cssText = css; if (text) e.textContent = text; return e; }
+  // Each piece lives in a shadow root with styles set on the elements, so neither the app's styles nor its content
+  // policy (no inline styles) can break it.
+  function host(role, label, css) {
+    var h = make('div', css); h.setAttribute('role', role); h.setAttribute('aria-label', label); h.setAttribute('data-native-update', role);
+    h.root = h.attachShadow({ mode: 'open' }); document.body.appendChild(h); return h;
+  }
+  var FONT = 'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;';
+  function button(text, fill, d, fn) {
+    var b = make('button', FONT + 'all:revert;appearance:none;margin:0;border:0;min-height:44px;padding:0 16px;border-radius:10px;font-size:16px;font-weight:600;cursor:pointer;flex:none;' + FONT
+      + (fill ? 'background:' + (d ? '#fff' : '#14181f') + ';color:' + (d ? '#14181f' : '#fff') : 'background:transparent;color:' + (d ? '#d5dae2' : '#434b57')), text);
+    if (fill && up.opts.accent) { b.style.background = up.opts.accent; b.style.color = up.opts.accentText || '#fff'; }
+    b.type = 'button'; b.addEventListener('click', function (e) { e.stopPropagation(); fn(); }); return b;
+  }
+  function place() { // above whatever is fixed to the bottom of the app (its tab bar), else clear of the gesture strip
+    if (!up.bar) return;
+    var h = root.innerHeight, lift = 0;
+    up.bar.style.visibility = 'hidden';
+    // Tabs in an app frame that doesn't scroll aren't fixed, so a nav at the edge counts whatever its position. The
+    // bottom strip is read at a few heights, so things that float just above the edge (a chat button) count too
+    [0.12, 0.5, 0.88].forEach(function (x) { [3, 28, 60].forEach(function (y) {
+      for (var el = document.elementFromPoint(root.innerWidth * x, h - y); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+        var pos = getComputedStyle(el).position, r = el.getBoundingClientRect();
+        if ((pos === 'fixed' || pos === 'sticky' || el.matches('nav, [role="navigation"], [role="tablist"]')) && r.bottom >= h - y && r.height < h * 0.4) lift = Math.max(lift, h - r.top);
+      }
+    }); });
+    up.bar.style.visibility = '';
+    up.bar.style.bottom = lift ? (lift + 8) + 'px' : 'calc(env(safe-area-inset-bottom, 0px) + 12px)';
+  }
+  function drop(k) { if (up[k]) { up[k].remove(); up[k] = null; } }
+  var said = 0;
+  function say(t) { var el = (up.bar || up.wall); if (el && el.msg) { el.msg.textContent = t; said = Date.now(); setTimeout(render, 6000); } }
+
+  function render() {
+    if (!up.on || !document.body) return;
+    var f = up.found, name = up.info.name || 'the app';
+    if (f && f.required && root.navigator.onLine !== false && up.state !== 'downloading') {
+      if (up.wall) return;
+      unsent().then(function (waiting) {
+        if (waiting || up.wall || !up.found || !up.found.required) return;
+        if (!quiet()) return; // never over something half typed: the next look (every few seconds) tries again
+        drop('bar');
+        var d = dark();
+        up.wall = host('alertdialog', 'Update ' + name, 'position:fixed;inset:0;z-index:2147483000;background:' + (d ? '#14181f' : '#fff'));
+        var box = make('div', FONT + 'box-sizing:border-box;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:' + (d ? '#fff' : '#14181f'));
+        box.appendChild(make('div', 'font-size:22px;line-height:1.25;font-weight:700;text-wrap:balance', 'Update ' + name + ' to carry on'));
+        up.wall.msg = make('div', 'font-size:16px;line-height:1.45;max-width:320px;margin-bottom:8px', 'This version no longer works. Everything you have saved is kept.');
+        up.wall.msg.setAttribute('role', 'status');
+        box.appendChild(up.wall.msg);
+        box.appendChild(button(f.how === 'restart' ? 'Restart' : 'Update', true, d, act));
+        up.wall.root.appendChild(box);
+      });
+      return;
+    }
+    drop('wall');
+    var show = f && (up.state === 'downloading' || !snoozed()) && quiet();
+    if (!show) { drop('bar'); return; }
+    var kind = up.state === 'downloading' ? 'downloading' : f.how === 'restart' ? 'restart' : 'update';
+    if (up.bar && up.bar.kind === kind && Date.now() - said > 5500 && up.bar.msg.textContent !== up.bar.text) up.bar.msg.textContent = up.bar.text;
+    if (up.bar && up.bar.kind === kind) { place(); return; }
+    drop('bar');
+    var dk = dark();
+    up.bar = host('region', 'App update', 'position:fixed;left:12px;right:12px;max-width:520px;margin:0 auto;z-index:9990;border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.28);background:' + (dk ? '#2a313c' : '#fff') + ';border:1px solid ' + (dk ? '#465061' : '#d9dee6'));
+    up.bar.kind = kind;
+    up.bar.text = kind === 'downloading' ? 'Downloading the update. Carry on as normal.' : kind === 'restart' ? 'The update is ready.' : 'A new version of ' + name + ' is out.';
+    var row = make('div', FONT + 'display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 4px;padding:8px 8px 8px 16px;color:' + (dk ? '#fff' : '#14181f'));
+    up.bar.msg = make('div', 'flex:1 1 150px;font-size:15px;line-height:1.35;padding:6px 8px 6px 0', up.bar.text);
+    up.bar.msg.setAttribute('role', 'status');
+    row.appendChild(up.bar.msg);
+    if (kind !== 'downloading') { // the two buttons stay together: on a narrow phone they go under the words as a pair
+      var pair = make('div', 'display:flex;gap:4px;flex:none');
+      pair.appendChild(button('Later', false, dk, later)); pair.appendChild(button(kind === 'restart' ? 'Restart' : 'Update', true, dk, act));
+      row.appendChild(pair);
+    }
+    up.bar.root.appendChild(row);
+    place();
+  }
+
+  function startUpdates(opts) {
+    if (!native || up.on || opts === false || !P.App || !P.App.getInfo) return Promise.resolve(null);
+    up.opts = opts || {};
+    return within(P.App.getInfo(), 8000).then(function (i) {
+      if (!i || !i.id || !i.version || up.on) return null;
+      up.info = i; up.on = true;
+      if (P.AppUpdate) listen(P.AppUpdate, 'onFlexibleUpdateStateChange', progress);
+      document.addEventListener('input', function (e) { if (e.isTrusted !== false) up.touched = screenKey(); render(); }, true);
+      document.addEventListener('focusin', render, true);
+      document.addEventListener('focusout', function () { setTimeout(render, 250); }, true);
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') checkStore(); });
+      root.addEventListener('online', function () { checkStore(); });
+      root.addEventListener('offline', render);
+      root.addEventListener('resize', place);
+      if (P.App) listen(P.App, 'resume', function () { checkStore(!!(up.found && (up.found.required || up.found.how === 'restart'))); });
+      // the screen moves on without telling us (a route change, a dialog closing): look again every few seconds, only
+      // while there is something to ask
+      setInterval(function () { if (up.found) render(); }, 3000);
+      return new Promise(function (ok) { setTimeout(function () { ok(checkStore()); }, 2500); });
+    }).catch(function () { return null; });
+  }
+
   function init(c) {
     cfg = Object.assign({}, c || {});
     if (!native || started) return api;
@@ -448,6 +691,7 @@
     if (P.SplashScreen) P.SplashScreen.hide();
     // Live updates: this bundle started fine, so the updater must not roll it back.
     if (P.CapacitorUpdater) report(P.CapacitorUpdater.notifyAppReady());
+    if (cfg.updates !== false) startUpdates(cfg.updates);
     return api;
   }
 
@@ -467,6 +711,8 @@
     checkForUpdate: checkForUpdate,
     serverChoice: serverChoice,
     changeServer: changeServer,
+    // the store update prompt (runs from init; call start yourself only on a page that doesn't use init)
+    updates: { start: startUpdates, check: function () { return checkStore(true); }, newer: newer, look: render },
     plugins: P,
   };
   root.NativeBridge = api;
