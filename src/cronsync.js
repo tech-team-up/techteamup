@@ -5,6 +5,8 @@ import { isUnreachable } from './agents/shared.js';
 
 const DAY = 86400;
 const FIRST_IMPORT_DAYS = 14;
+// The job list is read in full at least this often, so anything newer may not have been read in yet.
+export const FULL_SYNC_MS = 5 * 60_000;
 // The quick check reads the job list and the newest few cron sessions.
 const QUICK_SESSIONS = 10;
 // A sync usually needs only the runs of the last few minutes, so it reads small pages and stops at the
@@ -222,7 +224,7 @@ export function createCronSync({ db, adapter, log = console, onChange = () => {}
 
   // A full sync at start and every fullMs as a safety net; the quick check every quickMs.
   const timers = [];
-  function start({ quickMs = 30_000, fullMs = 5 * 60_000 } = {}) {
+  function start({ quickMs = 30_000, fullMs = FULL_SYNC_MS } = {}) {
     syncAll().then(() => quickCheck());
     timers.push(setInterval(() => quickCheck(), quickMs), setInterval(() => syncAll(), fullMs));
   }

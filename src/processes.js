@@ -502,9 +502,9 @@ function linkView(l, ctx) {
   return null;
 }
 
-// What a run cut by a gateway restart leaves as its error: the turn was interrupted, or the run was
-// dropped while it waited for a slot.
-export const CUT_RUN = /^interrupted$|cancelled while waiting for a run slot|gateway (restart|shutdown)/i;
+// What a run cut by a gateway restart leaves as its error: the turn was interrupted, the run was
+// dropped while it waited for a slot, or the restarted scheduler no longer held the run's claim.
+export const CUT_RUN = /^interrupted$|cancelled while waiting for a run slot|gateway (restart|shutdown)|fire (claim )?ownership/i;
 // A step done inside tasks as work comes in (each order, each release), not by a routine.
 const AS_IT_COMES = /^(each|every time|as it comes|in each|per )/i;
 // One step on one project.
