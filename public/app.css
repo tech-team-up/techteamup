@@ -1486,7 +1486,7 @@ body.viewing .fbt-tab { display: none !important; }
 .row-line.paused { color: var(--muted); }
 @media (max-width: 1099px) { .pause .btn.link, .pause .delay > summary, .pause .delay-at input { min-height: 44px; } }
 
-/* Overview: every business's projects and what's coming up */
+/* Overview: every workspace's projects and what's coming up */
 .overview .ov-sec { margin-bottom: 22px; }
 .overview .sec-h svg { width: 18px; height: 18px; color: var(--cyan-ink); }
 .ov-p .row-body, .ov-c .row-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }

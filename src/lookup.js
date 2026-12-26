@@ -6,15 +6,15 @@
 // ("harbourcoffee" for harbourcoffee.co.uk), a site or client the project covers (its other names,
 // set with project_set aliases: "Riverside Bakery" for "Chris (Leeds)" when it covers that site), a
 // brand by its key, slug, company name or web address ("sample-co", "Sample Co Ltd",
-// sampleco.co.uk), or "group" for every business. Writes keep their exact lookups (findBrand,
+// sampleco.co.uk), or "group" for every workspace. Writes keep their exact lookups (findBrand,
 // findProject): a loose match must never file work into the wrong project.
 // Any new reader of a brand name comes here (resolveBrandName, or listName where a tag or project may
 // be meant too) and joins the table in test/brand-names.test.js.
 import { brandAliases, brandTag, findBrand, findTag, nameKey, slugify } from './db.js';
 import { brandInView, projectInView, workspaceInView } from './projectscope.js';
 
-// The whole group: every business at once.
-export const GROUP_WORDS = new Set(['group', 'all', 'every business', 'everything', 'whole group', 'big picture', 'all brands', 'every brand']);
+// The whole group: every workspace at once. The words for business and brand are older callers'.
+export const GROUP_WORDS = new Set(['group', 'all', 'every workspace', 'all workspaces', 'every business', 'everything', 'whole group', 'big picture', 'all brands', 'every brand']);
 export const isGroupWord = (s) => GROUP_WORDS.has(String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' '));
 
 // A list of names however it was sent: an array, a comma list, or a JSON array sent as

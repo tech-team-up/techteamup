@@ -2,8 +2,8 @@ import { brandInView } from './projectscope.js';
 import { scopeFor } from './people.js';
 import { viewer } from './viewer.js';
 import { appClock, localeDate } from './clock.js';
-// Goals and the scorecard: each workspace's strategy, top down, the way Dr Tamer Shahin,
-// EOS and OKRs lay it out. Values, vision and the strategy itself (its few choices) are words on the
+// Goals and the scorecard: each workspace's strategy, top down.
+// Values, vision and the strategy itself (its few choices) are words on the
 // strategy row (src/strategy.js). The goals sit under them: 3 years, then 1 year, then this quarter,
 // each measurable and dated, each quarter goal part of a year goal and each year goal part of a
 // 3-year one. The scorecard is the few numbers checked weekly that lead to the goals.

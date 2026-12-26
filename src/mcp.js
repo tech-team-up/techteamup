@@ -26,7 +26,7 @@ import { agentById, agentCanSee, agentReads, agentScopeFor, agentWorkspaces, can
 import { runKey } from './runscope.js';
 import { getSkill, listSkills, saveSkill, SKILL_ABOUT_MAX, SKILL_NAME_MAX } from './teamuse.js';
 import { allOwners, commonSees, commonTeams, isOwner as companyOwner, isPrivate, ownersOnly, runSees, runStarts, runTeams, runWrites, teamsOn, sharesByDefault } from './teams.js';
-import { projectInView, withProjectScope } from './projectscope.js';
+import { brandInView, projectInView, withProjectScope } from './projectscope.js';
 import { agentGate, LIMITED_TOOLS, limitedCaller, trimResult } from './agentscope.js';
 import { optionsRule } from './questions.js';
 
@@ -106,7 +106,7 @@ export function taskListArgs(db, a = {}) {
   for (const [s, brand] of given) {
     const r = listName(db, s, { brand });
     if (!r) throw none(s);
-    if (r.group) continue; // every business: no filter
+    if (r.group) continue; // every workspace: no filter
     if (r.tag) {
       tags.push(r.tag.name);
       if (r.tag.brand_id) brandIds.add(r.tag.brand_id);
@@ -138,7 +138,7 @@ function projectAsked(db, s, within) {
 }
 
 // Every tag, grouped by kind, with how many tasks and routines carry it, plus the routines
-// with no type of work yet, paused ones included (new scheduled jobs arrive with only the default brand).
+// with no type of work yet, paused ones included (new scheduled jobs arrive with only the default workspace).
 // member: a member run's view. Every brand and type of work is still named (a task is filed where
 // it belongs), but projects only of the workspaces they see, and no counts or routines: those are
 // the whole account's (projects_list, which has the same detail, is an admin's).
@@ -170,9 +170,15 @@ export function tagsByKind(db, { member = null, workspaces = null, only = false 
   return { brands: out.brand, work: out.work, projects, routines_to_tag: toTag };
 }
 
-export const TAGGING = `You tag every task: its brand (one of the brand tags; Personal or Systems when it is not for a business) and 1-2 types of work (e.g. SEO, Web design, Social media, Email, Finance, Hosting, Hiring, App build, Ads, Content, Admin). Reuse existing tags (tags_list) rather than making near-duplicates; short Title Case names. Every task and routine also belongs to one project: the client, event, site or ongoing responsibility it is part of (e.g. Spring Trade Show 2027, Harbour Coffee website, Sample Co SEO and content). Reuse projects (projects_list); one-off tasks go in the brand's Other. Keep each project current with project_set (its one-line state) and project_date (dates that matter).`;
+// How work is filed, in this install's own words: its workspaces and types of work are read live, never
+// written here (another install has none of ours). The tools call a workspace a brand.
+export function taggingRule(db) {
+  const home = defaultBrand(db);
+  const types = db.prepare("SELECT name FROM tags WHERE kind = 'work' ORDER BY name COLLATE NOCASE LIMIT 40").all().map((g) => g.name);
+  return `You tag every task: its workspace (brand: the one whose work it is${home && brandInView(home.id) ? `, or ${home.name} when it fits none` : ''}) and 1-2 types of work (${types.length ? types.join(', ') : 'none yet; make a few broad ones you can reuse, e.g. Admin, Finance, Events, Repairs'}). Reuse existing tags (tags_list) rather than making near-duplicates; short Title Case names. Every task and routine also belongs to one project: the client, event, site or ongoing responsibility it is part of (e.g. Spring Fair 2027, Harbour Coffee website, House repairs). Reuse projects (projects_list); one-off tasks go in the workspace's Other. Keep each project current with project_set (its one-line state) and project_date (dates that matter).`;
+}
 
-export const filingRule = () => `TechTeamUp is ${names.owner}'s task list. When ${names.owner} asks you for real work in any chat (Telegram, Discord or elsewhere), file it with task_create (start=true) with its brand and tags instead of doing it in the chat; the work then runs in the task's own session. ${TAGGING} Reply in the chat with one short line naming the task by its title, with its link (refs are internal; don't show them). When ${names.owner} follows up about an existing task in a chat, pass it on with task_message. When ${names.owner} asks to pause, hold or delay a task, call task_pause (whole task) at once so its work actually stops; if only part of it is to be held, pass the words on with task_message, which cuts the task's going turn short so they land straight away. Keep chat replies high level and point to the task for detail. Quick questions that need no work can be answered directly. When ${names.owner} states standing direction for a business or the whole group (what it is for, its goals, the standard its work is judged by, meant to guide future work), that is big picture: record it with strategy_set (merged into what strategy_get shows, their words verbatim as owner_words), not only in your own memory; TechTeamUp's Overview is its one home and every run in that business is given it.`;
+export const filingRule = (tagging) => `TechTeamUp is ${names.owner}'s task list. When ${names.owner} asks you for real work in any chat (Telegram, Discord or elsewhere), file it with task_create (start=true) with its workspace (brand) and tags instead of doing it in the chat; the work then runs in the task's own session. ${tagging} Reply in the chat with one short line naming the task by its title, with its link (refs are internal; don't show them). When ${names.owner} follows up about an existing task in a chat, pass it on with task_message. When ${names.owner} asks to pause, hold or delay a task, call task_pause (whole task) at once so its work actually stops; if only part of it is to be held, pass the words on with task_message, which cuts the task's going turn short so they land straight away. Keep chat replies high level and point to the task for detail. Quick questions that need no work can be answered directly. When ${names.owner} states standing direction for a workspace or the whole group (what it is for, its goals, the standard its work is judged by, meant to guide future work), that is big picture: record it with strategy_set (merged into what strategy_get shows, their words verbatim as owner_words), not only in your own memory; TechTeamUp's Overview is its one home and every run in that workspace is given it.`;
 
 const narrower = (a, b) => (b ? new Set([...a].filter((x) => b.has(x))) : a);
 
@@ -284,7 +290,8 @@ const holdOnly = (r) => {
 const said = (e) => ({ content: [{ type: 'text', text: JSON.stringify({ refused: e.message }, null, 2) }] });
 
 function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null }) {
-  const server = new McpServer({ name: 'techteamup', version: '1.0.0' }, { instructions: filingRule() });
+  const tagging = taggingRule(db);
+  const server = new McpServer({ name: 'techteamup', version: '1.0.0' }, { instructions: filingRule(tagging) });
   // A limited agent's key (agentscope.js): only its tools are here, each checked against its
   // workspaces before it runs, whatever run key or arguments come with the call.
   const limited = limitedCaller(db, { caller, scope: bearerScope });
@@ -345,7 +352,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   const listStatus = z.enum(STATUSES).describe(`needs_you; review = ready for ${names.owner}'s review; working; waiting; done = approved by ${names.owner}`);
 
   server.registerTool('tags_list', {
-    description: `List the tags that group the work, by kind: brands (with their ref keys), types of work, and references (clients, events, sites), each with how many tasks and routines carry it, most used first. routines_to_tag lists routines (scheduled jobs) with no type of work yet: tag them with task_type_set. ${TAGGING}`,
+    description: `List the tags that group the work, by kind: brands (with their ref keys), types of work, and references (clients, events, sites), each with how many tasks and routines carry it, most used first. routines_to_tag lists routines (scheduled jobs) with no type of work yet: tag them with task_type_set. ${tagging}`,
     inputSchema: {},
   }, wrap('tags_list', (a, extra) => tagsByKind(db, { member: extra?.scope ? person(db, extra.scope.userId) : null, workspaces: extra?.common ? commonTeams(db) : extra?.scope && teamsOn(db) ? narrower(runTeams(db, extra.scope.userId, runAt(extra.scope)), extra.agent ? agentWorkspaces(db, extra.agent) : null) : extra?.agent ? agentWorkspaces(db, extra.agent) : null, only: teamsOn(db) })));
 
@@ -353,7 +360,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     description: `Manage a tag. You keep the tags tidy, and people also change them themselves: what a person set by hand (a name, an icon, a colour) is refused here and stays. Make a new one (name + kind), change its kind, rename it (rename_to) or fold a near-duplicate into another (merge_into: its tasks and routines move over), or give a brand its other names (aliases). A brand that is the home brand of tasks can't be merged or turned into another kind (their refs use it). References nothing uses any more disappear by themselves; brands and types of work stay.`,
     inputSchema: {
       name: z.string().describe('The tag (name, or a brand key)'),
-      kind: z.enum(['brand', 'work', 'ref']).optional().describe('brand = a business (or Personal / Systems); work = a type of work. (ref is gone: clients, events and sites are projects; use project_set.)'),
+      kind: z.enum(['brand', 'work', 'ref']).optional().describe('brand = a workspace (one area of work with its own tasks and strategy: a company, a client, a home, a class); work = a type of work. (ref is gone: clients, events and sites are projects; use project_set.)'),
       rename_to: z.string().optional(),
       merge_into: z.string().optional().describe('Another tag to fold this one into'),
       aliases: tagsParam.optional().describe('Brands only: the other names the brand goes by, e.g. its company name ("Sample Co Ltd"), the whole list ([] clears). Every tool that takes a brand accepts them.'),
@@ -387,9 +394,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     if (t?.test) throw new Error(`${t.ref} is a test task (an automated check): it is hidden from ${names.owner}, so a tool call never puts the assistant to work on it. Only the check's own signed-in browser drives it. File real work as a normal task. Nothing was sent.`);
   };
   server.registerTool('task_create', {
-    description: `Use this whenever ${names.owner} asks you for real work in any chat: file it as a task with its brand and tags, then reply in the chat with one short line naming the task by title, with its link. Returns {ref, url, tags} as soon as the task is saved. With start=true (default) the work then starts by itself in the task's own session with the brief as input (if the assistant is at its limit of runs at once, as soon as a slot frees), so do not do the work in the chat, and do not create it again or retry. ${TAGGING} A name in tags that isn't a brand or type of work is taken as the project. Make a new type of work with tag_set first.`,
+    description: `Use this whenever ${names.owner} asks you for real work in any chat: file it as a task with its brand and tags, then reply in the chat with one short line naming the task by title, with its link. Returns {ref, url, tags} as soon as the task is saved. With start=true (default) the work then starts by itself in the task's own session with the brief as input (if the assistant is at its limit of runs at once, as soon as a slot frees), so do not do the work in the chat, and do not create it again or retry. ${tagging} A name in tags that isn't a brand or type of work is taken as the project. Make a new type of work with tag_set first.`,
     inputSchema: {
-      brand: z.string().describe(`The home brand, one of ${brandNames(db).join(', ')} (name or key). Personal or Systems when it is not for a business. ${PROJECT_NOT_BRAND} Give the product, site or client as project.`),
+      brand: z.string().describe(`The workspace it belongs to, one of ${brandNames(db).join(', ')} (name or key). ${PROJECT_NOT_BRAND} Give anything else as project.`),
       tags: tagsParam.optional().describe('More tags: 1-2 types of work, e.g. ["SEO", "Content"]'),
       project: z.string().optional().describe("The project it belongs to (projects_list): the client, event, site or ongoing responsibility, e.g. \"Spring Trade Show 2027\". A new name makes a project under the brand. Leave out for a one-off: it goes in the brand's Other."),
       title: z.string().describe('Short task title'),
@@ -842,7 +849,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     description: 'List tasks, newest activity first. All filters optional; tags must all be on a task. status review = ready for the owner\'s review; done = approved by the owner.',
     inputSchema: {
       tags: tagsParam.optional().describe('e.g. ["Sample Co", "SEO"]; a project name here lists that project'),
-      brand: z.string().optional().describe('Only this brand: its name, key, another of its names or its web address. "group" or left out: every business.'),
+      brand: z.string().optional().describe('Only this brand: its name, key, another of its names or its web address. "group" or left out: every workspace.'),
       project: z.string().optional().describe('Only tasks in this project (name or slug); with brand, that brand\'s project of the name'),
       status: listStatus.optional(),
       query: z.string().optional().describe(`Text to find in ref, title, summary or brief, any case. ${SEARCH_RULE}`),
@@ -856,7 +863,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   }));
 
   server.registerTool('task_type_set', {
-    description: `Name and tag a scheduled job (by cron job id) as a routine. Routines are tagged like tasks (brand first, then types of work) and each is in one project. Given brand/tags replace its tags; leave both out to keep them. ${TAGGING} Then link a recurring routine to the step of the standard process it does, for each project it does it for, with process_link (processes_list lists the routines doing no step).`,
+    description: `Name and tag a scheduled job (by cron job id) as a routine. Routines are tagged like tasks (brand first, then types of work) and each is in one project. Given brand/tags replace its tags; leave both out to keep them. ${tagging} Then link a recurring routine to the step of the standard process it does, for each project it does it for, with process_link (processes_list lists the routines doing no step).`,
     inputSchema: {
       cron_job_id: z.string(),
       name: z.string().optional().describe("A plain name for the routine. Left out: it keeps its name (a job made moments ago takes the job's own name), so tagging a job straight after making it needs no name."),
@@ -910,7 +917,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   server.registerTool('projects_list', {
     description: `List the projects: what each brand is doing or responsible for. Each has its kind (ongoing or time-bound, with ends_on), purpose, one-line state, status (open; review = waiting for ${names.owner}'s approval; finished), open tasks, how many need ${names.owner}, routines and coming dates. Every task and routine is in one project; one-offs are in each brand's Other.`,
     inputSchema: {
-      brand: z.string().optional().describe(`Only this brand, one of ${brandNames(db).join(', ')} (name or key). "group" or left out: every business.`),
+      brand: z.string().optional().describe(`Only this brand, one of ${brandNames(db).join(', ')} (name or key). "group" or left out: every workspace.`),
       include_finished: z.boolean().optional().describe('Also list finished projects'),
     },
   }, wrap('projects_list', (a) => listProjects(db, a).filter((p) => projectInView(findProject(db, p.slug)))));
@@ -947,9 +954,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   }));
 
   server.registerTool('strategy_get', {
-    description: `Read ${names.owner}'s standing strategy for a business or the whole group, top down: values (what it always does and never does), vision (where it ends up), strategy (the few choices that get it there), goals (3 years, this year, this quarter; each with id, target, current figure, due date, the goal it is part of and how much work is linked to it), the scorecard (numbers checked weekly), rules (the working rules as one text, under the process step each governs) with rule_list (each rule with its id, for rule_set) and text (older standing notes not yet sorted into those parts). Shown on that workspace's page (the Group's page for the whole group) and given to every run in that business. No brand = every strategy. history = its last changes with ${names.owner}'s own words. Each strategy gives the length of its notes (text), their limit (${STRATEGY_MAX.toLocaleString('en-GB')} characters) and room_left. Working rules have no overall limit. With no brand, rule_list is left out (ask for one brand to get the rule ids).`,
+    description: `Read ${names.owner}'s standing strategy for a workspace or the whole group, top down: values (what it always does and never does), vision (where it ends up), strategy (the few choices that get it there), goals (3 years, this year, this quarter; each with id, target, current figure, due date, the goal it is part of and how much work is linked to it), the scorecard (numbers checked weekly), rules (the working rules as one text, under the process step each governs) with rule_list (each rule with its id, for rule_set) and text (older standing notes not yet sorted into those parts). Shown on that workspace's page (the Group's page for the whole group) and given to every run in that workspace. No brand = every strategy. history = its last changes with ${names.owner}'s own words. Each strategy gives the length of its notes (text), their limit (${STRATEGY_MAX.toLocaleString('en-GB')} characters) and room_left. Working rules have no overall limit. With no brand, rule_list is left out (ask for one brand to get the rule ids).`,
     inputSchema: {
-      brand: z.string().optional().describe(`One of the brands ${brandNames(db).join(', ')} (name or key), or "group" for every business. Left out: all of them. ${PROJECT_NOT_BRAND} Given a project's name, or a site or client it covers (its aliases), you get its brand's strategy.`),
+      brand: z.string().optional().describe(`One of the workspaces ${brandNames(db).join(', ')} (name or key), or "group" for every workspace. Left out: all of them. ${PROJECT_NOT_BRAND} Given a project's name, or a site or client it covers (its aliases), you get its brand's strategy.`),
       history: z.boolean().optional().describe('Also return the last changes with the words that led to each'),
     },
   }, wrap('strategy_get', (a, extra) => {
@@ -972,12 +979,12 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   }));
 
   server.registerTool('strategy_set', {
-    description: `Record ${names.owner}'s standing strategy for a business or the whole group: the direction they state, meant to guide future work rather than one job. Put each point where it belongs: values, vision or strategy here (each given part replaces that part, parts left out stay); measurable aims as goals (goal_set); the numbers checked weekly in the scorecard (scorecard_set); a rule about how one job is done with rule_set (one rule at a time, under the process step it governs). It is the one home for it: shown on that workspace's page (the Group's page for the whole group, a line on the Overview's card) and every project page of that business, and given to every task, chat and Ask run in that business. Memory and rulebooks point here instead of keeping a copy. text = the WHOLE standing strategy after the change: read strategy_get first and merge, keeping ${names.owner}'s meaning and key words, short plain points, at most ${STRATEGY_MAX.toLocaleString('en-GB')} characters. Empty text clears it (only when they say so).`,
+    description: `Record ${names.owner}'s standing strategy for a workspace or the whole group: the direction they state, meant to guide future work rather than one job. Put each point where it belongs: values, vision or strategy here (each given part replaces that part, parts left out stay); measurable aims as goals (goal_set); the numbers checked weekly in the scorecard (scorecard_set); a rule about how one job is done with rule_set (one rule at a time, under the process step it governs). It is the one home for it: shown on that workspace's page (the Group's page for the whole group, a line on the Overview's card) and every project page in that workspace, and given to every task, chat and Ask run in that workspace. Memory and rulebooks point here instead of keeping a copy. text = the WHOLE standing strategy after the change: read strategy_get first and merge, keeping ${names.owner}'s meaning and key words, short plain points, at most ${STRATEGY_MAX.toLocaleString('en-GB')} characters. Empty text clears it (only when they say so).`,
     inputSchema: {
-      brand: z.string().describe(`One of the brands ${brandNames(db).join(', ')} (name or key), or "group" for every business. ${PROJECT_NOT_BRAND} A project's name is refused here: write its brand's strategy.`),
-      values: z.string().optional().describe(`Its values: what this business always does and never does, plain do/don't points that apply to all its work and "hurt" (cost us business if needed). The whole part after the change, at most ${PART_MAX.values.toLocaleString('en-GB')} characters. Rules about how one job is done belong in rules, not here.`),
-      rules: z.string().optional().describe(`All its working rules at once, replacing every rule: a heading line naming each process step (e.g. "SEO > Link building"), its rules under it one per line starting "- ". For adding, changing or removing one rule use rule_set instead, which leaves the others untouched. No overall limit; one rule at most ${RULE_MAX.toLocaleString('en-GB')} characters.`),
-      vision: z.string().optional().describe(`Its vision: where the business ends up long term, 1-3 plain sentences, at most ${PART_MAX.vision} characters. Rarely changes.`),
+      brand: z.string().describe(`One of the workspaces ${brandNames(db).join(', ')} (name or key), or "group" for every workspace. ${PROJECT_NOT_BRAND} A project's name is refused here: write its brand's strategy.`),
+      values: z.string().optional().describe(`Its values: what it always does and never does, plain do/don't points that apply to all its work and are kept even when that costs something. The whole part after the change, at most ${PART_MAX.values.toLocaleString('en-GB')} characters. Rules about how one job is done belong in rules, not here.`),
+      rules: z.string().optional().describe(`All its working rules at once, replacing every rule: a heading line naming each process step (e.g. "Bookings > Confirm the date"), its rules under it one per line starting "- ". For adding, changing or removing one rule use rule_set instead, which leaves the others untouched. No overall limit; one rule at most ${RULE_MAX.toLocaleString('en-GB')} characters.`),
+      vision: z.string().optional().describe(`Its vision: where it ends up long term, 1-3 plain sentences, at most ${PART_MAX.vision} characters. Rarely changes.`),
       strategy: z.string().optional().describe(`Its strategy: the few deliberate choices that get it there (who it serves, how it wins), short points, at most ${PART_MAX.strategy.toLocaleString('en-GB')} characters. Not goals: those are goal_set.`),
       text: z.string().optional().describe(`Standing notes not yet sorted into the parts above (the older free text): the whole notes after the change, at most ${STRATEGY_MAX.toLocaleString('en-GB')} characters; "" clears them once every point has been sorted. Left out: unchanged.`),
       owner_words: z.string().optional().describe(`${names.owner}'s words that led to this change, verbatim (kept in its history)`),
@@ -990,10 +997,10 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   }));
 
   server.registerTool('rule_set', {
-    description: `Add, change or remove ONE working rule of a business or the whole group: ${names.owner}'s ruling on how a particular job is done, word for word with its date, under the process step it governs. Every other rule stays exactly as it is. Add: step + text. Change: id + the new text and/or step. Remove: id + remove. strategy_get(brand) lists the rules with their ids in rule_list. Shown on that workspace's page with its strategy and given to every run in that business. Working rules have no overall limit.`,
+    description: `Add, change or remove ONE working rule of a workspace or the whole group: ${names.owner}'s ruling on how a particular job is done, word for word with its date, under the process step it governs. Every other rule stays exactly as it is. Add: step + text. Change: id + the new text and/or step. Remove: id + remove. strategy_get(brand) lists the rules with their ids in rule_list. Shown on that workspace's page with its strategy and given to every run in that workspace. Working rules have no overall limit.`,
     inputSchema: {
-      brand: z.string().describe(`One of the brands ${brandNames(db).join(', ')} (name or key), or "group" for every business.`),
-      step: z.string().optional().describe(`The process step the rule governs, as a heading "Function > Step" (e.g. "Link building > Send free link asks and follow-ups"); an existing heading is matched ignoring case and spacing. At most ${STEP_MAX} characters. Required to add.`),
+      brand: z.string().describe(`One of the workspaces ${brandNames(db).join(', ')} (name or key), or "group" for every workspace.`),
+      step: z.string().optional().describe(`The process step the rule governs, as a heading "Function > Step" (e.g. "Bookings > Confirm the date"); an existing heading is matched ignoring case and spacing. At most ${STEP_MAX} characters. Required to add.`),
       text: z.string().optional().describe(`The rule itself, one ruling on one line: ${names.owner}'s words kept, with its date. At most ${RULE_MAX.toLocaleString('en-GB')} characters. Required to add.`),
       id: z.number().optional().describe('The rule to change or remove (from rule_list); left out = a new rule'),
       remove: z.boolean().optional().describe('Remove the rule given by id'),

@@ -86,10 +86,10 @@ export function nextReset(u, nowMs = Date.now()) {
   return times.length ? Math.min(...times) : null;
 }
 
-// Said in the run instructions of a task the owner let through during a hold. Model routing is
-// Hermes' (Claude first, the approved Codex fallback while Claude is out: Systems strategy), so
-// the turn carries on with whatever answers and never waits for Claude or holds itself again.
+// Said in the run instructions of a task the owner let through during a hold. Which model
+// answers is the agent's own business, so the turn carries on with whatever does and never waits for
+// one or holds itself again.
 export function holdInstructions(task, hold) {
   if (!holdExempt(task, hold)) return '';
-  return 'All other work is on hold right now (the owner\'s Hold all work switch). The owner let THIS task through by hand, so carry on with it: do not pause it, wait for the hold to end, wait for Claude, or ask for the same exception again. If Claude is out, the approved fallback model carries the turn. Restart only this task\'s own work. Leave every other task, routine and schedule held, and any review or approval already required for this work still applies.';
+  return 'All other work is on hold right now (the owner\'s Hold all work switch). The owner let THIS task through by hand, so carry on with it: do not pause it, wait for the hold to end, wait for a particular model, or ask for the same exception again. If your usual model is out, your fallback carries the turn. Restart only this task\'s own work. Leave every other task, routine and schedule held, and any review or approval already required for this work still applies.';
 }

@@ -123,7 +123,7 @@ const CHANGED = "What has changed in your run rules since this conversation bega
 const BACK = 'Your run rules stand again exactly as they were first given: the changes listed in earlier notes no longer apply.';
 
 // The rules are kept as lines, each stored once however many conversations carry it (a strategy goes to
-// every task of its business). A line about this one task (its reference or title) is kept with the
+// every task of its workspace). A line about this one task (its reference or title) is kept with the
 // task, so it goes when the task does.
 export function createRunRules(db) {
   const get = db.prepare('SELECT * FROM run_rules WHERE task_id = ?');

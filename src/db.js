@@ -391,6 +391,13 @@ export function openDb(file) {
   // A workspace's icon and colour, set with tag_set (or in the seed file).
   addColumn('brands', 'icon', "TEXT NOT NULL DEFAULT ''");
   addColumn('brands', 'colour', "TEXT NOT NULL DEFAULT ''");
+  addColumn('brands', 'archived_at', 'INTEGER');
+  // The workspace work goes in when nobody has said which (defaultBrand). An install from before this
+  // could be chosen used a workspace called Systems where it had one, so that one is marked, once.
+  if (!hasColumn(db, 'brands', 'is_default')) {
+    addColumn('brands', 'is_default', 'INTEGER NOT NULL DEFAULT 0');
+    db.exec("UPDATE brands SET is_default = 1 WHERE id = (SELECT id FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE ORDER BY key = 'SYS' DESC, sort, id LIMIT 1)");
+  }
   addColumn('tasks', 'request', "TEXT NOT NULL DEFAULT ''");
   addColumn('tasks', 'seen_at', 'INTEGER');
   // The Done tab's unread count reads only the unread Done tasks, not all of them (9,700 and
@@ -611,7 +618,7 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   setupProjects(db);
   // The owner's standing strategy per brand and for the whole group (strategy.js).
   setupStrategy(db);
-  // The businesses' processes, each a map of steps over live routines and tasks (processes.js).
+  // The processes, each a map of steps over live routines and tasks (processes.js).
   setupProcesses(db);
   // Every run on every agent with what it used, and other agents' routines (runs.js).
   setupRuns(db);
@@ -801,12 +808,12 @@ function rebuildWithout(db, table, col) {
 }
 
 // Seed import runs once; afterwards the app's DB is the source of truth.
-// { brands: [{ key, name }], tags: [{ name, kind }], task_types: [{ cron_job_id, brand, tags, project, name }] }
+// { brands: [{ key, name, default }], tags: [{ name, kind }], task_types: [{ cron_job_id, brand, tags, project, name }] }
 export function importSeed(db, seed) {
   if (getMeta(db, 'seeded')) return false;
   db.transaction(() => {
     (seed.brands || []).forEach((b, i) => {
-      db.prepare('INSERT OR IGNORE INTO brands (key, name, sort, icon, colour) VALUES (?, ?, ?, ?, ?)').run(b.key, b.name, i, checkIcon(b.icon), checkColour(b.colour));
+      db.prepare('INSERT OR IGNORE INTO brands (key, name, sort, icon, colour, is_default) VALUES (?, ?, ?, ?, ?, ?)').run(b.key, b.name, i, checkIcon(b.icon), checkColour(b.colour), b.default ? 1 : 0);
       brandTag(db, db.prepare('SELECT id FROM brands WHERE key = ?').get(b.key).id);
     });
     for (const t of seed.tags || []) if (t.kind !== 'ref') ensureTag(db, t.name, t.kind);
@@ -856,9 +863,19 @@ export function brandAliases(b) {
   }
 }
 
-// Where jobs nobody has tagged yet go: the Systems brand, else the last brand.
+// The one rule for where work goes when nobody has said which workspace: new scheduled jobs, an ask
+// the agent couldn't file, and the app's own chats about everything. It is the workspace an admin chose
+// (Admin settings, Time and language), else the first in the sidebar. An archived one is passed over.
+// Never look for a workspace by a name or key here: every install has its own.
 export function defaultBrand(db) {
-  return db.prepare("SELECT * FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").get() || db.prepare('SELECT * FROM brands ORDER BY sort DESC, id DESC LIMIT 1').get();
+  return db.prepare('SELECT * FROM brands ORDER BY archived_at IS NOT NULL, is_default DESC, sort, id LIMIT 1').get();
+}
+
+// Choose it; nothing = back to the first in the sidebar.
+export function setDefaultBrand(db, id = null) {
+  const b = id ? db.prepare('SELECT id FROM brands WHERE id = ? AND archived_at IS NULL').get(Number(id)) : null;
+  if (id && !b) throw Object.assign(new Error('That workspace has gone. Choose another.'), { status: 400 });
+  db.prepare('UPDATE brands SET is_default = (id = ?)').run(b?.id ?? 0);
 }
 
 function newBrandKey(db, name) {

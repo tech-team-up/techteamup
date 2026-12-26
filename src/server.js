@@ -15,7 +15,7 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { brandTag, brandTags, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { brandTag, brandTags, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setDefaultBrand, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { createRepeats, repeatBlock } from './repeats.js';
@@ -1435,7 +1435,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     page(res, { title: `${r.process.name}: ${r.project.name}`, page: 'wide', active: 'processes', wide: v.processOnProjectPage(r) });
   });
 
-  // Overview: every business's projects (one line each), and what's coming up. Desktop: a
+  // Overview: every workspace's projects (one line each), and what's coming up. Desktop: a
   // project opens beside the list, as a task does in the Inbox.
   // The Overview is a dashboard; each workspace has its own page with its chat beside it.
   // Every project with what it holds. A task that only waits for its own scheduled job to pick it up is under
@@ -1548,7 +1548,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     if (seen) tasks.markSeen(chat.id);
     return v.chatSplit(v.taskDetail({ ...(await taskView(chat, [], { patience: OPEN_WAIT_MS })), top: chatTop(chat), chat: true }));
   }
-  // Overview: every business's projects (one line each) and what's coming up. On a computer the big
+  // Overview: every workspace's projects (one line each) and what's coming up. On a computer the big
   // picture chat sits beside the list; a project opens its chat there instead.
   app.get('/overview', (req, res) => {
     page(res, { title: 'Overview', page: 'wide', active: 'overview', wide: `<div data-live-list>${dashboardHtml()}</div>` });
@@ -3656,7 +3656,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   app.get('/admin/new-tasks', (req, res) => adminOnly(req, res) || (teamsOn(db) ? res.redirect(302, '/admin/teams') : newTasksPage(res)));
   // How well task estimates have matched what happened (estimates.js report).
   app.get('/admin/estimates', (req, res) => adminOnly(req, res) || page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('estimates', v.estimatesPage(tasks.estimates.report({ days: [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30 }))) }));
-  const generalPage = (res, { error = '', ok = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('general', v.generalPage({ clock: appClock, zones: zoneList(), memberGb: getMeta(db, 'upload_cap_member_gb') ?? String(DEFAULT_MEMBER_UPLOAD_GB) }), { error, ok }) });
+  const generalPage = (res, { error = '', ok = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('general', v.generalPage({ clock: appClock, zones: zoneList(), memberGb: getMeta(db, 'upload_cap_member_gb') ?? String(DEFAULT_MEMBER_UPLOAD_GB), workspaces: db.prepare('SELECT id, name, is_default FROM brands WHERE archived_at IS NULL ORDER BY sort, id').all() }), { error, ok }) });
   app.get('/admin/general', (req, res) => adminOnly(req, res) || generalPage(res, { ok: req.query.saved ? 'Saved.' : '' }));
   // Upload space per member, in GB (0 = no cap); admins have none.
   app.post('/admin/general/uploads', express.urlencoded({ extended: false }), (req, res) => {
@@ -3668,6 +3668,17 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     }
     setMeta(db, 'upload_cap_member_gb', String(gb));
     res.redirect(303, '/admin/general?saved=1');
+  });
+  // Where work goes that nobody has put in a workspace (db.js defaultBrand).
+  app.post('/admin/general/default-workspace', express.urlencoded({ extended: false }), (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      setDefaultBrand(db, req.body?.workspace || null);
+      res.redirect(303, '/admin/general?saved=1');
+    } catch (e) {
+      res.status(e.status || 400);
+      generalPage(res, { error: e.message });
+    }
   });
   app.post('/admin/general', express.urlencoded({ extended: false }), (req, res) => {
     if (adminOnly(req, res)) return;
