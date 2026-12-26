@@ -9,7 +9,7 @@ for (const state of ['future', 'disabled', 'overdue', 'missing-time', 'removed']
     t.after(() => tasks.stop());
     await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Scheduled review', brief: 'b' });
     const task = getTask(db, 'SYS-1');
-    const next = state === 'missing-time' ? null : new Date(Date.now() + (state === 'overdue' ? -60_000 : 60_000)).toISOString();
+    const next = state === 'missing-time' ? null : new Date(Date.now() + (state === 'overdue' ? -10 * 60_000 : 60_000)).toISOString();
     db.prepare('INSERT INTO task_types (name, cron_job_id, enabled, next_run_at, last_status) VALUES (?, ?, ?, ?, ?)')
       .run('Review', 'review-job', state === 'disabled' ? 0 : 1, next, state === 'removed' ? 'removed' : 'ok');
     db.prepare('INSERT INTO workers (task_id, n, kind, source_id, title, brief, status, started_at, created_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)')

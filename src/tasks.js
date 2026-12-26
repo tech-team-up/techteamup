@@ -25,11 +25,12 @@ import { forStaff, strategiesFor, strategyBlock, strategyRule, unknownBrand } fr
 import { listFeedback, markReviewed, openDecision, recordAnswer, recordAsked, recordSettled, recordSuperseded } from './feedback.js';
 import { VOICE_PENDING } from './files.js';
 import { routineHref } from './links.js';
-import { getProcess, processBrandId, processChatRef, processHref, processIdOfChat } from './processes.js';
+import { CUT_RUN, getProcess, processBrandId, processChatRef, processHref, processIdOfChat, routineGap } from './processes.js';
 import { agentChatRef, workspaceById, workspaceChatRef, workspaceIdOfChat } from './dashboard.js';
 import { goalLabel } from './goals.js';
 import { GROUP } from './strategy.js';
 import { answersText, cancelOpen, cleanQuestions, createSet, optionsRefusal, optionsRule, finishSet, itemAt, itemsOf, latestSet, moveTo, nextPos, openSet, recordItemAnswer, setForAgent, skipItem } from './questions.js';
+import { FULL_SYNC_MS } from './cronsync.js';
 import { cutRunTasks } from './runtasks.js';
 import { heldNote, heldWait, holdWait } from './heldwait.js';
 import { allWorkChat, ownTakesTask, walledFrom, accountOwnerId, addTaskMessage, findPerson, agentWorkspaces, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
@@ -520,12 +521,29 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     return !!db.prepare("SELECT 1 FROM workers WHERE task_id = ? AND status = 'running'").get(taskId);
   };
 
-  // A real future check carries unfinished work between runs without holding a run slot.
-  // Disabled, removed or overdue jobs cannot suppress an abandoned-task reminder.
+  // A scheduled check's state, read as the workers' poll reads it: a run that has started but still waits
+  // in line for a run slot is not a run going on.
+  const checkState = (jobId) => cronJobState(db, jobId, now(), inLine(jobId));
+  const inLine = (jobId) => !!slots?.routineWaiting(jobId);
+
+  // The scheduled checks carrying a task's unfinished work, whatever moment of its round each job is at:
+  // a run going, a run waiting in line for a slot (then it is neither running nor, for a one-off, due
+  // again: missing this put "Nothing is running" on tasks whose job was about to work), or the next run
+  // ahead. A run due, or a job made, within the last full sync may not be read in yet, so it counts too.
+  // Switched off, finished, overdue or failing jobs carry nothing: the task is as good as left alone.
   const scheduledContinuation = (taskId) => liveChecks(taskId).some((w) => {
-    const job = cronJobState(db, w.source_id);
-    return job.state === 'scheduled' && Date.parse(job.next_run_at || '') > now();
+    const job = checkState(w.source_id);
+    if (job.state === 'running' || inLine(w.source_id)) return true;
+    if (!job.state) return now() - w.created_at < FULL_SYNC_MS;
+    return job.state === 'scheduled' && !checkFailing(w.source_id) && Date.parse(job.next_run_at || '') > now() - FULL_SYNC_MS;
   });
+  // The job's last run failed, by its own doing: one cut off by a restart runs again on its schedule.
+  const checkFailing = (jobId) => {
+    const job = db.prepare('SELECT * FROM task_types WHERE cron_job_id = ?').get(jobId);
+    return routineGap(job) === 'failed' && !CUT_RUN.test(String(job.last_error || ''));
+  };
+  // Why such a job does not count, for the question put to the owner.
+  const failingChecks = (taskId) => liveChecks(taskId).filter((w) => checkFailing(w.source_id)).map((w) => ` Its scheduled job "${w.title}" failed its last run.`).join('');
 
   // Run slots: how many tasks have work going at once. A task holds one while its turn or
   // any of its workers is running; the rest wait in line (slots.js). Off unless the server turns it on.
@@ -1527,7 +1545,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       // means it didn't, so the owner decides.
       if (status === 'completed' && task.status === 'working' && isReview(kind)) {
         if (!(await workerGoing(taskId)) && !scheduledContinuation(taskId)) {
-          stall(task, `${agentName(task)} reviewed the live state and left it Working with nothing running.`);
+          stall(task, `${agentName(task)} reviewed the live state and left it Working with nothing running.${failingChecks(taskId)}`);
         }
         return;
       }
@@ -2644,7 +2662,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     // between runs, or before a dated run, it carries on after review as the routine it is.
     if ((next === 'done' || next === 'review') && task.status !== next && task.status !== 'done') {
       const w = db.prepare("SELECT id, n, kind, title, source_id FROM workers WHERE task_id = ? AND (status = 'running' OR (kind = 'cron_job' AND status = 'scheduled')) ORDER BY n").all(task.id)
-        .map((x) => (x.kind === 'cron_job' ? { ...x, cron: cronJobState(db, x.source_id) } : x))
+        .map((x) => (x.kind === 'cron_job' ? { ...x, cron: checkState(x.source_id) } : x))
         .find((x) => x.kind !== 'cron_job' || x.cron.state === 'running');
       if (w?.cron && next === 'review') {
         // Most sends for review mid-run come from that run itself (the check finished the
@@ -2957,7 +2975,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     return db.prepare("SELECT n, kind, source_id, title FROM workers WHERE task_id = ? AND kind != 'cron_job' AND status = 'running' ORDER BY n").all(taskId);
   }
   function liveChecks(taskId) {
-    return db.prepare(`SELECT w.n, w.source_id, w.title FROM workers w LEFT JOIN task_types tt ON tt.cron_job_id = w.source_id
+    return db.prepare(`SELECT w.n, w.source_id, w.title, w.created_at FROM workers w LEFT JOIN task_types tt ON tt.cron_job_id = w.source_id
       WHERE w.task_id = ? AND w.kind = 'cron_job' AND w.status IN ('running', 'scheduled') AND COALESCE(tt.enabled, 1) != 0 AND COALESCE(tt.last_status, '') != 'removed' ORDER BY w.n`).all(taskId);
   }
 
