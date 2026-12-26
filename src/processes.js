@@ -145,8 +145,8 @@ function keepAreas(db) {
         have.set(key, Number((g < 0 ? add.run(key, cleanText(key, 60) || 'Other', '', null, ++last) : add.run(key, FIRST_AREAS[g].name, FIRST_AREAS[g].about, null, g)).lastInsertRowid));
       }
     })();
-  } catch {
-    // left as it is
+  } catch (e) {
+    console.error(`process areas not set up: ${e.message}`);
   }
 }
 
