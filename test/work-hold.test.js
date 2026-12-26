@@ -102,7 +102,7 @@ test('the owner can still deal with any one task: Resume, a message, Run now or 
   await until(() => runsFor(adapter, db, 'SC-1').length === 3, 2000);
   const resumed = runsFor(adapter, db, 'SC-1')[2];
   assert.match(resumed.input, /let THIS task through by hand/);
-  assert.match(resumed.input, /approved fallback model/);
+  assert.match(resumed.input, /If your usual model is out, your fallback carries the turn/);
   assert.match(resumed.input, /All other work is still on hold/);
   assert.ok(getTask(db, 'SC-2').paused_at);
   // A message on an idle task lets it through too.
@@ -279,7 +279,7 @@ test('the sidebar switch and its dialog say what will happen, offer the reset, a
 test('the run instructions of a let-through task follow the routing strategy; others say nothing', () => {
   const hold = { since: 1000, until: null, note: '', by: 'owner', routines: [] };
   const task = { ref: 'SC-1', title: 'x', tags: [], owner_resumed_at: 2000, status: 'working' };
-  assert.match(runInstructions(task, 'https://app.test', { hold }), /do not pause it, wait for the hold to end, wait for Claude/);
+  assert.match(runInstructions(task, 'https://app.test', { hold }), /do not pause it, wait for the hold to end, wait for a particular model/);
   assert.doesNotMatch(runInstructions({ ...task, owner_resumed_at: 500 }, 'https://app.test', { hold }), /let THIS task through/);
   assert.doesNotMatch(runInstructions(task, 'https://app.test', { hold: null }), /let THIS task through/);
 });

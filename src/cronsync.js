@@ -24,7 +24,7 @@ function updateJob(db, j) {
 }
 
 // A scheduled job becomes a routine: named after the job (or the name given), with the default
-// (Systems) brand tag and in its brand's Other until the assistant tags and files it. The cron
+// workspace's tag (defaultBrand) and in its Other until the assistant tags and files it. The cron
 // sync does this for every new job; task_type_set does it at once for a job made moments ago,
 // so tagging it straight after creating it never waits for the next sync.
 export function addJob(db, j, name = null) {
@@ -54,7 +54,7 @@ export function quickSignature(jobs, sessions = []) {
 // onChange(jobIds) is called after a sync that added or changed anything, with the
 // cron job ids of the routines affected, so open pages can refresh.
 export function createCronSync({ db, adapter, log = console, onChange = () => {} }) {
-  // Each scheduled job is a routine. New jobs get the default (Systems) brand tag until the
+  // Each scheduled job is a routine. New jobs get the default workspace's tag until the
   // assistant tags them with task_type_set.
   async function syncJobs(changed = new Set()) {
     const jobs = await adapter.jobs();

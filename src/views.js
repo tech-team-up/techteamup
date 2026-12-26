@@ -2767,7 +2767,18 @@ export const ADMIN_TABS = [
 ];
 
 // The install's clock and the language the agent replies in (clock.js).
-export function generalPage({ clock: c, zones, memberGb = '2' }) {
+// Where unplaced work goes (db.js defaultBrand); nothing to choose with one workspace.
+function defaultWorkspaceCard(workspaces) {
+  if (workspaces.length < 2) return '';
+  const opts = workspaces.map((w) => `<option value="${w.id}"${w.is_default ? ' selected' : ''}>${esc(w.name)}</option>`).join('');
+  return `
+  <form method="post" action="/admin/general/default-workspace" class="set-card">
+    <h2 class="sec-h">Work without a workspace</h2>
+    <label class="set-field">Put it in<select name="workspace"><option value="">The first in the sidebar (${esc(workspaces[0].name)})</option>${opts}</select><span class="set-note">New scheduled jobs, and anything ${esc(names.assistant)} can't place, start here until they're moved.</span></label>
+    <div class="set-acts"><button class="btn secondary">Save</button></div>
+  </form>`;
+}
+export function generalPage({ clock: c, zones, memberGb = '2', workspaces = [] }) {
   const opts = zones.map((z) => `<option value="${esc(z)}"${z === c.zone ? ' selected' : ''}>${esc(z.replace(/_/g, ' '))}</option>`).join('');
   return `<form method="post" action="/admin/general" class="set-card">
     <h2 class="sec-h">Time and language</h2>
@@ -2781,7 +2792,7 @@ export function generalPage({ clock: c, zones, memberGb = '2' }) {
     <h2 class="sec-h">Uploads</h2>
     <label class="set-field">Space for each member, in GB<input name="member_gb" type="number" min="0" step="any" value="${esc(memberGb)}" required><span class="set-note">What each member's uploads may take up in all, sent or not; 0 for no limit. Admins have no limit.</span></label>
     <div class="set-acts"><button class="btn secondary">Save</button></div>
-  </form>`;
+  </form>${defaultWorkspaceCard(workspaces)}`;
 }
 // Keys the agent asked for on this task (keyasks.js): each opens its own secure page. The value is
 // typed there, never in the message box.
@@ -3117,7 +3128,7 @@ export function errorPage({ group: g, events }) {
   <section class="sec"><h2 class="sec-h">Latest</h2><ol class="err-occs">${occ}</ol></section></div>`;
 }
 
-// --- Overview: every business's projects, what's coming up ------------------------------------
+// --- Overview: every workspace's projects, what's coming up ------------------------------------
 
 // "Today", "Tomorrow", "Tue 27 Oct" (with the year when not this year).
 export function shortDay(ms, nowMs = Date.now()) {
@@ -3180,7 +3191,7 @@ export function projectRow(p, { selected = '', nowMs = Date.now() } = {}) {
   }</span><span class="row-line">${esc(plainText(stateLine(p)))}</span>${foot ? `<span class="ov-foot">${foot}</span>` : ''}</span></a>`;
 }
 
-// The owner's standing strategy for a business (or the whole group): its first point always in
+// The owner's standing strategy for a workspace (or the whole group): its first point always in
 // view, the rest one tap away, with when it last changed and where he said it.
 const UK_DAY = zoned({ day: 'numeric', month: 'short', year: 'numeric' }, 'en-GB');
 // Its text as paragraphs and a real list ("- " lines), so wrapped points hang under their bullet.
@@ -3624,7 +3635,7 @@ export const PROCESS_TABS = [
   ['gaps', 'Gaps'],
   ['loose', 'Not in a process'],
 ];
-// The tab a link names. business is another name for workspace.
+// The tab a link names. business is an older name for workspace, in saved links.
 export const processTab = (s) => (s === 'business' ? 'workspace' : PROCESS_TABS.some(([k]) => k === s) ? s : 'map');
 const processesHref = (slugs, tab) => {
   const q = tagQuery(slugs);

@@ -26,7 +26,7 @@ import { forStaff, strategiesFor, strategyBlock, strategyRule, unknownBrand } fr
 import { listFeedback, markReviewed, openDecision, recordAnswer, recordAsked, recordSettled, recordSuperseded } from './feedback.js';
 import { VOICE_PENDING } from './files.js';
 import { routineHref } from './links.js';
-import { areaPath, CUT_RUN, getProcess, processBrandId, processChatRef, processHref, processIdOfChat, routineGap } from './processes.js';
+import { areaPath, CUT_RUN, getProcess, processChatRef, processHref, processIdOfChat, routineGap } from './processes.js';
 import { agentChatRef, workspaceById, workspaceChatRef, workspaceIdOfChat } from './dashboard.js';
 import { goalLabel } from './goals.js';
 import { GROUP } from './strategy.js';
@@ -119,7 +119,7 @@ export const ukTime = (ms) => UK.format(new Date(ms)).replace(',', '');
 export const withImages = (text, images) => (images?.length ? [{ role: 'user', content: [{ type: 'text', text }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))] }] : text);
 
 // A chat: the owner talks about a project as a whole (or, with no project, the big picture across
-// every business) and the work comes out of it as tasks. It is stored like a task (its own
+// every workspace) and the work comes out of it as tasks. It is stored like a task (its own
 // session, thread, live steps and message queue) with the status 'chat', which no task list,
 // count, review or alert includes.
 export const CHAT = 'chat';
@@ -132,10 +132,10 @@ export function chatInstructions(task, baseUrl, { strategies = [], routine = nul
   if (!task.project && workspace) return workspaceChatInstructions(task, baseUrl, { strategies, workspace });
   const owner = names.owner;
   const p = task.project;
-  const where = p ? `the chat for the project "${p.name}"` : 'the Group chat: everything the businesses are doing, across every workspace';
+  const where = p ? `the chat for the project "${p.name}"` : 'the Group chat: everything that is going on, across every workspace';
   const page = p ? `${baseUrl}/projects/${p.slug}` : `${baseUrl}/w/group/chat`;
   return [
-    `You are in ${where} in TechTeamUp: ${page}. This is not a task. ${owner} talks here about ${p ? 'the project as a whole: where it stands, what is coming up and what should happen next' : 'the bigger picture: what is coming up, priorities across the businesses and what should happen next'}. The work itself happens in tasks.`,
+    `You are in ${where} in TechTeamUp: ${page}. This is not a task. ${owner} talks here about ${p ? 'the project as a whole: where it stands, what is coming up and what should happen next' : 'the bigger picture: what is coming up, priorities across the workspaces and what should happen next'}. The work itself happens in tasks.`,
     `- Answer from the live state, re-read every time: ${p ? `projects_list, task_list(project="${p.name}") and task_get` : 'projects_list, task_list and task_get'}. Never answer how something stands from memory.`,
     `- Keep ${p ? 'the project' : 'the projects'} current: project_set (${p ? `name="${p.name}"; ` : ''}its one-line state, purpose, ongoing or ends_on${p ? '' : '; make a new project when new work starts'}) and project_date for dates that matter (events, deadlines, dates promised to clients).`,
     `- Turn what is agreed into tasks: new work is task_create(brand, project${p ? `="${p.name}"` : ''}, tags, title, brief, start=true) with ${owner}'s words in full in the brief; an instruction about an existing task goes to it with task_message(ref, text, via="${p ? `${p.name} chat` : 'Big picture chat'}") quoting ${owner}'s words; moving a task between projects or retagging it is task_update(ref, project or add_tags). Then say in one short line what you filed, naming each task by its title with its own link (the url task_create, task_get or task_list gives, ending /t/<ref>).`,
@@ -144,26 +144,26 @@ export function chatInstructions(task, baseUrl, { strategies = [], routine = nul
     `- Cards are answered only on the card. ${p ? "This project's" : "A task's"} questions and work to review show as cards ${p ? 'in this chat' : 'on their task'}, with their own buttons. When ${owner}'s words here answer or approve a card ("yes", "send it", "go ahead", "approve it"), never pass them on with task_message and never answer for ${owner}: say in one short line that its card is ${p ? 'here in the chat' : 'on the task'} to answer, naming the task by its title with its link. The app refuses words from this chat on a task waiting on ${owner}.`,
     p
       ? `- ${strategyRule(owner, baseUrl)}`
-      : `- This chat is where the big picture lives. The standing strategy for each business and for the whole group is shown on the Overview and given to every run in that business; read it with strategy_get. ${strategyRule(owner, baseUrl)} When ${owner} talks priorities or direction, weigh what is open against the strategy and say plainly where work does not serve it.`,
+      : `- This chat is where the big picture lives. The standing strategy for each workspace and for the whole group is shown on the Overview and given to every run in that workspace; read it with strategy_get. ${strategyRule(owner, baseUrl)} When ${owner} talks priorities or direction, weigh what is open against the strategy and say plainly where work does not serve it.`,
     strategyBlock(strategies, owner, baseUrl),
   ].filter(Boolean).join('\n');
 }
 
 // The chat for a workspace, or the Group's chat (the old big picture chat, CHAT-0): the
-// owner talks here about where that business (or the whole group) is heading, and whether the work
+// owner talks here about where that workspace (or the whole group) is heading, and whether the work
 // moves it that way. Its strategy shows at the top of the workspace's page and goes into every run
 // in it.
 export function workspaceChatInstructions(task, baseUrl, { strategies = [], workspace }) {
   const owner = names.owner;
   const w = workspace;
   const page = `${baseUrl}/w/${w.slug}`;
-  const scope = w.group ? 'the whole group: every workspace and business together' : `${w.name} as a business`;
+  const scope = w.group ? 'the whole group: every workspace together' : `${w.name} as a whole`;
   const brand = w.group ? 'group' : w.name;
   return [
     `You are in the ${w.group ? 'Group chat' : `chat for the workspace "${w.name}"`} in TechTeamUp (${page}/chat; the workspace's page is ${page}). This is not a task. ${owner} talks here about ${scope}: where it is heading (its strategy), what it should be working on, and how the work stands against that. The work itself happens in tasks.`,
     `- Answer from the live state, re-read every time: strategy_get(brand="${brand}"), projects_list${w.group ? '' : `(brand="${w.name}")`}, task_list${w.group ? '' : `(brand="${w.name}")`} and task_get. Never answer how something stands from memory.`,
     `- The point of this chat is that ${owner} and you agree where ${w.group ? 'the group' : w.name} is aiming in the longer term, so that what is worked on now moves it that way. When ${owner} talks direction or priorities, weigh the open work against the strategy and say plainly what does not serve it and what the strategy needs that nothing is doing.`,
-    `- ${strategyRule(owner, baseUrl)}${w.group ? '' : ` Here brand = "${w.name}" unless ${owner} means every business ("group").`}`,
+    `- ${strategyRule(owner, baseUrl)}${w.group ? '' : ` Here brand = "${w.name}" unless ${owner} means every workspace ("group").`}`,
     `- Keep projects current: project_set (one-line state, purpose, ongoing or ends_on; a new project when new work starts) and project_date for dates that matter.`,
     `- Turn what is agreed into tasks: new work is task_create(brand${w.group ? '' : `="${w.name}"`}, project, tags, title, brief, start=true) with ${owner}'s words in full in the brief; an instruction about an existing task goes to it with task_message(ref, text, via="${w.group ? 'Group chat' : `${w.name} chat`}") quoting ${owner}'s words. Then say in one short line what you filed, naming each task by its title with its own link.`,
     `- Do not do long work in this chat: it runs in the tasks. Never call task_update on this chat itself (${task.ref}); it has no status.`,
@@ -2115,7 +2115,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const sessionId = await newSession(adapter, title);
     db.transaction(() => {
       if (getTask(db, ref)) return; // made meanwhile
-      const brandId = project ? project.brand_id : db.prepare("SELECT id FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").get()?.id || db.prepare('SELECT id FROM brands ORDER BY sort LIMIT 1').get().id;
+      const brandId = project ? project.brand_id : defaultBrand(db).id;
       const id = db.prepare('INSERT INTO tasks (ref, brand_id, title, brief, status, session_id, notify, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)').run(ref, brandId, title, '', CHAT, sessionId, now(), now()).lastInsertRowid;
       if (project) db.prepare('INSERT INTO task_projects (task_id, project_id) VALUES (?, ?)').run(id, project.id);
     })();
@@ -2138,7 +2138,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const sessionId = await newSession(adapter, title, null, agent.id);
     db.transaction(() => {
       if (getTask(db, ref)) return; // made meanwhile
-      const brandId = db.prepare("SELECT id FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").get()?.id || db.prepare('SELECT id FROM brands ORDER BY sort LIMIT 1').get().id;
+      const brandId = defaultBrand(db).id;
       db.prepare('INSERT INTO tasks (ref, brand_id, title, brief, status, session_id, notify, worker, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)').run(ref, brandId, title, '', CHAT, sessionId, `agent:${agent.id}`, now(), now());
     })();
     adapter.renameSession?.(sessionId, clip(`${ref} ${title}`, 100)).catch(() => {});
@@ -2179,8 +2179,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const sessionId = await newSession(adapter, title);
     db.transaction(() => {
       if (getTask(db, ref)) return; // made meanwhile
-      const brandId = db.prepare("SELECT tg.brand_id FROM type_tags y JOIN tags tg ON tg.id = y.tag_id WHERE y.type_id = ? AND tg.kind = 'brand' ORDER BY y.pos LIMIT 1").get(type.id)?.brand_id
-        || db.prepare("SELECT id FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").get()?.id || db.prepare('SELECT id FROM brands ORDER BY sort LIMIT 1').get().id;
+      const brandId = db.prepare("SELECT tg.brand_id FROM type_tags y JOIN tags tg ON tg.id = y.tag_id WHERE y.type_id = ? AND tg.kind = 'brand' ORDER BY y.pos LIMIT 1").get(type.id)?.brand_id || defaultBrand(db).id;
       const id = db.prepare('INSERT INTO tasks (ref, brand_id, task_type_id, title, brief, status, session_id, notify, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)').run(ref, brandId, type.id, title, '', CHAT, sessionId, now(), now()).lastInsertRowid;
       addTags(db, 'task', id, [brandTag(db, brandId)]);
     })();
@@ -2202,7 +2201,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const sessionId = await newSession(adapter, title);
     db.transaction(() => {
       if (getTask(db, ref)) return; // made meanwhile
-      const brandId = processBrandId(db);
+      const brandId = defaultBrand(db).id;
       const id = db.prepare('INSERT INTO tasks (ref, brand_id, title, brief, status, session_id, notify, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)').run(ref, brandId, title, '', CHAT, sessionId, now(), now()).lastInsertRowid;
       addTags(db, 'task', id, [brandTag(db, brandId)]);
     })();
@@ -4471,20 +4470,17 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return workingAgent(t)?.id ?? mainAgent(db)?.id;
   }
 
-  // Where the app files work itself: a member's first workspace they can see; otherwise a Systems
-  // workspace if the install has one, else the first workspace in the sidebar's order (never simply
-  // the last one, which on a new install is Personal).
+  // Where an ask goes that the agent couldn't file: a member's in the first workspace they can see,
+  // anyone else's where all such work goes (defaultBrand).
   function homeWorkspace(member = null) {
-    const all = db.prepare('SELECT * FROM brands ORDER BY sort, id').all();
     const ws = member ? visibleWorkspaces(db, member) : null;
-    const seen = ws ? all.find((x) => ws.has(x.id)) : null;
-    if (seen) return seen;
-    return all.find((x) => x.key === 'SYS' || /^systems$/i.test(x.name)) || all[0] || defaultBrand(db);
+    const seen = ws ? db.prepare('SELECT * FROM brands WHERE archived_at IS NULL ORDER BY sort, id').all().find((x) => ws.has(x.id)) : null;
+    return seen || defaultBrand(db);
   }
 
   // The Ask box's own filing: when the intake can't say where the words belong (no AI account, it
-  // failed, or it replied without filing them), their task goes in the asker's first workspace (a
-  // member's: one they see) under their own words, and the agent can re-file it in its first turn.
+  // failed, or it replied without filing them), their task goes in homeWorkspace under their own
+  // words, and the agent can re-file it in its first turn.
   // noAi: it waits for an account instead of starting.
   async function fileAsk({ text = '', userId = null, place = null, askId = null, noAi = false, start = true, extra = '' }) {
     const member = memberOf(db, userId);

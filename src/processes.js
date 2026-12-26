@@ -1168,10 +1168,6 @@ export function processRun(db, a) {
   return { process: p.name, project: pj.name, runs_it: a.state === 'on' };
 }
 
-// The workspace a process chat is filed in. A process belongs to no one workspace, so it is the
-// one the app files its own chats in: Systems where the install has one, else the first.
-export const processBrandId = (db) => db.prepare("SELECT id FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").get()?.id || db.prepare('SELECT id FROM brands ORDER BY sort LIMIT 1').get().id;
-
 // The processes with gaps, worst first, for the dashboard and a workspace page (brandIds
 // = only that workspace's projects counted).
 export function processGaps(db, { brandIds = null } = {}) {

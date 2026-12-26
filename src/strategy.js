@@ -1,10 +1,10 @@
-// A strategy is laid out top down, the way Dr Tamer Shahin, EOS and OKRs teach it:
-// values (what the business always does and never does), vision (where it ends up), strategy (the
+// A strategy is laid out top down:
+// values (what the workspace always does and never does), vision (where it ends up), strategy (the
 // few choices that get it there), then goals for 3 years, this year and this quarter, and the
 // scorecard (src/goals.js). The older free text (text) stays as standing notes until each point has
 // been sorted into those parts or into the process step it governs.
 // Strategy: the owner's big picture, held where every run and every page can see it. One standing
-// strategy per brand (what that business is for, its goals and the standard its work is judged
+// strategy per brand (what that workspace is for, its goals and the standard its work is judged
 // by) plus one for the whole group. The owner states it in words (the Ask box, the Big picture
 // chat, a project chat or a task); the assistant records it here with strategy_set, merged into
 // what was there, and every task, chat and Ask run for that brand is given it. Memory and
@@ -25,7 +25,7 @@ export const PART_MAX = { values: 4000, vision: 800, strategy: 3000 };
 export const RULE_MAX = 1500;
 export const STEP_MAX = 200;
 export { GROUP_WORDS };
-export const GROUP = 0; // brand_id 0 = every business
+export const GROUP = 0; // brand_id 0 = every workspace
 const now = () => Date.now();
 
 export const STRATEGY_SCHEMA = `
@@ -178,7 +178,7 @@ function notFound(db, s, r) {
   return near.length ? ` Closest names: ${near.join(', ')}.` : '';
 }
 
-export const PROJECT_NOT_BRAND = 'Products, sites and clients (a SaaS, a website, a client) are projects inside a brand, not brands: their standing direction is part of that brand\'s strategy (projects_list shows which brand each project is in).';
+export const PROJECT_NOT_BRAND = '"brand" in these tools means a workspace. Anything not listed as one (a product, a website, a client, an event) is a project inside a workspace, not a brand: its standing direction is part of that workspace\'s strategy (projects_list shows which workspace each project is in).';
 
 // The brand a call names: a brand (name, key, tag slug, or the name with "&"/punctuation
 // differences), or the whole group. Reading by a project's name reads its brand's strategy;
@@ -192,7 +192,7 @@ export function strategyScope(db, brand, { write = false } = {}) {
   if (r?.brand && !project) return { brand_id: r.brand.id, name: r.brand.name };
   if (r?.brand && !write) return { brand_id: r.brand.id, name: r.brand.name, project };
   if (r?.brand) throw new Error(`"${s}" is a project in ${r.brand.name}, not a brand, so it has no strategy of its own: its standing direction is part of the ${r.brand.name} strategy. Nothing was saved. Next: strategy_get(brand="${r.brand.name}"), merge the change into that whole text, then strategy_set(brand="${r.brand.name}").`);
-  throw new Error(`No brand called "${s}". Use one of: ${brandNames(db).join(', ')}; or "group" for every business. ${PROJECT_NOT_BRAND}${notFound(db, s, r)}`);
+  throw new Error(`No brand called "${s}". Use one of: ${brandNames(db).join(', ')}; or "group" for every workspace. ${PROJECT_NOT_BRAND}${notFound(db, s, r)}`);
 }
 
 const scopeName = (db, brandId) => (brandId === GROUP ? 'Whole group' : db.prepare('SELECT name FROM brands WHERE id = ?').get(brandId)?.name || `Brand ${brandId}`);
@@ -370,7 +370,7 @@ export function strategiesFor(db, task, { all = false } = {}) {
 }
 
 // A strategy as staff's work is given it: what the workspace always and never does, and its working
-// rules. Where the business is going, its goals and its figures are on its page for admins only, so
+// rules. Where the workspace is going, its goals and its figures are on its page for admins only, so
 // they never reach a member's run or an agent limited to workspaces (which staff can ask anything).
 // company: the whole company's own too (sharing on: every task is worked by the same values and rules).
 export function forStaff(list, seen, { company = false } = {}) {
@@ -414,5 +414,5 @@ export const UPKEEP_NAME = UPKEEP_LABEL;
 
 // How any run recognises and records big picture direction. Used by tasks, chats and the Ask box.
 export function strategyRule(owner, baseUrl) {
-  return `When ${owner} states standing direction (what a business or kind of work is for, its goals, priorities or the standard its work is judged by, meant to guide future work rather than this one job; e.g. "I want you to remember this", "our bigger picture thinking", "moving forward"), it is big picture: record it in TechTeamUp with strategy_set(brand, or "group" for every business; text = the whole standing strategy for that brand after the change, merged with what strategy_get shows, keeping ${owner}'s meaning and key words, short points; owner_words = their words verbatim; via = where they said it). A ruling on how one particular job is done is a working rule: add it with rule_set(brand, step = the process step it governs, text = the ruling with its date, the owner's words kept), one rule per call, never by rewriting the whole rules. Do not keep it only in your own memory or a skill: those may point to TechTeamUp (that workspace's page, ${baseUrl}/w/<workspace>), never hold a second copy. Then tell them in one line it is now on that workspace's page as its strategy (the Group's page for the whole group), and make sure existing plans, open tasks and routines in that brand get checked against it (a task, unless this run is already doing that).`;
+  return `When ${owner} states standing direction (what a workspace or kind of work is for, its goals, priorities or the standard its work is judged by, meant to guide future work rather than this one job; e.g. "I want you to remember this", "our bigger picture thinking", "moving forward"), it is big picture: record it in TechTeamUp with strategy_set(brand = the workspace, or "group" for every workspace; text = the whole standing strategy for it after the change, merged with what strategy_get shows, keeping ${owner}'s meaning and key words, short points; owner_words = their words verbatim; via = where they said it). A ruling on how one particular job is done is a working rule: add it with rule_set(brand, step = the process step it governs, text = the ruling with its date, the owner's words kept), one rule per call, never by rewriting the whole rules. Do not keep it only in your own memory or a skill: those may point to TechTeamUp (that workspace's page, ${baseUrl}/w/<workspace>), never hold a second copy. Then tell them in one line it is now on that workspace's page as its strategy (the Group's page for the whole group), and make sure existing plans, open tasks and routines in that workspace get checked against it (a task, unless this run is already doing that).`;
 }

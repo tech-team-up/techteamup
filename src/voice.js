@@ -111,7 +111,7 @@ export function overviewOf(db, chat, nowMs = Date.now(), sees = () => true) {
   // A process chat is about a standard process, which runs across projects: all the work.
   const proc = processIdOfChat(chat) ? getProcess(db, processIdOfChat(chat)) : null;
   const project = proc ? null : chat.project?.name || null;
-  const out = { scope: proc ? `the process "${proc.name}", across the projects it runs on` : project ? `the project "${project}"` : 'all the work, across every business' };
+  const out = { scope: proc ? `the process "${proc.name}", across the projects it runs on` : project ? `the project "${project}"` : 'all the work, across every workspace' };
   for (const [status, limit] of Object.entries(OVERVIEW_LIMITS)) {
     const rows = listTasks(db, { status, ...(project ? { project } : {}), runs: false, snoozed: status === 'needs_you' ? false : undefined, limit }).filter(sees);
     out[status] = rows.map((t) => ({

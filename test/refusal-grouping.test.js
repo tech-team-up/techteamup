@@ -1,6 +1,6 @@
 // The same assistant refusal on different tasks is one error group (quoted titles and
 // names are detail, not the fault); strategy tools list the live brands and treat products as
-// projects inside a brand; the Waiting refusal for a running worker names the exact next call.
+// projects inside a workspace; the Waiting refusal for a running worker names the exact next call.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
@@ -14,7 +14,7 @@ import { quiet, setup } from './helpers.js';
 
 const WAIT_REFUSAL = (ref, n, title) =>
   `task_update: Can't set ${ref} to Waiting: its worker ${ref}/${n} ("${title}") is still running, so the task is Working. Waiting is only for a named outside person.`;
-const BRAND_REFUSAL = (b) => `strategy_get: No brand called "${b}". Use one of: Sample Co, Systems; or "group" for every business.`;
+const BRAND_REFUSAL = (b) => `strategy_get: No brand called "${b}". Use one of: Sample Co, Systems; or "group" for every workspace.`;
 const mcpErr = (message) => ({ source: 'server', kind: 'mcp', message, stack: `Error: ${message}\n    at waitingFields (file:///app/src/tasks.js:1495:17)`, where: 'mcp task_update' });
 
 test('the same refusal with different quoted worker titles or brand names is one group', () => {
@@ -91,7 +91,7 @@ test('strategy brands: aliases and project names find the brand, writing by a pr
   assert.throws(() => setStrategy(db, { brand: 'Waiverly', text: 'x' }), new RegExp(`"Waiverly" is a project in ${brand.name}, not a brand.*Nothing was saved.*strategy_get\\(brand="${brand.name}"\\)`));
   // A brand added later is listed in the refusal without any code change.
   db.prepare('INSERT INTO brands (key, name, sort) VALUES (?, ?, ?)').run('ZZQ', 'Zebra Quarters', 99);
-  assert.throws(() => strategyScope(db, 'Nope'), /No brand called "Nope"\. Use one of: .*Zebra Quarters; or "group".*projects inside a brand, not brands/);
+  assert.throws(() => strategyScope(db, 'Nope'), /No brand called "Nope"\. Use one of: .*Zebra Quarters; or "group".*project inside a workspace, not a brand/);
 });
 
 test('strategy_get and strategy_set descriptions list the brands from the live tag list', async (t) => {
@@ -116,10 +116,10 @@ test('strategy_get and strategy_set descriptions list the brands from the live t
   for (const tool of ['strategy_get', 'strategy_set']) {
     const d = tools.find((x) => x.name === tool).inputSchema.properties.brand.description;
     assert.ok(d.includes(names.join(', ')), `${tool} lists ${names.join(', ')}: ${d}`);
-    assert.match(d, /projects inside a brand, not brands/);
+    assert.match(d, /project inside a workspace, not a brand/);
   }
   assert.ok(tools.find((x) => x.name === 'task_create').inputSchema.properties.brand.description.includes(names.join(', ')));
-  await assert.rejects(ctx.tasks.create({ brand: 'Waiverly', title: 'x', brief: 'x', start: false }), /Unknown brand "Waiverly"\. Use one of: .*Zebra Quarters\. .*projects inside a brand/);
+  await assert.rejects(ctx.tasks.create({ brand: 'Waiverly', title: 'x', brief: 'x', start: false }), /Unknown brand "Waiverly"\. Use one of: .*Zebra Quarters\. .*project inside a workspace/);
   const sys = ctx.db.prepare('SELECT * FROM brands ORDER BY sort, id LIMIT 1').get();
   ctx.db.prepare('INSERT INTO projects (brand_id, name, slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(sys.id, 'Waiverly', 'waiverly', 1, 1);
   await assert.rejects(ctx.tasks.create({ brand: 'Waiverly', title: 'x', brief: 'x', start: false }), new RegExp(`Unknown brand "Waiverly": it is a project in ${sys.name}, not a brand\\..*Next: brand "${sys.name}", project "Waiverly"\\.`));

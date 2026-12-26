@@ -1,4 +1,4 @@
-// Projects: what each business is doing or responsible for. A project is ongoing (a client's
+// Projects: what each workspace is doing or responsible for. A project is ongoing (a client's
 // monthly work, a site's SEO) or time-bound (an event, a range launch). Every task and routine
 // belongs to one project; the assistant files them, writes each project's one-line state and
 // keeps its dates. Projects replaced the reference tags (one way to group, not two); brands and
@@ -6,7 +6,7 @@
 import { projectCard } from './cards.js';
 import { viewer } from './viewer.js';
 import { notTest } from './testview.js';
-import { brandAliases, brandTag, cleanTagName, findBrand, findTag, getMeta, mineSql, nameKey, setMeta, slugify } from './db.js';
+import { brandAliases, brandTag, cleanTagName, defaultBrand, findBrand, findTag, getMeta, mineSql, nameKey, setMeta, slugify } from './db.js';
 import { GROUP, listStrategies, unknownBrand } from './strategy.js';
 import { isGroupWord, nameList as namesFrom, plainBrand, projectAliases, readBrand, recordedTag } from './lookup.js';
 import { appClock, formatter, localeDate } from './clock.js';
@@ -122,12 +122,11 @@ export function fileInto(db, which, id, project) {
   }
 }
 
-// The home brand of a routine: its first brand tag (Systems when it has none).
+// The home brand of a routine: its first brand tag (defaultBrand when it has none).
 function typeBrandId(db, typeId) {
   return (
     db.prepare("SELECT tg.brand_id FROM type_tags x JOIN tags tg ON tg.id = x.tag_id WHERE x.type_id = ? AND tg.kind = 'brand' ORDER BY x.pos LIMIT 1").get(typeId)?.brand_id ||
-    db.prepare("SELECT id FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").get()?.id ||
-    db.prepare('SELECT id FROM brands ORDER BY sort LIMIT 1').get()?.id
+    defaultBrand(db)?.id
   );
 }
 
@@ -376,7 +375,7 @@ export function projectInfo(db, id) {
   };
 }
 
-// brand "group" (or "all") is every business, the same word strategy_get takes.
+// brand "group" (or "all") is every workspace, the same word strategy_get takes.
 export function listProjects(db, { brand, include_finished = false } = {}) {
   if (isGroupWord(brand)) brand = null;
   const b = brand ? readBrand(db, brand) : null;
