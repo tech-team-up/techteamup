@@ -65,6 +65,9 @@ test('moving between chats keeps the page, and Back, a refresh and a slow agent 
   await page.waitForSelector('#detail .thread:has-text("The shoot answer")');
   assert.deepEqual(await at(), { same: true, path: '/chats/p/spring-shoot', sel: ['p/spring-shoot'], roots: 1 });
   assert.match(await page.title(), /Spring Shoot/);
+  // Opening it moves it up the list. The mark goes with the chat, never left on the row now in its old place.
+  await page.waitForFunction(() => document.querySelector('.chats-list .chat-sub').dataset.chat === 'p/spring-shoot');
+  assert.deepEqual((await at()).sel, ['p/spring-shoot']);
   // What is typed goes to the chat on screen.
   const ref = await page.getAttribute('#detail [data-task-root]', 'data-ref');
   assert.equal(await page.getAttribute('#detail form.composer', 'action'), `/t/${ref}/message`);
