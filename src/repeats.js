@@ -156,7 +156,22 @@ export const madeUnattended = (db, taskId) => db.prepare('INSERT OR IGNORE INTO 
 const HEAD = /^\[TechTeamUp\] Repeating job (\d+) \(/;
 export const jobOfInput = (input) => Number(HEAD.exec(typeof input === 'string' ? input : '')?.[1]) || null;
 
+// The installs whose timetable is on: with it off, a job left in the table starts nothing and carries nothing.
+const timetables = new WeakSet();
+// The jobs carrying a task's unfinished work: on, with their next run ahead. One stopped or done has none,
+// and one overdue or held up is not about to run (just due still counts: the next look starts it).
+export function jobsAhead(db, taskId, nowMs = Date.now()) {
+  if (!timetables.has(db)) return [];
+  return db.prepare("SELECT * FROM repeats WHERE task_id = ? AND status = 'on' AND COALESCE(due_at, next_at) > ? ORDER BY COALESCE(due_at, next_at), id").all(taskId, nowMs - LATE_MS).map((r) => {
+    const rule = JSON.parse(r.rule);
+    return { id: r.id, next: r.due_at ?? r.next_at, due: r.due_at != null, last: r.last_at || 0, once: rule.every === 'once', line: `${ruleWords(rule)}: ${r.what}` };
+  });
+}
+// The tasks with any job on, for the lists: the rest skip the lookups.
+export const taskIdsWithJobs = (db) => (timetables.has(db) ? db.prepare("SELECT DISTINCT task_id FROM repeats WHERE status = 'on'").all().map((r) => r.task_id) : []);
+
 export function createRepeats({ db, tasks, on = true, log = console, everyMs = 15_000, now = () => Date.now() }) {
+  timetables[on ? 'add' : 'delete'](db);
   const row = (id) => db.prepare('SELECT * FROM repeats WHERE id = ?').get(Number(id));
   const rule = (r) => JSON.parse(r.rule);
   const label = (id) => person(db, id)?.label || '';
@@ -356,6 +371,10 @@ It is already on the timetable: don't set it up again. ${after(t)}${rule(r).ever
         if (after && db.open) settle(after);
       });
   }
+  // Whether a job on the timetable carries the task on from here, asked as one of its turns ends: its next
+  // run is ahead, or it came due during that turn and starts now that nothing holds it up.
+  const carries = (taskId) => jobsAhead(db, taskId, now()).length > 0
+    || db.prepare("SELECT * FROM repeats WHERE task_id = ? AND status = 'on' AND due_at IS NOT NULL").all(taskId).some((r) => going.has(taskId) || !heldBy(r, getTaskById(db, taskId), false));
   let ticking = false;
   async function tick() {
     if (!on || ticking || !db.open) return;
@@ -373,7 +392,7 @@ It is already on the timetable: don't set it up again. ${after(t)}${rule(r).ever
     }
   }
 
-  if (on) tasks.repeatsBy({ stopsStart, again, failed, isDue });
+  if (on) tasks.repeatsBy({ stopsStart, again, failed, isDue, carries });
   let timer = null;
   return {
     on, add, edit, stop, start, runNow, tick, forTask, stopsStart,

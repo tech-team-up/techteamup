@@ -18,7 +18,7 @@ import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGr
 import { brandTag, brandTags, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setDefaultBrand, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
-import { createRepeats, repeatBlock } from './repeats.js';
+import { createRepeats, repeatBlock, taskIdsWithJobs } from './repeats.js';
 import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
 import { runKey } from './runscope.js';
@@ -979,8 +979,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     if (keptReads.size > 32) keptReads.delete(keptReads.keys().next().value);
     return value;
   }
-  const scheduledTaskIds = () => new Set(db.prepare("SELECT DISTINCT task_id FROM workers WHERE kind = 'cron_job' AND status IN ('scheduled', 'running')").all().map((r) => r.task_id));
-  const parkedNow = (t, going, scheduled, placeOf) => (t.global_held_since || going.has(t.id) || !scheduled.has(t.id) || placeOf(t) ? null : parkedOn(db, t.id));
+  const scheduledTaskIds = () => new Set([...db.prepare("SELECT DISTINCT task_id FROM workers WHERE kind = 'cron_job' AND status IN ('scheduled', 'running')").all().map((r) => r.task_id), ...taskIdsWithJobs(db)]);
+  // A member has no Upcoming tab, so nothing of theirs leaves Working for it.
+  const parkedNow = (t, going, scheduled, placeOf) => (member() || t.global_held_since || going.has(t.id) || !scheduled.has(t.id) || placeOf(t) ? null : parkedOn(db, t.id));
   // What the Tasks tabs list, counted (views.js inboxHtml), for all work or one workspace: the Overview's
   // Working figure and the number on a workspace's Tasks tab are these, so they agree with the lists.
   // A task parked on its own scheduled job is under Upcoming and one the owner paused is not waiting.
@@ -1052,7 +1053,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const placeOf = linePlaces();
     const going = runningTaskIds();
     const rowNow = (t) => nowOf(t, going);
-    // Only a task with one of our scheduled checks attached can be parked on one (parkedOn): the rest
+    // Only a task with a scheduled check attached, or a job on the timetable, can be parked on one (parkedOn): the rest
     // skip its half-dozen lookups each.
     const scheduled = scheduledTaskIds();
     // Parked on our own scheduled job: out of Working, into Upcoming at the time it picks up.
@@ -1073,7 +1074,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // Whose held messages (Send later) a page shows: the person looking.
   const holder = () => (viewer() ? { id: viewerId(), account: accountOwnerId(db) } : null);
   // Jobs that repeat on the tasks this person sees, at their next run.
-  const upcomingRepeats = (active) => (repeats?.upcoming() || []).map((r) => ({ r, t: getTaskById(db, r.task_id) })).filter(({ t }) => t && !t.deleted_at && !t.test && canSee(db, viewer(), t) && active.every((g) => t.tags?.some((x) => x.id === g.id))).map(({ r, t }) => ({ task: { ...t, parked: { next: r.next, line: `${r.when}: ${r.what}` } }, name: t.title, next: r.next }));
+  const upcomingRepeats = (active) => (repeats?.upcoming() || []).map((r) => ({ r, t: getTaskById(db, r.task_id) })).filter(({ t }) => t && !t.deleted_at && !t.test && canSee(db, viewer(), t) && active.every((g) => t.tags?.some((x) => x.id === g.id))).map(({ r, t }) => ({ task: { ...t, parked: { next: r.next, line: `${r.when}: ${r.what}` } }, name: t.title, next: r.next, repeat: r.id }));
   // The period on Runs and limits (Today / 7 days), remembered so live refreshes keep it.
   const periodOf = (p) => (p === '7d' ? '7d' : 'today');
   const periodFrom = (req) => periodOf(String(req.query.period || cookieOf(req, cookieName(PERIOD_COOKIE)) || ''));
