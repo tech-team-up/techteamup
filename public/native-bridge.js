@@ -521,10 +521,16 @@
     var a = document.activeElement;
     return !!(a && a !== document.body && a.matches && a.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]), textarea, select, [contenteditable=""], [contenteditable=true]'));
   }
+  // A cookie notice still waiting for its answer: one thing at a time at the bottom of the screen.
+  function noticeUp() {
+    var all = document.querySelectorAll('[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [aria-label*="cookie" i]');
+    for (var i = 0; i < all.length; i++) if (getComputedStyle(all[i]).position === 'fixed' && visible(all[i])) return true;
+    return false;
+  }
   function screenKey() { return location.pathname + location.search; }
   function quiet() { // is this a moment to ask?
     if (document.visibilityState === 'hidden' || inField() || up.touched === screenKey()) return false;
-    if (first('dialog[open], [aria-modal="true"]') || first(up.opts.blockSelector)) return false;
+    if (first('dialog[open], [aria-modal="true"]') || first(up.opts.blockSelector) || noticeUp()) return false;
     try { return !up.opts.canPrompt || up.opts.canPrompt() !== false; } catch (e) { return false; }
   }
   function unsent() { return within(up.opts.hasUnsent ? up.opts.hasUnsent() : false, 5000).catch(function () { return true; }); }
@@ -589,12 +595,14 @@
     if (!up.bar) return;
     var h = root.innerHeight, lift = 0;
     up.bar.style.visibility = 'hidden';
-    [0.12, 0.5, 0.88].forEach(function (x) {
-      for (var el = document.elementFromPoint(root.innerWidth * x, h - 3); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    // Tabs in an app frame that doesn't scroll aren't fixed, so a nav at the edge counts whatever its position. The
+    // bottom strip is read at a few heights, so things that float just above the edge (a chat button) count too
+    [0.12, 0.5, 0.88].forEach(function (x) { [3, 28, 60].forEach(function (y) {
+      for (var el = document.elementFromPoint(root.innerWidth * x, h - y); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
         var pos = getComputedStyle(el).position, r = el.getBoundingClientRect();
-        if ((pos === 'fixed' || pos === 'sticky') && r.bottom >= h - 4 && r.height < h * 0.4) lift = Math.max(lift, h - r.top);
+        if ((pos === 'fixed' || pos === 'sticky' || el.matches('nav, [role="navigation"], [role="tablist"]')) && r.bottom >= h - y && r.height < h * 0.4) lift = Math.max(lift, h - r.top);
       }
-    });
+    }); });
     up.bar.style.visibility = '';
     up.bar.style.bottom = lift ? (lift + 8) + 'px' : 'calc(env(safe-area-inset-bottom, 0px) + 12px)';
   }
