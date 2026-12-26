@@ -152,6 +152,7 @@ test('the Hermes team guard: a conversation opens with stored facts, from the pl
       let b = '';
       req.on('data', (d) => (b += d)).on('end', () => {
         const body = b ? JSON.parse(b) : null;
+        res.setHeader('Content-Type', 'application/json');
         if (req.url === '/api/agent/may') return res.end(JSON.stringify({ ok: true, memory }));
         const at = req.url.replace('/honcho/v3/workspaces/w', '');
         if (at.startsWith('/peers/')) sent.push([at, body]);
