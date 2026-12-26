@@ -1,5 +1,6 @@
 import { isHidden } from './testview.js';
 import { appClock, zoned } from './clock.js';
+import { LATE_MS, carryingRepeats, lastOneOff } from './repeats.js';
 // One in-app review mechanism, formerly the quiet-Working stale check.
 // Eligibility uses an independent review clock: touching a summary or running a watcher is
 // not evidence that work remains. Never interrupt a live task turn or an owner's queued message.
@@ -48,11 +49,17 @@ const KINDS_SQL = REVIEW_KINDS.map((k) => `'${k}'`).join(', ');
 export const isDatedSchedule = (s) => /^\s*once\b/i.test(String(s || '')) || /^\s*\S+\s+\S+\s+\d+(,\d+)*\s+\d+\s+\*\s*$/.test(String(s || ''));
 const carriedJobs = (db, taskId) => db.prepare(`SELECT tt.next_run_at, tt.schedule, tt.last_run_at FROM workers w JOIN task_types tt ON tt.cron_job_id = w.source_id
     WHERE w.task_id = ? AND w.kind = 'cron_job' AND w.status = 'scheduled' AND COALESCE(tt.enabled, 1) = 1 AND COALESCE(tt.last_status, '') != 'removed'`).all(taskId);
+// Everything carrying the task on a timetable, read alike: the agent's scheduled jobs attached to it, and
+// the jobs TechTeamUp itself starts in it (task_repeat, repeats.js).
+const carriers = (db, taskId, now) => [
+  ...carriedJobs(db, taskId).map((r) => ({ next: Date.parse(r.next_run_at || ''), last: Date.parse(r.last_run_at || '') || 0, dated: isDatedSchedule(r.schedule) })),
+  ...carryingRepeats(db, taskId, now),
+];
 export function nextCarriedRun(db, taskId, now = Date.now()) {
-  const rows = carriedJobs(db, taskId);
-  // Any recurring routine also carrying it: not a dated wait (see carriedDueAt).
-  if (!rows.length || rows.some((r) => !isDatedSchedule(r.schedule))) return 0;
-  const ahead = rows.map((r) => Date.parse(r.next_run_at || '')).filter((x) => Number.isFinite(x) && x > now - IDLE_MS);
+  const rows = carriers(db, taskId, now);
+  // Anything recurring also carrying it: not a dated wait (see dueReason).
+  if (!rows.length || rows.some((r) => !r.dated)) return 0;
+  const ahead = rows.map((r) => r.next).filter((x) => Number.isFinite(x) && x > now - IDLE_MS);
   return ahead.length ? Math.min(...ahead) : 0;
 }
 
@@ -61,28 +68,31 @@ export function nextCarriedRun(db, taskId, now = Date.now()) {
 // independent check comes a day after the routine has run since the last check, and at least weekly
 // if it never runs (a routine that is on but silently not running).
 export const CARRIED_FALLBACK_MS = 7 * 24 * HOUR;
-export function ranSince(db, taskId, since) {
-  return carriedJobs(db, taskId).some((r) => !isDatedSchedule(r.schedule) && Date.parse(r.last_run_at || '') > since);
+export function ranSince(db, taskId, since, now = Date.now()) {
+  return carriers(db, taskId, now).some((r) => !r.dated && r.last > since);
 }
 
-export function carriedBySchedule(db, taskId) {
+export function carriedBySchedule(db, taskId, now = Date.now()) {
   if (db.prepare("SELECT 1 FROM workers WHERE task_id = ? AND status = 'running' AND kind != 'cron_job'").get(taskId)) return false;
   // A send for review the app refused mid-run is finished work, not the job carrying it.
   if (db.prepare('SELECT 1 FROM workers WHERE task_id = ? AND review_held_at IS NOT NULL').get(taskId)) return false;
+  if (carryingRepeats(db, taskId, now).length) return true;
   return !!db.prepare(`SELECT 1 FROM workers w JOIN task_types tt ON tt.cron_job_id = w.source_id
     WHERE w.task_id = ? AND w.kind = 'cron_job' AND w.status IN ('scheduled', 'running') AND COALESCE(tt.enabled, 1) = 1 AND COALESCE(tt.last_status, '') != 'removed'`).get(taskId);
 }
 
 // Parked on our own schedule: a Working task with nothing going now (no turn, queued
 // message, slot wait or running worker, and no run of its scheduled checks under way) whose only
-// remaining activity is one or more of our own scheduled jobs attached to it. Nothing can move until
+// remaining activity is one or more of our own scheduled jobs: attached to it, or set up in it
+// (repeats.js). Nothing can move until
 // the soonest of those runs, and that run wakes the task, so it is not being worked on: the lists show
 // it under Upcoming at that time, not under Working. Otherwise tasks a week old sit in the
 // Working list while each only waits for a dated job (a link going live, a switch on a set day).
 // Returns { next (ms), title (the soonest job's worker title), dated: [cron job ids that are dated
-// one-offs] } or null. The task's own status stays Working: agents' rules are unchanged.
+// one-offs] } or null; when the soonest is one of the task's own repeating jobs, repeat (its id) and
+// line (its words) in place of title. The task's own status stays Working: agents' rules are unchanged.
 export function parkedOn(db, taskId, nowMs = Date.now()) {
-  if (goingOn(db, taskId).length || !carriedBySchedule(db, taskId)) return null;
+  if (goingOn(db, taskId).length || !carriedBySchedule(db, taskId, nowMs)) return null;
   const open = db.prepare(`SELECT c.started_at, c.last_active FROM cron_runs c JOIN workers w ON w.kind = 'cron_job' AND w.source_id = c.cron_job_id
     WHERE w.task_id = ? AND c.ended_at IS NULL`).all(taskId);
   // A run of an attached check that is still alive (active in the last half hour) is work going on.
@@ -91,9 +101,11 @@ export function parkedOn(db, taskId, nowMs = Date.now()) {
     WHERE w.task_id = ? AND w.kind = 'cron_job' AND w.status = 'scheduled' AND COALESCE(tt.enabled, 1) = 1 AND COALESCE(tt.last_status, '') != 'removed'`).all(taskId)
     .map((r) => ({ ...r, next: Date.parse(r.next_run_at || '') }))
     .filter((r) => Number.isFinite(r.next));
-  if (!rows.length) return null;
-  const soonest = rows.reduce((a, b) => (b.next < a.next ? b : a));
-  return { next: soonest.next, title: soonest.title, dated: rows.filter((r) => isDatedSchedule(r.schedule)).map((r) => r.source_id) };
+  const own = carryingRepeats(db, taskId, nowMs);
+  if (!rows.length && !own.length) return null;
+  const soonest = [...rows, ...own].reduce((a, b) => (b.next < a.next ? b : a));
+  const dated = rows.filter((r) => isDatedSchedule(r.schedule)).map((r) => r.source_id);
+  return own.includes(soonest) ? { next: soonest.next, repeat: soonest.id, line: soonest.line, dated } : { next: soonest.next, title: soonest.title, dated };
 }
 
 // The newest thing that happened on the task, in ms (attached scheduled-check runs included).
@@ -158,27 +170,32 @@ export function dueReason(db, task, { now = Date.now() } = {}) {
   }
   const baseline = reviewed || task.created_at;
   // A recent edit or a busy watcher is not proof the task still needs doing.
-  // Working on our own scheduled job: the job attached to the task carries the work between
+  // Working on our own scheduled job: the job attached to the task, or set up in it, carries the work between
   // its runs (it shows as Scheduled), so the independent check is daily rather than every four hours.
-  const carried = task.status === 'working' && carriedBySchedule(db, task.id);
+  const carried = task.status === 'working' && carriedBySchedule(db, task.id, now);
   const every = carried ? IDLE_MS : STALE_MS;
   // Carried by a job dated ahead (a review that can find nothing new wastes a
   // turn): nothing can move before that run, and the run wakes the task itself, so the independent
   // check is a day after it. A job that never runs leaves its date behind and the daily clock applies.
   const nextRun = carried ? nextCarriedRun(db, task.id, now) : 0;
-  const recurring = carried && !nextRun && carriedJobs(db, task.id).some((r) => !isDatedSchedule(r.schedule));
+  const jobs = carried ? carriers(db, task.id, now) : [];
+  const recurring = !nextRun && jobs.some((r) => !r.dated);
+  // A one-off of its own that has run carried the task until then, so the four hours count from that run.
   const dueAt = recurring
-    ? baseline + (ranSince(db, task.id, baseline) ? IDLE_MS : CARRIED_FALLBACK_MS)
-    : Math.max(baseline + every, nextRun ? nextRun + IDLE_MS : 0);
+    ? baseline + (ranSince(db, task.id, baseline, now) ? IDLE_MS : CARRIED_FALLBACK_MS)
+    : Math.max((carried ? baseline : Math.max(baseline, lastOneOff(db, task.id))) + every, nextRun ? nextRun + IDLE_MS : 0);
+  // Filed for later: a job still to come (or due this moment) will start it, so having no turn or no summary yet is right.
+  const booked = jobs.some((r) => r.next > now - LATE_MS);
   if (task.status === 'working' && now >= dueAt) {
     return { code: 'working_review', at: dueAt, last: baseline, why: carried ? 'its Working status, carried by its scheduled job, had not been independently checked for a day' : 'its Working status had not been independently checked for four hours' };
   }
-  if (task.status === 'working' && now - task.created_at >= NEVER_STARTED_MS
+  if (task.status === 'working' && !booked && now - task.created_at >= NEVER_STARTED_MS
     && !db.prepare('SELECT 1 FROM task_runs WHERE task_id = ?').get(task.id)
     && !db.prepare("SELECT 1 FROM workers WHERE task_id = ? AND status = 'running'").get(task.id)) {
     return { code: 'never_started', at: task.created_at + NEVER_STARTED_MS, last: task.updated_at, why: 'it was marked Working but nothing had ever started on it' };
   }
   if (task.status === 'working') {
+    if (booked) return null;
     const workers = db.prepare("SELECT COUNT(*) n FROM workers WHERE task_id = ? AND status = 'running'").get(task.id).n;
     if (!workers) {
       const last = lastActivity(db, task.id);

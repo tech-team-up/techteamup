@@ -22,9 +22,11 @@ const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satu
 export const WHAT_MAX = 4000;
 const HOUR = 3600_000;
 // A start this much after its time is late, and its turn is told so. Sooner is only the look every few seconds.
-const LATE_MS = 2 * 60_000;
+export const LATE_MS = 2 * 60_000;
 // A one-off that could not start has no next time of its own, so it is tried again this much later.
 const RETRY_MS = 30 * 60_000;
+// How a start that was refused opens in `skipped` (failed): the job is not working, so it carries nothing.
+const COULD_NOT = "Couldn't start";
 const bad = (message, status = 400) => Object.assign(new Error(message), { status, answer: status === 403 });
 
 export function setupRepeats(db) {
@@ -121,6 +123,24 @@ export function ruleWords(r) {
   return `Once, ${ukWhen(ukToMs(...r.date.split('-').map(Number), ...r.time.split(':').map(Number)))}`;
 }
 
+// The jobs carrying a task's unfinished work, for the status review and the lists (stale.js, tasks.js): on,
+// with their next run ahead (or due this moment). One overdue, held up or refused its last start carries
+// nothing, nor does any while no timetable is kept, so the task is still caught.
+const kept = new WeakSet();
+export function carryingRepeats(db, taskId, nowMs = Date.now()) {
+  if (!kept.has(db)) return [];
+  return db.prepare("SELECT * FROM repeats WHERE task_id = ? AND status = 'on' AND COALESCE(due_at, next_at) > ?").all(taskId, nowMs - LATE_MS)
+    .filter((r) => !r.skipped.startsWith(COULD_NOT))
+    .map((r) => {
+      const rule = JSON.parse(r.rule);
+      return { id: r.id, next: r.due_at ?? r.next_at, last: r.last_at || 0, dated: rule.every === 'once', line: jobLine(ruleWords(rule), r.what) };
+    });
+}
+export const jobLine = (when, what) => `${when}: ${what}`;
+export const repeatTaskIds = (db) => (kept.has(db) ? db.prepare("SELECT DISTINCT task_id FROM repeats WHERE status = 'on'").all().map((r) => r.task_id) : []);
+// When a one-off last ran on the task: it carried the work until then.
+export const lastOneOff = (db, taskId) => db.prepare("SELECT MAX(last_at) AS at FROM repeats WHERE task_id = ? AND status = 'done'").get(taskId).at || 0;
+
 // --- Whose, and whether it may still run -----------------------------------------------------------
 const isTask = (t) => t && t.status !== 'chat' && !/^RUN-/i.test(t.ref || '');
 // Why this person can't have a job repeat on a task, or null. lost: they no longer have the access they set
@@ -157,6 +177,7 @@ const HEAD = /^\[TechTeamUp\] Repeating job (\d+) \(/;
 export const jobOfInput = (input) => Number(HEAD.exec(typeof input === 'string' ? input : '')?.[1]) || null;
 
 export function createRepeats({ db, tasks, on = true, log = console, everyMs = 15_000, now = () => Date.now() }) {
+  if (on) kept.add(db);
   const row = (id) => db.prepare('SELECT * FROM repeats WHERE id = ?').get(Number(id));
   const rule = (r) => JSON.parse(r.rule);
   const label = (id) => person(db, id)?.label || '';
@@ -267,7 +288,7 @@ It is already on the timetable: don't set it up again. ${after(t)}${rule(r).ever
     const r = row(jobOfInput(input));
     if (!r || r.status === 'stopped') return;
     const t = getTaskById(db, r.task_id);
-    const line = `Couldn't start ${ukWhen(now(), now())}: ${why}`;
+    const line = `${COULD_NOT} ${ukWhen(now(), now())}: ${why}`;
     log.error?.(`repeating job ${r.id} on ${t?.ref} didn't start: ${why}`);
     if (t && !r.skipped) tasks.tellOwner(t, `A repeating job couldn't start: ${why}`);
     set(r.id, { status: 'on', due_at: null, sent_at: null, held: '', skipped: line, next_at: r.next_at ?? now() + RETRY_MS });

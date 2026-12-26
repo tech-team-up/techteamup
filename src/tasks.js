@@ -41,7 +41,7 @@ import { viewer } from './viewer.js';
 import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantTap, SCOPES, useGrant } from './grants.js';
 import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeString, localeTime } from './clock.js';
-import { jobOfInput } from './repeats.js';
+import { carryingRepeats, jobOfInput } from './repeats.js';
 import { memoryPlace, ownersOnly, runTeams, setPrivate, sharesByDefault, team as teamRow, teamsOn } from './teams.js';
 import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunNote, memberRunRules, teamRunNote, teamRunRules, scopeOfRun } from './runscope.js';
 import { isNoAiAccount } from './aiready.js';
@@ -539,7 +539,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // again: missing this put "Nothing is running" on tasks whose job was about to work), or the next run
   // ahead. A run due, or a job made, within the last full sync may not be read in yet, so it counts too.
   // Switched off, finished, overdue or failing jobs carry nothing: the task is as good as left alone.
-  const scheduledContinuation = (taskId) => liveChecks(taskId).some((w) => {
+  // The task's own repeating jobs (repeats.js) carry it the same way.
+  const scheduledContinuation = (taskId) => carryingRepeats(db, taskId, now()).length > 0 || liveChecks(taskId).some((w) => {
     const job = checkState(w.source_id);
     if (job.state === 'running' || inLine(w.source_id)) return true;
     if (!job.state) return now() - w.created_at < FULL_SYNC_MS;
@@ -1789,7 +1790,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // its live state (from its heartbeat, output and progress), for turns that must judge them.
   function workerLines(task) {
     const rows = db.prepare("SELECT * FROM workers WHERE task_id = ? AND (status IN ('running', 'scheduled') OR ended_at > ?) ORDER BY n").all(task.id, Date.now() - 24 * 3600_000);
-    return rows.length ? `\n\nWorkers on ${task.ref} as the app reads them now (${appClock.label} times):\n${rows.map((w) => `- ${workerLine(task.ref, w)}`).join('\n')}` : '';
+    const own = carryingRepeats(db, task.id).map((r) => `- Repeating job ${r.id} (${r.line.replace(/\s+/g, ' ').slice(0, 200)}): scheduled, next run ${ukWhen(r.next)}. TechTeamUp starts it in this task by itself.`);
+    const all = [...rows.map((w) => `- ${workerLine(task.ref, w)}`), ...own];
+    return all.length ? `\n\nWorkers on ${task.ref} as the app reads them now (${appClock.label} times):\n${all.join('\n')}` : '';
   }
 
   // Eligibility is checked again inside the task lock: an owner message or a worker's results
