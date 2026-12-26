@@ -3420,11 +3420,12 @@ export function projectChatTop({ p, needs = 0 }) {
 // The Chats list (chatcards.js chatsList): the Group, each workspace and the projects under it, each
 // opening its chat beside the list, with what needs the owner in it and a dot when something came
 // back since its chat was last opened. Hopping between chats keeps this list in place.
+// data-key: the chat just used moves up, and a live update (public/morph.js) moves its row with it.
 const chatHref = (key) => `/chats/${key}`;
 function chatRow(r, selected, { sub = false } = {}) {
   const icon = sub ? '' : workspaceIcon(r.group ? WS_GROUP_KEY : r.wkey || r.name);
   const dot = r.back ? '<i class="new-dot" title="Something came back since you last looked"></i>' : '';
-  return `<a class="row chat-row${sub ? ' chat-sub' : ''}${selected === r.key ? ' sel' : ''}" href="${esc(chatHref(r.key))}" data-chat="${esc(r.key)}">${dot}${icon}<span class="row-body"><span class="row-title">${esc(r.name)}</span></span>${r.needs ? `<span class="count c-needs" title="${plural(r.needs, 'thing needs', 'things need')} you">${r.needs}</span>` : ''}</a>`;
+  return `<a data-key="chat-${esc(r.key)}" class="row chat-row${sub ? ' chat-sub' : ''}${selected === r.key ? ' sel' : ''}" href="${esc(chatHref(r.key))}" data-chat="${esc(r.key)}">${dot}${icon}<span class="row-body"><span class="row-title">${esc(r.name)}</span></span>${r.needs ? `<span class="count c-needs" title="${plural(r.needs, 'thing needs', 'things need')} you">${r.needs}</span>` : ''}</a>`;
 }
 export function chatsColumn(rows, selected = '') {
   const body = rows
