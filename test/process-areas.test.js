@@ -43,6 +43,8 @@ const callTool = async (base, name, args) => {
 const step = (title) => [{ title }];
 const paths = (db) => processAreas(db).map((a) => (a.group_name ? `${a.group_name} > ${a.name}` : a.name));
 const tabOpen = (html) => html.match(/id="ptab-([a-z]+)"[^>]*aria-selected="true"/)?.[1];
+const tabCount = (html, tab) => Number(html.match(new RegExp(`id="ptab-${tab}"[\\s\\S]*?<span class="tab-n">(\\d+)</span>`))[1]);
+const slugOf = (db, key) => db.prepare("SELECT t.slug FROM tags t JOIN brands b ON b.id = t.brand_id WHERE t.kind = 'brand' AND b.key = ?").pluck().get(key);
 
 // A database as an install keeps it with no areas of its own yet: each process filed under a key,
 // access given by key, and no table of areas.
@@ -197,4 +199,30 @@ test('the older words still work: function for area, its keys, and the business 
   assert.match(by, /<section class="tabpanel" role="tabpanel" id="ppanel-workspace" data-rpanel="workspace" aria-labelledby="ptab-workspace"><p class="pkey/);
   assert.ok(!/By business/.test(by));
   assert.equal(tabOpen(await page('/processes?tab=workspace')), 'workspace');
+});
+
+test("a workspace's processes are the ones its projects run", async (t) => {
+  const { db, page } = await serve(t);
+  projectSet(db, { name: 'Shop site', brand: 'SC' });
+  projectSet(db, { name: 'Food site', brand: 'HC' });
+  processSet(db, { name: 'Invoicing', area: 'Money', steps: step('Send the invoice') });
+  processSet(db, { name: 'Menu changes', area: 'Kitchen', steps: step('Print') });
+  processSet(db, { name: 'Stock take', area: 'Money', steps: step('Count') });
+  processRun(db, { process: 'Invoicing', project: 'Shop site', state: 'on' });
+  processRun(db, { process: 'Invoicing', project: 'Food site', state: 'on' });
+  processRun(db, { process: 'Menu changes', project: 'Food site', state: 'on' });
+  const sc = db.prepare("SELECT id FROM brands WHERE key = 'SC'").pluck().get();
+  const m = processMap(db, { brandIds: [sc] });
+  assert.deepEqual(m.top.map((p) => p.name), ['Invoicing']);
+  assert.deepEqual(m.areas.map((a) => a.name), ['Money']);
+  const ws = await page(`/processes?tags=${slugOf(db, 'SC')}`);
+  assert.equal(tabCount(ws, 'map'), 1);
+  assert.match(ws, /href="\/processes\/invoicing\?tags=/);
+  for (const word of ['Menu changes', 'Stock take', 'Kitchen', 'No project runs it']) assert.ok(!ws.includes(word), word);
+  // Every workspace together: all three, the one no project runs among them.
+  const all = await page('/processes');
+  assert.equal(tabCount(all, 'map'), 3);
+  for (const word of ['Invoicing', 'Menu changes', 'Stock take', 'No project runs it']) assert.ok(all.includes(word), word);
+  // A workspace whose projects run none says so in a line.
+  assert.match(await page(`/processes?tags=${slugOf(db, 'SYS')}`), /<p class="empty tab-empty">No project here runs a process yet\.<\/p>/);
 });

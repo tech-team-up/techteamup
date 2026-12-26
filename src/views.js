@@ -3645,7 +3645,7 @@ export function processesPage({ map, tags = [], active = [], tab = 'map', head =
     return `<a class="tab tab-p${k}${n ? '' : ' zero'}" role="tab" href="${processesHref(slugs, k)}" data-rtab="${k}" id="ptab-${k}" aria-controls="ppanel-${k}" aria-selected="${k === cur}"${k === cur ? '' : ' tabindex="-1"'}><span class="tab-l" data-l="${esc(label)}">${esc(label)}</span><span class="tab-n">${n}</span></a>`;
   }).join('');
   // What the map and the gaps say when there is no process to show.
-  const none = '<p class="empty tab-empty">No processes yet.</p>';
+  const none = `<p class="empty tab-empty">${head ? 'No project here runs a process yet.' : map.scoped ? 'No project with these tags runs a process yet.' : 'No processes yet.'}</p>`;
   // The map: the processes in no area, then the areas in order. An area with others under it is a
   // band with those side by side in it; areas with none under them stand side by side themselves.
   const mapBody = () => {

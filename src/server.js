@@ -1394,8 +1394,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   });
 
   // Processes: the standard processes (areas > processes > sub-processes > steps), each drawn once
-  // with where every project it runs on stands. Workspace tags pick which
-  // workspaces' projects are counted and shown.
+  // with where every project it runs on stands. Workspace tags pick whose: only those workspaces'
+  // projects are counted, and only the processes they run are shown.
   const brandIdsOf = (active) => {
     const ids = active.filter((t) => t.kind === 'brand' && t.brand_id).map((t) => t.brand_id);
     return ids.length ? ids : null;

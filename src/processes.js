@@ -816,12 +816,12 @@ function unlinked(db, ctx) {
 // The process map: the top-level processes (each with its sub-processes) laid out by area, and the
 // work in no process. `areas` is the map in order: the top areas, each with its own processes and
 // the areas under it; an area holding no process is left out. `loose` is the processes in no area.
-// brandIds: only those workspaces' projects are counted.
+// brandIds: the map of those workspaces, which is only the processes their projects run (scoped).
 export function processMap(db, { brandIds = null } = {}) {
   const ctx = context(db);
   const views = new Map([...ctx.procs.values()].map((r) => [r.id, view(r, ctx, { brandIds })]));
   const top = [...ctx.procs.values()]
-    .filter((r) => !r.parent_id)
+    .filter((r) => !r.parent_id && (!brandIds || views.get(r.id).projects.length))
     .sort((a, b) => a.pos - b.pos || a.name.localeCompare(b.name))
     .map((r) => ({ ...views.get(r.id), sub_views: views.get(r.id).subs.map((x) => views.get([...ctx.procs.values()].find((q) => q.slug === x.slug).id)) }));
   const keys = [...new Set(top.map((p) => p.area?.key).filter((k) => k && !ctx.areaByKey.has(k)))];
@@ -834,7 +834,7 @@ export function processMap(db, { brandIds = null } = {}) {
   const brands = db.prepare("SELECT b.id, b.name, b.key, b.sort, tg.slug FROM brands b LEFT JOIN tags tg ON tg.brand_id = b.id AND tg.kind = 'brand' ORDER BY b.sort").all();
   const loose = unlinked(db, ctx).filter((o) => !brandIds || brandIds.includes(o.brand_id));
   const looseGroups = brands.map((b) => ({ brand: b, orphans: loose.filter((o) => o.brand_id === b.id) })).filter((g) => g.orphans.length);
-  return { areas, loose: top.filter((p) => !p.area), top, looseGroups, all: [...views.values()], byProject: byProject(ctx, views, { brandIds }) };
+  return { areas, loose: top.filter((p) => !p.area), top, scoped: !!brandIds, looseGroups, all: [...views.values()], byProject: byProject(ctx, views, { brandIds }) };
 }
 
 // Who runs what: every workspace, each of its projects with the processes it runs and how
