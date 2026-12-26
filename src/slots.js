@@ -22,8 +22,16 @@
 // work the app did not get from the owner (normal priority, behind the owner's own words). Once
 // let through it holds a slot until it ends. The run polls while it waits and beats while it runs:
 // a wait that stops polling leaves the line, and a hold that stops beating ends, so a run that
-// died never keeps a slot. The app restarting loses nothing that matters: the next poll joins the
-// line again, and the next beat of a run already going takes its slot back.
+// died never keeps a slot.
+//
+// A restart of the app (every release) never lets more through than the limits. Who holds a slot,
+// routine runs and helpers alike, is written down as it changes (meta.slot_holds) and taken up again
+// at start, so a waiting run's next poll finds those slots taken. A waiting run's place is written
+// down too (routine_line, tasks.line_key), so its next poll joins at the same place. Holds kept only
+// in memory looked free after a restart: each release let up to a whole routine share more through.
+// When the record can't be trusted (none yet, or the app was away so long that runs went ahead
+// without asking), routine runs wait, and their slots stay kept, until everything running has had
+// time to beat once (SETTLE_MS).
 //
 // Routine runs hold at most a set number of slots at once (one line, with
 // routines capped at, say, 3 of 8), so the owner's work always has the rest. A routine run past that
@@ -64,6 +72,15 @@ export const DEFAULT_ROUTINE_LIMIT = 3;
 // A waiting routine run polls about every 20s and a running one beats every minute.
 export const ROUTINE_POLL_MS = 90_000;
 export const ROUTINE_LEASE_MS = 180_000;
+// Holds written down for the next start, and when this process was last known to be running.
+const HOLDS_KEY = 'slot_holds';
+const ALIVE_KEY = 'slots_alive_at';
+const ALIVE_EVERY_MS = 30_000;
+// Away longer than this, runs may have started without asking (Hermes' add-on goes ahead after 2
+// minutes with no answer), so the written record is not the whole picture.
+export const AWAY_MS = 90_000;
+// Long enough for one beat of everything running (every 30 s), even when one was refused mid-restart.
+export const SETTLE_MS = 60_000;
 export const routineKey = (sessionId) => `routine:${sessionId}`;
 export const isRoutineKey = (id) => typeof id === 'string' && id.startsWith('routine:');
 
@@ -175,6 +192,9 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
   // holding a slot, and key -> { meta, ctrl, polled, wait } while waiting in line.
   const routineHolds = new Map();
   const routineWaits = new Map();
+  // Until then what is running is not all known (after a long time away): see start().
+  let settleUntil = 0;
+  const settling = () => now() < settleUntil;
 
   const limit = () => readLimit(db);
   const routineLimit = () => readRoutineLimit(db);
@@ -222,9 +242,9 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
   // Routine slots tasks may not take now: the routine runs going, or the whole routine
   // number while a routine run is waiting for one.
   const keptForRoutines = (used) =>
-    Math.min(routineLimit(), routinesIn(used) + waiters.filter((w) => w.meta && !used.has(w.taskId) && !blockedByUsage(w)).length);
+    settling() ? Math.max(routineLimit(), routinesIn(used)) : Math.min(routineLimit(), routinesIn(used) + waiters.filter((w) => w.meta && !used.has(w.taskId) && !blockedByUsage(w)).length);
   // Whether there is a slot for this wait: routines in their kept share, tasks in the rest.
-  const room = (w, used) => (w.meta ? routinesIn(used) < routineLimit() : tasksIn(used) + keptForRoutines(used) < limit());
+  const room = (w, used) => (w.meta ? !settling() && routinesIn(used) < routineLimit() : tasksIn(used) + keptForRoutines(used) < limit());
   // A routine run waiting while routines already hold their share of slots.
   const capped = (w, used) => !!w.meta && !w.forced && !used.has(w.taskId) && routinesIn(used) >= routineLimit();
 
@@ -243,16 +263,16 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
 
   // on: the task joined the line. Off: it left; going (let through) or a pause also forgets its
   // place (the next time it waits it joins by priority and time again).
-  function setWaiting(taskId, on, { forget = false, key = null } = {}) {
+  function setWaiting(taskId, on, { forget = false, key = null, priority = 'normal' } = {}) {
     if (isRoutineKey(taskId)) {
       // A routine run has no task row: its kept place goes once it goes or leaves the line (a
-      // routine run that leaves never comes back to it; the app stopping does not come here).
-      if (!on) {
-        try {
-          db.prepare('DELETE FROM routine_line WHERE key = ?').run(taskId);
-        } catch (e) {
-          log.error?.(`routine line forget: ${e.message}`);
-        }
+      // routine run that leaves never comes back to it; the app stopping does not come here). Its
+      // place is written as it joins, like a task's, so its first poll after a restart rejoins there.
+      try {
+        if (!on) db.prepare('DELETE FROM routine_line WHERE key = ?').run(taskId);
+        else if (Number.isFinite(key)) db.prepare('INSERT OR IGNORE INTO routine_line (key, line_key, priority, moved, at) VALUES (?, ?, ?, 0, ?)').run(taskId, key, priority, now());
+      } catch (e) {
+        log.error?.(`routine line place: ${e.message}`);
       }
       return;
     }
@@ -350,7 +370,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
       signal?.addEventListener?.('abort', w.onAbort, { once: true });
       waiters.push(w);
       waiters.sort(before);
-      setWaiting(task.id, true, { key });
+      setWaiting(task.id, true, { key, priority });
       for (const x of waiters) onChange(x.taskId);
       try {
         onWait?.();
@@ -515,6 +535,51 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
   const helperHolds = new Map();
   const helperGrants = new Map();
   let grantSeq = 0;
+
+  // --- Holds written down ---
+  // Every hold but its last beat, written when it changes, so the next start takes them all up.
+  let written = null;
+  function saveHolds() {
+    const bare = (map) => [...map].map(([k, h]) => [k, { ...h, beat: undefined }]);
+    const text = JSON.stringify({ routines: bare(routineHolds), helpers: bare(helperHolds), grants: [...helperGrants], grantSeq });
+    if (text === written) return;
+    try {
+      db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(HOLDS_KEY, text);
+      written = text;
+    } catch (e) {
+      log.error?.(`slots: holds not written down: ${e.message}`);
+    }
+  }
+  const metaValue = (key) => db.prepare('SELECT value FROM meta WHERE key = ?').get(key)?.value ?? null;
+  // How long the app was away; null = it never wrote it down (a new install, or the first start with it).
+  function awayFor() {
+    const at = Number(metaValue(ALIVE_KEY));
+    return at > 0 ? Math.max(0, now() - at) : null;
+  }
+  let aliveAt = 0;
+  function markAlive() {
+    if (now() - aliveAt < ALIVE_EVERY_MS) return;
+    aliveAt = now();
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(ALIVE_KEY, String(aliveAt));
+  }
+  // What the last process left. Each gets its usual time to beat; after a long time away most have
+  // ended, so they get only the time everything has to report in.
+  function takeUpHolds() {
+    try {
+      const was = JSON.parse(metaValue(HOLDS_KEY) || 'null');
+      if (!was) return;
+      const long = (awayFor() ?? 0) > AWAY_MS;
+      const beat = (lease) => (long ? now() - lease + SETTLE_MS : now());
+      for (const [k, h] of was.routines || []) routineHolds.set(k, { ...h, beat: beat(ROUTINE_LEASE_MS) });
+      for (const [k, h] of was.helpers || []) helperHolds.set(k, { ...h, beat: beat(HELPER_LEASE_MS) });
+      for (const [k, g] of was.grants || []) helperGrants.set(k, g);
+      grantSeq = Number(was.grantSeq) || 0;
+      if (routineHolds.size || helperHolds.size) log.log?.(`slots: taken up from before the restart: ${plural(routineHolds.size, 'routine run', 'routine runs')}, ${plural(helperHolds.size, 'helper', 'helpers')}`);
+    } catch (e) {
+      log.error?.(`slots: holds from before the restart not read: ${e.message}`);
+    }
+  }
+  takeUpHolds();
   function helpersHeld(taskId) {
     let n = 0;
     for (const h of helperHolds.values()) if (taskId === undefined || h.taskId === taskId) n++;
@@ -537,7 +602,10 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
         freed = true;
       }
     }
-    if (freed) pump();
+    if (freed) {
+      saveHolds();
+      pump();
+    }
     return freed;
   }
   // Places for n helpers of a delegate call made in parent (the agent session), for taskId (null:
@@ -548,8 +616,10 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     const want = Math.max(1, Math.floor(Number(n) || 1));
     const total = readHelperLimit(db);
     const perTask = readHelpersPerTask(db);
-    const used = helpersHeld();
-    const taskUsed = taskId == null ? 0 : helpersHeld(taskId);
+    // After a long time away the agent has not said yet which helpers it runs: the ones attached to
+    // tasks as workers count meanwhile.
+    const used = settling() ? helpersNow() : helpersHeld();
+    const taskUsed = taskId == null ? 0 : Math.max(helpersHeld(taskId), settling() ? Number(attachedHelpers().find((w) => w.taskId === taskId)?.n) || 0 : 0);
     const answer = { used, limit: total, perTask, taskUsed, free: Math.max(0, total - used), taskFree: taskId == null ? null : Math.max(0, perTask - taskUsed) };
     let why = null;
     if (taskId != null && allHeld(taskId, null)) why = heldWhy(taskId, null) || 'all work is on hold';
@@ -558,6 +628,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     if (why) return { ...answer, granted: false, why };
     const id = `g${++grantSeq}`;
     helperGrants.set(id, { taskId, parent, source, n: want, at: now() });
+    saveHolds();
     pump();
     return { ...answer, granted: true, grant: id, used: used + want, taskUsed: taskUsed + want };
   }
@@ -577,6 +648,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     // another agent's helper keeps its place under that agent
     if (had && had.source !== source) return null;
     helperHolds.set(child, { taskId: had?.taskId ?? task ?? null, parent, source, since: had?.since ?? t, beat: t, seen: had?.seen ?? false });
+    saveHolds();
     return { taskId: helperHolds.get(child).taskId };
   }
   // The agent's list of helpers it has running now. A helper it listed before and no longer lists
@@ -606,6 +678,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
         freed = true;
       } else h.beat = t;
     }
+    saveHolds();
     if (freed) pump();
     return { helpers: helpersHeld() };
   }
@@ -614,8 +687,19 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
   function helperEnd({ child = null, grant = null, source = null } = {}) {
     const mine = (h) => !!h && (source == null || h.source === source);
     const had = (child && mine(helperHolds.get(child)) && helperHolds.delete(child)) || (grant && mine(helperGrants.get(grant)) && helperGrants.delete(grant));
-    if (had) pump();
+    if (had) {
+      saveHolds();
+      pump();
+    }
     return !!had;
+  }
+  // Helpers attached to tasks as workers, by task.
+  function attachedHelpers() {
+    try {
+      return helperTasks() || [];
+    } catch {
+      return [];
+    }
   }
   // The most helpers any one task has running or on their way now (the per-task line on Runs and limits).
   // Like the total, the higher of the helpers the agent reported and those attached to the task as
@@ -624,15 +708,9 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     const by = new Map();
     for (const h of helperHolds.values()) if (h.taskId != null) by.set(h.taskId, (by.get(h.taskId) || 0) + 1);
     for (const g of helperGrants.values()) if (g.taskId != null) by.set(g.taskId, (by.get(g.taskId) || 0) + g.n);
-    let workers;
-    try {
-      workers = helperTasks() || [];
-    } catch {
-      workers = [];
-    }
     let top = 0;
     for (const n of by.values()) top = Math.max(top, n);
-    for (const w of workers) top = Math.max(top, Number(w.n) || 0);
+    for (const w of attachedHelpers()) top = Math.max(top, Number(w.n) || 0);
     return top;
   }
   // The helpers going now, for Runs and limits: one entry per helper the agent told us about.
@@ -662,6 +740,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
         (release) => {
           if (routineWaits.get(key) === w) routineWaits.delete(key);
           routineHolds.set(key, { ...meta, since: now(), beat: now() });
+          saveHolds();
           release(); // the reservation becomes the hold
           onChange(key);
           return true;
@@ -677,20 +756,23 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
   }
 
   // A running routine run says it is still going. One the app does not know (it restarted while
-  // the run went on) takes its slot back: it is running whatever the line says.
+  // the run went on) takes its slot back: it is running whatever the line says. So does one still in
+  // the line here: only a running run beats, so it went ahead without an answer.
   // stop: all work is on hold and the owner did not let this run through, so the run cancels itself
   // (the agent's run-slots plugin); its release then frees the slot as usual.
   function routineBeat(meta) {
     const key = routineKey(meta.sessionId);
     const held = routineHolds.get(key);
     if (held) held.beat = now();
-    else if (routineWaits.has(key)) routineWaits.get(key).polled = now();
-    else {
+    else if (routineWaits.has(key)) {
+      routineWaits.get(key).polled = now();
+      runNow(key);
+    } else {
       routineHolds.set(key, { ...meta, since: now(), beat: now() });
+      saveHolds();
       onChange(key);
     }
-    const admitted = routineHolds.has(key);
-    return { admitted, ...(admitted && allHeld(key, routineHolds.get(key)) ? { stop: true } : {}) };
+    return { admitted: true, ...(routineHolds.has(key) && allHeld(key, routineHolds.get(key)) ? { stop: true } : {}) };
   }
 
   // The run ended (or gave up waiting): its slot, or its place in line, goes.
@@ -700,6 +782,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     const w = routineWaits.get(key);
     if (w) w.ctrl.abort(Object.assign(new Error('The routine run left the line.'), { name: 'AbortError' }));
     if (had) {
+      saveHolds();
       onChange(key);
       pump();
     }
@@ -746,7 +829,10 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
       onChange(key);
       freed = true;
     }
-    if (freed) pump();
+    if (freed) {
+      saveHolds();
+      pump();
+    }
   }
 
   return {
@@ -779,8 +865,15 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     claudeOut: noClaude,
     // Workers end without telling us, and the usage reading changes: look again every few seconds.
     start() {
-      if (!timer) timer = setInterval(() => {
+      if (timer) return;
+      // Is what the last process wrote down the whole picture (above, a restart of the app)? With
+      // nothing written, only an install no turn has run on yet has nothing going.
+      const away = awayFor();
+      if (away === null ? db.prepare('SELECT 1 FROM task_runs LIMIT 1').get() : away > AWAY_MS) settleUntil = now() + SETTLE_MS;
+      markAlive();
+      timer = setInterval(() => {
         try {
+          markAlive();
           expireRoutines();
           expireHelpers();
           pump();
@@ -791,8 +884,16 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
       timer.unref?.();
     },
     stop() {
-      clearInterval(timer);
-      timer = null;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+        aliveAt = 0;
+        try {
+          markAlive();
+        } catch {
+          // the database is already closed: the last mark stands
+        }
+      }
       for (const w of waiters.splice(0)) w.reject(Object.assign(new Error('The app is stopping.'), { name: 'AbortError' }));
     },
   };

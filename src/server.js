@@ -4911,6 +4911,8 @@ async function main() {
   if (background) workers.start();
   // Jobs that repeat on a task: before the turns a restart cut are started again, as it checks those too.
   const repeats = createRepeats({ db, tasks, on: /^(on|1|true|yes)$/i.test(String(env.REPEATING_JOBS || '').trim()) });
+  // The run slots: what held one before the restart holds it still, then the turns it cut start again.
+  if (background) tasks.slots?.start();
   if (background) tasks.resume();
   if (background) repeats.startTimer();
   // Scheduled jobs: a quick look every 30s, a full sync when something moved (and every
