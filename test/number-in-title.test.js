@@ -140,7 +140,7 @@ test('the error log keeps one entry for the refusal, whatever the title, apart f
   await c.add('SC', 'Shop feedback TKT-37: longer lead time');
   await c.add('HC', 'Say "hello" to TKT-38');
   for (const ref of ['TKT-37', 'TKT-38', 'TKT-99', 'TKT-98']) await c.call('task_get', { ref });
-  const rows = c.db.prepare('SELECT count, message FROM error_groups ORDER BY id').all();
+  const rows = c.db.prepare('SELECT * FROM error_groups ORDER BY id').all();
   assert.deepEqual(rows.map((r) => r.count), [2, 2]);
-  assert.doesNotMatch(JSON.stringify(rows), /lead time|hello/);
+  assert.doesNotMatch(JSON.stringify([rows, c.db.prepare('SELECT * FROM error_events').all()]), /lead time|hello/);
 });
