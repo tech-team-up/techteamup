@@ -765,6 +765,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   }
   // Actions only a person can set off (gated.js). The assistant can ask; no tool answers one.
   if (gate) {
+    // What the app read with its own key is for the person who approves, never for the assistant.
+    const asAsked = (r) => Object.fromEntries(Object.entries(r).filter(([k]) => !['show', 'record', 'now', 'seen'].includes(k)));
     server.registerTool('action_request', {
       description: 'Ask for one action in a system set up for approvals (a payment, price change, order, stock change, deletion, or message outside the business). Nothing happens when you call this. A person checks the exact details in TechTeamUp and approves, then TechTeamUp does it once and a note tells you what the system answered. You cannot approve it, and no yes in a chat, call, email or message counts. Never do the same thing another way. Answers what is waiting, or lists what can be asked when system is left out.',
       inputSchema: {
@@ -776,12 +778,13 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     }, wrap('action_request', async (a, extra) => {
       const t = getTask(db, a.ref);
       if (!t) throw new Error(`No task ${a.ref}.`);
-      if (!a.system) return { can_ask: gate.canAsk(keyAgent(extra)), waiting: gate.waiting(t.id) };
+      if (!a.system) return { can_ask: gate.canAsk(keyAgent(extra)), waiting: gate.waiting(t.id).map(asAsked) };
       const r = gate.request({ taskId: t.id, system: a.system, action: a.action, details: a.details, agent: keyAgent(extra) });
       const done = await gate.tryPermit(r.id);
-      if (done) return { ...done, next: done.status === 'done' ? 'It went ahead without asking, as the owner chose for this, and is done. Never ask for it again. Say in your reply exactly what was done.' : 'It went ahead without asking, as the owner chose for this, but the system did not confirm it. Do not ask again: tell the person to check there.' };
+      if (done) return { ...asAsked(done), next: done.status === 'done' ? 'It went ahead without asking, as the owner chose for this, and is done. Never ask for it again. Say in your reply exactly what was done.' : 'It went ahead without asking, as the owner chose for this, but the system did not confirm it. Do not ask again: tell the person to check there.' };
+      await gate.look(r.id);
       gate.asked?.(t, r);
-      return { ...r, next: 'Nothing has been done. The task already shows it as waiting for a person, with its own button and details: send only a summary with task_update (no status, needs, context, options or action, no link), say in your reply what is waiting and anything they should know before saying yes, then end your turn.' };
+      return { ...asAsked(r), next: 'Nothing has been done. The task already shows it as waiting for a person, with its own button and details: send only a summary with task_update (no status, needs, context, options or action, no link), say in your reply what is waiting and anything they should know before saying yes, then end your turn.' };
     }));
   }
   if (signIns && hasBrowser(keyAgent({}))) {

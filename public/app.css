@@ -3335,6 +3335,11 @@ a.mi-i:hover { text-decoration: none; }
 .ga-row { display: grid; grid-template-columns: minmax(90px, 30%) 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line, currentColor); }
 .ga-row dt { opacity: .75; }
 .ga-row dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ga-old { color: var(--amber-ink); font-weight: 600; }
+.ga-row .ga-old { display: block; margin-top: 2px; }
+.ga-hid, .hid::before { background: var(--amber-bg); color: var(--amber-ink); border: 1px solid var(--amber-line); border-radius: 3px; padding: 0 2px; font-family: var(--mono); font-size: .85em; }
+.hid { unicode-bidi: isolate; }
+.hid::before { content: attr(data-c); }
 .ga-key { font-size: 1.1rem; font-weight: 600; overflow-wrap: anywhere; user-select: all; }
 .ga-spares { columns: 2; padding-left: 18px; }
 .ga-amount { font-size: 1.7rem; font-weight: 700; margin: 0 0 8px; }

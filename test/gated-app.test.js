@@ -622,3 +622,64 @@ test('no browser, no tool to ask with', async (t) => {
   const names = (await x.rpc('tools/list', {})).result.tools.map((y) => y.name);
   assert.ok(names.includes('action_request') && !names.includes('browser_sign_in'));
 });
+
+test('the live record is read as the page opens and again at the tap, and the assistant is never shown it', async (t) => {
+  const x = await rig(t);
+  const bill = { Invoices: [{ AmountDue: 480, Status: 'AUTHORISED', Payee: 'GB-11-22-33' }] };
+  const paid = [];
+  const books = await listen(http.createServer((q, s) => {
+    if (q.method === 'GET') return s.end(JSON.stringify(bill));
+    paid.push(q.url);
+    return q.resume().on('end', () => s.end('{}'));
+  }));
+  t.after(() => books.close());
+  const actions = { pay: { kind: 'payment', label: 'Pay a bill', method: 'POST', path: '/bills/{bill}/pay', amount: 'amount', fields: { bill: 'text', amount: 'money' }, check: { path: '/bills/{bill}', show: { 'Invoices.0.AmountDue': 'money', 'Invoices.0.Payee': 'text' } } } };
+  x.set.saveSystem(x.owner, 'set-up', { name: 'Ledger', baseUrl: at(books), headers: { authorization: 'k-1' }, actions });
+  const said = await x.mcp('action_request', { ref: x.task.ref, system: 'Ledger', action: 'pay', details: { bill: 'B-1', amount: 480 } });
+  const listed = await x.mcp('action_request', { ref: x.task.ref });
+  assert.ok(!/GB-11|"seen"|"now"/.test(JSON.stringify([said, listed])), 'read with the app’s key, so not for the assistant');
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  const open = async () => {
+    const html = await (await me.get(`/approve/${said.id}`)).text();
+    return { html, answer: { answer: 'yes', hash: said.hash, seen: /name="seen" value="([a-f0-9]*)"/.exec(html)[1] } };
+  };
+  const first = await open();
+  assert.match(first.html, /In Ledger now[\s\S]*Amountdue|In Ledger now[\s\S]*AmountDue/i);
+  assert.match(first.html, /GB-11-22-33/);
+  bill.Invoices[0].Payee = 'GB-99-88-77';
+  const no = await me.form(`/approve/${said.id}`, first.answer);
+  assert.equal(no.status, 409);
+  const again = await no.text();
+  assert.match(again, /This changed in Ledger since you opened it, so nothing was done/);
+  assert.match(again, /GB-99-88-77[\s\S]*It was <bdi>GB-11-22-33<\/bdi> when this was asked/);
+  assert.deepEqual(paid, []);
+  assert.equal((await me.form(`/approve/${said.id}`, { answer: 'yes', hash: said.hash })).status, 409, 'a page from before the update');
+  assert.equal((await me.form(`/approve/${said.id}`, (await open()).answer)).status, 303);
+  assert.deepEqual(paid, ['/bills/B-1/pay']);
+});
+
+test('withdrawn over the limit and asked again under it: the tool waits, and the page shows the first one', async (t) => {
+  const x = await rig(t);
+  x.set.setChoice(x.owner, 'set-up', { system: 'Books', kind: 'order', mode: 'over', eachPence: 50000, perDay: 9 });
+  const ask = (amount) => x.mcp('action_request', { ref: x.task.ref, system: 'Books', action: 'buy', details: { invoice: 'PO-7', amount } });
+  const big = await ask(1150);
+  assert.equal(big.status, 'waiting');
+  x.set.withdraw(big.id, x.db.prepare('SELECT id FROM tasks WHERE ref = ?').get(x.task.ref).id);
+  const small = await ask(499);
+  assert.equal(small.status, 'waiting');
+  assert.equal(x.did.length, 0);
+  const me = await x.login('owner@example.test');
+  assert.match(await (await me.get(`/approve/${small.id}`)).text(), /One like this for £1,150\.00<\/a> was taken back on/);
+});
+
+test('a card on the task marks what can’t be seen, and copying still gives the exact words', async (t) => {
+  const x = await rig(t);
+  await x.mcp('task_update', { ref: x.task.ref, status: 'needs_you', needs: 'Send this\u202e?', context: 'To: sam\u200b@example.test ❤️\n```Email\nHi\u200b Sam\n```', options: ['Yes', 'No'], summary: 's' });
+  const me = await x.login('owner@example.test');
+  const html = await (await me.get(`/t/${x.task.ref}`)).text();
+  assert.match(html, /Send this<span class="hid" data-c="\[202e\]">/);
+  assert.match(html, /sam<span class="hid" data-c="\[200b\]">\u200b<\/span>@example/);
+  assert.match(html, /❤️/);
+  assert.match(html, /Hi<span class="hid" data-c="\[200b\]">\u200b<\/span> Sam/);
+});

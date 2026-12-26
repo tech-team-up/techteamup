@@ -1,4 +1,5 @@
 import { signInRows, skillRows, waitingRows } from './gatedroutes.js';
+import { markHidden } from './hidden.js';
 import { cardKey, projectCard } from './cards.js';
 import { addButton, addTaskRow, moreButton, sideWorkspace } from './manageviews.js';
 import { cookieName } from './cookies.js';
@@ -1062,7 +1063,7 @@ const qReply = (t, options = []) => (qMode(t)
 
 // On the task page a long context shows its first lines, so the conversation stays in view;
 // Show all opens it in place (the page shows the button only when there is more).
-const contextPane = (t, resolve = null) => (t.context ? `<div class="context"><div class="ctx-body">${richText(t.context, resolve)}</div></div><button type="button" class="ctx-toggle" data-ctx-toggle><span class="ctx-more">Show all</span><span class="ctx-less">Show less</span></button>` : '');
+const contextPane = (t, resolve = null) => (t.context ? `<div class="context"><div class="ctx-body">${markHidden(richText(t.context, resolve))}</div></div><button type="button" class="ctx-toggle" data-ctx-toggle><span class="ctx-more">Show all</span><span class="ctx-less">Show less</span></button>` : '');
 const isDecision = (t) => (t.status === 'needs_you' && !!(t.context || t.action || t.q_total)) || t.status === 'review';
 
 // Ready for review: what the request was for and how that is achieved, then what was delivered.
@@ -1633,7 +1634,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
         `<div class="decide-box k-review" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar('Ready for your review', I.done, plainText(t.summary || ''))}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${withMore(reviewForm(t))}${snoozeForm(t)}</div>`
       : isDecision(t)
       ? // A decision: what's needed, the summary, the context (long context shows its first lines), then the answers.
-        `<div class="decide-box k-needs_you" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(plainText(t.needs || ''), I.alert, qMode(t) ? 'Questions for you' : '')}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${richText(t.needs, resolve)}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${withMore(answerForm(t, options))}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
+        `<div class="decide-box k-needs_you" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(plainText(t.needs || ''), I.alert, qMode(t) ? 'Questions for you' : '')}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${markHidden(richText(t.needs, resolve))}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${withMore(answerForm(t, options))}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
       : `${t.status === 'needs_you' && options.length ? '<div class="decide-box k-needs_you">' : ''}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
   ${t.status === 'needs_you' && options.length ? `${dFiles}${withMore(answerForm(t, options))}${snoozeForm(t)}</div>` : ''}${noteCard(t, shown, resolve)}`
   }${t.status === 'needs_you' && !isDecision(t) && !options.length ? snoozeForm(t) : ''}
@@ -2912,10 +2913,12 @@ function aiAccountsBody({ configured, accounts = null, error = '', signIn = null
   return `<section class="set-card"><div class="ai-head"><h2 class="sec-h">Claude</h2>${aiPill(claude)}</div>
     ${aiRows('anthropic', claude)}${start('anthropic', providers.anthropic.signIn)}
     <p class="set-note">Signing in uses your Claude plan. Anthropic's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from console.anthropic.com avoids that.</p>
+    <p class="set-note">On a personal plan (Free, Pro or Max), Anthropic may train on this work unless model training is switched off in <a href="https://claude.ai/settings/data-privacy-controls" target="_blank" rel="noopener noreferrer">Claude's privacy settings</a>. It doesn't by default on Team, Enterprise or an API key.</p>
     ${aiKeyForm('anthropic', providers.anthropic, claude)}</section>
   <section class="set-card"><div class="ai-head"><h2 class="sec-h">ChatGPT</h2>${aiPill(chatgpt)}</div>
     ${aiRows('openai-codex', accounts['openai-codex'] || [])}${aiRows('openai-api', accounts['openai-api'] || [])}${start('openai-codex', providers['openai-codex'].signIn)}
     <p class="set-note">Signing in uses your ChatGPT plan. OpenAI's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from platform.openai.com avoids that.</p>
+    <p class="set-note">On a personal plan (Free, Go, Plus or Pro), OpenAI may train on this work unless Improve the model for everyone is switched off in <a href="https://chatgpt.com/settings/data-controls" target="_blank" rel="noopener noreferrer">ChatGPT's data controls</a>. It doesn't by default on Business, Enterprise or an API key.</p>
     ${aiKeyForm('openai-api', providers['openai-api'], accounts['openai-api'] || [])}</section>
   ${aiMemory(memory, { claude: claude.length > 0, codex: (accounts['openai-codex'] || []).length > 0, apiKeyClaude: claude.some((a) => a.kind === 'api_key') })}
   <script type="module" src="${asset('aiaccounts.js')}"></script>`;
