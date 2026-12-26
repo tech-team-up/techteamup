@@ -67,6 +67,42 @@ test('cron sync reports which routines changed, and nothing when nothing moved',
   tasks.stop();
 });
 
+test('a cron sync reads only as far back as the last one, and misses no run', async () => {
+  const { db, adapter, tasks } = setup();
+  const cron = cronHermes(adapter);
+  const sync = createCronSync({ db, adapter, log: quiet });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const add = (n, ago, more = {}) => cron.sessions.push({ id: `cron_abc123_20261021_${String(n).padStart(6, '0')}`, started_at: nowSec - ago, ended_at: nowSec - ago, last_active: nowSec - ago, title: 'Daily check', message_count: 1, ...more });
+  const count = () => db.prepare('SELECT COUNT(*) AS n FROM cron_runs').get().n;
+  for (let i = 0; i < 430; i++) add(i, 60 + i * 120);
+  await sync.syncRuns();
+  assert.equal(count(), 0, 'runs of a job the app does not know are left out');
+  await sync.syncJobs();
+  db.prepare("DELETE FROM meta WHERE key = 'cron_cursor'").run();
+  await sync.syncRuns();
+  assert.equal(count(), 430, 'the first sync reads the whole history');
+
+  const asked = [];
+  const read = adapter.jobRuns;
+  adapter.jobRuns = async (limit, offset) => {
+    asked.push([limit, offset]);
+    const page = await read(limit, offset);
+    return { ...page, data: [...page.data, { id: 'cron_abc123_20250101_000000', job_id: 'abc123', pinned: 1, started_at: nowSec, last_active: nowSec, message_count: 1 }] };
+  };
+  add(900, 0);
+  await sync.syncRuns();
+  assert.ok(db.prepare("SELECT 1 FROM cron_runs WHERE session_id = 'cron_abc123_20261021_000900'").get(), 'the new run is in');
+  assert.deepEqual(asked, [[50, 0]], 'one small page, a fresh pinned run after it changes nothing');
+
+  asked.length = 0;
+  for (let i = 0; i < 120; i++) add(1000 + i, 0);
+  cron.sessions.find((s) => s.id.endsWith('_000900')).last_active = 1; // an odd row does not end the read early
+  await sync.syncRuns();
+  assert.equal(count(), 430 + 1 + 1 + 120, 'a burst wider than a page is read in full');
+  assert.deepEqual(asked, [[50, 0], [50, 50], [50, 100]]);
+  tasks.stop();
+});
+
 test('the quick check only runs a full sync when the job list or newest runs moved', async () => {
   const { db, adapter, tasks } = setup();
   const cron = cronHermes(adapter);
