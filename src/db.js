@@ -827,17 +827,21 @@ export function importSeed(db, seed) {
 
 // --- Brands ------------------------------------------------------------------
 
+// A brand by its key, slug, name or another of its recorded names, "&" and punctuation aside. The one
+// exact lookup writes use; names people make up around it are lookup.js's, for reading only.
 export function findBrand(db, keyOrName) {
   const s = String(keyOrName || '').trim();
   if (!s) return null;
   const b =
     db.prepare('SELECT * FROM brands WHERE key = ? COLLATE NOCASE OR name = ? COLLATE NOCASE').get(s, s) ||
     db.prepare('SELECT b.* FROM brands b JOIN tags tg ON tg.brand_id = b.id WHERE tg.slug = ?').get(slugify(s)) ||
-    (nameKey(s) && db.prepare('SELECT * FROM brands ORDER BY sort, id').all().find((x) => brandAliases(x).some((a) => nameKey(a) === nameKey(s)))) ||
+    onlyOne(nameKey(s) ? db.prepare('SELECT * FROM brands ORDER BY sort, id').all().filter((x) => [x.name, ...brandAliases(x)].some((a) => nameKey(a) === nameKey(s))) : []) ||
     null;
   // A workspace outside a limited agent's own is not found by its calls (projectscope.js).
   return b && brandInView(b.id) ? b : null;
 }
+
+const onlyOne = (rows) => (rows.length === 1 ? rows[0] : null);
 
 // Words only, so "H&C Trading", "h-and-c-trading" and "hc-trading" are the same name.
 export const nameKey = (s) => String(s ?? '').toLowerCase().replace(/&|\band\b/g, ' ').replace(/[^a-z0-9]/g, '');
@@ -1026,6 +1030,8 @@ export function tagSet(db, { name, kind, rename_to, merge_into, aliases, icon, c
     let tag = findTag(db, name);
     if (!tag) {
       if (merge_into || rename_to) throw new Error(`No tag "${name}". tags_list shows the tags.`);
+      const known = findBrand(db, name);
+      if (known) throw new Error(`"${name}" is another name of ${known.name}, which is there already. Nothing was saved: use name "${known.name}".`);
       if (!kind) throw new Error('kind is needed to make a new tag: brand, work or ref.');
       tag = ensureTag(db, name, kind);
       if (Object.keys(look).length && tag.brand_id) for (const [col, v] of Object.entries(look)) db.prepare(`UPDATE brands SET ${col} = ? WHERE id = ?`).run(v, tag.brand_id);
@@ -1407,7 +1413,8 @@ export function listTasks(db, opts = {}) {
 
 // Just the ids of the tasks listTasks would list, newest first, from the indexes: for a caller that
 // only asks which tasks they are.
-export function taskIds(db, { tags = [], brand, project, status, query, typeId, snoozed, runs, ids, scope = scopeFor(db, viewer()), mine = null, limit = 200 } = {}) {
+// project: by slug or name; projectId: that one project, for a name several workspaces use ("Other").
+export function taskIds(db, { tags = [], brand, project, projectId, status, query, typeId, snoozed, runs, ids, scope = scopeFor(db, viewer()), mine = null, limit = 200 } = {}) {
   const where = [];
   const args = [];
   // scope: only what a member may see (people.js scopeFor); mine: only a person's own tasks.
@@ -1432,11 +1439,11 @@ export function taskIds(db, { tags = [], brand, project, status, query, typeId, 
   const q = query == null ? '' : String(query).trim();
   const short = [...q].length < SEARCH_PART;
   if (q && short && !isShortWord(q)) throw new Error(SEARCH_SHORT);
-  if (project) {
-    const p = findProject(db, project);
-    if (!p) return [];
+  if (project || projectId) {
+    const pid = projectId ?? findProject(db, project)?.id;
+    if (!pid) return [];
     where.push('t.id IN (SELECT task_id FROM task_projects WHERE project_id = ?)');
-    args.push(p.id);
+    args.push(pid);
   }
   // Each tag is a lookup of (task, tag) per task walked, not a list of every task with the tag to
   // read and sort.

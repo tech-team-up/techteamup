@@ -8,7 +8,7 @@ import { viewer } from './viewer.js';
 import { notTest } from './testview.js';
 import { brandAliases, brandTag, cleanTagName, findBrand, findTag, getMeta, mineSql, nameKey, setMeta, slugify } from './db.js';
 import { GROUP, listStrategies, unknownBrand } from './strategy.js';
-import { isGroupWord, nameList as namesFrom, projectAliases } from './lookup.js';
+import { isGroupWord, nameList as namesFrom, plainBrand, projectAliases, readBrand, recordedTag } from './lookup.js';
 import { appClock, formatter, localeDate } from './clock.js';
 import { inView } from './projectscope.js';
 
@@ -139,16 +139,24 @@ export function resolveProject(db, name, brandId) {
 }
 
 // Names in a tags list that are not brands or types of work name a project (agents still
-// pass clients, events and sites as tags). Returns { tags, project }.
+// pass clients, events and sites as tags). Returns { tags, project }. A brand's recorded names are
+// the brand; its address or company name is refused, never made into a project of that name.
 export function splitTagNames(db, names) {
   const tags = [];
   let project = null;
   for (const raw of names || []) {
     const n = cleanTagName(raw);
     if (!n) continue;
-    const t = findTag(db, n);
-    if (t && t.kind !== 'ref') tags.push(n);
-    else if (!project) project = n;
+    const own = findTag(db, n);
+    const isProject = !own && inView(findProject(db, n));
+    const t = own || (isProject ? null : recordedTag(db, n));
+    if (t && t.kind !== 'ref') {
+      tags.push(t.name);
+      continue;
+    }
+    const b = t || isProject ? null : plainBrand(db, n);
+    if (b) throw new Error(`"${n}" means the brand ${b.name}, so no project of that name was made. Nothing was saved: use "${b.name}" in the tags, and project for a project in it (projects_list).`);
+    if (!project) project = n;
   }
   return { tags, project };
 }
@@ -212,6 +220,7 @@ export function ukMs(date, time = '00:00') {
 
 export function projectDate(db, { project, brand, date, time, label, remove = false }) {
   const b = brand ? findBrand(db, brand) : null;
+  if (brand && !b) throw unknownBrand(db, brand);
   const p = findProject(db, project, b?.id || null);
   if (!p) throw new Error(`No project "${project}". projects_list shows them.`);
   if (!isDate(date)) throw new Error(`date must be YYYY-MM-DD (${appClock.label} date), not "${date}".`);
@@ -370,7 +379,7 @@ export function projectInfo(db, id) {
 // brand "group" (or "all") is every business, the same word strategy_get takes.
 export function listProjects(db, { brand, include_finished = false } = {}) {
   if (isGroupWord(brand)) brand = null;
-  const b = brand ? findBrand(db, brand) : null;
+  const b = brand ? readBrand(db, brand) : null;
   if (brand && !b) throw unknownBrand(db, brand);
   return db
     .prepare(`SELECT p.id FROM projects p JOIN brands b ON b.id = p.brand_id WHERE (? IS NULL OR p.brand_id = ?) AND (? OR p.status != 'finished') AND p.archived_at IS NULL AND b.archived_at IS NULL ORDER BY b.sort, p.name = '${OTHER}', p.name COLLATE NOCASE`)

@@ -12,7 +12,7 @@
 import { findBrand, getTask, slugify } from './db.js';
 import { findProject } from './projects.js';
 import { projectInView } from './projectscope.js';
-import { closestNames, lookupProject } from './lookup.js';
+import { brandInstead, closestNames, lookupProject, readBrand } from './lookup.js';
 import { routineHref } from './links.js';
 import { names } from './names.js';
 import { appClock, formatter } from './clock.js';
@@ -917,9 +917,9 @@ const toolStep = (s, c = null) => ({
 
 // The project a tool call names, in the workspace it names (brand) when it names one. A name that
 // open projects in two workspaces share is refused without the workspace, never guessed. read: any
-// name that plainly means one project will do (lookupProject).
+// name that plainly means one project or workspace will do (lookup.js).
 function toolProject(db, name, brand, { read = false } = {}) {
-  const b = brand ? findBrand(db, brand) : null;
+  const b = brand ? (read ? readBrand : findBrand)(db, brand) : null;
   if (brand && !b) throw new Error(`No workspace called "${brand}".`);
   if (!b) {
     const same = db.prepare("SELECT p.brand_id, b.name FROM projects p JOIN brands b ON b.id = p.brand_id WHERE p.name = ? COLLATE NOCASE AND p.status != 'finished' ORDER BY b.sort, b.id").all(cleanText(name, 200)).filter(projectInView);
@@ -933,6 +933,11 @@ function toolProject(db, name, brand, { read = false } = {}) {
 // exists before making one, so it answers none, with the closest names.
 const readProject = (db, s, brand) => toolProject(db, s, brand, { read: true });
 const noProject = (db, s) => {
+  const b = brandInstead(db, s);
+  if (b) {
+    const own = db.prepare("SELECT name FROM projects WHERE brand_id = ? AND status != 'finished' AND archived_at IS NULL AND name != 'Other' ORDER BY name").all(b.id).map((r) => r.name);
+    return new Error(`"${s}" is the brand ${b.name}, not a project. ${own.length ? `Its projects: ${own.join(', ')}.` : 'It has no projects yet.'}`);
+  }
   const near = closestNames(db.prepare("SELECT name FROM projects WHERE status != 'finished' AND name != 'Other'").all().map((r) => r.name), s);
   return new Error(`No project called "${s}".${near.length ? ` Closest names: ${near.join(', ')}.` : ''} projects_list shows them all.`);
 };

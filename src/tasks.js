@@ -10,7 +10,7 @@ import { APP_AUTHOR, isSessionGone, isUnreachable } from './agents/shared.js';
 import { addTags, brandTag, cleanTagName, defaultBrand, findBrand, findTag, genericName, getMeta, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, setMeta, STATUS_LABELS, taskOptions } from './db.js';
 import { isSnoozed, snoozeEnd, SNOOZABLE } from './snooze.js';
 import { HOLD_KEEP, HOLD_OPTIONS, asksToPause, holdAsked, holdCheckAt, isPaused, parseUntil, pauseLabel, pauseNote, ukWhen } from './pause.js';
-import { fileInto, fileTask, fileType, otherProject, projectOf, resolveProject, splitTagNames } from './projects.js';
+import { fileInto, fileTask, fileType, findProject, otherProject, projectOf, resolveProject, splitTagNames } from './projects.js';
 import { argsFromPreview, describeCall, groupKey } from '../public/describe.js';
 import { liveHosts, liveSocket } from '../public/livetype.js';
 import { alertText } from './telegram.js';
@@ -21,7 +21,7 @@ import { queuedParts, readableResult, readResult, runInput, steerText } from './
 import { attentionOf, cronJobState, isCutOff, MISSED, missedOneShot, span, workerLine } from './workers.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, NOT_PROCESSED, PART_RAN, runFailure } from './ratelimit.js';
 import { createSlots, isRoutineKey, priorityOf as taskPriority, PRIORITIES, PRIORITY_LABELS } from './slots.js';
-import { nameList } from './lookup.js';
+import { nameList, recordedTag } from './lookup.js';
 import { forStaff, strategiesFor, strategyBlock, strategyRule, unknownBrand } from './strategy.js';
 import { listFeedback, markReviewed, openDecision, recordAnswer, recordAsked, recordSettled, recordSuperseded } from './feedback.js';
 import { VOICE_PENDING } from './files.js';
@@ -1849,7 +1849,9 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     // Names that aren't brands or types of work name the project (clients, events and sites were tags once).
     const split = splitTagNames(db, tagArg(tags));
     const wanted = split.tags;
-    const projectName = (genericName(project, b.name) ? '' : String(project || '').trim()) || split.project || '';
+    // Its own brand's name, however written, says no project.
+    const ownName = !!project && !findProject(db, project) && recordedTag(db, project)?.brand_id === b.id;
+    const projectName = (ownName || genericName(project, b.name) ? '' : String(project || '').trim()) || split.project || '';
     if (wanted.length > 12) throw new Error('At most 12 tags: the brand, 1-2 types of work and any client, event or site.');
     // Over-long titles are trimmed; the full text goes to the top of the brief.
     const short = full.length > TITLE_MAX ? `${full.slice(0, TITLE_MAX - 1).trimEnd()}…` : full;
@@ -2192,7 +2194,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // update is written, so the refusal can truthfully say nothing landed.
   function checkHomeBrand(task, remove) {
     for (const n of tagArg(remove)) {
-      const t = findTag(db, n);
+      const t = recordedTag(db, n);
       if (t && t.brand_id === task.brand_id) {
         throw new Error(`${t.name} is this task's home brand (its ref ${task.ref} uses it), so it can't be removed. ${HOME_BRAND_RULE} Nothing in this update was applied: send it again without ${t.name} in remove_tags.`);
       }
@@ -2220,7 +2222,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     db.transaction(() => {
       const gone = [];
       for (const n of minus) {
-        const t = findTag(db, n);
+        const t = recordedTag(db, n);
         if (!t) continue;
         gone.push(t);
       }
@@ -2243,6 +2245,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (isChat(task) && processIdOfChat(task)) throw new Error(`${task.ref} is the chat for the process "${String(task.title).replace(/ \(process chat\)$/, '')}", not a task, so it has no status. Change the process with process_set and file work as tasks with task_create.`);
     if (isChat(task)) throw new Error(`${task.ref} is ${task.task_type_id ? `the chat for the routine "${task.type_name}"` : task.project ? `the chat for the project "${task.project.name}"` : 'a workspace chat (or the Group chat)'}, not a task, so it has no status. Keep the project current with project_set and project_date, and file work as tasks with task_create(project=...).`);
     checkHomeBrand(task, args.remove_tags);
+    splitTagNames(db, tagArg(args.add_tags)); // a refused name is refused before anything is written
     // Owner, worker and watchers change on their own; the rest of the update carries on.
     const peopleArgs = ['owner', 'worker', 'add_watchers', 'remove_watchers'].filter((k) => args[k] != null && args[k] !== '' && !(Array.isArray(args[k]) && !args[k].length));
     if (peopleArgs.length) {

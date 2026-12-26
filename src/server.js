@@ -15,7 +15,7 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { brandTags, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { brandTag, brandTags, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { createRepeats, repeatBlock } from './repeats.js';
@@ -67,6 +67,7 @@ import { deletedTaskPage, putAwayPage } from './manageviews.js';
 import { hasStaffOverview, staffOverview } from './staffoverview.js';
 import { answerWho, askFirst, chosenAssistant, giveAssistant, whoCards, whoHref, whoPage } from './whosees.js';
 import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenProject } from './projects.js';
+import { plainBrand } from './lookup.js';
 import { getStrategy } from './strategy.js';
 import { getProcess, processAreas, processHref, processIdOfChat, processMap, processOnProject, projectProcesses, setAgentNames } from './processes.js';
 import { mcpHandler } from './mcp.js';
@@ -634,7 +635,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   const activeTags = (raw) => {
     const out = [];
     for (const s of String(raw || '').split(',')) {
-      const t = s.trim() && findTag(db, s);
+      const b = s.trim() && !findTag(db, s) && plainBrand(db, s);
+      const t = b ? brandTag(db, b.id) : s.trim() && findTag(db, s);
       if (t && knowsTag(t) && !out.some((x) => x.id === t.id)) out.push(t);
     }
     return out;
