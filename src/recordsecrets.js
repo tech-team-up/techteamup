@@ -27,10 +27,11 @@ const isCard = (s) => {
 const real = (keys) => keys.filter((k) => k.length >= 6 && !HIDDEN.includes(k));
 
 // Every one in it, taken out. keys: the ones the app holds, so theirs go wherever they turn up.
-export function hide(text, keys = []) {
+// plain: a value that is only code saying where one is kept, or that there is none, which may stay.
+export function hide(text, keys = [], { plain = null } = {}) {
   let s = String(text ?? '');
   for (const k of real(keys)) s = s.split(k).join(HIDDEN);
-  s = s.replace(ANY, (m, name, q, quoted) => (q && !quoted ? m : `${name}${q || ''}${HIDDEN}${q || ''}`)).replace(SAID, `$1${HIDDEN}`);
+  s = s.replace(ANY, (m, name, q, quoted, bare) => ((q && !quoted) || plain?.test(quoted ?? bare ?? '') ? m : `${name}${q || ''}${HIDDEN}${q || ''}`)).replace(SAID, `$1${HIDDEN}`);
   for (const re of LOOKS) s = s.replace(re, HIDDEN);
   return s.replace(CARD, (m) => (isCard(m) ? HIDDEN : m));
 }

@@ -70,6 +70,7 @@ import { approveProject, getProjectBySlug, overview, projectReviewCount, reopenP
 import { getStrategy } from './strategy.js';
 import { FUNCTIONS, getProcess, processHref, processIdOfChat, processOnProject, projectProcesses, setAgentNames, systemsMap } from './processes.js';
 import { mcpHandler } from './mcp.js';
+import { shownCall } from './stepsecrets.js';
 import { groupSteps, grownTranscriptSoon, isInjected, refsIn, steerText, transcriptWorkSoon, unlookMade } from './timeline.js';
 import { AGENT_FILE_MAX, AGENT_TASK_MAX, BOX_CALLS_MAX, BOX_WRONG_MAX, handsOver as kindOfName, createFiles, filesFetcherOf, PDF_PAGES, unavailable, extractFiles, ownFolder, fileKey, otherFolderTask, uploadCapBytes, DEFAULT_MEMBER_UPLOAD_GB, loadSharp } from './files.js';
 import { Transform } from 'node:stream';
@@ -1216,6 +1217,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       at = Date.now();
       const who = auth.session(req) && person(db, req.user.id);
       ok = !!who && (taskId == null || canSee(db, who, getTaskById(db, taskId)));
+      // The page empties itself of what its person may no longer read, then goes to their own list.
+      if (!ok && taskId != null) res.write('data: {"type":"gone"}\n\n');
       if (!ok) res.end();
       return ok;
     };
@@ -2077,8 +2080,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       const part = partOf(req);
       res.set('Cache-Control', 'private, no-store');
       if (part === 'step') return res.json({ html: v.stepDetail(found.step, calls) });
-      if (part === 'input') return res.json({ text: JSON.stringify(found.call.args || {}, null, 2) });
-      return res.json({ text: found.call.result == null ? '' : String(found.call.result) });
+      if (part === 'input') return res.json({ text: shownCall(found.call).args || '{}' });
+      return res.json({ text: shownCall(found.call).result ?? '' });
     } catch (e) {
       res.status(502).json({ error: `Could not read it just now (${String(e.message).slice(0, 120)}). Close it and open it again to retry.` });
     }

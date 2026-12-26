@@ -99,6 +99,8 @@ for (const teams of [false, true]) {
     await until(() => /45000/.test(d.heard), 5000);
     await until(() => !b.open && !c.open && !list.open, 5000);
     for (const s of [b, c]) assert.doesNotMatch(s.heard, /45000/);
+    for (const s of [b, c]) assert.match(s.heard, /"type":"gone"/, 'the page is told to leave for their own list');
+    assert.doesNotMatch(d.heard, /"gone"/);
     assert.equal(d.open, true, 'whoever may still see it hears on');
   });
 }
