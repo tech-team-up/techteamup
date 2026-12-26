@@ -40,6 +40,10 @@ async function office(t) {
         const p = await fetch(base + path, { method: 'POST', redirect: 'manual', headers: { Cookie, Origin: base, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields) });
         return { status: p.status, text: await p.text() };
       },
+      act: async (path, body) => {
+        const p = await fetch(base + path, { method: 'POST', headers: { Cookie, Origin: base, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
+        return { ...(await p.json().catch(() => ({}))), status: p.status };
+      },
       listen: async (path) => {
         const ac = new AbortController();
         t.after(() => ac.abort());
@@ -189,4 +193,20 @@ test('answering one after another: everyone gets their own next task, never some
   assert.deepEqual(mine.refs.sort(), [refs['Ben’s first'], refs['Ben’s second']].sort());
   const hers = JSON.parse((await (await x.as('Olivia')).get('/queue')).text);
   assert.deepEqual(hers.refs, [refs['Olivia’s']]);
+});
+
+test('someone who may no longer open a task cannot undo a change to it either', async (t) => {
+  const x = await office(t);
+  const sc = x.brand('SC');
+  const ben = await x.add('Ben');
+  savePerson(x.db, ben, { access: { workspace: [String(sc)] }, agents: [1] });
+  const { ref } = await x.tasks.create({ brand: 'SC', title: 'Banners', brief: 'b', start: false, owner: 'Ben' });
+  const { act } = await x.as('Ben');
+  const gone = await act('/manage', { m: `task:${ref}`, do: 'delete' });
+  assert.ok(gone.undo);
+  x.db.prepare('UPDATE tasks SET owner_id = 1 WHERE ref = ?').run(ref);
+  savePerson(x.db, ben, { access: {} });
+  const undo = await act('/manage/undo', { id: gone.undo });
+  assert.ok(undo.status >= 400, JSON.stringify(undo));
+  assert.ok(getTask(x.db, ref).deleted_at);
 });
