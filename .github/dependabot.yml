@@ -30,6 +30,10 @@ updates:
       # 9.10 still list it but 9.10.2 took twice as long per sentence, and 9.1.1 only fixes newer cards.
       - dependency-name: nvidia-cudnn-cu12
         versions: [">9.1.0.70"]
+      # Pocket TTS 4.0.1, the newest, calls get_vocab_size as it starts; tokenizers 1.0 removed it (checked
+      # on 1.0.0 and 1.0.1), so Pocket would not load. Take this out once a Pocket release works with 1.x.
+      - dependency-name: tokenizers
+        versions: [">=1.0.0"]
   - package-ecosystem: pip
     directory: /transcribe
     schedule:
