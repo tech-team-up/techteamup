@@ -9,6 +9,7 @@
 // needs the person's login session, and the caller (server.js) gets that from the cookie alone.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { appClock, localeDate } from './clock.js';
 import { hide, hideIn, carriesLogin } from './recordsecrets.js';
 
 export const KINDS = {
@@ -57,6 +58,9 @@ CREATE TABLE IF NOT EXISTS gated_requests (
 CREATE INDEX IF NOT EXISTS gated_requests_task ON gated_requests(task_id, status);
 CREATE INDEX IF NOT EXISTS gated_requests_status ON gated_requests(status);
 CREATE INDEX IF NOT EXISTS gated_requests_action ON gated_requests(system_id, action);
+-- Who or what a request is about (its supplier, customer or order), written one way, so another for the same is found.
+CREATE TABLE IF NOT EXISTS gated_about (request_id INTEGER NOT NULL, what TEXT NOT NULL, PRIMARY KEY (request_id, what)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS gated_about_what ON gated_about(what);
 CREATE TABLE IF NOT EXISTS gated_permits (
   id INTEGER PRIMARY KEY,
   system_id INTEGER NOT NULL,
@@ -124,21 +128,41 @@ export function toPence(v) {
   return m ? Number(m[1]) * 100 + Number((m[2] || '').padEnd(2, '0')) : null;
 }
 
+// A name written one way: "Hollis Freight", " HOLLIS freight Ltd." and "hollis-freight" are the same supplier.
+const FIRM = /^(ltd|limited|plc|llp|llc|inc|co|company|corp|gmbh)$/;
+export function plainName(v) {
+  const words = String(v).normalize('NFKD').toLowerCase().replace(/[\p{C}\p{DI}\p{M}]/gu, '').replace(/&/g, ' and ').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  while (words.length > 1 && FIRM.test(words.at(-1))) words.pop();
+  return words.join('') || String(v).trim();
+}
+const goodPath = (p) => typeof p === 'string' && /^\/(?!\/)/.test(p) && !/[?#\\]|\.\./.test(p);
+const fill = (path, details) => path.replace(/\{(\w+)\}/g, (_, f) => encodeURIComponent(String(details[f])).replace(/\./g, '%2E'));
+
 // What an owner wrote about a system's actions. fields = every detail the action takes, all shown to
 // the approver; anything else the assistant sends is refused, so nothing is done that wasn't on screen.
+// about = the fields that say which order, supplier or customer it is (every text one when it isn't said).
+// check = where the record itself can be read, and which parts of it the approver is shown.
 export function checkActions(actions) {
   const out = {};
   for (const [name, a] of Object.entries(actions || {})) {
     if (!/^[a-z][a-z0-9_]{0,40}$/.test(name)) throw refuse(`"${name}" isn't a name for an action.`, 400);
     if (!KINDS[a?.kind]) throw refuse(`${name}: kind must be one of ${Object.keys(KINDS).join(', ')}.`, 400);
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(a.method)) throw refuse(`${name}: method must be POST, PUT, PATCH or DELETE.`, 400);
-    if (!/^\/(?!\/)/.test(a.path || '') || /[?#\\]|\.\./.test(a.path)) throw refuse(`${name}: path must start with one / and stay on the system.`, 400);
+    if (!goodPath(a.path)) throw refuse(`${name}: path must start with one / and stay on the system.`, 400);
     const fields = a.fields || {};
     for (const [f, t] of Object.entries(fields)) if (!['text', 'number', 'money'].includes(t)) throw refuse(`${name}: ${f} must be text, number or money.`, 400);
     for (const [, f] of a.path.matchAll(/\{(\w+)\}/g)) if (!fields[f]) throw refuse(`${name}: ${f} is in the path but not in its fields.`, 400);
     if (a.amount && !fields[a.amount]) throw refuse(`${name}: the amount must be one of its fields.`, 400);
     if (a.kind === 'payment' && !a.amount) throw refuse(`${name}: a payment must say which field is the amount.`, 400);
-    out[name] = { kind: a.kind, label: String(a.label || name), method: a.method, path: a.path, fields, ...(a.amount ? { amount: a.amount } : {}) };
+    if (a.about !== undefined && !(Array.isArray(a.about) && a.about.length && a.about.every((f) => Object.hasOwn(fields, f) && f !== a.amount))) throw refuse(`${name}: about must list the fields that say which order, supplier or customer it is.`, 400);
+    if (a.check !== undefined) {
+      if (!goodPath(a.check?.path)) throw refuse(`${name}: the check's path must start with one / and stay on the system.`, 400);
+      for (const [, f] of a.check.path.matchAll(/\{(\w+)\}/g)) if (!fields[f]) throw refuse(`${name}: ${f} is in the check's path but not in its fields.`, 400);
+      const show = Object.entries(a.check.show || {});
+      if (!show.length) throw refuse(`${name}: the check must say what to show.`, 400);
+      for (const [f, t] of show) if (!/^[\w-]+(\.[\w-]+)*$/.test(f) || /(^|\.)(__proto__|prototype|constructor)(\.|$)/.test(f) || !['text', 'number', 'money'].includes(t)) throw refuse(`${name}: ${f} in the check must be text, number or money.`, 400);
+    }
+    out[name] = { kind: a.kind, label: String(a.label || name), method: a.method, path: a.path, fields, ...(a.amount ? { amount: a.amount } : {}), ...(a.about ? { about: a.about } : {}), ...(a.check ? { check: { path: a.check.path, show: a.check.show } } : {}) };
   }
   if (!Object.keys(out).length) throw refuse('Give at least one action.', 400);
   return out;
@@ -182,7 +206,18 @@ export function recordFile(db, file) {
 }
 
 export function createGate({ db, box, person, isOwner, secondStep, send = fetch, ship = null, now = Date.now, log = console }) {
+  const older = !db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'gated_about'").get();
   db.exec(GATED_SCHEMA);
+  // record = what the outside record said when it was asked, seen = what it said when last read.
+  for (const c of ['record', 'seen']) if (!db.prepare("SELECT 1 FROM pragma_table_info('gated_requests') WHERE name = ?").get(c)) db.exec(`ALTER TABLE gated_requests ADD COLUMN ${c} TEXT`);
+  const actionOf = (r) => JSON.parse(db.prepare('SELECT actions FROM gated_systems WHERE id = ?').get(r.system_id)?.actions || '{}')[r.action] || null;
+  function keepAbout(r, a) {
+    const { details } = JSON.parse(r.detail);
+    // A page's own words change each time; the site is what it is about.
+    const f = r.kind === 'web' ? ['site'] : a?.about || Object.keys(details).filter((k) => typeof details[k] === 'string');
+    for (const k of f) if (details[k] != null) db.prepare('INSERT OR IGNORE INTO gated_about VALUES (?, ?)').run(r.id, plainName(details[k]));
+  }
+  if (older) db.transaction(() => db.prepare('SELECT * FROM gated_requests').all().forEach((r) => keepAbout(r, actionOf(r))))();
   // Cut off while acting: it may or may not have happened. Never tried again by itself.
   for (const r of db.prepare("SELECT * FROM gated_requests WHERE status = 'doing'").all()) finish(r, 'unknown', 'The app stopped while this was being done. Check the system itself before asking again.');
 
@@ -223,7 +258,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   }
   function finish(r, status, answer) {
     const outcome = hide(answer, keys()).slice(0, 2000);
-    db.prepare('UPDATE gated_requests SET status = ?, outcome = ? WHERE id = ?').run(status, outcome, r.id);
+    db.prepare('UPDATE gated_requests SET status = ?, outcome = ?, answered_at = COALESCE(answered_at, ?) WHERE id = ?').run(status, outcome, now(), r.id);
     write({ event: status, request: r.id, task: r.task_id, hash: r.hash, by: r.answered_by, outcome });
   }
   const owner = (user, session) => {
@@ -399,14 +434,80 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     const open = db.prepare("SELECT * FROM gated_requests WHERE task_id = ? AND hash = ? AND status = 'waiting'").get(taskId, hash);
     if (open) return view(open);
     const id = Number(db.prepare('INSERT INTO gated_requests (task_id, system_id, kind, action, detail, hash, pence, asked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(taskId, s.id, a.kind, action, canonical(detail), hash, pence, now()).lastInsertRowid);
+    keepAbout(get(id), a);
     write({ event: 'asked', request: id, task: taskId, hash, ...detail });
     return view(get(id));
   }
+  // ---- others like it ----
+  const SAME = 'EXISTS (SELECT 1 FROM gated_about x JOIN gated_about y ON y.what = x.what WHERE x.request_id = @id AND y.request_id = q.id)';
+  // The earlier one that keeps this one waiting for a person, or null: one like it that is waiting, was turned down or
+  // was taken back. Without this, asking again a little under the limit would get past the person who was asked first.
+  // Like it = the same kind, for the same order, supplier or customer. On the same task one that was turned down or taken
+  // back counts whatever the new one names, and so does the same action when it names nothing.
+  // A later yes from a person settles it, for as much as they said yes to.
+  function earlier(r) {
+    const at = { id: r.id, kind: r.kind, task: r.task_id, system: r.system_id, action: r.action };
+    const same = `(${SAME} OR (q.system_id = @system AND q.action = @action AND NOT EXISTS (SELECT 1 FROM gated_about WHERE request_id = @id)))`;
+    const of = (what, status) => db.prepare(`SELECT q.*, ${same} same FROM gated_requests q WHERE q.id <> @id AND q.kind = @kind AND ${what} AND q.status IN (${status}) ORDER BY q.id DESC`).all(at);
+    const open = of(same, "'waiting'")[0];
+    if (open) return open;
+    const no = of(`(${same} OR q.task_id = @task)`, "'declined','replaced'");
+    if (!no.length) return null;
+    const said = of(`(${same} OR q.task_id = @task)`, "'done','unknown','doing','failed'").filter((q) => q.answered_by && (r.pence == null || q.pence >= r.pence));
+    return no.find((q) => !said.some((y) => (y.same || !q.same) && y.answered_at >= (q.answered_at ?? q.asked_at))) || null;
+  }
+  // For the approver only: what else went or is waiting to go to the same supplier, customer or order. Nothing is stopped by it.
+  const dayOf = (ms) => localeDate(ms, 'en-CA', { timeZone: appClock.zone });
+  function others(id, user) {
+    const r = get(id);
+    const past = earlier(r);
+    const all = db.prepare(`SELECT q.* FROM gated_requests q WHERE q.id <> @id AND q.asked_at > @from AND ${SAME} ORDER BY q.asked_at DESC, q.id DESC`).all({ id: r.id, from: now() - 7 * 86_400_000 });
+    const mine = all.filter((q) => mayKind(user, q.kind));
+    const sum = (l) => ({ n: l.length, pence: l.reduce((n, q) => n + (q.pence ?? 0), 0) });
+    const counts = mine.filter((q) => !['declined', 'replaced', 'failed'].includes(q.status));
+    const brief = (q) => ({ id: q.id, label: JSON.parse(q.detail).label, pence: q.pence, status: q.status, at: q.answered_at ?? q.asked_at, askedAt: q.asked_at });
+    return { earlier: past ? brief(past) : null, list: mine.map(brief), unseen: mine.length < all.length, today: sum(counts.filter((q) => dayOf(q.asked_at) === dayOf(now()))), week: sum(counts) };
+  }
+
+  // ---- the outside record ----
+  // What an owner listed from it, as it is now. Throws when the system gives no plain answer.
+  async function read(r, a, wait) {
+    const s = db.prepare('SELECT * FROM gated_systems WHERE id = ?').get(r.system_id);
+    const res = await send(s.base_url + fill(a.check.path, JSON.parse(r.detail).details), { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(wait), headers: { accept: 'application/json', ...box.open(s.secret) } });
+    if (res.status === 404 || res.status === 410) return canonical({ gone: true });
+    if (res.status !== 200) throw new Error(`answered ${res.status}`);
+    const j = JSON.parse(await res.text());
+    const held = keys();
+    return canonical({ facts: Object.fromEntries(Object.keys(a.check.show).map((f) => {
+      const v = f.split('.').reduce((x, k) => (x && typeof x === 'object' && Object.hasOwn(x, k) ? x[k] : null), j);
+      return [f, v == null || typeof v === 'number' ? v : hide(typeof v === 'object' ? canonical(v) : String(v), held)];
+    })) });
+  }
+  function keepSeen(r, text) {
+    const was = get(r.id).seen;
+    if (was === text) return;
+    db.prepare("UPDATE gated_requests SET record = COALESCE(record, ?), seen = ? WHERE id = ? AND status = 'waiting'").run(text, text, r.id);
+    if (was) write({ event: 'record changed', request: r.id, task: r.task_id, system: JSON.parse(r.detail).system, was: JSON.parse(was), now: JSON.parse(text) });
+  }
+  // Read when it is asked and when its page opens. False when it couldn't be: a yes then waits until it can.
+  async function look(id) {
+    const r = get(id);
+    const a = r?.status === 'waiting' ? actionOf(r) : null;
+    if (!a?.check) return true;
+    try {
+      keepSeen(r, await read(r, a, 8_000));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // Goes ahead only where an owner chose that, or under a written permission; otherwise it waits for a person.
   async function tryPermit(id) {
     const r = get(id);
     if (!r || r.status !== 'waiting') return null;
     const p = db.transaction(() => {
+      if (earlier(r)) return null;
       const chosen = choiceFor(r);
       const found = chosen || permitFor(r);
       if (!found || !db.prepare("UPDATE gated_requests SET status = 'doing', answered_at = ? WHERE id = ? AND status = 'waiting'").run(now(), r.id).changes) return null;
@@ -443,14 +544,30 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     write({ event: 'declined', request: r.id, task: r.task_id, hash: r.hash, by: user.id, name: person(user) });
     return view(get(r.id));
   }
-  async function approve({ id, user, session, hash }) {
-    const r = answerable(id, user, session, hash);
+  // What was shown must still be what would be done.
+  function asSetUp(r) {
     const s = db.prepare('SELECT * FROM gated_systems WHERE id = ?').get(r.system_id);
-    const { version } = JSON.parse(r.detail);
-    // What was shown must still be what would be done.
-    if (!s || s.off_at || s.version !== version || sha(canonical({ task: r.task_id, ...JSON.parse(r.detail) })) !== r.hash) {
-      finish(r, 'replaced', 'The system’s settings changed after this was asked.');
-      throw refuse('This system’s settings changed since it was asked. The assistant has to ask again.', 409);
+    if (s && !s.off_at && s.version === JSON.parse(r.detail).version && sha(canonical({ task: r.task_id, ...JSON.parse(r.detail) })) === r.hash) return;
+    finish(r, 'replaced', 'The system’s settings changed after this was asked.');
+    throw refuse('This system’s settings changed since it was asked. The assistant has to ask again.', 409);
+  }
+  async function approve({ id, user, session, hash, seen }) {
+    let r = answerable(id, user, session, hash);
+    asSetUp(r);
+    const a = actionOf(r);
+    if (a?.check) {
+      const where = JSON.parse(r.detail).system;
+      let text;
+      try {
+        text = await read(r, a, 30_000);
+      } catch {
+        throw refuse(`TechTeamUp couldn’t read this in ${where} just now, so nothing was done. Try again in a minute.`, 502);
+      }
+      keepSeen(r, text);
+      if (sha(text) !== seen) throw refuse(`This changed in ${where} since you opened it, so nothing was done. Check it again.`, 409);
+      // Reading takes a moment, so who may answer, and whether anyone has, is looked at again.
+      r = answerable(id, user, session, hash);
+      asSetUp(r);
     }
     // Said first and once: a second tap, another device or a retry finds it taken.
     if (!db.prepare("UPDATE gated_requests SET status = 'doing', answered_by = ?, answered_at = ? WHERE id = ? AND status = 'waiting'").run(user.id, now(), r.id).changes) throw refuse('This was already answered.', 409);
@@ -463,10 +580,9 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     const s = db.prepare('SELECT * FROM gated_systems WHERE id = ?').get(r.system_id);
     const { details } = JSON.parse(r.detail);
     const a = JSON.parse(s.actions)[r.action];
-    const path = a.path.replace(/\{(\w+)\}/g, (_, f) => encodeURIComponent(String(details[f])).replace(/\./g, '%2E'));
     let res;
     try {
-      res = await send(s.base_url + path, {
+      res = await send(s.base_url + fill(a.path, details), {
         method: a.method, redirect: 'manual', signal: AbortSignal.timeout(60_000),
         headers: { 'content-type': 'application/json', ...box.open(s.secret), 'idempotency-key': `ttu-${r.id}-${r.hash.slice(0, 24)}` },
         body: a.method === 'DELETE' ? undefined : JSON.stringify(details),
@@ -484,8 +600,9 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
 
   // Everything the approver sees and the assistant may read. The key is never in it.
   function view(r) {
+    const a = actionOf(r);
     const same = db.prepare("SELECT id, answered_at FROM gated_requests WHERE id <> ? AND system_id = ? AND action = ? AND status IN ('done','unknown','doing') AND json_extract(detail, '$.details') = json_extract(?, '$.details') ORDER BY id DESC LIMIT 1").get(r.id, r.system_id, r.action, r.detail);
-    return { id: r.id, taskId: r.task_id, kind: r.kind, hash: r.hash, pence: r.pence, status: r.status, ...JSON.parse(r.detail), askedAt: r.asked_at, answeredBy: r.answered_by, answeredAt: r.answered_at, fields: JSON.parse(db.prepare('SELECT actions FROM gated_systems WHERE id = ?').get(r.system_id)?.actions || '{}')[r.action]?.fields || {}, amountField: JSON.parse(db.prepare('SELECT actions FROM gated_systems WHERE id = ?').get(r.system_id)?.actions || '{}')[r.action]?.amount || null, permit: r.answered_by ? null : (db.prepare('SELECT permit_id FROM gated_permit_uses WHERE request_id = ?').get(r.id)?.permit_id ?? null), choice: r.answered_by ? null : (db.prepare('SELECT choice_id FROM gated_choice_uses WHERE request_id = ?').get(r.id)?.choice_id ?? null), outcome: r.outcome, doneBefore: same?.answered_at || null };
+    return { id: r.id, taskId: r.task_id, kind: r.kind, hash: r.hash, pence: r.pence, status: r.status, ...JSON.parse(r.detail), askedAt: r.asked_at, answeredBy: r.answered_by, answeredAt: r.answered_at, fields: a?.fields || {}, amountField: a?.amount || null, show: a?.check?.show || null, record: r.record ? JSON.parse(r.record) : null, now: r.seen ? JSON.parse(r.seen) : null, seen: r.seen ? sha(r.seen) : '', permit: r.answered_by ? null : (db.prepare('SELECT permit_id FROM gated_permit_uses WHERE request_id = ?').get(r.id)?.permit_id ?? null), choice: r.answered_by ? null : (db.prepare('SELECT choice_id FROM gated_choice_uses WHERE request_id = ?').get(r.id)?.choice_id ?? null), outcome: r.outcome, doneBefore: same?.answered_at || null };
   }
   const waiting = (taskId) => db.prepare("SELECT * FROM gated_requests WHERE task_id = ? AND status = 'waiting' ORDER BY id").all(taskId).map(view);
   const canAsk = (agent = 'main') => db.prepare('SELECT name, actions FROM gated_systems WHERE off_at IS NULL ORDER BY name').all().filter((s) => mineOf(agent, s.name)).map((s) => ({ system: owned.get(s.name)?.as || s.name, actions: Object.fromEntries(Object.entries(JSON.parse(s.actions)).map(([k, a]) => [k, { label: a.label, kind: a.kind, details: a.fields }])) }));
@@ -496,5 +613,5 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   const recent = (n = 50) => db.prepare('SELECT * FROM gated_log ORDER BY id DESC LIMIT ?').all(n);
   // Who may approve this one, so the right people are told.
   const mayApprove = (id, users) => users.filter((u) => !whyNot(u, get(id)));
-  return { builtIn, setChoice, choices, mayKind, record: write, mayApprove, everyWaiting, systems, systemOff, approvers, permits, endPermit, tryPermit, recent, canAsk, saveSystem, setApprover, whyNot: (user, id) => whyNot(user, get(id)), request, withdraw, approve, decline, waiting, view: (id) => view(get(id)), brokenAt, history: () => db.prepare('SELECT * FROM gated_log ORDER BY id').all() };
+  return { builtIn, look, others, setChoice, choices, mayKind, record: write, mayApprove, everyWaiting, systems, systemOff, approvers, permits, endPermit, tryPermit, recent, canAsk, saveSystem, setApprover, whyNot: (user, id) => whyNot(user, get(id)), request, withdraw, approve, decline, waiting, view: (id) => view(get(id)), brokenAt, history: () => db.prepare('SELECT * FROM gated_log ORDER BY id').all() };
 }
