@@ -8,6 +8,10 @@
 // Not for anything the owner sends (POSTs): abandoning one could leave its outcome unknown.
 export const POLL_MS = 15_000;
 
+// The page's own id for something it sends: sent again with the same one (no answer came back), the server
+// takes it once.
+export const sendId = () => (crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`).replace(/[^\w-]/g, '');
+
 // What the page shows never goes back to before something the owner did. Every answer
 // from the app carries X-TTU-Gen, "<boot>.<count>" (src/server.js): the answer to an owner's change
 // (a tap, a send) carries the count its change was made at, a read the count when it was asked. A

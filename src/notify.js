@@ -1,4 +1,5 @@
 import { isHidden } from './testview.js';
+import { cardKey } from './cards.js';
 import * as webpush from 'web-push';
 import { alertText, needsLine } from './telegram.js';
 import { mailBody } from './mail.js';
@@ -209,7 +210,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
     } catch {
       // no image
     }
-    return JSON.stringify({ title: task.title, body: plainText(line || (task.status === 'done' ? 'Done' : 'Needs you')).slice(0, 180), url: `/t/${task.ref}`, tag: task.ref, ...(image ? { image } : {}), actions: actionsFor(task), open });
+    return JSON.stringify({ title: task.title, body: plainText(line || (task.status === 'done' ? 'Done' : 'Needs you')).slice(0, 180), url: `/t/${task.ref}`, tag: task.ref, ...(image ? { image } : {}), actions: actionsFor(task), ...(task.status === 'review' ? { card: cardKey(task) } : {}), open });
   }
 
   // One push to one device. Returns whether it was delivered; an expired subscription is dropped.

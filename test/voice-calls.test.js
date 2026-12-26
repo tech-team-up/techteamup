@@ -227,6 +227,12 @@ test('on a call the owner can pause, resume, answer and approve tasks; each show
   const ask = await act({ kind: 'approve', to: 'SC-3' });
   assert.equal(ask.status, 409);
   assert.match(ask.error, /Approve New banner\? It becomes Done/);
+  // The result is replaced while the voice waits for the answer: that yes was to the first one.
+  await a.tasks.update('SC-3', { status: 'review', result: 'Banner taken down again', purpose: 'A banner', next_step: 'nothing' });
+  a.db.prepare('INSERT INTO call_lines (call_id, who, text, at) VALUES (?, ?, ?, ?)').run(call, 'owner', 'Yes', Date.now());
+  assert.equal((await act({ kind: 'approve', to: 'SC-3', confirmed: true })).status, 409);
+  assert.equal(getTask(a.db, 'SC-3').status, 'review');
+  a.db.prepare("DELETE FROM call_lines WHERE text = 'Yes'").run();
   a.db.prepare('INSERT INTO call_lines (call_id, who, text, at) VALUES (?, ?, ?, ?)').run(call, 'owner', 'Yes', Date.now() + 1);
   assert.equal((await act({ kind: 'approve', to: 'SC-3', confirmed: true })).status, 200);
   assert.equal(getTask(a.db, 'SC-3').status, 'done');

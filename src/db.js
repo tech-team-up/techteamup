@@ -1154,7 +1154,7 @@ SELECT t.*, CASE WHEN ${GLOBAL_HELD_SQL} THEN ${GLOBAL_HOLD_SINCE} END AS global
   (SELECT COUNT(*) FROM workers w WHERE w.task_id = t.id AND w.status = 'running' AND w.kind != 'cron_job' AND w.attention IS NOT NULL
     AND w.read_at > CAST(strftime('%s', 'now') AS INTEGER) * 1000 - ${READ_STALE_SQL_MS}) AS workers_attention,
   (COALESCE((SELECT SUM(r.cost) FROM runs r WHERE r.owner_kind = 'task' AND r.owner_id = t.id), 0) + COALESCE((SELECT SUM(r.cost) FROM runs r WHERE t.run_session IS NOT NULL AND r.root_id = t.run_session), 0)) AS used_cost,
-  qs.title AS q_title, qs.pos AS q_pos, qq.recommended AS q_rec, qq.answer AS q_answer,
+  qs.id AS q_set, qs.title AS q_title, qs.pos AS q_pos, qq.recommended AS q_rec, qq.answer AS q_answer,
   (SELECT COUNT(*) FROM questions x WHERE x.set_id = qs.id) AS q_total,
   ql.n AS q_last_n, ql.question AS q_last_q, ql.answer AS q_last_answer
 FROM tasks t JOIN brands b ON b.id = t.brand_id
@@ -1204,6 +1204,21 @@ export function statusCounts(db, tags = [], scope = scopeFor(db, viewer()), { do
   if (!done) return counts;
   const d = withScope(withAllTags('t.id', 'task', wanted.map((t) => t.id)), scope);
   counts.done += db.prepare(`SELECT COUNT(*) AS n FROM tasks t WHERE t.status = 'done' AND ${notTest()}${d ? ` AND ${d.sql}` : ''}`).get(...(d ? d.args : [])).n;
+  return counts;
+}
+
+// The counts for the person looking, on the Tasks tabs and the Overview alike: what waits on them, and what
+// waits on someone else under Waiting.
+export function countsForMe(db, tags = [], opts = {}) {
+  const me = viewer();
+  const counts = statusCounts(db, tags, undefined, opts);
+  if (!me) return counts;
+  const own = mineSql(db, me);
+  const sc = scopeFor(db, me);
+  const mine = statusCounts(db, tags, { sql: [sc?.sql, own.sql.replace(/^ AND /, '')].filter(Boolean).join(' AND '), args: [...(sc?.args || []), ...own.args] }, { done: false });
+  counts.waiting += counts.needs_you + counts.review - mine.needs_you - mine.review;
+  counts.needs_you = mine.needs_you;
+  counts.review = mine.review;
   return counts;
 }
 

@@ -6,6 +6,9 @@ import assert from 'node:assert/strict';
 import { setup } from './helpers.js';
 import { dashboardData, failedToday, findWorkspace, workspaceIdOfChat } from '../src/dashboard.js';
 import { overview } from '../src/projects.js';
+import { addPerson, setOwner } from '../src/auth.js';
+import { countsForMe } from '../src/db.js';
+import { withViewer } from '../src/viewer.js';
 
 const NOW = Date.parse('2026-12-01T14:00:00Z');
 
@@ -44,4 +47,26 @@ test('the Group adds up to the tiles; workspaces and chats are found by slug and
   assert.equal(workspaceIdOfChat({ ref: 'CHAT-0' }), 0);
   assert.equal(workspaceIdOfChat({ ref: `WCHAT-${efs.id}` }), efs.id);
   assert.equal(workspaceIdOfChat({ ref: 'CHAT-3' }), null);
+});
+
+test('with two people, "needs you" is what waits on the person looking, on the Overview, its cards and its projects', async () => {
+  const { db, tasks } = setup();
+  tasks.stop();
+  await setOwner(db, 'olivia@example.test', 'correct horse battery staple');
+  await addPerson(db, { email: 'priya@example.test', name: 'Priya', role: 'member', password: 'correct horse battery staple' });
+  const make = async (title, up, o = {}) => tasks.update((await tasks.create({ brand: 'SC', title, brief: 'b', start: false, ...o })).ref, { notify: false, ...up });
+  const ask = { status: 'needs_you', needs: 'Which?', options: ['A', 'B'] };
+  const review = { status: 'review', summary: 's', result: 'r', purpose: 'p' };
+  await make('Hers to answer', ask);
+  await make('Priya to answer', ask, { owner: 'Priya' });
+  await make('Priya to check', review, { owner: 'Priya' });
+  withViewer({ id: 1, role: 'admin' }, () => {
+    const d = dashboardData(db, { ov: overview(db) });
+    const tab = countsForMe(db);
+    assert.deepEqual([tab.needs_you, tab.review, tab.waiting], [1, 0, 2]);
+    const card = d.workspaces.find((w) => w.slug === 'sample-co');
+    for (const c of [d.counts, d.group.counts, card.counts]) assert.deepEqual([c.needs_you, c.review, c.waiting], [1, 0, 2]);
+    assert.equal(card.projects.reduce((n, p) => n + p.needs, 0), 1);
+    assert.equal(d.group.open, 3, 'all three are still open');
+  });
 });

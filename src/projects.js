@@ -3,8 +3,10 @@
 // belongs to one project; the assistant files them, writes each project's one-line state and
 // keeps its dates. Projects replaced the reference tags (one way to group, not two); brands and
 // types of work stay tags.
+import { projectCard } from './cards.js';
+import { viewer } from './viewer.js';
 import { notTest } from './testview.js';
-import { brandAliases, brandTag, cleanTagName, findBrand, findTag, getMeta, nameKey, setMeta, slugify } from './db.js';
+import { brandAliases, brandTag, cleanTagName, findBrand, findTag, getMeta, mineSql, nameKey, setMeta, slugify } from './db.js';
 import { GROUP, listStrategies, unknownBrand } from './strategy.js';
 import { isGroupWord, nameList as namesFrom, projectAliases } from './lookup.js';
 import { appClock, formatter, localeDate } from './clock.js';
@@ -327,7 +329,10 @@ export function projectSet(db, { name, brand, rename_to, merge_into, ongoing, en
 }
 
 // The owner's answers on a project ready for review.
-export function approveProject(db, id) {
+// card: what the page showed (cards.js). An approval of an older result, or after someone pressed Not finished, counts for nothing.
+export function approveProject(db, id, card = null) {
+  const p = db.prepare('SELECT status, result FROM projects WHERE id = ?').get(id);
+  if (p?.status !== 'review' || (card && card !== projectCard(p))) return;
   db.prepare("UPDATE projects SET status = 'finished', finished_at = ?, updated_at = ? WHERE id = ?").run(now(), now(), id);
 }
 export function reopenProject(db, id) {
@@ -381,7 +386,8 @@ export function overview(db, { nowMs = now(), line = [] } = {}) {
   const today = ukToday(nowMs);
   const projects = db.prepare('SELECT p.*, b.name AS brand_name, b.key AS brand_key, b.sort AS brand_sort, tg.slug AS brand_slug FROM projects p JOIN brands b ON b.id = p.brand_id LEFT JOIN tags tg ON tg.brand_id = b.id WHERE p.archived_at IS NULL AND b.archived_at IS NULL').all();
   const byId = new Map(projects.map((p) => [p.id, { ...p, open: 0, needs: 0, routines: 0, coming: [] }]));
-  for (const r of db.prepare(`SELECT x.project_id AS id, SUM(NOT ${SNOOZED}) AS open, SUM(t.status IN ('needs_you', 'review') AND NOT ${SNOOZED}) AS needs FROM task_projects x JOIN tasks t ON t.id = x.task_id WHERE t.status IN ${OPEN} AND ${notTest()} GROUP BY x.project_id`).all(nowMs, nowMs)) {
+  const mine = mineSql(db, viewer()); // "needs you" is what waits on the person looking, as on the Tasks tabs
+  for (const r of db.prepare(`SELECT x.project_id AS id, SUM(NOT ${SNOOZED}) AS open, SUM(t.status IN ('needs_you', 'review') AND NOT ${SNOOZED}${mine.sql}) AS needs FROM task_projects x JOIN tasks t ON t.id = x.task_id WHERE t.status IN ${OPEN} AND ${notTest()} GROUP BY x.project_id`).all(nowMs, nowMs, ...mine.args)) {
     const p = byId.get(r.id);
     if (p) Object.assign(p, { open: r.open, needs: r.needs || 0 });
   }

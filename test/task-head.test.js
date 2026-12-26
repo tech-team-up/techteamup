@@ -8,7 +8,7 @@ test('task header shows no working label or Working pill; the activity card is t
   const html = taskTop({ ...base, status: 'working' }, { running: true, options: [] });
   assert.doesNotMatch(html, /is on it/);
   assert.doesNotMatch(html, /class="pill s-working"/);
-  assert.match(html, /<div class="task-head" data-running>/);
+  assert.match(html, /<div class="task-head"[^>]* data-running>/);
 });
 
 test('task header still shows the status pill for other statuses', () => {

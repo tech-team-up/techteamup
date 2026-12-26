@@ -1,4 +1,5 @@
 import { signInRows, skillRows, waitingRows } from './gatedroutes.js';
+import { cardKey, projectCard } from './cards.js';
 import { addButton, addTaskRow, moreButton, sideWorkspace } from './manageviews.js';
 import { cookieName } from './cookies.js';
 import { workspaceIcon, workspaceColour } from './workspaces.js';
@@ -979,9 +980,9 @@ function answerForm(t, options, { reply = false } = {}) {
   const replyBtn = (q ? reply : reply || act) ? `<a class="btn secondary" href="/t/${esc(t.ref)}#reply" data-task="${esc(t.ref)}" data-reply>${q && !answers.length ? 'Type your answer' : 'Reply'}</a>` : '';
   // In question mode the form says which question it answers, so a tap on a screen that had not
   // caught up can never be taken as the answer to a later question.
-  const which = q ? `<input type="hidden" name="q" value="${esc(t.q_pos)}">` : '';
-  // tap: the server takes it only while that answer is still on the card.
-  return `<form class="answer${act ? ' decide' : ''}${q ? ' q' : ''}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}">${which}<input type="hidden" name="tap" value="1">${buttons}${replyBtn}</form>`;
+  const which = q ? whichQ(t) : '';
+  // tap: the server takes it only while that answer is still on the card, and the card is still this one.
+  return `<form class="answer${act ? ' decide' : ''}${q ? ' q' : ''}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}">${which}<input type="hidden" name="tap" value="1">${buttons}${replyBtn}${cardIn(t)}</form>`;
 }
 
 // The browser the assistant is working in, live: the owner can watch it and click, tap or type in it.
@@ -1012,6 +1013,10 @@ function grantsRow(t) {
 
 // Question mode: several decisions asked one at a time (the one on screen is the task's needs).
 const qMode = (t) => t.status === 'needs_you' && t.q_total > 0;
+// Which question a form is about: its number, and the set it is in (a second set starts at 1 again).
+const whichQ = (t) => `<input type="hidden" name="q" value="${esc(t.q_pos)}"><input type="hidden" name="qs" value="${esc(t.q_set)}">`;
+// Which card a form is on (cards.js).
+const cardIn = (t) => `<input type="hidden" name="card" value="${esc(cardKey(t))}">`;
 const same = (a, b) => String(a ?? '').replace(/\s+/g, ' ').trim().toLowerCase() === String(b ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 // While questions are open, whatever is typed in the message box answers the one on screen, so the
 // box says so (the page keeps it current as the questions move on).
@@ -1034,7 +1039,7 @@ const qSaved = (t, resolve) => (qMode(t) && t.q_last_n != null && t.q_last_answe
   ? `<div class="qsaved" id="qsaved-${esc(t.ref)}-${esc(t.q_last_n)}" role="status"><p class="qsaved-h">${I.check}<span>Saved as your answer to question ${esc(t.q_last_n)}</span></p><p class="qsaved-q">${esc(plainText(t.q_last_q || ''))}</p><div class="qsaved-a">${qAnswerBody(t.q_last_answer, resolve)}</div></div>`
   : '');
 const qNav = (t) => (qMode(t)
-  ? `<form class="qnav" method="post" action="/t/${esc(t.ref)}/question" data-ref="${esc(t.ref)}"><button class="btn link" name="move" value="back"${t.q_pos > 1 ? '' : ' disabled'}>${I.back}<span>Back</span></button><progress class="qbar" max="${t.q_total}" value="${t.q_pos}" aria-label="Question ${t.q_pos} of ${t.q_total}"></progress><button class="btn link" name="move" value="skip"><span>Skip</span></button></form>`
+  ? `<form class="qnav" method="post" action="/t/${esc(t.ref)}/question" data-ref="${esc(t.ref)}"><button class="btn link" name="move" value="back"${t.q_pos > 1 ? '' : ' disabled'}>${I.back}<span>Back</span></button><progress class="qbar" max="${t.q_total}" value="${t.q_pos}" aria-label="Question ${t.q_pos} of ${t.q_total}"></progress><button class="btn link" name="move" value="skip"><span>Skip</span></button>${whichQ(t)}</form>`
   : '');
 
 // Question mode on the task page: the answer box sits under the suggested answers (above Back/Skip), so
@@ -1043,7 +1048,7 @@ const qNav = (t) => (qMode(t)
 // the whole set is answered. While it shows, the panel lies over the conversation and
 // the conversation's own message box is put away (app.css).
 const qReply = (t, options = []) => (qMode(t)
-  ? `<form class="qreply" id="qreply-form-${esc(t.ref)}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}"><input type="hidden" name="q" value="${esc(t.q_pos)}"><label class="qreply-l" for="qreply-${esc(t.ref)}">${options.length ? 'Or type your own answer' : 'Type your answer'}</label><div class="attach-list" data-keep data-viewer-scope hidden></div><div class="qreply-row"><label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/t/${esc(t.ref)}/upload"></label><textarea id="qreply-${esc(t.ref)}" name="text" rows="1" placeholder="Your answer" aria-label="${esc(qBoxText(t))}"></textarea><button type="button" class="mic" aria-label="Record a voice note" title="Record a voice note">${I.mic}</button><button class="send" aria-label="Send answer">${I.send}</button></div><p class="warn qwarn" data-keep hidden></p></form>`
+  ? `<form class="qreply" id="qreply-form-${esc(t.ref)}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}">${whichQ(t)}<label class="qreply-l" for="qreply-${esc(t.ref)}">${options.length ? 'Or type your own answer' : 'Type your answer'}</label><div class="attach-list" data-keep data-viewer-scope hidden></div><div class="qreply-row"><label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/t/${esc(t.ref)}/upload"></label><textarea id="qreply-${esc(t.ref)}" name="text" rows="1" placeholder="Your answer" aria-label="${esc(qBoxText(t))}"></textarea><button type="button" class="mic" aria-label="Record a voice note" title="Record a voice note">${I.mic}</button><button class="send" aria-label="Send answer">${I.send}</button></div><p class="warn qwarn" data-keep hidden></p></form>`
   : '');
 
 // On the task page a long context shows its first lines, so the conversation stays in view;
@@ -1138,7 +1143,7 @@ export function chatEntries({ open = [], ended = [], done = [] } = {}, optionsOf
 // The owner's two answers: Approve (the task is Done) or Not done (opens the message box with
 // "Not done: " to say what is missing; sending it puts the task back to Working).
 const reviewForm = (t) =>
-  `<form class="answer approve" method="post" action="/t/${esc(t.ref)}/approve" data-ref="${esc(t.ref)}"><button class="btn primary" name="approve" value="1">${I.check}<span>Approve</span></button><a class="btn secondary" href="/t/${esc(t.ref)}#notdone" data-task="${esc(t.ref)}" data-reply data-notdone>Not done</a></form>`;
+  `<form class="answer approve" method="post" action="/t/${esc(t.ref)}/approve" data-ref="${esc(t.ref)}">${cardIn(t)}<button class="btn primary" name="approve" value="1">${I.check}<span>Approve</span></button><a class="btn secondary" href="/t/${esc(t.ref)}#notdone" data-task="${esc(t.ref)}" data-reply data-notdone>Not done</a></form>`;
 
 // Snooze: one button on anything waiting on the owner; once snoozed, the line saying until when and Unsnooze.
 const snoozeForm = (t) =>
@@ -1596,7 +1601,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${body ? `<details class="know k-waiting" open><summary><span class="know-line">${esc(what)}</span>${I.chevron}</summary><div class="know-full"><p>${richText(body, resolve)}</p><p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
   ${skillRows(t.skillDrafts)}`;
   }
-  return `<div class="task-head"${running ? ' data-running' : ''}>
+  return `<div class="task-head" data-card="${esc(cardKey(t))}"${running ? ' data-running' : ''}>
     <a class="back" href="${esc(back)}" aria-label="Back to Tasks">${I.back}</a>
     <nav class="crumb task-tags" aria-label="Tags">${mine ? changeablePills(t) : tagPills(pillsOf(t), { link: true })}${
       t.task_type_id ? `<a class="type-link" href="${esc(routineHref({ id: t.task_type_id, link_code: t.type_code, name: t.type_name }))}">${I.routines}<span>${esc(noRefs(t.type_name))}</span></a>` : ''
@@ -2615,7 +2620,7 @@ const agentLimit = (a) => (a.ruleLimited && !a.reach ? `<span class="agent-limit
 // People and access (admins): who can sign in, what each person sees and which agents they may use,
 // and who each workspace's new tasks go to.
 const ASSIGN_WORDS = { agent: 'An agent', person: 'A person', both: 'An agent or a person' };
-export function peoplePage({ teams = null, people, agents, brands, processes, functions, me, error = '', step = false, mailOn = false, sent = null }) {
+export function peoplePage({ markOf = () => '', teams = null, people, agents, brands, processes, functions, me, error = '', step = false, mailOn = false, sent = null }) {
   const sentTo = sent ? people.find((p) => p.id === sent) : null;
   const err = error ? `<div class="set-msg set-err" role="alert">${esc(error)}${step ? '<div class="set-acts"><a class="btn primary" href="/second-step?next=/admin/people">Confirm it’s me</a></div>' : ''}</div>` : sentTo ? `<p class="set-msg set-ok" role="status">Emailed ${esc(sentTo.email)} a link to set a new password.</p>` : '';
   const ownerP = people.find((p) => p.is_owner);
@@ -2629,7 +2634,7 @@ export function peoplePage({ teams = null, people, agents, brands, processes, fu
         <fieldset class="set-group"><legend>Agents they may use</legend><div class="ppl-checks">${agents.map((a) => `<label class="set-check"><input type="checkbox" name="agent" value="${a.id}"${p.agents.includes(a.id) ? ' checked' : ''}><span>${esc(a.name)}${agentLimit(a)}</span></label>`).join('')}</div></fieldset>
         <p class="set-note">They also see any task they own, work on or watch.</p>`;
     return `<section class="set-card" id="p${p.id}"><h2 class="sec-h">${esc(p.label)} <span class="ppl-email">${esc(p.email)}</span></h2>
-      <form method="post" action="/people/${p.id}" class="ppl-person">
+      <form method="post" action="/people/${p.id}" class="ppl-person">${markOf('person', p.id)}
         <div class="ppl-line"><label>Name<input name="name" value="${esc(p.name || p.label)}" maxlength="60"></label>${p.is_owner ? '<p class="set-note">Account owner, always an admin.</p>' : `<label>Role<select name="role"><option value="member"${p.role === 'member' ? ' selected' : ''}>Member</option><option value="admin"${p.role === 'admin' ? ' selected' : ''}>Admin</option></select></label>`}</div>
         ${sees}
         <div class="set-acts"><button class="btn primary">Save</button></div>
@@ -2979,12 +2984,12 @@ export function connectionsPage({ list, host = '', fit = {}, addons = [], system
 
 // What an agent reaches (people.js saveAgentAccess), held by the server for everything its key does.
 // The main agent holds the account key and reaches everything, so it has no such setting.
-function agentAccess(a, workspaces, members) {
+function agentAccess(a, workspaces, members, markOf) {
   const n = esc(a.name);
   const on = !!a.reach;
   // Everyone who may use an agent can, in effect, reach what it reaches: say where that is wider than their own.
   const wide = on ? members.filter((p) => p.agents.includes(a.id)).map((p) => ({ p, more: workspaces.filter((w) => a.reach.includes(w.id) && !(p.access?.workspace || []).includes(String(w.id))) })).filter((x) => x.more.length) : [];
-  return `<form method="post" action="/admin/agents/${a.id}/access" class="agent-access"><fieldset class="set-group"><legend>Workspaces ${n} reaches</legend>
+  return `<form method="post" action="/admin/agents/${a.id}/access" class="agent-access">${markOf('agentAccess', a.id)}<fieldset class="set-group"><legend>Workspaces ${n} reaches</legend>
       <label class="set-check"><input type="radio" name="on" value="0"${on ? '' : ' checked'}><span>Every workspace</span></label>
       <label class="set-check"><input type="radio" name="on" value="1"${on ? ' checked' : ''}><span>Only these</span></label>
       <div class="ppl-checks agent-ws">${workspaces.map((w) => `<label class="set-check"><input type="checkbox" name="workspace" value="${w.id}"${on && a.reach.includes(w.id) ? ' checked' : ''}><span>${esc(w.name)}</span></label>`).join('')}</div>
@@ -2999,7 +3004,7 @@ function agentAccess(a, workspaces, members) {
 // fresh: a key just replaced ({ kind: 'mcp' } shows the instruction open, { kind: 'urgent', key }).
 // kinds: the kinds of agent the app can work with ({ id, name }), for the main agent's switch and
 // Add an agent; selfJoin: the kind ids the app gives the workspace's tools itself (nothing to send).
-export function agentsPage({ uses = () => '', workspaces = [], agents, people, conns, join = '', keys = null, fresh = null, canAdd = false, kinds = [], selfJoin = [] }) {
+export function agentsPage({ markOf = () => '', uses = () => '', workspaces = [], agents, people, conns, join = '', keys = null, fresh = null, canAdd = false, kinds = [], selfJoin = [] }) {
   const several = agents.length > 1;
   const mainA = agents.find((a) => a.main) || agents[0];
   const kindName = (k) => kinds.find((x) => x.id === k)?.name || k || '';
@@ -3032,13 +3037,13 @@ export function agentsPage({ uses = () => '', workspaces = [], agents, people, c
     const switcher = a.main && kinds.length > 1 ? `<details class="svc-off agent-switch"><summary class="btn link">Use another kind of agent</summary><form method="post" action="/admin/agents/main/kind" class="agent-kind" data-confirm="Switch ${esc(a.name)} to another kind of agent? TechTeamUp restarts on it and this connection is cleared, so you connect the new one next. Open tasks carry on with the new agent from their notes."><label class="set-field">Which agent${kindSelect(a.kind)}</label><button class="btn secondary">Switch</button></form></details>` : '';
     const extra = state + controls + switcher;
     const members = people.filter((p) => p.role !== 'admin');
-    const access = (a.main ? '' : agentAccess(a, workspaces, members)) + uses(a);
-    const who = `<form method="post" action="/admin/agents/${a.id}/people" class="agent-people"><fieldset class="set-group"><legend>Who may use ${esc(a.name)}</legend>
+    const access = (a.main ? '' : agentAccess(a, workspaces, members, markOf)) + uses(a);
+    const who = `<form method="post" action="/admin/agents/${a.id}/people" class="agent-people">${markOf('agentPeople', a.id)}<fieldset class="set-group"><legend>Who may use ${esc(a.name)}</legend>
       <p class="set-note">Admins may use every agent.${a.main && a.private ? ` ${esc(a.name)} is private, so members can't be ticked here.` : members.length ? '' : ' There are no members yet: add people on the People tab.'}</p>
       ${members.length && !(a.main && a.private) ? `<div class="ppl-checks">${members.map((p) => `<label class="set-check"><input type="checkbox" name="person" value="${p.id}"${p.agents.includes(a.id) ? ' checked' : ''}><span>${esc(p.label)}${agentLimit(a)}</span></label>`).join('')}</div><div class="set-acts"><button class="btn secondary">Save</button></div>` : ''}
     </fieldset></form>`;
     // Its name, and the rules this install gives it with every run as well as the app's own.
-    const about = `<form method="post" action="/admin/agents/${a.id}/about" class="agent-about"><fieldset class="set-group"><legend>Name and rules</legend>
+    const about = `<form method="post" action="/admin/agents/${a.id}/about" class="agent-about">${markOf('agentAbout', a.id)}<fieldset class="set-group"><legend>Name and rules</legend>
       <label class="set-field">Name<input name="name" value="${esc(a.name)}" maxlength="40" required autocomplete="off"></label>
       <label class="set-field">Rules for every run<textarea name="rules" rows="5" maxlength="8000">${esc(a.rules || '')}</textarea><span class="set-note">Given to ${esc(a.name)} with every task and chat, after the app's own rules: your house rules, tools only you have, anything it should always know.</span></label>
       <div class="set-acts"><button class="btn secondary">Save</button></div>
@@ -3049,10 +3054,10 @@ export function agentsPage({ uses = () => '', workspaces = [], agents, people, c
 }
 
 // Who each workspace's new tasks go to, and its default owner and worker (moved from People).
-export function newTasksPage({ people, agents, brands, assign }) {
+export function newTasksPage({ markOf = () => '', people, agents, brands, assign }) {
   const ownerP = people.find((p) => p.is_owner);
   const workerSelect = (name, sel, blankLabel) => `<select name="${name}"><option value="">${esc(blankLabel)}</option><optgroup label="Agents">${agents.map((a) => `<option value="agent:${a.id}"${sel === `agent:${a.id}` ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup><optgroup label="People">${people.map((p) => `<option value="user:${p.id}"${sel === `user:${p.id}` ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}</optgroup></select>`;
-  const wsRow = (b) => `<form method="post" action="/people/workspaces/${b.id}" class="ppl-ws" id="w${b.id}"><b class="ppl-ws-n">${esc(b.name)}</b>
+  const wsRow = (b) => `<form method="post" action="/people/workspaces/${b.id}" class="ppl-ws" id="w${b.id}">${markOf('newTasks', b.id)}<b class="ppl-ws-n">${esc(b.name)}</b>
     <label>New tasks go to<select name="assign_to">${assign.map((a) => `<option value="${a}"${b.assign_to === a ? ' selected' : ''}>${ASSIGN_WORDS[a]}</option>`).join('')}</select></label>
     <label>Owner<select name="default_owner"><option value="">${esc(ownerP?.label || 'Account owner')}</option>${people.filter((p) => !p.is_owner).map((p) => personOption(p, b.default_owner_id)).join('')}</select></label>
     <label>Worker${workerSelect('default_worker', b.default_worker, `${(agents.find((a) => a.key === 'main') || agents[0])?.name || 'Main agent'}`)}</label>
@@ -3320,7 +3325,7 @@ export function projectColumn({ p, open = [], done = [], routines = [], processe
   const kind = projectKind(p, nowMs);
   const review =
     p.status === 'review'
-      ? `<div class="decide-box k-review"><section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Project ready for your review</span></p>${p.result ? `<div class="decide-sum">${richText(p.result)}</div>` : ''}</section><form class="answer approve" method="post" action="/projects/${esc(p.slug)}/approve"><button class="btn primary" name="approve" value="1">${I.check}<span>Approve</span></button><button class="btn secondary" name="reopen" value="1" formaction="/projects/${esc(p.slug)}/reopen">Not finished</button></form></div>`
+      ? `<div class="decide-box k-review"><section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Project ready for your review</span></p>${p.result ? `<div class="decide-sum">${richText(p.result)}</div>` : ''}</section><form class="answer approve" method="post" action="/projects/${esc(p.slug)}/approve"><input type="hidden" name="card" value="${esc(projectCard(p))}"><button class="btn primary" name="approve" value="1">${I.check}<span>Approve</span></button><button class="btn secondary" name="reopen" value="1" formaction="/projects/${esc(p.slug)}/reopen">Not finished</button></form></div>`
       : p.status === 'finished'
         ? `<form class="proj-fin" method="post" action="/projects/${esc(p.slug)}/reopen"><span>${I.done}Finished${p.finished_at ? ` ${esc(stamp(p.finished_at, { nowMs }))}` : ''}</span><button class="btn secondary">Reopen</button></form>`
         : '';

@@ -15,7 +15,7 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { brandTags, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { brandTags, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { createRepeats, repeatBlock } from './repeats.js';
@@ -93,6 +93,8 @@ import { PERIODS, tokenUsagePage } from './tokenviews.js';
 import { appStopping, isStopped, markStopping } from './bridge.js';
 import { createLabeller } from './labeller.js';
 import * as v from './views.js';
+import { cardKey } from './cards.js';
+import { markField, sameCard } from './samecard.js';
 import { appPages, appVersionOf, createRelay, forgetPerson, forgetSession, nativeDevices, registerDevice } from './nativeapp.js';
 import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
@@ -583,7 +585,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // (the routines, processes, usage, runs, settings, people) is an admin's. Staff have an Overview of
   // their own workspaces (staffoverview.js); people from outside the company don't.
   const MEMBER_ROUTES = [
-    ['GET', /^\/$/], ['GET', /^\/inbox$/], ['GET', /^\/live-list$/], ['GET', /^\/events$/], ['GET', /^\/api\/tab$/],
+    ['GET', /^\/$/], ['GET', /^\/inbox$/], ['GET', /^\/queue$/], ['GET', /^\/live-list$/], ['GET', /^\/events$/], ['GET', /^\/api\/tab$/],
     ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial|calls\/[^/]+|\d+\/calls\/[^/]+))?$/],
     ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status|private|open|repeat\/\d+\/\w+)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
     ['PUT', /^\/t\/[^/]+\/upload$/], ['DELETE', /^\/uploads\/[^/]+$/],
@@ -1026,20 +1028,6 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return f.needs ? 'needs_you' : f.working ? 'working' : f.waiting ? 'waiting' : 'needs_you';
   };
   const tabFor = (req, active) => (!v.INBOX_TABS.includes(String(req.query.tab)) && placeOfFilter(active) ? landTab(active) : tabOf(req));
-  // The Tasks tabs' counts for the person looking: what waits on them, and on someone else under Waiting.
-  function countsForMe(tags) {
-    const me = viewer();
-    const counts = statusCounts(db, tags);
-    if (me) {
-      const own = mineSql(db, me);
-      const sc = scopeFor(db, me);
-      const mineCounts = statusCounts(db, tags, { sql: [sc?.sql, own.sql.replace(/^ AND /, '')].filter(Boolean).join(' AND '), args: [...(sc?.args || []), ...own.args] }, { done: false });
-      counts.waiting += counts.needs_you + counts.review - mineCounts.needs_you - mineCounts.review;
-      counts.needs_you = mineCounts.needs_you;
-      counts.review = mineCounts.review;
-    }
-    return counts;
-  }
   // What the inbox shows, read once per change for every page that shows it: the pages differ only in
   // the tab open and the task selected (views.js inboxHtml, shared).
   function inbox(selected = '', active = [], tab = 'needs_you', opts) {
@@ -1057,7 +1045,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     // Waiting on someone else's answer or review: on the person's Waiting tab, not lost.
     const theirs = me ? ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, snoozed: false, mine: { ...me, not: true } })) : [];
     if (theirs.length) groups.waiting = [...theirs, ...(groups.waiting || [])];
-    const counts = countsForMe(tags);
+    const counts = countsForMe(db, tags);
     const placeOf = linePlaces();
     const going = runningTaskIds();
     const rowNow = (t) => nowOf(t, going);
@@ -1211,16 +1199,39 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     page(res, { title: "What's running", page: 'wide', active: 'usage', wide: v.runsPage(runsData(periodFrom(req))) });
   });
 
+  // A live stream is checked when it opens and then stays open for hours, so it is checked again as it
+  // goes: once after any change (someone taken out of a workspace, removed, signed out everywhere), and at
+  // least every few seconds while it has something to say. It ends the moment its person may no longer
+  // have it; the page asking again is refused like any other.
+  const STREAM_CHECK_MS = 2000;
+  const stillFor = (req, res, taskId = null) => {
+    if (!auth || !req.user) return () => true;
+    let gen = listGen;
+    let at = Date.now();
+    let ok = true;
+    return () => {
+      if (!ok) return false;
+      if (gen === listGen && Date.now() - at < STREAM_CHECK_MS) return true;
+      gen = listGen;
+      at = Date.now();
+      const who = auth.session(req) && person(db, req.user.id);
+      ok = !!who && (taskId == null || canSee(db, who, getTaskById(db, taskId)));
+      if (!ok) res.end();
+      return ok;
+    };
+  };
+
   // Every page listens here and refreshes its list and counts when anything changes.
   app.get('/events', (req, res) => {
+    const still = stillFor(req, res);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('data: {"type":"hello"}\n\n');
     const send = (msg) => {
-      if (LIST_QUIET.has(msg.type)) return;
+      if (LIST_QUIET.has(msg.type) || !still()) return;
       res.write(`data: ${JSON.stringify({ type: msg.type, ...(msg.jobs ? { jobs: msg.jobs } : {}) })}\n\n`);
     };
     tasks.hub.on('any', send);
-    const ping = setInterval(() => res.write('event: heartbeat\ndata: {}\n\n'), 20_000);
+    const ping = setInterval(() => still() && res.write('event: heartbeat\ndata: {}\n\n'), 20_000);
     res.on('error', (e) => serverError(req, e, 'sse'));
     req.on('close', () => {
       clearInterval(ping);
@@ -1450,7 +1461,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   };
   // The same figures as the Tasks tabs show them, for all their work and for each workspace.
   const staffFigures = (active = []) => {
-    const c = countsForMe(slugsOf(active));
+    const c = countsForMe(db, slugsOf(active));
     const f = openFigures(active);
     return { needs: c.needs_you + c.review, review: c.review, working: f.working, inLine: f.inLine, waiting: c.waiting, open: c.needs_you + c.review + f.working + c.waiting };
   };
@@ -1616,11 +1627,11 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   const projectAnswer = (fn) => (req, res) => {
     const row = getProjectBySlug(db, req.params.slug);
     if (!row) return missing(res, 'No such project.');
-    fn(db, row.id);
+    fn(db, row.id, cardOf(req));
     tasks.broadcast?.('projects');
     res.redirect(303, `/projects/${row.slug}`);
   };
-  app.post('/projects/:slug/approve', projectAnswer(approveProject));
+  app.post('/projects/:slug/approve', express.urlencoded({ extended: false, limit: '4kb' }), projectAnswer(approveProject));
   app.post('/projects/:slug/reopen', projectAnswer(reopenProject));
 
   // Managing things where they are seen (manage.js): the menu for one thing, a change, its Undo.
@@ -2109,7 +2120,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       if (out.type === 'event' && out.ev?.event === 'owner.steer') out = { ...out, ev: steer(out.ev) };
       return out;
     };
-    const send = (msg) => res.write(`data: ${JSON.stringify(withHtml(msg))}\n\n`);
+    const still = stillFor(req, res, task.id);
+    const send = (msg) => still() && res.write(`data: ${JSON.stringify(withHtml(msg))}\n\n`);
     // Filed or put into another task before this page was listening: it goes there now.
     if (task.ref.toUpperCase() !== String(req.params.ref).trim().toUpperCase()) send({ type: 'moved', ref: task.ref, title: task.title, other: true });
     const live = tasks.liveEvents(task.id);
@@ -2132,7 +2144,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         }
       : null;
     if (onAny) tasks.hub.on('any', onAny);
-    const ping = setInterval(() => res.write('event: heartbeat\ndata: {}\n\n'), 20_000);
+    const ping = setInterval(() => still() && res.write('event: heartbeat\ndata: {}\n\n'), 20_000);
     res.on('error', (e) => serverError(req, e, 'sse'));
     req.on('close', () => {
       clearInterval(ping);
@@ -2222,6 +2234,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     page(res, { title: refsToTitles(view.w.title, (ref) => taskTitleByRef(db, ref)), page: 'run', active: 'inbox', wide: v.workerPage(view) });
   });
 
+  // The card a page had up when something was pressed or written on it (cards.js); null from a page that doesn't say.
+  const cardOf = (req) => (typeof req.body?.card === 'string' ? req.body.card.slice(0, 40) : null);
   app.post('/t/:ref/message', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
     try {
@@ -2255,13 +2269,13 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       }
       // Held voice notes go later without a sender, so only the owner's are held.
       if (task && voiceSends && !asking && ownerIdOf(db, task) === (req.user?.id ?? ownerIdOf(db, task)) && voiceSends.holds(task.id, ids)) {
-        voiceSends.hold({ id: receipt || `srv-${crypto.randomUUID()}`, taskId: task.id, text: req.body.text, ids, device });
+        voiceSends.hold({ id: receipt || `srv-${crypto.randomUUID()}`, taskId: task.id, text: req.body.text, ids, device, card: cardOf(req) ?? cardKey(task) });
         tasks.markSeen(task.id);
         if (wantsJson) return res.json({ ref: task.ref, held: true, queue: queueFor(task.id) });
         return res.redirect(303, `/t/${task.ref}`);
       }
       const tap = req.body.tap === true || req.body.tap === 1 || req.body.tap === '1';
-      const r = await tasks.message(req.params.ref, req.body.text, { files: files ? await attachmentsFor(ids, { wait: !asking || beside }) : null, q: req.body.q ?? null, device, receipt, tap, ...(beside ? { aside: true, via: 'the message box' } : {}), user: req.user || null, bystander: !!task && !ownsOrAdmin(req, task) });
+      const r = await tasks.message(req.params.ref, req.body.text, { files: files ? await attachmentsFor(ids, { wait: !asking || beside }) : null, q: req.body.q ?? null, qs: req.body.qs ?? null, card: cardOf(req), device, receipt, tap, ...(beside ? { aside: true, via: 'the message box' } : {}), user: req.user || null, bystander: !!task && !ownsOrAdmin(req, task) });
       if (r.answered) console.log(`answer ${r.ref}${req.body.q != null ? ` q${req.body.q}` : ''}${r.repeat ? ' (repeat)' : ''} from ${device || 'unknown device'}: ${String(req.body.text || '').replace(/\s+/g, ' ').slice(0, 60)}`);
       const t = getTask(db, r.ref);
       if (t) tasks.markSeen(t.id);
@@ -2319,8 +2333,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // (questions, then work ready for review), plus where the given task now stands.
   app.get('/queue', (req, res) => {
     const tags = slugsOf(activeTags(req.query.tags));
-    const refs = ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, snoozed: false }).map((t) => t.ref));
-    const cur = req.query.cur ? getTask(db, String(req.query.cur)) : null;
+    const refs = ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, snoozed: false, ...(viewer() ? { mine: viewer() } : {}) }).map((t) => t.ref));
+    const asked = req.query.cur ? getTask(db, String(req.query.cur)) : null;
+    const cur = asked && canSee(db, viewer(), asked) ? asked : null;
     res.json({ refs, status: cur?.status || null, snoozed: isSnoozed(cur) || isPaused(cur) });
   });
 
@@ -2365,12 +2380,13 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
     if (!ownsOrAdmin(req, getTask(db, req.params.ref))) return refuse(req, res, 'Only its owner approves a task.');
     try {
-      const r = tasks.approve(req.params.ref);
+      const r = tasks.approve(req.params.ref, { card: cardOf(req) });
       if (wantsJson) return res.json(r);
       res.redirect(303, `/t/${r.ref}`);
     } catch (e) {
-      if (wantsJson) return res.status(400).json({ error: e.message });
-      res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
+      const code = e.status === 409 ? 409 : 400;
+      if (wantsJson) return res.status(code).json({ error: e.message });
+      res.status(code).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
 
@@ -2662,7 +2678,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
     if (!ownsOrAdmin(req, getTask(db, req.params.ref))) return refuse(req, res, 'Only its owner answers its questions.');
     try {
-      const r = await tasks.questionMove(req.params.ref, String(req.body.move || ''));
+      const r = await tasks.questionMove(req.params.ref, String(req.body.move || ''), { q: req.body.q, set: req.body.qs });
       console.log(`question ${req.params.ref} ${String(req.body.move || '')} from ${deviceName(req.headers['user-agent']) || 'unknown device'}`);
       const t = getTask(db, r.ref);
       if (t) tasks.markSeen(t.id);
@@ -3465,12 +3481,14 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   const peoplePage = (res, { error = '', step = false, added = null, sent = null } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
     const processes = db.prepare('SELECT id, name, function FROM processes WHERE parent_id IS NULL ORDER BY function, pos, name').all();
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ teams: viewer() && teamsOn(db) ? (p) => personTeams(db, p, viewer()) : null, people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, step, added, mailOn: !!mailer?.on, sent })) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ markOf, teams: viewer() && teamsOn(db) ? (p) => personTeams(db, p, viewer()) : null, people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, step, added, mailOn: !!mailer?.on, sent })) });
   };
   const newTasksPage = (res, { error = '' } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('new-tasks', v.newTasksPage({ people: listPeople(db), agents: listAgents(db), brands, assign: ASSIGN }), { error }) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('new-tasks', v.newTasksPage({ markOf, people: listPeople(db), agents: listAgents(db), brands, assign: ASSIGN }), { error }) });
   };
+  // What each card saved whole was drawn from, so an old page never saves over a newer change (samecard.js).
+  const markOf = (kind, id) => markField(db, kind, id);
   const adminOnly = (req, res) => (req.user && !isAdmin(req.user) ? refuse(req, res, 'Only an admin can open this.') : null);
   app.get('/people', (req, res) => adminOnly(req, res) || res.redirect(302, '/admin/people'));
   // Admin settings: one place with tabs. People keeps its old address as a redirect.
@@ -3593,6 +3611,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       } else {
         const old = teamRow(db, id);
         if (!old) throw Object.assign(new Error('That workspace has gone.'), { status: 404 });
+        sameCard(db, 'workspace', id, b.was, old.name);
         if (name !== old.name) tagSet(db, { name: old.name, rename_to: name });
       }
       saveTeam(db, id, { parent_id: b.parent_id || null, entry: b.entry, new_tasks: b.new_tasks, owner_view: b.owner_view, own_agent: picked ? giveAssistant(db, id, picked) : b.own_agent, share_up: b.share_up ? 1 : 0, share_down: b.share_down ? 1 : 0 }, req.user.id);
@@ -3603,7 +3622,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       if (!fresh) saveWorkspaceRule(db, id, { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: worker });
     }, { chosen: () => (picked ? id : null) });
     return `/admin/teams?team=${id}&saved=1#team`;
-  }, (b, e) => ({ sel: req.params.id === 'new' ? 'new' : Number(req.params.id), draft: { ...teamDraft(b), asks: e?.asksAssistant ? 'now' : b.agent != null } })));
+  }, (b, e) => ({ sel: req.params.id === 'new' ? 'new' : Number(req.params.id), ...(e?.moved ? {} : { draft: { ...teamDraft(b), asks: e?.asksAssistant ? 'now' : b.agent != null } }) })));
   // A workspace an assistant made: who sees it, and which assistant works on it (whosees.js).
   const whoScreen = (req, res, o = {}) => page(res, { title: 'Who should see it', page: 'wide', active: 'inbox', wide: whoPage(db, Number(req.params.id), o) });
   const whoOwner = (req, res) => {
@@ -3690,6 +3709,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const b = req.body || {};
       const id = Number(req.params.id);
+      if (person(db, id)) sameCard(db, 'person', id, b.was, `${person(db, id).label}’s card`);
       if ((b.role === 'admin' && person(db, id)?.role !== 'admin') || (b.standing === 'owner' && !companyOwner(db, id))) confirmed(req);
       if (teamsOn(db)) {
         ownersOnlyFor(req, id);
@@ -3746,6 +3766,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       if (Number(req.params.id) === req.user?.id) throw new Error('You cannot remove yourself.');
       ownersOnlyFor(req, Number(req.params.id));
       recordPerson(db, Number(req.params.id), 'was removed, and the tasks they led passed to the account owner', req.user?.id);
+      forgetPerson(db, relay, Number(req.params.id)); // their phone app's alerts stop too
       removePerson(db, Number(req.params.id));
       tasks.changed?.();
       res.redirect(303, '/admin/people');
@@ -3758,6 +3779,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     if (adminOnly(req, res)) return;
     try {
       const b = req.body || {};
+      sameCard(db, 'newTasks', req.params.id, b.was, `who ${workspaceRule(db, Number(req.params.id))?.name || 'this workspace'}’s new tasks go to`);
       saveWorkspaceRule(db, Number(req.params.id), { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: b.default_worker || '' });
       res.redirect(303, `/admin/new-tasks#w${Number(req.params.id)}`);
     } catch (e) {
@@ -3780,7 +3802,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     }
     return out;
   };
-  const agentsPage = (res, { error = '', ok = '', fresh = null } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', v.agentsPage({ uses: (a) => connectionsCard(db, viewer(), a, listConnections(db, a.id)), workspaces: db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all(), agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
+  // typed: rules someone wrote on a card that had changed, kept to copy.
+  const agentsPage = (res, { error = '', ok = '', fresh = null, typed = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', (typed ? `<section class="set-card"><h2 class="sec-h">What you typed</h2>${v.copyBox(typed, 'Your rules')}</section>` : '') + v.agentsPage({ markOf, uses: (a) => connectionsCard(db, viewer(), a, listConnections(db, a.id)), workspaces: db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all(), agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
   // An added agent's own join instruction, with its own key (shown the one time it is issued).
   const agentJoin = (key, kind) => joinInstruction({ baseUrl: names.baseUrl, token: key, joinHelp: joinHelpOf(kind) });
   // Add an agent: its name (and kind, when the app has adapters for more than one). It gets its own
@@ -4196,11 +4219,12 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   app.post('/admin/agents/:id/about', express.urlencoded({ extended: false }), (req, res) => {
     if (adminOnly(req, res)) return;
     try {
+      if (agentRow(req.params.id)) sameCard(db, 'agentAbout', req.params.id, req.body?.was, `${agentRow(req.params.id).name}’s name and rules`);
       const a = saveAgentAbout(db, req.params.id, { name: req.body?.name, rules: req.body?.rules });
       res.redirect(303, `/admin/agents?ok=${encodeURIComponent(`Saved ${a.name}'s name and rules.`)}`);
     } catch (e) {
       res.status(e.status || 400);
-      agentsPage(res, { error: e.message });
+      agentsPage(res, { error: e.message, typed: e.moved ? String(req.body?.rules || '') : '' });
     }
   });
   // The workspaces an added agent reaches (people.js saveAgentAccess).
@@ -4210,6 +4234,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const a = agentRow(req.params.id);
       if (!a) throw Object.assign(new Error('No such agent.'), { status: 404 });
+      sameCard(db, 'agentAccess', a.id, req.body?.was, `what ${a.name} reaches`);
       const on = String(req.body?.on || '') === '1';
       const saved = saveAgentAccess(db, a.id, { limited: on, workspaces: on ? list(req.body?.workspace) : [] });
       log.log?.(`agent ${a.id}: ${on ? `limited to workspaces ${[...agentWorkspaces(db, saved)].join(', ')}` : 'no longer limited'}`);
@@ -4224,6 +4249,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const a = agentRow(req.params.id);
       if (!a) throw Object.assign(new Error('No such agent.'), { status: 404 });
+      sameCard(db, 'agentPeople', a.id, req.body?.was, `who may use ${a.name}`);
       const chosen = new Set(list(req.body?.person).map(Number));
       db.transaction(() => {
         for (const p of listPeople(db).filter((x) => x.role !== 'admin')) {

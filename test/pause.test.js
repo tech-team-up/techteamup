@@ -216,6 +216,8 @@ test('delay times: quick choices at 8am UK, picker values read as UK time', () =
   assert.equal(new Date(parseUntil('2026-07-01T09:30', at)).toISOString(), '2026-07-01T08:30:00.000Z');
   assert.equal(parseUntil('', at), null);
   assert.equal(pauseLabel({ status: 'working', paused_at: at, paused_until: Date.parse('2026-10-26T08:00:00Z') }, at), 'Delayed until Mon 26 Oct 08:00');
+  // More than a year off, the day alone would read as this year's.
+  assert.equal(pauseLabel({ status: 'working', paused_at: at, paused_until: Date.parse('2028-01-04T08:00:00Z') }, at), 'Delayed until Tue 4 Jan 2028 08:00');
   assert.ok(asksToPause('Pause this'));
   assert.ok(asksToPause('hold off on the email till Monday'));
   assert.ok(asksToPause('Stop!'));

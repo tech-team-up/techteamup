@@ -128,11 +128,11 @@ export function publicUrgent(r, task = null) {
 const forOwner = (db, ownerId) => (ownerId == null ? { sql: '', args: [] } : { sql: ' AND COALESCE(t.owner_id, ?) = ?', args: [accountOwnerId(db), ownerId] });
 export const openUrgent = (db, at = Date.now(), ownerId = null) => {
   const f = forOwner(db, ownerId);
-  return db.prepare(`SELECT u.*, t.ref AS task_ref, t.title AS task_title FROM urgent_asks u LEFT JOIN tasks t ON t.id = u.task_id WHERE u.status = 'open' AND u.expires_at > ?${f.sql} ORDER BY u.expires_at, u.id`).all(at, ...f.args);
+  return db.prepare(`SELECT u.*, t.ref AS task_ref, t.title AS task_title FROM urgent_asks u LEFT JOIN tasks t ON t.id = u.task_id WHERE u.status = 'open' AND u.expires_at > ? AND t.deleted_at IS NULL${f.sql} ORDER BY u.expires_at, u.id`).all(at, ...f.args);
 };
 export const urgentCount = (db, at = Date.now(), ownerId = null) => {
   const f = forOwner(db, ownerId);
-  return db.prepare(`SELECT COUNT(*) AS n FROM urgent_asks u LEFT JOIN tasks t ON t.id = u.task_id WHERE u.status = 'open' AND u.expires_at > ?${f.sql}`).get(at, ...f.args).n;
+  return db.prepare(`SELECT COUNT(*) AS n FROM urgent_asks u LEFT JOIN tasks t ON t.id = u.task_id WHERE u.status = 'open' AND u.expires_at > ? AND t.deleted_at IS NULL${f.sql}`).get(at, ...f.args).n;
 };
 
 // notifier: { urgent(row), sweepSoon() }; deliver(task, text): the answer to the task's own session
@@ -197,6 +197,7 @@ export function createUrgent({ db, notifier = null, deliver = null, report = nul
       expireDue();
       throw Object.assign(new Error('Out of time.'), { status: 409 });
     }
+    if (r.task_id && db.prepare('SELECT deleted_at FROM tasks WHERE id = ?').get(r.task_id)?.deleted_at) throw Object.assign(new Error('No longer needed: its task was deleted.'), { status: 409 });
     const body = oneLine(text);
     if (!body) throw Object.assign(new Error(r.kind === 'code' ? 'Type the code.' : 'Pick an answer.'), { status: 400 });
     if (r.kind === 'confirm' && !parse(r.options).includes(body) && body !== CANT) throw Object.assign(new Error('Pick one of the answers.'), { status: 400 });
