@@ -61,6 +61,24 @@ for (const [how, stop] of [
   });
 }
 
+test('a start that fails after Mark as done leaves the task done', async (t) => {
+  const x = setup();
+  t.after(() => x.tasks.stop());
+  const real = x.adapter.startRun;
+  x.adapter.startRun = async () => {
+    x.adapter.startRun = real;
+    await tick(300);
+    throw new Error('the agent did not answer');
+  };
+  void x.tasks.create({ brand: 'SC', title: 'Order the banners', brief: 'Order them', notify: false }).catch(() => {});
+  await tick(80);
+  const { ref } = x.db.prepare('SELECT ref FROM tasks ORDER BY id DESC LIMIT 1').get();
+  x.tasks.finish(ref);
+  assert.equal(getTask(x.db, ref).status, 'done');
+  await tick(600);
+  assert.equal(getTask(x.db, ref).status, 'done', 'it does not come back asking for something');
+});
+
 test('Resume straight after such a Pause carries the work on', async (t) => {
   const x = setup();
   t.after(() => x.tasks.stop());

@@ -888,12 +888,19 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     } catch (e) {
       freeSlot?.();
       endRunKey(runKey?.token);
+      // It never reached the agent, so there is nothing to cut: the next turn is a new one.
+      if ((starting.get(task.id) || 0) <= (counted ? 1 : 0)) cutOnStart.delete(task.id);
       // The app stopping keeps it written down (start-up starts it again); anything else ends it.
       if (keep && !stopping.signal.aborted) db.prepare('UPDATE tasks SET turn_pending = NULL WHERE id = ?').run(task.id);
       if (!stopping.signal.aborted) db.prepare('UPDATE tasks SET run_sent = NULL WHERE id = ?').run(task.id);
       if (mine?.signal.aborted && !stopping.signal.aborted) {
         if (mine.signal.reason?.paused) throw pausedError(task);
         return null; // the owner's message goes instead
+      }
+      // Marked as done while it was on its way: it isn't wanted any more, so its failure is nobody's to act on.
+      if (kind !== 'pause' && !stopping.signal.aborted && getTaskById(db, task.id)?.status === 'done') {
+        log.log?.(`${task.ref} is Done: its ${kind} turn did not start (${e.message})`);
+        return null;
       }
       throw e;
     } finally {
