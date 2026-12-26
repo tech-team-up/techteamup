@@ -4,7 +4,9 @@ import { parentPort, workerData } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 import { tokenReport } from './tokens.js';
 import { applyInstall } from './install.js';
+import { nameThread } from './memprotect.js';
 
+nameThread('ttu-usage');
 const db = new Database(workerData.file, { readonly: true, fileMustExist: true });
 db.pragma('busy_timeout = 5000');
 parentPort.on('message', ({ id, opts, install }) => {

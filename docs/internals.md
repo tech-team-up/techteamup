@@ -674,6 +674,15 @@ echo Y > /sys/module/zswap/parameters/enabled
 
 and the same as `w /sys/module/zswap/parameters/...` lines in `/etc/tmpfiles.d/zswap.conf` so they survive a restart. The shrinker stays off because it writes pool pages back to the disk from inside reclaim, on whichever thread is reclaiming; with the pool limit (`max_pool_percent`, 20% of memory) larger than the swap file, nothing needs writing back.
 
+Programs that ask for huge pages (2 MB of memory in one piece: browsers, builds, emulators, some language runtimes) can hold the app up too. To make one, the kernel moves other programs' pages out of the way, and while a page is on the move every thread that touches it waits. With the kernel's default (`madvise` in `/sys/kernel/mm/transparent_hugepage/defrag`) the asking program does the moving itself, in batches, on its own priority. On a busy host a low-priority one is put off the processor halfway and the app waits until it runs again: `MemoryMin=` doesn't stop pages being moved, and it doesn't count as a memory stall. Traced on a shared host, a test program held a batch for 2.25 s, 2.24 s of it off the processor, and a garbage collection in a stand-in for the app took 2.17 s; the app itself froze for 1.0 s in the same second. In under two days, programs there had done this 609,000 times, nine in ten without getting the page. `defer` leaves it to the kernel's own thread (`kcompactd`), whose batches took 20 ms at most under the same load. In four alternating rounds, collections over 100 ms went from 25 (longest 0.9 s) to 1 (0.18 s). Once per machine, as root:
+
+```
+echo 'w /sys/kernel/mm/transparent_hugepage/defrag - - - - defer' > /etc/tmpfiles.d/hugepages.conf
+systemd-tmpfiles --create hugepages.conf
+```
+
+Programs still get huge pages, a little later. The app says at start-up when the setting is another one, and so does the installer. A freeze's record names this wait: `migration_entry_wait_on_locked` on the app's thread, or on one of its helper threads while the app's thread sleeps on a futex (src/stall.js: `other_threads` and `garbage_collection` in its detail, with `app_*_stall_ms`, the app's own share of the host's pressure). Tests: `test/stall-other-thread.test.js`.
+
 An out-of-memory killer that runs in user space (earlyoom, systemd-oomd) ignores `MemoryMin=` and picks by size and `oom_score`, so on a host whose memory fills up the app, often the biggest single program there, is killed first and keeps being killed as it restarts. The installed unit asks for the lowest OOM score it may (`OOMScoreAdjust=-900`, which a user manager holds at 100 against 200 for its other services), and the app names its own process `techteamup` (`memprotect.js`), so the killer can be told to leave it alone without sparing every node program. With earlyoom, once per machine, as root: add `techteamup.*` to the `--avoid` pattern in `/etc/default/earlyoom` and `systemctl restart earlyoom`. Test runs and other bursts that can fill the host belong in a scope with a memory cap of their own (`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 <command>`), so they can only ever kill themselves.
 
 ### Filing a task

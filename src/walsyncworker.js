@@ -28,7 +28,9 @@ import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 import { walBacklog } from './walsync.js';
+import { nameThread } from './memprotect.js';
 
+nameThread('ttu-walsync');
 const { file, syncMs, checkpointPages, durable = null } = workerData;
 const db = new Database(file, { fileMustExist: true });
 db.pragma('busy_timeout = 5000');

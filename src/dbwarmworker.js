@@ -5,7 +5,9 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 import { payloadSql } from './dbcache.js';
+import { nameThread } from './memprotect.js';
 
+nameThread('ttu-dbwarm');
 const db = new Database(workerData.file, { readonly: true, fileMustExist: true });
 db.pragma('busy_timeout = 5000');
 db.pragma('cache_size = -2000');

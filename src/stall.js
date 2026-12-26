@@ -16,9 +16,16 @@
 // watchdog thread (createWaitSampler) now reads the main thread's own kernel state while it is
 // held up: whether it was runnable (waiting for the CPU) or asleep, the system call it sat in, the
 // kernel's wait channel and, for a call on a file, which file. The freeze then says what it waited on.
+// A thread asleep on a futex waits for another thread of this same process (a garbage collection for its
+// helper threads, SQLite for a lock a worker holds), so its own state can't say why. The watchdog then
+// reads the app's other threads too, the record carries any garbage collection that ran, and the app's
+// own share of the host's pressure stands beside the host-wide figures, which another program's
+// shortage can fill on its own.
 import fs from 'node:fs';
 import path from 'node:path';
+import { PerformanceObserver } from 'node:perf_hooks';
 import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads';
+import { ownCgroup } from './memprotect.js';
 
 const THRESHOLD_MS = 1000;
 const EVERY_MS = 250;
@@ -63,6 +70,11 @@ export function readPressure(read = (f) => fs.readFileSync(f, 'utf8')) {
   return out;
 }
 
+// The same for this process's own control group (cgroup v2): what the app itself was stalled on, where
+// the host's figures count every program. Empty where there is none.
+const CGROUP = ownCgroup();
+export const readOwnPressure = (cg = CGROUP) => (cg ? readPressure((f) => fs.readFileSync(path.join('/sys/fs/cgroup', cg, `${path.basename(f)}.pressure`), 'utf8')) : {});
+
 const usage = () => {
   const r = process.resourceUsage();
   return { cpu: (r.userCPUTime + r.systemCPUTime) / 1000, majflt: r.majorPageFault, invol: r.involuntaryContextSwitches, vol: r.voluntaryContextSwitches };
@@ -73,13 +85,16 @@ const usage = () => {
 const SAMPLER = `
 const { workerData } = require('node:worker_threads');
 const fs = require('node:fs');
+const path = require('node:path');
 const { beat, stmt, port, tid, afterMs, everyMs, x64 } = workerData;
 const inStmt = stmt ? new Int32Array(stmt) : null;
-const base = '/proc/self/task/' + tid;
+const own = path.basename(fs.readlinkSync('/proc/thread-self'));
+try { fs.writeFileSync('/proc/thread-self/comm', 'ttu-stallwatch'); } catch {}
 const NAMES = { 0: 'read', 1: 'write', 2: 'open', 3: 'close', 4: 'stat', 5: 'fstat', 7: 'poll', 8: 'lseek', 9: 'mmap', 11: 'munmap', 16: 'ioctl', 17: 'pread64', 18: 'pwrite64', 19: 'readv', 20: 'writev', 23: 'select', 35: 'nanosleep', 56: 'clone', 57: 'fork', 59: 'execve', 61: 'wait4', 72: 'fcntl', 73: 'flock', 74: 'fsync', 75: 'fdatasync', 77: 'ftruncate', 82: 'rename', 87: 'unlink', 202: 'futex', 217: 'getdents64', 230: 'clock_nanosleep', 232: 'epoll_wait', 247: 'waitid', 257: 'openat', 262: 'newfstatat', 270: 'pselect6', 271: 'ppoll', 277: 'sync_file_range', 281: 'epoll_pwait', 285: 'fallocate', 295: 'preadv', 296: 'pwritev', 332: 'statx', 435: 'clone3', 441: 'epoll_pwait2' };
 const ON_FD = new Set([0, 1, 5, 8, 16, 17, 18, 19, 20, 72, 73, 74, 75, 77, 217, 277, 285, 295, 296]);
-function sample() {
-  const out = { state: '?', syscall: '?', wchan: '?', file: null, stmt: inStmt ? Atomics.load(inStmt, 0) : 0 };
+function look(id) {
+  const base = '/proc/self/task/' + id;
+  const out = { state: '?', syscall: '?', wchan: '?', file: null };
   try { const st = fs.readFileSync(base + '/stat', 'utf8'); out.state = st.slice(st.lastIndexOf(')') + 2).split(' ')[0]; } catch {}
   try { out.wchan = fs.readFileSync(base + '/wchan', 'utf8').trim() || '0'; } catch {}
   try {
@@ -91,6 +106,26 @@ function sample() {
       if (x64 && ON_FD.has(nr)) { try { out.file = fs.readlinkSync('/proc/self/fd/' + parseInt(sc[1], 16)); } catch {} }
     }
   } catch {}
+  return out;
+}
+// The other threads, read only while the main one is asleep on a futex: those that are not simply
+// idle (asleep on a futex or a poll themselves), with the processor time each has had so far.
+const IDLE = new Set(['futex', 'epoll_wait', 'epoll_pwait', 'epoll_pwait2', 'poll', 'ppoll']);
+function others() {
+  const out = [];
+  for (const id of fs.readdirSync('/proc/self/task')) {
+    if (id === String(tid) || id === own) continue;
+    const t = look(id);
+    if (t.state === '?' || (t.state === 'S' && IDLE.has(t.syscall))) continue;
+    try { t.name = fs.readFileSync('/proc/self/task/' + id + '/comm', 'utf8').trim(); } catch {}
+    try { t.ran = Number(fs.readFileSync('/proc/self/task/' + id + '/schedstat', 'utf8').split(' ')[0]) / 1e6; } catch {}
+    out.push({ tid: Number(id), ...t });
+  }
+  return out;
+}
+function sample() {
+  const out = { ...look(tid), stmt: inStmt ? Atomics.load(inStmt, 0) : 0 };
+  if (out.syscall === 'futex') { try { out.others = others(); } catch {} }
   return out;
 }
 const last = new BigInt64Array(beat);
@@ -216,15 +251,74 @@ export function groupStatements(samples) {
   return [...by].sort((a, b) => b[1] - a[1]).map(([sql, n]) => ({ sql: sql.replace(/\s+/g, ' ').trim().slice(0, 300), samples: n }));
 }
 
-// The words for what a waiting thread waited on: runnable means it wanted the CPU and did not get it.
-function waitWords(top) {
-  if (!top) return '';
-  if (top.state === 'R') return ', runnable but not given the CPU';
-  if (!top.syscall || ['?', 'none', 'running'].includes(top.syscall)) return '';
-  return `, on ${top.syscall}${top.file ? ` of ${path.basename(top.file)}` : ''}`;
+// The app's other threads that were held up while the main thread slept on a futex, most samples first:
+// name, what each sat in, and how much processor time it got between its first and last sample (a thread
+// that is runnable throughout and got none was waiting for a processor).
+export function groupOthers(samples) {
+  const by = new Map();
+  for (const x of samples || []) {
+    for (const t of x.others || []) {
+      const k = `${t.tid}|${t.state}|${t.syscall === 'running' ? 'none' : t.syscall}|${t.wchan}|${t.file}`;
+      const g = by.get(k) || { name: t.name || '?', state: t.state, syscall: t.syscall, wchan: t.wchan, file: t.file ?? null, samples: 0, first: t.ran };
+      g.samples++;
+      g.cpu_ms = Math.round((t.ran ?? 0) - (g.first ?? 0));
+      by.set(k, g);
+    }
+  }
+  return [...by.values()].sort((a, b) => b.samples - a.samples).map((g) => {
+    delete g.first;
+    return g;
+  });
 }
 
-export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs = EVERY_MS, now = () => Date.now(), resources = usage, pressure = readPressure, sampler = null }) {
+// Garbage collections of the main thread, so a freeze can say one was running. Node reports each one a
+// little after it ends; between(from, to) gives those that overlap a stretch of time.
+export function createGcWatch({ keep = 200 } = {}) {
+  const seen = [];
+  const KINDS = { 1: 'minor', 4: 'major', 8: 'incremental', 16: 'weak callbacks' };
+  const observer = new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) {
+      const start = performance.timeOrigin + e.startTime;
+      seen.push({ kind: KINDS[e.detail?.kind] || String(e.detail?.kind), start, end: start + e.duration });
+    }
+    if (seen.length > keep) seen.splice(0, seen.length - keep);
+  });
+  observer.observe({ entryTypes: ['gc'] });
+  return { between: (from, to) => seen.filter((g) => g.end > from && g.start < to), close: () => observer.disconnect() };
+}
+
+// Kernel waits that mean something in plain words, by wait channel. They are waits for ANOTHER program:
+// one that was moving this app's memory (to make a huge page) or reading its command line, and was
+// itself not given a processor halfway (docs/internals.md, Host settings).
+const WCHAN = [
+  [/^(__)?migration_entry_wait/, 'a memory page another program was moving'],
+  [/^rwsem_|^down_(read|write)/, 'the lock on its memory map'],
+];
+const known = (t) => WCHAN.find(([re]) => re.test(t?.wchan || ''))?.[1] || null;
+
+// The words for what a waiting thread waited on: runnable means it wanted the CPU and did not get it.
+// Asleep on a futex, it waited for another thread: the words go on to a collection that filled the
+// freeze and to the thread that was held up for most of it.
+function waitWords(top, { others = [], samples = 0, gcShare = 0 } = {}) {
+  if (!top) return '';
+  if (top.state === 'R') return ', runnable but not given the CPU';
+  if (known(top)) return `, on ${known(top)}`;
+  if (!top.syscall || ['?', 'none', 'running'].includes(top.syscall)) return '';
+  const words = `, on ${top.syscall}${top.file ? ` of ${path.basename(top.file)}` : ''}`;
+  if (top.syscall !== 'futex') return words;
+  const held = others[0] && others[0].samples >= samples * WORK_SHARE ? others[0] : null;
+  const collecting = `${words}${gcShare >= WORK_SHARE ? ' (garbage collection)' : ''}`;
+  if (!held) return collecting;
+  const by = `${collecting}, held up by its own thread ${held.name}`;
+  if (known(held)) return `${by} waiting for ${known(held)}`;
+  // Runnable: given a processor or not. It gets a sample every tenth of a second or so.
+  if (held.state === 'R') return held.cpu_ms < held.samples * 20 ? `${by} waiting for a processor` : `${by}, which was working`;
+  if (['?', 'none', 'running'].includes(held.syscall)) return collecting;
+  // Busy with a file or the like at the same time: likely, not certain.
+  return `${collecting}, while its own thread ${held.name} waited for ${held.syscall}${held.file ? ` of ${path.basename(held.file)}` : ''}`;
+}
+
+export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs = EVERY_MS, now = () => Date.now(), resources = usage, pressure = readPressure, ownPressure = readOwnPressure, sampler = null, gc = null }) {
   const open = new Map();
   const done = [];
   let seq = 0;
@@ -288,7 +382,7 @@ export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs =
   // A freeze of lagMs that ended at `at`: the requests open during it, longest first. `before` is
   // the process's own use and the host's pressure at the last on-time tick, to tell an app that
   // was busy from one the host held up.
-  function freeze(lagMs, at = now(), before = null, samples = sampler ? sampler.drain() : []) {
+  function freeze(lagMs, at = now(), before = null, samples = sampler ? sampler.drain() : [], after = null) {
     const from = at - lagMs;
     const waiting = (r) => r.idle.some(([a, b]) => a <= from + everyMs && (b == null || b >= at - everyMs));
     // Live streams are open all the time: they are never the cause.
@@ -320,24 +414,29 @@ export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs =
     if (filled.length) detail.requests = filled.slice(0, 5);
     let idleThread = false;
     if (before) {
-      const u = resources();
-      const p = pressure();
+      const { u, p, o } = after || state();
       detail.cpu_ms = Math.round(u.cpu - before.u.cpu);
       detail.major_faults = u.majflt - before.u.majflt;
       detail.involuntary_switches = u.invol - before.u.invol;
       if (u.vol != null && before.u.vol != null) detail.voluntary_switches = u.vol - before.u.vol;
       for (const k of Object.keys(p)) if (before.p[k] != null) detail[`host_${k}_stall_ms`] = Math.round((p[k] - before.p[k]) / 1000);
+      for (const k of Object.keys(o || {})) if (before.o?.[k] != null) detail[`app_${k}_stall_ms`] = Math.round((o[k] - before.o[k]) / 1000);
       idleThread = detail.cpu_ms < lagMs * WAIT_SHARE;
       detail.waiting = idleThread;
     }
     const thread = groupWaits(samples);
     if (thread.length) detail.thread = thread.slice(0, 3);
+    const others = groupOthers(samples);
+    if (others.length) detail.other_threads = others.slice(0, 4);
+    const collections = gc ? gc.between(begun, at) : [];
+    const gcMs = covered(collections.map((g) => [g.start, g.end]), begun, at);
+    if (collections.length) detail.garbage_collection = { ms: Math.round(gcMs), runs: collections.length, longest_ms: Math.round(Math.max(...collections.map((g) => g.end - g.start))), kinds: [...new Set(collections.map((g) => g.kind))] };
     const statements = groupStatements(samples);
     if (statements.length) detail.statements = statements.slice(0, 3);
     // A request that took part without filling it is named too, with its share, never left out.
     const part = !pages.length && filled[0] ? `${filled[0].page} ${filled[0].worked_ms ? `took ${(filled[0].worked_ms / 1000).toFixed(1)} s of it` : `was open for ${(filled[0].open_ms / 1000).toFixed(1)} s of it`}` : '';
     const message = idleThread
-      ? `Server froze for ${secs} s waiting, not working (${detail.cpu_ms} ms of CPU)${waitWords(thread[0])}${pages.length ? ` while answering ${pages[0]}` : part ? `; ${part}` : ', no page request open'}`
+      ? `Server froze for ${secs} s waiting, not working (${detail.cpu_ms} ms of CPU)${waitWords(thread[0], { others, samples: samples.length, gcShare: gcMs / lagMs })}${pages.length ? ` while answering ${pages[0]}` : part ? `; ${part}` : ', no page request open'}`
       : pages.length
         ? `Server froze for ${secs} s while answering ${pages[0]}`
         : `Server froze for ${secs} s (background work, ${part || 'no page request open'})`;
@@ -345,10 +444,13 @@ export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs =
     return message;
   }
 
+  // The process's own use, the host's pressure and the app's own share of it, at one moment.
+  const state = () => ({ u: resources(), p: pressure(), o: ownPressure() });
+
   function start() {
     if (timer) return;
     let expected = now() + everyMs;
-    let last = { u: resources(), p: pressure() };
+    let last = state();
     sampler?.beat();
     timer = setInterval(() => {
       const t = now();
@@ -356,8 +458,14 @@ export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs =
       expected = t + everyMs;
       // What the watchdog saw since the last tick; kept only when that was a freeze.
       const samples = sampler ? sampler.drain() : [];
-      if (lag >= thresholdMs) freeze(lag, t, last, samples);
-      last = { u: resources(), p: pressure() };
+      const at = state();
+      // Recorded a turn later: a garbage collection that ended the freeze is only reported to us once the
+      // loop has gone round again.
+      if (lag >= thresholdMs) {
+        const before = last;
+        setImmediate(() => setImmediate(() => freeze(lag, t, before, samples, at)));
+      }
+      last = at;
       sampler?.beat();
     }, everyMs);
     timer.unref?.();
@@ -366,6 +474,7 @@ export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs =
     clearInterval(timer);
     timer = null;
     sampler?.close();
+    gc?.close();
   };
   return { middleware, start, stop, freeze, idleWhile, waits, working };
 }
