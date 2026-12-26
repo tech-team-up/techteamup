@@ -83,6 +83,7 @@ const now = () => Date.now();
 import { createEstimates, estimateLimitRule } from './estimates.js';
 import { NOTE_RULE, createRunRules, noteText, plainWords, withNote } from './runrules.js';
 import { progressOf, minutes as spanOf } from '../public/progress.js';
+import { noTask } from './unknownref.js';
 
 // The run rule on estimates: the agent's own estimate drives the bar and finish time the owner sees.
 export const progressRule = (owner) => `progress: as soon as you know your plan, and again whenever it changes, pass estimate_minutes with task_update (how many minutes from now until this work is back with ${owner}, as a question or for review) and, when the work has countable steps, steps_done and steps_total. ${owner} sees a progress bar and a finish time from them while waiting, and every estimate is compared with what actually happened, so estimate realistically, not hopefully. ${estimateLimitRule(owner)} An estimate-only update changes nothing else and alerts nobody.`;
@@ -2259,7 +2260,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // question on screen, or the task leaving Needs you, drops the ones not yet answered.
   function update(ref, args = {}) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     if (task.deleted_at) throw new Error(`${task.ref} was deleted by a person, so nothing about it changes. Stop any work on it.`);
     if (isChat(task) && processIdOfChat(task)) throw new Error(`${task.ref} is the chat for the process "${String(task.title).replace(/ \(process chat\)$/, '')}", not a task, so it has no status. Change the process with process_set and file work as tasks with task_create.`);
     if (isChat(task)) throw new Error(`${task.ref} is ${task.task_type_id ? `the chat for the routine "${task.type_name}"` : task.project ? `the chat for the project "${task.project.name}"` : 'a workspace chat (or the Group chat)'}, not a task, so it has no status. Keep the project current with project_set and project_date, and file work as tasks with task_create(project=...).`);
@@ -2465,7 +2466,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // the same press again moves nothing: it would skip a question nobody has seen.
   async function questionMove(ref, move, on = null) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     const set = task.status === 'needs_you' ? openSet(db, task.id) : null;
     if (on?.q != null && on.q !== '' && (!set || Number(on.q) !== set.pos || (on.set != null && on.set !== '' && Number(on.set) !== set.id))) return { ref: task.ref, position: set?.pos ?? null, repeat: true };
     if (!set) throw new Error('No questions are open on this task.');
@@ -2603,7 +2604,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     // The app's own cards always fit (fitSystemNeeds): only an assistant's needs is refused for length.
     if (system && needs != null) ({ needs, context } = fitSystemNeeds(needs, context));
     let task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     // Only tags or the project changed: the task keeps its place in the lists and nobody is alerted.
     if (check_at === undefined && [status, summary, needs, result, purpose, options, context, action, grant, browser, waiting_on, waiting_since, give_up_at, done_except].every((v) => v == null)) {
       const created = retag(task, add_tags, remove_tags, project);
@@ -2790,7 +2791,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // on = false is Unsnooze: it is back on Needs you straight away (no alert: they did it).
   function snooze(ref, on = true) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     if (on && !SNOOZABLE.includes(task.status)) throw new Error(`${task.title} is not waiting on you, so there is nothing to snooze.`);
     db.prepare('UPDATE tasks SET snoozed_until = ? WHERE id = ?').run(on ? snoozeEnd(now()) : null, task.id);
     emit(task.id, { type: 'task' });
@@ -2834,7 +2835,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // person handed one stops the agent's going turn and is told.
   function assign(ref, { owner, worker, add_watchers, remove_watchers } = {}, { by = null } = {}) {
     let task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     if (isChat(task)) throw new Error(`${task.ref} is a chat, not a task: it has no owner or worker.`);
     // A member hands work only to an agent they may use: checked on the worker as resolved (a name,
     // an id with spaces round it), here so every caller is covered. Their errors never list everyone.
@@ -2928,7 +2929,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // (Needs you), or ready for the owner's review. Their words go on the task too.
   function personStatus(ref, status, text, user) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     if (!personWorked(db, task)) throw new Error(`${task.title} is worked by an agent: it keeps its own status.`);
     const words = String(text || '').replace(/\s+/g, ' ').trim();
     const t = now();
@@ -2952,7 +2953,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // card: the card the person had up (cardKey). A result sent since is not what they approved.
   function approve(ref, { card = null } = {}) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     if (task.status === 'done') return publicTask(task);
     if (task.status !== 'review') throw Object.assign(new Error(`${task.title} is not ready for review any more, so nothing was approved.`), { status: 409 });
     if (card != null && card !== cardKey(task)) throw Object.assign(new Error('The result changed after this page showed it, so nothing was approved. Check the one now on screen.'), { status: 409, stale: true });
@@ -2977,7 +2978,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // The owner's Stop on a standing approval (task page).
   function stopGrant(ref, id) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     const ok = endGrant(db, task.id, Number(id), now());
     emit(task.id, { type: 'task' });
     return { ref: task.ref, stopped: ok };
@@ -3020,7 +3021,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // off carries on exactly the tasks it stopped, never a pause or delay of the owner's own.
   function pause(ref, { until = null, note = '', via = 'owner', reviewAt = null, holdSince = null } = {}) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     if (isChat(task)) throw new Error(`${task.ref} is a chat, not a task, so there is nothing to pause.`);
     if (task.status === 'done' && via !== HOLD_VIA) throw new Error(`${task.title} is Done, so there is nothing to pause.`);
     const at = now();
@@ -3226,7 +3227,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
 
   async function resumeTask(ref, { via = 'owner' } = {}) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     if (task.deleted_at) throw new Error(`${task.ref} was deleted by a person, so it doesn't carry on.`);
     if (!isPaused(task)) {
       if (task.global_held_since && ['owner', 'assistant'].includes(via)) {
@@ -3314,7 +3315,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // - while the task's own turn is going it goes into that turn (as Send now does), not a new one.
   async function note(ref, text, { source, act = false } = {}) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     const body = String(text || '').trim();
     if (!body) throw new Error('text is required.');
     if (!String(source || '').trim()) throw new Error('source is required: the routine or job posting the note.');
@@ -3403,7 +3404,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // qs: the questions q is one of.
   async function message(ref, text, { via, files = null, q = null, qs = null, card = null, device = null, receipt = null, now: pushNow = false, request = false, byHand = true, tap = false, user = null, bystander = false, aside = false } = {}) {
     let task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     if (task.deleted_at) throw Object.assign(new Error('That task was deleted.'), { status: 410 });
     const up = isChat(task) ? '' : cardKey(task);
     if (!tap && !aside && !request && (q == null || q === '') && card != null && up && card !== up && !holdAsked(task)) {
@@ -3655,7 +3656,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // Synchronous from here to the caller's database write, so nothing can send the old words between.
   function ownQueued(ref, id) {
     const task = getTask(db, ref);
-    if (!task) throw Object.assign(new Error(`No task ${ref}.`), { status: 404 });
+    if (!task) throw noTask(ref, { status: 404 });
     const row = db.prepare('SELECT * FROM queued WHERE id = ? AND task_id = ?').get(Number(id), task.id);
     if (!row || row.steered_run) throw alreadySent();
     const claim = claims.get(task.id);
@@ -3921,7 +3922,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // The owner's priority for a task (high, normal, low): it moves the task in the line for run slots.
   function setPriority(ref, priority) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     const p = String(priority || '').toLowerCase();
     if (!PRIORITIES.includes(p)) throw new Error(`priority must be one of ${PRIORITIES.join(', ')}.`);
     db.prepare('UPDATE tasks SET priority = ? WHERE id = ?').run(p, task.id);
@@ -4006,7 +4007,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // The owner moved a waiting task one place up or down the line.
   function moveInLine(ref, dir) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     const d = String(dir || '').toLowerCase();
     if (d !== 'up' && d !== 'down') throw new Error('move must be up or down.');
     const place = slots?.moveInLine(task.id, d) || null;
@@ -4020,7 +4021,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // for the rest of the hold).
   function runNow(ref) {
     const task = getTask(db, ref);
-    if (!task) throw new Error(`No task ${ref}.`);
+    if (!task) throw noTask(ref);
     if (workHold(db)) db.prepare('UPDATE tasks SET owner_resumed_at = ? WHERE id = ?').run(now(), task.id);
     // Kept on the task while it waits for a slot, for Hermes or a turn of its own is going,
     // so it is not lost when a restart cuts the turn or the app restarts: every wait it meets until
@@ -4059,7 +4060,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const keep = new Set();
     for (const ref of [].concat(letThrough || [])) {
       const t = getTask(db, String(ref));
-      if (!t) throw Object.assign(new Error(`No task ${ref}.`), { status: 400 });
+      if (!t) throw noTask(ref, { status: 400 });
       db.prepare('UPDATE tasks SET owner_resumed_at = ? WHERE id = ?').run(h.since, t.id);
       keep.add(t.id);
     }

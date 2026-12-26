@@ -29,6 +29,7 @@ import { allOwners, commonSees, commonTeams, isOwner as companyOwner, isPrivate,
 import { brandInView, projectInView, withProjectScope } from './projectscope.js';
 import { agentGate, LIMITED_TOOLS, limitedCaller, trimResult } from './agentscope.js';
 import { optionsRule } from './questions.js';
+import { nameByNumber, noTask } from './unknownref.js';
 
 const ok = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v, null, 2) }] });
 const fail = (e) => ({ isError: true, content: [{ type: 'text', text: e.message || String(e) }] });
@@ -38,18 +39,20 @@ const limit = (message) => Object.assign(new Error(message), { answer: true });
 // The calls that name no task log what they were asked: a freeze during one then names the
 // call, not just "mcp task_list".
 const LOG_ARGS = new Set(['task_list']);
-const wrap = (name, fn) => async (args, extra) => {
+// named(e, extra): the refusal of a ref no task has, naming the tasks with it in their title (buildServer).
+const wrapTool = (name, fn, named) => async (args, extra) => {
   const t0 = Date.now();
   try {
     const r = ok(await fn(args, extra));
     const what = LOG_ARGS.has(name) ? `${argsLine(args)} -> ${(r.content[0].text.match(/"ref": "/g) || []).length} in ${Date.now() - t0} ms` : args?.ref || r.content[0].text.match(/"ref": "([^"]+)"/)?.[1] || '';
     log.log(`mcp ${name} ${what}`.trim());
     return r;
-  } catch (e) {
+  } catch (err) {
+    const e = named(err, extra);
     log.log(`mcp ${name} ${e.answer ? 'refused' : 'error'}: ${e.message}`);
     if (e.answer) return said(e); // a limit that was meant, not a fault
     // A refused or failed tool call: the assistant hit a rule or a fault in the app.
-    errorLog?.record({ source: 'server', kind: 'mcp', message: `${name}: ${e.message}`, stack: e.stack, where: `mcp ${name}`, ref: args?.ref, detail: { tool: name, args: JSON.stringify(args ?? {}).slice(0, 1500) } });
+    errorLog?.record({ source: 'server', kind: 'mcp', message: `${name}: ${e.logged || e.message}`, stack: e.stack, where: `mcp ${name}`, ref: args?.ref, detail: { tool: name, args: JSON.stringify(args ?? {}).slice(0, 1500) } });
     return fail(e);
   }
 };
@@ -223,11 +226,10 @@ export function memberGate(db, name, scope, a = {}) {
     throw new Error(`${name} covers the whole company, and people who aren't owners can read this task, so it can't be used here. Nothing was done; ${who} can ask in the Group chat or a workspace's chat, which only owners read.`);
   }
   if (ACCOUNT_TOOLS.has(name)) throw new Error(`${name} is not available in this run: it is for ${who}${teams ? '' : ', a member'}, and that tool is an admin's. Nothing was done; tell ${who} an admin can do it.`);
-  const notFound = (ref) => new Error(`No task ${ref}.`);
   if (TASK_TOOLS.has(name)) {
     if (name === 'urgent_ask' && !a.ref) throw new Error(`In a run for ${who}, an urgent request names their task (ref).`);
     const t = getTask(db, a.ref);
-    if (!t || !sees(t)) throw notFound(a.ref);
+    if (!t || !sees(t)) throw noTask(a.ref);
     // What a run knows goes only where everyone may have it (reading a task is checked above).
     if (teams && name !== 'task_get' && !runWrites(db, viewer.id, runAt(scope), t.id)) throw new Error(`More people can read ${t.ref} than the work this run is for, so this run can't write on it. Nothing was done; ${who} can write there themselves.`);
     // Owner, worker and watchers are the task owner's to change.
@@ -275,7 +277,7 @@ export function commonGate(db, name, a = {}) {
   // A note goes in without anything coming back; reading needs a task everyone sees.
   if (name === 'task_get') {
     const t = getTask(db, a.ref);
-    if (!t || !commonSees(db, t.id)) throw new Error(`No task ${a.ref}.`);
+    if (!t || !commonSees(db, t.id)) throw noTask(a.ref);
   }
 }
 
@@ -295,6 +297,14 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   // A limited agent's key (agentscope.js): only its tools are here, each checked against its
   // workspaces before it runs, whatever run key or arguments come with the call.
   const limited = limitedCaller(db, { caller, scope: bearerScope });
+  // Which tasks a call may read, by who is behind it: a person's run (scope), a limited agent (agent),
+  // or the account key with nobody behind it once staff share the app (common). Otherwise all of them.
+  const reads = ({ scope, agent, common } = {}) => {
+    const viewer = scope ? person(db, scope.userId) : null;
+    return (t) => (!common || commonSees(db, t.id)) && (!scope || (!!viewer && (teamsOn(db) ? runSees(db, viewer.id, runAt(scope), t.id) : canSee(db, viewer, t)))) && (!agent || agentCanSee(db, agent, t));
+  };
+  const named = (e, who) => nameByNumber(db, e, reads(who));
+  const wrap = (name, fn) => wrapTool(name, fn, named);
   // Every tool takes the run key (run). With one (or with a member run's key as the bearer) the
   // call acts with that member's access only; without, the account key's as before.
   const register = server.registerTool.bind(server);
@@ -319,7 +329,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
         if (!teams || allOwners(db)) return handler(rest, extra);
         try {
           commonGate(db, name, rest);
-        } catch (e) {
+        } catch (err) {
+          const e = named(err, { common: true });
           log.log(`mcp ${name} refused without a run key: ${e.message}`);
           return said(e);
         }
@@ -335,7 +346,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
         // An account-wide tool a member's run may not use, the agent's limit allows only as a read.
         if (scope) viewer = memberGate(db, name, scope, rest);
         if (agent) given = await agentGate(db, name, agent, rest, { adapter, member: scope ? viewer : null });
-      } catch (e) {
+      } catch (err) {
+        const e = named(err, { scope, agent });
         log.log(`mcp ${name} refused ${agent ? `for limited agent ${agent.id}` : 'in a member run'}: ${e.message}`);
         return teams ? said(e) : fail(e);
       }
@@ -491,12 +503,12 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     const more = () => Object.keys(rest).some((k) => k !== 'ref' && rest[k] !== undefined);
     if (estimate && !priority && (goal == null || goal === '') && !more()) {
       const t = getTask(db, a.ref);
-      if (!t) throw new Error(`No task ${a.ref}.`);
+      if (!t) throw noTask(a.ref);
       return withEstimate(tasks.publicTask(t));
     }
     if (goal != null && goal !== '') {
       const t = getTask(db, a.ref);
-      if (!t) throw new Error(`No task ${a.ref}.`);
+      if (!t) throw noTask(a.ref);
       const ids = [t.brand_id, ...db.prepare("SELECT tg.brand_id FROM task_tags x JOIN tags tg ON tg.id = x.tag_id WHERE x.task_id = ? AND tg.kind = 'brand'").all(t.id).map((r) => r.brand_id)].filter((x) => x != null);
       db.prepare('UPDATE tasks SET goal_id = ? WHERE id = ?').run(resolveGoal(db, ids, goal), t.id);
       tasks.broadcast?.('projects');
@@ -609,7 +621,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       },
     }, wrap('task_repeat', (a, extra) => {
       const t = getTask(db, a.ref);
-      if (!t) throw new Error(`No task ${a.ref}.`);
+      if (!t) throw noTask(a.ref);
       const { ref, id, stop, ...what } = a;
       const list = () => ({ ref, repeats: repeats.forTask(t.id).map((r) => ({ id: r.id, what: r.what, when: r.when, status: r.status, ...(r.why ? { why: r.why } : {}), ...(r.next_words ? { next: r.next_words } : {}), ...(r.due ? { due: r.due_words, ...(r.held ? { held_up_by: r.held } : {}) } : {}), ...(r.skipped ? { missed: r.skipped } : {}), ...(r.last_words ? { last: r.last_words } : {}) })) });
       if (id == null && what.what == null && what.every == null) return list();
@@ -758,7 +770,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       },
     }, wrap('key_request', (a, extra) => {
       const t = getTask(db, a.ref);
-      if (!t) throw new Error(`No task ${a.ref}.`);
+      if (!t) throw noTask(a.ref);
       return keyAsks.pub(keyAsks.ask({ taskId: t.id, name: a.name, label: a.label, why: a.why, agent: keyAgent(extra) }), t.ref);
     }));
     server.registerTool('keys_list', {
@@ -784,7 +796,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       },
     }, wrap('action_request', async (a, extra) => {
       const t = getTask(db, a.ref);
-      if (!t) throw new Error(`No task ${a.ref}.`);
+      if (!t) throw noTask(a.ref);
       if (!a.system) return { can_ask: gate.canAsk(keyAgent(extra)), waiting: gate.waiting(t.id).map(asAsked) };
       const r = gate.request({ taskId: t.id, system: a.system, action: a.action, details: a.details, agent: keyAgent(extra) });
       const done = await gate.tryPermit(r.id);
@@ -804,7 +816,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       },
     }, wrap('browser_sign_in', (a, extra) => {
       const t = getTask(db, a.ref);
-      if (!t) throw new Error(`No task ${a.ref}.`);
+      if (!t) throw noTask(a.ref);
       const r = signIns.ask({ taskId: t.id, agent: keyAgent(extra), url: a.url, why: a.why });
       signIns.asked?.(t, r);
       return { site: r.site, next: 'The task shows them a Sign in button. Send only a summary with task_update (no status, needs, context, options or action), say in your reply which site and why, then end your turn.' };
@@ -843,7 +855,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     inputSchema: { ref: z.string() },
   }, wrap('task_get', ({ ref }) => {
     const t = getTask(db, ref);
-    if (!t) throw new Error(`No task ${ref}.`);
+    if (!t) throw noTask(ref);
     const ws = workers ? workers.list(t.id).map((w) => ({ worker: `${t.ref}/${w.n}`, kind: w.kind, title: w.title, status: w.status })) : [];
     return { ...tasks.publicTask(t), brief: t.brief, workers: ws };
   }));
@@ -859,10 +871,10 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       runs: z.boolean().optional().describe("true = only routine runs (each run of a routine that woke an agent is a task, ref RUN-n); left out, they are not listed"),
     },
   }, wrap('task_list', (a, extra) => {
-    const viewer = extra?.scope ? person(db, extra.scope.userId) : null;
+    const may = reads(extra);
     // A limited agent's list is drawn from its own workspaces, not cut from everyone's newest 50.
     const args = { ...taskListArgs(db, a), ...(extra?.agent ? { scope: agentScopeFor(db, extra.agent) } : {}) };
-    return withTests(true, () => listTasks(db, args).filter((t) => !t.sorting && (!extra?.common || commonSees(db, t.id)) && (!viewer || (teamsOn(db) ? runSees(db, viewer.id, runAt(extra.scope), t.id) : canSee(db, viewer, t))) && (!extra?.agent || agentCanSee(db, extra.agent, t))).map((t) => tasks.publicTask(t)));
+    return withTests(true, () => listTasks(db, args).filter((t) => !t.sorting && may(t)).map((t) => tasks.publicTask(t)));
   }));
 
   server.registerTool('task_type_set', {

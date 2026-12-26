@@ -5,6 +5,7 @@
 // straight back to the agent call that is waiting for it, and gone when answered, cancelled or
 // out of time. It names the task it is for, so the owner can open it for context.
 import { accountOwnerId } from './people.js';
+import { noTask } from './unknownref.js';
 
 export const URGENT_SCHEMA = `
 CREATE TABLE IF NOT EXISTS urgent_asks (
@@ -166,7 +167,7 @@ export function createUrgent({ db, notifier = null, deliver = null, report = nul
     let task = null;
     if (a.ref) {
       task = db.prepare('SELECT id, ref, title FROM tasks WHERE ref = ? COLLATE NOCASE').get(String(a.ref).trim());
-      if (!task) throw new Error(`No task ${a.ref}. ref is the task this request is for (leave it out for a routine with no task).`);
+      if (!task) throw noTask(a.ref, { rule: 'ref is the task this request is for (leave it out for a routine with no task).' });
     }
     const id = Number(db.prepare('INSERT INTO urgent_asks (task_id, kind, question, options, numeric, source, created_at, expires_at, doing, raised_with) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(task?.id ?? null, c.kind, c.question, JSON.stringify(c.options), c.numeric, c.source, now(), c.expires_at, JSON.stringify(c.doing), raisedWith === 'urgent' ? 'urgent' : 'mcp').lastInsertRowid);
     const r = get(id);
