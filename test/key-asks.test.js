@@ -184,9 +184,11 @@ test('with no delivery command set up, the agent is told so and nothing is asked
   const a = await account(t, { deliver: null });
   const task = await a.tasks.create({ brand: 'SC', title: 'Amazon', brief: 'b', start: false });
   const r = await a.mcp('key_request', { ref: task.ref, name: 'AMAZON_TOKEN', label: 'Amazon token' });
-  assert.equal(r.error, true);
-  assert.match(r.text, /AGENT_KEYS_DELIVER is not set/);
-  assert.match(r.text, /Don't ask for the key in chat/);
+  assert.equal(r.error, false, 'an answer, not a fault');
+  assert.match(r.data.refused, /AGENT_KEYS_DELIVER is not set/);
+  assert.match(r.data.refused, /Nothing was asked for/);
+  assert.match(r.data.refused, /Never ask anyone to put a key, token or password in a chat/);
+  assert.deepEqual(a.keyAsks.openAll(), []);
   const admin = a.as(await a.login('owner@example.test'));
   assert.match(await (await admin.get('/admin/keys')).text(), /isn't set up to hand keys over yet/);
 });

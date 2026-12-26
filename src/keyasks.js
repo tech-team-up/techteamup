@@ -125,11 +125,13 @@ export function createKeyAsks({ db, deliver = null, agents = [], log = console, 
   const row = (id) => db.prepare('SELECT * FROM key_asks WHERE id = ?').get(Number(id)) || null;
   const pub = (r, taskRef = null) => (r ? { id: r.id, name: r.name, label: r.label, why: r.why || '', status: r.status, ...(r.agent && r.agent !== 'main' ? { agent: r.agent } : {}), task: taskRef, page: `/keys/${r.id}`, created_at: new Date(r.created_at).toISOString(), ...(r.closed_at ? { closed_at: new Date(r.closed_at).toISOString() } : {}) } : null);
   const named = (agent = 'main') => db.prepare('SELECT name, label, set_by, set_at FROM agent_keys_held WHERE agent = ? ORDER BY name').all(agent);
-  const notReady = () => bad("This install has no way to hand keys to its agent yet (AGENT_KEYS_DELIVER is not set: see the security notes in the TechTeamUp docs). Nothing was asked for. Don't ask for the key in chat instead: tell the person an admin needs to set this up.", 409);
+  // What is missing for keys to reach this agent, in one sentence ('' when they can).
+  const missing = (agent = 'main') => (configured(agent) ? '' : argv.length ? "This install's key delivery doesn't serve this agent (it isn't listed in AGENT_COMMANDS_FOR)." : 'This install has no way to hand keys to its agent yet (AGENT_KEYS_DELIVER is not set).');
+  const notReady = (agent) => bad(`${missing(agent)} An admin sets that up on the server: see the security notes in the TechTeamUp docs.`, 409);
 
   // Puts the value into the agent's settings. Throws with a reason that never contains the value.
   async function put(name, value, agent = 'main') {
-    if (!configured(agent)) throw notReady();
+    if (!configured(agent)) throw notReady(agent);
     const p = nameProblem(name) || valueProblem(value);
     if (p) throw bad(p);
     const r = await runDeliver(argv, 'set', name, String(value).trim(), timeoutMs, agent);
@@ -141,10 +143,10 @@ export function createKeyAsks({ db, deliver = null, agents = [], log = console, 
   const remember = (name, label, by, agent = 'main') => db.prepare('INSERT INTO agent_keys_held (agent, name, label, set_by, set_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(agent, name) DO UPDATE SET label = excluded.label, set_by = excluded.set_by, set_at = excluded.set_at').run(agent, name, label || '', by ?? null, now());
 
   return {
-    configured,
+    configured, missing,
     // The agent asks for a key on a task. The same key still open on the same task is returned again.
     ask({ taskId = null, name, label, why = '', agent = 'main' }) {
-      if (!configured(agent)) throw notReady();
+      if (!configured(agent)) throw notReady(agent);
       const n = String(name ?? '').trim();
       const p = nameProblem(n);
       if (p) throw bad(p);
@@ -191,7 +193,7 @@ export function createKeyAsks({ db, deliver = null, agents = [], log = console, 
       return closed;
     },
     async remove(name, agent = 'main') {
-      if (!configured(agent)) throw notReady();
+      if (!configured(agent)) throw notReady(agent);
       const n = String(name ?? '').trim();
       const p = nameProblem(n);
       if (p) throw bad(p);

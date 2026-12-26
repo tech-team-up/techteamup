@@ -469,7 +469,7 @@ test('switched off: no tool, no words about it, nothing runs, and a turn left ov
   const c = await start(t, { on: false });
   const x = await c.task('fin');
   assert.doesNotMatch(c.last().instructions, /task_repeat/);
-  assert.match((await c.call('task_repeat', { run: c.key(), ref: x.ref, what: 'x', every: 'hour' })).refused, /not found/i);
+  assert.match((await c.call('task_repeat', { run: c.key(), ref: x.ref, what: 'x', every: 'hour' })).refused, /switched off.*Nothing was set up/i);
   await c.end(x.id);
   await assert.rejects(c.tasks.startRun(getTask(c.db, x.ref), 'repeat', '[TechTeamUp] Repeating job 1 (Every hour). x'), /switched off/);
   assert.equal((await c.as('fin', `/t/${x.ref}/repeat/1/start`, {})).status, 404);

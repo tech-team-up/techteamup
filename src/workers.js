@@ -8,6 +8,7 @@ import { getTask, getMeta, setMeta } from './db.js';
 import { isUnreachable } from './agents/shared.js';
 import { isStopped } from './bridge.js';
 import { UNIT_ID } from './procs.js';
+import { PROCESS_BY_HAND } from './toolneeds.js';
 import { parseToolCalls, parseArgs, unwrapCall } from './timeline.js';
 import { cronRunState } from './cronsync.js';
 import { heldNote, holdWait } from './heldwait.js';
@@ -801,7 +802,9 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
     const held = status === 'running' && kind !== 'cron_job' ? holdWait(db, task, `worker ${task.ref}/${n} ("${t.slice(0, 200)}") started`) : null;
     onChange(task.id);
     refresh(task.id).catch(() => {});
-    const notes = [legacy, held ? heldNote(task.ref, held, `${task.ref}/${n}`) : ''].filter(Boolean).join(' ');
+    // Nobody will tell the app this one has ended.
+    const byHand = kind === 'process' && !procs ? PROCESS_BY_HAND : '';
+    const notes = [legacy, byHand, held ? heldNote(task.ref, held, `${task.ref}/${n}`) : ''].filter(Boolean).join(' ');
     return { worker: `${task.ref}/${n}`, n, ...(held ? { task_status: 'working' } : {}), ...(notes ? { note: notes } : {}) };
   }
 
@@ -1392,6 +1395,7 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
   }
 
   return {
+    seesProcesses: !!procs,
     attach, attachTool,
     update,
     get,
