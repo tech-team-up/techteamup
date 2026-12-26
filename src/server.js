@@ -1213,16 +1213,39 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     page(res, { title: "What's running", page: 'wide', active: 'usage', wide: v.runsPage(runsData(periodFrom(req))) });
   });
 
+  // A live stream is checked when it opens and then stays open for hours, so it is checked again as it
+  // goes: once after any change (someone taken out of a workspace, removed, signed out everywhere), and at
+  // least every few seconds while it has something to say. It ends the moment its person may no longer
+  // have it; the page asking again is refused like any other.
+  const STREAM_CHECK_MS = 2000;
+  const stillFor = (req, res, taskId = null) => {
+    if (!auth || !req.user) return () => true;
+    let gen = listGen;
+    let at = Date.now();
+    let ok = true;
+    return () => {
+      if (!ok) return false;
+      if (gen === listGen && Date.now() - at < STREAM_CHECK_MS) return true;
+      gen = listGen;
+      at = Date.now();
+      const who = auth.session(req) && person(db, req.user.id);
+      ok = !!who && (taskId == null || canSee(db, who, getTaskById(db, taskId)));
+      if (!ok) res.end();
+      return ok;
+    };
+  };
+
   // Every page listens here and refreshes its list and counts when anything changes.
   app.get('/events', (req, res) => {
+    const still = stillFor(req, res);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('data: {"type":"hello"}\n\n');
     const send = (msg) => {
-      if (LIST_QUIET.has(msg.type)) return;
+      if (LIST_QUIET.has(msg.type) || !still()) return;
       res.write(`data: ${JSON.stringify({ type: msg.type, ...(msg.jobs ? { jobs: msg.jobs } : {}) })}\n\n`);
     };
     tasks.hub.on('any', send);
-    const ping = setInterval(() => res.write('event: heartbeat\ndata: {}\n\n'), 20_000);
+    const ping = setInterval(() => still() && res.write('event: heartbeat\ndata: {}\n\n'), 20_000);
     res.on('error', (e) => serverError(req, e, 'sse'));
     req.on('close', () => {
       clearInterval(ping);
@@ -2111,7 +2134,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       if (out.type === 'event' && out.ev?.event === 'owner.steer') out = { ...out, ev: steer(out.ev) };
       return out;
     };
-    const send = (msg) => res.write(`data: ${JSON.stringify(withHtml(msg))}\n\n`);
+    const still = stillFor(req, res, task.id);
+    const send = (msg) => still() && res.write(`data: ${JSON.stringify(withHtml(msg))}\n\n`);
     // Filed or put into another task before this page was listening: it goes there now.
     if (task.ref.toUpperCase() !== String(req.params.ref).trim().toUpperCase()) send({ type: 'moved', ref: task.ref, title: task.title, other: true });
     const live = tasks.liveEvents(task.id);
@@ -2134,7 +2158,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         }
       : null;
     if (onAny) tasks.hub.on('any', onAny);
-    const ping = setInterval(() => res.write('event: heartbeat\ndata: {}\n\n'), 20_000);
+    const ping = setInterval(() => still() && res.write('event: heartbeat\ndata: {}\n\n'), 20_000);
     res.on('error', (e) => serverError(req, e, 'sse'));
     req.on('close', () => {
       clearInterval(ping);
