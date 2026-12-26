@@ -5,7 +5,8 @@ import { getTask } from '../src/db.js';
 import { APP_AUTHOR } from '../src/tasks.js';
 import { createAsk } from '../src/ask.js';
 import { addPerson, setOwner } from '../src/auth.js';
-import { accountOwnerId, memoryAuthor, person } from '../src/people.js';
+import { accountOwnerId, mainAgent, memoryAuthor, person } from '../src/people.js';
+import { memoryFor } from '../src/teamuse.js';
 
 // The agent's memory files each turn under the person who wrote it (Hermes /v1/runs `author`), so
 // one person's words never become facts about another, and the app's own turns are never anyone's.
@@ -69,6 +70,23 @@ test('a member\'s task and words are filed under that member, never the owner', 
   await until(() => adapter.runs.length === 2);
   assert.deepEqual(adapter.runs[1].author, memoryAuthor(db, priya));
   assert.ok(adapter.runs[1].scope, 'still a member run with her access only');
+});
+
+test('no workspace access: a conversation opens with the memory of whoever wrote the turn, not whoever owns the task', async (t) => {
+  const { db, adapter, tasks } = setup();
+  t.after(() => tasks.stop?.());
+  const { owner, kate } = await people(db);
+  const sid = (ref) => db.prepare('SELECT session_id FROM tasks WHERE ref = ?').get(ref).session_id;
+  const mine = await tasks.create({ brand: 'sc', title: 'Mine', brief: 'Plan the stand' });
+  const facts = (ref) => memoryFor(db, mainAgent(db), sid(ref)).facts;
+  assert.deepEqual(facts(mine.ref).map((f) => [f.id, f.card]), [[String(owner), true]]);
+  await finish(db, adapter, tasks, mine.ref, 'run_1');
+  await tasks.message(mine.ref, 'Kate: green please', { user: person(db, kate) });
+  await until(() => adapter.runs.length === 2);
+  assert.deepEqual(facts(mine.ref).map((f) => f.id), [String(kate)]);
+  await finish(db, adapter, tasks, mine.ref, 'run_2');
+  await tasks.startRun(getTask(db, mine.ref), 'nudge', '[TechTeamUp] nudge');
+  assert.deepEqual(facts(mine.ref), [], 'the app\'s own turn is nobody\'s');
 });
 
 test('two people\'s waiting words go as one turn each, each under its own writer', async (t) => {

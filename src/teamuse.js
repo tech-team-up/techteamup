@@ -8,7 +8,7 @@
 //   here before every such call (server.js /api/agent/may), so it never rests on what the agent decides.
 import { POOL_SCHEMA } from './agents/pool.js';
 import { getTaskById } from './db.js';
-import { agentWorkspaces, isMainAgent, mainAgent, ownerIdOf } from './people.js';
+import { agentWorkspaces, isMainAgent, mainAgent, ownerIdOf, person } from './people.js';
 import { allOwners, isOutside, memoryScopes, mustBeOwner, openTeams, sharesByDefault, noteChange, ownersOnly, runTeams, startsIn, team, teachesTeam, teamsOn } from './teams.js';
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -203,13 +203,41 @@ export function mayLearn(db, agent, sessionId) {
 // --- Memory ----------------------------------------------------------------------------------------
 // Where this conversation's memory is kept and which places it may recall from (teams.js memoryScopes), with the
 // conversations of this agent's to forget first. on: false = no teams, so memory works as the agent set it up.
+// facts: whose stored facts a conversation may open with, its own first (scripts/hermes-team-guard, first turn).
 export function memoryFor(db, agent, sessionId) {
   const forget = db.prepare('SELECT session_id FROM memory_forget WHERE agent_id = ? ORDER BY created_at LIMIT 200').all(agent.id).map((r) => r.session_id);
   // Sharing off: each memory is the workspace's or the person's, as the turn's author says, and nothing is placed.
-  if (!sharesByDefault(db) || allOwners(db)) return { on: false, apart: teamsOn(db) && !allOwners(db), forget };
+  if (!sharesByDefault(db) || allOwners(db)) return { on: false, apart: teamsOn(db) && !allOwners(db), forget, facts: [ownFacts(db, agent, sessionId)].filter(Boolean) };
   const w = workOf(db, agent, sessionId);
   // A conversation TechTeamUp doesn't know keeps to itself and recalls nothing.
-  return { on: true, ...((w && memoryScopes(db, w.uid, w.at)) || { keep: null, read: [] }), forget, file: unfiled(db, agent) };
+  const places = (w && memoryScopes(db, w.uid, w.at)) || { keep: null, read: [] };
+  return { on: true, ...places, forget, file: unfiled(db, agent), facts: places.keep ? placedFacts(db, agent, sessionId, w.uid, places.read) : [] };
+}
+
+// Who each conversation's going turn is written by, as the agent's memory was told (Hermes `author`). Kept in memory
+// only: after a restart a conversation simply opens without them.
+const writers = new Map();
+export function noteWriter(sessionId, author) {
+  if (!sessionId) return;
+  writers.delete(sessionId);
+  if (author?.id && !author.is_bot) writers.set(sessionId, { id: String(author.id), name: String(author.name || '') });
+  if (writers.size > 5000) writers.delete(writers.keys().next().value);
+}
+// The writer's own memory: what this turn is itself filed under. card: their profile may go with it, which only a
+// person has here, as a workspace's can hold what came from work since moved out of it.
+function ownFacts(db, agent, sessionId) {
+  const x = workOf(db, agent, sessionId) && writers.get(String(sessionId));
+  return x ? { ...x, card: /^\d+$/.test(x.id) } : null;
+}
+// And with sharing on, that of every place this work may recall from, plus what its person said there before places
+// were kept. The guard asks Honcho for each within the same places as honcho_chat, so a name here opens nothing.
+function placedFacts(db, agent, sessionId, uid, read) {
+  const place = (x) => {
+    const [, kind, n] = /^(team|private|task)-(\d+)$/.exec(x);
+    return kind === 'team' ? { id: x, name: team(db, n)?.name || '' } : kind === 'task' ? { id: x, name: 'This private task' } : { id: n, name: person(db, n)?.label || '' };
+  };
+  const all = [ownFacts(db, agent, sessionId), ...read.map(place), { id: String(uid), name: person(db, uid)?.label || '' }];
+  return all.filter((x, i) => x && all.findIndex((y) => y?.id === x.id) === i);
 }
 // Past conversations of this agent's still to be put in their place: [{ session, keep }].
 const FILE_AT_ONCE = 10;

@@ -1,3 +1,4 @@
+import { noteWriter } from './teamuse.js';
 import { CARD_CHANGED, cardKey } from './cards.js';
 import { dueReason, isReview, lastReview } from './stale.js';
 import { isHidden } from './testview.js';
@@ -906,6 +907,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         const note = again ? again.note || '' : noteText([forWhom, extra, turn.note]);
         const writer = again ? again.author ?? null : (member && !appWritten(kind) && author !== APP_AUTHOR && memoryPlace(db, member.id, task.id)) || author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
         if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(runKey ? {} : { instructions, note }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
+        noteWriter(sessionId, writer);
         const id = await adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input: withNote(words, note), sessionId, instructions, priority: runNowOn() ? 'now' : linePriority(getTaskById(db, task.id) || task, kind, note), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
         turn.told();
         return id;
