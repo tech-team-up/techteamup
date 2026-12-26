@@ -762,7 +762,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // sent: the request this key was sent with before an app restart (run_sent): sent again as it was.
   // follows: the turn follows directly from one that just ended (nextAfterRun), so a test task gets it.
   async function startRun(task, kind, input, { onWait = null, onSend = null, signal: given = null, idempotencyKey = null, author = null, keepTurn = false, restartCut = false, follows = false, by = null, sent = null } = {}) {
-    if (kind !== 'pause' && isPaused(getTaskById(db, task.id))) throw pausedError(task);
+    if (kind !== 'pause' && (isPaused(getTaskById(db, task.id)) || getTaskById(db, task.id)?.deleted_at)) throw pausedError(task);
     // Still being filed from the Ask box: its first run starts once it is, and anything written on it waits.
     if (kind !== 'pause' && getTaskById(db, task.id)?.sorting) throw Object.assign(new Error(`${task.ref} is still being filed`), { paused: true });
     // A test task is hidden from the owner, so the app never puts the agent to work on it by itself
@@ -2752,7 +2752,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       const t = getTaskById(db, id);
       if (SNOOZABLE.includes(t.status)) {
         db.prepare('UPDATE tasks SET needs_at = ? WHERE id = ?').run(at, id);
-        if (t.notify !== 0) alert(t);
+        if (t.notify !== 0 && !isPaused(t) && !t.deleted_at) alert(t); // held or put away: it isn't theirs to do now
       }
       emit(id, { type: 'task' });
     }
