@@ -22,6 +22,7 @@ test('a password or key is hidden however a step carries it', () => {
     `{"login":{"username":"sam","password":"${PW}"}}`,
     JSON.stringify({ command: `curl -H "Authorization: Bearer ${PW}" https://x.example` }),
     `the password is ${PW}`,
+    `signed in as shop, password ${PW} accepted`,
     `found ${KEY} in the settings`,
   ]) {
     const shown = hideInStep(s);
@@ -39,7 +40,15 @@ test('ordinary words and code stay readable', () => {
     'Opened https://shop.example:8443/orders/77 and read 12 orders',
     'cp -p notes.txt backup/',
     'commit 4e03322 on main',
+    'Asked for the password twice, then opened order 77',
   ]) assert.equal(hideInStep(s), s);
+});
+
+test('a value hidden in the command is hidden in its answer too, and the other way round', () => {
+  const a = shownCall({ preview: '', args: { command: `curl -u shop:${PW} https://x.example` }, result: `hello shop, ${PW} is fine` });
+  assert.ok(!JSON.stringify(a.result).includes(PW), a.result);
+  const b = shownCall({ preview: `try ${PW}`, args: { text: `try ${PW}` }, result: `password: ${PW}` });
+  assert.ok(![b.args, b.preview, b.result].join().includes(PW));
 });
 
 test('a long text takes no time to clean', () => {
@@ -70,11 +79,12 @@ test('live steps reach the page without it', async (t) => {
   x.adapter.streamRun = async (id, onEvent) => {
     onEvent({ event: 'tool.started', tool: 'terminal', preview: `login --password ${PW}` });
     onEvent({ event: 'tool.completed', tool: 'terminal', preview: `{"output":"password=${PW}"}` });
+    onEvent({ event: 'tool.completed', tool: 'terminal', preview: `welcome back, ${PW} still works` });
   };
   x.tasks.hub.on('any', (m) => seen.push(m));
   const { ref } = await x.tasks.create({ brand: 'SC', title: 'Sign in', brief: 'Sign in', notify: false });
   const id = x.db.prepare('SELECT id FROM tasks WHERE ref = ?').get(ref).id;
-  await until(() => (x.tasks.liveEvents(id)?.events || []).length >= 2);
+  await until(() => (x.tasks.liveEvents(id)?.events || []).length >= 3);
   const all = JSON.stringify([x.tasks.liveEvents(id).events, seen, x.tasks.currentStep(id)]);
   assert.ok(!all.includes(PW), all.slice(0, 400));
   assert.match(all, /\[hidden\]/);

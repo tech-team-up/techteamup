@@ -1018,6 +1018,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     // versions none at all), so the whole result is read from the session as soon as it is saved
     // there, and open pages get it as a 'tool.result' event. Replays carry it on the step itself.
     state.fill = new Map();
+    state.hidden = new Set(); // passwords and keys seen in this run's steps (stepsecrets.js)
     const fillResults = async () => {
       if (state.filling) return;
       state.filling = true;
@@ -1035,9 +1036,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
             state.fill.delete(m.tool_call_id);
             const r = readResult(m.content);
             // A little past the cut is read too, so one that starts just before it is still seen for what it is.
-            const seen = hideInStep(r.text.slice(0, RESULT_MAX + 400));
+            const seen = hideInStep(r.text.slice(0, RESULT_MAX + 400), state.hidden);
             const text = r.text.length > RESULT_MAX ? `${seen.slice(0, RESULT_MAX)}…` : seen;
-            const reason = hideInStep(r.reason);
+            const reason = hideInStep(r.reason, state.hidden);
             Object.assign(ev, { result: refsToTitles(text, (ref) => getTask(db, ref)?.title), rawResult: text, filling: false, failed: r.error, reason });
             const upd = { event: 'tool.result', tool_call_id: m.tool_call_id, tool: ev.tool, result: ev.result, rawResult: text, failed: r.error, reason, at: ev.at };
             if (state.held) state.held.push(upd);
@@ -1066,7 +1067,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       state.active = now();
       // rawPreview: as the agent wrote it, so the live page can give each person only the titles they
       // may see (server.js /t/:ref/live).
-      if (ev.preview) ev = { ...ev, preview: hideInStep(ev.preview) };
+      if (ev.preview) ev = { ...ev, preview: hideInStep(ev.preview, state.hidden) };
       if (ev.preview) ev = { ...ev, rawPreview: ev.preview, preview: refsToTitles(ev.preview, (ref) => getTask(db, ref)?.title) };
       // A finished step shows its result readably at once (from the preview, when there is one), and
       // in full once the session has it (fillResults).
