@@ -2,7 +2,7 @@
 
 Keeps teams apart on one Hermes agent that several TechTeamUp teams share. Before every use of a connected account (an MCP server) or the web, it asks TechTeamUp whether this conversation's team may, and refuses the tools that read other conversations or change what every team shares. Anything but a clear yes is a no.
 
-With Honcho memory it also holds what the agent recalls to what the task's readers may know, and refuses a memory the agent names that isn't the one this work is filed in. When workspace access has sharing off, it refuses a question across everyone's memory too.
+With Honcho memory it also holds what the agent recalls to what the task's readers may know, and refuses a memory the agent names that isn't the one this work is filed in. When workspace access has sharing off, it refuses a question across everyone's memory too. Each new conversation opens with the stored facts that fit its first message, read from those same places: Honcho's own answer arrives after the first turn, so without this a one-turn task has no memory.
 
 Install, as the agent's user:
 

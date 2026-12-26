@@ -84,7 +84,7 @@ test('memory: kept by place, recalled from every place the work\'s readers share
   assert.ok(!m.read.includes(s('Pay')) && !m.read.some((r) => r.startsWith('private-')));
   assert.ok(U.memoryFor(db, main, pay.sid).read.includes(s('Company-wide')));
   assert.deepEqual([U.memoryFor(db, main, own.sid).keep, U.memoryFor(db, main, own.sid).read.includes(T.ownScope(who.sales))], [T.ownScope(who.sales), true]);
-  assert.deepEqual(U.memoryFor(db, main, 'not-ours'), { on: true, keep: null, read: [], forget: [], file: [] });
+  assert.deepEqual(U.memoryFor(db, main, 'not-ours'), { on: true, keep: null, read: [], forget: [], file: [], facts: [] });
   T.setPrivate(db, x.id, true, who.sales);
   assert.deepEqual(U.memoryFor(db, main, pay.sid).forget, [], 'nothing was said in it yet');
   T.setPrivate(db, x.id, false, who.sales);
@@ -100,6 +100,37 @@ test('memory: kept by place, recalled from every place the work\'s readers share
   db.prepare('INSERT INTO task_watchers (task_id, user_id, created_at) VALUES (?, ?, 1)').run(own.id, who.payroll);
   assert.equal(U.memoryFor(db, main, own.sid).keep, `task-${own.id}`);
   assert.equal(T.memoryPlace(db, who.sales, own.id).id, `task-${own.id}`);
+});
+
+test('memory: what a conversation opens with is whose places it may recall from, its own first', async (t) => {
+  const { db, team, who, add, task } = await company(t);
+  await add('sales', ['Sales']);
+  await add('payroll', ['Pay']);
+  const main = mainAgent(db);
+  const s = (n) => T.scopeOf(team[n]);
+  const [x, pay, own] = [await task('Sales', 'sales'), await task('Pay', 'payroll'), await task('Sales', 'sales', true)];
+  const facts = (k) => U.memoryFor(db, main, k.sid ?? k).facts;
+  const ids = (k) => facts(k).map((f) => f.id);
+  U.noteWriter(x.sid, T.memoryPlace(db, who.sales, x.id));
+  U.noteWriter(own.sid, { id: String(who.sales), name: 'sales', is_bot: false });
+  U.noteWriter('not-ours', { id: String(who.sales), name: 'sales', is_bot: false });
+  assert.deepEqual(facts(x)[0], { id: s('Sales'), name: 'Sales', card: false }, 'its own memory first; a workspace has no profile here');
+  assert.ok(['Company-wide', 'Sales', 'Finance', 'Operations'].every((n) => ids(x).includes(s(n))));
+  assert.ok(!ids(x).includes(s('Pay')), 'never a closed workspace its readers are not in');
+  assert.ok(!JSON.stringify(facts(x)).includes('Pay'), 'nor its name');
+  assert.ok(!facts(x).some((f) => f.card) && !ids(x).includes(String(who.payroll)));
+  assert.deepEqual(facts(own)[0], { id: String(who.sales), name: 'sales', card: true });
+  assert.ok(ids(pay).includes(s('Pay')) && !ids(pay).includes(String(who.sales)), 'nobody noted as its writer: places only');
+  assert.deepEqual(facts('not-ours'), [], 'a conversation TechTeamUp has no work for');
+  // A private task a colleague follows opens with neither of their own memories' profile.
+  db.prepare('INSERT INTO task_watchers (task_id, user_id, created_at) VALUES (?, ?, 1)').run(own.id, who.payroll);
+  U.noteWriter(own.sid, T.memoryPlace(db, who.sales, own.id));
+  assert.ok(!facts(own).some((f) => f.card) && facts(own)[0].id === `task-${own.id}`);
+  // Sharing off: this turn's own memory alone. A turn the app wrote has none.
+  T.setSharing(db, false, 1);
+  assert.deepEqual(ids(x), [s('Sales')]);
+  U.noteWriter(x.sid, { id: 'bot:techteamup', name: 'TechTeamUp', is_bot: true });
+  assert.deepEqual(facts(x), []);
 });
 
 test('memory from before: put in its place a few at a time, and a moved task is forgotten where it was', async (t) => {
@@ -118,7 +149,7 @@ test('memory from before: put in its place a few at a time, and a moved task is 
   db.prepare('UPDATE tasks SET brand_id = ? WHERE id = ?').run(team.Pay, x.id);
   assert.deepEqual(m().forget, [x.sid]);
   T.setSharing(db, false, 1);
-  assert.deepEqual(m(), { on: false, apart: true, forget: [x.sid] }, 'sharing off: memory works as it did, but what must go still goes');
+  assert.deepEqual(m(), { on: false, apart: true, forget: [x.sid], facts: [] }, 'sharing off: memory works as it did, but what must go still goes');
 });
 
 test('what the assistant learns: in its own skills when everyone it works for may know it', async (t) => {
