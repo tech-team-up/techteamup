@@ -2062,6 +2062,7 @@ html.call-framed body > :not(.callbar):not(.call-frame) { display: none !importa
 .set-form:has(input[name='on']:not(:checked)) .set-dep { opacity: 0.5; }
 .set-check { display: flex; align-items: flex-start; gap: 10px; font-size: 15px; color: var(--ink); cursor: pointer; }
 .set-check input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--primary); }
+.set-check > span { min-width: 0; overflow-wrap: anywhere; }
 /* Under an agent's tick for a member: how their runs are limited (views.js agentLimit), while ticked. */
 .set-check .agent-limit { display: block; margin-top: 4px; font-size: 13px; line-height: 1.4; color: var(--muted); }
 .set-check input:not(:checked) ~ span .agent-limit { display: none; }
