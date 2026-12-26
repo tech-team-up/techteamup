@@ -585,7 +585,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // (the routines, processes, usage, runs, settings, people) is an admin's. Staff have an Overview of
   // their own workspaces (staffoverview.js); people from outside the company don't.
   const MEMBER_ROUTES = [
-    ['GET', /^\/$/], ['GET', /^\/inbox$/], ['GET', /^\/live-list$/], ['GET', /^\/events$/], ['GET', /^\/api\/tab$/],
+    ['GET', /^\/$/], ['GET', /^\/inbox$/], ['GET', /^\/queue$/], ['GET', /^\/live-list$/], ['GET', /^\/events$/], ['GET', /^\/api\/tab$/],
     ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial|calls\/[^/]+|\d+\/calls\/[^/]+))?$/],
     ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status|private|open|repeat\/\d+\/\w+)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
     ['PUT', /^\/t\/[^/]+\/upload$/], ['DELETE', /^\/uploads\/[^/]+$/],
@@ -2347,8 +2347,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // (questions, then work ready for review), plus where the given task now stands.
   app.get('/queue', (req, res) => {
     const tags = slugsOf(activeTags(req.query.tags));
-    const refs = ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, snoozed: false }).map((t) => t.ref));
-    const cur = req.query.cur ? getTask(db, String(req.query.cur)) : null;
+    const refs = ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, snoozed: false, ...(viewer() ? { mine: viewer() } : {}) }).map((t) => t.ref));
+    const asked = req.query.cur ? getTask(db, String(req.query.cur)) : null;
+    const cur = asked && canSee(db, viewer(), asked) ? asked : null;
     res.json({ refs, status: cur?.status || null, snoozed: isSnoozed(cur) || isPaused(cur) });
   });
 
