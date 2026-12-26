@@ -4,6 +4,7 @@ import * as T from './teams.js';
 import { appClock, formatter } from './clock.js';
 import { listAgents, mainAgent, teamAgent } from './people.js';
 import { asksAssistant, assistantField } from './whosees.js';
+import { markField } from './samecard.js';
 import { learnsItself, skillsOf } from './teamuse.js';
 import { workspaceIcon } from './workspaces.js';
 
@@ -151,7 +152,7 @@ function panel(db, t, { all, people, kids, own, skillFiles }) {
   const rest = fresh ? '' : `<div class="tm-three"><label>New tasks go to<select name="assign_to">${[['agent', 'The assistant'], ['person', 'A person in the workspace'], ['both', 'Either, chosen each time']].map(([v, l]) => opt(v, l, t.assign_to || b.assign_to || 'both')).join('')}</select></label>
     <label>Done by, unless the task says<select name="default_worker">${opt('', asks ? 'The one chosen above' : 'The shared assistant', worker)}${asks ? '' : agents.map((a) => opt(`agent:${a.id}`, a.name, worker)).join('')}${people.filter((p) => inn.includes(p.id)).map((p) => opt(`user:${p.id}`, p.name, worker)).join('')}</select></label>
     <label>Led by, unless the task says<select name="default_owner">${opt('', 'Whoever asks', lead)}${people.map((p) => opt(p.id, p.name, lead)).join('')}</select></label></div>`;
-  return `<form method="post" action="/admin/teams/${t.brand_id}" class="set-card tm-panel" id="team"><fieldset class="tm-all"${own ? '' : ' disabled'}><div class="tm-ph"><a class="tm-back" href="/admin/teams">← All workspaces</a><h2 class="tm-h">${fresh ? 'New workspace' : `${tile(db, t.brand_id)}${esc(t.name)}`}</h2>${own ? '' : '<p class="set-note">Only a company owner can change this.</p>'}</div>
+  return `<form method="post" action="/admin/teams/${t.brand_id}" class="set-card tm-panel" id="team">${fresh ? '' : markField(db, 'workspace', t.brand_id)}<fieldset class="tm-all"${own ? '' : ' disabled'}><div class="tm-ph"><a class="tm-back" href="/admin/teams">← All workspaces</a><h2 class="tm-h">${fresh ? 'New workspace' : `${tile(db, t.brand_id)}${esc(t.name)}`}</h2>${own ? '' : '<p class="set-note">Only a company owner can change this.</p>'}</div>
   <div class="tm-two"><label>Name<input name="name" value="${esc(t.name)}" maxlength="40" required autocomplete="off"></label><label>Part of<select name="parent_id">${opt('', 'Nothing, it stands alone', t.parent_id ?? '')}${all.filter((x) => x.brand_id !== t.brand_id).map((x) => opt(x.brand_id, x.name, t.parent_id)).join('')}</select></label></div>
   <fieldset><legend>People in this workspace</legend><ul class="tm-people">${people.filter((p) => inn.includes(p.id)).map((p) => `<li><input type="hidden" name="people" value="${p.id}">${esc(p.name)}${own ? `<button type="button" data-out aria-label="Remove ${esc(p.name)}">×</button>` : ''}</li>`).join('')}${own ? `<li class="tm-addp"><select name="people" aria-label="Add someone"><option value="">Add someone</option>${people.filter((p) => !inn.includes(p.id)).map((p) => opt(p.id, p.name)).join('')}</select></li>` : ''}</ul></fieldset>
   <fieldset><legend>Who can see its work</legend>${radios('entry', t.entry, T.sharesByDefault(db)

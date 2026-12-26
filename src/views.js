@@ -2620,7 +2620,7 @@ const agentLimit = (a) => (a.ruleLimited && !a.reach ? `<span class="agent-limit
 // People and access (admins): who can sign in, what each person sees and which agents they may use,
 // and who each workspace's new tasks go to.
 const ASSIGN_WORDS = { agent: 'An agent', person: 'A person', both: 'An agent or a person' };
-export function peoplePage({ teams = null, people, agents, brands, processes, functions, me, error = '', step = false, mailOn = false, sent = null }) {
+export function peoplePage({ markOf = () => '', teams = null, people, agents, brands, processes, functions, me, error = '', step = false, mailOn = false, sent = null }) {
   const sentTo = sent ? people.find((p) => p.id === sent) : null;
   const err = error ? `<div class="set-msg set-err" role="alert">${esc(error)}${step ? '<div class="set-acts"><a class="btn primary" href="/second-step?next=/admin/people">Confirm it’s me</a></div>' : ''}</div>` : sentTo ? `<p class="set-msg set-ok" role="status">Emailed ${esc(sentTo.email)} a link to set a new password.</p>` : '';
   const ownerP = people.find((p) => p.is_owner);
@@ -2634,7 +2634,7 @@ export function peoplePage({ teams = null, people, agents, brands, processes, fu
         <fieldset class="set-group"><legend>Agents they may use</legend><div class="ppl-checks">${agents.map((a) => `<label class="set-check"><input type="checkbox" name="agent" value="${a.id}"${p.agents.includes(a.id) ? ' checked' : ''}><span>${esc(a.name)}${agentLimit(a)}</span></label>`).join('')}</div></fieldset>
         <p class="set-note">They also see any task they own, work on or watch.</p>`;
     return `<section class="set-card" id="p${p.id}"><h2 class="sec-h">${esc(p.label)} <span class="ppl-email">${esc(p.email)}</span></h2>
-      <form method="post" action="/people/${p.id}" class="ppl-person">
+      <form method="post" action="/people/${p.id}" class="ppl-person">${markOf('person', p.id)}
         <div class="ppl-line"><label>Name<input name="name" value="${esc(p.name || p.label)}" maxlength="60"></label>${p.is_owner ? '<p class="set-note">Account owner, always an admin.</p>' : `<label>Role<select name="role"><option value="member"${p.role === 'member' ? ' selected' : ''}>Member</option><option value="admin"${p.role === 'admin' ? ' selected' : ''}>Admin</option></select></label>`}</div>
         ${sees}
         <div class="set-acts"><button class="btn primary">Save</button></div>
@@ -2984,12 +2984,12 @@ export function connectionsPage({ list, host = '', fit = {}, addons = [], system
 
 // What an agent reaches (people.js saveAgentAccess), held by the server for everything its key does.
 // The main agent holds the account key and reaches everything, so it has no such setting.
-function agentAccess(a, workspaces, members) {
+function agentAccess(a, workspaces, members, markOf) {
   const n = esc(a.name);
   const on = !!a.reach;
   // Everyone who may use an agent can, in effect, reach what it reaches: say where that is wider than their own.
   const wide = on ? members.filter((p) => p.agents.includes(a.id)).map((p) => ({ p, more: workspaces.filter((w) => a.reach.includes(w.id) && !(p.access?.workspace || []).includes(String(w.id))) })).filter((x) => x.more.length) : [];
-  return `<form method="post" action="/admin/agents/${a.id}/access" class="agent-access"><fieldset class="set-group"><legend>Workspaces ${n} reaches</legend>
+  return `<form method="post" action="/admin/agents/${a.id}/access" class="agent-access">${markOf('agentAccess', a.id)}<fieldset class="set-group"><legend>Workspaces ${n} reaches</legend>
       <label class="set-check"><input type="radio" name="on" value="0"${on ? '' : ' checked'}><span>Every workspace</span></label>
       <label class="set-check"><input type="radio" name="on" value="1"${on ? ' checked' : ''}><span>Only these</span></label>
       <div class="ppl-checks agent-ws">${workspaces.map((w) => `<label class="set-check"><input type="checkbox" name="workspace" value="${w.id}"${on && a.reach.includes(w.id) ? ' checked' : ''}><span>${esc(w.name)}</span></label>`).join('')}</div>
@@ -3004,7 +3004,7 @@ function agentAccess(a, workspaces, members) {
 // fresh: a key just replaced ({ kind: 'mcp' } shows the instruction open, { kind: 'urgent', key }).
 // kinds: the kinds of agent the app can work with ({ id, name }), for the main agent's switch and
 // Add an agent; selfJoin: the kind ids the app gives the workspace's tools itself (nothing to send).
-export function agentsPage({ uses = () => '', workspaces = [], agents, people, conns, join = '', keys = null, fresh = null, canAdd = false, kinds = [], selfJoin = [] }) {
+export function agentsPage({ markOf = () => '', uses = () => '', workspaces = [], agents, people, conns, join = '', keys = null, fresh = null, canAdd = false, kinds = [], selfJoin = [] }) {
   const several = agents.length > 1;
   const mainA = agents.find((a) => a.main) || agents[0];
   const kindName = (k) => kinds.find((x) => x.id === k)?.name || k || '';
@@ -3037,13 +3037,13 @@ export function agentsPage({ uses = () => '', workspaces = [], agents, people, c
     const switcher = a.main && kinds.length > 1 ? `<details class="svc-off agent-switch"><summary class="btn link">Use another kind of agent</summary><form method="post" action="/admin/agents/main/kind" class="agent-kind" data-confirm="Switch ${esc(a.name)} to another kind of agent? TechTeamUp restarts on it and this connection is cleared, so you connect the new one next. Open tasks carry on with the new agent from their notes."><label class="set-field">Which agent${kindSelect(a.kind)}</label><button class="btn secondary">Switch</button></form></details>` : '';
     const extra = state + controls + switcher;
     const members = people.filter((p) => p.role !== 'admin');
-    const access = (a.main ? '' : agentAccess(a, workspaces, members)) + uses(a);
-    const who = `<form method="post" action="/admin/agents/${a.id}/people" class="agent-people"><fieldset class="set-group"><legend>Who may use ${esc(a.name)}</legend>
+    const access = (a.main ? '' : agentAccess(a, workspaces, members, markOf)) + uses(a);
+    const who = `<form method="post" action="/admin/agents/${a.id}/people" class="agent-people">${markOf('agentPeople', a.id)}<fieldset class="set-group"><legend>Who may use ${esc(a.name)}</legend>
       <p class="set-note">Admins may use every agent.${a.main && a.private ? ` ${esc(a.name)} is private, so members can't be ticked here.` : members.length ? '' : ' There are no members yet: add people on the People tab.'}</p>
       ${members.length && !(a.main && a.private) ? `<div class="ppl-checks">${members.map((p) => `<label class="set-check"><input type="checkbox" name="person" value="${p.id}"${p.agents.includes(a.id) ? ' checked' : ''}><span>${esc(p.label)}${agentLimit(a)}</span></label>`).join('')}</div><div class="set-acts"><button class="btn secondary">Save</button></div>` : ''}
     </fieldset></form>`;
     // Its name, and the rules this install gives it with every run as well as the app's own.
-    const about = `<form method="post" action="/admin/agents/${a.id}/about" class="agent-about"><fieldset class="set-group"><legend>Name and rules</legend>
+    const about = `<form method="post" action="/admin/agents/${a.id}/about" class="agent-about">${markOf('agentAbout', a.id)}<fieldset class="set-group"><legend>Name and rules</legend>
       <label class="set-field">Name<input name="name" value="${esc(a.name)}" maxlength="40" required autocomplete="off"></label>
       <label class="set-field">Rules for every run<textarea name="rules" rows="5" maxlength="8000">${esc(a.rules || '')}</textarea><span class="set-note">Given to ${esc(a.name)} with every task and chat, after the app's own rules: your house rules, tools only you have, anything it should always know.</span></label>
       <div class="set-acts"><button class="btn secondary">Save</button></div>
@@ -3054,10 +3054,10 @@ export function agentsPage({ uses = () => '', workspaces = [], agents, people, c
 }
 
 // Who each workspace's new tasks go to, and its default owner and worker (moved from People).
-export function newTasksPage({ people, agents, brands, assign }) {
+export function newTasksPage({ markOf = () => '', people, agents, brands, assign }) {
   const ownerP = people.find((p) => p.is_owner);
   const workerSelect = (name, sel, blankLabel) => `<select name="${name}"><option value="">${esc(blankLabel)}</option><optgroup label="Agents">${agents.map((a) => `<option value="agent:${a.id}"${sel === `agent:${a.id}` ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup><optgroup label="People">${people.map((p) => `<option value="user:${p.id}"${sel === `user:${p.id}` ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}</optgroup></select>`;
-  const wsRow = (b) => `<form method="post" action="/people/workspaces/${b.id}" class="ppl-ws" id="w${b.id}"><b class="ppl-ws-n">${esc(b.name)}</b>
+  const wsRow = (b) => `<form method="post" action="/people/workspaces/${b.id}" class="ppl-ws" id="w${b.id}">${markOf('newTasks', b.id)}<b class="ppl-ws-n">${esc(b.name)}</b>
     <label>New tasks go to<select name="assign_to">${assign.map((a) => `<option value="${a}"${b.assign_to === a ? ' selected' : ''}>${ASSIGN_WORDS[a]}</option>`).join('')}</select></label>
     <label>Owner<select name="default_owner"><option value="">${esc(ownerP?.label || 'Account owner')}</option>${people.filter((p) => !p.is_owner).map((p) => personOption(p, b.default_owner_id)).join('')}</select></label>
     <label>Worker${workerSelect('default_worker', b.default_worker, `${(agents.find((a) => a.key === 'main') || agents[0])?.name || 'Main agent'}`)}</label>

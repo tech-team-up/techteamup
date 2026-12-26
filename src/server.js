@@ -3495,12 +3495,14 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   const peoplePage = (res, { error = '', step = false, added = null, sent = null } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
     const processes = db.prepare('SELECT id, name, function FROM processes WHERE parent_id IS NULL ORDER BY function, pos, name').all();
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ teams: viewer() && teamsOn(db) ? (p) => personTeams(db, p, viewer()) : null, people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, step, added, mailOn: !!mailer?.on, sent })) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('people', v.peoplePage({ markOf, teams: viewer() && teamsOn(db) ? (p) => personTeams(db, p, viewer()) : null, people: listPeople(db), agents: agentsShown(), brands, processes, functions: [...FUNCTIONS.values()], assign: ASSIGN, me: viewer(), error, step, added, mailOn: !!mailer?.on, sent })) });
   };
   const newTasksPage = (res, { error = '' } = {}) => {
     const brands = db.prepare('SELECT b.id, b.key, b.name, b.assign_to, b.default_owner_id, b.default_worker FROM brands b JOIN tags t ON t.brand_id = b.id ORDER BY b.sort, b.name').all();
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('new-tasks', v.newTasksPage({ people: listPeople(db), agents: listAgents(db), brands, assign: ASSIGN }), { error }) });
+    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('new-tasks', v.newTasksPage({ markOf, people: listPeople(db), agents: listAgents(db), brands, assign: ASSIGN }), { error }) });
   };
+  // What each card saved whole was drawn from, so an old page never saves over a newer change (samecard.js).
+  const markOf = (kind, id) => markField(db, kind, id);
   const adminOnly = (req, res) => (req.user && !isAdmin(req.user) ? refuse(req, res, 'Only an admin can open this.') : null);
   app.get('/people', (req, res) => adminOnly(req, res) || res.redirect(302, '/admin/people'));
   // Admin settings: one place with tabs. People keeps its old address as a redirect.
@@ -3623,6 +3625,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       } else {
         const old = teamRow(db, id);
         if (!old) throw Object.assign(new Error('That workspace has gone.'), { status: 404 });
+        sameCard(db, 'workspace', id, b.was, old.name);
         if (name !== old.name) tagSet(db, { name: old.name, rename_to: name });
       }
       saveTeam(db, id, { parent_id: b.parent_id || null, entry: b.entry, new_tasks: b.new_tasks, owner_view: b.owner_view, own_agent: picked ? giveAssistant(db, id, picked) : b.own_agent, share_up: b.share_up ? 1 : 0, share_down: b.share_down ? 1 : 0 }, req.user.id);
@@ -3633,7 +3636,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       if (!fresh) saveWorkspaceRule(db, id, { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: worker });
     }, { chosen: () => (picked ? id : null) });
     return `/admin/teams?team=${id}&saved=1#team`;
-  }, (b, e) => ({ sel: req.params.id === 'new' ? 'new' : Number(req.params.id), draft: { ...teamDraft(b), asks: e?.asksAssistant ? 'now' : b.agent != null } })));
+  }, (b, e) => ({ sel: req.params.id === 'new' ? 'new' : Number(req.params.id), ...(e?.moved ? {} : { draft: { ...teamDraft(b), asks: e?.asksAssistant ? 'now' : b.agent != null } }) })));
   // A workspace an assistant made: who sees it, and which assistant works on it (whosees.js).
   const whoScreen = (req, res, o = {}) => page(res, { title: 'Who should see it', page: 'wide', active: 'inbox', wide: whoPage(db, Number(req.params.id), o) });
   const whoOwner = (req, res) => {
@@ -3720,6 +3723,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const b = req.body || {};
       const id = Number(req.params.id);
+      if (person(db, id)) sameCard(db, 'person', id, b.was, `${person(db, id).label}’s card`);
       if ((b.role === 'admin' && person(db, id)?.role !== 'admin') || (b.standing === 'owner' && !companyOwner(db, id))) confirmed(req);
       if (teamsOn(db)) {
         ownersOnlyFor(req, id);
@@ -3789,6 +3793,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     if (adminOnly(req, res)) return;
     try {
       const b = req.body || {};
+      sameCard(db, 'newTasks', req.params.id, b.was, `who ${workspaceRule(db, Number(req.params.id))?.name || 'this workspace'}’s new tasks go to`);
       saveWorkspaceRule(db, Number(req.params.id), { assign_to: b.assign_to, default_owner: b.default_owner || '', default_worker: b.default_worker || '' });
       res.redirect(303, `/admin/new-tasks#w${Number(req.params.id)}`);
     } catch (e) {
@@ -3811,7 +3816,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     }
     return out;
   };
-  const agentsPage = (res, { error = '', ok = '', fresh = null } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', v.agentsPage({ uses: (a) => connectionsCard(db, viewer(), a, listConnections(db, a.id)), workspaces: db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all(), agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
+  // typed: rules someone wrote on a card that had changed, kept to copy.
+  const agentsPage = (res, { error = '', ok = '', fresh = null, typed = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', (typed ? `<section class="set-card"><h2 class="sec-h">What you typed</h2>${v.copyBox(typed, 'Your rules')}</section>` : '') + v.agentsPage({ markOf, uses: (a) => connectionsCard(db, viewer(), a, listConnections(db, a.id)), workspaces: db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all(), agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
   // An added agent's own join instruction, with its own key (shown the one time it is issued).
   const agentJoin = (key, kind) => joinInstruction({ baseUrl: names.baseUrl, token: key, joinHelp: joinHelpOf(kind) });
   // Add an agent: its name (and kind, when the app has adapters for more than one). It gets its own
@@ -4227,11 +4233,12 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   app.post('/admin/agents/:id/about', express.urlencoded({ extended: false }), (req, res) => {
     if (adminOnly(req, res)) return;
     try {
+      if (agentRow(req.params.id)) sameCard(db, 'agentAbout', req.params.id, req.body?.was, `${agentRow(req.params.id).name}’s name and rules`);
       const a = saveAgentAbout(db, req.params.id, { name: req.body?.name, rules: req.body?.rules });
       res.redirect(303, `/admin/agents?ok=${encodeURIComponent(`Saved ${a.name}'s name and rules.`)}`);
     } catch (e) {
       res.status(e.status || 400);
-      agentsPage(res, { error: e.message });
+      agentsPage(res, { error: e.message, typed: e.moved ? String(req.body?.rules || '') : '' });
     }
   });
   // The workspaces an added agent reaches (people.js saveAgentAccess).
@@ -4241,6 +4248,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const a = agentRow(req.params.id);
       if (!a) throw Object.assign(new Error('No such agent.'), { status: 404 });
+      sameCard(db, 'agentAccess', a.id, req.body?.was, `what ${a.name} reaches`);
       const on = String(req.body?.on || '') === '1';
       const saved = saveAgentAccess(db, a.id, { limited: on, workspaces: on ? list(req.body?.workspace) : [] });
       log.log?.(`agent ${a.id}: ${on ? `limited to workspaces ${[...agentWorkspaces(db, saved)].join(', ')}` : 'no longer limited'}`);
@@ -4255,6 +4263,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const a = agentRow(req.params.id);
       if (!a) throw Object.assign(new Error('No such agent.'), { status: 404 });
+      sameCard(db, 'agentPeople', a.id, req.body?.was, `who may use ${a.name}`);
       const chosen = new Set(list(req.body?.person).map(Number));
       db.transaction(() => {
         for (const p of listPeople(db).filter((x) => x.role !== 'admin')) {
