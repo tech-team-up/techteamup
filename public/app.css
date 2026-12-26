@@ -49,6 +49,7 @@
   --primary: #06748a;
   --primary-hover: #055f71;
   --on-primary: #fff;
+  --on-primary-wash: rgba(0, 0, 0, 0.16); /* behind a small label on a primary button: away from its text */
   --link: #046c7e;
   --select: #e3f7fb;
   --select-line: #a6e3ee;
@@ -99,6 +100,7 @@
   --primary: #07b2d0;
   --primary-hover: #2cc2dc;
   --on-primary: #0e0f10;
+  --on-primary-wash: rgba(255, 255, 255, 0.24);
   --link: #3cc8e0;
   --select: #0f2a30;
   --select-line: #1d5560;
@@ -144,6 +146,7 @@
     --primary: #07b2d0;
     --primary-hover: #2cc2dc;
     --on-primary: #0e0f10;
+    --on-primary-wash: rgba(255, 255, 255, 0.24);
     --link: #3cc8e0;
     --select: #0f2a30;
     --select-line: #1d5560;
@@ -1259,7 +1262,7 @@ body.viewing .fbt-tab { display: none !important; }
 @media (prefers-reduced-motion: reduce) { .qsaved { animation: none; } }
 /* One answer per row, like a chat's quick-reply buttons, so long answers never squeeze. */
 .answer.q .btn, .task-top .answer.q .btn { flex: 1 1 100%; flex-wrap: wrap; gap: 4px 8px; line-height: 1.3; text-align: center; }
-.btn .rec { padding: 1px 8px; border-radius: 999px; background: rgba(0, 0, 0, 0.16); font-size: 12px; font-weight: 650; letter-spacing: 0.02em; }
+.btn .rec { padding: 1px 8px; border-radius: 999px; background: var(--on-primary-wash); font-size: 12px; font-weight: 650; letter-spacing: 0.02em; }
 .btn.secondary .rec { background: var(--sunken); color: var(--ink-2); }
 .btn.chosen { box-shadow: 0 0 0 2px var(--brand-amber); }
 .qnav { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
