@@ -217,7 +217,7 @@ test('a list render reads what is running in one go, not once per open task', as
     return new Proxy(st, { get: (o, k) => (['get', 'all'].includes(k) ? (...a) => (perTask++, o[k](...a)) : typeof o[k] === 'function' ? o[k].bind(o) : o[k]) });
   };
   try {
-    assert.equal((await fetch(`${base}/live-list?path=%2F&tab=runs`)).status, 200);
+    assert.equal((await fetch(`${base}/live-list?path=%2Fruns`)).status, 200);
   } finally {
     db.prepare = prepare;
   }

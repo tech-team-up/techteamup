@@ -335,10 +335,11 @@ a.tag:hover { text-decoration: none; box-shadow: inset 0 0 0 1px currentColor; }
 /* ...and whenever the row still doesn't fit (a count grew a digit): public/tabsfit.js sets data-fit. */
 .tabs-fit .tabs[data-fit='wrap'] { flex-wrap: wrap; }
 .tabs-fit .tabs[data-fit='wrap'] .tab { flex: 1 0 30%; font-size: 12px; }
-/* The tasks' own status tabs are always one row: the label and count give up size and padding, never a line. */
-.tabs-fit .status-tabs, .tabs-fit .status-tabs[data-fit='wrap'] { flex-wrap: nowrap; }
-.tabs-fit .status-tabs .tab { flex: 1 1 auto; }
-@container (max-width: 300px) { .tabs-fit .status-tabs { gap: 0; } .tabs-fit .status-tabs .tab { font-size: 11px; padding: 6px 0; } .tabs-fit .status-tabs .tab-n { min-width: 18px; padding: 0 3px; font-size: 11px; } }
+/* The tasks' own status tabs are always one row: label and count are sized by the row, so they get
+   smaller together and never go onto a second line. */
+.tabs-fit .status-tabs, .tabs-fit .status-tabs[data-fit='wrap'] { flex-wrap: nowrap; gap: 1px; }
+.tabs-fit .status-tabs .tab { flex: 1 1 auto; padding: 6px 0; font-size: clamp(10px, 3.6cqi, 13.5px); }
+.tabs-fit .status-tabs .tab-n { min-width: 20px; padding: 0 clamp(3px, 1.2cqi, 7px); font-size: clamp(9.5px, 3.3cqi, 12.5px); }
 /* Upcoming: routines by UK day, soonest first; the next run stands out. */
 .up-day { font-size: 13px; font-weight: 650; color: var(--muted); margin: 16px 2px 6px; }
 .tabpanel > .up-day:first-child { margin-top: 0; }

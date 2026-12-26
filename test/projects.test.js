@@ -321,7 +321,7 @@ test('each project and each workspace has its own chat, and the Group has one; t
   assert.equal(overview(db).brands.flatMap((g) => g.projects).find((x) => x.name === 'Spring Show 2026').open, 1);
   assert.doesNotMatch((await html(base, '/?tab=working')).text, /project chat/);
   // While it runs it does show under Runs (it spends like anything else), as its project.
-  if (tasks.activeRun(getTask(db, ref).id)) assert.match((await html(base, '/?tab=runs')).text, /<span class="row-title">Spring Show 2026<\/span><span class="row-meta"><span class="meta-t"><span class="m-seg"><span>Project chat/);
+  if (tasks.activeRun(getTask(db, ref).id)) assert.match((await html(base, '/runs')).text, /<span class="row-title">Spring Show 2026<\/span><span class="row-meta"><span class="meta-t"><span class="m-seg"><span>Project chat/);
   assert.throws(() => tasks.update(ref, { status: 'review', result: 'x', purpose: 'y' }), /not a task/);
   assert.equal((await fetch(`${base}/t/${ref}`, { redirect: 'manual' })).headers.get('location'), '/projects/spring-show-2026/chat');
   // The Group's chat (the old big picture chat, CHAT-0): across every workspace.
