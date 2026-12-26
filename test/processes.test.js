@@ -1,11 +1,10 @@
-// Processes: processes on Tamer Shahin's structure, defined once and run only on the
-// projects put on them; each step's state on a project is read live from the routines and
-// tasks linked to it.
+// Processes: defined once, filed under the install's own areas and run only on the projects put
+// on them; each step's state on a project is read live from the routines and tasks linked to it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
-import { getProcess, processLink, processOnProject, processRun, processSet, scheduleWords, setupProcesses, systemsMap, ukOffset } from '../src/processes.js';
+import { getProcess, processLink, processOnProject, processRun, processMap, processSet, scheduleWords, setupProcesses, ukOffset } from '../src/processes.js';
 import { projectSet } from '../src/projects.js';
 import { runInstructions } from '../src/tasks.js';
 import { strategiesFor } from '../src/strategy.js';
@@ -106,8 +105,7 @@ test('a process runs only on the projects put on it, and each step reads live fr
   processLink(db, { process: 'Content publishing', step: 'plan-topics', all_projects: true, routine: 'abcabcabc003' });
   processLink(db, { process: 'SEO', step: 'weekly-report', project: 'Food site', routine: '000000000001' });
   const p = getProcess(db, 'seo');
-  assert.equal(p.function.pillar_name, 'Customer');
-  assert.equal(p.function.name, 'Marketing');
+  assert.deepEqual([p.area.key, p.area.name, p.area.group_name], ['marketing', 'Marketing', '']);
   assert.deepEqual(p.projects.map((x) => x.name).sort(), ['Food site', 'Shop site']);
   const shop = p.projects.find((x) => x.name === 'Shop site');
   const food = p.projects.find((x) => x.name === 'Food site');
@@ -157,8 +155,9 @@ test('process_set keeps a step\'s links while its key stays, and refuses what it
   // A sub-process runs where its parent runs and shows where it sits.
   assert.equal(p.parent.name, 'SEO');
   assert.deepEqual(p.projects.map((x) => x.name).sort(), ['Food site', 'Shop site']);
-  assert.throws(() => processSet(db, { name: 'New thing', function: 'nope', steps: [{ title: 'A', who: 'Alex!' }, { title: 'B', requirement: 'decision' }] }), /Nothing was saved: function is needed.*step 1: who "Alex!" is not a first name; step 2: a decision step needs its question/);
+  assert.throws(() => processSet(db, { name: 'New thing', area: 'Nope', steps: [{ title: 'A', who: 'Alex!' }, { title: 'B', requirement: 'decision' }] }), /Nothing was saved: step 1: who "Alex!" is not a first name; step 2: a decision step needs its question/);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM processes WHERE name = 'New thing'").get().n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM process_areas WHERE name = 'Nope'").get().n, 0);
   assert.throws(() => processLink(db, { process: 'SEO', step: 'content-publishing', project: 'Shop site', routine: '000000000001' }), /is a sub-process: link to one of its own steps/);
 });
 
@@ -192,13 +191,13 @@ test('process_link finds a sub-process step given under its parent, and a refusa
     /"Content publishing" is a sub-process: link to one of its own steps instead \(plan-topics \("Plan topics"\); publish \("Publish"\); check-indexing \("Check indexing"\)\)\. Nothing was linked/);
 });
 
-test('the systems map lays processes under Tamer Shahin\'s pillars and functions, with the work in no process', async (t) => {
+test('the process map lays processes under their areas, with the work in no process', async (t) => {
   const { db, base } = await serve(t);
   group(db);
   processLink(db, { process: 'Link building', step: 'send-free-link-asks', project: 'Shop site', routine: '000000000002' });
-  const m = systemsMap(db);
-  assert.deepEqual(m.pillars.map((p) => p.name), ['CEO', 'Customer', 'Product', 'Business']);
-  const marketing = m.pillars[1].functions.find((f) => f.key === 'marketing');
+  const m = processMap(db);
+  assert.deepEqual(m.areas.map((a) => a.name), ['Marketing']);
+  const marketing = m.areas.find((a) => a.key === 'marketing');
   assert.deepEqual(marketing.processes.map((p) => p.name), ['SEO']); // sub-processes sit under their parent
   assert.deepEqual(marketing.processes[0].sub_views.map((s) => s.name), ['Content publishing', 'Link building']);
   // The routines doing no step are listed; one-off checks apart.
@@ -207,22 +206,22 @@ test('the systems map lays processes under Tamer Shahin\'s pillars and functions
   assert.ok(!loose.some((o) => o.name === 'Journalist requests'));
   assert.ok(loose.some((o) => o.name === 'One-off follow-up check' && o.kind === 'once'));
   const page = await (await fetch(`${base}/processes`)).text();
-  assert.match(page, /<section class="spillar sp-customer" id="pillar-customer"><header class="sp-h"><h2>Customer<\/h2>/);
-  assert.match(page, /<h3 class="sfn-h">Marketing<\/h3><div class="pc"><a class="pc-main" href="\/processes\/seo"><b class="pc-name">SEO<\/b>/);
+  assert.match(page, /<div class="sarea" id="area-marketing"><h2 class="sarea-h">Marketing<\/h2><div class="pc"><a class="pc-main" href="\/processes\/seo"><b class="pc-name">SEO<\/b>/);
   assert.match(page, /<a class="pc-sub" href="\/processes\/link-building">/);
-  assert.match(page, /<h3 class="sfn-h">Legal<\/h3><p class="sfn-none">No process yet<\/p>/);
+  assert.ok(!page.includes('No process yet') && !page.includes('Legal'), 'only the areas that hold a process');
   assert.match(page, /\d+ gaps on 2 of 2 projects/);
-  // By business: each project with the processes it runs and how far along; a project on none is listed as such.
-  const biz = await (await fetch(`${base}/processes?tab=business`)).text();
+  // By workspace: each project with the processes it runs and how far along; a project on none is listed as such.
+  const biz = await (await fetch(`${base}/processes?tab=workspace`)).text();
   assert.match(biz, /<a class="pc-main" href="\/projects\/shop-site"><b class="pc-name">Shop site<\/b><span class="pc-line"><span class="pc-meta">1 process<\/span>/);
   assert.match(biz, /<a class="pc-sub pp-proc" href="\/processes\/seo\/on\/shop-site"[^>]*><span class="pc-sub-n">SEO<\/span>/);
   assert.match(biz, /Runs no process \(1\)[\s\S]*?<a href="\/projects\/press">Press<\/a>/);
   assert.equal(m.byProject.flatMap((b) => b.projects.map((x) => x.name)).sort().join(), 'Food site,Shop site');
   // Its tool answer.
   const list = await callTool(base, 'processes_list', {});
-  assert.equal(list.data.pillars[1].functions[0].processes[0].name, 'SEO');
+  assert.deepEqual(list.data.areas.map((a) => a.area), ['Marketing']);
+  assert.equal(list.data.areas[0].processes[0].name, 'SEO');
   assert.ok(list.data.routines_in_no_process.some((r) => r.name === 'Nightly health check'));
-  assert.deepEqual(list.data.pillars[1].functions[0].processes[0].runs_on.sort(), ['Food site (Harbour Coffee)', 'Shop site (Sample Co)'].sort());
+  assert.deepEqual(list.data.areas[0].processes[0].runs_on.sort(), ['Food site (Harbour Coffee)', 'Shop site (Sample Co)'].sort());
   assert.ok(list.data.projects_on_no_process.some((x) => x.startsWith('Press')));
 });
 
@@ -237,14 +236,14 @@ test('every part of a process breadcrumb opens something, and the map has each p
     assert.ok(crumb, `${path}: a Processes breadcrumb`);
     // Strip the links and the separators: nothing should be left as plain text.
     const parts = crumb.replace(/^<nav[^>]*>|<\/nav>$/g, '').split('<span>/</span>');
-    assert.ok(parts.length >= 3 || path.endsWith('/chat'), `${path}: pillar and function in the trail`);
+    assert.ok(parts.length >= 2, `${path}: its area in the trail`);
     for (const part of parts) assert.match(part, /^<a href="[^"]+">[^<]+<\/a>$/, `${path}: "${part}" is a link`);
     for (const [, id] of crumb.matchAll(/href="\/processes#([^"]+)"/g)) assert.match(map, new RegExp(`id="${id}"`), `${path}: map has #${id}`);
   }
-  // The pillar and function crumbs land on the band and column that list the process.
+  // The area's crumb lands on the column that lists the process.
   const seo = await (await fetch(`${base}/processes/seo`)).text();
-  const fn = seo.match(/href="\/processes#(fn-[^"]+)"/)[1];
-  const col = map.slice(map.indexOf(`id="${fn}"`), map.indexOf('</div></div>', map.indexOf(`id="${fn}"`)) + 12);
+  const area = seo.match(/href="\/processes#(area-[^"]+)"/)[1];
+  const col = map.slice(map.indexOf(`id="${area}"`), map.indexOf('</div></div>', map.indexOf(`id="${area}"`)) + 12);
   assert.match(col, /href="\/processes\/seo"/);
 });
 
@@ -280,7 +279,7 @@ test("a process's page: its steps with counts across projects, every project by 
   assert.equal((await fetch(`${base}/t/PCHAT-${p.id}`, { redirect: 'manual' })).headers.get('location'), '/processes/seo/chat');
   const text = runInstructions(chat, 'https://x', { strategies: strategiesFor(db, chat), process: p });
   assert.match(text, /chat for the standard process "SEO"/);
-  assert.match(text, /Customer > Marketing/);
+  assert.match(text, /The process now \(Marketing; /);
   assert.match(text, /Shop site \d of \d/);
   await fetch(`${base}/t/PCHAT-${p.id}/message`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ text: 'Where is the shop on SEO?' }) });
   await new Promise((r) => setTimeout(r, 200));
@@ -295,7 +294,7 @@ test('the tools: process_set, process_run, process_link and processes_list over 
   await callTool(base, 'project_set', { name: 'Shop site', brand: 'SC' });
   await callTool(base, 'project_set', { name: 'Other shop', brand: 'SC' });
   const made = await callTool(base, 'process_set', { name: 'Order fulfilment', function: 'fulfilment', kind: 'per_item', steps: [{ title: 'Send the order to the supplier' }, { title: 'Pay the supplier', who: 'tom' }, { title: 'Complete the order', cadence: 'Each order' }] });
-  assert.equal(made.data.function, 'Product > Fulfilment');
+  assert.equal(made.data.area, 'Fulfilment');
   // Making a process puts no project on it, however many projects could use it.
   assert.deepEqual(made.data.projects, []);
   const early = await callTool(base, 'process_link', { process: 'Order fulfilment', step: '1', project: 'Shop site', routine: 'Journalist requests' });

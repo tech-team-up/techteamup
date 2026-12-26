@@ -131,6 +131,7 @@ export function dashboardData(db, { ov, usage = null, nowMs = Date.now() }) {
     review: ov.review,
     wins: winsOf(db, { ov }),
     gaps: processGaps(db),
+    processes: db.prepare('SELECT COUNT(*) FROM processes').pluck().get(),
     nowMs,
   };
 }

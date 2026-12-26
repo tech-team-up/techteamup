@@ -225,11 +225,11 @@ function seePage(db, me, as, all, people, kids) {
   <section class="set-card tm-tasks"><h2 class="tm-h">${total ? `All ${n(total, 'task')} they can open` : 'No tasks they can open'}</h2><ul>${rows.map((x) => (me && T.personSees(db, me.id, x.id) ? `<li>${tile(db, x.brand_id)}<span>${esc(x.title)}</span></li>` : `<li>${IC.lock}<span>A task you can't see</span></li>`)).join('')}</ul>${total > rows.length ? `<p class="set-note">The ${rows.length} most recent are shown.</p>` : ''}</section></div>`;
 }
 
-// Work they see besides their teams' (processes and departments given before teams were on), to untick.
+// Work they see besides their teams' (processes, and whole areas of them, given before teams were on), to untick.
 function also(db, uid) {
   const rows = T.isOwner(db, uid) ? [] : T.processAccess(db, uid);
   if (!rows.length) return '';
-  const label = (r) => (r.kind === 'function' ? `${r.value} department` : db.prepare('SELECT name FROM processes WHERE id = ?').get(Number(r.value))?.name || 'A process that has gone');
+  const label = (r) => (r.kind === 'function' ? `All of ${db.prepare('SELECT name FROM process_areas WHERE key = ?').get(r.value)?.name || r.value}` : db.prepare('SELECT name FROM processes WHERE id = ?').get(Number(r.value))?.name || 'A process that has gone');
   return `<div class="ppl-checks"><span class="set-note">Also sees the work of${T.isOutside(db, uid) ? ' (not while from outside)' : ''}</span>${rows.map((r) => `<label class="set-check"><input type="checkbox" name="also" value="${esc(`${r.kind}:${r.value}`)}" checked><span>${esc(label(r))}</span></label>`).join('')}</div>`;
 }
 

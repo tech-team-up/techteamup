@@ -2062,6 +2062,7 @@ html.call-framed body > :not(.callbar):not(.call-frame) { display: none !importa
 .set-form:has(input[name='on']:not(:checked)) .set-dep { opacity: 0.5; }
 .set-check { display: flex; align-items: flex-start; gap: 10px; font-size: 15px; color: var(--ink); cursor: pointer; }
 .set-check input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--primary); }
+.set-check > span { min-width: 0; overflow-wrap: anywhere; }
 /* Under an agent's tick for a member: how their runs are limited (views.js agentLimit), while ticked. */
 .set-check .agent-limit { display: block; margin-top: 4px; font-size: 13px; line-height: 1.4; color: var(--muted); }
 .set-check input:not(:checked) ~ span .agent-limit { display: none; }
@@ -2089,8 +2090,7 @@ html.call-framed body > :not(.callbar):not(.call-frame) { display: none !importa
 @supports (-webkit-touch-callout: none) { @media (max-width: 1099px) { .set-times input { -webkit-appearance: none; appearance: none; display: block; } .set-times input::-webkit-date-and-time-value { text-align: left; } } }
 @media (max-width: 359px) { .set-day span { font-size: 12.5px; } }
 
-/* Processes: standard processes on Tamer Shahin's structure. Who does a step has one
-   colour everywhere; a step's state on a project has one colour everywhere (st-*). */
+/* Processes. Who does a step has one colour everywhere; a step's state on a project has one colour everywhere (st-*). */
 .w-agent { --who: var(--primary); }
 .w-agent2 { --who: var(--blue-ink); }
 .w-owner { --who: #9a6700; }
@@ -2127,22 +2127,21 @@ html.call-framed body > :not(.callbar):not(.call-frame) { display: none !importa
 :is(.sbar > i, .kdot, .pcell).st-optional { background: repeating-linear-gradient(90deg, var(--line-strong) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1px var(--line-strong); }
 :is(.sbar > i, .kdot, .pcell).st-na { background: var(--line); }
 
-/* The systems map: a band per pillar, its functions side by side within it. */
+/* The process map: areas side by side, each a column of its processes; an area with others under it is a band holding them. */
 .pkey { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px 18px; margin: 4px 2px 18px; color: var(--muted); font-size: 12.5px; }
 .pkey > span { display: inline-flex; align-items: center; gap: 6px; }
 .kdot { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
 .smap { display: flex; flex-direction: column; gap: 22px; margin-top: 6px; }
-.spillar { display: flex; flex-direction: column; gap: 10px; }
-.sp-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
-.sp-h h2 { margin: 0; font-size: 19px; font-weight: 750; }
-.sp-h p { margin: 0; color: var(--muted); font-size: 14px; }
-.sfns { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 400px)); gap: 14px 16px; align-items: start; }
-.sfn { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sgroup { display: flex; flex-direction: column; gap: 10px; }
+.sg-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.sg-h h2 { margin: 0; font-size: 19px; font-weight: 750; overflow-wrap: anywhere; }
+.sg-h p { margin: 0; color: var(--muted); font-size: 14px; }
+.sareas { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 400px)); gap: 14px 16px; align-items: start; }
+.sarea { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 /* Opened from a process's breadcrumb: land clear of the top bar and show where. */
-.spillar, .sfn { scroll-margin-top: 76px; }
-.spillar:target .sp-h h2, .sfn:target .sfn-h { color: var(--link); }
-.sfn-h { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
-.sfn-none { margin: 0; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: var(--r-sm); color: var(--muted); font-size: 13.5px; }
+.sgroup, .sarea { scroll-margin-top: 76px; }
+.sgroup:target .sg-h h2, .sarea:target .sarea-h { color: var(--link); }
+.sarea-h { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); overflow-wrap: anywhere; }
 .pc { border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); overflow: hidden; }
 .pc-main { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 12px; color: inherit; text-decoration: none; }
 .pc-main:hover { background: var(--surface-2); }
@@ -2163,8 +2162,8 @@ html.call-framed body > :not(.callbar):not(.call-frame) { display: none !importa
 .processes .rows + .fold { margin-top: 10px; }
 .loose-note { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
 .processes .row .sbar { width: 120px; flex: none; margin-top: 6px; }
-/* By business: each project with the processes it runs and how far along each is. */
-.pp-brand + .pp-brand { margin-top: 22px; }
+/* By workspace: each project with the processes it runs and how far along each is. */
+.pp-ws + .pp-ws { margin-top: 22px; }
 .pp-proc { grid-template-columns: minmax(0, 1fr) 96px 40px; }
 .pp-proc .pm-of { text-align: right; font-size: 12.5px; }
 .pp-idle { margin-top: 10px; }
@@ -2875,9 +2874,9 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
   .tabpanel[id^='rpanel-'] .row { break-inside: avoid; }
   /* A process on one project: the steps stay in order down the page; each step's sub-steps sit side by side. */
   .pop .pmap.nested { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; }
-  /* Systems map: business functions share the pillar's row instead of stopping at 400px each. */
-  .sfns { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-  .sfns:has(> :only-child) { grid-template-columns: minmax(260px, 520px); }
+  /* Process map: the areas share the row instead of stopping at 400px each. */
+  .sareas { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .sareas:has(> :only-child) { grid-template-columns: minmax(260px, 520px); }
   /* Projects that run a process: the grid fills the width, the step columns get the room. */
   .pm-wrap { width: auto; }
   .pmatrix { width: 100%; }

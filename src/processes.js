@@ -1,16 +1,17 @@
-// Processes: the standard ways the businesses work, laid out the way Dr Tamer Shahin
-// (CEO Entrepreneur) structures a business: four pillars (CEO, Customer, Product, Business), each
-// split into functions; a function runs processes; a process can hold sub-processes; a process is
+// Processes: the standard ways the work is done. A process can sit in an area (Marketing,
+// Fundraising, Year 7), and areas can be gathered under another area; both are the install's own,
+// kept as data, and a small install needs none. A process can hold sub-processes; a process is
 // steps in order, each done by a role and judged by a done-check. A process is defined once and can
-// be reused by several projects and businesses, but it runs only on the projects that are put on it
+// be reused by several projects and workspaces, but it runs only on the projects that are put on it
 // by choice: nothing runs a process because of what kind of thing it is.
 //
 // One fact, one home. The app keeps the definitions (process, steps), the projects each process runs
 // on (process_runs), and which routine or task does a step for a project (step_links). Everything else (a routine's schedule and
 // health, a task's status, what needs the owner) is read live when a map is drawn, so the state of
 // a step on a site is never typed in.
-import { getTask, slugify } from './db.js';
+import { findBrand, getTask, slugify } from './db.js';
 import { findProject } from './projects.js';
+import { projectInView } from './projectscope.js';
 import { closestNames, lookupProject } from './lookup.js';
 import { routineHref } from './links.js';
 import { names } from './names.js';
@@ -18,16 +19,19 @@ import { appClock, formatter } from './clock.js';
 import { selfAgent } from './self.js';
 
 const now = () => Date.now();
+const cleanText = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
 
-// --- The structure -------------------------------------------------------------------------------
-// Tamer's pillars and the functions under each (his "essential functions"), in his order.
-export const PILLARS = [
-  { key: 'ceo', name: 'CEO', about: 'Strategy and direction', functions: [['strategy', 'Strategy and planning']] },
-  { key: 'customer', name: 'Customer', about: 'Win, sell to and look after customers', functions: [['marketing', 'Marketing'], ['sales', 'Sales'], ['aftersales', 'After-sales']] },
-  { key: 'product', name: 'Product', about: 'Make and deliver what we sell', functions: [['rd', 'Product development'], ['production', 'Production'], ['fulfilment', 'Fulfilment']] },
-  { key: 'business', name: 'Business', about: 'Keep the business running', functions: [['operations', 'Operations'], ['admin', 'Admin'], ['finance', 'Finance'], ['people', 'People'], ['legal', 'Legal'], ['it', 'IT'], ['purchasing', 'Purchasing']] },
+// --- Areas ---------------------------------------------------------------------------------------
+// The stock keys: four groups and the areas under each. A process or an access grant stored under
+// one of these keys with no area behind it gets the area at start-up (keepAreas), and an area asked
+// for by one of these keys or names is made with them (ensureArea). No install is given them.
+const FIRST_AREAS = [
+  { key: 'ceo', name: 'CEO', about: 'Strategy and direction', areas: [['strategy', 'Strategy and planning']] },
+  { key: 'customer', name: 'Customer', about: 'Win, sell to and look after customers', areas: [['marketing', 'Marketing'], ['sales', 'Sales'], ['aftersales', 'After-sales']] },
+  { key: 'product', name: 'Product', about: 'Make and deliver what we sell', areas: [['rd', 'Product development'], ['production', 'Production'], ['fulfilment', 'Fulfilment']] },
+  { key: 'business', name: 'Business', about: 'Keep the business running', areas: [['operations', 'Operations'], ['admin', 'Admin'], ['finance', 'Finance'], ['people', 'People'], ['legal', 'Legal'], ['it', 'IT'], ['purchasing', 'Purchasing']] },
 ];
-export const FUNCTIONS = new Map(PILLARS.flatMap((p) => p.functions.map(([k, n]) => [k, { key: k, name: n, pillar: p.key, pillar_name: p.name }])));
+const FIRST_AREA = new Map(FIRST_AREAS.flatMap((g, gi) => g.areas.map(([key, name], pos) => [key, { key, name, pos, group: { key: g.key, name: g.name, about: g.about, pos: gi } }])));
 
 export const KINDS = { loop: 'Ongoing loop', once: 'Once per project', per_item: 'Each time one comes in' };
 export const REQUIREMENTS = ['required', 'optional', 'decision'];
@@ -37,7 +41,7 @@ CREATE TABLE IF NOT EXISTS processes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   slug TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
-  function TEXT NOT NULL,
+  function TEXT NOT NULL, -- the key of the area it sits in ('' = none)
   parent_id INTEGER REFERENCES processes(id) ON DELETE CASCADE,
   purpose TEXT NOT NULL DEFAULT '',
   kind TEXT NOT NULL DEFAULT 'loop',
@@ -46,6 +50,14 @@ CREATE TABLE IF NOT EXISTS processes (
   pos INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS process_areas (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  about TEXT NOT NULL DEFAULT '',
+  parent_id INTEGER REFERENCES process_areas(id) ON DELETE SET NULL,
+  pos INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS process_steps (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,6 +117,131 @@ export function setupProcesses(db) {
   const lcols = new Set(db.prepare('PRAGMA table_info(step_links)').all().map((c) => c.name));
   if (!lcols.has('system')) db.exec("ALTER TABLE step_links ADD COLUMN system TEXT NOT NULL DEFAULT ''");
   if (!lcols.has('system_url')) db.exec("ALTER TABLE step_links ADD COLUMN system_url TEXT NOT NULL DEFAULT ''");
+  keepAreas(db);
+}
+
+// Every area a process sits in, or someone's access names, is a row of the install's own. One that
+// has no row yet gets it here: one of the first areas with its name, group and place, anything else
+// as a plain area named by its key. No process or grant is changed, so running it again adds
+// nothing, and a database it can't read is left as it is (the map still draws a process whose
+// area has no row, under the key).
+function keepAreas(db) {
+  try {
+    db.transaction(() => {
+      const have = new Map(db.prepare('SELECT key, id FROM process_areas').all().map((r) => [r.key, r.id]));
+      const used = db.prepare("SELECT DISTINCT function FROM processes WHERE function != '' ORDER BY function").pluck().all();
+      const granted = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'access'").get() ? db.prepare("SELECT DISTINCT value FROM access WHERE kind = 'function'").pluck().all() : [];
+      const add = db.prepare('INSERT INTO process_areas (key, name, about, parent_id, pos) VALUES (?, ?, ?, ?, ?)');
+      const wanted = new Set([...used, ...granted.filter((k) => FIRST_AREA.has(k))]);
+      for (const a of FIRST_AREA.values()) {
+        if (!wanted.has(a.key) || have.has(a.key)) continue;
+        if (!have.has(a.group.key)) have.set(a.group.key, Number(add.run(a.group.key, a.group.name, a.group.about, null, a.group.pos).lastInsertRowid));
+        have.set(a.key, Number(add.run(a.key, a.name, '', have.get(a.group.key), a.pos).lastInsertRowid));
+      }
+      let last = Math.max(FIRST_AREAS.length - 1, db.prepare('SELECT COALESCE(MAX(pos), -1) AS n FROM process_areas WHERE parent_id IS NULL').get().n);
+      for (const key of used) {
+        if (have.has(key)) continue;
+        const g = FIRST_AREAS.findIndex((x) => x.key === key);
+        have.set(key, Number((g < 0 ? add.run(key, cleanText(key, 60) || 'Other', '', null, ++last) : add.run(key, FIRST_AREAS[g].name, FIRST_AREAS[g].about, null, g)).lastInsertRowid));
+      }
+    })();
+  } catch (e) {
+    console.error(`process areas not set up: ${e.message}`);
+  }
+}
+
+const AREAS_SQL = 'SELECT * FROM process_areas ORDER BY pos, name COLLATE NOCASE, id';
+// The install's areas in map order: each top one, then the areas under it. An area is one level
+// under another at most; a row filed deeper by hand reads as a top one.
+export function processAreas(db) {
+  const rows = db.prepare(AREAS_SQL).all();
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const groupOf = (r) => {
+    const g = r.parent_id ? byId.get(r.parent_id) : null;
+    return g && !g.parent_id && g.id !== r.id ? g : null;
+  };
+  const shape = (r, g) => ({ id: r.id, key: r.key, name: r.name, about: r.about, pos: r.pos, group: g ? g.key : '', group_name: g ? g.name : '' });
+  return rows.filter((r) => !groupOf(r)).flatMap((t) => [shape(t, null), ...rows.filter((r) => groupOf(r) === t).map((r) => shape(r, t))]);
+}
+// An area in words, with what it is under: "Customer > Marketing".
+export const areaPath = (a) => (a ? [a.group_name, a.name].filter(Boolean).join(' > ') : '');
+
+// The area a name means: its key, or its name in any case. "Customer > Marketing" reads as Marketing.
+const areaWords = (s) => cleanText(String(s ?? '').split('>').pop(), 60);
+function findArea(db, s) {
+  const n = areaWords(s);
+  if (!n) return null;
+  return db.prepare('SELECT * FROM process_areas WHERE key = ?').get(n) || db.prepare('SELECT * FROM process_areas WHERE key = ?').get(n.toLowerCase()) || db.prepare('SELECT * FROM process_areas WHERE name = ? COLLATE NOCASE ORDER BY id').get(n) || null;
+}
+function newAreaKey(db, name) {
+  const base = slugify(name).slice(0, 40) || 'area';
+  let key = base;
+  for (let i = 2; db.prepare('SELECT 1 FROM process_areas WHERE key = ?').get(key); i++) key = `${base}-${i}`;
+  return key;
+}
+// The area a name means, made when the install has none by that name. One of the first areas, by
+// key or name, comes with its key and name, under its group where the install has that group.
+function ensureArea(db, s) {
+  const found = findArea(db, s);
+  if (found) return found;
+  const n = areaWords(s);
+  const first = FIRST_AREA.get(n.toLowerCase()) || [...FIRST_AREA.values()].find((a) => a.name.toLowerCase() === n.toLowerCase());
+  const add = db.prepare('INSERT INTO process_areas (key, name, about, parent_id, pos) VALUES (?, ?, ?, ?, ?)');
+  const lastPos = (parentId) => db.prepare('SELECT COALESCE(MAX(pos), -1) AS n FROM process_areas WHERE parent_id IS ?').get(parentId).n;
+  let id;
+  if (first && !db.prepare('SELECT 1 FROM process_areas WHERE key = ?').get(first.key)) {
+    const group = db.prepare('SELECT id FROM process_areas WHERE key = ? AND parent_id IS NULL').get(first.group.key);
+    id = add.run(first.key, first.name, '', group?.id ?? null, group ? first.pos : lastPos(null) + 1).lastInsertRowid;
+  } else id = add.run(newAreaKey(db, n), n, '', null, lastPos(null) + 1).lastInsertRowid;
+  return db.prepare('SELECT * FROM process_areas WHERE id = ?').get(id);
+}
+
+// process_area_set: make, rename, move, order or remove an area. Removing one is refused while
+// anything sits in it, and takes with it the access that named it.
+export function processAreaSet(db, a) {
+  const name = cleanText(a.name, 60);
+  if (!name) throw new Error('name is needed: the area to make or change.');
+  const row = findArea(db, name);
+  const under = (id) => db.prepare(AREAS_SQL.replace('ORDER', 'WHERE parent_id = ? ORDER')).all(id);
+  const namesNow = () => processAreas(db).map(areaPath);
+  if (a.remove) {
+    if (!row) throw new Error(`No area called "${name}". The areas are ${namesNow().join(', ') || 'none yet'}.`);
+    const inside = db.prepare('SELECT name FROM processes WHERE function = ? ORDER BY name').pluck().all(row.key);
+    if (inside.length) throw new Error(`Nothing was removed: ${row.name} holds ${inside.join(', ')}. Move each to another area first (process_set area).`);
+    const kids = under(row.id);
+    if (kids.length) throw new Error(`Nothing was removed: ${kids.map((k) => k.name).join(', ')} sit under ${row.name}. Move or remove them first.`);
+    db.transaction(() => {
+      db.prepare('DELETE FROM process_areas WHERE id = ?').run(row.id);
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'access'").get()) db.prepare("DELETE FROM access WHERE kind = 'function' AND value = ?").run(row.key);
+    })();
+    return { removed: row.name, areas: namesNow() };
+  }
+  const problems = [];
+  const to = a.rename_to !== undefined ? cleanText(a.rename_to, 60) : '';
+  if (a.rename_to !== undefined && !to) problems.push('rename_to is empty');
+  if (to && !row) problems.push(`no area "${name}" to rename`);
+  const taken = to ? findArea(db, to) : null;
+  if (taken && taken.id !== row?.id) problems.push(`there is already an area called ${taken.name}`);
+  let parent;
+  if (a.part_of !== undefined) {
+    parent = cleanText(a.part_of, 60) ? findArea(db, a.part_of) : null;
+    if (cleanText(a.part_of, 60) && !parent) problems.push(`no area "${a.part_of}" to sit under (make it first)`);
+    else if (parent && row && parent.id === row.id) problems.push("an area can't sit under itself");
+    else if (parent?.parent_id) problems.push(`${parent.name} already sits under another area, and areas go one level deep`);
+    else if (parent && row && under(row.id).length) problems.push(`${row.name} has areas under it, and areas go one level deep`);
+  }
+  if (problems.length) throw new Error(`Nothing was saved: ${problems.join('; ')}.`);
+  let id;
+  db.transaction(() => {
+    id = (row || ensureArea(db, name)).id;
+    const cur = db.prepare('SELECT * FROM process_areas WHERE id = ?').get(id);
+    const parentId = parent !== undefined ? parent?.id ?? null : cur.parent_id;
+    const moved = parentId !== cur.parent_id;
+    const pos = a.pos !== undefined ? Math.round(Number(a.pos)) || 0 : moved ? db.prepare('SELECT COALESCE(MAX(pos), -1) + 1 AS n FROM process_areas WHERE parent_id IS ? AND id != ?').get(parentId, id).n : cur.pos;
+    db.prepare('UPDATE process_areas SET name = ?, about = ?, parent_id = ?, pos = ? WHERE id = ?').run(to || cur.name, a.about !== undefined ? cleanText(a.about, 120) : cur.about, parentId, pos, id);
+  })();
+  const saved = processAreas(db).find((x) => x.id === id);
+  return { area: saved.name, key: saved.key, ...(saved.group ? { part_of: saved.group_name } : {}), ...(saved.about ? { about: saved.about } : {}), ...(row ? {} : { made: true }), areas: namesNow() };
 }
 
 // The move to chosen projects, once. A project stays on a process only where real work for
@@ -406,6 +543,7 @@ export function context(db) {
   const lastRunTask = db.prepare("SELECT status, created_at FROM tasks WHERE task_type_id = ? AND status != 'chat' ORDER BY created_at DESC LIMIT 1");
   const taskStmt = db.prepare("SELECT ref, title, status, needs FROM tasks WHERE ref = ? COLLATE NOCASE AND status != 'chat'");
   const procs = new Map(db.prepare('SELECT * FROM processes').all().map((p) => [p.id, p]));
+  const areas = processAreas(db);
   const steps = new Map();
   for (const s of db.prepare('SELECT * FROM process_steps ORDER BY pos, id').all()) {
     if (!steps.has(s.process_id)) steps.set(s.process_id, []);
@@ -423,6 +561,8 @@ export function context(db) {
     routines,
     runs,
     procs,
+    areas,
+    areaByKey: new Map(areas.map((a) => [a.key, a])),
     steps: (pid) => steps.get(pid) || [],
     procRuns,
     links: (sid) => links.get(sid) || [],
@@ -560,7 +700,8 @@ function stepView(s, ctx) {
   };
 }
 
-const fnOf = (p) => FUNCTIONS.get(p.function) || { key: p.function, name: p.function, pillar: '', pillar_name: '' };
+// The area a process sits in, or null. A key with no area behind it reads as an area of that name.
+const areaOf = (p, ctx) => ctx.areaByKey.get(p.function) || (p.function ? { key: p.function, name: p.function, about: '', group: '', group_name: '' } : null);
 
 // A process with every project it runs on and each step's state there. brandIds: only those brands' projects.
 export function getProcess(db, idOrSlug, { brandIds = null, ctx = context(db) } = {}) {
@@ -603,12 +744,11 @@ function view(row, ctx, { brandIds = null } = {}) {
   const total = {};
   for (const pj of projects) for (const c of pj.cells) total[c.state] = (total[c.state] || 0) + 1;
   const subs = [...ctx.procs.values()].filter((p) => p.parent_id === row.id).sort((a, b) => a.pos - b.pos || a.name.localeCompare(b.name));
-  const fn = fnOf(row);
   return {
     id: row.id,
     slug: row.slug,
     name: row.name,
-    function: fn,
+    area: areaOf(row, ctx),
     parent: parent ? { slug: parent.slug, name: parent.name, href: processHref(parent) } : null,
     subs: subs.map((s) => ({ slug: s.slug, name: s.name, href: processHref(s) })),
     purpose: row.purpose,
@@ -657,8 +797,9 @@ export const processRow = (db, id) => db.prepare('SELECT * FROM processes WHERE 
 // jobs and a task's follow-up checks are told apart.
 function unlinked(db, ctx) {
   const placed = new Set(db.prepare('SELECT DISTINCT type_id FROM step_links WHERE type_id IS NOT NULL').all().map((r) => r.type_id));
+  // A routine's workspace: the one it is tagged with, else its project's, else none.
   const brandOf = db.prepare("SELECT tg.brand_id FROM type_tags y JOIN tags tg ON tg.id = y.tag_id WHERE y.type_id = ? AND tg.kind = 'brand' ORDER BY y.pos LIMIT 1");
-  const sys = db.prepare("SELECT id FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").get()?.id || null;
+  const projectBrand = db.prepare('SELECT brand_id FROM projects WHERE id = ?');
   const followOf = new Map();
   for (const w of db.prepare("SELECT w.source_id, t.ref, t.title FROM workers w JOIN tasks t ON t.id = w.task_id WHERE w.kind = 'cron_job' ORDER BY w.id").all()) followOf.set(w.source_id, { ref: w.ref, title: w.title });
   const out = [];
@@ -669,34 +810,37 @@ function unlinked(db, ctx) {
     if (once && paused) continue;
     const follow = followOf.get(tt.cron_job_id) || null;
     const kind = paused ? 'paused' : follow ? 'followup' : once ? 'once' : 'recurring';
-    out.push({ id: tt.id, name: tt.name, cron_job_id: tt.cron_job_id, brand_id: brandOf.get(tt.id)?.brand_id || sys, href: routineHref(tt), when: whenOf(tt), kind, task: follow, failed: tt.last_status === 'error', agent: tt.agent || selfAgent.id });
+    out.push({ id: tt.id, name: tt.name, cron_job_id: tt.cron_job_id, brand_id: brandOf.get(tt.id)?.brand_id || (tt.project_id ? projectBrand.get(tt.project_id)?.brand_id : null) || null, href: routineHref(tt), when: whenOf(tt), kind, task: follow, failed: tt.last_status === 'error', agent: tt.agent || selfAgent.id });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// The systems map: pillars, their functions, the processes each runs (top-level, with their
-// sub-processes), and the work in no process.
-export function systemsMap(db, { brandIds = null } = {}) {
+// The process map: the top-level processes (each with its sub-processes) laid out by area, and the
+// work in no process. `areas` is the map in order: the top areas, each with its own processes and
+// the areas under it; an area holding no process is left out. `loose` is the processes in no area.
+// brandIds: the map of those workspaces, which is only the processes their projects run (scoped).
+export function processMap(db, { brandIds = null } = {}) {
   const ctx = context(db);
   const views = new Map([...ctx.procs.values()].map((r) => [r.id, view(r, ctx, { brandIds })]));
-  const pillars = PILLARS.map((pl) => ({
-    ...pl,
-    functions: pl.functions.map(([k, n]) => ({
-      key: k,
-      name: n,
-      processes: [...ctx.procs.values()]
-        .filter((r) => r.function === k && !r.parent_id)
-        .sort((a, b) => a.pos - b.pos || a.name.localeCompare(b.name))
-        .map((r) => ({ ...views.get(r.id), sub_views: views.get(r.id).subs.map((s) => views.get([...ctx.procs.values()].find((x) => x.slug === s.slug).id)) })),
-    })),
-  }));
+  const top = [...ctx.procs.values()]
+    .filter((r) => !r.parent_id && (!brandIds || views.get(r.id).projects.length))
+    .sort((a, b) => a.pos - b.pos || a.name.localeCompare(b.name))
+    .map((r) => ({ ...views.get(r.id), sub_views: views.get(r.id).subs.map((x) => views.get([...ctx.procs.values()].find((q) => q.slug === x.slug).id)) }));
+  const keys = [...new Set(top.map((p) => p.area?.key).filter((k) => k && !ctx.areaByKey.has(k)))];
+  const all = [...ctx.areas, ...keys.map((key) => ({ key, name: key, about: '', group: '', group_name: '' }))];
+  const inArea = (a) => ({ key: a.key, name: a.name, about: a.about, processes: top.filter((p) => p.area?.key === a.key) });
+  const areas = all
+    .filter((a) => !a.group)
+    .map((a) => ({ ...inArea(a), areas: all.filter((x) => x.group === a.key).map(inArea).filter((x) => x.processes.length) }))
+    .filter((a) => a.processes.length || a.areas.length);
   const brands = db.prepare("SELECT b.id, b.name, b.key, b.sort, tg.slug FROM brands b LEFT JOIN tags tg ON tg.brand_id = b.id AND tg.kind = 'brand' ORDER BY b.sort").all();
-  const loose = unlinked(db, ctx).filter((o) => !brandIds || brandIds.includes(o.brand_id));
-  const looseGroups = brands.map((b) => ({ brand: b, orphans: loose.filter((o) => o.brand_id === b.id) })).filter((g) => g.orphans.length);
-  return { pillars, looseGroups, all: [...views.values()], byProject: byProject(ctx, views, { brandIds }) };
+  const seen = new Set(brands.map((b) => b.id));
+  const loose = unlinked(db, ctx).map((o) => (seen.has(o.brand_id) ? o : { ...o, brand_id: null })).filter((o) => !brandIds || brandIds.includes(o.brand_id));
+  const looseGroups = [...brands, { id: null, name: 'No workspace', key: '', slug: '' }].map((b) => ({ brand: b, orphans: loose.filter((o) => o.brand_id === b.id) })).filter((g) => g.orphans.length);
+  return { areas, loose: top.filter((p) => !p.area), top, scoped: !!brandIds, looseGroups, all: [...views.values()], byProject: byProject(ctx, views, { brandIds }) };
 }
 
-// Who runs what: every business, each of its projects with the processes it runs and how
+// Who runs what: every workspace, each of its projects with the processes it runs and how
 // far along each one is. Projects on no process are listed too, so nothing reads as covered by default.
 function byProject(ctx, views, { brandIds = null } = {}) {
   const tops = [...ctx.procs.values()].filter((r) => !r.parent_id).map((r) => views.get(r.id)).sort((a, b) => a.name.localeCompare(b.name));
@@ -708,7 +852,7 @@ function byProject(ctx, views, { brandIds = null } = {}) {
     const runs = tops
       .map((p) => ({ p, here: p.projects.find((x) => x.id === pj.id) }))
       .filter((x) => x.here)
-      .map(({ p, here }) => ({ name: p.name, slug: p.slug, function: p.function.name, cells: here.cells, good: here.good, of: here.of, bad: here.bad, needs: here.needs, href: here.href }));
+      .map(({ p, here }) => ({ name: p.name, slug: p.slug, area: p.area?.name || '', cells: here.cells, good: here.good, of: here.of, bad: here.bad, needs: here.needs, href: here.href }));
     if (runs.length) b.projects.push({ id: pj.id, name: pj.name, slug: pj.slug, processes: runs, bad: runs.reduce((n, r) => n + r.bad, 0) });
     else if (pj.name !== 'Other') b.idle.push({ id: pj.id, name: pj.name, slug: pj.slug });
   }
@@ -732,13 +876,12 @@ export function projectProcesses(db, projectId) {
     if (!runOn(r, pj, ctx).on) continue;
     const cells = ctx.steps(r.id).map((s) => cell(s, pj, ctx));
     const counted = cells.filter((c) => !['na', 'optional', 'person'].includes(c.state));
-    out.push({ name: r.name, slug: r.slug, function: fnOf(r).name, cells, steps: ctx.steps(r.id).map((s) => s.title), good: counted.filter((c) => isGood(c.state)).length, of: counted.length, bad: cells.filter((c) => isBad(c.state)).length, href: processHref(r, { project: pj.slug }) });
+    out.push({ name: r.name, slug: r.slug, area: areaOf(r, ctx)?.name || '', cells, steps: ctx.steps(r.id).map((s) => s.title), good: counted.filter((c) => isGood(c.state)).length, of: counted.length, bad: cells.filter((c) => isBad(c.state)).length, href: processHref(r, { project: pj.slug }) });
   }
   return out;
 }
 
 // --- The assistant's tools -----------------------------------------------------------------------
-const cleanText = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
 
 export function findProcess(db, s) {
   const n = cleanText(s, 80);
@@ -772,11 +915,23 @@ const toolStep = (s, c = null) => ({
   ...(c ? { state: STATES[c.state].label, ...(c.links?.length ? { done_by: c.links.map((l) => (l.kind === 'routine' ? `routine ${l.cron_job_id || l.name}${l.all ? ' (all projects)' : ''}` : l.kind === 'system' ? `system ${l.name}${l.all ? ' (all projects)' : ''}` : `task ${l.ref}`)) } : {}), ...(c.sub ? { sub_progress: `${c.good} of ${c.of}` } : {}), ...(c.note ? { note: c.note } : {}) } : {}),
 });
 
-// processes_list: the systems map in brief; one process in full; or one process on one project.
+// The project a tool call names, in the workspace it names (brand) when it names one. A name that
+// open projects in two workspaces share is refused without the workspace, never guessed. read: any
+// name that plainly means one project will do (lookupProject).
+function toolProject(db, name, brand, { read = false } = {}) {
+  const b = brand ? findBrand(db, brand) : null;
+  if (brand && !b) throw new Error(`No workspace called "${brand}".`);
+  if (!b) {
+    const same = db.prepare("SELECT p.brand_id, b.name FROM projects p JOIN brands b ON b.id = p.brand_id WHERE p.name = ? COLLATE NOCASE AND p.status != 'finished' ORDER BY b.sort, b.id").all(cleanText(name, 200)).filter(projectInView);
+    if (same.length > 1) throw new Error(`${listWords(same.map((r) => r.name))} each have a project called "${cleanText(name, 200)}". Nothing was changed: send it again with brand, the workspace you mean.`);
+  }
+  return findProject(db, name, b?.id || null) || (read ? lookupProject(db, name, { brandId: b?.id || null }) : null);
+}
+
+// processes_list: the process map in brief; one process in full; or one process on one project.
 // A name that is no process is an answer, not a fault: agents check whether a process
-// exists before making one, so it answers none, with the closest names. A project is read by any
-// name that plainly means one (lookupProject).
-const readProject = (db, s) => findProject(db, s) || lookupProject(db, s);
+// exists before making one, so it answers none, with the closest names.
+const readProject = (db, s, brand) => toolProject(db, s, brand, { read: true });
 const noProject = (db, s) => {
   const near = closestNames(db.prepare("SELECT name FROM projects WHERE status != 'finished' AND name != 'Other'").all().map((r) => r.name), s);
   return new Error(`No project called "${s}".${near.length ? ` Closest names: ${near.join(', ')}.` : ''} projects_list shows them all.`);
@@ -786,9 +941,9 @@ const noProcess = (db, name) => {
   return { name: String(name), found: false, processes: [], closest, note: `No process called "${name}".${closest.length ? ` Closest: ${closest.join(', ')}.` : ''} processes_list without name lists them all; make one with process_set.` };
 };
 
-export function listProcesses(db, { name, project } = {}) {
+export function listProcesses(db, { name, project, brand } = {}) {
   if (project && !name) {
-    const pj = readProject(db, project);
+    const pj = readProject(db, project, brand);
     if (!pj) throw noProject(db, project);
     const procs = projectProcesses(db, pj.id);
     return { project: pj.name, runs: procs.map((p) => ({ process: p.name, progress: `${p.good} of ${p.of}`, ...(p.bad ? { gaps: p.bad } : {}), url: `${names.baseUrl}${p.href}` })), ...(procs.length ? {} : { note: 'It runs no process. Put it on one with process_run(state "on") only where it really runs it.' }) };
@@ -796,7 +951,7 @@ export function listProcesses(db, { name, project } = {}) {
   if (name && project) {
     const p = findProcess(db, name);
     if (!p) return noProcess(db, name);
-    const pj = readProject(db, project);
+    const pj = readProject(db, project, brand);
     if (!pj) throw noProject(db, project);
     const v = processOnProject(db, p.slug, pj.slug);
     return { process: v.process.name, project: v.project.name, runs_here: v.on, progress: `${v.good} of ${v.of}`, steps: v.steps.map((s) => ({ ...toolStep(s, s.cell), ...(s.sub_steps ? { steps: s.sub_steps.map((x) => toolStep(x, x.cell)) } : {}) })), url: `${names.baseUrl}${v.href}` };
@@ -807,7 +962,7 @@ export function listProcesses(db, { name, project } = {}) {
     const v = getProcess(db, p.id);
     return {
       name: v.name,
-      function: `${v.function.pillar_name} > ${v.function.name}`,
+      ...(v.area ? { area: areaPath(v.area) } : {}),
       ...(v.parent ? { part_of: v.parent.name } : {}),
       purpose: v.purpose,
       kind: v.kind,
@@ -819,17 +974,17 @@ export function listProcesses(db, { name, project } = {}) {
       url: `${names.baseUrl}${v.href}`,
     };
   }
-  const m = systemsMap(db);
+  const m = processMap(db);
+  const areas = processAreas(db);
+  const known = new Set(areas.map((x) => x.key));
+  const brief = (p) => ({ name: p.name, kind: p.kind, runs_on: p.projects.map((pj) => `${pj.name} (${pj.brand})`), projects_with_gaps: p.projects_with_gaps, sub_processes: p.subs.map((x) => x.name) });
+  const inArea = (key) => m.top.filter((p) => p.area?.key === key).map(brief);
+  const inNone = m.top.filter((p) => !p.area || !known.has(p.area.key)).map(brief);
   return {
-    pillars: m.pillars.map((pl) => ({
-      pillar: pl.name,
-      functions: pl.functions.filter((f) => f.processes.length).map((f) => ({
-        function: f.name,
-        processes: f.processes.map((p) => ({ name: p.name, kind: p.kind, runs_on: p.projects.map((pj) => `${pj.name} (${pj.brand})`), projects_with_gaps: p.projects_with_gaps, sub_processes: p.subs.map((s) => s.name) })),
-      })),
-    })),
-    routines_in_no_process: m.looseGroups.flatMap((g) => g.orphans.filter((o) => o.kind === 'recurring').map((o) => ({ name: o.name, cron_job_id: o.cron_job_id, brand: g.brand.name }))),
-    paused_routines_in_no_process: m.looseGroups.flatMap((g) => g.orphans.filter((o) => o.kind === 'paused').map((o) => ({ name: o.name, cron_job_id: o.cron_job_id, brand: g.brand.name }))),
+    areas: areas.map((x) => ({ area: areaPath(x), processes: inArea(x.key) })),
+    ...(inNone.length ? { processes_in_no_area: inNone } : {}),
+    routines_in_no_process: m.looseGroups.flatMap((g) => g.orphans.filter((o) => o.kind === 'recurring').map((o) => ({ name: o.name, cron_job_id: o.cron_job_id, ...(g.brand.id ? { brand: g.brand.name } : {}) }))),
+    paused_routines_in_no_process: m.looseGroups.flatMap((g) => g.orphans.filter((o) => o.kind === 'paused').map((o) => ({ name: o.name, cron_job_id: o.cron_job_id, ...(g.brand.id ? { brand: g.brand.name } : {}) }))),
     one_off_checks_in_no_process: m.looseGroups.reduce((n, g) => n + g.orphans.filter((o) => o.kind === 'once').length, 0),
     task_follow_ups: m.looseGroups.reduce((n, g) => n + g.orphans.filter((o) => o.kind === 'followup').length, 0),
     projects_on_no_process: m.byProject.flatMap((b) => b.idle.map((p) => `${p.name} (${b.name})`)),
@@ -848,8 +1003,9 @@ export function processSet(db, a) {
     return { removed: row.name };
   }
   const problems = [];
-  const fn = a.function !== undefined ? String(a.function).toLowerCase() : row?.function;
-  const fnKey = fn && (FUNCTIONS.has(fn) ? fn : [...FUNCTIONS.values()].find((f) => f.name.toLowerCase() === fn)?.key);
+  // Its area, when one is given (function is the older name for area): '' takes it out of any.
+  const given = a.area !== undefined ? a.area : a.function;
+  const area = given === undefined || given === null ? null : areaWords(given);
   let parent = null;
   if (a.part_of) {
     parent = findProcess(db, a.part_of);
@@ -858,7 +1014,6 @@ export function processSet(db, a) {
   // A process is never part of itself or of one of its own sub-processes (pt1201-01): the walks up
   // the tree would never end.
   if (parent && row && ancestorIds(db, parent.id).has(row.id)) problems.push(parent.id === row.id ? `a process can't be part of itself (a loop)` : `"${row.name}" can't be part of "${parent.name}": that is one of its own sub-processes, a loop`);
-  if (!fnKey && !parent && !row) problems.push(`function is needed, one of ${[...FUNCTIONS.keys()].join(', ')}`);
   if (a.kind && !KINDS[a.kind]) problems.push(`kind must be one of ${Object.keys(KINDS).join(', ')}`);
   let steps = null;
   if (a.steps !== undefined) {
@@ -890,9 +1045,10 @@ export function processSet(db, a) {
   }
   if (problems.length) throw new Error(`Nothing was saved: ${problems.join('; ')}.`);
   const t = now();
+  const newArea = !!area && !findArea(db, area);
   db.transaction(() => {
     const fields = {
-      function: fnKey || (parent ? parent.function : row?.function),
+      function: area !== null ? (area ? ensureArea(db, area).key : '') : parent ? parent.function : row?.function ?? '',
       parent_id: a.part_of !== undefined ? parent?.id ?? null : row?.parent_id ?? null,
       purpose: a.purpose !== undefined ? cleanText(a.purpose, 300) : row?.purpose || '',
       kind: a.kind || row?.kind || 'loop',
@@ -920,7 +1076,8 @@ export function processSet(db, a) {
       }
     }
   })();
-  return listProcesses(db, { name: processRow(db, row.id).name });
+  const saved = listProcesses(db, { name: processRow(db, row.id).name });
+  return newArea ? { ...saved, note: `${saved.area} is a new area. process_area_set renames it, puts it under another or sets its place.` } : saved;
 }
 
 // A process's steps as `key ("Title")`, with a sub-process's own steps under its name, for refusals.
@@ -960,7 +1117,7 @@ export function processLink(db, a) {
   if (s.sub_id) throw new Error(`"${s.title}" is a sub-process: link to one of its own steps instead (${stepsWords(db, s.sub_id)}). Nothing was linked: send it again with one of those steps.`);
   let projectId = null;
   if (!a.all_projects) {
-    const pj = a.project ? findProject(db, a.project) : null;
+    const pj = a.project ? toolProject(db, a.project, a.brand) : null;
     if (!pj) throw new Error(`project is needed (or all_projects: true): ${a.project ? `no project called "${a.project}"` : 'which project this does the step for'}.`);
     const ctx = context(db);
     if (!a.remove && !runOn(p, pj, ctx).on) throw new Error(`${pj.name} doesn't run ${rootOf(p, ctx).name}. Put it on with process_run(state "on") first, only if it really runs it.`);
@@ -973,7 +1130,7 @@ export function processLink(db, a) {
   const system = a.system ? cleanText(a.system, 80) : '';
   const url = a.system_url ? String(a.system_url).trim() : '';
   if (url && !/^https:\/\/[^\s"'<>]+$/i.test(url)) throw new Error('system_url must be a full https:// address.');
-  if (!typeId && !ref && !system) throw new Error('Give a routine, a task, or the system that does this step (an app automation, a Hub job, a site plugin).');
+  if (!typeId && !ref && !system) throw new Error('Give a routine, a task, or the system that does this step (an automation in another app, a plugin).');
   if ([typeId, ref, system].filter(Boolean).length > 1) throw new Error('Give one of routine, task or system per link.');
   const same = db.prepare('SELECT id FROM step_links WHERE step_id = ? AND project_id IS ? AND type_id IS ? AND task_ref = ? AND system = ?').get(s.id, projectId, typeId, ref, system);
   if (a.remove) {
@@ -982,7 +1139,7 @@ export function processLink(db, a) {
   }
   if (!same) db.prepare('INSERT INTO step_links (step_id, project_id, type_id, task_ref, system, system_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(s.id, projectId, typeId, ref, system, url, now());
   else if (system && url) db.prepare('UPDATE step_links SET system_url = ? WHERE id = ?').run(url, same.id);
-  return { linked: true, process: p.name, step: s.title, project: projectId ? findProject(db, a.project).name : 'every project it runs on' };
+  return { linked: true, process: p.name, step: s.title, project: projectId ? db.prepare('SELECT name FROM projects WHERE id = ?').pluck().get(projectId) : 'every project it runs on' };
 }
 
 // process_run: put a project on a process (it runs it) or take it off. Nothing runs a process by
@@ -991,7 +1148,7 @@ export function processRun(db, a) {
   const found = findProcess(db, a.process);
   if (!found) throw new Error(`No process called "${a.process}".`);
   const p = rootOf(found, context(db));
-  const pj = findProject(db, a.project);
+  const pj = toolProject(db, a.project, a.brand);
   if (!pj) throw new Error(`No project called "${a.project}".`);
   if (!['on', 'off'].includes(a.state)) throw new Error('state is on (the project runs this process) or off (it does not).');
   db.transaction(() => {
@@ -1006,7 +1163,8 @@ export function processRun(db, a) {
   return { process: p.name, project: pj.name, runs_it: a.state === 'on' };
 }
 
-// The brand a process chat carries: Systems (processes belong to no one brand).
+// The workspace a process chat is filed in. A process belongs to no one workspace, so it is the
+// one the app files its own chats in: Systems where the install has one, else the first.
 export const processBrandId = (db) => db.prepare("SELECT id FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").get()?.id || db.prepare('SELECT id FROM brands ORDER BY sort LIMIT 1').get().id;
 
 // The processes with gaps, worst first, for the dashboard and a workspace page (brandIds

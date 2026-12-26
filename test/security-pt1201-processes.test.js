@@ -48,7 +48,7 @@ test('a loop already in the database never hangs the app (the walks stop)', () =
   // Run in a child process with a time limit: a loop on the app's thread can't be interrupted.
   const code = `
     import { setup } from './test/helpers.js';
-    import { listProcesses, processSet, systemsMap, getProcess } from './src/processes.js';
+    import { listProcesses, processSet, processMap, getProcess } from './src/processes.js';
     const { db, tasks } = setup();
     processSet(db, { name: 'A', function: 'marketing', steps: [{ title: 'One' }] });
     processSet(db, { name: 'B', part_of: 'A', steps: [{ title: 'Two' }] });
@@ -57,7 +57,7 @@ test('a loop already in the database never hangs the app (the walks stop)', () =
     db.prepare('INSERT INTO processes (slug, name, function, parent_id, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)').run('c', 'C', 'marketing', null);
     db.prepare('UPDATE processes SET parent_id = id WHERE name = ?').run('C');
     listProcesses(db);
-    systemsMap(db);
+    processMap(db);
     getProcess(db, 'c');
     tasks.stop();
     console.log('walked');
