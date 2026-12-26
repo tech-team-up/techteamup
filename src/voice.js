@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { cardKey } from './cards.js';
 import net from 'node:net';
 import tls from 'node:tls';
 import express from 'express';
@@ -298,7 +299,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
     const c = callId ? db.prepare('SELECT * FROM calls WHERE id = ?').get(Number(callId)) : null;
     if (!c) throw Object.assign(new Error('Approving needs the call it is asked on.'), { status: 409 });
     const ask = JSON.parse(c.approve_ask || 'null');
-    const asked = ask && ask.ref === t.ref && now() - ask.at < 5 * 60_000 ? ask : null;
+    const asked = ask && ask.ref === t.ref && ask.card === cardKey(t) && now() - ask.at < 5 * 60_000 ? ask : null; // a result sent since is asked about afresh
     if (confirmed && asked) {
       // The owner's line can arrive a moment after the voice acts on it.
       for (let i = 0; i < 20; i++) {
@@ -310,7 +311,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
         await new Promise((r) => setTimeout(r, 150));
       }
     }
-    if (!asked) db.prepare('UPDATE calls SET approve_ask = ? WHERE id = ?').run(JSON.stringify({ ref: t.ref, at: now() }), c.id);
+    if (!asked) db.prepare('UPDATE calls SET approve_ask = ? WHERE id = ?').run(JSON.stringify({ ref: t.ref, card: cardKey(t), at: now() }), c.id);
     throw Object.assign(new Error(`Not approved yet: confirm it aloud first. Ask ${names.owner} "Approve ${t.title}? It becomes Done." and only when they say yes, act again with confirmed.`), { status: 409 });
   };
   const api = (fn) => async (req, res) => {
