@@ -2087,14 +2087,14 @@ export const chatSplit = (chatHtml) =>
 
 // The task fills the screen: pinned header, a thread that opens at its latest
 // message (bottom-anchored scroll), and the composer.
-export function taskDetail({ task, running, going = 0, options, queued, mayChange = null, held = [], later = [], items, labelling, error, retry = false, workers = [], checks = [], resolve = null, requestFiles = [], hasFiles = false, back = '/', top = null, chat = false, usage = null, slot = null, people = null, calls = '', shown = null, member = false }) {
+export function taskDetail({ task, running, going = 0, options, queued, mayChange = null, held = [], later = [], items, labelling, error, retry = false, workers = [], checks = [], resolve = null, requestFiles = [], hasFiles = false, back = '/', top = null, chat = false, usage = null, slot = null, people = null, calls = '', shown = null, member = false, reading = false }) {
   // A task a person works: its box writes on the task, not to the agent.
   const toWho = people?.worker?.type === 'person' ? (people.isWorker ? `Write to ${people.owner?.label || 'the owner'}` : `Write to ${people.worker.name}`) : `Message ${names.assistant} about this task`;
   const threadList = threadHtml(items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles, ref: task.ref, workers, checks, resolve, going, calls });
   const queueList = queueHtml(queued, { running, resolve, held, mayChange });
   const laterList = laterHtml(later);
-  const solo = isSolo(task, { running, error, lists: [threadList, queueList, laterList] });
-  return `<div class="task${isDecision(task) ? ' has-decision' : ''}${solo ? ' solo' : ''}${chat ? ' chatview' : ''}" data-task-root data-ref="${esc(task.ref)}">
+  const solo = !reading && isSolo(task, { running, error, lists: [threadList, queueList, laterList] });
+  return `<div class="task${isDecision(task) ? ' has-decision' : ''}${solo ? ' solo' : ''}${chat ? ' chatview' : ''}" data-task-root data-ref="${esc(task.ref)}"${reading ? ' data-reading' : ''}>
   <header class="task-top" data-part="top">${top ?? taskTop(task, { running, options, hasFiles, back, usage, slot, workers, resolve, people, shown, member })}</header>
 ${hasDrawer(task) ? `  <script${nonceAttr()}>try{var r=document.currentScript.parentNode,b=r.querySelector('.decide-box[data-drawer-key]');if(b&&!r.classList.contains('solo')&&!('aside' in b.dataset)&&matchMedia('(max-width: 1099px)').matches&&localStorage.getItem('drawer-shut:'+r.dataset.ref)!==b.dataset.drawerKey)r.classList.add('drawer-open')}catch(e){}</script>\n` : ''}  <div class="qrun" data-qrun hidden><span class="qrun-l" role="status"><span class="qrun-done" data-qrun-done hidden>${I.done}<span>Done here</span></span><span class="qrun-n" data-qrun-n></span></span><button type="button" class="btn link" data-skip>Skip for now ${I.chevron}</button><button type="button" class="btn link" data-next hidden><span data-next-l>Next</span> ${I.chevron}</button></div>
   <div class="task-scroll" data-scroll><div class="task-flow">
@@ -2104,6 +2104,7 @@ ${hasDrawer(task) ? `  <script${nonceAttr()}>try{var r=document.currentScript.pa
     <ol class="thread" data-part="queue">${queueList}</ol>
     <ol class="thread" data-part="outbox"></ol>
     <ol class="thread" data-part="later">${laterList}</ol>
+    ${reading ? '<p class="thread-wait" role="status"><i class="spin"></i>Getting the conversation…</p>' : ''}
     ${chat ? `<p class="chat-empty">Nothing said here yet. Ask about ${chatSubject(task)}, or give it work to do.</p>` : ''}
   </div></div>
   <div class="jump-wrap"><button type="button" class="jump" hidden>Jump to latest ${I.chevron}</button></div>

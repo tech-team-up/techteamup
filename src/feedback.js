@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS decisions (
 );
 CREATE INDEX IF NOT EXISTS decisions_task ON decisions(task_id, asked_at);
 CREATE INDEX IF NOT EXISTS decisions_review ON decisions(reviewed_at, asked_at);
+CREATE INDEX IF NOT EXISTS decisions_ended ON decisions(COALESCE(answered_at, asked_at)) WHERE outcome IS NOT NULL;
 `;
 
 // What each outcome says about the question.

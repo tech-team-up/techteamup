@@ -126,21 +126,34 @@ function markSelected(ref) {
 const peeks = new Map();
 const PEEK_MS = 15000;
 let paneSeq = 0;
-function peek(ref) {
-  const hit = peeks.get(ref);
+const getPane = (url) => timed(url, { headers: { Accept: 'application/json' } }, 30_000).then((r) => (r.status === 200 ? r.json() : null)).catch(() => null);
+const taskPane = (ref) => `/t/${encodeURIComponent(ref)}/pane`;
+// What a row in the list opens beside it: a task, or a chat in Chats.
+const rowPane = (e) => {
+  const a = wide() && document.getElementById('detail') && e.target.closest?.('.col-list a[data-task]:not([data-reply]), .chats-list a.chat-row');
+  return a ? (a.dataset.task ? taskPane(a.dataset.task) : `${a.pathname}/pane`) : null;
+};
+function peek(url) {
+  const hit = peeks.get(url);
   if (hit && Date.now() - hit.at < PEEK_MS) return;
-  const p = timed(`/t/${encodeURIComponent(ref)}/pane?peek=1`, { headers: { Accept: 'application/json' } }, 30_000).then((r) => (r.ok ? r.json() : null), () => null);
-  peeks.set(ref, { at: Date.now(), p });
+  peeks.set(url, { at: Date.now(), p: getPane(`${url}?peek=1`) });
+}
+// The one fetched ahead (early), else asked for now.
+async function takePane(url) {
+  const hit = peeks.get(url);
+  peeks.delete(url);
+  const d = hit && Date.now() - hit.at < PEEK_MS ? await hit.p : null;
+  return { d: d || (await getPane(url)), early: !!d };
 }
 let hoverTimer = null;
 document.addEventListener('pointerover', (e) => {
-  const a = e.target.closest?.('.col-list a[data-task]:not([data-reply])');
+  const url = rowPane(e);
   clearTimeout(hoverTimer);
-  if (a && wide() && document.getElementById('detail')) hoverTimer = setTimeout(() => peek(a.dataset.task), 70);
+  if (url) hoverTimer = setTimeout(() => peek(url), 70);
 });
 document.addEventListener('pointerdown', (e) => {
-  const a = e.target.closest?.('.col-list a[data-task]:not([data-reply])');
-  if (a && wide() && document.getElementById('detail')) peek(a.dataset.task);
+  const url = rowPane(e);
+  if (url && e.button === 0) peek(url);
 });
 
 // Desktop: open a task in the right-hand pane without leaving the list.
@@ -159,11 +172,7 @@ async function openPane(ref, { push = true, reply = false, notdone = false } = {
   if (none) none.textContent = 'Opening the task…';
   detail.classList.add('loading');
   const seq = ++paneSeq;
-  const hit = peeks.get(ref);
-  peeks.delete(ref);
-  let d = hit && Date.now() - hit.at < PEEK_MS ? await hit.p : null;
-  const early = !!d;
-  if (!d) d = await timed(`/t/${encodeURIComponent(ref)}/pane`, { headers: { Accept: 'application/json' } }, 30_000).then((r) => (r.ok ? r.json() : null), () => null);
+  const { d, early } = await takePane(taskPane(ref));
   if (seq !== paneSeq) return true; // another task was clicked meanwhile; it wins
   detail.classList.remove('loading');
   if (!d) return false;
@@ -181,6 +190,35 @@ async function openPane(ref, { push = true, reply = false, notdone = false } = {
   refreshInbox(); // the open task's list entry becomes a compact row (its decision is in the pane)
   if (notdone) detail.querySelector('[data-task-root]')?.__notDone?.();
   else if (reply) detail.querySelector('[data-task-root]')?.__reply?.();
+  return true;
+}
+
+// Chats on a computer: another chat opens in place, the list and the rest of the page staying put.
+async function openChat(path, { push = true } = {}) {
+  const detail = document.getElementById('detail');
+  const rows = [...document.querySelectorAll('.chats-list a.chat-row')];
+  if (!detail || !wide() || !rows.length) return false;
+  closeBeside();
+  const seq = ++paneSeq;
+  // The address moves at once, so a list refresh or a quick Back meanwhile goes by the chat just picked.
+  if (push && location.pathname !== path) history.pushState({ chat: path }, '', path);
+  rows.forEach((a) => a.classList.toggle('sel', a.pathname === path));
+  detail.classList.add('loading');
+  const { d, early } = await takePane(`${path}/pane`);
+  if (seq !== paneSeq) return true; // another chat was picked meanwhile; it wins
+  detail.classList.remove('loading');
+  if (!d) return false;
+  detail.innerHTML = d.html;
+  tickProgress();
+  setPageTitle(d.title);
+  document.body.classList.remove('p-home');
+  document.body.classList.add('p-task');
+  try { sessionStorage.setItem('at', path); } catch { /* private mode */ }
+  mountTask();
+  syncTray();
+  // Fetched ahead: now mark it seen and bring it up to the moment.
+  if (early) await detail.querySelector('[data-task-root]')?.__refresh?.();
+  refreshInbox(); // its dot goes
   return true;
 }
 
@@ -372,6 +410,12 @@ document.addEventListener('click', async (e) => {
     else root.__reply?.();
     return;
   }
+  const chat = e.target.closest('.chats-list a.chat-row');
+  if (chat && wide() && document.getElementById('detail') && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    e.preventDefault();
+    if (!(await openChat(chat.pathname))) location.href = chat.href;
+    return;
+  }
   const link = e.target.closest('a[data-task]');
   if (link && chatSplitOn() && !e.metaKey && !e.ctrlKey && !e.shiftKey && !link.closest('#beside')) {
     e.preventDefault();
@@ -393,6 +437,7 @@ window.addEventListener('popstate', () => {
   if (ownPop()) return;
   const m = location.pathname.match(/^\/t\/([^/]+)$/);
   if (m && wide()) openPane(decodeURIComponent(m[1]), { push: false });
+  else if (/^\/chats\/./.test(location.pathname) && document.querySelector('.chats-list')) openChat(location.pathname, { push: false }).then((ok) => ok || location.reload());
   else location.reload();
 });
 
@@ -681,9 +726,12 @@ async function refreshLive() {
     // Never one asked before the owner's latest tap finished (it would bring that card back).
     // A workspace's Tasks keep no tab of their own in the cookie, so the one on screen is named.
     const tab = placed() ? holder?.querySelector('[data-tab][aria-selected="true"]')?.dataset.tab : '';
-    const r = await timedFresh(`/live-list?path=${encodeURIComponent(location.pathname + tagsQuery())}${tab ? `&tab=${tab}` : ''}${have}`);
+    const at = location.pathname;
+    const r = await timedFresh(`/live-list?path=${encodeURIComponent(at + tagsQuery())}${tab ? `&tab=${tab}` : ''}${have}`);
     if (!r.ok) return;
     const d = await r.json();
+    // Another chat was opened meanwhile: this list still marks the last one.
+    if (at !== location.pathname && at.startsWith('/chats')) return void refreshInbox();
     for (const el of document.querySelectorAll('[data-count]')) {
       const n = el.dataset.count === 'total' ? d.counts.total : d.counts.byTag[el.dataset.count] || 0;
       el.textContent = n;

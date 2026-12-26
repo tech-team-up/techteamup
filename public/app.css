@@ -3354,6 +3354,10 @@ a.mi-i:hover { text-decoration: none; }
 .ov-quiet .row-line { flex: none; }
 .row.ov-p.ov-quiet { padding-top: 9px; padding-bottom: 9px; }
 .chat-empty { margin: 0; color: var(--muted); }
+/* A page opened before its conversation came (views.js taskDetail, reading). */
+.thread-wait { display: none; align-items: center; gap: 8px; margin: 0; color: var(--muted); }
+[data-reading] .thread-wait { display: flex; }
+[data-reading] .chat-empty { display: none; }
 .task-flow:has(.thread > li) .chat-empty { display: none; }
 @container place (min-width: 820px) {
   .place-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-rows: auto 1fr; gap: 0 28px; align-items: start; }

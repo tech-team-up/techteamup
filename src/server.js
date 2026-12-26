@@ -1408,7 +1408,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const chat = await tasks.ensureProcessChat(p);
       tasks.markSeen(chat.id);
-      return v.taskDetail({ ...(await taskView(chat)), top: v.processChatTop({ p }), chat: true });
+      return v.taskDetail({ ...(await taskView(chat, [], { patience: OPEN_WAIT_MS })), top: v.processChatTop({ p }), chat: true });
     } catch (e) {
       errors?.record({ source: 'server', kind: 'hermes', message: `Process chat not opened: ${e.message}`, stack: e.stack, where: 'process page' });
       return v.chatSplit(`<div class="task pane-empty"><p>The chat for this process can't open while ${v.esc(names.assistant)} is out of reach.</p><a class="btn secondary" href="">Try again</a></div>`);
@@ -1539,9 +1539,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const p = { ...row, ...ovNow().byId.get(row.id) };
     return v.projectChatTop({ p, needs: p.needs || 0 });
   };
-  async function chatDetail(chat) {
-    tasks.markSeen(chat.id);
-    return v.chatSplit(v.taskDetail({ ...(await taskView(chat)), top: chatTop(chat), chat: true }));
+  async function chatDetail(chat, { seen = true } = {}) {
+    if (seen) tasks.markSeen(chat.id);
+    return v.chatSplit(v.taskDetail({ ...(await taskView(chat, [], { patience: OPEN_WAIT_MS })), top: chatTop(chat), chat: true }));
   }
   // Overview: every business's projects (one line each) and what's coming up. On a computer the big
   // picture chat sits beside the list; a project opens its chat there instead.
@@ -1573,27 +1573,33 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   app.get('/chats', (req, res) => {
     page(res, { title: 'Chats', page: 'home', active: 'chats', list: chatsColumnOf(), detail: `<div class="pane-empty"><p>Pick a chat to open it here.</p></div>` });
   });
-  async function chatsPage(res, key, chat, title) {
+  // /pane: the chat alone, for a computer moving from one chat to another (public/app.js openChat).
+  // ?peek=1 is the page fetching a chat ahead (pointer resting on its row): not yet seen, never made.
+  async function chatsPage(req, res, key, ref, chat, title) {
+    const pane = /\/pane$/.test(req.path);
+    const peek = pane && !!req.query.peek;
+    if (peek && !getTask(db, ref)) return res.status(204).end();
     let detail;
     try {
-      detail = await chatDetail(await chat());
+      detail = await chatDetail(await chat(), { seen: !peek });
     } catch (e) {
       // While the assistant can't be reached the list still opens and says the chat can't yet.
       errors?.record({ source: 'server', kind: 'hermes', message: `Chat not opened: ${e.message}`, stack: e.stack, where: 'chats page' });
       detail = `<div class="pane-empty"><p>${v.esc(title)} can't open while ${v.esc(names.assistant)} is out of reach.</p><a class="btn secondary" href="">Try again</a></div>`;
     }
+    if (pane) return res.json({ title: `${title} · TechTeamUp`, html: detail });
     page(res, { title, page: 'task', active: 'chats', list: chatsColumnOf(key), detail });
   }
-  app.get('/chats/group', (req, res) => chatsPage(res, 'group', () => tasks.ensureChat(null), 'Group chat'));
-  app.get('/chats/w/:slug', (req, res) => {
+  app.get(['/chats/group', '/chats/group/pane'], (req, res) => chatsPage(req, res, 'group', 'CHAT-0', () => tasks.ensureChat(null), 'Group chat'));
+  app.get(['/chats/w/:slug', '/chats/w/:slug/pane'], (req, res) => {
     const w = findWorkspace(db, req.params.slug);
     if (!w || w.group) return w ? res.redirect(302, '/chats/group') : missing(res, 'No such workspace.');
-    return chatsPage(res, `w/${w.slug}`, () => workspaceChat(w), `${w.name} chat`);
+    return chatsPage(req, res, `w/${w.slug}`, `WCHAT-${w.id}`, () => workspaceChat(w), `${w.name} chat`);
   });
-  app.get('/chats/p/:slug', (req, res) => {
+  app.get(['/chats/p/:slug', '/chats/p/:slug/pane'], (req, res) => {
     const row = getProjectBySlug(db, req.params.slug);
     if (!row) return missing(res, 'No such project.');
-    return chatsPage(res, `p/${row.slug}`, () => tasks.ensureChat(row), row.name);
+    return chatsPage(req, res, `p/${row.slug}`, `CHAT-${row.id}`, () => tasks.ensureChat(row), row.name);
   });
   app.get('/w', (req, res) => res.redirect(302, '/overview'));
   app.get('/w/:slug', (req, res) => workspacePage(req, res, { chatOpen: false }));
@@ -1787,6 +1793,14 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return { error: `Could not load the steps from ${names.assistant} just now (${e.message.slice(0, 120)}). Trying again.`, retry: true };
   }
 
+  // Long enough for a history held or quick to read, so most pages come whole; short enough that a
+  // page never feels stuck.
+  const OPEN_WAIT_MS = 400;
+  const inTime = (p, ms) => {
+    let timer;
+    return Promise.race([p, new Promise((r) => (timer = setTimeout(r, ms, null)))]).finally(() => clearTimeout(timer));
+  };
+
   async function transcript(task, running) {
     // Filed a moment ago and its session is still being made: nothing has happened in it yet.
     if (task.session_pending) return [];
@@ -1807,6 +1821,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return readTranscript(task);
   }
 
+  const chatSessions = new Set(); // the sessions of the chats in the Chats list (warmWaiting)
+
   // Reads a task's history from Hermes into the copy held; tells the open task page when it changed.
   async function readTranscript(task) {
     const sid = task.session_id;
@@ -1817,7 +1833,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     if (now && now.at > at) return now.messages; // a later read already landed
     transcripts.delete(sid);
     transcripts.set(sid, { at, messages });
-    if (transcripts.size > 150) transcripts.delete(transcripts.keys().next().value);
+    // The chats' own histories are never the ones let go: nothing would bring them back but the owner waiting.
+    if (transcripts.size > 150) for (const k of transcripts.keys()) if (!chatSessions.has(k)) { transcripts.delete(k); break; }
     // The linked files' names are fetched now too, so the page that opens next shows them.
     if (linkNames) for (const f of linksIn(task, [], messages)) linkNames.peek(f, task.id);
     const tip = (m) => (m.length ? `${m.length}:${m[m.length - 1].id ?? m[m.length - 1].timestamp}:${String(m[m.length - 1].content || '').length}` : '0');
@@ -1826,18 +1843,23 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   }
 
   // Tasks waiting on the owner (Needs you, Ready for review) keep their history read, so opening the
-  // next one in a run through them never waits on Hermes. One at a time, only what changed.
+  // next one in a run through them never waits on Hermes. One at a time, only what changed. So do the
+  // chats in the Chats list, after them: a chat's history changes only when it is used, so one read holds.
   let warming = false;
   async function warmWaiting() {
     if (warming || !adapter?.messages) return;
     warming = true;
     try {
-      const rows = db.prepare("SELECT id FROM tasks WHERE status IN ('needs_you', 'review') AND session_id IS NOT NULL AND COALESCE(session_pending, 0) = 0 ORDER BY updated_at DESC LIMIT 60").all();
-      for (const { id } of rows) {
+      const rows = db.prepare("SELECT id FROM tasks WHERE status IN ('needs_you', 'review') AND session_id IS NOT NULL AND COALESCE(session_pending, 0) = 0 ORDER BY updated_at DESC LIMIT 60").all().map((r) => r.id);
+      const chats = chatsList(db).flatMap((r) => [r, ...(r.projects || [])]).map((r) => r.chat).filter(Boolean);
+      for (const id of [...rows, ...chats]) {
         const task = getTaskById(db, id);
-        if (!task?.session_id || tasks.activeRun(task.id)) continue;
+        if (!task?.session_id || task.session_pending) continue;
+        const chat = task.status === 'chat';
+        if (chat) chatSessions.add(task.session_id);
+        if (tasks.activeRun(task.id)) continue;
         const hit = transcripts.get(task.session_id);
-        if (hit && hit.at > task.updated_at && Date.now() - hit.at < 30 * 60_000) continue;
+        if (hit && hit.at > task.updated_at && hit.at > (runEnded.get(task.id) || 0) && (chat || Date.now() - hit.at < 30 * 60_000)) continue;
         await readTranscript(task).catch(() => {});
       }
     } finally {
@@ -1894,13 +1916,17 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
 
   // A task's steps as its page shows them (taskView), and what kept them from showing. strip: also
   // bring its card strip up to date from the history read (the page does; a step read does not).
-  async function taskItems(task, { strip = false } = {}) {
+  // patience: how long a page being opened waits for a history not held yet. Past it the page opens
+  // without it (reading), says it is on its way, and asks for it itself (public/task.js): a busy
+  // agent can take many seconds over a long one, and the owner looked at the page before all that time.
+  async function taskItems(task, { strip = false, patience = 0 } = {}) {
     const running = !!tasks.activeRun(task.id);
     let items = [];
     let labelling = false;
     let error = null;
     let retry = false;
     let going = 0;
+    let reading = false;
     // A routine run's task shows the run's own steps until the owner writes in it; from
     // then its own session (forked from the run's) holds them. Another agent keeps its runs' steps.
     const runOnly = !!task.run_key && (!task.session_id || task.session_pending);
@@ -1912,7 +1938,12 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     if (!ownSteps) error = `${displayAgent(task.run_agent)} keeps the steps of its own runs; what this run reported is above.`;
     else if (view.session_id && !personOnly) {
       try {
-        let messages = await transcript(view, running);
+        const history = transcript(view, running);
+        let messages = patience ? await inTime(history, patience) : await history;
+        if (!messages) {
+          history.catch(() => {}); // the page's own ask, a moment later, hears why
+          return { running, items, labelling, error, retry, going, personOnly, reading: true };
+        }
         // While a run is going its steps come from the live stream, so leave them out here. When
         // Hermes no longer has its live events (partial), the stored ones show in their place.
         const live = running && tasks.liveEvents(task.id);
@@ -1935,12 +1966,12 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         } else ({ error, retry } = stepsFailure(e, 'Task', { ref: task.ref, where: 'task view' }));
       }
     }
-    return { running, items, labelling, error, retry, going, personOnly };
+    return { running, items, labelling, error, retry, going, personOnly, reading };
   }
 
-  async function taskView(task, active = []) {
+  async function taskView(task, active = [], { patience = 0 } = {}) {
     const queued = tasks.queuedFor(task.id);
-    const { running, items, labelling, error, retry, going, personOnly } = await taskItems(task, { strip: true });
+    const { running, items, labelling, error, retry, going, personOnly, reading } = await taskItems(task, { strip: true, patience });
     await turn();
     // How each owner message got here: sent into the going run, started a new run, or scheduled.
     labelSends(items, sendsFor(db, task.id));
@@ -1980,7 +2011,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     task.skillDrafts = skillFiles?.toCheck(viewer(), task.id) || [];
     task.repeats_html = repeatsHtml(task);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
-    return { task, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
+    return { task, reading, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
   }
 
   app.get('/t/:ref', async (req, res) => {
@@ -2002,7 +2033,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const period = periodFrom(req);
     const list = sharedList(JSON.stringify([`/t/${task.ref}`, tags, tab, period, showTests(), viewerId()]), () => inboxColumn(task.ref, activeTags(tags), tab, period, { exact: false })).list;
     await turn();
-    const view = await taskView(task, active);
+    const view = await taskView(task, active, { patience: OPEN_WAIT_MS });
     await turn();
     page(res, { title: task.title, page: 'task', active: 'inbox', place: placeSlug(active), filter: { active, base: '/' }, list, detail: v.taskDetail(view) });
   });
@@ -2013,7 +2044,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     if (!task) return res.status(404).json({ error: 'not found' });
     // ?peek=1 is the page fetching a task ahead (pointer resting on its row): not yet seen.
     if (!req.query.peek) tasks.markSeen(task.id);
-    const view = await taskView(task);
+    const view = await taskView(task, [], { patience: OPEN_WAIT_MS });
     await turn();
     res.json({ title: `${task.title} · TechTeamUp`, html: v.taskDetail(view) });
   });
@@ -3041,7 +3072,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const chat = await tasks.ensureRoutineChat(view.type);
       tasks.markSeen(chat.id);
-      detail = v.chatSplit(v.taskDetail({ ...(await taskView(chat)), top: v.routineChatTop({ type: view.type }), chat: true }));
+      detail = v.chatSplit(v.taskDetail({ ...(await taskView(chat, [], { patience: OPEN_WAIT_MS })), top: v.routineChatTop({ type: view.type }), chat: true }));
     } catch (e) {
       errors?.record({ source: 'server', kind: 'hermes', message: `Routine chat not opened: ${e.message}`, stack: e.stack, where: 'routine page' });
       detail = v.chatSplit(`<div class="task pane-empty"><p>The chat for this routine can't open while ${v.esc(names.assistant)} is out of reach.</p><a class="btn secondary" href="">Try again</a></div>`);

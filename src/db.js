@@ -692,6 +692,8 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
     const cols = db.prepare(`PRAGMA index_info(${name})`).all().map((c) => c.name);
     if (cols.length && !cols.includes('deleted_at')) db.exec(`DROP INDEX ${name}`);
   }
+  // Finished work that is not a routine's run, by when it finished (chatcards.js newestBack).
+  db.exec("CREATE INDEX IF NOT EXISTS tasks_done_own ON tasks(done_at, test, deleted_at) WHERE status = 'done' AND run_key IS NULL");
   db.exec(`CREATE INDEX IF NOT EXISTS tasks_list ON tasks(updated_at, status, run_key, task_type_id, test, deleted_at);
     CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks(status, updated_at, run_key, task_type_id, test, deleted_at);
     CREATE INDEX IF NOT EXISTS tasks_unread_done ON tasks(updated_at, seen_at, test, deleted_at) WHERE status = 'done' AND updated_at > COALESCE(seen_at, 0);`);
