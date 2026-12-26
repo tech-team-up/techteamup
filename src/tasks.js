@@ -752,6 +752,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // as the app's own work (otherwise the owner's Run now tasks can go from running to 14th and 15th).
   // Tasks whose start is on its way to Hermes (let through the line, maybe waiting in Hermes' queue).
   const starting = new Map();
+  // Tasks stopped (paused, deleted, marked as done) while a start was on its way: the agent has it already or
+  // is about to, so nothing here can call it back. It is cut the moment the agent says which turn it is.
+  const cutOnStart = new Set();
   // by: the person whose words this turn carries (a member's makes it a member run, runscope.js).
   // author: who wrote the input, for the agent's memory (memoryAuthor or APP_AUTHOR). When not given,
   // the app's own turns are APP_AUTHOR and a start or message is the person's who sent it (by), else
@@ -922,6 +925,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     // restarts capability).
     adapter.instanceId?.(runId).then((pid) => pid != null && db.prepare('UPDATE task_runs SET gateway_pid = ? WHERE run_id = ?').run(pid, runId), () => {});
     watch(runId, task.id, kind);
+    if (kind !== 'pause' && cutOnStart.delete(task.id)) await cutShort(runId, 'the task was stopped as this turn was starting');
     return runId;
   }
 
@@ -2975,6 +2979,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (holdAsked(task)) restoreHeld(task);
     const hold = end != null || via === HOLD_VIA ? null : want ?? (isPaused(task) && !task.paused_until && task.hold_check_at && !task.hold_asked_at ? task.hold_check_at : holdCheckAt(at));
     const run = activeRun(task.id);
+    if (starting.has(task.id)) cutOnStart.add(task.id);
     const workers = liveWorkers(task.id);
     const checks = liveChecks(task.id);
     const prev = isPaused(task) ? pauseNote(task) : {};
@@ -2994,7 +2999,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     // Something may be going on for it: then the stop-only run looks for helpers and processes too.
     // (A task that never had a run has nothing going on in its session: resuming just starts it.)
     const hadRun = !!db.prepare('SELECT 1 FROM task_runs WHERE task_id = ?').get(task.id);
-    info.active = !!(prev.active || run || workers.length || (task.status === 'working' && hadRun));
+    info.active = !!(prev.active || run || starting.has(task.id) || workers.length || (task.status === 'working' && hadRun));
     db.prepare('UPDATE tasks SET paused_at = ?, paused_until = ?, hold_check_at = ?, hold_asked_at = NULL, snoozed_until = NULL, run_now_at = NULL, updated_at = ? WHERE id = ?').run(prev.since ? task.paused_at : at, end, hold, at, task.id);
     dropWaitingTurn(task.id, 'paused');
     info.since = prev.since || at;
@@ -3032,7 +3037,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     setNote(taskId, info);
     // The interrupted turn ends within seconds; the stop-only run goes after it in the session.
     const end = now() + PAUSE_RUN_WAIT_MS;
-    while (activeRun(taskId) && now() < end) await new Promise((r) => setTimeout(r, Math.min(250, pollMs)));
+    while ((activeRun(taskId) || starting.has(taskId)) && now() < end) await new Promise((r) => setTimeout(r, Math.min(250, pollMs)));
     const t = getTaskById(db, taskId);
     if (!isPaused(t) || !t.session_id) return;
     const fresh = pauseNote(t);
@@ -3081,6 +3086,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     // resumed_at: helpers' results and workers ending while it was held never wake it afterwards
     // (workers.js pending); what was going on is in the pause note and the carry-on turn.
     const at = now();
+    cutOnStart.delete(task.id);
     db.prepare('UPDATE tasks SET paused_at = NULL, paused_until = NULL, paused_note = NULL, hold_check_at = NULL, hold_asked_at = NULL, resumed_at = ?, updated_at = ? WHERE id = ?').run(at, at, task.id);
     // The owner's Resume, his message, or task_resume at his word: let through during Hold all work.
     if (via === 'owner' || via === 'message' || via === 'assistant') db.prepare('UPDATE tasks SET owner_resumed_at = ? WHERE id = ?').run(at, task.id);
