@@ -72,9 +72,7 @@ test('a workspace the assistant makes is the owners\' alone, its name too, until
   assert.match(home, /Who should see HR and pay\?/);
   assert.match(home, /put 1 task in it/);
   assert.doesNotMatch(home, /Nothing needs you/);
-  // All open lists it too, under Needs you, and counts it: the card, and the task put in the workspace.
-  const open = (await owner('/?tab=open')).text;
-  assert.match(open.slice(open.indexOf('id="panel-open"')), /Needs you · 1<\/h3>\s*<article class="card who-card"/);
+  assert.match(home, /id="tab-needs_you"[\s\S]*?<span class="tab-n">1<\/span>/);
   assert.equal(needsCounts(c.db, { id: 1 }).total, 1);
   assert.equal(needsCounts(c.db, { id: c.id.Ana }).total, 0);
   // Nothing chosen, or nobody ticked, changes nothing.

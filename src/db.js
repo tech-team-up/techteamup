@@ -1391,7 +1391,7 @@ export function listTasks(db, opts = {}) {
 }
 
 // Just the ids of the tasks listTasks would list, newest first, from the indexes: for a caller that
-// only asks which tasks they are (the Runs tab under a tag filter read thousands in full for this).
+// only asks which tasks they are.
 export function taskIds(db, { tags = [], brand, project, status, query, typeId, snoozed, runs, ids, scope = scopeFor(db, viewer()), mine = null, limit = 200 } = {}) {
   const where = [];
   const args = [];

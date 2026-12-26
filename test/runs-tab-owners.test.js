@@ -1,5 +1,5 @@
 // A task list render (every open page's GET /live-list) took ~275 ms of the app's only
-// thread on the live data, half of it the Runs tab: what used what today named each owner with a
+// thread on the live data, half of it the runs (a tab then, a page now): what used what today named each owner with a
 // full task read (tags, counts, cost, questions, standing approvals), one per owner. Owners are now
 // named from one small read for all of them, so a render's cost doesn't grow with how many tasks
 // ran today.
@@ -9,7 +9,7 @@ import { createApp } from '../src/server.js';
 import { setupRuns, periodStart } from '../src/runs.js';
 import { quiet, setup } from './helpers.js';
 
-test("the Runs tab names today's owners without a full task read for each", async (t) => {
+test("what's running names today's owners without a full task read for each", async (t) => {
   const { db, tasks } = setup();
   setupRuns(db);
   const owners = 60;
@@ -42,7 +42,7 @@ test("the Runs tab names today's owners without a full task read for each", asyn
     if (!/global_held_since/.test(sql) || !/WHERE t\.id = \?\s*$/.test(sql)) return st;
     return new Proxy(st, { get: (o, k) => (k === 'get' ? (...a) => (full++, o.get(...a)) : typeof o[k] === 'function' ? o[k].bind(o) : o[k]) });
   };
-  const r = await fetch(`${base}/live-list?path=%2F&tab=runs`);
+  const r = await fetch(`${base}/live-list?path=%2Fruns`);
   db.prepare = prepare;
   assert.equal(r.status, 200);
   const { list } = await r.json();

@@ -335,6 +335,11 @@ a.tag:hover { text-decoration: none; box-shadow: inset 0 0 0 1px currentColor; }
 /* ...and whenever the row still doesn't fit (a count grew a digit): public/tabsfit.js sets data-fit. */
 .tabs-fit .tabs[data-fit='wrap'] { flex-wrap: wrap; }
 .tabs-fit .tabs[data-fit='wrap'] .tab { flex: 1 0 30%; font-size: 12px; }
+/* The tasks' own status tabs are always one row: label and count are sized by the row, so they get
+   smaller together and never go onto a second line. */
+.tabs-fit .status-tabs, .tabs-fit .status-tabs[data-fit='wrap'] { flex-wrap: nowrap; gap: 1px; }
+.tabs-fit .status-tabs .tab { flex: 1 1 auto; padding: 6px 0; font-size: clamp(10px, 3.6cqi, 13.5px); }
+.tabs-fit .status-tabs .tab-n { min-width: 20px; padding: 0 clamp(3px, 1.2cqi, 7px); font-size: clamp(9.5px, 3.3cqi, 12.5px); }
 /* Upcoming: routines by UK day, soonest first; the next run stands out. */
 .up-day { font-size: 13px; font-weight: 650; color: var(--muted); margin: 16px 2px 6px; }
 .tabpanel > .up-day:first-child { margin-top: 0; }
@@ -1577,6 +1582,8 @@ body.viewing .fbt-tab { display: none !important; }
 /* Usage page */
 .widepage.tu { max-width: 1120px; }
 .tu-lede { color: var(--muted); margin: -10px 0 14px; font-size: 14px; }
+.tu-now { margin: -6px 0 14px; }
+.tu-now a { display: inline-block; padding: 6px 0; }
 .tu .tabs { max-width: 560px; }
 .tu .tab { min-height: 40px; }
 .tu-filters { display: flex; gap: 8px; margin: 0 0 14px; flex-wrap: wrap; }
@@ -1719,7 +1726,7 @@ body.viewing .fbt-tab { display: none !important; }
 }
 
 
-/* Run slots: priority and the line under Pause / Delay; slots on the Runs tab. */
+/* Run slots: priority and the line under Pause / Delay; slots on What's running. */
 .slot-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin: -4px 0 10px; }
 .slotctl { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0; }
 .slotctl .warn { flex-basis: 100%; margin: 0; }
@@ -1793,7 +1800,7 @@ body.viewing .fbt-tab { display: none !important; }
 }
 /* Both run-slot steppers line up: the middle figure has one width. */
 .slots .limit span.seg.on { min-width: 8.5em; text-align: center; }
-/* Runs tab: live usage of the agents' host, then each limit with what it is and its suggested
+/* What's running: live usage of the agents' host, then each limit with what it is and its suggested
    maximum. */
 .hostuse { margin: 4px 0 10px; }
 .hostuse .hu { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
@@ -3447,7 +3454,6 @@ a.mi-i:hover { text-decoration: none; }
 .ppl-line label:has(> input[type='checkbox']), .ppl-form label:has(> input[type='checkbox']) { flex-direction: row; align-items: center; gap: 10px; }
 .ws-goals-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
 .tm-share { max-width: 760px; } .tm-share p { margin: 0 0 12px; }
-.all-open { margin: 14px 2px; }
 /* Settings run past the screen: Save stays in reach. */
 .set-form.my-settings > .set-acts { position: sticky; bottom: 0; z-index: 3; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--bg); }
 /* Phones, the open card: its answer stays at the foot of the screen however long the card is. */
@@ -3471,11 +3477,6 @@ a.mi-i:hover { text-decoration: none; }
   .col-list:not(:has(.place-head)) .tabs-fit { position: sticky; top: -20px; z-index: 5; margin-top: -16px; padding-top: 16px; background: var(--bg); }
   .col-list:not(:has(.place-head)) [data-panel='upcoming'] .up-day { top: 52px; }
 }
-/* With All open there are seven tabs: in a list too narrow for one row, four and three. Every phone
-   and the usual desktop list are too narrow, so the stylesheet says so itself and the page never opens
-   on one row and then jumps to two. */
-.tabs-fit .tabs[data-fit='wrap']:has(.tab-open) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-@container (max-width: 480px) { .tabs-fit .tabs:has(.tab-open) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); } .tabs-fit .tabs:has(.tab-open) .tab { font-size: 12px; } }
 /* A card's text never holds on to the mouse wheel: the header it sits in is what scrolls. */
 .task-top .decide-card .context, .task-top .decide-card .context:not(.all) .ctx-body { overscroll-behavior: auto; }
 .task-top .decide-card .context:not(.all) { overflow: clip; }

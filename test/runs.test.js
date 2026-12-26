@@ -225,7 +225,7 @@ test('a run tree adds up its helpers; owners re-resolve when a task picks up a s
   assert.equal(db.prepare("SELECT owner_id FROM runs WHERE session_id = 'child-x'").get().owner_id, task.id);
 });
 
-test('the Inbox has a Runs tab: running now, used today by task/routine/group with the account split; task header shows its usage', async (t) => {
+test("what's running has a page: running now, used today by task/routine/group with the account split; task header shows its usage", async (t) => {
   const ctx = await fixture(t);
   const { db, task, routineId } = ctx;
   const state = {
@@ -244,9 +244,11 @@ test('the Inbox has a Runs tab: running now, used today by task/routine/group wi
   });
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
-  const html = await (await fetch(`${base}/?tab=runs`)).text();
-  const panel = html.slice(html.indexOf('id="panel-runs"'));
-  assert.match(html, /data-tab="runs"[^>]*aria-selected="true"/);
+  const html = await (await fetch(`${base}/runs`)).text();
+  const panel = html.slice(html.indexOf('data-runs>'));
+  // It was a tab on Tasks: its old address opens the page, with the period asked for.
+  const old = await fetch(`${base}/?tab=runs&period=7d`, { redirect: 'manual' });
+  assert.deepEqual([old.status, old.headers.get('location')], [302, '/runs?period=7d']);
   // Running now: the routine's run (no end, active a moment ago); the Telegram chat went quiet an hour ago.
   const running = panel.slice(panel.indexOf('Running now'), panel.indexOf('class="u-period"'));
   assert.match(running, /Daily check/);
@@ -264,9 +266,9 @@ test('the Inbox has a Runs tab: running now, used today by task/routine/group wi
   assert.match(group, /Telegram chats/);
   assert.match(group, /\$0\.90/);
   // 7 days is remembered for the live refresh.
-  const seven = await fetch(`${base}/?tab=runs&period=7d`);
+  const seven = await fetch(`${base}/runs?period=7d`);
   assert.match(seven.headers.get('set-cookie') || '', /runs_period=7d/);
-  const live = await (await fetch(`${base}/live-list?path=%2F`, { headers: { cookie: 'inbox_tab=runs; runs_period=7d' } })).json();
+  const live = await (await fetch(`${base}/live-list?path=%2Fruns`, { headers: { cookie: 'inbox_tab=runs; runs_period=7d' } })).json();
   assert.match(live.list, /class="seg on"[^>]*data-period="7d"/);
   // A task row and its page show what it used.
   const inbox = await (await fetch(`${base}/?tab=working`)).text();

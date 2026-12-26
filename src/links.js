@@ -82,7 +82,7 @@ export function runWords(run) {
 }
 export const runHref = (run) => (run.link_code ? `/runs/${run.link_code}/${runWords(run)}` : `/run/${encodeURIComponent(run.session_id)}`);
 
-// --- Groups of runs tied to no task (Runs tab): /runs/ask, /runs/<agent>-<group words> ----------
+// --- Groups of runs tied to no task (What's running): /runs/ask, /runs/<agent>-<group words> ----------
 // The stored key is 'ask' or 'none:<agent>:<source>' (lower-case letters and underscores).
 export function runGroupHref(key) {
   const k = String(key || '');

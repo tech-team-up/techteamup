@@ -185,8 +185,8 @@ test('run pages: /runs/<code>/<words>; old /run/<session id> redirects; groups r
   assert.match((await go(`/run/${v}`)).loc, /\/daily-social-post-\d{1,2}-[a-z]{3}$/);
   assert.equal((await go('/runs/ask')).status, 200);
   assert.equal((await go('/runs/main-nothing-here')).status, 404);
-  // The Runs tab links the group's readable address.
-  const tab = await go('/?tab=runs');
+  // The page of what is running links the group's readable address.
+  const tab = await go('/runs');
   assert.doesNotMatch(tab.body, /\/runs\/none%3A/);
 });
 

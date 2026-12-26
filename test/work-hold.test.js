@@ -438,7 +438,7 @@ test('the real Runs page counts admitted work, not a held scheduler process wait
   const app = createApp({ db,adapter,tasks,log:quiet });
   const server = await new Promise(r => {const x=app.listen(0,'127.0.0.1',()=>r(x));});
   t.after(() => {server.closeAllConnections();server.close();});
-  const html = await (await fetch(`http://127.0.0.1:${server.address().port}/?tab=runs`)).text();
+  const html = await (await fetch(`http://127.0.0.1:${server.address().port}/runs`)).text();
   assert.match(html, /Held routine/);
   assert.match(html, /held: all work is on hold/);
   assert.match(html, /Nothing is running right now/);

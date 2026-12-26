@@ -3,7 +3,7 @@ import { syncRunTasks } from './runtasks.js';
 // Every run on every agent, tied to what it belongs to, with what it used.
 //
 // The owner sees each task's, routine's and run's usage, and every automatic run in the Inbox
-// (the Runs tab), so nothing spends in the background unseen. The facts come from the Hermes
+// (What's running), so nothing spends in the background unseen. The facts come from the Hermes
 // host's read-only runs bridge (bridges/ttu_runs_serve.py, forced command over ssh, key
 // RUNS_SSH_KEY): every session on every agent on the host (the bridge says which) with its parent,
 // root, scheduled job and usage per provider/account, priced at API list prices so Claude and
@@ -669,7 +669,7 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
     }
   }
   // The agents' host right now: load, memory, local browsers, how the agent is saving its
-  // progress, and the most agents that have run at once there without trouble (the Runs tab's live
+  // progress, and the most agents that have run at once there without trouble (What's running's live
   // usage and suggested limits). Read on its own every minute, so a slow runs read never holds it up.
   let health = null;
   let healthErr = '';

@@ -15,7 +15,7 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { brandTags, tagsInUse, taskIds, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { brandTags, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { createRepeats, repeatBlock } from './repeats.js';
@@ -58,7 +58,7 @@ import { createTelegram } from './telegram.js';
 import { createTaskService } from './tasks.js';
 import { createCronSync, cronRunState } from './cronsync.js';
 import { routineRunTasks, routineSkips, RUN_TASK_DAYS } from './runtasks.js';
-import { agentName as displayAgent, createRoutineCost, loadAccountAliases, createRunSync, groupRuns, liveRuns, routineOutcomes, groupTitle, mergeAccounts, periodStart, routineUsage, runTree, sshRunsReader, taskUsage, usageByAccount, usageByOwner } from './runs.js';
+import { agentName as displayAgent, createRoutineCost, loadAccountAliases, createRunSync, groupRuns, liveRuns, routineOutcomes, groupTitle, routineUsage, runTree, sshRunsReader, taskUsage, usageByAccount, usageByOwner } from './runs.js';
 import { createReview, parkedOn } from './stale.js';
 import { isSnoozed } from './snooze.js';
 import { isPaused } from './pause.js';
@@ -1020,10 +1020,12 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const { by, all } = openShift();
     for (const w of list) if (w) w.open = Math.max(0, w.open + (w.group ? all : by.get(w.slug) || 0));
   };
-  // A workspace's Tasks open on all that is open there, what needs the owner first, whatever tab the
-  // whole list was left on.
-  const landTab = () => 'open';
-  const tabFor = (req, active) => (!req.query.tab && placeOfFilter(active) ? landTab() : tabOf(req));
+  // A workspace's Tasks open on the first list with something in it, whatever tab the whole list was left on.
+  const landTab = (active) => {
+    const f = openFigures(active);
+    return f.needs ? 'needs_you' : f.working ? 'working' : f.waiting ? 'waiting' : 'needs_you';
+  };
+  const tabFor = (req, active) => (!v.INBOX_TABS.includes(String(req.query.tab)) && placeOfFilter(active) ? landTab(active) : tabOf(req));
   // The Tasks tabs' counts for the person looking: what waits on them, and on someone else under Waiting.
   function countsForMe(tags) {
     const me = viewer();
@@ -1040,11 +1042,11 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   }
   // What the inbox shows, read once per change for every page that shows it: the pages differ only in
   // the tab open and the task selected (views.js inboxHtml, shared).
-  function inbox(selected = '', active = [], tab = 'needs_you', period = 'today', opts) {
-    const kept = onceAChange(['inbox', slugsOf(active), period], () => ({ data: inboxData(active, period), shared: {} }), opts);
+  function inbox(selected = '', active = [], tab = 'needs_you', opts) {
+    const kept = onceAChange(['inbox', slugsOf(active)], () => ({ data: inboxData(active), shared: {} }), opts);
     return v.inboxHtml({ ...kept.data, tab, selected, active, shared: kept.shared });
   }
-  function inboxData(active, period) {
+  function inboxData(active) {
     const tags = slugsOf(active);
     // Needs you and Ready for review are what waits on the person looking: the tasks they own.
     const me = viewer();
@@ -1072,25 +1074,24 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     counts.working = Math.max(0, (counts.working || 0) - parked.length);
     // A member's inbox: their tasks only, none of the account's routines or runs.
     const both = { urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), optionsOf: taskOptions, nowOf: rowNow, placeOf, lineTasks: lineTasks(active), parked };
-    if (member()) return { ...both, tabsShown: v.LIST_TABS, lineRoutines: [], routines: 0, upcoming: [], runs: null };
+    if (member()) return { ...both, tabsShown: v.TABS, lineRoutines: [], routines: 0, upcoming: [] };
     // The routines with the tags chosen, read once for everything here that asks.
     const rows = active.length ? routineRows(active) : null;
-    return { ...both, asks: active.length ? '' : whoCards(db, viewer()), askCount: active.length ? 0 : needsAsking(db, viewer()).length, lineRoutines: lineRoutines(active, rows), routines: rows?.length || 0, upcoming: [...upcomingRoutines(rows), ...upcomingRepeats(active)], runs: runsData(period, active, rows), placed: !!placeOfFilter(active) };
+    return { ...both, asks: active.length ? '' : whoCards(db, viewer()), askCount: active.length ? 0 : needsAsking(db, viewer()).length, lineRoutines: lineRoutines(active, rows), routines: rows?.length || 0, upcoming: [...upcomingRoutines(rows), ...upcomingRepeats(active)], placed: !!placeOfFilter(active) };
   }
   // Whose held messages (Send later) a page shows: the person looking.
   const holder = () => (viewer() ? { id: viewerId(), account: accountOwnerId(db) } : null);
   // Jobs that repeat on the tasks this person sees, at their next run.
   const upcomingRepeats = (active) => (repeats?.upcoming() || []).map((r) => ({ r, t: getTaskById(db, r.task_id) })).filter(({ t }) => t && !t.deleted_at && !t.test && canSee(db, viewer(), t) && active.every((g) => t.tags?.some((x) => x.id === g.id))).map(({ r, t }) => ({ task: { ...t, parked: { next: r.next, line: `${r.when}: ${r.what}` } }, name: t.title, next: r.next }));
-  // The Runs tab's period (Today / 7 days), remembered like the tab so live refreshes keep it.
+  // The period on What's running (Today / 7 days), remembered so live refreshes keep it.
   const periodOf = (p) => (p === '7d' ? '7d' : 'today');
   const periodFrom = (req) => periodOf(String(req.query.period || cookieOf(req, cookieName(PERIOD_COOKIE)) || ''));
-  const inboxColumn = (selected, active = [], tab, period, opts) => {
+  const inboxColumn = (selected, active = [], tab, opts) => {
     const place = placeOfFilter(active);
-    return `${place ? placeHeadOf(active, 'tasks') : ''}<div class="find-row">${place ? '' : '<h1 class="headline">Tasks</h1>'}${v.searchBox()}${v.filterLink(!visibleWorkspaces(db, viewer()) && tagsInUse(db), active)}</div>${inbox(selected, active, tab, periodOf(period), opts)}`;
+    return `${place ? placeHeadOf(active, 'tasks') : ''}<div class="find-row">${place ? '' : '<h1 class="headline">Tasks</h1>'}${v.searchBox()}${v.filterLink(!visibleWorkspaces(db, viewer()) && tagsInUse(db), active)}</div>${inbox(selected, active, tab, opts)}`;
   };
 
-  // The Runs tab: what is running now on every agent, and what used what in the period.
-  // With a tag filter, only the tasks and routines with those tags (runs tied to neither drop out).
+  // What's running (/runs): what is running now on every agent, and what used what in the period.
   const typeName = db.prepare('SELECT id, name, agent, link_code FROM task_types WHERE id = ?');
   const agentName = (a) => (a && !isSelfAgent(a) ? displayAgent(a) : '');
   // What naming an owner needs from its task (title, ref, status, routine, project), read for every
@@ -1129,17 +1130,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const key = String(o.owner_key || '').replace(/^none:/, '');
     return { title: groupTitle(key), href: runGroupHref(o.owner_key), kind: 'Not tied to a task', agent: '' };
   }
-  function runsData(period = 'today', active = [], rows = null) {
+  function runsData(period = 'today') {
     const nowSec = Date.now() / 1000;
-    let allow = null;
-    if (active.length) {
-      const tagSlugs = slugsOf(active);
-      allow = new Set([
-        ...taskIds(db, { tags: tagSlugs, limit: 100000 }).map((id) => `task:${id}`),
-        ...(rows || routineRows(active)).map((t) => `routine:${t.id}`),
-      ]);
-    }
-    const ok = (key) => !allow || allow.has(key);
     // Running now: tasks with a turn or a worker going (the app's own record), then routine runs
     // the scheduler has running and other sessions active in the last few minutes, one row per owner.
     const waitingJobs = new Set((tasks.slots?.queue() || []).filter(w => w.routine).map(w => w.routine.jobId));
@@ -1152,11 +1144,10 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       .map((r) => r.task_id);
     const openGoing = goingIds.length ? db.prepare(`SELECT id FROM tasks WHERE status != 'done' AND id IN (${goingIds.map(() => '?').join(',')}) ORDER BY id`).all(...goingIds) : [];
     for (const t of openGoing) {
-      if (!ok(`task:${t.id}`)) continue;
       live.set(`task:${t.id}`, { owner_kind: 'task', owner_id: t.id, owner_key: `task:${t.id}`, n: 0, started: null, cost: 0 });
     }
     for (const r of liveRuns(db, nowSec)) {
-      if (!r.owner_key || !ok(r.owner_key)) continue;
+      if (!r.owner_key) continue;
       // Scheduler processes waiting for admission have not started an agent. They are
       // already shown in the slot queue, not Running now (including during global hold).
       if (r.source === 'cron' && waitingJobs.has(r.job_id)) continue;
@@ -1167,7 +1158,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       o.cost += r.cost || 0;
       live.set(r.owner_key, o);
     }
-    const usedOwners = usageByOwner(db, period).filter((o) => ok(o.owner_key));
+    const usedOwners = usageByOwner(db, period);
     const heads = ownerHeads([...live.values(), ...usedOwners]);
     const liveRows = [...live.values()]
       .map((o) => {
@@ -1186,16 +1177,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         return info ? { ...info, runs: o.runs, tokens: o.tokens, cost: o.cost } : null;
       })
       .filter(Boolean);
-    let accounts;
-    if (allow) {
-      // The owners that used anything in the period, not every task that ever had the tag. The + keeps
-      // SQLite on the period's own usage rows: through the owner index it walked every run each owner
-      // ever had (0.17 s a draw).
-      const keys = usedOwners.map((o) => o.owner_key);
-      accounts = keys.length
-        ? mergeAccounts(db.prepare(`SELECT d.provider, d.account, SUM(d.tokens) AS tokens, SUM(d.cost) AS cost FROM usage_days d JOIN runs r ON r.session_id = d.session_id WHERE d.day >= ? AND +r.owner_key IN (SELECT value FROM json_each(?)) GROUP BY 1, 2`).all(periodStart(period), JSON.stringify(keys)))
-        : [];
-    } else accounts = usageByAccount(db, period);
+    const accounts = usageByAccount(db, period);
     const total = { cost: used.reduce((s, o) => s + o.cost, 0), tokens: used.reduce((s, o) => s + o.tokens, 0) };
     const st = runSync?.status?.() || null;
     // Task slots: in use, the limit, the Claude allowance and the line, each waiting task
@@ -1216,11 +1198,17 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   }
 
   app.get('/', (req, res) => {
+    // Runs was a tab here: its old address opens the page it became.
+    if (req.query.tab === 'runs' && !member()) return res.redirect(302, `/runs${req.query.period ? `?period=${periodOf(String(req.query.period))}` : ''}`);
     const active = activeTags(req.query.tags);
     const tab = tabFor(req, active);
     if (req.query.tab && !placeOfFilter(active) && v.INBOX_TABS.includes(String(req.query.tab))) res.append('Set-Cookie', `${cookieName(TAB_COOKIE)}=${tab}; Path=/; Max-Age=31536000; SameSite=Lax`);
+    page(res, { title: active.length ? active.map((t) => t.name).join(' + ') : 'Tasks', page: 'home', active: 'inbox', place: placeSlug(active), chips: true, filter: { active, base: '/' }, list: inboxColumn('', active, tab) });
+  });
+  // Everything running now, the line for a slot, the limits, and what used what.
+  app.get('/runs', (req, res) => {
     if (req.query.period) res.append('Set-Cookie', `${cookieName(PERIOD_COOKIE)}=${periodOf(String(req.query.period))}; Path=/; Max-Age=31536000; SameSite=Lax`);
-    page(res, { title: active.length ? active.map((t) => t.name).join(' + ') : 'Tasks', page: 'home', active: 'inbox', place: placeSlug(active), chips: true, filter: { active, base: '/' }, list: inboxColumn('', active, tab, periodFrom(req)) });
+    page(res, { title: "What's running", page: 'wide', active: 'usage', wide: v.runsPage(runsData(periodFrom(req))) });
   });
 
   // Every page listens here and refreshes its list and counts when anything changes.
@@ -1286,7 +1274,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const rm = u.pathname.match(/^\/type\/(\d+)(\/chat)?$/) || u.pathname.match(/^\/routines\/([^/]+)(?:\/[^/]+)?(\/chat)?$/);
     const tags = u.searchParams.get('tags') || '';
     const tab = tabFor(req, activeTags(tags));
-    const period = periodFrom(req);
+    const period = u.pathname === '/runs' ? periodFrom(req) : '';
     const body = sharedList(JSON.stringify([u.pathname, tags, tab, period, showTests(), viewerId()]), () => {
       if (rm) {
         const id = /^\d+$/.test(rm[1]) ? rm[1] : routineIdOfCode(rm[1]);
@@ -1296,7 +1284,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       const wm = u.pathname.match(/^\/w\/([^/]+)(\/chat)?$/);
       const cm = u.pathname.match(/^\/chats(?:\/(group|w\/[^/]+|p\/[^/]+))?$/);
       if (cm) return chatsColumnOf(cm[1] ? decodeURIComponent(cm[1]) : '');
-      return u.pathname === '/' || m ? inboxColumn(m ? decodeURIComponent(m[1]) : '', activeTags(tags), tab, period, { exact: false })
+      return u.pathname === '/' || m ? inboxColumn(m ? decodeURIComponent(m[1]) : '', activeTags(tags), tab, { exact: false })
+        : u.pathname === '/runs' ? v.runsHtml(runsData(period))
         : u.pathname === '/overview' ? dashboardHtml()
           : wm ? workspaceListOf(findWorkspace(db, decodeURIComponent(wm[1])), 'chat')
             : pm ? projectList(decodeURIComponent(pm[1])) : null;
@@ -1313,7 +1302,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const q = v.tagQuery(slugs);
     res.redirect(303, `/${q ? `${q}&` : '?'}tab=done`);
   });
-  app.get('/inbox', (req, res) => res.type('html').send(inbox(String(req.query.sel || ''), activeTags(req.query.tags), tabOf(req), periodFrom(req))));
+  app.get('/inbox', (req, res) => res.type('html').send(inbox(String(req.query.sel || ''), activeTags(req.query.tags), tabOf(req))));
 
   // Brands and projects became tags: their old links open the same work as a filter.
   app.get('/b', (req, res) => res.redirect('/'));
@@ -2030,8 +2019,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     // tab: built fresh only when something changed, and the page's first list refresh then finds it.
     const tags = String(req.query.tags || '');
     const tab = tabFor(req, active);
-    const period = periodFrom(req);
-    const list = sharedList(JSON.stringify([`/t/${task.ref}`, tags, tab, period, showTests(), viewerId()]), () => inboxColumn(task.ref, activeTags(tags), tab, period, { exact: false })).list;
+    const list = sharedList(JSON.stringify([`/t/${task.ref}`, tags, tab, '', showTests(), viewerId()]), () => inboxColumn(task.ref, activeTags(tags), tab, { exact: false })).list;
     await turn();
     const view = await taskView(task, active, { patience: OPEN_WAIT_MS });
     await turn();
@@ -2406,7 +2394,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const r = fn(req);
       if (wantsJson) return res.json(r);
-      res.redirect(303, req.get('Referer') || '/?tab=runs');
+      res.redirect(303, req.get('Referer') || '/runs');
     } catch (e) {
       if (wantsJson) return res.status(400).json({ error: e.message });
       res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
@@ -3153,7 +3141,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return { type, run, items, labelling, error, retry, resolve: resolver(null), usage: runTree(db, sid), back };
   }
 
-  // A group of runs tied to no task or routine (or the Ask box), from the Runs tab.
+  // A group of runs tied to no task or routine (or the Ask box), from What's running.
   // Readable run addresses: a run is /runs/<code>/<words>, a group of runs
   // /runs/ask or /runs/<agent>-<group words>. The old /run/<session id> and
   // /runs/none%3A<agent>%3A<group> links redirect there.
@@ -4915,7 +4903,7 @@ async function main() {
           if (r?.runTasks) tasks.broadcast('task');
           // A routine run a Hermes restart cut off carries on in its own run task.
           tasks.carryOnCutRuns().catch((e) => console.error(`carry on cut runs: ${e.message}`));
-          // Lists refresh when what is running changes (the Runs tab count), not every minute.
+          // Lists refresh when what is running changes (What's running), not every minute.
           const sig = [...new Set(liveRuns(db).map((r) => r.owner_key))].sort().join(',');
           if (sig !== liveSig) {
             liveSig = sig;
@@ -5085,7 +5073,7 @@ async function main() {
   // (on or off) at the foot of Admin settings > Connections, so an admin can see they exist.
   const addons = [
     ['Model usage left', 'USAGE_SSH_KEY', 'The usage figure above Account.', !!usage?.enabled],
-    ['Every run on the agent\'s machine', 'RUNS_SSH_KEY', 'The Runs tab, with runs that belong to no task.', !!runSync],
+    ['Every run on the agent\'s machine', 'RUNS_SSH_KEY', 'What\'s running (opened from Usage), with runs that belong to no task.', !!runSync],
     ['Usage ledger', 'LEDGER_SSH_KEY', 'The Usage page: tokens and cost per call.', !!(ledgerHost && env.LEDGER_SSH_KEY)],
     ['Background processes', 'PROCS_SSH_KEY', 'Whether a long command attached to a task is still running.', !!(procsHost && env.PROCS_SSH_KEY)],
     ['Google file names', 'DOCNAMES_SSH_KEY', 'The real names on Google Docs and Sheets links in tasks.', !!(docNamesHost && env.DOCNAMES_SSH_KEY)],

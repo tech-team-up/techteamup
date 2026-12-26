@@ -196,11 +196,12 @@ function baselineHtml(r) {
 }
 
 export function tokenUsagePage(r, { syncedAt = null, ledgerStart = null, enabled = true } = {}) {
+  const running = '<p class="sec-links tu-now"><a href="/runs">See what\'s running now and set the limits</a></p>';
   const tabs = PERIODS.map(([d, l]) => `<a class="tab" role="tab" href="${q(r, { days: d })}" aria-selected="${r.days === d}"><span class="tab-l" data-l="${l}">${l}</span></a>`).join('');
   const filters = [r.brand ? `<a class="chip on" href="${q(r, { brand: '' })}">${esc(r.brand.name)} ✕</a>` : '', r.cat ? `<a class="chip on" href="${q(r, { cat: '' })}">${esc(CATEGORIES[r.cat])} ✕</a>` : ''].join('');
   const total = r.total?.cost || 0;
   if (!enabled && !total) {
-    return `<div class="widepage tu"><h1 class="headline">Usage</h1><p class="muted">Not connected: set LEDGER_SSH_KEY (and LEDGER_SSH_HOST or FILES_SSH_HOST) to read the assistant's usage ledger.</p></div>`;
+    return `<div class="widepage tu"><h1 class="headline">Usage</h1><p class="muted">Not connected: set LEDGER_SSH_KEY (and LEDGER_SSH_HOST or FILES_SSH_HOST) to read the assistant's usage ledger.</p>${running}</div>`;
   }
   const cats = table('Where it went', r.byCategory, {
     total,
@@ -242,6 +243,7 @@ export function tokenUsagePage(r, { syncedAt = null, ledgerStart = null, enabled
   return `<div class="widepage tu">
 <h1 class="headline">Usage</h1>
 <p class="tu-lede">${esc(synced)}</p>
+${running}
 <nav class="tabs" role="tablist" aria-label="Period">${tabs}</nav>
 ${filters ? `<div class="tu-filters">${filters}</div>` : ''}
 ${tiles(r)}

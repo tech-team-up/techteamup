@@ -31,12 +31,12 @@ test('a list render never scans every task or every run (query plans)', async (t
   });
   const base = `http://127.0.0.1:${server.address().port}`;
   seen.clear(); // only what the renders run, not start-up
-  for (const tab of ['needs_you', 'working', 'waiting', 'done', 'upcoming', 'runs']) {
+  for (const tab of ['needs_you', 'working', 'waiting', 'done', 'upcoming']) {
     assert.equal((await fetch(`${base}/live-list?path=%2F&tab=${tab}`)).status, 200);
     tasks.hub.emit('any', { type: 'task' });
   }
-  // Under a tag filter too: its Runs tab reads the period's own usage, never every run each owner ever had.
-  for (const path of ['/?tags=systems', '/overview']) assert.equal((await fetch(`${base}/live-list?path=${encodeURIComponent(path)}`)).status, 200);
+  // Under a tag filter too, and what is running: that reads the period's own usage, never every run each owner ever had.
+  for (const path of ['/?tags=systems', '/overview', '/runs']) assert.equal((await fetch(`${base}/live-list?path=${encodeURIComponent(path)}`)).status, 200);
   assert.equal((await fetch(`${base}/`)).status, 200);
   db.prepare = prepare;
   const bad = [];

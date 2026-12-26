@@ -333,6 +333,7 @@ const PAGES = [
   ['Processes', '/processes', 'processes maps loops'],
   ['Projects', '/projects', 'projects'],
   ['Usage', '/usage', 'usage tokens cost spend'],
+  ["What's running", '/runs', 'runs running now limits agents at once slots line'],
   ['Settings', '/settings', 'settings account working hours quiet'],
   ['Errors', '/errors', 'errors faults app'],
 ];

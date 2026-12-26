@@ -23,7 +23,7 @@ export const KIND_ICONS = {
   alert: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5m0 3.2v.3"/>'),
 };
 // The page each Go to row opens, by its address: its own icon from the sidebar.
-const PAGE_ICONS = { '/': 'inbox', '/overview': 'overview', '/projects': 'project', '/routines': 'routine', '/processes': 'process', '/usage': 'usage', '/settings': 'settings', '/errors': 'alert' };
+const PAGE_ICONS = { '/': 'inbox', '/overview': 'overview', '/projects': 'project', '/routines': 'routine', '/processes': 'process', '/usage': 'usage', '/runs': 'usage', '/settings': 'settings', '/errors': 'alert' };
 const KIND_LABEL = { project: 'Project', process: 'Process', routine: 'Routine', workspace: 'Workspace', tag: 'Filter', page: 'Go to', ask: 'Ask' };
 
 // When a task last changed, short enough for the row: "11:42", "Yesterday", "28 Oct".

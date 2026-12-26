@@ -286,7 +286,7 @@ export function usagePop(u, { pushRight = false } = {}) {
   return `<details class="task-use${pushRight ? ' push' : ''}" data-usage-pop><summary title="What this task has used">${I.gauge}<span>${money(u.cost)}</span></summary><div class="task-use-card" popover="manual"><p class="u-head"><b>${money(u.cost)}</b> used so far · ${tokens(u.tokens)} · ${plural(u.runs, 'session', 'sessions')}</p>${accts ? `<ul class="u-accts">${accts}</ul>` : ''}${checks}<p class="u-note">${USAGE_NOTE}</p></div></details>`;
 }
 
-// --- Runs tab: live usage and limits ---------------------------------
+// --- What's running: live usage and limits ---------------------------------
 // What the agents' host is doing right now, read every minute: agents running against the limits,
 // the server's load and memory, local browsers, and whether the agent is keeping up with saving its
 // progress (from its own log: short waits are normal, saves held 5 s+ or given up on are not).
@@ -357,14 +357,14 @@ export function limitsHtml(s, sug = {}) {
   ].join('');
 }
 
-// --- Runs tab ------------------------------------------------------------------
+// --- What's running (/runs, opened from Usage) ---------------------------------------
 // Everything that runs, in one place: what is running right now (tasks, routine runs, helpers,
 // one-off runs, chats, other agents), then what used what today or over 7 days, biggest first,
 // with the split by account. Nothing spends in the background without showing up here.
 export function runsHtml(d, { nowMs = Date.now() } = {}) {
   const liveRow = (o) => `<a class="row run-live" href="${esc(o.href)}"><span class="row-body"><span class="row-title">${esc(noRefs(o.title))}</span><span class="row-meta"><span class="meta-t">${segs(esc(o.kind), o.agent && esc(o.agent), `started ${when(o.started * 1000, nowMs)}`, o.n > 1 && `${o.n} sessions`, o.cost >= 0.005 && `${money(o.cost)} so far`)}</span></span></span><span class="pill rs-running"><i></i>Running</span></a>`;
   const useRow = (o) => `<a class="row" href="${esc(o.href)}"><span class="row-body"><span class="row-title">${esc(noRefs(o.title))}</span><span class="row-meta"><span class="meta-t">${segs(esc(o.kind), o.agent && esc(o.agent), plural(o.runs, 'session', 'sessions'), tokens(o.tokens))}</span></span></span><span class="u-amt">${money(o.cost)}</span></a>`;
-  const per = (p, label) => `<a class="seg${d.period === p ? ' on' : ''}" href="/?tab=runs&amp;period=${p}" data-period="${p}">${label}</a>`;
+  const per = (p, label) => `<a class="seg${d.period === p ? ' on' : ''}" href="/runs?period=${p}" data-period="${p}">${label}</a>`;
   const live = d.live.length ? `<div class="rows">${d.live.map(liveRow).join('')}</div>` : '<p class="empty">Nothing is running right now.</p>';
   const used = d.used.length
     ? `<div class="rows">${d.used.slice(0, 60).map(useRow).join('')}</div>${d.used.length > 60 ? `<p class="sec-links">Showing the top 60 of ${d.used.length}.</p>` : ''}`
@@ -386,6 +386,8 @@ export function runsHtml(d, { nowMs = Date.now() } = {}) {
   ${used}<p class="u-note">${USAGE_NOTE}</p>`;
 }
 
+export const runsPage = (d) => `<div class="widepage runs-page"><div class="crumb"><a href="/usage">Usage</a></div><h1 class="headline">What's running</h1><div data-live-list data-runs>${runsHtml(d)}</div></div>`;
+
 // A group of runs that belong to no task or routine (one-off runs, Telegram chats, another
 // agent's sessions...) or the Ask box: each run with what it used.
 export function runGroupPage({ title, runs, nowMs = Date.now() }) {
@@ -398,7 +400,7 @@ export function runGroupPage({ title, runs, nowMs = Date.now() }) {
       return link ? `<a class="row" href="${link}">${body}</a>` : `<div class="row">${body}</div>`;
     })
     .join('');
-  return `<div class="widepage"><div class="crumb"><a href="/?tab=runs">Runs</a></div><h1 class="headline">${esc(title)}</h1>
+  return `<div class="widepage"><div class="crumb"><a href="/runs">What's running</a></div><h1 class="headline">${esc(title)}</h1>
   <p class="sub">${plural(runs.length, 'run', 'runs')}${runs.length >= 200 ? ' (newest 200)' : ''} · ${money(total)} in all</p>
   ${rows ? `<div class="rows">${rows}</div>` : '<p class="empty">No runs.</p>'}<p class="u-note">${USAGE_NOTE}</p></div>`;
 }
@@ -896,7 +898,7 @@ const meta = (t, q = '', prog = '') => `<span class="row-meta">${prog}${wsMarks(
 export const lineText = (place) => (place.allHeld ? (place.heldBy ? `Waiting: ${place.heldBy}` : 'On hold') : place.claudeOut ? 'Waiting for a free Claude account' : place.routineCap ? `Held: routines already use ${place.routineCap} slots` : place.position === 1 ? 'Next to run' : `${nth(place.position)} in line`);
 
 // Run now on a row waiting in line: starts it now, whatever the limit (the same Run now as the task
-// page and the Runs tab).
+// page and the What's running page).
 // On a phone it is a play button in the same narrow column as the arrows, so the row keeps its width.
 export const lineGo = (action) => `<form class="slotctl line-go" method="post" action="${esc(action)}"><button class="btn-go" name="go" value="now" title="Run now: start it now, whatever the limit" aria-label="Run now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg><span class="go-t">Run now</span></button></form>`;
 
@@ -1224,13 +1226,10 @@ function plural(n, one, many) {
 // All four lists are in the page so switching is instant; the chosen tab is remembered.
 // Needs you holds everything waiting on the owner: questions first, then work ready for review.
 export const TABS = ['needs_you', 'working', 'waiting', 'done'];
-// After the statuses, Upcoming: what the routines will do next, soonest first. Then Runs:
-// everything running now on every agent and what used what.
-// Open is Needs you, Working and Waiting in one list. In a narrow list its tab gives way to a link under
-// Needs you, so the other six keep their room.
-export const LIST_TABS = ['needs_you', 'working', 'waiting', 'open', 'done'];
-export const INBOX_TABS = [...LIST_TABS, 'upcoming', 'runs'];
-export const TAB_LABELS = { ...STATUS_LABELS, review: 'Review', open: 'All open', upcoming: 'Upcoming', runs: 'Runs' };
+// After the statuses, Upcoming: what the routines will do next, soonest first. These five are all there
+// is, on one row at every width: another view gets a page of its own, never a tab here.
+export const INBOX_TABS = [...TABS, 'upcoming'];
+export const TAB_LABELS = { ...STATUS_LABELS, review: 'Review', upcoming: 'Upcoming' };
 const EMPTY = {
   needs_you: 'Nothing needs you.',
   review: 'Nothing is ready for your review.',
@@ -1312,7 +1311,7 @@ export function urgentCard(u, nowMs = Date.now(), { dock = false } = {}) {
 // The dock copy (over pages where the inbox column is not on screen) carries no element ids.
 export const urgentHtml = (list = [], nowMs = Date.now(), { dock = false } = {}) => (list.length ? `<section class="urgent" data-key="urgent" aria-label="Needs you now">${list.map((u) => urgentCard(u, nowMs, { dock })).join('')}</section>` : '');
 
-export function inboxHtml({ tabsShown = INBOX_TABS, asks = '', askCount = 0, urgent = [], groups, counts, unread = 0, tab = 'needs_you', optionsOf, nowOf, placeOf = () => null, lineRoutines = [], lineTasks = [], selected = '', active = [], routines = 0, upcoming = [], parked = [], runs = null, shared = null, nowMs = Date.now(), placed = false }) {
+export function inboxHtml({ tabsShown = INBOX_TABS, asks = '', askCount = 0, urgent = [], groups, counts, unread = 0, tab = 'needs_you', optionsOf, nowOf, placeOf = () => null, lineRoutines = [], lineTasks = [], selected = '', active = [], routines = 0, upcoming = [], parked = [], shared = null, nowMs = Date.now(), placed = false }) {
   // shared: an object the caller keeps with this data and hands in again for the next page that shows
   // it. Pages differ only in the tab open and the one task marked as selected, so each tab's rows are
   // drawn once for all of them, and again only for the tab holding a page's selected task.
@@ -1328,28 +1327,15 @@ export function inboxHtml({ tabsShown = INBOX_TABS, asks = '', askCount = 0, urg
   lineRoutines = lineRoutines.filter(w => !w.allHeld);
   const workingList = groups.working || [];
   const lineExtra = lineTasks.filter((t) => !t.global_held_since && !placeOf(t)?.allHeld && placeOf(t) && !workingList.some((w) => w.id === t.id));
-  const working = (counts.working || 0) + lineExtra.length + lineRoutines.length;
-  const openAll = (counts.needs_you || 0) + (counts.review || 0) + working + (counts.waiting || 0);
   const tabs = tabsShown.map((s) => {
     // Working counts every row its list shows: the Working tasks, any other task waiting
     // in line, and the routine runs waiting in line. A routine run is a task like any other.
-    const n = s === 'open' ? openAll + askCount : s === 'runs' ? runs?.live.length || 0 : s === 'upcoming' ? upcoming.length : s === 'needs_you' ? (counts.needs_you || 0) + (counts.review || 0) + urgent.length + askCount : (counts[s] || 0) + (s === 'working' ? lineExtra.length + lineRoutines.length : 0);
-    return `<a class="tab tab-${s}${n ? '' : ' zero'}${s === 'done' && unread ? ' has-unread' : ''}" role="tab" href="${href(s)}" data-tab="${s}" id="tab-${s}" aria-controls="panel-${s}" aria-selected="${s === cur}"${s === cur ? '' : ' tabindex="-1"'}${s === 'upcoming' ? ' title="What happens next: routines, and tasks that pick up by themselves on a date"' : s === 'runs' ? ' title="Everything running now, and what used what"' : ''}><span class="tab-l" data-l="${esc(TAB_LABELS[s])}">${esc(TAB_LABELS[s])}</span><span class="tab-n">${localeNumber(n, 'en-GB')}</span></a>`;
+    const n = s === 'upcoming' ? upcoming.length : s === 'needs_you' ? (counts.needs_you || 0) + (counts.review || 0) + urgent.length + askCount : (counts[s] || 0) + (s === 'working' ? lineExtra.length + lineRoutines.length : 0);
+    return `<a class="tab tab-${s}${n ? '' : ' zero'}${s === 'done' && unread ? ' has-unread' : ''}" role="tab" href="${href(s)}" data-tab="${s}" id="tab-${s}" aria-controls="panel-${s}" aria-selected="${s === cur}"${s === cur ? '' : ' tabindex="-1"'}${s === 'upcoming' ? ' title="What happens next: routines, and tasks that pick up by themselves on a date"' : ''}><span class="tab-l" data-l="${esc(TAB_LABELS[s])}">${esc(TAB_LABELS[s])}</span><span class="tab-n">${localeNumber(n, 'en-GB')}</span></a>`;
   }).join('');
   // A workspace waiting for an owner's answer sits above the tasks that need them (whosees.js).
   const rows = (s, selected) => (s === 'needs_you' && asks ? `${asks}${groups.needs_you?.length || groups.review?.length ? listOf(s, selected) : ''}` : listOf(s, selected));
   const listOf = (s, selected) => {
-    if (s === 'open') {
-      const needs = [...(groups.needs_you || []), ...(groups.review || [])];
-      const part = (label, n, html) => (n ? `<h3 class="up-day">${label} · ${n}</h3>${html}` : '');
-      const html = [
-        part('Needs you', needs.length + askCount, rows('needs_you', selected)),
-        part('Working', working, rows('working', selected)),
-        part('Waiting', (counts.waiting || 0), `<div class="rows">${(groups.waiting || []).map((t) => taskRow(t, { selected, q, place: placeOf(t) })).join('')}</div>`),
-      ].join('');
-      return html || `<p class="empty tab-empty">Nothing is open.</p>`;
-    }
-    if (s === 'runs') return runs ? runsHtml(runs, { nowMs }) : '<p class="empty tab-empty">Runs are being read.</p>';
     if (s === 'upcoming') return upcomingHtml(upcoming, { active, nowMs });
     let list = groups[s] || [];
     if (s === 'needs_you' && (groups.review || []).length) {
@@ -1389,20 +1375,18 @@ export function inboxHtml({ tabsShown = INBOX_TABS, asks = '', askCount = 0, urg
     }
     return `${read}<div class="rows">${list.map(row).join('')}</div>${more}${parkedNote}${heldHtml}`;
   };
-  const holds = { needs_you: [groups.needs_you, groups.review], working: [groups.working, lineExtra], waiting: [groups.waiting, groups.held], done: [groups.done], open: [groups.needs_you, groups.review, groups.working, lineExtra, groups.waiting] };
+  const holds = { needs_you: [groups.needs_you, groups.review], working: [groups.working, lineExtra], waiting: [groups.waiting, groups.held], done: [groups.done] };
   const drawn = (s) => {
-    // All open repeats rows the other tabs hold, so it is built only as the tab on screen (its tab is a plain link).
-    if (s === 'open' && s !== cur) return '';
     if (!shared || (selected && holds[s]?.some((l) => l?.some((t) => t.ref === selected)))) return rows(s, selected);
     const kept = (shared.panels ||= new Map());
     if (!kept.has(s)) kept.set(s, rows(s, ''));
     return kept.get(s);
   };
-  const panels = tabsShown.map((s) => `<section class="tabpanel" role="tabpanel" id="panel-${s}" data-panel="${s}" aria-labelledby="tab-${s}"${s === cur ? '' : ' hidden'}>${drawn(s)}${s === 'needs_you' && openAll > (counts.needs_you || 0) + (counts.review || 0) ? `<p class="sec-links all-open"><a href="${href('open')}">See all ${openAll} open tasks</a></p>` : ''}</section>`).join('');
+  const panels = tabsShown.map((s) => `<section class="tabpanel" role="tabpanel" id="panel-${s}" data-panel="${s}" aria-labelledby="tab-${s}"${s === cur ? '' : ' hidden'}>${drawn(s)}</section>`).join('');
   return `<div class="inbox" data-inbox>
   ${urgentHtml(urgent, nowMs)}
   ${placed ? '' : filterBar(active)}
-  <div class="tabs-fit"><nav class="tabs" role="tablist" aria-label="Tasks by status, and what's coming up">${tabs}</nav></div>
+  <div class="tabs-fit"><nav class="tabs status-tabs" role="tablist" aria-label="Tasks by status, and what's coming up">${tabs}</nav></div>
   ${panels}
   ${active.length && routines && !placed ? `<p class="sec-links"><a href="/routines${q}">${plural(routines, 'routine', 'routines')} with these tags</a></p>` : ''}
 </div>`;
@@ -2276,7 +2260,7 @@ export function runTop({ type, run, usage = null, back = null }) {
   // A run of a routine goes back to its routine; any other run (one-off, chat, helper) to its group in Runs.
   const crumb = type.id
     ? `<a class="back" href="${esc(routineHref(type))}" aria-label="Back to ${esc(noRefs(type.name))}">${I.back}</a><nav class="crumb"><a href="/routines">Routines</a><span>/</span><a href="${esc(routineHref(type))}">${esc(noRefs(type.name))}</a></nav>`
-    : `<a class="back" href="${esc(back?.href || '/?tab=runs')}" aria-label="Back">${I.back}</a><nav class="crumb"><a href="/?tab=runs">Runs</a>${back ? `<span>/</span><a href="${esc(back.href)}">${esc(back.title)}</a>` : ''}</nav>`;
+    : `<a class="back" href="${esc(back?.href || '/runs')}" aria-label="Back">${I.back}</a><nav class="crumb"><a href="/runs">What's running</a>${back ? `<span>/</span><a href="${esc(back.href)}">${esc(back.title)}</a>` : ''}</nav>`;
   const used = usage && usage.tokens > 0 ? ` · ${money(usage.cost)} · ${tokens(usage.tokens)}${usage.sessions > 1 ? ` across ${usage.sessions} sessions` : ''}${usage.accounts?.length ? ` (${accountsLine(usage.accounts)})` : ''}` : '';
   return `<header class="task-top">
     <div class="task-head">${crumb}</div>

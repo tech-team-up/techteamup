@@ -667,7 +667,7 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
-// Run slots: a task's priority, Run now, and the limit on the Runs tab, saved in place.
+// Run slots: a task's priority, Run now, and the limits on What's running, saved in place.
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.slotctl');
   if (!form) return;
@@ -822,16 +822,14 @@ function showTab(name, focus = false) {
 document.addEventListener('click', (e) => {
   const t = e.target.closest('[data-live-list] [data-tab]');
   if (!t || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
-  // All open is built by the server only when it is the tab on screen.
-  if (t.dataset.tab === 'open' && !document.querySelector('[data-panel="open"]')?.childElementCount) return;
   e.preventDefault();
   showTab(t.dataset.tab);
-  // Upcoming shows times to come, Runs what is going now: bring them up to date as they open.
-  if (t.dataset.tab === 'upcoming' || t.dataset.tab === 'runs') refreshInbox();
+  // Upcoming shows times to come: brought up to date as it opens.
+  if (t.dataset.tab === 'upcoming') refreshInbox();
 });
-// While Upcoming or Runs is open, keep it current: "Next · in 12 min", what is running, what it used.
+// While Upcoming or What's running is open, keep it current: "Next · in 12 min", what is running, what it used.
 setInterval(() => {
-  const p = document.querySelector('[data-live-list] [data-panel="upcoming"]:not([hidden]), [data-live-list] [data-panel="runs"]:not([hidden])');
+  const p = document.querySelector('[data-live-list] [data-panel="upcoming"]:not([hidden]), [data-live-list][data-runs]');
   if (p) refreshLive();
 }, 30000);
 document.addEventListener('keydown', (e) => {
@@ -841,7 +839,6 @@ document.addEventListener('keydown', (e) => {
   const i = tabs.indexOf(t);
   const j = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
   e.preventDefault();
-  if (tabs[j].dataset.tab === 'open' && !document.querySelector('[data-panel="open"]')?.childElementCount) return tabs[j].click();
   showTab(tabs[j].dataset.tab, true);
 });
 document.addEventListener('visibilitychange', () => !document.hidden && refreshInbox());
@@ -925,9 +922,6 @@ function refreshRoutinePage() {
   }, 800);
 }
 document.addEventListener('visibilitychange', () => !document.hidden && refreshRoutinePage());
-// The Runs tab's live usage (the agents' host is read every minute): while the tab is open and the
-// page is in view, it refreshes every minute too. Nothing is sent to other pages for it.
-setInterval(() => !document.hidden && document.querySelector('[data-panel="runs"]:not([hidden]) [data-hostuse]') && refreshInbox(), 60_000);
 // The "Now:" line moves with the assistant's steps; keep it current while anything is live.
 setInterval(() => document.querySelector('[data-live-list] .is-live') && refreshLive(), 15000);
 
