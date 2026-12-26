@@ -6,6 +6,7 @@ import { cookieName } from './cookies.js';
 import { workspaceIcon, workspaceColour } from './workspaces.js';
 import { inApp } from './nativeapp.js';
 import { AFFILIATE_NOTE, RECOMMENDED } from './recommended.js';
+import { MAX_LIMIT } from './slots.js';
 import { grantLabel, grantValue, SCOPES } from './grants.js';
 import { KIND_LABELS, STATUS_LABELS } from './db.js';
 import { isSnoozed, snoozeLabel, ukParts } from './snooze.js';
@@ -352,7 +353,7 @@ export function limitsHtml(s, sug = {}) {
   const hl = s.helperLimit ?? s.limit;
   const hpt = s.helpersPerTask ?? 3;
   return [
-    row({ action: '/runs/limit', name: 'Agents at once', head: `<span class="slots-l"><b>${s.used} of ${s.limit}</b> run slots in use</span>`, value: s.limit, min: 1, max: 20, aria: 'agents at once', over: overBy(s.used, s.limit, 'agent', 'agents', 'New tasks wait until it drops back; your own messages still go at once.'), why: 'Task turns, their helpers and scheduled jobs together. Tasks get whatever helpers and scheduled jobs are not using, and the rest wait in line.', x: sug.agents, noneWhy: 'No suggestion yet: not enough readings of the host.' }),
+    row({ action: '/runs/limit', name: 'Agents at once', head: `<span class="slots-l"><b>${s.used} of ${s.limit}</b> run slots in use</span>`, value: s.limit, min: 1, max: MAX_LIMIT, aria: 'agents at once', over: overBy(s.used, s.limit, 'agent', 'agents', 'New tasks wait until it drops back; your own messages still go at once.'), why: 'Task turns, their helpers and scheduled jobs together. Tasks get whatever helpers and scheduled jobs are not using, and the rest wait in line.', x: sug.agents, noneWhy: 'No suggestion yet: not enough readings of the host.' }),
     row({ action: '/runs/helper-limit', name: 'Helpers at once', head: `<span class="slots-l"><b>${s.helpers} of ${hl}</b> helpers running</span>`, value: hl, min: 1, max: s.limit, aria: 'helpers at once', maxWhy: 'Helpers at once cannot be more than agents at once.', over: overBy(s.helpers, hl, 'helper', 'helpers', 'New helpers wait until it drops back.'), why: 'Helper agents that tasks start to work in parallel, all tasks together. A helper waits for a place before it starts.', x: sug.helpers }),
     row({ action: '/runs/helpers-per-task', name: 'Helpers per task', head: `<span class="slots-l"><b>${s.helpersTopTask ?? 0} of ${hpt}</b> in the busiest task</span>`, value: hpt, min: 1, max: Math.min(10, hl), maxWhy: hl < 10 ? 'Helpers per task cannot be more than helpers at once.' : 'Ten per task is the most.', aria: 'helpers per task', why: 'The most helpers one task can run at once. The agent is set to the same number.', x: sug.perTask }),
     s.routineLimit

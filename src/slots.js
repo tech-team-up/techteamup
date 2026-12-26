@@ -62,7 +62,7 @@
 
 export const DEFAULT_LIMIT = 6;
 export const MIN_LIMIT = 1;
-export const MAX_LIMIT = 20;
+export const MAX_LIMIT = 25;
 export const PRIORITIES = ['high', 'normal', 'low'];
 export const PRIORITY_LABELS = { high: 'High', normal: 'Normal', low: 'Low' };
 const RANK = { high: 0, normal: 1, low: 2 };
