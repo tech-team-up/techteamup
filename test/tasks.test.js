@@ -211,10 +211,10 @@ test('failed run gets one continuation; a second failure sets Needs you and aler
   adapter.status.run_1 = { status: 'failed', error: 'boom' };
   await until(() => adapter.runs.length === 2);
   assert.equal(adapter.runs[1].input, '[TechTeamUp] The previous run ended with boom; continue the task.');
-  adapter.status.run_2 = { status: 'interrupted', error: 'Gateway shutdown interrupted the run.' };
+  adapter.status.run_2 = { status: 'failed', error: 'boom again' };
   await until(() => getTask(db, 'SC-1').status === 'needs_you');
   assert.equal(adapter.runs.length, 2);
-  assert.equal(getTask(db, 'SC-1').needs, "Assistant's run failed: Gateway shutdown interrupted the run.");
+  assert.equal(getTask(db, 'SC-1').needs, "Assistant's run failed: boom again");
   assert.match(sent[0], /^T needs you: Assistant's run failed/);
 });
 
