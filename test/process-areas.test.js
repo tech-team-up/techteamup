@@ -6,7 +6,7 @@ import { createApp } from '../src/server.js';
 import { addPerson } from '../src/auth.js';
 import { canSee, listPeople, savePerson } from '../src/people.js';
 import { listProcesses, processAreaSet, processAreas, processLink, processMap, processRun, processSet, setupProcesses } from '../src/processes.js';
-import { projectSet } from '../src/projects.js';
+import { ensureProject, projectSet } from '../src/projects.js';
 import { peoplePage } from '../src/views.js';
 import { quiet, setup } from './helpers.js';
 
@@ -244,4 +244,32 @@ test('a routine in no process is listed under its workspace, its project\'s work
   // Its own workspace's tab counts it; another's does not.
   assert.equal(tabCount(await page(`/processes?tags=${slugOf(db, 'SC')}`), 'loose'), 1);
   assert.equal(tabCount(await page(`/processes?tags=${slugOf(db, 'HC')}`), 'loose'), 0);
+});
+
+test('a project name two workspaces share is never guessed: the tools ask which workspace', async (t) => {
+  const { db, base } = await serve(t);
+  const brandId = (key) => db.prepare('SELECT id FROM brands WHERE key = ?').pluck().get(key);
+  for (const key of ['SC', 'HC']) ensureProject(db, 'Website', brandId(key));
+  projectSet(db, { name: 'Press', brand: 'SC' });
+  processSet(db, { name: 'Publishing', steps: step('Write the page') });
+  const vague = await callTool(base, 'process_run', { process: 'Publishing', project: 'Website', state: 'on' });
+  assert.equal(vague.isError, true);
+  assert.match(vague.data, /Sample Co and Harbour Coffee each have a project called "Website"\. Nothing was changed: send it again with brand, the workspace you mean\./);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM process_runs').pluck().get(), 0);
+  assert.equal((await callTool(base, 'process_run', { process: 'Publishing', project: 'Website', brand: 'Harbour Coffee', state: 'on' })).data.runs_it, true);
+  const runs = () => db.prepare('SELECT b.key FROM process_runs r JOIN projects p ON p.id = r.project_id JOIN brands b ON b.id = p.brand_id ORDER BY b.key').pluck().all();
+  assert.deepEqual(runs(), ['HC']);
+  assert.equal((await callTool(base, 'process_link', { process: 'Publishing', step: '1', project: 'Website', system: 'Site builder' })).isError, true);
+  assert.equal((await callTool(base, 'process_link', { process: 'Publishing', step: '1', project: 'Website', brand: 'HC', system: 'Site builder' })).data.linked, true);
+  assert.equal((await callTool(base, 'processes_list', { project: 'Website' })).isError, true);
+  assert.deepEqual((await callTool(base, 'processes_list', { project: 'Website', brand: 'SC' })).data.runs, []);
+  assert.equal((await callTool(base, 'processes_list', { project: 'Website', brand: 'HC' })).data.runs.length, 1);
+  assert.match((await callTool(base, 'process_run', { process: 'Publishing', project: 'Website', brand: 'Nowhere', state: 'on' })).data, /No workspace called "Nowhere"/);
+  // A name only one workspace uses needs no workspace, and a slug of its own is one project.
+  assert.equal((await callTool(base, 'process_run', { process: 'Publishing', project: 'Press', state: 'on' })).data.runs_it, true);
+  assert.deepEqual(runs(), ['HC', 'SC']);
+  const slug = db.prepare("SELECT slug FROM projects WHERE name = 'Website' AND brand_id = ?").pluck().get(brandId('HC'));
+  assert.equal(slug, 'website-2');
+  assert.equal((await callTool(base, 'process_run', { process: 'Publishing', project: slug, state: 'off' })).isError, false);
+  assert.deepEqual(runs(), ['SC']);
 });

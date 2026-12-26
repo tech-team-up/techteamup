@@ -1053,6 +1053,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     return whoChoices([...named("SELECT name FROM users WHERE name != '' AND deleted_at IS NULL"), ...named("SELECT DISTINCT role FROM process_steps WHERE role != '' ORDER BY role")]);
   };
   const areaNames = () => { try { return processAreas(db).map(areaPath); } catch { return []; } };
+  const PROJECT_WORKSPACE = 'The workspace the project is in, when two workspaces have a project of that name';
   const stepSchema = z.object({
     title: z.string().optional().describe('Short plain verb phrase, the same for every project, e.g. "Find prospects", "Publish an article", "Owner approves each order". A sub-process step may leave it out (it takes the sub-process name).'),
     key: z.string().optional().describe('Its stable key (default: made from the title). Keep a step\'s key when you reword it, so the routines and tasks linked to it stay linked.'),
@@ -1069,6 +1070,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     inputSchema: {
       name: z.string().optional().describe('One process (name or slug). A name that is no process answers found false, processes [] and the closest names, so use it to check before making one.'),
       project: z.string().optional().describe('One project: the processes it runs; with name, that project on that process step by step'),
+      brand: z.string().optional().describe(PROJECT_WORKSPACE),
     },
   }, wrap('processes_list', (a) => listProcesses(db, a)));
 
@@ -1116,6 +1118,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       process: z.string().describe('The process (name or slug)'),
       step: z.string().describe('The step: its key, title or number. A step of a sub-process can be given by its key or title under the parent process (e.g. a Link building step under SEO) or under the sub-process itself'),
       project: z.string().optional().describe('The project it does the step for (projects_list)'),
+      brand: z.string().optional().describe(PROJECT_WORKSPACE),
       all_projects: z.boolean().optional().describe('true = it does the step for every project the process runs on'),
       routine: z.string().optional().describe('The routine: its scheduled job id (or exact name)'),
       task: z.string().optional().describe('Or a task ref that does it (a one-off, or a standing task where a person does the step)'),
@@ -1134,6 +1137,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     inputSchema: {
       process: z.string().describe('The process (name or slug); a sub-process runs where its top process runs'),
       project: z.string().describe('The project'),
+      brand: z.string().optional().describe(PROJECT_WORKSPACE),
       state: z.enum(['on', 'off']),
     },
   }, wrap('process_run', (a) => {

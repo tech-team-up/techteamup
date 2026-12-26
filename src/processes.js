@@ -9,8 +9,9 @@
 // on (process_runs), and which routine or task does a step for a project (step_links). Everything else (a routine's schedule and
 // health, a task's status, what needs the owner) is read live when a map is drawn, so the state of
 // a step on a site is never typed in.
-import { getTask, slugify } from './db.js';
+import { findBrand, getTask, slugify } from './db.js';
 import { findProject } from './projects.js';
+import { projectInView } from './projectscope.js';
 import { closestNames, lookupProject } from './lookup.js';
 import { routineHref } from './links.js';
 import { names } from './names.js';
@@ -914,11 +915,23 @@ const toolStep = (s, c = null) => ({
   ...(c ? { state: STATES[c.state].label, ...(c.links?.length ? { done_by: c.links.map((l) => (l.kind === 'routine' ? `routine ${l.cron_job_id || l.name}${l.all ? ' (all projects)' : ''}` : l.kind === 'system' ? `system ${l.name}${l.all ? ' (all projects)' : ''}` : `task ${l.ref}`)) } : {}), ...(c.sub ? { sub_progress: `${c.good} of ${c.of}` } : {}), ...(c.note ? { note: c.note } : {}) } : {}),
 });
 
+// The project a tool call names, in the workspace it names (brand) when it names one. A name that
+// open projects in two workspaces share is refused without the workspace, never guessed. read: any
+// name that plainly means one project will do (lookupProject).
+function toolProject(db, name, brand, { read = false } = {}) {
+  const b = brand ? findBrand(db, brand) : null;
+  if (brand && !b) throw new Error(`No workspace called "${brand}".`);
+  if (!b) {
+    const same = db.prepare("SELECT p.brand_id, b.name FROM projects p JOIN brands b ON b.id = p.brand_id WHERE p.name = ? COLLATE NOCASE AND p.status != 'finished' ORDER BY b.sort, b.id").all(cleanText(name, 200)).filter(projectInView);
+    if (same.length > 1) throw new Error(`${listWords(same.map((r) => r.name))} each have a project called "${cleanText(name, 200)}". Nothing was changed: send it again with brand, the workspace you mean.`);
+  }
+  return findProject(db, name, b?.id || null) || (read ? lookupProject(db, name, { brandId: b?.id || null }) : null);
+}
+
 // processes_list: the process map in brief; one process in full; or one process on one project.
 // A name that is no process is an answer, not a fault: agents check whether a process
-// exists before making one, so it answers none, with the closest names. A project is read by any
-// name that plainly means one (lookupProject).
-const readProject = (db, s) => findProject(db, s) || lookupProject(db, s);
+// exists before making one, so it answers none, with the closest names.
+const readProject = (db, s, brand) => toolProject(db, s, brand, { read: true });
 const noProject = (db, s) => {
   const near = closestNames(db.prepare("SELECT name FROM projects WHERE status != 'finished' AND name != 'Other'").all().map((r) => r.name), s);
   return new Error(`No project called "${s}".${near.length ? ` Closest names: ${near.join(', ')}.` : ''} projects_list shows them all.`);
@@ -928,9 +941,9 @@ const noProcess = (db, name) => {
   return { name: String(name), found: false, processes: [], closest, note: `No process called "${name}".${closest.length ? ` Closest: ${closest.join(', ')}.` : ''} processes_list without name lists them all; make one with process_set.` };
 };
 
-export function listProcesses(db, { name, project } = {}) {
+export function listProcesses(db, { name, project, brand } = {}) {
   if (project && !name) {
-    const pj = readProject(db, project);
+    const pj = readProject(db, project, brand);
     if (!pj) throw noProject(db, project);
     const procs = projectProcesses(db, pj.id);
     return { project: pj.name, runs: procs.map((p) => ({ process: p.name, progress: `${p.good} of ${p.of}`, ...(p.bad ? { gaps: p.bad } : {}), url: `${names.baseUrl}${p.href}` })), ...(procs.length ? {} : { note: 'It runs no process. Put it on one with process_run(state "on") only where it really runs it.' }) };
@@ -938,7 +951,7 @@ export function listProcesses(db, { name, project } = {}) {
   if (name && project) {
     const p = findProcess(db, name);
     if (!p) return noProcess(db, name);
-    const pj = readProject(db, project);
+    const pj = readProject(db, project, brand);
     if (!pj) throw noProject(db, project);
     const v = processOnProject(db, p.slug, pj.slug);
     return { process: v.process.name, project: v.project.name, runs_here: v.on, progress: `${v.good} of ${v.of}`, steps: v.steps.map((s) => ({ ...toolStep(s, s.cell), ...(s.sub_steps ? { steps: s.sub_steps.map((x) => toolStep(x, x.cell)) } : {}) })), url: `${names.baseUrl}${v.href}` };
@@ -1104,7 +1117,7 @@ export function processLink(db, a) {
   if (s.sub_id) throw new Error(`"${s.title}" is a sub-process: link to one of its own steps instead (${stepsWords(db, s.sub_id)}). Nothing was linked: send it again with one of those steps.`);
   let projectId = null;
   if (!a.all_projects) {
-    const pj = a.project ? findProject(db, a.project) : null;
+    const pj = a.project ? toolProject(db, a.project, a.brand) : null;
     if (!pj) throw new Error(`project is needed (or all_projects: true): ${a.project ? `no project called "${a.project}"` : 'which project this does the step for'}.`);
     const ctx = context(db);
     if (!a.remove && !runOn(p, pj, ctx).on) throw new Error(`${pj.name} doesn't run ${rootOf(p, ctx).name}. Put it on with process_run(state "on") first, only if it really runs it.`);
@@ -1135,7 +1148,7 @@ export function processRun(db, a) {
   const found = findProcess(db, a.process);
   if (!found) throw new Error(`No process called "${a.process}".`);
   const p = rootOf(found, context(db));
-  const pj = findProject(db, a.project);
+  const pj = toolProject(db, a.project, a.brand);
   if (!pj) throw new Error(`No project called "${a.project}".`);
   if (!['on', 'off'].includes(a.state)) throw new Error('state is on (the project runs this process) or off (it does not).');
   db.transaction(() => {
