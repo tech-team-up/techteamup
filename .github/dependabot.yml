@@ -2,7 +2,10 @@
 # repository setting (https://techteamup.com/docs/security/#scanning).
 # Minor and patch bumps come as one pull request per ecosystem and folder, so a week's updates are
 # tested and released once rather than one test run each; a major version (which can break things)
-# still gets its own pull request.
+# still gets its own pull request. Only packages pinned to one version can join a group: a range names
+# no current version, so Dependabot can't tell a minor from a major and GitHub can't match it to a
+# security advisory. The pip entries leave a range alone while it already allows the newest release
+# (versioning-strategy), so pin what faces the network and keep ranges for the rest.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -18,6 +21,7 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    versioning-strategy: increase-if-necessary
     groups:
       voice:
         update-types: [minor, patch]
@@ -39,9 +43,15 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    versioning-strategy: increase-if-necessary
     groups:
       transcribe:
         update-types: [minor, patch]
+    ignore:
+      # PyAV 19 removed an argument faster-whisper 1.2.1, the newest, still passes as it opens a file, so
+      # transcription would fail. Take this out once a faster-whisper release works with 19.
+      - dependency-name: av
+        versions: [">=19"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
