@@ -1207,6 +1207,21 @@ export function statusCounts(db, tags = [], scope = scopeFor(db, viewer()), { do
   return counts;
 }
 
+// The counts for the person looking, on the Tasks tabs and the Overview alike: what waits on them, and what
+// waits on someone else under Waiting.
+export function countsForMe(db, tags = [], opts = {}) {
+  const me = viewer();
+  const counts = statusCounts(db, tags, undefined, opts);
+  if (!me) return counts;
+  const own = mineSql(db, me);
+  const sc = scopeFor(db, me);
+  const mine = statusCounts(db, tags, { sql: [sc?.sql, own.sql.replace(/^ AND /, '')].filter(Boolean).join(' AND '), args: [...(sc?.args || []), ...own.args] }, { done: false });
+  counts.waiting += counts.needs_you + counts.review - mine.needs_you - mine.review;
+  counts.needs_you = mine.needs_you;
+  counts.review = mine.review;
+  return counts;
+}
+
 // Tasks moved to Done since a moment (the Overview's Done this week). A routine's own runs close
 // themselves by the hundred a day, so they are left out: the figure is the work finished.
 export function doneSince(db, since, tags = [], scope = scopeFor(db, viewer())) {

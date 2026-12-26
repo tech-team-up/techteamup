@@ -15,7 +15,7 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { brandTags, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, mineSql, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { brandTags, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { createRepeats, repeatBlock } from './repeats.js';
@@ -1028,20 +1028,6 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return f.needs ? 'needs_you' : f.working ? 'working' : f.waiting ? 'waiting' : 'needs_you';
   };
   const tabFor = (req, active) => (!v.INBOX_TABS.includes(String(req.query.tab)) && placeOfFilter(active) ? landTab(active) : tabOf(req));
-  // The Tasks tabs' counts for the person looking: what waits on them, and on someone else under Waiting.
-  function countsForMe(tags) {
-    const me = viewer();
-    const counts = statusCounts(db, tags);
-    if (me) {
-      const own = mineSql(db, me);
-      const sc = scopeFor(db, me);
-      const mineCounts = statusCounts(db, tags, { sql: [sc?.sql, own.sql.replace(/^ AND /, '')].filter(Boolean).join(' AND '), args: [...(sc?.args || []), ...own.args] }, { done: false });
-      counts.waiting += counts.needs_you + counts.review - mineCounts.needs_you - mineCounts.review;
-      counts.needs_you = mineCounts.needs_you;
-      counts.review = mineCounts.review;
-    }
-    return counts;
-  }
   // What the inbox shows, read once per change for every page that shows it: the pages differ only in
   // the tab open and the task selected (views.js inboxHtml, shared).
   function inbox(selected = '', active = [], tab = 'needs_you', opts) {
@@ -1059,7 +1045,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     // Waiting on someone else's answer or review: on the person's Waiting tab, not lost.
     const theirs = me ? ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, snoozed: false, mine: { ...me, not: true } })) : [];
     if (theirs.length) groups.waiting = [...theirs, ...(groups.waiting || [])];
-    const counts = countsForMe(tags);
+    const counts = countsForMe(db, tags);
     const placeOf = linePlaces();
     const going = runningTaskIds();
     const rowNow = (t) => nowOf(t, going);
@@ -1475,7 +1461,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   };
   // The same figures as the Tasks tabs show them, for all their work and for each workspace.
   const staffFigures = (active = []) => {
-    const c = countsForMe(slugsOf(active));
+    const c = countsForMe(db, slugsOf(active));
     const f = openFigures(active);
     return { needs: c.needs_you + c.review, review: c.review, working: f.working, inLine: f.inLine, waiting: c.waiting, open: c.needs_you + c.review + f.working + c.waiting };
   };

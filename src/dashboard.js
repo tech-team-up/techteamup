@@ -9,7 +9,7 @@
 // (its strategy), its projects, its processes and what is coming up, with its own chat beside it.
 // Big picture thinking belongs to a company, so it lives on that company's page rather than in one
 // chat for everything. Everything here is read live when a page is drawn; nothing is stored.
-import { needsCounts, statusCounts, doneSince, brandAliases, slugify } from './db.js';
+import { countsForMe, needsCounts, doneSince, brandAliases, slugify } from './db.js';
 import { GROUP, getStrategy } from './strategy.js';
 import { CUT_RUN, processGaps } from './processes.js';
 import { metGoalsOf, unlinkedWork } from './goals.js';
@@ -66,7 +66,7 @@ export const pastGiveUp = (db, nowMs = Date.now()) => db.prepare("SELECT COUNT(*
 function figures(db, w, ov, needs, nowMs) {
   const g = w.group ? null : ov.brands.find((b) => b.id === w.id);
   const projects = w.group ? ov.brands.flatMap((b) => b.projects) : g?.projects || [];
-  const counts = statusCounts(db, w.group ? [] : [w.slug], undefined, { done: false }); // no card shows Done
+  const counts = countsForMe(db, w.group ? [] : [w.slug], { done: false }); // no card shows Done
   const coming = (w.group ? ov.coming : ov.coming.filter((it) => it.project?.brand_id === w.id)).filter((it) => it.at >= nowMs - HOUR);
   return {
     ...w,
@@ -116,7 +116,7 @@ export function winsOf(db, { ov }) {
 // The dashboard: figures, workspace cards, the next two days, process gaps.
 export function dashboardData(db, { ov, usage = null, nowMs = Date.now() }) {
   const needs = needsCounts(db);
-  const counts = statusCounts(db, [], undefined, { done: false });
+  const counts = countsForMe(db, [], { done: false });
   return {
     counts,
     needs: needs.total,
