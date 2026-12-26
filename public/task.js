@@ -2,7 +2,7 @@ import { liveStream } from './live.js';
 import { argsFromPreview, callOutcome, describeCall, groupKey, toolName } from './describe.js';
 import { initComposer } from './compose.js';
 import { initCall } from './call.js';
-import { timed, timedFresh } from './net.js';
+import { sendId, timed, timedFresh } from './net.js';
 import { morph } from './morph.js';
 import { tickProgress } from './progress.js';
 import { hm, timeTag } from './when.js';
@@ -147,6 +147,8 @@ export function initTask(root) {
     w.textContent = msg || '';
     w.hidden = !msg;
   }
+  // The question on screen: its set and its number ("12.3").
+  const qNow = (f) => `${f.elements.qs?.value || ''}.${f.elements.q.value}`;
   function initQReply() {
     const f = top.querySelector('form.qreply');
     if (!f || f.__ready) return;
@@ -160,20 +162,23 @@ export function initTask(root) {
     // The words answer the question that was on screen when typing began: if another screen
     // moves the set on meanwhile, the server refuses them rather than file them under another.
     try {
-      f.__for = qc.box.value.trim() ? localStorage.getItem(qDraftFor) || f.elements.q.value : null;
+      f.__for = qc.box.value.trim() ? localStorage.getItem(qDraftFor) || qNow(f) : null;
     } catch {
       f.__for = null;
     }
     qc.box.addEventListener('input', () => {
       f.__sent = false;
       if (!qc.box.value.trim()) f.__for = null;
-      else if (!f.__for) f.__for = f.elements.q.value;
+      else if (!f.__for) f.__for = qNow(f);
       qStore(f.__for);
       qWarn(f, '');
     });
   }
   async function answerTyped(f, qc, text, attached) {
-    const q = f.__for || f.elements.q.value;
+    const [q, qs] = String(f.__for || qNow(f)).split('.').reverse();
+    // The same words sent again (the answer never came back) are the same answer.
+    const said = JSON.stringify([q, qs, text, attached.map((a) => a.id)]);
+    if (f.__said !== said) Object.assign(f, { __said: said, __receipt: sendId() });
     const btn = f.querySelector('.send');
     f.classList.add('sending');
     btn.disabled = true;
@@ -182,7 +187,7 @@ export function initTask(root) {
       const r = await fetch(f.action, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ text, files: attached.map((a) => a.id), q }),
+        body: JSON.stringify({ text, files: attached.map((a) => a.id), q, qs, receipt: f.__receipt }),
       });
       const d = await r.json().catch(() => ({}));
       if (r.status === 409) {
@@ -196,6 +201,7 @@ export function initTask(root) {
       }
       if (!r.ok) throw new Error(d.error || '');
       f.__for = null;
+      f.__said = null;
       f.__sent = true;
       qStore(null);
       root.__acted();
@@ -537,7 +543,7 @@ export function initTask(root) {
         // While questions are open the words answer the one on screen: say which, so they can't
         // land on a later one if it moved on meanwhile (another screen answered it).
         // Words begun before the questions came are a message, not an answer to one of them (beside).
-        body: JSON.stringify({ text: li.dataset.text, files: JSON.parse(li.dataset.files || '[]'), receipt: li.dataset.receipt, ...(li.dataset.tap ? { tap: 1 } : {}), ...(li.dataset.beside ? { beside: 1 } : qForm()?.elements.q ? { q: qForm().elements.q.value } : {}) }),
+        body: JSON.stringify({ text: li.dataset.text, files: JSON.parse(li.dataset.files || '[]'), receipt: li.dataset.receipt, ...(li.dataset.tap ? { tap: 1 } : {}), ...(li.dataset.card != null ? { card: li.dataset.card } : {}), ...(li.dataset.beside ? { beside: 1 } : li.dataset.q ? { q: li.dataset.q, qs: li.dataset.qs } : {}) }),
       }, 30_000);
       if (r.status >= 500) throw Object.assign(new Error('the app is restarting'), { again: true });
       const d = await r.json().catch(() => ({}));
@@ -585,14 +591,20 @@ export function initTask(root) {
     }
   }
 
-  function send(text, attached = [], { tap = false, beside = false } = {}) {
+  function send(text, attached = [], { tap = false, beside = false, card = null } = {}) {
     const li = document.createElement('li');
     li.dataset.text = text;
     // A card button's answer: the server takes it only while it is still on the card.
     if (tap) li.dataset.tap = '1';
     if (beside) li.dataset.beside = '1';
+    // What was up when it was sent, kept with it: a send that has to be tried again later must not become
+    // the answer to a question asked in between.
+    const shown = card ?? top.querySelector('.task-head')?.dataset.card;
+    if (shown != null) li.dataset.card = shown;
+    const q = !beside && qForm();
+    if (q) Object.assign(li.dataset, { q: q.elements.q.value, qs: q.elements.qs?.value || '' });
     li.dataset.files = JSON.stringify(attached.map((a) => a.id));
-    li.dataset.receipt = (crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`).replace(/[^\w-]/g, '');
+    li.dataset.receipt = sendId();
     // Voice notes show as a player at once (it plays from the phone's copy while it sends).
     const voices = attached.filter((a) => a.voice != null);
     if (voices.length) li.dataset.voice = '1';

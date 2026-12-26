@@ -93,6 +93,8 @@ import { PERIODS, tokenUsagePage } from './tokenviews.js';
 import { appStopping, isStopped, markStopping } from './bridge.js';
 import { createLabeller } from './labeller.js';
 import * as v from './views.js';
+import { cardKey } from './cards.js';
+import { markField, sameCard } from './samecard.js';
 import { appPages, appVersionOf, createRelay, forgetPerson, forgetSession, nativeDevices, registerDevice } from './nativeapp.js';
 import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
@@ -2222,6 +2224,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     page(res, { title: refsToTitles(view.w.title, (ref) => taskTitleByRef(db, ref)), page: 'run', active: 'inbox', wide: v.workerPage(view) });
   });
 
+  // The card a page had up when something was pressed or written on it (cards.js); null from a page that doesn't say.
+  const cardOf = (req) => (typeof req.body?.card === 'string' ? req.body.card.slice(0, 40) : null);
   app.post('/t/:ref/message', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
     try {
@@ -2255,13 +2259,13 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       }
       // Held voice notes go later without a sender, so only the owner's are held.
       if (task && voiceSends && !asking && ownerIdOf(db, task) === (req.user?.id ?? ownerIdOf(db, task)) && voiceSends.holds(task.id, ids)) {
-        voiceSends.hold({ id: receipt || `srv-${crypto.randomUUID()}`, taskId: task.id, text: req.body.text, ids, device });
+        voiceSends.hold({ id: receipt || `srv-${crypto.randomUUID()}`, taskId: task.id, text: req.body.text, ids, device, card: cardOf(req) ?? cardKey(task) });
         tasks.markSeen(task.id);
         if (wantsJson) return res.json({ ref: task.ref, held: true, queue: queueFor(task.id) });
         return res.redirect(303, `/t/${task.ref}`);
       }
       const tap = req.body.tap === true || req.body.tap === 1 || req.body.tap === '1';
-      const r = await tasks.message(req.params.ref, req.body.text, { files: files ? await attachmentsFor(ids, { wait: !asking || beside }) : null, q: req.body.q ?? null, device, receipt, tap, ...(beside ? { aside: true, via: 'the message box' } : {}), user: req.user || null, bystander: !!task && !ownsOrAdmin(req, task) });
+      const r = await tasks.message(req.params.ref, req.body.text, { files: files ? await attachmentsFor(ids, { wait: !asking || beside }) : null, q: req.body.q ?? null, qs: req.body.qs ?? null, card: cardOf(req), device, receipt, tap, ...(beside ? { aside: true, via: 'the message box' } : {}), user: req.user || null, bystander: !!task && !ownsOrAdmin(req, task) });
       if (r.answered) console.log(`answer ${r.ref}${req.body.q != null ? ` q${req.body.q}` : ''}${r.repeat ? ' (repeat)' : ''} from ${device || 'unknown device'}: ${String(req.body.text || '').replace(/\s+/g, ' ').slice(0, 60)}`);
       const t = getTask(db, r.ref);
       if (t) tasks.markSeen(t.id);
@@ -2365,12 +2369,13 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
     if (!ownsOrAdmin(req, getTask(db, req.params.ref))) return refuse(req, res, 'Only its owner approves a task.');
     try {
-      const r = tasks.approve(req.params.ref);
+      const r = tasks.approve(req.params.ref, { card: cardOf(req) });
       if (wantsJson) return res.json(r);
       res.redirect(303, `/t/${r.ref}`);
     } catch (e) {
-      if (wantsJson) return res.status(400).json({ error: e.message });
-      res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
+      const code = e.status === 409 ? 409 : 400;
+      if (wantsJson) return res.status(code).json({ error: e.message });
+      res.status(code).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
   });
 
@@ -2662,7 +2667,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
     if (!ownsOrAdmin(req, getTask(db, req.params.ref))) return refuse(req, res, 'Only its owner answers its questions.');
     try {
-      const r = await tasks.questionMove(req.params.ref, String(req.body.move || ''));
+      const r = await tasks.questionMove(req.params.ref, String(req.body.move || ''), { q: req.body.q, set: req.body.qs });
       console.log(`question ${req.params.ref} ${String(req.body.move || '')} from ${deviceName(req.headers['user-agent']) || 'unknown device'}`);
       const t = getTask(db, r.ref);
       if (t) tasks.markSeen(t.id);

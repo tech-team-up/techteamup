@@ -1,4 +1,5 @@
 import { signInRows, skillRows, waitingRows } from './gatedroutes.js';
+import { cardKey } from './cards.js';
 import { addButton, addTaskRow, moreButton, sideWorkspace } from './manageviews.js';
 import { cookieName } from './cookies.js';
 import { workspaceIcon, workspaceColour } from './workspaces.js';
@@ -979,9 +980,9 @@ function answerForm(t, options, { reply = false } = {}) {
   const replyBtn = (q ? reply : reply || act) ? `<a class="btn secondary" href="/t/${esc(t.ref)}#reply" data-task="${esc(t.ref)}" data-reply>${q && !answers.length ? 'Type your answer' : 'Reply'}</a>` : '';
   // In question mode the form says which question it answers, so a tap on a screen that had not
   // caught up can never be taken as the answer to a later question.
-  const which = q ? `<input type="hidden" name="q" value="${esc(t.q_pos)}">` : '';
-  // tap: the server takes it only while that answer is still on the card.
-  return `<form class="answer${act ? ' decide' : ''}${q ? ' q' : ''}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}">${which}<input type="hidden" name="tap" value="1">${buttons}${replyBtn}</form>`;
+  const which = q ? whichQ(t) : '';
+  // tap: the server takes it only while that answer is still on the card, and the card is still this one.
+  return `<form class="answer${act ? ' decide' : ''}${q ? ' q' : ''}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}">${which}<input type="hidden" name="tap" value="1">${cardIn(t)}${buttons}${replyBtn}</form>`;
 }
 
 // The browser the assistant is working in, live: the owner can watch it and click, tap or type in it.
@@ -1012,6 +1013,10 @@ function grantsRow(t) {
 
 // Question mode: several decisions asked one at a time (the one on screen is the task's needs).
 const qMode = (t) => t.status === 'needs_you' && t.q_total > 0;
+// Which question a form is about: its number, and the set it is in (a second set starts at 1 again).
+const whichQ = (t) => `<input type="hidden" name="q" value="${esc(t.q_pos)}"><input type="hidden" name="qs" value="${esc(t.q_set)}">`;
+// Which card a form is on (cards.js).
+const cardIn = (t) => `<input type="hidden" name="card" value="${esc(cardKey(t))}">`;
 const same = (a, b) => String(a ?? '').replace(/\s+/g, ' ').trim().toLowerCase() === String(b ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 // While questions are open, whatever is typed in the message box answers the one on screen, so the
 // box says so (the page keeps it current as the questions move on).
@@ -1034,7 +1039,7 @@ const qSaved = (t, resolve) => (qMode(t) && t.q_last_n != null && t.q_last_answe
   ? `<div class="qsaved" id="qsaved-${esc(t.ref)}-${esc(t.q_last_n)}" role="status"><p class="qsaved-h">${I.check}<span>Saved as your answer to question ${esc(t.q_last_n)}</span></p><p class="qsaved-q">${esc(plainText(t.q_last_q || ''))}</p><div class="qsaved-a">${qAnswerBody(t.q_last_answer, resolve)}</div></div>`
   : '');
 const qNav = (t) => (qMode(t)
-  ? `<form class="qnav" method="post" action="/t/${esc(t.ref)}/question" data-ref="${esc(t.ref)}"><button class="btn link" name="move" value="back"${t.q_pos > 1 ? '' : ' disabled'}>${I.back}<span>Back</span></button><progress class="qbar" max="${t.q_total}" value="${t.q_pos}" aria-label="Question ${t.q_pos} of ${t.q_total}"></progress><button class="btn link" name="move" value="skip"><span>Skip</span></button></form>`
+  ? `<form class="qnav" method="post" action="/t/${esc(t.ref)}/question" data-ref="${esc(t.ref)}"><button class="btn link" name="move" value="back"${t.q_pos > 1 ? '' : ' disabled'}>${I.back}<span>Back</span></button><progress class="qbar" max="${t.q_total}" value="${t.q_pos}" aria-label="Question ${t.q_pos} of ${t.q_total}"></progress><button class="btn link" name="move" value="skip"><span>Skip</span></button>${whichQ(t)}</form>`
   : '');
 
 // Question mode on the task page: the answer box sits under the suggested answers (above Back/Skip), so
@@ -1043,7 +1048,7 @@ const qNav = (t) => (qMode(t)
 // the whole set is answered. While it shows, the panel lies over the conversation and
 // the conversation's own message box is put away (app.css).
 const qReply = (t, options = []) => (qMode(t)
-  ? `<form class="qreply" id="qreply-form-${esc(t.ref)}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}"><input type="hidden" name="q" value="${esc(t.q_pos)}"><label class="qreply-l" for="qreply-${esc(t.ref)}">${options.length ? 'Or type your own answer' : 'Type your answer'}</label><div class="attach-list" data-keep data-viewer-scope hidden></div><div class="qreply-row"><label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/t/${esc(t.ref)}/upload"></label><textarea id="qreply-${esc(t.ref)}" name="text" rows="1" placeholder="Your answer" aria-label="${esc(qBoxText(t))}"></textarea><button type="button" class="mic" aria-label="Record a voice note" title="Record a voice note">${I.mic}</button><button class="send" aria-label="Send answer">${I.send}</button></div><p class="warn qwarn" data-keep hidden></p></form>`
+  ? `<form class="qreply" id="qreply-form-${esc(t.ref)}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}">${whichQ(t)}<label class="qreply-l" for="qreply-${esc(t.ref)}">${options.length ? 'Or type your own answer' : 'Type your answer'}</label><div class="attach-list" data-keep data-viewer-scope hidden></div><div class="qreply-row"><label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/t/${esc(t.ref)}/upload"></label><textarea id="qreply-${esc(t.ref)}" name="text" rows="1" placeholder="Your answer" aria-label="${esc(qBoxText(t))}"></textarea><button type="button" class="mic" aria-label="Record a voice note" title="Record a voice note">${I.mic}</button><button class="send" aria-label="Send answer">${I.send}</button></div><p class="warn qwarn" data-keep hidden></p></form>`
   : '');
 
 // On the task page a long context shows its first lines, so the conversation stays in view;
@@ -1138,7 +1143,7 @@ export function chatEntries({ open = [], ended = [], done = [] } = {}, optionsOf
 // The owner's two answers: Approve (the task is Done) or Not done (opens the message box with
 // "Not done: " to say what is missing; sending it puts the task back to Working).
 const reviewForm = (t) =>
-  `<form class="answer approve" method="post" action="/t/${esc(t.ref)}/approve" data-ref="${esc(t.ref)}"><button class="btn primary" name="approve" value="1">${I.check}<span>Approve</span></button><a class="btn secondary" href="/t/${esc(t.ref)}#notdone" data-task="${esc(t.ref)}" data-reply data-notdone>Not done</a></form>`;
+  `<form class="answer approve" method="post" action="/t/${esc(t.ref)}/approve" data-ref="${esc(t.ref)}">${cardIn(t)}<button class="btn primary" name="approve" value="1">${I.check}<span>Approve</span></button><a class="btn secondary" href="/t/${esc(t.ref)}#notdone" data-task="${esc(t.ref)}" data-reply data-notdone>Not done</a></form>`;
 
 // Snooze: one button on anything waiting on the owner; once snoozed, the line saying until when and Unsnooze.
 const snoozeForm = (t) =>
@@ -1596,7 +1601,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${body ? `<details class="know k-waiting" open><summary><span class="know-line">${esc(what)}</span>${I.chevron}</summary><div class="know-full"><p>${richText(body, resolve)}</p><p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
   ${skillRows(t.skillDrafts)}`;
   }
-  return `<div class="task-head"${running ? ' data-running' : ''}>
+  return `<div class="task-head" data-card="${esc(cardKey(t))}"${running ? ' data-running' : ''}>
     <a class="back" href="${esc(back)}" aria-label="Back to Tasks">${I.back}</a>
     <nav class="crumb task-tags" aria-label="Tags">${mine ? changeablePills(t) : tagPills(pillsOf(t), { link: true })}${
       t.task_type_id ? `<a class="type-link" href="${esc(routineHref({ id: t.task_type_id, link_code: t.type_code, name: t.type_name }))}">${I.routines}<span>${esc(noRefs(t.type_name))}</span></a>` : ''

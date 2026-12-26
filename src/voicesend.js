@@ -25,6 +25,8 @@ export function setupVoiceSends(db) {
     follow TEXT NOT NULL DEFAULT '[]'
   );
   CREATE INDEX IF NOT EXISTS voice_sends_task ON voice_sends(task_id, status, created_at);`);
+  // The card that was up when it was sent (cards.js), so words that take a while never answer a later one.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('voice_sends') WHERE name = 'card'").get()) db.exec('ALTER TABLE voice_sends ADD COLUMN card TEXT');
 }
 
 export function createVoiceSends({ db, tasks, files, baseUrl = '', onChange = () => {}, log = console, retryMs = 3000, now = Date.now }) {
@@ -47,8 +49,8 @@ export function createVoiceSends({ db, tasks, files, baseUrl = '', onChange = ()
   // message to the task is still waiting (so the two reach the assistant in the order sent).
   const holds = (taskId, ids) => pending(ids).length > 0 || holding(taskId).length > 0;
 
-  function hold({ id, taskId, text = '', ids = [], device = null }) {
-    db.prepare('INSERT OR IGNORE INTO voice_sends (id, task_id, text, files, device, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, taskId, String(text || ''), JSON.stringify(ids), device, now());
+  function hold({ id, taskId, text = '', ids = [], device = null, card = null }) {
+    db.prepare('INSERT OR IGNORE INTO voice_sends (id, task_id, text, files, device, created_at, card) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, taskId, String(text || ''), JSON.stringify(ids), device, now(), card);
     onChange(taskId);
     kick(taskId);
     return row(id);
@@ -89,7 +91,7 @@ export function createVoiceSends({ db, tasks, files, baseUrl = '', onChange = ()
     const still = pending(ids);
     try {
       const att = ids.length ? await files.attachments(ids, baseOf(), { wait: false }) : null;
-      await tasks.message(task.ref, r.text, { files: att, device: r.device, receipt: r.id });
+      await tasks.message(task.ref, r.text, { files: att, device: r.device, receipt: r.id, card: r.card });
       db.prepare("UPDATE voice_sends SET status = 'sent', sent_at = ?, error = NULL, follow = ? WHERE id = ?").run(now(), JSON.stringify(still), r.id);
       log.log?.(`voice send ${task.ref}: delivered${still.length ? ' (a note still being typed up: its words follow)' : ''}`);
       onChange(r.task_id);

@@ -177,7 +177,7 @@ self.addEventListener('push', (e) => {
   e.waitUntil(
     Promise.all([
       self.registration
-        .showNotification(d.title || 'TechTeamUp', { body: d.body, tag: d.tag, ...urgent, ...(d.image ? { image: d.image } : {}), ...(Array.isArray(d.actions) && d.actions.length ? { actions: d.actions.slice(0, 2) } : {}), data: { url: d.url || '/', ...(d.urgent ? { urgent: d.urgent } : {}) }, icon: '/static/brand/icon-192.png', badge: '/static/brand/badge-96.png' })
+        .showNotification(d.title || 'TechTeamUp', { body: d.body, tag: d.tag, ...urgent, ...(d.image ? { image: d.image } : {}), ...(Array.isArray(d.actions) && d.actions.length ? { actions: d.actions.slice(0, 2) } : {}), data: { url: d.url || '/', ...(d.urgent ? { urgent: d.urgent } : {}), ...(d.card ? { card: d.card } : {}) }, icon: '/static/brand/icon-192.png', badge: '/static/brand/badge-96.png' })
         // Anything else showing that no longer needs the owner closes now this one is up.
         .then(() => (Array.isArray(d.open) ? closeTray({ open: [...d.open, d.tag].filter(Boolean), push: true }) : null))
         .then(() => reportTray()),
@@ -315,7 +315,7 @@ self.addEventListener('notificationclick', (e) => {
   }
   if (e.action && ACTIONS[e.action] && ref) {
     e.waitUntil(
-      fetch(`/t/${encodeURIComponent(ref)}/${ACTIONS[e.action]}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(e.action === 'snooze' ? { snooze: 'on' } : {}) })
+      fetch(`/t/${encodeURIComponent(ref)}/${ACTIONS[e.action]}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(e.action === 'snooze' ? { snooze: 'on' } : { card: e.notification.data?.card }) })
         .then((r) => (r.ok ? Promise.all([reportTray(ref), tellPages({ type: 'push' })]) : openUrl(url)))
         .catch(() => openUrl(url)),
     );

@@ -1,3 +1,4 @@
+import { CARD_CHANGED, cardKey } from './cards.js';
 import { dueReason, isReview, lastReview } from './stale.js';
 import { isHidden } from './testview.js';
 import { deleteForGood } from './purge.js';
@@ -2344,12 +2345,15 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // caught up) must never land on whichever question shows now: the same answer again is a
   // repeat and does nothing; anything else is refused so the owner sees the question now showing.
   // Returns 'repeat' for a repeat, null when the answer is for the question on screen.
-  function staleAnswer(task, set, q, text) {
+  // setId: which questions the page had up. A second set starts at question 1 again, so the number alone
+  // would put an answer to the first set on the same number of the second.
+  function staleAnswer(task, set, q, text, setId = null) {
     if (q == null || q === '') return null;
     const n = Number(q);
-    const qs = set || latestSet(db, task.id);
+    const its = setId == null || setId === '' ? null : db.prepare('SELECT * FROM question_sets WHERE id = ? AND task_id = ?').get(Number(setId), task.id);
+    const qs = its || set || latestSet(db, task.id);
     if (!qs || !Number.isInteger(n)) throw Object.assign(new Error('Those questions are no longer open.'), { status: 409 });
-    if (set && set.pos === n) return null;
+    if (set && set.id === qs.id && set.pos === n) return null;
     const item = itemAt(db, qs.id, n);
     const same = (a, b) => String(a ?? '').replace(/\s+/g, ' ').trim().toLowerCase() === String(b ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
     if (item && item.answer != null && same(item.answer, text)) return 'repeat';
@@ -2362,10 +2366,11 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // voice note above all) is never dropped (losing a voice note is
   // unacceptable): it is added to the question it was for. A tapped option for an old question is
   // still refused (null here), so it can't count as the answer to the one showing now.
-  function lateAnswer(task, q, body, files) {
+  function lateAnswer(task, q, body, files, setId = null) {
     const n = Number(q);
     if (!Number.isInteger(n)) return null;
-    const set = db.prepare('SELECT s.* FROM question_sets s JOIN questions q ON q.set_id = s.id WHERE s.task_id = ? AND q.n = ? ORDER BY s.id DESC LIMIT 1').get(task.id, n);
+    const of = setId == null || setId === '' ? '' : ' AND s.id = ?';
+    const set = db.prepare(`SELECT s.* FROM question_sets s JOIN questions q ON q.set_id = s.id WHERE s.task_id = ? AND q.n = ?${of} ORDER BY s.id DESC LIMIT 1`).get(task.id, n, ...(of ? [Number(setId)] : []));
     const item = set && itemAt(db, set.id, n);
     if (!item) return null;
     const opts = (() => { try { return JSON.parse(item.options || "[]"); } catch { return []; } })();
@@ -2373,24 +2378,35 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (!files && (!body || tapped)) return null;
     return { set, item };
   }
-  async function addLate(task, { set, item }, body, files, via, device) {
+  async function addLate(task, { set, item }, body, files, via, device, receipt = null) {
     const words = [body, files?.text].filter(Boolean).join('\n\n');
     const answer = [item.answer, words].filter((x) => x != null && x !== '').join('\n\n');
-    db.prepare('UPDATE questions SET answer = ?, via = ?, skipped = 0, answered_at = COALESCE(answered_at, ?) WHERE id = ?').run(answer, via || (device ? `app (${device})` : 'app'), now(), item.id);
+    db.transaction(() => {
+      db.prepare('UPDATE questions SET answer = ?, via = ?, skipped = 0, answered_at = COALESCE(answered_at, ?) WHERE id = ?').run(answer, via || (device ? `app (${device})` : 'app'), now(), item.id);
+      if (receipt) db.prepare('INSERT INTO message_receipts (id, task_id, created_at) VALUES (?, ?, ?)').run(receipt, task.id, now());
+    })();
     touch(task.id);
     emit(task.id, { type: 'task' });
     log.log?.(`${task.ref}: a late answer for question ${item.n} was added to it`);
     // Still being answered: it is part of the answers the session gets at the end.
     if (set.status === 'open') return { ref: task.ref, queued: false, answered: true, added: true };
-    const r = await enqueue(getTask(db, task.ref), `[TechTeamUp] More for your question ${item.n} of "${set.title}" (${item.question}), sent after the answers came to you:\n\n${words}`, files?.images);
+    // Questions the assistant took back or replaced meanwhile: the words go to it as what they are, and
+    // whatever is up now stays up.
+    const gone = set.status === 'cancelled';
+    const r = await enqueue(getTask(db, task.ref), gone
+      ? `[TechTeamUp] ${names.owner} was answering question ${item.n} of "${set.title}" (${item.question}) as you replaced it or took it back. It answers that question, not anything you have asked since:\n\n${words}`
+      : `[TechTeamUp] More for your question ${item.n} of "${set.title}" (${item.question}), sent after the answers came to you:\n\n${words}`, files?.images, { note: gone });
     return { ref: task.ref, answered: true, added: true, ...r };
   }
 
-  // Back to the previous question, or skip the one on screen.
-  async function questionMove(ref, move) {
+  // Back to the previous question, or skip the one on screen. on: the question the page had up (its set
+  // and number). Once the set has moved on from it (skipped already, answered on another screen, replaced),
+  // the same press again moves nothing: it would skip a question nobody has seen.
+  async function questionMove(ref, move, on = null) {
     const task = getTask(db, ref);
     if (!task) throw new Error(`No task ${ref}.`);
     const set = task.status === 'needs_you' ? openSet(db, task.id) : null;
+    if (on?.q != null && on.q !== '' && (!set || Number(on.q) !== set.pos || (on.set != null && on.set !== '' && Number(on.set) !== set.id))) return { ref: task.ref, position: set?.pos ?? null, repeat: true };
     if (!set) throw new Error('No questions are open on this task.');
     if (move === 'back') {
       if (set.pos <= 1) throw new Error('This is the first question.');
@@ -2872,11 +2888,13 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     return publicTask(after);
   }
 
-  function approve(ref) {
+  // card: the card the person had up (cardKey). A result sent since is not what they approved.
+  function approve(ref, { card = null } = {}) {
     const task = getTask(db, ref);
     if (!task) throw new Error(`No task ${ref}.`);
     if (task.status === 'done') return publicTask(task);
-    if (task.status !== 'review') throw new Error(`${task.title} is not ready for review, so there is nothing to approve.`);
+    if (task.status !== 'review') throw Object.assign(new Error(`${task.title} is not ready for review any more, so nothing was approved.`), { status: 409 });
+    if (card != null && card !== cardKey(task)) throw Object.assign(new Error('The result changed after this page showed it, so nothing was approved. Check the one now on screen.'), { status: 409, stale: true });
     close(task);
     return publicTask(getTask(db, ref));
   }
@@ -3317,9 +3335,18 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // byHand: the owner wrote it now (false for a message scheduled earlier with Send later).
   // aside: words typed away from the task (the Ask box). While the task waits on the owner they reach
   // its session as his message, and its card stays as it was: never an answer, approval or reopening.
-  async function message(ref, text, { via, files = null, q = null, device = null, receipt = null, now: pushNow = false, request = false, byHand = true, tap = false, user = null, bystander = false, aside = false } = {}) {
+  // card: the card that was up when it was written (cards.js; '' = none, null = not said). A tap counts only
+  // for that card, and words written before the card now up reach the session without touching it.
+  // qs: the questions q is one of.
+  async function message(ref, text, { via, files = null, q = null, qs = null, card = null, device = null, receipt = null, now: pushNow = false, request = false, byHand = true, tap = false, user = null, bystander = false, aside = false } = {}) {
     let task = getTask(db, ref);
     if (!task) throw new Error(`No task ${ref}.`);
+    if (task.deleted_at) throw Object.assign(new Error('That task was deleted.'), { status: 410 });
+    const up = isChat(task) ? '' : cardKey(task);
+    if (!tap && !aside && !request && (q == null || q === '') && card != null && up && card !== up && !holdAsked(task)) {
+      aside = true;
+      via = via || 'the message box, written before this card';
+    }
     // A task a person works: what is said stays on the task, for them and its owner.
     if (personWorked(db, task) && !isChat(task)) return personMessage(task, text, { files, user, receipt, via, aside });
     // Someone who isn't its owner writing while it waits on its owner: never the owner's
@@ -3329,6 +3356,10 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       if (!body) throw new Error('text is required.');
       const who = person(db, user?.id)?.label || 'Someone';
       const owner = person(db, ownerIdOf(db, task))?.label || names.owner;
+      if (receipt) {
+        if (db.prepare('SELECT 1 FROM message_receipts WHERE id = ?').get(receipt)) return { ref: task.ref, repeat: true };
+        db.prepare('INSERT INTO message_receipts (id, task_id, created_at) VALUES (?, ?, ?)').run(receipt, task.id, now());
+      }
       const line = `[TechTeamUp] From ${who}, who is not this task's owner. ${owner} owns it, and its ${task.status === 'review' ? 'review' : 'question'} is still ${owner}'s: this is not their answer, so leave the status as it is unless it changes what ${owner} needs.\n\n${body}`;
       return enqueue(task, line, files?.images, { note: true, author: user?.id ?? null }).then((r) => ({ ...r, ref: task.ref }));
     }
@@ -3340,9 +3371,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     // card: a button that was still on an old screen, or that the page moved under a finger as the
     // card changed, is refused and nothing is delivered (never "Go ahead: <old action>"). Answers to
     // a question of a set are checked against their question (q) instead.
-    if (tap && (q == null || q === '') && !tapAnswers(task).some((a) => sameAnswer(a, text))) {
-      throw Object.assign(new Error(`That card changed before your tap arrived, so nothing was sent. Check the card now on screen.`), { status: 409, stale: true });
-    }
+    if (tap && (q == null || q === '') && ((card != null && card !== up) || !tapAnswers(task).some((a) => sameAnswer(a, text)))) throw Object.assign(new Error(CARD_CHANGED), { status: 409, stale: true });
     // A routine run's task has no session of its own until the owner writes in it (forkRun).
     if (task.run_key && !task.session_id) {
       db.prepare('UPDATE tasks SET session_id = ?, session_pending = 1 WHERE id = ? AND session_id IS NULL').run(taskSessionId(), task.id);
@@ -3381,11 +3410,11 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       const open = task.status === 'needs_you' ? openSet(db, task.id) : null;
       let stale;
       try {
-        stale = staleAnswer(task, open, q, body);
+        stale = staleAnswer(task, open, q, body, qs);
       } catch (e) {
-        const late = e.status === 409 ? lateAnswer(task, q, body, files) : null;
+        const late = e.status === 409 ? lateAnswer(task, q, body, files, qs) : null;
         if (!late) throw e;
-        return addLate(task, late, body, files, via, device);
+        return addLate(task, late, body, files, via, device, receipt);
       }
       if (stale === 'repeat') return { ref: task.ref, queued: false, answered: true, repeat: true };
     }

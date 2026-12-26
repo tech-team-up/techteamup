@@ -496,7 +496,7 @@ test('Ready for review: its own tab and cards; Approve makes it Done quietly; No
   // Only work in review can be approved.
   assert.equal((await fetch(`${base}/t/SC-1/approve`, { method: 'POST', headers: { Accept: 'application/json' } })).status, 200);
   tasks.update('SC-2', { status: 'working', summary: 'x' });
-  assert.equal((await fetch(`${base}/t/SC-2/approve`, { method: 'POST', headers: { Accept: 'application/json' } })).status, 400);
+  assert.equal((await fetch(`${base}/t/SC-2/approve`, { method: 'POST', headers: { Accept: 'application/json' } })).status, 409);
   tasks.update('SC-2', { status: 'review', result: 'https://x.test/p' });
 
   // Not done: the owner's words go to the task's own session and it is Working again.

@@ -8,7 +8,7 @@ import { initUsage } from './usage.js';
 import { initFloats, place } from './float.js';
 import { initTabsFit } from './tabsfit.js';
 import './manage.js';
-import { timed, timedFresh } from './net.js';
+import { sendId, timed, timedFresh } from './net.js';
 import { closeOnPop, onThumbInLink, onViewerClick } from './viewer.js';
 import { editorHtml, fileRefs, keepSure, laterPost, sure } from './later.js';
 import { installExternalLinks } from './external-links.js';
@@ -467,7 +467,7 @@ document.addEventListener('submit', async (e) => {
 // When each question's answer buttons first appeared on this page (by task and question number).
 const SETTLE_MS = 900;
 const qSeen = new Map();
-const qKey = (form) => `${form.dataset.ref}#${form.elements.q?.value}`;
+const qKey = (form) => `${form.dataset.ref}#${form.elements.qs?.value}.${form.elements.q?.value}`;
 const shownAt = (form) => qSeen.get(qKey(form)) ?? 0;
 const noteQuestions = (at) => document.querySelectorAll('form.answer.q').forEach((f) => qSeen.has(qKey(f)) || qSeen.set(qKey(f), at));
 // Questions already there when the page loads count as seen long ago; ones that appear later
@@ -496,7 +496,7 @@ document.addEventListener('submit', async (e) => {
     try {
       // q: which question this is the answer to, so a tap on a card that had not caught up
       // never answers a later question (the server refuses it and this shows the one now on).
-      const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, q: form.elements.q?.value }) });
+      const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, q: form.elements.q?.value, qs: form.elements.qs?.value }) });
       form.classList.remove('acting');
       if (r.status === 409) {
         const d = await r.json().catch(() => ({}));
@@ -517,14 +517,17 @@ document.addEventListener('submit', async (e) => {
   }
   if (root?.__send) {
     form.querySelectorAll('button').forEach((b) => (b.disabled = true));
-    root.__send(text, [], { tap: true });
+    root.__send(text, [], { tap: true, card: form.elements.card?.value });
     return;
   }
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   form.classList.add('acting');
   const card = form.closest('.card');
+  // The same tap again (its answer never came back) carries the same id, so the server takes it once.
+  const tapped = `${form.elements.card?.value}|${text}`;
+  if (form.__tapped !== tapped) Object.assign(form, { __tapped: tapped, __receipt: sendId() });
   try {
-    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, tap: 1 }) });
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, tap: 1, card: form.elements.card?.value, receipt: form.__receipt }) });
     form.classList.remove('acting');
     if (r.status === 409) {
       // The card changed on the server before the tap arrived: nothing was sent.
@@ -554,8 +557,17 @@ document.addEventListener('submit', async (e) => {
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   form.classList.add('acting');
   try {
-    const r = await fetch(form.action, { method: 'POST', headers: { Accept: 'application/json' } });
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ card: form.elements.card?.value }) });
     form.classList.remove('acting');
+    if (r.status === 409) {
+      // The result changed after this page showed it: nothing was approved, and the one now up shows.
+      const d = await r.json().catch(() => ({}));
+      form.parentElement.querySelector(':scope > .warn')?.remove();
+      form.insertAdjacentHTML('afterend', `<p class="warn" role="alert" data-keep>${esc(d.error || 'That changed, so nothing was approved.')}</p>`);
+      if (root?.__refresh) root.__refresh();
+      refreshInbox();
+      return;
+    }
     if (!r.ok) throw new Error();
     if (root?.__acted) root.__acted();
     else if (form.isConnected) form.outerHTML = '<p class="answered">Approved, it is Done.</p>';
@@ -700,7 +712,7 @@ document.addEventListener('submit', async (e) => {
   const root = ownRoot(form);
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   try {
-    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ move }) });
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ move, q: form.elements.q?.value, qs: form.elements.qs?.value }) });
     if (!r.ok) throw new Error();
     if (root?.__refresh) root.__refresh();
     else refreshInbox();
