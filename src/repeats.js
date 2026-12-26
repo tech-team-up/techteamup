@@ -226,7 +226,10 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
     const block = repeatBlock(db, task, userId);
     if (block) throw bad(`It can't run: ${block.why}.`, 403);
     if (r.status !== 'on') throw bad('Start it again first.');
-    if (r.due_at == null && r.sent_at == null) set(r.id, { due_at: now() });
+    // Pressed again while its run is going (the first answer was slow, or two screens): that is the run.
+    const going = tasks.activeRun(task.id);
+    const running = going?.kind === 'repeat' && jobOfInput(db.prepare('SELECT input FROM task_runs WHERE run_id = ?').get(going.run_id)?.input) === r.id;
+    if (r.due_at == null && r.sent_at == null && !running) set(r.id, { due_at: now() });
     void tick();
     return view(row(r.id));
   }
