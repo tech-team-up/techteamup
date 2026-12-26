@@ -5,9 +5,9 @@
 // agent). The owner sets the limit (Runs and limits). A task that already holds a slot never waits for
 // its own next turn; a task without one waits here in a visible line when every slot is taken.
 //
-// Who goes next: the task's priority first (high, normal, low), then the owner's own words (a new
-// task, a message, a resume) before work the app starts by itself (carry-ons, worker results,
-// nudges), then whoever has waited longest. The owner can let one through now (Run now), or move a
+// Who goes next: the task's priority first (high, normal, low), then the owner's own words (a
+// task they asked for, a message, a resume) before work the app starts by itself (carry-ons, worker
+// results, nudges, routines' notes, tasks filed with nobody's request), then whoever has waited longest. The owner can let one through now (Run now), or move a
 // task up or down the line: its place is kept as a key (tasks.line_key) that survives a
 // restart of the app, and a move past a task of another priority takes on that task's priority, so
 // the priority shown always matches the order.

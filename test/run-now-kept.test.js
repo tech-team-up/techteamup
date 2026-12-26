@@ -75,6 +75,18 @@ test('a running task cut off by a Hermes restart takes its slot back at once ins
   assert.deepEqual(tasks.slots.queue().map((q) => q.ref), ['SC-2'], 'the cut task went straight back, the waiting one still waits');
 });
 
+test('a turn Hermes itself reports cut by its shutdown takes its slot back at once too', async (t) => {
+  const { db, adapter, tasks } = service({ limit: 1 });
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Running', brief: 'running' });
+  await tasks.create({ brand: 'SC', title: 'Waiting', brief: 'waiting' });
+  await tick(20);
+  adapter.status.run_1 = { status: 'interrupted', error: 'Gateway shutdown interrupted the run.' };
+  await until(() => runsFor(adapter, db, 'SC-1').length === 2);
+  assert.deepEqual(tasks.slots.queue().map((q) => q.ref), ['SC-2'], 'the cut task went straight back, the waiting one still waits');
+  assert.equal(adapter.runs.some((x) => x.input === 'waiting'), false);
+});
+
 test('Run now kept on a task makes its next wait go through at once, even with the limit reached and others ahead', async () => {
   const db = openDb(':memory:');
   writeLimit(db, 1);

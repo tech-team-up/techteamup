@@ -74,7 +74,10 @@ export const RESTART_REASON = 'the turn was cut off when the agent restarted';
 // (e.g. it restarts the gateway) and the owner decides.
 export const RESTART_CARRY_MAX = 5;
 // The older wording (before agents other than Hermes) still counts, for runs recorded with it.
-const BY_RESTART = new Set([RESTART_REASON, LOST_REASON, 'the turn was cut off when Hermes restarted', 'the turn was lost when Hermes restarted before it finished']);
+// Hermes' own error on a turn its shutdown cut off counts as well: the runs API reports it as interrupted
+// with these words, before any notice is in the session.
+const SHUTDOWN_REASON = 'Gateway shutdown interrupted the run.';
+const BY_RESTART = new Set([RESTART_REASON, LOST_REASON, SHUTDOWN_REASON, 'the turn was cut off when Hermes restarted', 'the turn was lost when Hermes restarted before it finished']);
 const STALL_NEEDS = 'Nothing is running on this. Carry on, or close it?';
 const now = () => Date.now();
 import { createEstimates, estimateLimitRule } from './estimates.js';
@@ -652,6 +655,17 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // Who a run is for, which decides its place in the queue for Hermes' run slots (adapter.js PRIORITY):
   // the owner's words first, then a task carrying on by itself; reviews give way.
   const priorityOf = (kind) => (isReview(kind) ? 'background' : kind === 'start' || kind === 'message' || kind === 'pause' || kind === 'resume' ? 'owner' : 'work');
+  // Whether a turn is the owner's own work, for its place in both lines (run slots, then Hermes' own
+  // queue). Only a person's words put it there: a first turn counts when the task keeps the request it was
+  // filed with (a task a routine, a monitor or another task files has none), and a message when it holds
+  // more than routines' notes. Everything else waits its turn as the app's work.
+  const linePriority = (task, kind, note) => {
+    const p = priorityOf(kind);
+    if (p !== 'owner') return p;
+    if (kind === 'message' && note) return 'work';
+    if (kind === 'start' && !String(task?.request || '').trim()) return 'work';
+    return p;
+  };
   // Ends every wait for a run slot when the app stops; start-up picks the work up again (resume).
   const stopping = new AbortController();
   // A pause's stopping, while it is going (a resume waits for it).
@@ -730,7 +744,11 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // and the session holds whatever the turn was for) or a pause ends that wait.
   const waitingTurns = new Map();
   const waitingTurnKind = new Map();
+  // What waits in the queue gives way too (startQueued looks at the queue again): notes waiting for a slot
+  // go with the owner's message at once, with a later note in one turn, or stay queued under a pause.
   function dropWaitingTurn(taskId, why) {
+    const claim = claims.get(taskId);
+    if (claim && !claim.sending) claim.ac.abort(Object.assign(new Error(`the waiting messages gave way: ${why}`), { name: 'AbortError' }));
     const w = waitingTurns.get(taskId);
     if (w) w.abort(Object.assign(new Error(`the waiting turn gave way: ${why}`), { name: 'AbortError', [why]: true }));
   }
@@ -779,8 +797,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // the app's own turns are APP_AUTHOR and a start or message is the person's who sent it (by), else
   // the task owner's (they wrote or asked for the brief).
   // sent: the request this key was sent with before an app restart (run_sent): sent again as it was.
+  // note: a message turn that holds only routines' notes (nothing a person wrote): it waits in line.
   // follows: the turn follows directly from one that just ended (nextAfterRun), so a test task gets it.
-  async function startRun(task, kind, input, { onWait = null, onSend = null, signal: given = null, idempotencyKey = null, author = null, keepTurn = false, restartCut = false, follows = false, by = null, sent = null } = {}) {
+  async function startRun(task, kind, input, { onWait = null, onSend = null, signal: given = null, idempotencyKey = null, author = null, keepTurn = false, restartCut = false, follows = false, by = null, sent = null, note = false } = {}) {
     if (kind !== 'pause' && (isPaused(getTaskById(db, task.id)) || getTaskById(db, task.id)?.deleted_at)) throw pausedError(task);
     // Still being filed from the Ask box: its first run starts once it is, and anything written on it waits.
     if (kind !== 'pause' && getTaskById(db, task.id)?.sorting) throw Object.assign(new Error(`${task.ref} is still being filed`), { paused: true });
@@ -830,7 +849,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         return null;
       }
       // Wait in line for a run slot (the pause's stop-only run never waits: it is how work stops).
-      if (slots && kind !== 'pause') freeSlot = await slots.acquire(getTaskById(db, task.id) || task, { owner: priorityOf(kind) === 'owner', force: kind === 'message' || (restartCut && !isReview(kind)), background: isReview(kind), signal, onWait });
+      if (slots && kind !== 'pause') freeSlot = await slots.acquire(getTaskById(db, task.id) || task, { owner: linePriority(getTaskById(db, task.id) || task, kind, note) === 'owner', force: (kind === 'message' && !note) || (restartCut && !isReview(kind)), background: isReview(kind), signal, onWait });
       if (kind !== 'pause' && isPaused(getTaskById(db, task.id))) throw pausedError(task);
       // A repeating job's turn, whatever led here: only while the job is on and its person may still have it.
       if (jobOfInput(input)) {
@@ -887,7 +906,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         const note = again ? again.note || '' : noteText([forWhom, extra, turn.note]);
         const writer = again ? again.author ?? null : (member && !appWritten(kind) && author !== APP_AUTHOR && memoryPlace(db, member.id, task.id)) || author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
         if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(runKey ? {} : { instructions, note }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
-        const id = await adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input: withNote(words, note), sessionId, instructions, priority: runNowOn() ? 'now' : priorityOf(kind), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
+        const id = await adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input: withNote(words, note), sessionId, instructions, priority: runNowOn() ? 'now' : linePriority(getTaskById(db, task.id) || task, kind, note), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
         turn.told();
         return id;
       };
@@ -1393,10 +1412,11 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       try {
         // A member's words: the turn is theirs (their access only, runscope.js).
         const by = memberOf(db, first) ? first : null;
-        const runId = await startRun(task, 'message', withImages(text, pics), { signal: claim.ac.signal, onSend: (on) => (claim.sending = on), by, author });
+        const runId = await startRun(task, 'message', withImages(text, pics), { signal: claim.ac.signal, onSend: (on) => (claim.sending = on), by, author, note: rows.every((q) => q.note) });
         if (runId && before) db.prepare('UPDATE task_runs SET status_before = ? WHERE run_id = ?').run(before, runId);
       } catch (e) {
-        // The owner changed, withdrew or pushed one of them while the start waited for a slot.
+        // The owner changed, withdrew or pushed one of them while the start waited for a slot, more came
+        // in, or the task was paused.
         if (claim.ac.signal.aborted && !stopping.signal.aborted) continue;
         throw e;
       } finally {

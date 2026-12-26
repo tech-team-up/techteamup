@@ -392,3 +392,56 @@ test('a task\'s place in line asks only its own hold, and matches its entry in t
   assert.equal(slots.placeOf(6).allHeld, true);
   assert.equal(slots.placeOf(12).count, 12);
 });
+
+// --- whose work it is -----------------------------------------------------------------------
+
+// Eight tasks that jobs had filed by themselves once went ahead of a task of the owner's that had
+// waited 57 minutes for its helpers' results, because every first turn counted as the owner's words.
+test("a task filed with nobody's words waits its turn; one with the owner's request goes ahead of the app's work", async (t) => {
+  const { db, adapter, tasks } = service({ limit: 1 });
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Busy', brief: 'busy' });
+  await tasks.create({ brand: 'SC', title: 'Results back', brief: 'r', start: false });
+  tasks.startRun(getTask(db, 'SC-2'), 'results', 'results came back').catch(() => {}); // still in line when the test ends
+  await until(() => tasks.slots.queue().length === 1);
+  await tick(5);
+  await tasks.create({ brand: 'SC', title: 'Filed by a job', brief: 'found by a monitor' });
+  await tasks.create({ brand: 'SC', title: 'Asked for', brief: 'asked', request: 'Please do this' });
+  await until(() => tasks.slots.queue().length === 3);
+  assert.deepEqual(tasks.slots.queue().map((q) => [q.ref, q.owner]), [['SC-4', true], ['SC-2', false], ['SC-3', false]]);
+  end(adapter, 'run_1');
+  await until(() => adapter.runs.length === 2);
+  assert.equal(adapter.runs[1].input, 'asked');
+});
+
+test("a routine's note waits in line when the limit is reached, notes that wait go together, and the owner's message takes them along at once", async (t) => {
+  const { adapter, tasks } = service({ limit: 1 });
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Busy', brief: 'busy' });
+  await tasks.create({ brand: 'SC', title: 'Gets notes', brief: 'n', start: false });
+  await tasks.note('SC-2', 'First finding.', { source: 'Inbox routine' });
+  await tasks.note('SC-2', 'Second finding.', { source: 'Inbox routine' });
+  await tick(30);
+  assert.equal(adapter.runs.length, 1, 'the notes did not go past the limit');
+  assert.deepEqual(tasks.slots.queue().map((q) => [q.ref, q.owner]), [['SC-2', false]]);
+  await tasks.message('SC-2', 'What did it find?');
+  await until(() => adapter.runs.length === 2);
+  const said = String(adapter.runs[1].input);
+  for (const words of ['First finding.', 'Second finding.', 'What did it find?']) assert.ok(said.includes(words), words);
+  assert.deepEqual(tasks.slots.queue(), []);
+  await tick(30);
+  assert.equal(adapter.runs.length, 2, 'nothing is sent twice');
+});
+
+test('pausing a task whose note waits in line takes it out of the line; the note is kept for when it carries on', async (t) => {
+  const { db, adapter, tasks } = service({ limit: 1 });
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Busy', brief: 'busy' });
+  await tasks.create({ brand: 'SC', title: 'Gets notes', brief: 'n', start: false });
+  await tasks.note('SC-2', 'A finding.', { source: 'Inbox routine' });
+  await until(() => tasks.slots.queue().length === 1);
+  tasks.pause('SC-2');
+  await until(() => tasks.slots.queue().length === 0);
+  assert.equal(adapter.runs.filter((r) => String(r.input).includes('A finding.')).length, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM queued').get().n, 1);
+});

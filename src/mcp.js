@@ -383,7 +383,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       title: z.string().describe('Short task title'),
       brief: z.string().describe('What was asked, in full, with any context needed to do the work'),
       task_type: z.string().optional().describe('Repeating task type name, if this is a run of one'),
-      request: z.string().optional().describe(`${names.owner}'s own words when they asked for this (shown to them as their request)`),
+      request: z.string().optional().describe(`${names.owner}'s own words when they asked for this (shown to them as their request; it also puts the task ahead of the app's own work when tasks wait for a slot). Leave it out when nobody asked.`),
       start: z.boolean().optional().default(true),
       notify: z.boolean().optional().default(true).describe('false = file it quietly: its status changes send no alert unless a later task_update passes notify=true. Use when filing work after the fact.'),
       ask: z.string().optional().describe('Only when filing from the "Ask" box: the ask id its instructions give. Leave out everywhere else.'),
