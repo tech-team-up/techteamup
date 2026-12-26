@@ -12,6 +12,7 @@ import { parsedTranscript } from './timeline.js';
 import { getProcess, processIdOfChat } from './processes.js';
 import { appClock } from './clock.js';
 import { allOwners, isOwner, personSees, runSees, teamsOn } from './teams.js';
+import { noTask } from './unknownref.js';
 
 // Voice calls with the assistant on a task. The call itself (turn detection, speech to
 // text, the quick voice model and its voice) runs in the app's own voice service beside it
@@ -329,7 +330,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
   };
   const taskOf = (ref) => {
     const t = getTask(db, String(ref || ''));
-    if (!t) throw Object.assign(new Error(`No task ${ref}.`), { status: 404 });
+    if (!t) throw noTask(ref, { status: 404 });
     return t;
   };
   const messagesOf = async (t) => (t.session_id ? adapter.messages(t.session_id).catch(() => []) : []);
@@ -408,7 +409,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
     app.post('/api/voice/:ref/send', express.json(), api(async (req) => {
       const own = taskOf(req.params.ref);
       const to = req.body?.to ? getTask(db, String(req.body.to)) : null;
-      if (req.body?.to && (!to || to.status === 'chat')) throw Object.assign(new Error(`No task ${req.body.to}.`), { status: 404 });
+      if (req.body?.to && (!to || to.status === 'chat')) throw noTask(req.body.to, { status: 404 });
       if (to && to.id !== own.id) namedOnCall(req.body?.call, own, to);
       const t = to || own;
       const text = String(req.body?.text || '').trim();
@@ -425,7 +426,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
     app.post('/api/voice/:ref/act', express.json(), api(async (req) => {
       const own = taskOf(req.params.ref);
       const t = req.body?.to ? getTask(db, String(req.body.to)) : own;
-      if (!t || t.status === 'chat') throw Object.assign(new Error(`No task ${req.body?.to || req.params.ref}.`), { status: 404 });
+      if (!t || t.status === 'chat') throw noTask(req.body?.to || req.params.ref, { status: 404 });
       if (t.id !== own.id) namedOnCall(req.body?.call, own, t);
       const kind = String(req.body?.kind || '');
       const fail = (m) => Object.assign(new Error(m), { status: 409 });
