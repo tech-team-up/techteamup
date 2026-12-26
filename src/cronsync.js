@@ -7,6 +7,10 @@ const DAY = 86400;
 const FIRST_IMPORT_DAYS = 14;
 // The quick check reads the job list and the newest few cron sessions.
 const QUICK_SESSIONS = 10;
+// A sync usually needs only the runs of the last few minutes, so it reads small pages and stops at the
+// first one whose tail is older than the last sync (several rows, so one odd row never ends it early).
+const RUNS_PAGE = 50;
+const OLD_TAIL = 5;
 
 // What the app keeps of each scheduled job of the agent, read again at every sync.
 // job_state (scheduled, paused, completed), job_repeat_times (1 = a one-off on a cron line) and
@@ -80,7 +84,7 @@ export function createCronSync({ db, adapter, log = console, onChange = () => {}
     return { jobs: jobs.length, added };
   }
 
-  // Sessions come newest-activity first; read until a whole page is older than the cursor.
+  // Sessions come newest-activity first; read until a page ends in runs older than the cursor.
   // Only for an agent with the jobRuns capability; without it routines show their schedule alone.
   async function syncRuns(changed = new Set()) {
     if (!adapter.jobRuns) return { seen: 0 };
@@ -95,14 +99,12 @@ export function createCronSync({ db, adapter, log = console, onChange = () => {}
         message_count = excluded.message_count, checked = CASE WHEN cron_runs.message_count = excluded.message_count AND cron_runs.ended_at IS NOT NULL THEN cron_runs.checked ELSE 0 END`);
     let maxActive = cursor;
     let seen = 0;
-    for (let offset = 0; offset < 20000; offset += 200) {
-      const page = await adapter.jobRuns(200, offset);
-      let fresh = 0;
+    for (let offset = 0; offset < 20000; offset += RUNS_PAGE) {
+      const page = await adapter.jobRuns(RUNS_PAGE, offset);
       db.transaction(() => {
         for (const s of page.data) {
           const active = s.last_active || s.started_at;
           if (active < since) continue;
-          fresh++;
           maxActive = Math.max(maxActive, active);
           const jobId = s.job_id || null;
           if (!jobId || !known.has(jobId)) continue;
@@ -114,7 +116,9 @@ export function createCronSync({ db, adapter, log = console, onChange = () => {}
           seen++;
         }
       })();
-      if (!page.has_more || fresh === 0) break;
+      // Pinned sessions are added after the page whatever their age, so they say nothing about where it ends.
+      const tail = page.data.filter((s) => !s.pinned).slice(-OLD_TAIL);
+      if (!page.has_more || tail.every((s) => (s.last_active || s.started_at) < since)) break;
     }
     setMeta(db, 'cron_cursor', maxActive);
     return { seen };
