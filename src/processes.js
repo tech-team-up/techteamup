@@ -796,8 +796,9 @@ export const processRow = (db, id) => db.prepare('SELECT * FROM processes WHERE 
 // jobs and a task's follow-up checks are told apart.
 function unlinked(db, ctx) {
   const placed = new Set(db.prepare('SELECT DISTINCT type_id FROM step_links WHERE type_id IS NOT NULL').all().map((r) => r.type_id));
+  // A routine's workspace: the one it is tagged with, else its project's, else none.
   const brandOf = db.prepare("SELECT tg.brand_id FROM type_tags y JOIN tags tg ON tg.id = y.tag_id WHERE y.type_id = ? AND tg.kind = 'brand' ORDER BY y.pos LIMIT 1");
-  const sys = db.prepare("SELECT id FROM brands WHERE key = 'SYS' OR name = 'Systems' COLLATE NOCASE").get()?.id || null;
+  const projectBrand = db.prepare('SELECT brand_id FROM projects WHERE id = ?');
   const followOf = new Map();
   for (const w of db.prepare("SELECT w.source_id, t.ref, t.title FROM workers w JOIN tasks t ON t.id = w.task_id WHERE w.kind = 'cron_job' ORDER BY w.id").all()) followOf.set(w.source_id, { ref: w.ref, title: w.title });
   const out = [];
@@ -808,7 +809,7 @@ function unlinked(db, ctx) {
     if (once && paused) continue;
     const follow = followOf.get(tt.cron_job_id) || null;
     const kind = paused ? 'paused' : follow ? 'followup' : once ? 'once' : 'recurring';
-    out.push({ id: tt.id, name: tt.name, cron_job_id: tt.cron_job_id, brand_id: brandOf.get(tt.id)?.brand_id || sys, href: routineHref(tt), when: whenOf(tt), kind, task: follow, failed: tt.last_status === 'error', agent: tt.agent || selfAgent.id });
+    out.push({ id: tt.id, name: tt.name, cron_job_id: tt.cron_job_id, brand_id: brandOf.get(tt.id)?.brand_id || (tt.project_id ? projectBrand.get(tt.project_id)?.brand_id : null) || null, href: routineHref(tt), when: whenOf(tt), kind, task: follow, failed: tt.last_status === 'error', agent: tt.agent || selfAgent.id });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -832,8 +833,9 @@ export function processMap(db, { brandIds = null } = {}) {
     .map((a) => ({ ...inArea(a), areas: all.filter((x) => x.group === a.key).map(inArea).filter((x) => x.processes.length) }))
     .filter((a) => a.processes.length || a.areas.length);
   const brands = db.prepare("SELECT b.id, b.name, b.key, b.sort, tg.slug FROM brands b LEFT JOIN tags tg ON tg.brand_id = b.id AND tg.kind = 'brand' ORDER BY b.sort").all();
-  const loose = unlinked(db, ctx).filter((o) => !brandIds || brandIds.includes(o.brand_id));
-  const looseGroups = brands.map((b) => ({ brand: b, orphans: loose.filter((o) => o.brand_id === b.id) })).filter((g) => g.orphans.length);
+  const seen = new Set(brands.map((b) => b.id));
+  const loose = unlinked(db, ctx).map((o) => (seen.has(o.brand_id) ? o : { ...o, brand_id: null })).filter((o) => !brandIds || brandIds.includes(o.brand_id));
+  const looseGroups = [...brands, { id: null, name: 'No workspace', key: '', slug: '' }].map((b) => ({ brand: b, orphans: loose.filter((o) => o.brand_id === b.id) })).filter((g) => g.orphans.length);
   return { areas, loose: top.filter((p) => !p.area), top, scoped: !!brandIds, looseGroups, all: [...views.values()], byProject: byProject(ctx, views, { brandIds }) };
 }
 
@@ -968,8 +970,8 @@ export function listProcesses(db, { name, project } = {}) {
   return {
     areas: areas.map((x) => ({ area: areaPath(x), processes: inArea(x.key) })),
     ...(inNone.length ? { processes_in_no_area: inNone } : {}),
-    routines_in_no_process: m.looseGroups.flatMap((g) => g.orphans.filter((o) => o.kind === 'recurring').map((o) => ({ name: o.name, cron_job_id: o.cron_job_id, brand: g.brand.name }))),
-    paused_routines_in_no_process: m.looseGroups.flatMap((g) => g.orphans.filter((o) => o.kind === 'paused').map((o) => ({ name: o.name, cron_job_id: o.cron_job_id, brand: g.brand.name }))),
+    routines_in_no_process: m.looseGroups.flatMap((g) => g.orphans.filter((o) => o.kind === 'recurring').map((o) => ({ name: o.name, cron_job_id: o.cron_job_id, ...(g.brand.id ? { brand: g.brand.name } : {}) }))),
+    paused_routines_in_no_process: m.looseGroups.flatMap((g) => g.orphans.filter((o) => o.kind === 'paused').map((o) => ({ name: o.name, cron_job_id: o.cron_job_id, ...(g.brand.id ? { brand: g.brand.name } : {}) }))),
     one_off_checks_in_no_process: m.looseGroups.reduce((n, g) => n + g.orphans.filter((o) => o.kind === 'once').length, 0),
     task_follow_ups: m.looseGroups.reduce((n, g) => n + g.orphans.filter((o) => o.kind === 'followup').length, 0),
     projects_on_no_process: m.byProject.flatMap((b) => b.idle.map((p) => `${p.name} (${b.name})`)),

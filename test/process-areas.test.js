@@ -226,3 +226,22 @@ test("a workspace's processes are the ones its projects run", async (t) => {
   // A workspace whose projects run none says so in a line.
   assert.match(await page(`/processes?tags=${slugOf(db, 'SYS')}`), /<p class="empty tab-empty">No project here runs a process yet\.<\/p>/);
 });
+
+test('a routine in no process is listed under its workspace, its project\'s workspace, or none', async (t) => {
+  const { db, page } = await serve(t);
+  db.prepare('DELETE FROM task_types').run();
+  const shop = projectSet(db, { name: 'Shop site', brand: 'SC' });
+  const add = (name, job) => Number(db.prepare("INSERT INTO task_types (name, cron_job_id, schedule, enabled, last_status) VALUES (?, ?, '4 8 * * 1', 1, 'ok')").run(name, job).lastInsertRowid);
+  add('Backup check', 'aaaaaaaaa001');
+  db.prepare('INSERT INTO type_projects (type_id, project_id) VALUES (?, (SELECT id FROM projects WHERE slug = ?))').run(add('Stock report', 'aaaaaaaaa002'), shop.slug || 'shop-site');
+  const groups = processMap(db).looseGroups.map((g) => [g.brand.name, g.orphans.map((o) => o.name)]);
+  assert.deepEqual(groups, [['Sample Co', ['Stock report']], ['No workspace', ['Backup check']]]);
+  const html = await page('/processes?tab=loose');
+  assert.equal(tabCount(html, 'loose'), 2);
+  assert.match(html, /<h2 class="sec-h">No workspace<\/h2>/);
+  assert.ok(!html.includes('Every repeating routine does a step of a process.'));
+  assert.deepEqual(listProcesses(db).routines_in_no_process, [{ name: 'Stock report', cron_job_id: 'aaaaaaaaa002', brand: 'Sample Co' }, { name: 'Backup check', cron_job_id: 'aaaaaaaaa001' }]);
+  // Its own workspace's tab counts it; another's does not.
+  assert.equal(tabCount(await page(`/processes?tags=${slugOf(db, 'SC')}`), 'loose'), 1);
+  assert.equal(tabCount(await page(`/processes?tags=${slugOf(db, 'HC')}`), 'loose'), 0);
+});
