@@ -354,6 +354,20 @@ export function nameTaken(db, name, exceptId = null) {
 }
 const takenError = (name) => new Error(`Someone already has the name "${cleanName(name)}": choose another.`);
 
+// A person's id is never given to anyone else. SQLite hands the id of the last person out again once they
+// are removed, and whatever still carried it (their phone's alerts, a message they scheduled, what they
+// asked) became the next person's. Above every id in use or named anywhere, and the highest ever given.
+const LAST_ID = 'last_person_id';
+function nextPersonId(db) {
+  const ids = [db.prepare('SELECT MAX(id) AS n FROM users').get().n, Number(db.prepare('SELECT value FROM meta WHERE key = ?').get(LAST_ID)?.value)];
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) {
+    for (const c of ['user_id', 'author_id', 'owner_id', 'uploaded_by']) if (hasColumn(db, name, c)) ids.push(db.prepare(`SELECT MAX(${c}) AS n FROM "${name}"`).get().n);
+  }
+  const id = Math.max(0, ...ids.map((n) => Number(n) || 0)) + 1;
+  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(LAST_ID, String(id));
+  return id;
+}
+
 // A new person. passHash comes from auth (argon2), so this module never sees a password.
 export function insertPerson(db, { email, name = '', role = 'member', passHash }) {
   const e = cleanEmail(email);
@@ -361,7 +375,8 @@ export function insertPerson(db, { email, name = '', role = 'member', passHash }
   if (!ROLES.includes(role)) throw new Error(`role must be one of ${ROLES.join(', ')}.`);
   if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(e)) throw new Error(`${e} already has a login.`);
   if (nameTaken(db, name)) throw takenError(name);
-  const id = Number(db.prepare('INSERT INTO users (email, pass_hash, created_at, name, role) VALUES (?, ?, ?, ?, ?)').run(e, passHash, now(), cleanName(name), role).lastInsertRowid);
+  const id = nextPersonId(db);
+  db.prepare('INSERT INTO users (id, email, pass_hash, created_at, name, role) VALUES (?, ?, ?, ?, ?, ?)').run(id, e, passHash, now(), cleanName(name), role);
   fixAccountOwner(db);
   return id;
 }

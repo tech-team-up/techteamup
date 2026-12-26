@@ -3775,6 +3775,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       if (Number(req.params.id) === req.user?.id) throw new Error('You cannot remove yourself.');
       ownersOnlyFor(req, Number(req.params.id));
       recordPerson(db, Number(req.params.id), 'was removed, and the tasks they led passed to the account owner', req.user?.id);
+      forgetPerson(db, relay, Number(req.params.id)); // their phone app's alerts stop too
       removePerson(db, Number(req.params.id));
       tasks.changed?.();
       res.redirect(303, '/admin/people');
