@@ -207,6 +207,7 @@ export function handoverLabel(s) {
 export function appNudge(content) {
   const s = String(content || '').replace(/^\s*\[TechTeamUp\]\s*/, '');
   if (/^Your last turn on \S+ ended with the task still marked Working/.test(s)) return `Reminded ${names.assistant} to set the status`;
+  if (/^Your run of a repeating job on \S+ ended without a word/.test(s)) return `Asked ${names.assistant} what the repeating job found`;
   if (/^\S+ is still Working with work going, but you have not said how long/.test(s)) return `Asked ${names.assistant} how long it will take`;
   if (/^The previous run ended with .*; continue the task\.$/s.test(s)) return `Asked ${names.assistant} to carry on`;
   if (/^Your last turn on \S+ was started just before TechTeamUp restarted/.test(s)) return 'Picked up the turn that started as the app restarted';

@@ -1259,10 +1259,12 @@ const EMPTY = {
 // "Next" with how long until it runs (several routines when they share that time); the
 // rest follow under UK day headings. A row opens the routine.
 // A task parked on our own scheduled job sits in this timeline at the time it picks up,
-// in place of its own dated one-off job (a recurring routine attached to it keeps its own row).
+// in place of its own dated one-off job (a recurring routine attached to it keeps its own row), or of the
+// run of its own repeating job that it shows (its later jobs keep theirs).
 export const upcomingList = (routines = [], parked = []) => {
   const own = new Set(parked.flatMap((t) => t.parked?.dated || []));
-  return [...routines.filter((tt) => !own.has(tt.cron_job_id)), ...parked.map((t) => ({ task: t, name: t.title, next: t.parked.next }))]
+  const shown = new Set(parked.map((t) => t.parked?.repeat).filter(Boolean));
+  return [...routines.filter((tt) => !own.has(tt.cron_job_id) && !shown.has(tt.repeat)), ...parked.map((t) => ({ task: t, name: t.title, next: t.parked.next }))]
     .sort((a, b) => a.next - b.next || String(a.name).localeCompare(String(b.name)));
 };
 
