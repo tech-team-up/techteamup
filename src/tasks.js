@@ -4252,6 +4252,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
 
   function stop() {
     stopping.abort();
+    slots?.stop();
     for (const x of estimateTimers) clearTimeout(x);
     for (const s of watchers.values()) {
       clearInterval(s.timer);
