@@ -44,7 +44,7 @@ import { firstSteps, hideFirstSteps, setupFirstSteps } from './firststeps.js';
 import { createSkillFiles } from './skillfiles.js';
 import { createSystems, systemsRoutes } from './clientsystems.js';
 import { createSecondStep } from './secondstep.js';
-import { gatedRoutes, money } from './gatedroutes.js';
+import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
 import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
@@ -3912,7 +3912,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     told?.catch?.((e) => log.error(`sign-in alert: ${e.message}`));
   };
   gate.asked = (task, r) => {
-    const what = `${r.label}${r.pence != null ? ` · ${money(r.pence)}` : ''}`;
+    const what = `${r.label}${amountOf(r) ? ` · ${amountOf(r)}` : ''}`;
     tasks.update(task.ref, { status: 'needs_you', needs: `Check and approve: ${what}`.slice(0, 290), context: `Open "Check and approve" on this task to see exactly what would be done. Nothing happens until someone who can approve it taps yes there. A yes typed or said anywhere else doesn't count.`, system: true });
     const can = gate.mayApprove(r.id, listPeople(db).filter((p) => p.role !== 'system')).map((p) => p.id);
     const told = notifier?.tell?.({ ...task, title: 'Waiting for your yes' }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));

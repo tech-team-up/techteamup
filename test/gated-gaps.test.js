@@ -14,6 +14,8 @@ const staff = { id: 2, name: 'Staff' };
 const ACTIONS = {
   buy: { kind: 'order', label: 'Place an order', method: 'POST', path: '/orders', amount: 'total', about: ['supplier', 'sku'], fields: { supplier: 'text', sku: 'text', total: 'money', currency: 'text' } },
   rush: { kind: 'order', label: 'Place a rush order', method: 'POST', path: '/rush', amount: 'total', fields: { supplier: 'text', total: 'money' } },
+  move: { kind: 'stock', label: 'Bring in stock', method: 'POST', path: '/stock', amount: 'value', about: ['supplier'], fields: { supplier: 'text', value: 'money' } },
+  mail: { kind: 'message', label: 'Send an email', method: 'POST', path: '/mail', fields: { supplier: 'text' } },
   bare: { kind: 'order', label: 'Order the usual', method: 'POST', path: '/usual', amount: 'total', fields: { total: 'money' } },
   pay: { kind: 'payment', label: 'Pay an invoice', method: 'POST', path: '/invoices/{invoice}/pay', amount: 'amount', fields: { invoice: 'text', supplier: 'text', amount: 'money' }, check: { path: '/invoices/{invoice}', show: { 'items.0.status': 'text', 'items.0.due': 'money', 'items.0.account': 'text' } } },
 };
@@ -308,4 +310,212 @@ test('markup in a detail is still only text', () => {
   const html = page(g.view(ask('buy', buy(1, { supplier: '<img src=x onerror=alert(1)>\u200b' })).id));
   assert.ok(!html.includes('<img'));
   assert.match(html, /&lt;img/);
+});
+
+// ---- settled from the example page: currency, nothing, another kind, and how long a no lasts ----
+const alsoStock = (g, mode = 'over') => g.setChoice(owner, 'good', { system: 'Books', kind: 'stock', mode, eachPence: 50000, perDay: 50 });
+test('a limit in pounds covers pounds only', async () => {
+  const { g, go, ask, buy, yes, limit } = rig();
+  limit();
+  assert.equal(await go('buy', buy(499, { currency: 'KWD' })), 'waiting');
+  assert.equal(await go('buy', buy(499, { currency: 'GB\u200bP' })), 'waiting', 'nearly GBP is not GBP');
+  for (const [n, c] of [[1, 'GBP'], [2, 'gbp'], [3, ' £ ']]) assert.equal(await go('buy', buy(400 + n, { currency: c, supplier: `S${n}`, sku: `K${n}` }), 20 + n), 'done', c);
+  const r = ask('buy', buy(499, { currency: 'KWD' }));
+  const html = page(g.view(r.id), { others: g.others(r.id, owner) });
+  assert.ok(!html.includes('£499'), 'never shown as pounds');
+  assert.match(html, /499 KWD/);
+  g.setApprover(owner, 'good', 2, 'order', 50000);
+  await assert.rejects(g.approve(yes(r, { user: staff })), (e) => e.status === 403, 'nor within a person’s limit in pounds');
+  assert.equal((await g.approve(yes(r))).status, 'done');
+});
+test('a yes in one currency settles nothing in another', async () => {
+  const { g, go, ask, buy, yes } = rig();
+  g.setChoice(owner, 'good', { system: 'Books', kind: 'order', mode: 'go', perDay: 50 });
+  g.decline(yes(ask('buy', buy(700))));
+  const small = ask('buy', buy(600, { currency: 'JPY' }));
+  assert.equal(await g.tryPermit(small.id), null);
+  await g.approve(yes(small));
+  assert.equal(await go('buy', buy(550, { currency: 'JPY' })), 'done');
+  assert.equal(await go('buy', buy(500)), 'waiting', '600 yen is not £600');
+});
+test('the same currency never makes two orders alike, even where nothing says what they are about', async () => {
+  const { g, save, limit, ask, go } = rig();
+  save({ any: { ...ACTIONS.buy, about: undefined, fields: { supplier: 'text', total: 'money', currency: 'text' } } });
+  limit();
+  await g.tryPermit(ask('any', { supplier: 'A', total: 900, currency: 'GBP' }).id);
+  assert.equal(await go('any', { supplier: 'B', total: 20, currency: 'GBP' }, 10), 'done');
+});
+test('nothing to pay waits, because a price may be missing', async () => {
+  for (const mode of ['over', 'go']) {
+    const { g, go, ask, buy } = rig();
+    g.setChoice(owner, 'good', { system: 'Books', kind: 'order', mode, eachPence: 50000, perDay: 50 });
+    assert.equal(await go('buy', buy(0)), 'waiting', mode);
+    assert.match(page(g.view(ask('buy', buy(0)).id)), /£0\.00[\s\S]*price isn’t missing/);
+    assert.equal(await go('buy', buy(0.01, { supplier: 'M', sku: 'Q' }), 10), 'done', mode);
+  }
+});
+test('refused as an order, it doesn’t come back as a stock change', async () => {
+  for (const how of ['withdraw', 'decline', 'waiting']) {
+    const { g, go, ask, buy, yes, limit } = rig();
+    limit();
+    alsoStock(g);
+    const r = ask('buy', buy(1150));
+    await g.tryPermit(r.id);
+    if (how === 'withdraw') g.withdraw(r.id, 9);
+    if (how === 'decline') g.decline(yes(r));
+    assert.equal(await go('move', { supplier: 'Hollis Freight', value: 499 }, 10), 'waiting', how);
+    assert.equal(await go('move', { supplier: 'Marlow', value: 498 }, 11), 'done', 'another supplier');
+  }
+});
+test('a refused order holds up no email to them, and a payment that is only waiting holds up no order', async () => {
+  const { g, go, ask, buy, yes, limit } = rig();
+  limit();
+  g.setChoice(owner, 'good', { system: 'Books', kind: 'message', mode: 'go', perDay: 50 });
+  g.decline(yes(ask('buy', buy(1150))));
+  assert.equal(await go('mail', { supplier: 'Hollis Freight' }), 'done');
+  const pay = ask('pay', { invoice: 'I-1', supplier: 'Marlow', amount: 900 });
+  assert.equal(await go('buy', buy(20, { supplier: 'Marlow', sku: 'M1' }), 10), 'done', 'payments always wait, so waiting says nothing');
+  g.withdraw(pay.id, 9);
+  assert.equal(await go('buy', buy(21, { supplier: 'Marlow', sku: 'M2' }), 10), 'waiting', 'taken back does');
+});
+test('a no lasts until someone says yes, and the page says so', async () => {
+  const { g, go, ask, buy, yes, limit, clock } = rig();
+  limit();
+  g.decline(yes(ask('buy', buy(1150))));
+  clock.t += 200 * DAY;
+  const r = ask('buy', buy(499), 10);
+  assert.equal(await g.tryPermit(r.id), null);
+  assert.match(page(g.view(r.id), { others: g.others(r.id, owner) }), /Ones like it wait until someone says yes/);
+  await g.approve(yes(r));
+  assert.equal(await go('buy', buy(498), 11), 'done');
+});
+
+// ---- edges that breaking the code on purpose showed nobody was checking ----
+test('the same order again asks inside 20 hours and goes from 20 hours on', async () => {
+  const H = 3_600_000;
+  for (const [after, want] of [[20 * H - 1, 'waiting'], [20 * H, 'done']]) {
+    const { go, buy, limit, clock } = rig();
+    limit();
+    assert.equal(await go('buy', buy(50)), 'done');
+    clock.t += after;
+    assert.equal(await go('buy', buy(50)), want, String(after));
+  }
+});
+test('a request is taken back only from its own task, and only while it waits', async () => {
+  const { g, ask, buy, yes } = rig();
+  const r = ask('buy', buy(50));
+  assert.throws(() => g.withdraw(r.id, 10), (e) => e.status === 409);
+  assert.equal(g.view(r.id).status, 'waiting');
+  await g.approve(yes(r));
+  assert.throws(() => g.withdraw(r.id, 9), (e) => e.status === 409);
+  assert.throws(() => g.withdraw(999, 9), (e) => e.status === 409);
+});
+test('what each answer from the other system is called, at its edges', async () => {
+  for (const [status, want] of [[200, 'done'], [299, 'done'], [300, 'unknown'], [399, 'unknown'], [400, 'failed'], [499, 'failed'], [500, 'unknown'], [599, 'unknown']]) {
+    const db = new Database(':memory:');
+    db.exec('CREATE TABLE users (id INTEGER PRIMARY KEY); INSERT INTO users VALUES (1)');
+    const g = createGate({ db, box: createSecretBox(Buffer.alloc(32, 7)), person: () => 'O', isOwner: () => true, secondStep: () => true, log: { error() {} }, send: async () => new Response('x', { status }) });
+    g.saveSystem(owner, 'good', { name: 'Books', baseUrl: 'https://books.example', headers: { a: 'k' }, actions: { bare: ACTIONS.bare } });
+    const r = g.request({ taskId: 1, system: 'Books', action: 'bare', details: { total: 5 } });
+    assert.equal((await g.approve({ id: r.id, hash: r.hash, user: owner, session: 'good' })).status, want, String(status));
+  }
+});
+test('a person’s limit covers exactly that amount and not a penny more', async () => {
+  const { g, ask, buy, yes } = rig();
+  g.setApprover(owner, 'good', 2, 'order', 20000);
+  assert.equal((await g.approve(yes(ask('buy', buy(200)), { user: staff }))).status, 'done');
+  await assert.rejects(g.approve(yes(ask('buy', buy(200.01)), { user: staff })), (e) => e.status === 403);
+});
+test('a set-up that could reach another address, or says too little, is refused', () => {
+  const { save } = rig();
+  const bad = (name, more) => assert.throws(() => save({ [name]: { ...ACTIONS.rush, ...more } }), (e) => e.status === 400, JSON.stringify([name, more]));
+  bad('Bad Name', {});
+  bad('__proto', {});
+  bad('x', { kind: 'gift' });
+  bad('x', { kind: undefined });
+  bad('x', { method: 'GET' });
+  for (const path of ['//evil.example/a', 'https://evil.example', 'a', '', '/a/../b', '/a?b=1', '/a#b', '/a\\b', '/{nope}']) bad('x', { path });
+  bad('x', { fields: { supplier: 'date', total: 'money' } });
+  bad('x', { amount: 'nope' });
+  bad('x', { kind: 'payment', amount: undefined });
+  assert.throws(() => save({}), (e) => e.status === 400);
+});
+
+test('payments ask even with nothing like them before, whatever is forced into the database', async () => {
+  const { db, go, sent } = rig();
+  const sys = db.prepare('SELECT id, version FROM gated_systems').get();
+  db.prepare("INSERT INTO gated_choices (system_id, kind, mode, per_day, version, made_by, made_at) VALUES (?, 'payment', 'go', 9, ?, 1, 1)").run(sys.id, sys.version);
+  assert.equal(await go('pay', { invoice: 'ONE', supplier: 'First', amount: 1 }), 'waiting');
+  db.prepare('DELETE FROM gated_choices').run();
+  db.prepare("INSERT INTO gated_permits (system_id, action, words, per_day, version, made_by, made_at, ends_at) VALUES (?, 'pay', 'x', 9, ?, 1, 1, ?)").run(sys.id, sys.version, Date.UTC(2027, 5, 1));
+  assert.equal(await go('pay', { invoice: 'TWO', supplier: 'Second', amount: 1 }, 10), 'waiting');
+  assert.equal(sent.length, 0);
+});
+test('a yes to another supplier on the same task doesn’t settle a refusal', async () => {
+  const { g, go, ask, buy, yes, limit } = rig();
+  limit();
+  g.decline(yes(ask('buy', buy(1150))));
+  await g.approve(yes(ask('buy', buy(500, { supplier: 'Marlow', sku: 'M1' }))));
+  assert.equal(await go('buy', buy(400)), 'waiting');
+  assert.equal(await go('buy', buy(100, { supplier: 'Third', sku: 'T1' })), 'done', 'it does settle a new name on that task');
+});
+test('a yes covers exactly as much as it was for', async () => {
+  const { g, go, ask, buy, yes, limit } = rig();
+  limit();
+  g.decline(yes(ask('buy', buy(1150))));
+  await g.approve(yes(ask('buy', buy(400, { sku: 'A' }))));
+  assert.equal(await go('buy', buy(400, { sku: 'B' })), 'done');
+  assert.equal(await go('buy', buy(400.01, { sku: 'C' })), 'waiting');
+});
+test('an old written permission keeps to what it was for', async () => {
+  const { db, go, buy } = rig();
+  const sys = db.prepare('SELECT id, version FROM gated_systems').get();
+  const old = (more) => { db.exec('DELETE FROM gated_permits; DELETE FROM gated_permit_uses'); const p = { fixed: {}, most: {}, per_day: 9, pence_day: null, version: sys.version, ...more }; db.prepare("INSERT INTO gated_permits (system_id, action, words, fixed, most, per_day, pence_day, version, made_by, made_at, ends_at) VALUES (?, 'buy', 'x', ?, ?, ?, ?, ?, 1, 1, ?)").run(sys.id, JSON.stringify(p.fixed), JSON.stringify(p.most), p.per_day, p.pence_day, p.version, Date.UTC(2027, 5, 1)); };
+  let n = 0;
+  const one = (total, supplier = `S${++n}`) => go('buy', buy(total, { supplier, sku: `K${++n}` }), 100 + n);
+  old({ fixed: { supplier: 'Marlow' } });
+  assert.deepEqual([await one(5, 'Marlow'), await one(5, 'Other')], ['done', 'waiting']);
+  old({ most: { total: 10 } });
+  assert.deepEqual([await one(10), await one(10.01)], ['done', 'waiting']);
+  old({ per_day: 1 });
+  assert.deepEqual([await one(1), await one(1)], ['done', 'waiting']);
+  old({ pence_day: 1000 });
+  assert.deepEqual([await one(6), await one(4), await one(1)], ['done', 'done', 'waiting']);
+  old({ version: sys.version + 1 });
+  assert.equal(await one(1), 'waiting');
+});
+test('every kind of value in the record is compared: missing, a number, words, a list', async () => {
+  const show = { a: 'number', 'b.c': 'text', d: 'text' };
+  for (const [was, now, stops] of [[{ a: 1 }, { a: 2 }, true], [{ a: 1 }, {}, true], [{}, { a: 0 }, true], [{ b: { c: 'x' } }, { b: { c: 'y' } }, true], [{ b: { c: 'x' } }, { b: 'x' }, true], [{ b: null }, {}, false], [{ d: [1, 2] }, { d: [1, 3] }, true], [{ d: { x: 1, y: 2 } }, { d: { y: 2, x: 1 } }, false], [{ z: 1 }, { z: 2 }, false]]) {
+    const { g, save, ask, yes, live, sent } = rig({ record: was });
+    save({ rush: { ...ACTIONS.rush, check: { path: '/r', show } } });
+    const r = ask('rush', { supplier: 'S', total: 1 });
+    assert.equal(await g.look(r.id), true);
+    const go = yes(r);
+    live.record = now;
+    if (stops) await assert.rejects(g.approve(go), (e) => e.status === 409, JSON.stringify([was, now]));
+    else assert.equal((await g.approve(go)).status, 'done', JSON.stringify([was, now]));
+    assert.equal(sent.length, stops ? 0 : 1);
+  }
+});
+test('looking says whether it could, and changes nothing once it is answered', async () => {
+  const { g, ask, yes, live, looked } = rig({ record: INV() });
+  assert.equal(await g.look(ask('rush', { supplier: 'S', total: 1 }).id), true, 'nothing to read');
+  const r = ask('pay', PAY);
+  live.fail = true;
+  assert.equal(await g.look(r.id), false);
+  live.fail = false;
+  assert.equal(await g.look(r.id), true);
+  g.decline(yes(r));
+  const n = looked.length;
+  assert.equal(await g.look(r.id), true);
+  assert.equal(looked.length, n);
+  assert.equal(await g.tryPermit(r.id), null);
+  assert.equal(await g.tryPermit(999), null);
+});
+test('a limit for a person is an amount', () => {
+  const { g } = rig();
+  for (const bad of [-1, 1.5, '5', NaN]) assert.throws(() => g.setApprover(owner, 'good', 2, 'order', bad), (e) => e.status === 400, String(bad));
+  assert.throws(() => g.setApprover(owner, 'good', 2, 'gift', 5), (e) => e.status === 400);
+  g.setApprover(owner, 'good', 2, 'order', 0);
 });

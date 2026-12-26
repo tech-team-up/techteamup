@@ -128,6 +128,11 @@ export function toPence(v) {
   return m ? Number(m[1]) * 100 + Number((m[2] || '').padEnd(2, '0')) : null;
 }
 
+// Every amount and limit here is in pounds. An action can have a field that says the currency: anything but pounds in it
+// is within nobody's limit, and is never shown as pounds.
+const CURRENCY = /(currency|ccy)(_?code)?$/i;
+const currencyIn = (details) => { const f = Object.keys(details || {}).find((k) => CURRENCY.test(k)); return f ? String(details[f]).trim() : ''; };
+export const inPounds = (details) => /^(gbp|£|)$/i.test(currencyIn(details));
 // A name written one way: "Hollis Freight", " HOLLIS freight Ltd." and "hollis-freight" are the same supplier.
 const FIRM = /^(ltd|limited|plc|llp|llc|inc|co|company|corp|gmbh)$/;
 export function plainName(v) {
@@ -210,11 +215,17 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   db.exec(GATED_SCHEMA);
   // record = what the outside record said when it was asked, seen = what it said when last read.
   for (const c of ['record', 'seen']) if (!db.prepare("SELECT 1 FROM pragma_table_info('gated_requests') WHERE name = ?").get(c)) db.exec(`ALTER TABLE gated_requests ADD COLUMN ${c} TEXT`);
+  // What it comes to: { n, cur }, or null when the action has no amount.
+  const amountOf = (r) => {
+    const f = actionOf(r)?.amount;
+    const { details } = JSON.parse(r.detail);
+    return f && details[f] != null ? { n: Number(details[f]), cur: inPounds(details) ? '£' : currencyIn(details).toUpperCase() } : null;
+  };
   const actionOf = (r) => JSON.parse(db.prepare('SELECT actions FROM gated_systems WHERE id = ?').get(r.system_id)?.actions || '{}')[r.action] || null;
   function keepAbout(r, a) {
     const { details } = JSON.parse(r.detail);
     // A page's own words change each time; the site is what it is about.
-    const f = r.kind === 'web' ? ['site'] : a?.about || Object.keys(details).filter((k) => typeof details[k] === 'string');
+    const f = r.kind === 'web' ? ['site'] : a?.about || Object.keys(details).filter((k) => typeof details[k] === 'string' && !CURRENCY.test(k));
     for (const k of f) if (details[k] != null) db.prepare('INSERT OR IGNORE INTO gated_about VALUES (?, ?)').run(r.id, plainName(details[k]));
   }
   if (older) db.transaction(() => db.prepare('SELECT * FROM gated_requests').all().forEach((r) => keepAbout(r, actionOf(r))))();
@@ -427,8 +438,8 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     }
     const login = Object.keys(d).find((f) => a.fields[f] === 'text' && carriesLogin(f, d[f], held));
     if (login) throw refuse(`${login} has a password, a sign-in code, a key or a card number in it. Those never go in an approval. Leave it out, or ask a person to do this step themselves.`, 400);
-    const pence = a.amount ? toPence(d[a.amount]) : null;
-    if (a.amount && pence == null) throw refuse(`${a.amount} isn't an amount.`, 400);
+    const pence = a.amount && inPounds(d) ? toPence(d[a.amount]) : null;
+    if (a.amount && pence == null && (inPounds(d) || d[a.amount] < 0)) throw refuse(`${a.amount} isn't an amount.`, 400);
     const detail = { system: s.name, version: s.version, action, label: a.label, details: d };
     const hash = sha(canonical({ task: taskId, ...detail }));
     const open = db.prepare("SELECT * FROM gated_requests WHERE task_id = ? AND hash = ? AND status = 'waiting'").get(taskId, hash);
@@ -444,16 +455,22 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   // was taken back. Without this, asking again a little under the limit would get past the person who was asked first.
   // Like it = the same kind, for the same order, supplier or customer. On the same task one that was turned down or taken
   // back counts whatever the new one names, and so does the same action when it names nothing.
-  // A later yes from a person settles it, for as much as they said yes to.
+  // Another kind for the same supplier, customer or order counts when both have an amount, so an order that was refused
+  // doesn't come back as a stock change, and an email to them isn't held up. Payments always wait, so one only waiting
+  // says nothing about the rest.
+  // It lasts until a person says yes to a later one, for as much as they said yes to, however long that is.
+  const covers = (yes, now) => !now || (!!yes && yes.cur === now.cur && yes.n >= now.n);
   function earlier(r) {
     const at = { id: r.id, kind: r.kind, task: r.task_id, system: r.system_id, action: r.action };
     const same = `(${SAME} OR (q.system_id = @system AND q.action = @action AND NOT EXISTS (SELECT 1 FROM gated_about WHERE request_id = @id)))`;
+    const amount = amountOf(r);
+    const other = (status, not = '') => (amount ? db.prepare(`SELECT q.*, 1 same FROM gated_requests q WHERE q.id <> @id AND q.kind <> @kind ${not} AND ${SAME} AND q.status IN (${status}) ORDER BY q.id DESC`).all({ id: r.id, kind: r.kind }).filter(amountOf) : []);
     const of = (what, status) => db.prepare(`SELECT q.*, ${same} same FROM gated_requests q WHERE q.id <> @id AND q.kind = @kind AND ${what} AND q.status IN (${status}) ORDER BY q.id DESC`).all(at);
-    const open = of(same, "'waiting'")[0];
+    const open = of(same, "'waiting'")[0] || other("'waiting'", "AND q.kind <> 'payment'")[0];
     if (open) return open;
-    const no = of(`(${same} OR q.task_id = @task)`, "'declined','replaced'");
+    const no = [...of(`(${same} OR q.task_id = @task)`, "'declined','replaced'"), ...other("'declined','replaced'")];
     if (!no.length) return null;
-    const said = of(`(${same} OR q.task_id = @task)`, "'done','unknown','doing','failed'").filter((q) => q.answered_by && (r.pence == null || q.pence >= r.pence));
+    const said = of(`(${same} OR q.task_id = @task)`, "'done','unknown','doing','failed'").filter((q) => q.answered_by && covers(amountOf(q), amount));
     return no.find((q) => !said.some((y) => (y.same || !q.same) && y.answered_at >= (q.answered_at ?? q.asked_at))) || null;
   }
   // For the approver only: what else went or is waiting to go to the same supplier, customer or order. Nothing is stopped by it.
@@ -465,7 +482,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     const mine = all.filter((q) => mayKind(user, q.kind));
     const sum = (l) => ({ n: l.length, pence: l.reduce((n, q) => n + (q.pence ?? 0), 0) });
     const counts = mine.filter((q) => !['declined', 'replaced', 'failed'].includes(q.status));
-    const brief = (q) => ({ id: q.id, label: JSON.parse(q.detail).label, pence: q.pence, status: q.status, at: q.answered_at ?? q.asked_at, askedAt: q.asked_at });
+    const brief = (q) => ({ id: q.id, label: JSON.parse(q.detail).label, pence: q.pence, cost: costOf(q), status: q.status, at: q.answered_at ?? q.asked_at, askedAt: q.asked_at });
     return { earlier: past ? brief(past) : null, list: mine.map(brief), unseen: mine.length < all.length, today: sum(counts.filter((q) => dayOf(q.asked_at) === dayOf(now()))), week: sum(counts) };
   }
 
@@ -507,7 +524,8 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     const r = get(id);
     if (!r || r.status !== 'waiting') return null;
     const p = db.transaction(() => {
-      if (earlier(r)) return null;
+      // Nothing to pay often means a price is missing.
+      if (amountOf(r)?.n === 0 || earlier(r)) return null;
       const chosen = choiceFor(r);
       const found = chosen || permitFor(r);
       if (!found || !db.prepare("UPDATE gated_requests SET status = 'doing', answered_at = ? WHERE id = ? AND status = 'waiting'").run(now(), r.id).changes) return null;
@@ -599,10 +617,11 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   }
 
   // Everything the approver sees and the assistant may read. The key is never in it.
+  const costOf = (r) => { const a = amountOf(r); return a && a.cur !== '£' ? `${a.n} ${a.cur}` : null; };
   function view(r) {
     const a = actionOf(r);
     const same = db.prepare("SELECT id, answered_at FROM gated_requests WHERE id <> ? AND system_id = ? AND action = ? AND status IN ('done','unknown','doing') AND json_extract(detail, '$.details') = json_extract(?, '$.details') ORDER BY id DESC LIMIT 1").get(r.id, r.system_id, r.action, r.detail);
-    return { id: r.id, taskId: r.task_id, kind: r.kind, hash: r.hash, pence: r.pence, status: r.status, ...JSON.parse(r.detail), askedAt: r.asked_at, answeredBy: r.answered_by, answeredAt: r.answered_at, fields: a?.fields || {}, amountField: a?.amount || null, show: a?.check?.show || null, record: r.record ? JSON.parse(r.record) : null, now: r.seen ? JSON.parse(r.seen) : null, seen: r.seen ? sha(r.seen) : '', permit: r.answered_by ? null : (db.prepare('SELECT permit_id FROM gated_permit_uses WHERE request_id = ?').get(r.id)?.permit_id ?? null), choice: r.answered_by ? null : (db.prepare('SELECT choice_id FROM gated_choice_uses WHERE request_id = ?').get(r.id)?.choice_id ?? null), outcome: r.outcome, doneBefore: same?.answered_at || null };
+    return { id: r.id, taskId: r.task_id, kind: r.kind, hash: r.hash, pence: r.pence, cost: costOf(r), status: r.status, ...JSON.parse(r.detail), askedAt: r.asked_at, answeredBy: r.answered_by, answeredAt: r.answered_at, fields: a?.fields || {}, amountField: a?.amount || null, show: a?.check?.show || null, record: r.record ? JSON.parse(r.record) : null, now: r.seen ? JSON.parse(r.seen) : null, seen: r.seen ? sha(r.seen) : '', permit: r.answered_by ? null : (db.prepare('SELECT permit_id FROM gated_permit_uses WHERE request_id = ?').get(r.id)?.permit_id ?? null), choice: r.answered_by ? null : (db.prepare('SELECT choice_id FROM gated_choice_uses WHERE request_id = ?').get(r.id)?.choice_id ?? null), outcome: r.outcome, doneBefore: same?.answered_at || null };
   }
   const waiting = (taskId) => db.prepare("SELECT * FROM gated_requests WHERE task_id = ? AND status = 'waiting' ORDER BY id").all(taskId).map(view);
   const canAsk = (agent = 'main') => db.prepare('SELECT name, actions FROM gated_systems WHERE off_at IS NULL ORDER BY name').all().filter((s) => mineOf(agent, s.name)).map((s) => ({ system: owned.get(s.name)?.as || s.name, actions: Object.fromEntries(Object.entries(JSON.parse(s.actions)).map(([k, a]) => [k, { label: a.label, kind: a.kind, details: a.fields }])) }));
