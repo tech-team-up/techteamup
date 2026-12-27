@@ -3,7 +3,7 @@
 
     hermes_copies.py add --port 8652 [--name 2] [--share google_token.json ...] [--hermes PATH] [--dry-run]
     hermes_copies.py list             every copy, whether it is running, and any add-on it lacks
-    hermes_copies.py refresh          bring every copy's settings back in line with the first one's
+    hermes_copies.py refresh          bring stopped copies in line with the first one (a running one does it as it restarts)
     hermes_copies.py remove --name 2  stop a copy (its folder, with its conversations, is kept)
     hermes_copies.py add --name 2     bring a removed copy back
 
@@ -97,6 +97,11 @@ def unit_file(name: str) -> Path:
 def active() -> dict[str, Path]:
     """The copies that are set up to run; a removed one keeps only its folder."""
     return {n: h for n, h in copies().items() if unit_file(n).is_file()}
+
+
+def running(name: str) -> bool:
+    """Up now. One on its way up (bringing itself in line first) is 'activating', so it isn't."""
+    return subprocess.run(["systemctl", "--user", "is-active", unit(name)], capture_output=True, text=True).stdout.strip() == "active"
 
 
 @contextlib.contextmanager
@@ -432,7 +437,7 @@ def prepare(name: str, home: Path, hermes: str, tools: Path) -> None:
 def refresh(a) -> None:
     if a.name and a.name not in active():
         die(f"no copy called {a.name}")
-    changed = False
+    changed, waiting = False, 0
     for name, home in active().items():
         if a.name and name != a.name:
             continue
@@ -440,7 +445,11 @@ def refresh(a) -> None:
         old = p.read_text()
         said = re.search(r"(?m)^Environment=HERMES_RUNTIME_DIR=(.+)$", old)
         tools = Path(said[1]) if said else (home / "tools").resolve()
-        settle(home, int(env_get(home, "API_SERVER_PORT")), shared(home), tools)
+        # A running Hermes acts on its settings file as it changes, and can close its API to do so: TechTeamUp then loses
+        # sight of every turn going on there. So a running copy is left as it is, and takes them over as it restarts.
+        up = running(name)
+        if not up:
+            settle(home, int(env_get(home, "API_SERVER_PORT")), shared(home), tools)
         unlink_program(home)
         if start := re.search(r"(?m)^ExecStart=(\S+)", old):
             mend_start_command(start[1], tools)
@@ -449,12 +458,14 @@ def refresh(a) -> None:
         if new != old:
             p.write_text(new)
             changed = True
-        print(f"copy {name}: settings, links and plugins are in line with {FIRST}")
+        print(f"copy {name}: running, so it takes over the first one's settings, links and plugins when it restarts" if up
+              else f"copy {name}: settings, links and plugins are in line with {FIRST}")
+        waiting += up
     tell_everyone()
     if changed:
         subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
-    if not a.name:
-        print("Restart each running copy to use them:  systemctl --user restart " + " ".join(unit(n)[:-8] for n in active()))
+    if waiting and not a.name:
+        print("Restart them when they have nothing going on:  systemctl --user restart " + " ".join(unit(n)[:-8] for n in active() if running(n)))
 
 
 def list_(_a) -> None:
@@ -463,8 +474,7 @@ def list_(_a) -> None:
         if name not in active():
             print(f"{name}\t{home}\tremoved, its conversations are kept (add --name {name} brings it back)")
             continue
-        up = subprocess.run(["systemctl", "--user", "is-active", unit(name)], capture_output=True, text=True).stdout.strip() == "active"
-        print(f"{name}\t{home}\tport {env_get(home, 'API_SERVER_PORT')}\t{'running' if up else 'stopped'}")
+        print(f"{name}\t{home}\tport {env_get(home, 'API_SERVER_PORT')}\t{'running' if running(name) else 'stopped'}")
         if gone := lacking(home):
             print(f"\tlacks {', '.join(gone)}, which the first copy has: systemctl --user restart {unit(name)[:-8]}")
 

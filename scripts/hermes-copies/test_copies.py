@@ -286,6 +286,25 @@ class Kit(unittest.TestCase):
         self.assertIn("- guard", (self.root / "2" / "config.yaml").read_text())
         self.assertNotIn("lacks", self.run_kit("list").stdout)
 
+    def test_a_running_copy_is_left_as_it_is_until_it_restarts(self):
+        two = self.add()
+        said = (self.tmp / "bin" / "systemctl")
+        held = [(two / f).read_text() for f in ("config.yaml", ".env")]
+        (self.first / "config.yaml").write_text("model: {default: newer}\nplugins: {enabled: [guard]}\n")
+        with open(self.first / ".env", "a") as f:
+            f.write("NEW_KEY=1\n")
+        said.write_text('#!/bin/sh\n[ "$2" = is-active ] && echo active\nexit 0\n')
+        r = self.run_kit("refresh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([(two / f).read_text() for f in ("config.yaml", ".env")], held)
+        self.assertIn("when it restarts", r.stdout)
+        self.assertIn("systemctl --user restart hermes-copy-2\n", r.stdout)
+        self.assertIn("lacks guard", self.run_kit("list").stdout)
+        said.write_text('#!/bin/sh\n[ "$2" = is-active ] && echo activating\nexit 0\n')  # its own start
+        self.assertEqual(self.run_kit("refresh", "--name", "2").returncode, 0)
+        self.assertIn("NEW_KEY=1", (two / ".env").read_text())
+        self.assertIn("default: newer", (two / "config.yaml").read_text())
+
     def test_a_removed_copy_says_so_and_comes_back(self):
         two = self.add("--share", "extra")
         (two / "state.db").write_text("conversations")
