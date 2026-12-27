@@ -83,7 +83,7 @@ export function upgradeStatus(url, token, timeoutMs = 5000) {
 }
 
 // url, key: the app-server's ws:// address and capability token. WebSocketImpl: the WebSocket
-// class (Node 22's own; it takes { headers }). onNotify(msg): every notification the server sends.
+// class (Node's own; it takes { headers }). onNotify(msg): every notification the server sends.
 export function createCodexConnection({ url, key, WebSocketImpl = globalThis.WebSocket, onNotify = () => {}, onClose = () => {}, clientVersion = 'dev', callTimeoutMs = 60_000, connectTimeoutMs = 15_000 }) {
   let ws = null;
   let ready = null;

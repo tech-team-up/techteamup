@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/tech-team-up/techteamup/main/scripts/install.sh | bash
 #
 # Run it again at any time to update: your settings and data are kept. Nothing needs root: Node.js
-# is downloaded into the install's own folder when the system's is missing or older than 22.
+# is downloaded into the install's own folder when the system's is missing or older than 24.
 #
 # Options (flags, or the TTU_* variables of the same name):
 #   --name NAME      a name for this install (default techteamup): its folder, config and service
