@@ -301,6 +301,8 @@ export function savingVerdict(h) {
   if ((h.slowhold10 || 0) >= 2) return { bad: true, text: `slow: ${plural(h.slowhold10, 'save', 'saves')} held the others up 5 s or more in the last 10 minutes` };
   return { bad: false, text: `keeping up${h.mutex10 ? ` (${plural(h.mutex10, 'short wait', 'short waits')} in the last 10 minutes)` : ''}` };
 }
+// Read every minute: past this, a couple of reads have failed and the figures are old.
+const HOST_STALE_MS = 3 * 60_000;
 export function hostUseHtml(s, h, nowMs = Date.now(), claude = '') {
   const tasksNow = Math.max(0, s.tasksUsed ?? s.used - s.helpers - s.routinesUsed);
   const items = [`<li><span class="hu-k">Agents running</span><span class="hu-v"><b>${s.used}</b> · ${segs(plural(tasksNow, 'task', 'tasks'), plural(s.helpers, 'helper', 'helpers'), plural(s.routinesUsed, 'scheduled job', 'scheduled jobs'))}</span></li>`];
@@ -314,8 +316,10 @@ export function hostUseHtml(s, h, nowMs = Date.now(), claude = '') {
     if (v) items.push(`<li${v.bad ? ' class="hu-bad"' : ''}><span class="hu-k">Saving progress</span><span class="hu-v">${esc(v.text)}</span></li>`);
   }
   if (claude) items.push(`<li><span class="hu-k">Claude</span><span class="hu-v">${esc(claude.replace(/\.$/, ''))}</span></li>`);
-  const read = h?.readAt ? `<p class="u-note">Host read ${when(h.readAt, nowMs)}, every minute.</p>` : '<p class="u-note">The host has not been read yet.</p>';
-  return `<section class="set-card hostuse" data-hostuse><h2 class="sec-h">Live usage</h2><ul class="hu">${items.join('')}</ul>${read}</section>`;
+  // Old figures say so above them, before anyone reads them as now.
+  const stale = h?.readAt && nowMs - h.readAt > HOST_STALE_MS ? `<p class="warn">The agents' host isn't answering just now. Its figures below are from ${when(h.readAt, nowMs)}.</p>` : '';
+  const read = stale ? '' : h?.readAt ? `<p class="u-note">Host read ${when(h.readAt, nowMs)}, every minute.</p>` : '<p class="u-note">The host has not been read yet.</p>';
+  return `<section class="set-card hostuse" data-hostuse><h2 class="sec-h">Live usage</h2>${stale}<ul class="hu">${items.join('')}</ul>${read}</section>`;
 }
 
 // Suggested maximums, from the host's capacity readings (every 10 minutes, last few days): the

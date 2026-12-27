@@ -55,6 +55,7 @@ export function outageOf(message) {
 // One outage, one entry (any agent or service the app calls): failures within graceMs of the last good answer (a planned restart takes
 // a few seconds) are no error at all; a longer one is logged once when it passes graceMs, once more
 // if it passes longMs, and its end once as a plain log line. The error log groups these by outageOf.
+// graceMs may be a function of when the outage began (a restart known beforehand gets longer).
 export function createOutage({ name = 'The agent', log = console, graceMs = 60_000, longMs = LONG_OUTAGE_MS, now = Date.now } = {}) {
   let since = null;
   let lastOk = 0;
@@ -62,13 +63,14 @@ export function createOutage({ name = 'The agent', log = console, graceMs = 60_0
   let reported = false;
   let reportedLong = false;
   const secs = () => Math.round((now() - since) / 1000);
+  const grace = () => (typeof graceMs === 'function' ? graceMs(since) : graceMs);
   return {
     down(err, startedAt = now()) {
       const from = Math.max(startedAt, lastOk);
       since = since == null ? from : Math.min(since, from);
       last = err;
       const long = now() - since >= longMs;
-      if (long ? !reportedLong : !reported && now() - since >= graceMs) {
+      if (long ? !reportedLong : !reported && now() - since >= grace()) {
         reported = true;
         reportedLong = long;
         log.error(`${name} ${long ? 'still unreachable after' : 'unreachable for'} ${secs()}s (last error: ${err?.message || err})`);

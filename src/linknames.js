@@ -1,5 +1,5 @@
 import { spawn } from './spawner.js'; // never from the app itself
-import { describeEnd, endError, isStopped, runSsh } from './bridge.js';
+import { describeEnd, endError, isHostDown, isStopped, runSsh } from './bridge.js';
 
 // Real names for linked files: a Google Doc, Sheet, Slides, Form or Drive link shows
 // its file's own name on its chip, and a YouTube link its video's title, instead of "Google Doc"
@@ -70,7 +70,7 @@ export function createLinkNames({ db, drive = null, youtube = null, now = () => 
           got = (await read(part)) || {};
         } catch (e) {
           if (isStopped(e)) return changed; // the app's own restart killed the read: asked again on the next view
-          log.error?.(`link names (${type}): ${e.message}`);
+          if (!isHostDown(e)) log.error?.(`link names (${type}): ${e.message}`);
         }
         for (const id of part) {
           const r = got[id];
