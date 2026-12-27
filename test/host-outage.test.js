@@ -16,6 +16,7 @@ import { createLinkNames, sshDriveNames } from '../src/linknames.js';
 import { createWorkers } from '../src/workers.js';
 import { captureConsole, createErrorLog, ERRORS_SCHEMA } from '../src/errors.js';
 import { getTask } from '../src/db.js';
+import { hostUseHtml } from '../src/views.js';
 import { setup } from './helpers.js';
 
 const MIN = 60_000;
@@ -216,4 +217,15 @@ test('step labels and file names leave the outage to the bridge; a label model t
   await until(() => r.said().some((m) => /^step labels paused for \d+s: label model unavailable: rate-limited/.test(m)));
   fail = null;
   r.w.down = () => null;
+});
+
+test('figures the host has not confirmed for a few minutes say so before they are read', () => {
+  const slots = { used: 0, helpers: 0, routinesUsed: 0 };
+  const now = Date.UTC(2026, 11, 27);
+  const page = (ago) => hostUseHtml(slots, { load5: 1, cores: 8, mem_avail_gb: 9, readAt: now - ago * MIN }, now);
+  assert.match(page(1), /Host read .*every minute/);
+  assert.doesNotMatch(page(1), /isn't answering/);
+  assert.doesNotMatch(page(4), /Host read/);
+  assert.ok(page(4).indexOf("isn't answering just now. Its figures below are from") < page(4).indexOf('load 1'));
+  assert.match(page(4), /isn't answering/);
 });
