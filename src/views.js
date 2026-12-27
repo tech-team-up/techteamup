@@ -16,6 +16,7 @@ import { hideInStep, shownCall } from './stepsecrets.js';
 import { queuedParts, toThread } from './timeline.js';
 import { extractFiles, fileSpans, ownerFiles, stripAttachmentLines } from './files.js';
 import { names, refsToTitles } from './names.js';
+import { refPattern } from './refs.js';
 import { errorHref, routineHref } from './links.js';
 import { attentionOf, isCutOff, isMissed, itemText, progressParts, whoLabel } from './workers.js';
 import { dayLabel, fullStamp, stamp, timeTag, until } from '../public/when.js';
@@ -192,13 +193,13 @@ const listed = (html) =>
       return out;
     })
     .join('');
-const MD_LINK = /\[([^[\]\n]{1,200})\]\((?:([A-Z]{2,5}-\d+)|(https?:\/\/[^\s()<>"']+))\)/g;
+const MD_LINK = refPattern((ref) => `\\[([^[\\]\\n]{1,200})\\]\\((?:(${ref})|(https?://[^\\s()<>"']+))\\)`, 'g');
 function richPart(s) {
   // Words linked to a task or a page show as that link, never as the marks around it.
   const text = String(s ?? '');
   let out = '';
   let i = 0;
-  for (const m of text.matchAll(MD_LINK)) {
+  for (const m of text.matchAll(MD_LINK())) {
     out += richWords(text.slice(i, m.index));
     out += m[2] ? `<a href="/t/${esc(m[2])}">${esc(noRefs(m[1]))}</a>` : names.baseUrl && m[3].startsWith(`${names.baseUrl}/`) ? `<a href="${esc(m[3].slice(names.baseUrl.length))}">${esc(noRefs(m[1]))}</a>` : `<a href="${esc(m[3])}" target="_blank" rel="noopener noreferrer">${esc(noRefs(m[1]))}</a>`;
     i = m.index + m[0].length;
@@ -3167,8 +3168,9 @@ export function projectKind(p, nowMs = Date.now()) {
 }
 
 // Coming up labels are short: a task ref in a routine's name is dropped, not spelled out as the task's title.
+const LABEL_REF = refPattern((ref) => `\\b${ref}\\b:?\\s*`, 'g');
 export const shortLabel = (s) => {
-  const t = String(s || '').replace(/\b[A-Z]{2,5}-\d+\b:?\s*/g, '').replace(/([(,])\s*,/g, '$1').replace(/\(\s+/g, '(').replace(/[\s,]+\)/g, ')').replace(/\s*\(\)/g, '').replace(/[\s,]+$/, '').replace(/\s{2,}/g, ' ').trim() || String(s || '');
+  const t = String(s || '').replace(LABEL_REF(), '').replace(/([(,])\s*,/g, '$1').replace(/\(\s+/g, '(').replace(/[\s,]+\)/g, ')').replace(/\s*\(\)/g, '').replace(/[\s,]+$/, '').replace(/\s{2,}/g, ' ').trim() || String(s || '');
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 const scheduleOf = (tt) => scheduleWords(tt.schedule, Date.parse(tt.next_run_at || '') ? hmOf(Date.parse(tt.next_run_at)) : '');

@@ -29,6 +29,11 @@ class CallNames(unittest.TestCase):
         self.assertIn('Ivy', server.keyterms(ivy))
         self.assertNotIn('Robin', server.keyterms(ivy))
 
+    def test_a_ref_is_never_said(self):
+        server.settings({'ref_keys': ['ABC2', '3E']})
+        self.assertEqual(server.for_voice('Task ABC2-12, the trailer, is done (3E-4). So is SC-9.'), ', the trailer, is done. So is.')
+        self.assertEqual(server.for_voice('Print the A4-2 sheet'), 'Print the A4-2 sheet', 'only a workspace here has refs')
+
     def test_no_shared_agent_name_left(self):
         src = (Path(__file__).resolve().parents[1] / 'server.py').read_text()
         self.assertNotIn('global OWNER, ASSISTANT', src)

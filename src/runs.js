@@ -31,6 +31,7 @@ import { isSelfAgent, selfAgent } from './self.js';
 import { zoned } from './clock.js';
 import { claudeAccountId } from './accounts.js';
 import { installSnapshot } from './install.js';
+import { folderRef, otherKeys } from './refs.js';
 
 // Display names. Which agents exist is the bridges' to say; retired ones keep their
 // name here so their past runs and usage still read under it, and any other agent is shown by
@@ -448,6 +449,16 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
     return { added };
   }
 
+  // The bridge gives the name of the folder a run worked in (dir) and the app reads the ref off it. A
+  // bridge from before that sent the ref itself, and read abc2-12, the folder of ABC2-12, as ABC-2. The
+  // first time the names come, runs filed that way are read once more: from the earliest of them.
+  function misreadSince() {
+    if (getMeta(db, 'runs_by_folder')) return null;
+    setMeta(db, 'runs_by_folder', '1');
+    const as = otherKeys().map((k) => /^(\D+)(\d+)$/.exec(k)).filter(Boolean).map((m) => `${m[1]}-${m[2]}`);
+    return as.length ? db.prepare(`SELECT MIN(COALESCE(last_active, started_at)) at FROM runs WHERE ref_hint IN (${as.map(() => '?').join(',')})`).get(...as).at : null;
+  }
+
   async function syncRuns(changed = new Set()) {
     const nowLocal = Date.now() / 1000;
     let origin = Number(getMeta(db, 'runs_origin'));
@@ -535,7 +546,7 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
         upRun.run({
           id: s.id, agent: s.agent || selfAgent.id, source: s.source || '', title: s.title || '', parent: s.parent || null, root: s.root || s.id,
           job: jobKey(s.agent, s.job), started: s.started ?? null, ended: s.ended ?? null, active: s.active ?? null, msgs: s.msgs ?? null,
-          tokens, cost, usage: JSON.stringify([...byAcct.values()]), state: s.state || null, ref: s.ref || null,
+          tokens, cost, usage: JSON.stringify([...byAcct.values()]), state: s.state || null, ref: (s.dir ? folderRef(s.dir) : s.ref) || null,
         });
         // A routine run, linked by the job its admission names (or its root's).
         const jk = jobKey(s.agent, s.job);
@@ -552,7 +563,7 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
         seen++;
       }
     })();
-    setMeta(db, 'runs_cursor', now);
+    setMeta(db, 'runs_cursor', ((d.sessions || []).some((s) => s.dir) && misreadSince()) || now);
     const owners = await resolveOwnersSoon(db, { sinceSec: now - 8 * DAY });
     return { seen, owners, agents: d.agents };
   }

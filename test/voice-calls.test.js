@@ -4,7 +4,7 @@ import net from 'node:net';
 import { createApp } from '../src/server.js';
 import { answerText, createVoice, conversation, repliesSince, RESUME_MS, VIA } from '../src/voice.js';
 import { callLogHtml, setCalls, taskTop } from '../src/views.js';
-import { getTask } from '../src/db.js';
+import { ensureTag, getTask } from '../src/db.js';
 import { TOKEN_SCHEMA } from '../src/tokens.js';
 import { quiet, setup, until } from './helpers.js';
 
@@ -128,6 +128,7 @@ test('the call socket: refused without a login, passed through to the voice serv
   assert.match(await upgrade('bad'), /401/);
   assert.match(await upgrade('good', 'https://evil.example'), /401/);
   assert.match(await upgrade('good', undefined, '/t/SC-99/call'), /404/);
+  assert.match(await upgrade('good', undefined, '/t/ABC2-1/call'), /404/);
   assert.equal(got.length, 0, 'nothing reached the voice service');
   assert.match(await upgrade('good'), /101/);
   assert.match(got[0], /^GET \/call\?ref=SC-1&call=1 HTTP\/1\.1/);
@@ -146,6 +147,13 @@ test('the call socket: refused without a login, passed through to the voice serv
   // The voice service says when the owner hung up.
   assert.equal((await fetch(`${a.base}/api/voice/calls/2/end`, { method: 'POST', headers: key, body: '{}' })).status, 200);
   assert.ok(a.db.prepare('SELECT ended_at FROM calls WHERE id = 2').get().ended_at);
+  // A workspace whose letters were taken has a number in its key: its tasks are called the same way,
+  // and the voice is told the key, so it never says one aloud.
+  for (const name of ['Acme Bread Cafe', 'Acorn Bike Club']) ensureTag(a.db, name, 'brand');
+  await a.tasks.create({ brand: 'Acorn Bike Club', title: 'Mend the trailer', brief: 'b', start: false });
+  assert.match(await upgrade('good', undefined, '/t/ABC2-1/call'), /101/);
+  assert.match(got[3], /^GET \/call\?ref=ABC2-1&call=3 HTTP/);
+  assert.deepEqual((await fetch(`${a.base}/api/voice/ABC2-1/context`, { headers: key }).then((r) => r.json())).ref_keys, ['ABC2']);
 });
 
 test('a call whose line stays down ends after RESUME_MS; one with its line up, or back in time, does not', async (t) => {

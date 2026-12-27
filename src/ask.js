@@ -3,6 +3,7 @@ import { noteWriter } from './teamuse.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isUnreachable } from './agents/shared.js';
 import { getTask, tagList } from './db.js';
+import { maybeRefs } from './refs.js';
 import { listProjects } from './projects.js';
 import { names } from './names.js';
 import { installRules, withImages } from './tasks.js';
@@ -88,12 +89,10 @@ export function intakeCatalogue(db, { member = null, agent = null, place = null 
   ].join('\n');
 }
 
-const REF = /\b([A-Z]{2,4}-\d+)\b/g;
-
 // The task this intake filed: a ref in the reply that was created after the ask started.
 export function findFiledRef(db, output, since) {
-  for (const m of String(output || '').matchAll(REF)) {
-    const t = getTask(db, m[1]);
+  for (const ref of maybeRefs(output)) {
+    const t = getTask(db, ref);
     if (t && t.created_at >= since - 1000) return t.ref;
   }
   return null;

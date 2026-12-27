@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { cutByStop, runSsh } from './bridge.js';
 import { allOwners, teamsOn } from './teams.js';
+import { folderRefs, isFolderOf } from './refs.js';
 
 // Files in tasks: detected in what the assistant wrote and what its tools returned,
 // fetched lazily from where the assistant runs (over SSH, or the local disk), cached
@@ -140,10 +141,7 @@ export function classifyUrl(url, title = '', label = '') {
 // A file in the task's own folder, named after its ref (~/.hermes/tmp/sys12/, sc-4/): a listing
 // of it is the task looking at its own work, so what it lists still shows.
 export function ownFolder(p, ref) {
-  const m = String(ref || '').match(/^([A-Za-z]+)-(\d+)$/);
-  if (!m) return false;
-  const re = new RegExp(`(?:^|[^a-z])${m[1]}[-_]?${m[2]}(?!\\d)`, 'i');
-  return String(p || '').split('/').slice(0, -1).some((d) => re.test(d));
+  return String(p || '').split('/').slice(0, -1).some((d) => isFolderOf(d, ref));
 }
 
 // Another task's scratch folder (~/.hermes/tmp/<ref>/, named after an existing task that isn't this
@@ -152,12 +150,8 @@ export function ownFolder(p, ref) {
 // them). Returns that task's id, or null. Only folders straight under a tmp folder, as refsIn().
 export function otherFolderTask(db, p, ref) {
   const own = String(ref || '').toUpperCase();
-  for (const m of String(p || '').matchAll(/\/tmp\/([A-Za-z][\w.-]{0,40})(?=\/)/g)) {
-    const words = m[1].split(/[-_.]/);
-    for (let i = 0; i < words.length; i++) {
-      const r = words[i].match(/^([a-z]{2,4})(\d{1,5})$/i) || (/^[a-z]{2,4}$/i.test(words[i]) && /^\d{1,5}$/.test(words[i + 1] || '') ? [null, words[i], words[i + 1]] : null);
-      if (!r) continue;
-      const other = `${r[1].toUpperCase()}-${Number(r[2])}`;
+  for (const m of String(p || '').matchAll(/\/tmp\/([A-Za-z0-9][\w.-]{0,40})(?=\/)/g)) {
+    for (const other of folderRefs(m[1])) {
       if (other === own) return null;
       const t = db.prepare('SELECT id FROM tasks WHERE ref = ? COLLATE NOCASE').get(other);
       if (t) return t.id;

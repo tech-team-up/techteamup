@@ -14,6 +14,7 @@ import { defaultBrand, getMeta, setMeta } from './db.js';
 import { otherProject } from './projects.js';
 import { isSelfAgent, selfAgent } from './self.js';
 import { appClock, zoned } from './clock.js';
+import { refPattern } from './refs.js';
 
 const DAY = 86400;
 // How far back runs become tasks on the first sync (the scheduler's outcome record covers about this).
@@ -44,7 +45,8 @@ const UK_CLOCK = zoned({ hour: '2-digit', minute: '2-digit' }, 'en-GB');
 const firstLine = (s) => String(s || '').split('\n').map((x) => x.trim()).find((x) => x && x !== '[SILENT]') || '';
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 // Reference-style refs in a routine's name (old naming) read as noise in a title.
-const plainName = (s) => String(s || '').replace(/\s*\(?\b[A-Z]{2,5}-\d{1,5}\b\)?/g, '').replace(/\s+/g, ' ').trim();
+const NAME_REF = refPattern((ref) => `\\s*\\(?\\b${ref}\\b\\)?`, 'g');
+export const plainName = (s) => String(s || '').replace(NAME_REF(), '').replace(/\s+/g, ' ').trim();
 
 export const RUN_KIND_LABEL = { running: 'Running', quiet: 'Nothing to report', reported: 'Reported', failed: 'Failed', script: 'Script ran', skipped: 'Nothing new', done: 'Finished' };
 

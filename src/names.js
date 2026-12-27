@@ -6,6 +6,7 @@
 // every /t/<ref>... request and the voice service's calls about a task); words not about one task use
 // names.agents: the one agent's name, or a word for them all.
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { refPattern } from './refs.js';
 
 const reads = { owner: () => '', assistant: () => '', several: () => false };
 const agentHere = new AsyncLocalStorage();
@@ -44,8 +45,9 @@ export function readNamesFrom({ owner, assistant, several } = {}) {
 
 // Task refs (SYS-12, SYS-12/1) are never shown: a known one reads as the task's title. One inside
 // an address (a link to /t/SYS-12, ?ref=SYS-12) is left alone, so the link still works.
+const REFS = refPattern((ref) => `(?<![/=#?&\\w-])(${ref})(?:/\\d+)?\\b`, 'g');
 export function refsToTitles(text, title) {
-  return String(text ?? '').replace(/(?<![/=#?&\w-])([A-Z]{2,5}-\d+)(?:\/\d+)?\b/g, (m, ref) => {
+  return String(text ?? '').replace(REFS(), (m, ref) => {
     const t = title(ref);
     return t ? `“${t}”` : m;
   });

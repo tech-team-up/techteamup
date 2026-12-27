@@ -18,6 +18,7 @@ import { claudeAccountId } from './runs.js';
 import { routineHref } from './links.js';
 import { isSelfAgent, selfAgent } from './self.js';
 import { zoned } from './clock.js';
+import { maybeRefs } from './refs.js';
 
 export const TOKEN_SCHEMA = `
 CREATE TABLE IF NOT EXISTS token_calls (
@@ -215,8 +216,8 @@ export function attributeSession(dbIn, id) {
   }
   // A run that names its task in its title ("Execute SC-79 lane ...") but was never attached.
   if (!taskId && !jobId && self.source !== 'telegram') {
-    const ref = String(self.title || '').match(/\b([A-Z]{2,5}-\d{1,5})\b/)?.[1];
-    if (ref) taskId = db.prepare('SELECT id FROM tasks WHERE ref = ?').get(ref)?.id || null;
+    const named = db.prepare('SELECT id FROM tasks WHERE ref = ?');
+    for (const ref of maybeRefs(self.title)) if ((taskId = named.get(ref)?.id || null)) break;
   }
   // A scheduled check attached to a task counts towards that task.
   if (jobId && !taskId) taskId = db.prepare("SELECT task_id FROM workers WHERE kind = 'cron_job' AND source_id = ? ORDER BY id DESC LIMIT 1").get(jobId)?.task_id || null;

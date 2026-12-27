@@ -6,6 +6,7 @@
 // working forever and redirect here.
 import crypto from 'node:crypto';
 import { zoned } from './clock.js';
+import { refPattern } from './refs.js';
 
 export const CODE_ALPHABET = '23456789abcdefghjkmnpqrstvwxyz';
 const CODE_RE = /^[2-9a-hjkmnp-tv-z]{6}$/i;
@@ -24,12 +25,12 @@ const pick = `substr('${CODE_ALPHABET}', (abs(random()) % 30) + 1, 1)`;
 export const RANDOM_CODE_SQL = Array(6).fill(pick).join(' || ');
 
 // Task refs in a name (SYS-49, (SC-15)) mean nothing to a person reading an address.
-const REFS = /\(?\b[A-Z]{2,6}-\d+\b\)?/g;
+const REFS = refPattern((ref) => `\\(?\\b${ref}\\b\\)?`, 'g');
 
 // The words: lower-case ASCII from the name, at most ~60 characters cut at a word break.
 export function slugify(text, max = 60) {
   const s = String(text || '')
-    .replace(REFS, ' ')
+    .replace(REFS(), ' ')
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
