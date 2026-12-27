@@ -186,7 +186,7 @@ class Kit(unittest.TestCase):
         (self.first / ".env").write_text("API_SERVER_KEY=0123456789abcdef0123\nTELEGRAM_BOT_TOKEN=t\nOPENAI_API_KEY=o\n")
 
     def test_a_copy_shares_what_makes_it_the_same_agent_and_leaves_the_chat_apps(self):
-        r = self.run_kit("add", "--port", "39652", "--hermes", "/x/hermes")
+        r = self.run_kit("add", "--port", "19652", "--hermes", "/x/hermes")
         self.assertEqual(r.returncode, 0, r.stderr)
         two = self.root / "2"
         for d in ("memories", "skills", "cron", "scripts"):
@@ -194,17 +194,17 @@ class Kit(unittest.TestCase):
         env = (two / ".env").read_text()
         self.assertNotIn("TELEGRAM", env)
         self.assertIn("OPENAI_API_KEY=o", env)
-        self.assertIn("API_SERVER_PORT=39652", env)
+        self.assertIn("API_SERVER_PORT=19652", env)
         self.assertEqual((two / ".env").stat().st_mode & 0o777, 0o600)
         self.assertIn(f"HERMES_COPIES={self.first}:{two}", (self.first / ".env").read_text())
         cfg = (two / "config.yaml").read_text()
         for line in ("provider: first_copy_schedules", "- mine", "- shared_history", "dispatch_in_gateway: false"):
             self.assertIn(line, cfg)
         self.assertNotIn("first_copy_schedules", (self.first / "config.yaml").read_text())
-        self.assertIn("in use", self.run_kit("add", "--port", "39652", "--hermes", "/x/hermes").stderr)
+        self.assertIn("in use", self.run_kit("add", "--port", "19652", "--hermes", "/x/hermes").stderr)
 
     def test_refresh_follows_the_first_copy_and_keeps_the_copys_own_settings(self):
-        self.run_kit("add", "--port", "39652", "--hermes", "/x/hermes")
+        self.run_kit("add", "--port", "19652", "--hermes", "/x/hermes")
         two = self.root / "2"
         (two / "copy.yaml").write_text("agent: {max_turns: 7}\n")
         (two / "SOUL.md").write_text("starter")  # Hermes' own, written when the first copy had none
@@ -218,7 +218,8 @@ class Kit(unittest.TestCase):
         self.assertEqual((two / "SOUL.md.own").read_text(), "starter")
 
     def add(self, *more):
-        r = self.run_kit("add", "--port", "39652", "--hermes", "/x/hermes", *more)
+        # Below 32768: Linux gives the ports above that to any outgoing connection, so one there is taken now and then.
+        r = self.run_kit("add", "--port", "19652", "--hermes", "/x/hermes", *more)
         self.assertEqual(r.returncode, 0, r.stderr)
         return self.root / "2"
 
@@ -247,6 +248,18 @@ class Kit(unittest.TestCase):
             f.write("API_SERVER_HOST=0.0.0.0\n")
         self.run_kit("refresh")
         self.assertIn("API_SERVER_HOST=0.0.0.0\n", (self.root / "2" / ".env").read_text())
+
+    def test_the_settings_file_is_read_as_hermes_reads_it(self):
+        two, was = self.add(), (self.first / ".env").read_text()
+        for lines, want in ((("API_SERVER_HOST=0.0.0.0", "API_SERVER_HOST=127.0.0.1"), "127.0.0.1"),  # Hermes takes the last one
+                            (("API_SERVER_HOST=0.0.0.0", "API_SERVER_HOST="), None),
+                            (("export API_SERVER_HOST=10.0.0.5",), "10.0.0.5"),
+                            (("API_SERVER_HOST=127.0.0.1  # this machine only",), "127.0.0.1"),
+                            (("API_SERVER_HOST='::1' # this machine only",), "::1")):
+            (self.first / ".env").write_text(was + "\n".join(lines) + "\n")
+            self.run_kit("refresh")
+            got = [ln for ln in (two / ".env").read_text().splitlines() if "API_SERVER_HOST" in ln]
+            self.assertEqual(got, [f"API_SERVER_HOST={want}"] if want else [], lines)
 
     def test_refresh_brings_the_first_copys_shared_history_up_to_date(self):
         self.add()
@@ -282,11 +295,11 @@ class Kit(unittest.TestCase):
         r = self.run_kit("add", "--name", "2", "--hermes", "/x/hermes")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Brought back", r.stdout)
-        self.assertIn("API_SERVER_PORT=39652", (two / ".env").read_text())
+        self.assertIn("API_SERVER_PORT=19652", (two / ".env").read_text())
         self.assertEqual((two / "state.db").read_text(), "conversations")
         self.assertEqual((two / "share.txt").read_text().split(), ["extra"])
         self.run_kit("remove", "--name", "2")
-        self.assertEqual(self.run_kit("add", "--name", "3", "--port", "39652", "--hermes", "/x/hermes").returncode, 0)  # its port is free
+        self.assertEqual(self.run_kit("add", "--name", "3", "--port", "19652", "--hermes", "/x/hermes").returncode, 0)  # its port is free
         self.assertIn("say which port", self.run_kit("add", "--hermes", "/x/hermes").stderr)
 
     def test_chat_apps_stay_with_the_first_copy_and_the_keys_left_out_are_named(self):
@@ -296,11 +309,11 @@ class Kit(unittest.TestCase):
             "mcp_servers: {slack: {command: x, env: {TOKEN: '${SLACK_BOT_TOKEN}'}}}\n")
         with open(self.first / ".env", "a") as f:
             f.write("SLACK_BOT_TOKEN=s\nSLACK_APP_TOKEN=a\nIRC_SERVER=i\nGOOGLE_CHAT_SERVICE_ACCOUNT_JSON=g\nSIMPLEX_WS_URL=w\nMSGRAPH_WEBHOOK_ENABLED=1\nGATEWAY_RELAY_URL=r\n")
-        r = self.run_kit("add", "--port", "39652", "--hermes", "/x/hermes")
+        r = self.run_kit("add", "--port", "19652", "--hermes", "/x/hermes")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("left with the first copy: TELEGRAM_BOT_TOKEN, SLACK_APP_TOKEN, IRC_SERVER, GOOGLE_CHAT_SERVICE_ACCOUNT_JSON, SIMPLEX_WS_URL, "
                       "MSGRAPH_WEBHOOK_ENABLED, GATEWAY_RELAY_URL\n", r.stdout)
-        self.assertIn("curl http://127.0.0.1:39652/health", r.stdout)
+        self.assertIn("curl http://127.0.0.1:19652/health", r.stdout)
         kit = load("kit", HERE / "hermes_copies.py")
         cfg = kit.Yaml().load((self.root / "2" / "config.yaml").read_text())
         on = {k for k, v in cfg["platforms"].items() if v.get("enabled") is not False}
@@ -316,7 +329,7 @@ class Kit(unittest.TestCase):
         h = self.tmp / "bin" / "hermes"
         h.write_text(f'#!/bin/bash\necho "$@ $HERMES_HOME $HERMES_RUNTIME_DIR" >> {self.tmp}/ran\n')
         h.chmod(0o755)
-        r = self.run_kit("add", "--port", "39652")
+        r = self.run_kit("add", "--port", "19652")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.tmp / "ran").read_text(), f"config path {self.root}/2 {self.first}/tools\n")
 
@@ -346,7 +359,7 @@ class Kit(unittest.TestCase):
         say = lambda at: [(app / n).write_text(f"#!/bin/sh\nexec {at}/python-3/bin/python3 -I -c 'x'\n") for n in ("hermes", "hermes-acp")]  # noqa: E731
         runs = lambda: {(app / n).read_text().split()[2] for n in ("hermes", "hermes-acp")}  # noqa: E731
         say(tools)
-        r = self.run_kit("add", "--port", "39652")
+        r = self.run_kit("add", "--port", "19652")
         self.assertEqual(r.returncode, 0, r.stderr)
         two, unit = self.root / "2", self.tmp / ".config/systemd/user/hermes-copy-2.service"
         self.assertFalse((two / "tools").exists() or (two / "installs").exists())
@@ -375,7 +388,7 @@ class Kit(unittest.TestCase):
         (self.tmp / "no").mkdir()
         (self.tmp / "no" / "yaml.py").write_text("raise ImportError")
         with mock.patch.dict(os.environ, {"PYTHONPATH": str(self.tmp / "no")}):
-            r = self.run_kit("add", "--port", "39652", "--hermes", "/x/hermes")
+            r = self.run_kit("add", "--port", "19652", "--hermes", "/x/hermes")
         self.assertIn("sudo apt install python3-yaml", r.stderr)
 
 
