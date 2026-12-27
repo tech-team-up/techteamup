@@ -30,7 +30,8 @@ URL="${TTU_URL:-}"
 REPO="${TTU_REPO:-https://github.com/tech-team-up/techteamup.git}"
 REF="${TTU_REF:-main}"
 SERVICE=1
-NODE_MAJOR=22
+NODE_MAJOR=26  # downloaded when this computer has none it can use
+NODE_MIN=24    # the oldest one already here that is accepted
 PORT_GIVEN="${TTU_PORT:+1}"
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
@@ -74,14 +75,14 @@ if [ -f "$ENV_FILE" ] && ! grep -qF "$MARK" "$ENV_FILE"; then
 fi
 
 # --- Node.js ---------------------------------------------------------------------------------------
-node_ok() { "$1" -e "process.exit(+process.versions.node.split('.')[0] >= $NODE_MAJOR ? 0 : 1)" 2>/dev/null; }
+node_ok() { "$1" -e "process.exit(+process.versions.node.split('.')[0] >= $NODE_MIN ? 0 : 1)" 2>/dev/null; }
 NODE=""
 if [ -x "$NODE_DIR/bin/node" ] && node_ok "$NODE_DIR/bin/node"; then NODE="$NODE_DIR/bin/node"
 elif command -v node >/dev/null && node_ok "$(command -v node)"; then NODE="$(command -v node)"
 fi
 if [ -z "$NODE" ]; then
-  case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) die "no Node.js $NODE_MAJOR+ here: install it, then run this again" ;; esac
-  case "$(uname -m)" in x86_64|amd64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) die "no Node.js $NODE_MAJOR+ for $(uname -m): install it, then run this again" ;; esac
+  case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) die "no Node.js $NODE_MIN+ here: install it, then run this again" ;; esac
+  case "$(uname -m)" in x86_64|amd64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) die "no Node.js $NODE_MIN+ for $(uname -m): install it, then run this again" ;; esac
   say "Downloading Node.js $NODE_MAJOR (only for TechTeamUp, in $NODE_DIR)"
   base="https://nodejs.org/dist/latest-v$NODE_MAJOR.x"
   tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
