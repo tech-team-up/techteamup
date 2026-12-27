@@ -80,20 +80,28 @@ NODE=""
 if [ -x "$NODE_DIR/bin/node" ] && node_ok "$NODE_DIR/bin/node"; then NODE="$NODE_DIR/bin/node"
 elif command -v node >/dev/null && node_ok "$(command -v node)"; then NODE="$(command -v node)"
 fi
-if [ -z "$NODE" ]; then
+# The system's package manager never updates a copy downloaded here, so each run brings it to the newest
+# release of its line. With nodejs.org out of reach, the copy already here stays.
+fetch_node() {
+  local base="https://nodejs.org/dist/latest-v$NODE_MAJOR.x" file
+  curl -fsSL --connect-timeout 15 "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt" || return 1
+  file="$(grep -oE "node-v[0-9.]+-$os-$arch\.tar\.gz" "$tmp/SHASUMS256.txt" | head -1)" || true
+  [ -n "$file" ] || { note "no Node.js download found for $os-$arch"; return 1; }
+  [ -n "$NODE" ] && [ "$file" = "node-$("$NODE" -v)-$os-$arch.tar.gz" ] && return 0
+  say "Downloading Node.js $NODE_MAJOR (only for TechTeamUp, in $NODE_DIR)"
+  curl -fsSL "$base/$file" -o "$tmp/$file" || return 1
+  (cd "$tmp" && grep " $file\$" SHASUMS256.txt | sha256sum -c --status) || die "the Node.js download did not match its checksum"
+  rm -rf "$NODE_DIR.new" && mkdir -p "$NODE_DIR.new" && tar -xzf "$tmp/$file" -C "$NODE_DIR.new" --strip-components=1 || return 1
+  rm -rf "$NODE_DIR" && mv "$NODE_DIR.new" "$NODE_DIR"
+}
+if [ -z "$NODE" ] || [ "$NODE" = "$NODE_DIR/bin/node" ]; then
   case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) die "no Node.js $NODE_MIN+ here: install it, then run this again" ;; esac
   case "$(uname -m)" in x86_64|amd64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) die "no Node.js $NODE_MIN+ for $(uname -m): install it, then run this again" ;; esac
-  say "Downloading Node.js $NODE_MAJOR (only for TechTeamUp, in $NODE_DIR)"
-  base="https://nodejs.org/dist/latest-v$NODE_MAJOR.x"
   tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-  curl -fsSL "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
-  file="$(grep -oE "node-v[0-9.]+-$os-$arch\.tar\.gz" "$tmp/SHASUMS256.txt" | head -1)"
-  [ -n "$file" ] || die "no Node.js download found for $os-$arch"
-  curl -fsSL "$base/$file" -o "$tmp/$file"
-  (cd "$tmp" && grep " $file\$" SHASUMS256.txt | sha256sum -c --status) || die "the Node.js download did not match its checksum"
-  rm -rf "$NODE_DIR" && mkdir -p "$NODE_DIR"
-  tar -xzf "$tmp/$file" -C "$NODE_DIR" --strip-components=1
-  NODE="$NODE_DIR/bin/node"
+  if fetch_node; then NODE="$NODE_DIR/bin/node"
+  elif [ -n "$NODE" ]; then note "Couldn't check for a newer Node.js, so this one stays"
+  else die "couldn't download Node.js (above): run this again, or install Node.js $NODE_MIN or newer first"
+  fi
 fi
 NODE_BIN="$(dirname "$NODE")"
 export PATH="$NODE_BIN:$PATH"
