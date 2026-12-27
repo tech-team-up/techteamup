@@ -4,7 +4,9 @@ Each copy of Hermes has its own home and session database. Hermes' own history s
 sibling copy did would look as if it never happened. After a search here, the same search is run on each sibling's
 database through Hermes' own read-only reader and the answers are joined.
 
-HERMES_COPIES in this copy's .env: the home folders of every copy, separated by ":" (this one's is skipped).
+HERMES_COPIES in this copy's .env: the home folders of every copy, separated by ":" (this one's is skipped). A home
+that isn't in that list gets nothing: `hermes profile create --clone` copies the line and this plugin to a profile that
+is no copy at all. Nothing is joined to a search that failed or was refused, nor to one Hermes limits to its sender.
 """
 from __future__ import annotations
 
@@ -34,12 +36,32 @@ def siblings() -> list[Path]:
                     raw = line.split("=", 1)[1].strip().strip("\"'")
         except OSError:
             return []
-    own, out = _own(), []
-    for part in raw.split(":"):
-        p = Path(part.strip()).expanduser() if part.strip() else None
-        if p and p.resolve() != own and p.resolve() not in out and (p / "state.db").is_file():
-            out.append(p.resolve())
-    return out
+    own = _own()
+    homes = list(dict.fromkeys(Path(p.strip()).expanduser().resolve() for p in raw.split(":") if p.strip()))
+    return [p for p in homes if p != own and (p / "state.db").is_file()] if own in homes else []
+
+
+def _limited(session_id: str) -> bool:
+    """Whether Hermes limits this turn's history to its sender (group_sessions.recall_scope: sender, in a group chat).
+    The other copies can't be held to that, so they are left out. Any doubt counts as limited."""
+    try:
+        from tools import session_search_tool as t
+        config = t._recall_config()
+        if not t._sender_recall_enabled(config):
+            return False
+        from persistence_assembly import open_persistence_reader
+        with open_persistence_reader(_own()) as reader:
+            reader.ready()
+            return t._sender_recall_scope(config, reader, session_id or None) is not None
+    except (AttributeError, ImportError):  # another Hermes version names these differently: its setting still says it
+        try:
+            from hermes_cli.config import load_config_readonly
+            return str((load_config_readonly().get("group_sessions") or {}).get("recall_scope") or "shared").strip().lower() != "shared"
+        except Exception:
+            return True
+    except Exception:
+        logger.info("shared_history: could not tell whether this turn is limited to its sender", exc_info=True)
+        return True
 
 
 def _ask(home: Path, args: dict) -> dict:
@@ -66,7 +88,7 @@ def _when(r: dict) -> float:
     return 0.0
 
 
-def merge(tool_name: str = "", args=None, result=None, **_):
+def merge(tool_name: str = "", args=None, result=None, session_id: str = "", **_):
     if tool_name not in TOOLS or not isinstance(result, str):
         return None
     args = args if isinstance(args, dict) else {}
@@ -80,8 +102,13 @@ def merge(tool_name: str = "", args=None, result=None, **_):
     if not homes or not isinstance(mine, dict):
         return None
     one = bool(args.get("session_id"))
-    if one and mine.get("success") is not False:
-        return None  # the conversation asked for is here
+    if one:  # only one that isn't here is looked for elsewhere
+        if mine.get("success") is not False or not str(mine.get("error") or "").startswith("session_id not found"):
+            return None
+    elif mine.get("success") is not True:
+        return None
+    if _limited(session_id):
+        return None
     lists, missed = [list(mine.get("results") or [])], []
     have = {r.get("session_id") for r in lists[0]}
     for home in homes:
@@ -92,7 +119,7 @@ def merge(tool_name: str = "", args=None, result=None, **_):
             missed.append(home.name)
             continue
         if one:
-            if got.get("success") is not False:
+            if got.get("success") is True:
                 return json.dumps(got, ensure_ascii=False)
             continue
         lists.append([r for r in got.get("results") or [] if r.get("session_id") not in have])
@@ -106,8 +133,6 @@ def merge(tool_name: str = "", args=None, result=None, **_):
     limit = args.get("limit")
     joined = joined[: int(limit) if isinstance(limit, int) and limit > 0 else (3 if args.get("query") else 10)]
     out = {**mine, "success": True, "results": joined, "count": len(joined)}
-    if joined:
-        out.pop("error", None)
     if missed:
         out["not_searched"] = f"{len(missed)} other copies of this agent could not be read just now"
     return json.dumps(out, ensure_ascii=False)

@@ -127,6 +127,11 @@ export function createAgentPool({ db, main, mainId, now = Date.now, log = consol
       db.prepare('INSERT OR IGNORE INTO agent_sessions (session_id, agent_id, since) VALUES (?, ?, 0)').run(sid, holderOf(sid));
     },
     forAgent: (agentId) => of(agentId),
+    // Where a conversation is: one agent, or one copy of it, that can't be reached holds up only its own.
+    placeOf(sessionId) {
+      const a = holderOf(sessionId);
+      return `${a} ${adapters.get(a)?.placeOf?.(sessionId) ?? ''}`;
+    },
     agentOfRun,
     // --- the core ---------------------------------------------------------------------------------
     // agent: which agent makes it (default the main agent). The same id on another agent hands the

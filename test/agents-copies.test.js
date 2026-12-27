@@ -186,3 +186,37 @@ test("each copy's report ends only its own helpers", () => {
   slots.helperBeat({ source: 'main#b', live: [] });
   assert.deepEqual(slots.helperList().map((x) => x.sessionId), ['help-a']);
 });
+
+test('one copy down: helpers on the others are still seen, and where a conversation is can be asked', async () => {
+  const net = servers(A, B);
+  const db = openDb(':memory:');
+  net.at(A).active = 5;
+  const h = agent(net, db, B);
+  await h.createSession('t', { id: 'ses-b' });
+  assert.deepEqual([h.placeOf('ses-b'), h.placeOf('ses-old')], [B, '']);
+  net.at(B).children = [{ id: 'child-101', parent_session_id: 'ses-b' }];
+  net.at(A).up = false;
+  assert.deepEqual((await h.children()).map((c) => c.id), ['child-101'], 'the first copy down does not hide the rest');
+  net.at(B).up = false;
+  await assert.rejects(h.children(), 'nobody answers: an outage');
+});
+
+test('taking out a copy that is still working is said first; the same change saved again goes through', async () => {
+  const net = servers(A, B, C);
+  const db = openDb(':memory:');
+  let at = 1_000_000;
+  const conns = createConnections({ db, box: createSecretBox(Buffer.alloc(32, 1)), log: quiet, fetchImpl: net.fetchImpl, now: () => at, services: [{ key: 'h', name: 'H', ...HERMES_CONNECTION }] });
+  await conns.connect('h', { url: A, key: 'k', copies: `${B} ${C}` });
+  net.at(B).active = 2;
+  await assert.rejects(conns.connect('h', { url: A, copies: C }), /still going on at http:\/\/b\.test:2 \(2\)/);
+  assert.equal(conns.config('h').copies, `${B} ${C}`, 'nothing kept yet');
+  at += 11 * 60_000;
+  await assert.rejects(conns.connect('h', { url: A, copies: C }), /still going on/, 'said again when it was a while ago');
+  await conns.connect('h', { url: A, copies: C });
+  assert.equal(conns.config('h').copies, C);
+  await conns.connect('h', { url: A, copies: '' }); // C has nothing going on
+  await conns.connect('h', { url: A, key: 'k', copies: B });
+  net.at(B).up = false;
+  await conns.connect('h', { url: A, copies: '' }); // down: nothing to wait for
+  assert.equal(conns.config('h').copies, '');
+});

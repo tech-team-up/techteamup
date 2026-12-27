@@ -322,3 +322,41 @@ test('sending a paused task for review lifts the pause so it shows in the review
   await tick(40);
   assert.ok(isPaused(getTask(db, 'SC-2')));
 });
+
+test("a pause while the task's agent can't be reached stops the turn once it answers, then stops the rest", async (t) => {
+  const { db, adapter, tasks } = withStops(setup());
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Build the thing', brief: 'Do it' });
+  const task = getTask(db, 'SC-1');
+  const stop = adapter.stopRun;
+  let tries = 0;
+  adapter.stopRun = async (id) => {
+    if (++tries < 4) throw Object.assign(new Error('fetch failed'), { unreachable: true, status: 599 });
+    return stop(id);
+  };
+  tasks.pause('SC-1');
+  await until(() => adapter.stops.includes('run_1'));
+  assert.equal(tries, 4);
+  await until(() => adapter.runs.length === 2);
+  assert.match(adapter.runs[1].input, /STOP ALL WORK/);
+  assert.deepEqual(kinds(db, task.id).map((k) => k.kind), ['start', 'pause']);
+});
+
+test('a stop still being asked for is dropped when the task is resumed', async (t) => {
+  const { db, adapter, tasks } = withStops(setup());
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Build the thing', brief: 'Do it' });
+  let tries = 0;
+  adapter.stopRun = async () => {
+    tries++;
+    throw Object.assign(new Error('fetch failed'), { unreachable: true, status: 599 });
+  };
+  tasks.pause('SC-1');
+  await until(() => tries >= 2);
+  await tasks.resumeTask('SC-1');
+  await tick(200);
+  const then = tries;
+  await tick(400);
+  assert.equal(tries, then);
+  assert.equal(kinds(db, getTask(db, 'SC-1').id)[0].status, 'running');
+});

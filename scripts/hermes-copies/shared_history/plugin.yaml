@@ -1,7 +1,7 @@
 name: shared_history
 label: One history across every copy of this agent
 kind: standalone
-version: 1.0.0
+version: 1.1.0
 manifest_version: 2
 author: TechTeamUp
 description: >

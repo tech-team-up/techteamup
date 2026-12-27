@@ -24,6 +24,14 @@ may, g._may = g._may, lambda s, n: None
 use = lambda sid: g._on_pre_tool_call(tool_name='mcp__web_browser__browser_click', args={}, session_id=sid) is None
 turns = [use('fin'), use('deep'), use('ops'), use('fin')]; g._browser['at'] -= 91
 out['one at a time'] = turns == [True, True, False, True] and use('ops') and not use('fin')
+import tempfile
+root = tempfile.mkdtemp(); homes = [os.path.join(root, n) for n in ('first', '2', 'profile')]
+def copy(home, sid):
+    os.environ.update(HERMES_COPIES=homes[0] + ':' + homes[1], HERMES_HOME=home); g._browser.update(who='', at=0.0); return use(sid)
+turns = [copy(homes[1], 'fin'), copy(homes[0], 'ops'), copy(homes[1], 'deep'), copy(homes[2], 'ops')]
+f = os.path.join(homes[0], 'state', 'ttu-browser-turn.json'); d = json.load(open(f)); d['at'] -= 91; json.dump(d, open(f, 'w'))
+out['one at a time across copies'] = turns == [True, False, True, True] and copy(homes[0], 'ops') and not copy(homes[1], 'fin')
+for k in ('HERMES_COPIES', 'HERMES_HOME'): del os.environ[k]
 g._may = may
 out['browser on'] = g._on_pre_tool_call(tool_name='browser_exec', args={}, session_id='fin') is None
 cfg.load_config_readonly = lambda: {'mcp_servers': {'techteamup': {'url': url}}, 'agent': {'disabled_toolsets': ['browser']}}
@@ -52,9 +60,9 @@ test('the Hermes team guard: only a clear yes from TechTeamUp lets an account be
   });
   t.after(() => s.close());
   const url = `http://127.0.0.1:${s.address().port}/mcp`;
-  assert.deepEqual(await run(url), { fin: true, helper: true, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': true, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'browser on': true, 'browser off': false });
+  assert.deepEqual(await run(url), { fin: true, helper: true, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': true, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'one at a time across copies': true, 'browser on': true, 'browser off': false });
   assert.deepEqual(asked[0], ['/api/agent/may', 'Bearer key']);
-  const shut = { fin: false, helper: false, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': false, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'browser on': false, 'browser off': false };
+  const shut = { fin: false, helper: false, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': false, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'one at a time across copies': true, 'browser on': false, 'browser off': false };
   for (const odd of ['', 'not json', '{"ok":"yes"}', '{"ok":1}', '[]']) {
     answer = () => odd;
     assert.deepEqual(await run(url), shut, `answer ${odd}`);

@@ -432,6 +432,8 @@ export function createConnections({ db, box, services = SERVICES, log = console,
   // (the test would hand it to whatever answers there), so a changed address needs it given again.
   // where: a field naming where keys go that isn't a web address (a mail server's host name).
   // A field holding several addresses (f.addresses splits it): one that was not there before.
+  const SURE_MS = 10 * 60_000;
+  const warned = new Map(); // key -> the change its admin was warned about
   const newAddress = (f, v, had) => f.addresses(v).some((u) => !f.addresses(had).includes(u));
   const isAddress = (f) => !f.secret && (f.where || /address$/i.test(f.label));
   function shape(def, input, before) {
@@ -520,6 +522,15 @@ export function createConnections({ db, box, services = SERVICES, log = console,
       const cfg = { ...shaped.settings, ...shaped.secrets };
       const test = def.test ? await runTest(def, cfg, ctx) : { ok: true, message: 'Saved.' };
       if (!test.ok) throw bad(test.message);
+      // Something the change would cut off: said once, and the same change saved again goes through.
+      const same = JSON.stringify(shaped.settings);
+      const sure = warned.get(key)?.same === same && now() - warned.get(key).at < SURE_MS;
+      const leaving = sure || !def.leaving || !config(key) ? '' : await def.leaving(cfg, config(key), { fetchImpl, ...ctx });
+      if (leaving) {
+        warned.set(key, { same, at: now() });
+        throw bad(leaving);
+      }
+      warned.delete(key);
       store(key, shaped, { by, how: 'page', test });
       log.log(`connection ${key} connected${by ? ` by person ${by}` : ''}: ${test.message}`);
       return test;

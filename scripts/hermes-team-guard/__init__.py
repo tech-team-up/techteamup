@@ -20,6 +20,7 @@ TechTeamUp's own tools pass: they check the run key themselves.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -50,7 +51,8 @@ BROWSER_OFF = "The browser is switched off here, as it could send things without
 NO_ANSWER = "TechTeamUp didn't answer whether this workspace may use that account, so nothing was done. Try again shortly, or tell the person."
 
 # One signed-in browser (an MCP server called "web-browser") serves every conversation, so they take turns: it is the
-# conversation's that used it last, until that one has left it alone this long.
+# conversation's that used it last, until that one has left it alone this long. Copies of one agent
+# (scripts/hermes-copies) are separate processes on that same browser, so they keep the turn in a file they share.
 BROWSER_SERVER = "web-browser"   # not "browser": switching that toolset off would switch this off too
 BROWSER_IDLE = 90
 _browser = {"who": "", "at": 0.0}
@@ -362,12 +364,39 @@ def _on_pre_llm_call(session_id: str = "", user_message: Any = None, is_first_tu
     return None
 
 
+def _first_copy() -> str:
+    """The home of the first copy when this agent runs as several and this is one of them, else ''."""
+    from hermes_cli.config import get_env_value  # noqa: PLC0415
+    homes = [os.path.realpath(p) for p in str(os.environ.get("HERMES_COPIES") or get_env_value("HERMES_COPIES") or "").split(":") if p.strip()]
+    own = os.path.realpath(os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes"))
+    return homes[0] if len(homes) > 1 and own in homes else ""
+
+
+@contextlib.contextmanager
+def _shared_turn(home: str):
+    """The turn as every copy sees it, held while it is read and changed."""
+    import fcntl  # noqa: PLC0415
+    os.makedirs(os.path.join(home, "state"), exist_ok=True)
+    with open(os.open(os.path.join(home, "state", "ttu-browser-turn.json"), os.O_RDWR | os.O_CREAT, 0o600), "r+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            turn = {"who": "", "at": 0.0, **json.loads(f.read() or "{}")}
+        except (ValueError, TypeError):
+            turn = {"who": "", "at": 0.0}
+        yield turn
+        f.seek(0)
+        f.truncate()
+        f.write(json.dumps(turn))
+        f.flush()
+
+
 def _browser_turn(session_id: str) -> Optional[str]:
-    who, now = _root(session_id), time.monotonic()
-    with _lock:
-        if _browser["who"] not in ("", who) and now - _browser["at"] < BROWSER_IDLE:
+    who, home = _root(session_id), _first_copy()
+    now = time.time() if home else time.monotonic()  # a clock every process shares
+    with _lock, _shared_turn(home) if home else contextlib.nullcontext(_browser) as turn:
+        if turn["who"] not in ("", who) and abs(now - turn["at"]) < BROWSER_IDLE:
             return "Another task is using the browser. Nothing was done. Carry on with something else and try again in a couple of minutes."
-        _browser.update(who=who, at=now)
+        turn.update(who=who, at=now)
     return None
 
 
