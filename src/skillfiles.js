@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { dropFile } from './drop.js';
 import { canSee, person } from './people.js';
 import { listSkills, saveSkill, skillPlace } from './teamuse.js';
 import { getTaskById } from './db.js';
@@ -40,10 +41,10 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
   const ofSkill = (brandId, name) => db.prepare('SELECT * FROM team_skill_files WHERE brand_id = ? AND skill = ? ORDER BY name').all(brandId, name);
   const ofDraft = (id) => db.prepare('SELECT * FROM team_skill_files WHERE draft_id = ? ORDER BY name').all(id);
   // The file as it was when it was proposed, or null: one changed on the disk since is never handed out.
+  const asProposed = (f, b) => (crypto.createHash('sha256').update(b).digest('hex') === f.sha ? b : null);
   const read = (f) => {
     try {
-      const b = fs.readFileSync(at(f.id));
-      return crypto.createHash('sha256').update(b).digest('hex') === f.sha ? b : null;
+      return asProposed(f, fs.readFileSync(at(f.id)));
     } catch {
       return null;
     }
@@ -51,14 +52,15 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
   const drop = (rows) => {
     for (const f of rows) {
       db.prepare('DELETE FROM team_skill_files WHERE id = ?').run(f.id);
-      fs.rmSync(at(f.id), { force: true });
+      dropFile(at(f.id));
     }
   };
   // What the agent calls. Words alone save as before; with files, or for a skill that has some, a person looks first.
-  function save(who, a) {
+  async function save(who, a) {
     const ids = [...new Set((a.files || []).map((x) => String(x).split('?')[0].split('/').pop()))];
     const place = skillPlace(db, who, a, true);
-    const old = db.prepare('SELECT id FROM team_skill_drafts WHERE brand_id = ? AND name = ? AND ended_at IS NULL').all(place.id, place.name);
+    const open = () => db.prepare('SELECT id FROM team_skill_drafts WHERE brand_id = ? AND name = ? AND ended_at IS NULL').all(place.id, place.name);
+    let old = open();
     // Its files: those of a version still waiting to be checked (else words sent alone would pass it by), or the saved ones.
     const has = old.length ? old.flatMap((o) => ofDraft(o.id)) : ofSkill(place.id, place.name);
     if (!ids.length && !has.length) return saveSkill(db, who, a);
@@ -69,16 +71,23 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
     if (new Set(rows.map((f) => f.name.toLowerCase())).size !== rows.length) throw bad('Two files have the same name.');
     if (rows.some((f) => f.size > SKILL_FILE_MAX)) throw bad('A skill\u2019s file is 10 MB at most.');
     // Read now: what the person checks is what is kept, whatever happens to the task's own file.
-    const parts = ids.length ? rows.map((f) => ({ name: f.name, b: fs.readFileSync(f.cached || f.path) })) : has.map((f) => ({ name: f.name, b: read(f) }));
+    const parts = await Promise.all(ids.length ? rows.map(async (f) => ({ name: f.name, b: await fs.promises.readFile(f.cached || f.path) })) : has.map(async (f) => ({ name: f.name, b: await fs.promises.readFile(at(f.id)).then((b) => asProposed(f, b), () => null) })));
     if (parts.some((p) => !p.b)) throw bad('One of its files could not be read.');
     const made = parts.map((p) => ({ ...p, id: `sk${crypto.randomBytes(9).toString('hex')}`, sha: crypto.createHash('sha256').update(p.b).digest('hex') }));
-    for (const p of made) fs.writeFileSync(at(p.id), p.b, { mode: 0o600 });
-    const id = db.transaction(() => {
-      for (const o of old) db.prepare('UPDATE team_skill_drafts SET ended_at = ? WHERE id = ?').run(now(), o.id);
-      const n = Number(db.prepare('INSERT INTO team_skill_drafts (brand_id, task_id, name, about, body, asked_at) VALUES (?, ?, ?, ?, ?, ?)').run(place.id, who.at, place.name, place.about, place.body, now()).lastInsertRowid);
-      for (const p of made) db.prepare('INSERT INTO team_skill_files (id, brand_id, draft_id, name, size, sha) VALUES (?, ?, ?, ?, ?, ?)').run(p.id, place.id, n, p.name, p.b.length, p.sha);
-      return n;
-    })();
+    let id;
+    try {
+      for (const p of made) await fs.promises.writeFile(at(p.id), p.b, { mode: 0o600 });
+      id = db.transaction(() => {
+        old = open(); // as it is now the files are written: another may have been proposed meanwhile
+        for (const o of old) db.prepare('UPDATE team_skill_drafts SET ended_at = ? WHERE id = ?').run(now(), o.id);
+        const n = Number(db.prepare('INSERT INTO team_skill_drafts (brand_id, task_id, name, about, body, asked_at) VALUES (?, ?, ?, ?, ?, ?)').run(place.id, who.at, place.name, place.about, place.body, now()).lastInsertRowid);
+        for (const p of made) db.prepare('INSERT INTO team_skill_files (id, brand_id, draft_id, name, size, sha) VALUES (?, ?, ?, ?, ?, ?)').run(p.id, place.id, n, p.name, p.b.length, p.sha);
+        return n;
+      })();
+    } catch (e) {
+      for (const p of made) dropFile(at(p.id));
+      throw e;
+    }
     for (const o of old) drop(ofDraft(o.id));
     return { draft: id, taskId: who.at, name: place.name, waiting: true };
   }

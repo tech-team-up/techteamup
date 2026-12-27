@@ -748,9 +748,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     // How a team does its work (teamuse.js). Read with the run's reach, saved to its task's own team.
     const as = (extra) => ({ uid: extra?.scope?.userId ?? null, at: extra?.scope ? runAt(extra.scope) : null, agent: extra?.agent || null });
     // A no is an answer here too, never an error (see said above).
-    const asked = (fn) => (a, extra) => {
+    const asked = (fn) => async (a, extra) => {
       try {
-        return fn(a, as(extra));
+        return await fn(a, as(extra));
       } catch (e) {
         if (e.status) return { refused: e.message };
         throw e;
@@ -771,12 +771,12 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     server.registerTool('team_skill_save', {
       description: "Save how a job is done as a skill of this task's own workspace, or change one (same name; what it said before is kept). Use this, not your own skill files, for anything the people here would want done the same way next time. Everyone in the workspace can read it, so it can't be saved from a private task. Write steps that hold next time, never this job's own names, figures or passwords.",
       inputSchema: { name: z.string().describe(`${SKILL_NAME_MAX} characters at most`), about: z.string().describe(`One line on when to use it, ${SKILL_ABOUT_MAX} characters at most`), body: z.string().describe('The steps'), team: z.string().optional().describe('Only for work with no run key: the workspace it is for'), files: z.array(z.string()).optional().describe('Files the job needs each time (a template, a script, a layout): their ids, already on this task. Left out for a skill that has files, they stay') },
-    }, wrap('team_skill_save', asked((a, who) => {
+    }, wrap('team_skill_save', asked(async (a, who) => {
       if (!skillFiles) {
         if (a.files?.length) return { refused: 'Skills can\'t carry files here.' };
         return saveSkill(db, who, a);
       }
-      const r = skillFiles.save(who, a);
+      const r = await skillFiles.save(who, a);
       if (!r.waiting) return r;
       const t = getTaskById(db, r.taskId);
       if (['working', 'needs_you'].includes(t.status)) tasks.update(t.ref, { status: 'needs_you', needs: `Check the skill "${r.name}" and its files`, context: 'Press Check it on this task to read the steps and open each file. Nothing is saved until you say so.', system: true });

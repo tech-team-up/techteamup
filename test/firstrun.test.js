@@ -66,6 +66,7 @@ test('the setup code: made while there is no owner, kept across restarts, gone o
   assert.equal(codeOk(code, null), false);
   await setOwner(db, 'alex@example.com', PW);
   assert.equal(setupCode(db, { dir }), null);
+  for (let i = 0; i < 100 && fs.existsSync(path.join(dir, 'setup-code')); i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal(fs.existsSync(path.join(dir, 'setup-code')), false);
   fs.rmSync(dir, { recursive: true });
 });
@@ -173,6 +174,7 @@ test('a new install: the first page is the setup, and only its one-time code can
   assert.equal(ownerName(s.db), 'Alex');
   assert.equal(names.baseUrl, 'http://10.0.0.5:3140', 'the address is used at once');
   assert.equal(getMeta(s.db, 'base_url'), 'http://10.0.0.5:3140');
+  for (let i = 0; i < 100 && fs.existsSync(path.join(s.dir, 'setup-code')); i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal(fs.existsSync(path.join(s.dir, 'setup-code')), false, 'the code is used up');
   await s.post('/setup', { ...fields, email: 'eve@example.com' });
   assert.equal(s.db.prepare('SELECT COUNT(*) n FROM users').get().n, 1, 'a second form cannot make or replace the owner');

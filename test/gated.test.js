@@ -312,30 +312,36 @@ test('the copy of the record keeps its order, and catches up after a write that 
   const ids = () => fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l).id);
   const all = () => db.prepare('SELECT id FROM gated_log ORDER BY id').all().map((r) => r.id);
   // Lines written while nothing was copying are there after a start.
-  recordFile(db, file)();
+  await recordFile(db, file)();
   assert.deepEqual(ids(), all());
-  const again = createGate({ ...opts, ship: recordFile(db, file) });
+  const copy = recordFile(db, file);
+  let going;
+  const again = createGate({ ...opts, ship: (row) => (going = copy(row)) });
+  const copied = async () => {
+    await new Promise(setImmediate);
+    await going.catch(() => {});
+  };
   const more = (n) => again.request({ taskId: n, system: 'Books', action: 'pay', details: { invoice: `N-${n}`, amount: 1, account: 'x' } });
   for (let n = 1; n <= 20; n++) more(n);
-  await new Promise(setImmediate);
+  await copied();
   assert.deepEqual(ids(), all());
   // The folder is gone for one line, then back: the next line brings the missed one with it, in order.
   fs.renameSync(dir, `${dir}-away`);
   more(21);
-  await new Promise(setImmediate);
+  await copied();
   fs.renameSync(`${dir}-away`, dir);
   more(22);
-  await new Promise(setImmediate);
+  await copied();
   assert.deepEqual(ids(), all());
   // Cut off part way through a line: the half line goes and the whole one is written.
   fs.appendFileSync(file, '{"id":99,"at"');
-  recordFile(db, file)();
+  await recordFile(db, file)();
   assert.deepEqual(ids(), all());
   // A record that isn't this one is never tidied away: the new line goes on the end, and the check shows the break.
   fs.appendFileSync(file, `${JSON.stringify({ id: 500, at: 1, what: '{}', prev: 'x', seal: 'y' })}\n`);
   const odd = recordFile(db, file);
   ask({ invoice: 'LAST' });
-  odd(db.prepare('SELECT * FROM gated_log ORDER BY id DESC LIMIT 1').get());
+  await odd(db.prepare('SELECT * FROM gated_log ORDER BY id DESC LIMIT 1').get());
   assert.deepEqual(ids().slice(-2), [500, all().at(-1)]);
 });
 

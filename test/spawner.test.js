@@ -114,6 +114,7 @@ test('no app module starts processes straight from the app', () => {
   const allowed = new Map([
     ['spawner.js', 'starts the helper, and the direct fallback'],
     ['spawnerchild.js', 'the helper itself'],
+    ['walsync.js', 'the process that keeps the database safe on disk, once at start-up'],
     ['server.js', 'git rev-parse once at start-up'],
     ['db.js', 'chattr once when the database is opened'],
     ['cachedreads.js', 'compiles the read cache extension once at start-up'],

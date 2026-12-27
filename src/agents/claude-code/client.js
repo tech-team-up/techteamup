@@ -209,9 +209,13 @@ export function createClaudeCode({ sdk, folder, token = '', mode = 'edits', mode
   let connected = !!folder;
 
   const dir = () => {
-    const d = settings.folder;
-    if (!d) throw Object.assign(new Error('No agent connected yet: connect it in Admin settings > Agents.'), { unreachable: true, notConnected: true });
-    fs.mkdirSync(d, { recursive: true });
+    if (!settings.folder) throw Object.assign(new Error('No agent connected yet: connect it in Admin settings > Agents.'), { unreachable: true, notConnected: true });
+    return settings.folder;
+  };
+  // The folder, there to work in. Reading a conversation doesn't need it.
+  const workDir = async () => {
+    const d = dir();
+    await fs.promises.mkdir(d, { recursive: true });
     return d;
   };
   const loadSdk = async () => (typeof sdk === 'function' ? sdk() : sdk);
@@ -269,7 +273,7 @@ export function createClaudeCode({ sdk, folder, token = '', mode = 'edits', mode
     // The app on this machine (localUrl): Claude Code runs here, beside it.
     const mcpUrl = mcp?.()?.localUrl || mcp?.()?.url;
     const options = {
-      cwd: dir(),
+      cwd: await workDir(),
       ...(resume ? { resume: run.uuid } : { sessionId: run.uuid, ...(titles.get(run.uuid) ? { title: titles.get(run.uuid) } : {}) }),
       // TechTeamUp's rules for this run, added to Claude Code's own system prompt.
       // Not recorded once for the whole conversation (snapshot), so each run's rules are the ones used.
@@ -403,7 +407,7 @@ export function createClaudeCode({ sdk, folder, token = '', mode = 'edits', mode
 
     async startRun({ input, sessionId, instructions = '', idempotencyKey = null, priority = 'work', signal = null, onWait = null, onSend = null, urgent = null, scope = null }) {
       if (!sessionId) throw Object.assign(new Error('startRun needs a sessionId'), { status: 400 });
-      dir();
+      await workDir();
       if (idempotencyKey && byKey.has(idempotencyKey)) return byKey.get(idempotencyKey);
       const api = await loadSdk();
       let told = false;
@@ -535,12 +539,13 @@ export function createClaudeCode({ sdk, folder, token = '', mode = 'edits', mode
     // step labels. Background work, so it never holds up the owner's turns.
     async complete(system, user) {
       const api = await loadSdk();
+      const cwd = await workDir();
       return gate.run('background', () => {
         if (liveCount() >= maxRuns) throw Object.assign(new Error(`Claude Code already has ${maxRuns} runs going`), { status: 429 });
-        return oneOff(api, { system, user, model: labelModel, cwd: dir() });
+        return oneOff(api, { system, user, model: labelModel, cwd });
       });
     },
-    oneOff: async (o) => oneOff(await loadSdk(), { cwd: dir(), ...o }),
+    oneOff: async (o) => oneOff(await loadSdk(), { cwd: await workDir(), ...o }),
   };
 
   async function oneOff(api, { system, user, model: m, cwd, timeoutMs = 120_000 }) {

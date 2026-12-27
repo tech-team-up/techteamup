@@ -6,7 +6,7 @@
 // WAL worker keeps the durable copy.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,6 +19,7 @@ import { prepareRamDb, leaveRamDb, durablePathOf } from '../src/ramdb.js';
 const quiet = { log() {}, error() {} };
 const shm = fs.existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir();
 const fixture = new URL('./fixtures/walsync-commits.js', import.meta.url).pathname;
+const slow = new URL('./fixtures/walsync-slowdisk.js', import.meta.url).pathname;
 const hasStrace = (() => {
   try {
     execFileSync('strace', ['-V'], { stdio: 'ignore' });
@@ -221,7 +222,11 @@ test('a worker that stops is started again and makes the durable copy afresh', a
     const model = new Map();
     writeSome({ db, model, rand: rng(3), n: 50 });
     await sync.stats();
-    await sync.worker().terminate();
+    const worker = sync.worker();
+    const gone = new Promise((r) => worker.once('exit', r));
+    worker.ref();
+    worker.kill('SIGKILL');
+    await gone;
     // Written while no worker runs: on disk once the new one has made its copy.
     writeSome({ db, model, rand: rng(4), n: 50 });
     assert.equal(db.pragma('wal_autocheckpoint', { simple: true }), 0, 'the app connection still never checkpoints');
@@ -236,6 +241,102 @@ test('a worker that stops is started again and makes the durable copy afresh', a
   } finally {
     await sync.stop();
     db.close();
+    t.done();
+  }
+});
+
+// SQLite takes one lock for the whole process while it makes or removes a database's -shm file. The durable
+// copy was opened inside the app, so when the busy disk held that open for 1.5 s, the app's next write to
+// its own database, in memory, waited for the lock as long.
+test('a disk that holds the durable copy up never holds the app up', { skip: !hasStrace && 'strace not installed' }, () => {
+  const t = dirs();
+  const delay = 1500;
+  try {
+    const shmFile = `${durablePathOf(path.join(fs.realpathSync(t.dir), 'app.db'))}-shm`;
+    const out = spawnSync('strace', ['-f', '-qq', '--seccomp-bpf', '-o', path.join(t.dir, 'trace.txt'), '-P', shmFile, '-e', 'trace=openat', '-e', `inject=openat:delay_enter=${delay * 1000}`, process.execPath, slow, path.join(fs.realpathSync(t.dir), 'app.db'), t.ram, '4'], { encoding: 'utf8', timeout: 90_000 });
+    assert.equal(out.status, 0, out.stderr);
+    const r = JSON.parse(out.stdout.trim().split('\n').pop());
+    assert.ok(r.generations >= 3, `the live WAL started again ${r.generations} times`);
+    assert.ok(fs.readFileSync(path.join(t.dir, 'trace.txt'), 'utf8').includes('DELAYED'), 'the disk was slow for the durable copy');
+    assert.ok(r.worst < delay / 2, `a commit waited ${r.worst} ms while the durable copy waited for its disk`);
+  } finally {
+    t.done();
+  }
+});
+
+test('another program opening the durable copy never costs it a commit', async () => {
+  const t = dirs();
+  const { durable } = prepareRamDb({ dbPath: t.dbPath, ramDir: t.ram, log: quiet });
+  const db = openDb(t.dbPath);
+  const sync = createWalSync({ db, durable, syncMs: 3_600_000, checkpointPages: 40, log: quiet });
+  const model = new Map();
+  const rand = rng(11);
+  let n = 0;
+  const round = async (what) => {
+    writeSome({ db, model, rand, n: 25 });
+    await sync.stats();
+    await sync.stats(); // a copy made afresh is made on the pass after
+    assert.deepEqual(durableRows(durable, path.join(t.dir, `copy-${n++}`)), model, what);
+  };
+  try {
+    db.exec('CREATE TABLE r (id INTEGER PRIMARY KEY, v BLOB)');
+    for (let k = 0; k < 3; k++) await round('nobody else has it open');
+    // Closing as its last user, SQLite removes the WAL file.
+    const brief = new Database(durable);
+    brief.prepare('SELECT COUNT(*) FROM r').get();
+    brief.close();
+    for (let k = 0; k < 6; k++) await round('after a program opened and closed it');
+    // Left open: what that program knows of the WAL is out of date by the time it is folded in.
+    const open = new Database(durable);
+    open.prepare('SELECT COUNT(*) FROM r').get();
+    for (let k = 0; k < 12; k++) await round('while a program has it open');
+    open.close();
+    for (let k = 0; k < 6; k++) await round('after that program closed it');
+  } finally {
+    await sync.stop();
+    db.close();
+    t.done();
+  }
+});
+
+test('the app killed outright, the durable copy is finished and nothing is left running', async () => {
+  const t = dirs();
+  try {
+    const app = spawn(process.execPath, ['--input-type=module', '-e', `
+      import { openDb } from ${JSON.stringify(new URL('../src/db.js', import.meta.url).href)};
+      import { prepareRamDb } from ${JSON.stringify(new URL('../src/ramdb.js', import.meta.url).href)};
+      import { createWalSync } from ${JSON.stringify(new URL('../src/walsync.js', import.meta.url).href)};
+      const { durable } = prepareRamDb({ dbPath: ${JSON.stringify(t.dbPath)}, ramDir: ${JSON.stringify(t.ram)}, log: {} });
+      const db = openDb(${JSON.stringify(t.dbPath)});
+      const sync = createWalSync({ db, durable, syncMs: 3_600_000 });
+      db.exec('CREATE TABLE r (id INTEGER PRIMARY KEY, v BLOB)');
+      await sync.stats();
+      // A service manager signals every process of the service at once: the copy is only done when the app says so.
+      process.kill(sync.worker().pid, 'SIGTERM');
+      await new Promise((r) => setTimeout(r, 200));
+      const again = await sync.stats();
+      db.prepare('INSERT INTO r VALUES (1, ?)').run(Buffer.from('last words'));
+      console.log(JSON.stringify({ pid: sync.worker().pid, durable, kept: again?.rebuilds === 1 }));
+      setInterval(() => {}, 1000);
+    `], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const line = await new Promise((r, no) => {
+      app.stdout.once('data', (d) => r(JSON.parse(String(d))));
+      app.once('exit', () => no(new Error('the app stopped by itself')));
+    });
+    assert.ok(line.kept, 'the signal did not end the copying');
+    app.kill('SIGKILL');
+    const running = () => {
+      try {
+        process.kill(line.pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 200 && running(); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(running(), false, 'the copying process ended with the app');
+    assert.deepEqual(durableRows(line.durable, path.join(t.dir, 'copy')), new Map([[1, hash(Buffer.from('last words'))]]));
+  } finally {
     t.done();
   }
 });

@@ -1,6 +1,6 @@
 // Deleting tasks for good (30 days after a person deleted them, manage.js): the row, everything that
 // hangs off it, and the files sent on it. The assistant's own chat with it stays on the assistant's side.
-import fs from 'node:fs';
+import { dropFile } from './drop.js';
 
 export function deleteForGood(db, ids, log = console) {
   if (!ids.length) return 0;
@@ -29,7 +29,7 @@ export function deleteForGood(db, ids, log = console) {
         db.prepare("DELETE FROM person_set WHERE kind = 'task' AND item_id = ?").run(id);
         wipe('tasks', 'id', [id]);
       })();
-      for (const f of files) fs.rmSync(f, { force: true });
+      for (const f of files) dropFile(f, log);
       gone++;
     } catch (e) {
       log.error(`deleting task ${id} for good: ${e.message}`);
