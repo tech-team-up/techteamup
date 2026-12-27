@@ -3,8 +3,9 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/tech-team-up/techteamup/main/scripts/install.sh | bash
 #
-# Run it again at any time to update: your settings and data are kept. Nothing needs root: Node.js
-# is downloaded into the install's own folder when the system's is missing or older than 24.
+# Run it again at any time to update: your settings and data are kept, and the voice services you
+# set up are updated with it. Nothing needs root: Node.js is downloaded into the install's own folder
+# when the system's is missing or older than 24.
 #
 # Options (flags, or the TTU_* variables of the same name):
 #   --name NAME      a name for this install (default techteamup): its folder, config and service
@@ -47,7 +48,7 @@ while [ $# -gt 0 ]; do
     --repo) REPO="${2:?--repo needs a value}"; shift 2 ;;
     --ref) REF="${2:?--ref needs a value}"; shift 2 ;;
     --no-service) SERVICE=0; shift ;;
-    -h|--help) sed -n '2,22p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (try --help)" ;;
   esac
 done
@@ -112,6 +113,16 @@ mkdir -p "$HOME_DIR" "$DATA_DIR" "$CONF_DIR"
 # Only this user can read the install: its database, keys and settings.
 chmod 700 "$HOME_DIR" "$DATA_DIR" "$CONF_DIR"
 UPDATE=0
+# A fresh copy of the code takes the old one's place. What setup.sh installed for the optional voice
+# services is in that folder and isn't part of the code, so it moves across: it takes minutes and
+# gigabytes to make again, and without it a running service can't start.
+swap_code() {
+  local p
+  for p in voice/.venv voice/.venv-pocket voice/models transcribe/.venv transcribe/models; do
+    if [ -d "$APP_DIR/$p" ] && [ ! -e "$APP_DIR.new/$p" ]; then mkdir -p "$APP_DIR.new/${p%/*}" && mv "$APP_DIR/$p" "$APP_DIR.new/$p"; fi
+  done
+  rm -rf "$APP_DIR" && mv "$APP_DIR.new" "$APP_DIR"
+}
 if [ -d "$APP_DIR/.git" ]; then
   UPDATE=1
   say "Updating TechTeamUp in $APP_DIR"
@@ -120,15 +131,17 @@ if [ -d "$APP_DIR/.git" ]; then
   git -C "$APP_DIR" reset --quiet --hard FETCH_HEAD
 elif command -v git >/dev/null; then
   say "Downloading TechTeamUp into $APP_DIR"
-  rm -rf "$APP_DIR"
-  git clone --quiet --depth 1 --branch "$REF" "$REPO" "$APP_DIR"
+  if [ -d "$APP_DIR" ]; then UPDATE=1; fi  # installed when this machine had no git
+  rm -rf "$APP_DIR.new"
+  git clone --quiet --depth 1 --branch "$REF" "$REPO" "$APP_DIR.new"
+  swap_code
 else
   [[ "$REPO" =~ ^https://github\.com/([^/]+)/([^/.]+)(\.git)?$ ]] || die "git is needed to download from $REPO"
   say "Downloading TechTeamUp into $APP_DIR (no git here: updates will download it again)"
   rm -rf "$APP_DIR.new" && mkdir -p "$APP_DIR.new"
   curl -fsSL "https://codeload.github.com/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/tar.gz/$REF" | tar -xz -C "$APP_DIR.new" --strip-components=1
-  [ -d "$APP_DIR" ] && UPDATE=1
-  rm -rf "$APP_DIR" && mv "$APP_DIR.new" "$APP_DIR"
+  if [ -d "$APP_DIR" ]; then UPDATE=1; fi
+  swap_code
 fi
 VERSION="$(git -C "$APP_DIR" rev-parse --short HEAD 2>/dev/null || echo "$REF")"
 
@@ -171,6 +184,38 @@ chmod 600 "$ENV_FILE"
 
 # --- The service ------------------------------------------------------------------------------------
 health() { curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; }
+# The optional voice services (voice/, transcribe/) run beside the app from its folder, each as a service
+# of its own once its setup.sh --service has run. An update changes their code too, so each one that is
+# switched on is restarted, after setting it up again when what it installs has changed (or was never
+# noted). One that can't be updated keeps running as it was and never stops the app's own update.
+update_extra() {
+  local kind="$1" what="$2" unit="$NAME-$1.service" dir="$APP_DIR/$1" want k v
+  systemctl --user is-enabled --quiet "$unit" 2>/dev/null || return 0
+  # Only the one that runs from this install's folder (a unit of your own may run another checkout's).
+  [ "$(systemctl --user show -p WorkingDirectory --value "$unit")" = "$dir" ] || return 0
+  want="$({ cat "$dir"/setup.sh "$dir"/requirements*.txt "$dir"/*.pins "$dir"/models.sha256 2>/dev/null || true; } | sha256sum)"
+  if [ "$(cat "$dir/.venv/.set-up" 2>/dev/null || true)" != "$want" ]; then
+    say "Updating $what (it can take a few minutes)"
+    if ! (
+      # The model named in its settings, and the build it has now (GPU or not), stay as they are.
+      for k in WHISPER_MODEL VOICE_STT_MODEL; do
+        v="$(sed -n "s/^$k=//p" "$CONF_DIR/$kind.env" 2>/dev/null | tail -1 | tr -d "\"'")"
+        [ -z "$v" ] || export "$k=$v"
+      done
+      if [ -z "${VOICE_GPU:-}" ] && [ -x "$dir/.venv/bin/python" ]; then
+        VOICE_GPU=0
+        for v in "$dir"/.venv/lib/python3*/site-packages/onnxruntime_gpu-*; do if [ -e "$v" ]; then VOICE_GPU=1; fi; done
+        export VOICE_GPU
+      fi
+      bash "$dir/setup.sh" >/dev/null </dev/null
+    ); then
+      note "$what couldn't be updated (above), so it runs as it was. Try again with: TTU_NAME=$NAME $dir/setup.sh --service"
+      return 0
+    fi
+    printf '%s' "$want" > "$dir/.venv/.set-up"
+  fi
+  systemctl --user restart "$unit" && note "$what: restarted on the new version" || note "$what didn't restart: journalctl --user -u $unit"
+}
 START_CMD="cd '$APP_DIR' && set -a && . '$ENV_FILE' && set +a && '$NODE' src/server.js"
 if [ "$SERVICE" = 1 ] && command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
   if [ "$UPDATE" = 0 ] && health; then die "something already answers on port $PORT: pick another with --port"; fi
@@ -246,6 +291,7 @@ EOF
   fi
   for _ in $(seq 1 60); do health && break; sleep 1; done
   health || { journalctl --user -u "$NAME" -n 30 --no-pager 2>/dev/null || true; die "it did not start (the log is above)"; }
+  if [ "$UPDATE" = 1 ]; then update_extra voice "Voice calls"; update_extra transcribe "Typing up voice notes"; fi
   LOGS="journalctl --user -u $NAME -f"
   # earlyoom ignores the memory floor and kills by size, so the app (often the biggest program) goes first
   # unless it is on its avoid list. Only root can change that list (docs/internals.md, Host settings).

@@ -52,8 +52,9 @@ export function refPattern(build, flags = '') {
 }
 
 // Every piece of the text that could be a ref, in order, for a caller that looks each one up.
-const ANY_IN_TEXT = new RegExp(`\\b${ANY}\\b`, 'g');
-export const maybeRefs = (text) => [...new Set(String(text ?? '').match(ANY_IN_TEXT) || [])];
+// This install's own keys too: one from its seed file (BAKERY) can be longer than any the app makes.
+const anyInText = refPattern((ref) => `\\b(?:${ANY}|${ref})\\b`, 'g');
+export const maybeRefs = (text) => [...new Set(String(text ?? '').match(anyInText()) || [])];
 
 // Any ref in an error's words, of a workspace here or not (errors.js groups by the words around it).
 // It holds a letter, so a range or a date is not one.
