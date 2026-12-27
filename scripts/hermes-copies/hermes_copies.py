@@ -104,6 +104,18 @@ def running(name: str) -> bool:
     return subprocess.run(["systemctl", "--user", "is-active", unit(name)], capture_output=True, text=True).stdout.strip() == "active"
 
 
+def reach_systemd() -> None:
+    """Asked before anything else. After `sudo -u` there is often no way to this user's systemd, and then a copy that is up
+    would be taken for a stopped one: its settings changed under it, or said to be stopped while it carries on."""
+    try:
+        r = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True)
+    except FileNotFoundError:
+        die("the copies need Linux with systemd, and there is no systemctl here")
+    if r.returncode:
+        die(f"can't reach this user's systemd, so it can't tell which copies are running. Nothing was changed. ({r.stderr.strip()})\n"
+            "Signed in with sudo or su? Run this, then try again:  export XDG_RUNTIME_DIR=/run/user/$(id -u)")
+
+
 @contextlib.contextmanager
 def one_at_a_time():
     """Two copies starting together both bring themselves in line, and both write the first copy's .env."""
@@ -504,6 +516,7 @@ def main() -> None:
     q = s.add_parser("remove")
     q.add_argument("--name", required=True)
     a = p.parse_args()
+    reach_systemd()
     with one_at_a_time() if a.cmd != "list" else contextlib.nullcontext():
         {"add": add, "list": list_, "refresh": refresh, "remove": remove}[a.cmd](a)
 

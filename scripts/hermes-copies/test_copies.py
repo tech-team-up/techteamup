@@ -305,6 +305,20 @@ class Kit(unittest.TestCase):
         self.assertIn("NEW_KEY=1", (two / ".env").read_text())
         self.assertIn("default: newer", (two / "config.yaml").read_text())
 
+    def test_nothing_is_changed_or_claimed_when_systemd_cant_be_reached(self):
+        two = self.add()
+        said, unit = self.tmp / "bin" / "systemctl", self.tmp / ".config/systemd/user/hermes-copy-2.service"
+        (self.first / "config.yaml").write_text("model: {default: newer}\n")
+        files = [p for p in (two / "config.yaml", two / ".env", self.first / ".env", unit)]
+        held = [p.read_text() for p in files]
+        said.write_text("#!/bin/sh\necho 'Failed to connect to bus: No medium found' >&2\nexit 1\n")
+        for args in (("refresh",), ("refresh", "--name", "2"), ("remove", "--name", "2"), ("list",), ("add", "--port", "19653", "--hermes", "/x/hermes")):
+            r = self.run_kit(*args)
+            self.assertEqual((r.returncode, r.stdout), (1, ""), args)
+            self.assertIn("export XDG_RUNTIME_DIR=/run/user/$(id -u)", r.stderr)
+        self.assertEqual([p.read_text() for p in files], held)
+        self.assertFalse((self.root / "3").exists())
+
     def test_a_removed_copy_says_so_and_comes_back(self):
         two = self.add("--share", "extra")
         (two / "state.db").write_text("conversations")
