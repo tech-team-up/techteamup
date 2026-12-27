@@ -13,6 +13,7 @@ import { otherFolderTask, ownFolder } from '../src/files.js';
 import { pagePattern } from '../src/help.js';
 import { errorHref, slugify } from '../src/links.js';
 import { refsToTitles } from '../src/names.js';
+import { noteKeys } from '../src/refs.js';
 import * as processes from '../src/processes.js';
 import { createRunSync } from '../src/runs.js';
 import * as runtasks from '../src/runtasks.js';
@@ -157,6 +158,21 @@ test('files kept under the wrong task, or none, go to the task whose folder they
   const at = Object.fromEntries(db.prepare('SELECT id, task_id FROM files').all().map((f) => [f.id, f.task_id]));
   db.close();
   assert.deepEqual(at, { nobody: b, wrong: b, kept: other, right: a, loose: null });
+});
+
+// A seed file (https://techteamup.com/docs/install/#seed) can give a workspace any key.
+test("a workspace's own long key, from the install's seed file, is found like the rest", async (t) => {
+  const ctx = setup();
+  t.after(() => ctx.tasks.stop());
+  const { db, tasks } = ctx;
+  db.prepare("INSERT INTO brands (key, name, sort) VALUES ('BAKERY', 'The Bakery', 99)").run();
+  noteKeys(['BAKERY']);
+  ensureTag(db, 'The Bakery', 'brand');
+  const ref = (await tasks.create({ brand: 'The Bakery', title: 'Prove the dough', brief: 'b', start: false })).ref;
+  assert.equal(ref, 'BAKERY-1');
+  assert.equal(findFiledRef(db, 'Filed as BAKERY-1.', Date.now() - 60_000), ref);
+  assert.deepEqual(lookUp(db, 'open BAKERY-1 please').map((x) => x.ref), [ref]);
+  assert.equal(refsToTitles('After BAKERY-1', (r) => getTask(db, r)?.title), 'After “Prove the dough”');
 });
 
 test('a word with a number in it is only a word', async (t) => {

@@ -3,6 +3,7 @@
 `voice/` is TechTeamUp's own voice call service: it runs beside the app on loopback (`VOICE_HOST=127.0.0.1`, port 3142), takes calls the app passes through to it, and calls back on the app's `/api/voice/*` with its token. How it works and its settings are in [docs/internals.md](../docs/internals.md#voice-calls) and on [techteamup.com/docs/security](https://techteamup.com/docs/security/#voice).
 
 - `setup.sh` makes two virtualenvs: `.venv` (speech to text, Kokoro, the server) from `requirements.txt`, and `.venv-pocket` (the Pocket voice) from `requirements-pocket.txt`, and downloads the models into `models/`. On a machine with no NVIDIA GPU it installs the CPU builds of the same versions instead (no CUDA libraries); `VOICE_GPU=1|0` overrides the check. `setup.sh --service` then makes `voice.env` with a new token if there is none, installs and starts the systemd user unit with this checkout's paths, and prints the address and token to connect (`../scripts/extra-service.sh`).
+- Updating TechTeamUp with the install script updates and restarts this service too. In a checkout, run `voice/setup.sh --service` again after `git pull`: it keeps `voice.env`.
 - The call's model is reached through a Claude login on this machine, or `ANTHROPIC_API_KEY` when there is none; `/health` says which (`model_access`), and the app's Connect test refuses a service with neither.
 - `server.py` is the service; `tts_pocket.py` runs the Pocket voice as its child process; `smart_turn.py` hears whether you have finished your turn; `fake_caller.py` is a scripted caller for testing.
 
