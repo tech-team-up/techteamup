@@ -9,6 +9,7 @@ import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import fs from 'node:fs';
 import os from 'node:os';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
@@ -4603,13 +4604,38 @@ export const KEEP_ALIVE_MS = 120_000;
 export const HEADERS_TIMEOUT_MS = 125_000;
 
 export function listen(app, port, host, onListening) {
-  const server = app.listen(port, host, onListening);
+  // Express gives this callback the error too when it can't listen: thrown, so the app stops rather than
+  // saying it runs with nobody able to reach it.
+  const server = app.listen(port, host, (e) => {
+    if (e) throw cantListen(e, port, host);
+    onListening?.();
+  });
   server.keepAliveTimeout = KEEP_ALIVE_MS;
   server.headersTimeout = HEADERS_TIMEOUT_MS;
   return server;
 }
 
+const cantListen = (e, port, host) =>
+  new Error(e.code === 'EADDRINUSE' ? `port ${port} on ${host} is already in use. Stop what uses it, or set PORT to another one` : `can't listen on ${host}:${port}: ${e.message}`);
+
+// Tried before the database is opened or any work picked up: a second copy started by mistake would
+// otherwise work on the same tasks, and a service that keeps retrying would start and drop them each time.
+export function portFree(port, host) {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', (e) => reject(cantListen(e, port, host)));
+    s.listen(port, host, () => s.close(resolve));
+  });
+}
+
 async function main() {
+  const port = Number(process.env.PORT || 3140);
+  // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
+  // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.
+  const host = String(process.env.HOST || '127.0.0.1').trim();
+  await portFree(port, host).catch((e) => {
+    throw new Error(`not starting: ${e.message}`);
+  });
   // Its own process name, so an out-of-memory killer can be told to leave it alone (memprotect.js).
   nameProcess();
   const env = process.env;
@@ -5139,10 +5165,6 @@ async function main() {
   } catch (e) {
     console.error(`approvals log: not copied at start: ${e.message}`);
   }
-  const port = Number(env.PORT || 3140);
-  // HOST: where it listens. 127.0.0.1 (the default) behind a proxy on the same host; the container
-  // image and the install script's own service use 0.0.0.0 so it can be reached from other machines.
-  const host = String(env.HOST || '127.0.0.1').trim();
   // Heavy libraries are loaded now, before the stall watch starts: loaded later by the first job that
   // needs them, their synchronous file reads froze the app's thread for over a second after each release.
   await loadSharp().catch((e) => console.error(`image library not loaded: ${e.message}`));
