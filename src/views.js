@@ -317,7 +317,7 @@ export function hostUseHtml(s, h, nowMs = Date.now(), claude = '') {
   }
   if (claude) items.push(`<li><span class="hu-k">Claude</span><span class="hu-v">${esc(claude.replace(/\.$/, ''))}</span></li>`);
   // Old figures say so above them, before anyone reads them as now.
-  const stale = h?.readAt && nowMs - h.readAt > HOST_STALE_MS ? `<p class="warn">The agents' host isn't answering just now. Its figures below are from ${when(h.readAt, nowMs)}.</p>` : '';
+  const stale = h?.readAt && nowMs - h.readAt > HOST_STALE_MS ? `<p class="warn">The agents' host was last read ${when(h.readAt, nowMs)}, so its figures below are from then. The count of agents running is up to date.</p>` : '';
   const read = stale ? '' : h?.readAt ? `<p class="u-note">Host read ${when(h.readAt, nowMs)}, every minute.</p>` : '<p class="u-note">The host has not been read yet.</p>';
   return `<section class="set-card hostuse" data-hostuse><h2 class="sec-h">Live usage</h2>${stale}<ul class="hu">${items.join('')}</ul>${read}</section>`;
 }
