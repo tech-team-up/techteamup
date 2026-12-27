@@ -224,8 +224,10 @@ test('figures the host has not confirmed for a few minutes say so before they ar
   const now = Date.UTC(2026, 11, 27);
   const page = (ago) => hostUseHtml(slots, { load5: 1, cores: 8, mem_avail_gb: 9, readAt: now - ago * MIN }, now);
   assert.match(page(1), /Host read .*every minute/);
-  assert.doesNotMatch(page(1), /isn't answering/);
+  assert.doesNotMatch(page(1), /last read/);
   assert.doesNotMatch(page(4), /Host read/);
-  assert.ok(page(4).indexOf("isn't answering just now. Its figures below are from") < page(4).indexOf('load 1'));
-  assert.match(page(4), /isn't answering/);
+  const said = page(4).indexOf("The agents' host was last read ");
+  assert.ok(said > 0 && said < page(4).indexOf('load 1'));
+  // The count of agents is the app's own, so it is not one of the old figures.
+  assert.match(page(4), /its figures below are from then\. The count of agents running is up to date\./);
 });
