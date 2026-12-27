@@ -3000,16 +3000,36 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     return { ref: task.ref, stopped: ok };
   }
 
-  // Interrupts a run on purpose (see stopped).
-  async function cutShort(runId, why) {
+  // Interrupts a run on purpose (see stopped). When its agent, or its copy of the agent, can't be
+  // reached the turn may still be going there, so the stop is asked again until it is taken, the run
+  // ends, or it is no longer wanted (still); then() follows one that had to wait. True: stopped now.
+  async function cutShort(runId, why, { still = () => true, then = null } = {}) {
     stopped.add(runId);
-    try {
-      await adapter.stopRun(runId);
-      log.log(`stopped run ${runId}: ${why}`);
-    } catch (e) {
-      stopped.delete(runId);
-      if (e.status !== 404 && e.status !== 409) log.error(`stopping ${runId}: ${e.message}`);
-    }
+    const wanted = () => !stopping.signal.aborted && still() && !!db.prepare("SELECT 1 FROM task_runs WHERE run_id = ? AND status = 'running'").get(runId);
+    const ask = async () => {
+      try {
+        await adapter.stopRun(runId);
+        log.log(`stopped run ${runId}: ${why}`);
+        return true;
+      } catch (e) {
+        if (isUnreachable(e) && wanted()) return false;
+        stopped.delete(runId);
+        if (e.status !== 404 && e.status !== 409) log.error(`stopping ${runId}: ${e.message}`);
+        return true;
+      }
+    };
+    if (await ask()) return true;
+    log.log(`stopping run ${runId} (${why}): its agent can't be reached; asked again until it answers`);
+    (async () => {
+      for (let wait = Math.min(1000, pollMs * 4); ; wait = Math.min(15_000, wait * 2)) {
+        await sleepFor(wait, undefined, { signal: stopping.signal });
+        if (!wanted()) return void stopped.delete(runId);
+        if (await ask()) return then?.();
+      }
+    })().catch((e) => {
+      if (!stopping.signal.aborted) log.error(`stopping ${runId}: ${e.message}`);
+    });
+    return false;
   }
 
   const setNote = (taskId, note) => db.prepare('UPDATE tasks SET paused_note = ? WHERE id = ?').run(JSON.stringify(note), taskId);
@@ -3091,7 +3111,11 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   }
 
   async function stopAll(taskId, { run, checks }) {
-    if (run) await cutShort(run.run_id, 'the task was paused');
+    let cut = true;
+    if (run) {
+      const stop = { still: () => isPaused(getTaskById(db, taskId)), then: () => stopAll(taskId, { run: null, checks: [] }) };
+      cut = await cutShort(run.run_id, 'the task was paused', stop);
+    }
     const t0 = getTaskById(db, taskId);
     if (!isPaused(t0)) return;
     const info = pauseNote(t0);
@@ -3106,6 +3130,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       }
     }
     setNote(taskId, info);
+    if (!cut) return; // the rest follows once its agent has taken the stop
     // The interrupted turn ends within seconds; the stop-only run goes after it in the session.
     const end = now() + PAUSE_RUN_WAIT_MS;
     while ((activeRun(taskId) || starting.has(taskId)) && now() < end) await new Promise((r) => setTimeout(r, Math.min(250, pollMs)));
@@ -4154,7 +4179,11 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
 
   // Re-attach to runs that were going when the app last stopped.
   function resume() {
-    for (const r of db.prepare("SELECT * FROM task_runs WHERE status = 'running'").all()) watch(r.run_id, r.task_id, r.kind);
+    for (const r of db.prepare("SELECT * FROM task_runs WHERE status = 'running'").all()) {
+      watch(r.run_id, r.task_id, r.kind);
+      // Paused, and its turn was still to be stopped when the app itself stopped.
+      if (r.kind !== 'pause' && isPaused(getTaskById(db, r.task_id))) stopAll(r.task_id, { run: r, checks: [] }).catch((e) => log.error(`pause ${r.run_id}: ${e.message}`));
+    }
     // Sessions not yet made when the last process stopped (a task filed just before a restart).
     // Ones whose first run is pending are made by that start below.
     for (const t of db.prepare("SELECT id, ref FROM tasks WHERE session_pending = 1 AND start_pending = 0 AND sorting IS NULL AND status != 'done'").all()) {

@@ -386,3 +386,27 @@ test('a worker attached after the wake was decided is named as still running, no
   assert.match(input, /Still running: SYS-1\/2 "Second copy"; the task gets another turn when they end\./);
   assert.equal(appNudge(input), `A worker finished, so asked ${names.assistant} to pick up the result`);
 });
+
+test('one copy of the agent down holds up only its own tasks, and the pass does not count as a full one', async (t) => {
+  const { db, adapter, tasks } = setup();
+  t.after(() => tasks.stop());
+  const workers = withWorkers({ db, adapter, tasks });
+  const down = Object.assign(new Error('fetch failed'), { unreachable: true, status: 599 });
+  const read = [];
+  for (const n of [1, 2, 3]) {
+    await tasks.create({ brand: 'SC', project: 'Content', title: `T${n}`, brief: 'b', start: false });
+    addWorker(db, `SC-${n}`, { n: 1, id: `child-${n}`, status: 'finished', ended: Date.now() - 1000 });
+  }
+  const sid = (n) => getTask(db, `SC-${n}`).session_id;
+  const place = { [sid(1)]: 'b', [sid(2)]: 'b', [sid(3)]: 'a' };
+  adapter.placeOf = (s) => place[s] ?? 'a';
+  adapter.recentMessages = async (s) => {
+    read.push(s);
+    if (place[s] === 'b') throw down;
+    return [delivery(Date.now())];
+  };
+  await assert.rejects(workers.settle(), /fetch failed/);
+  assert.deepEqual(read, [sid(1), sid(3)], 'the second task there is not tried, the one elsewhere is');
+  await until(() => adapter.runs.length === 1);
+  assert.equal(adapter.runs[0].sessionId, sid(3));
+});

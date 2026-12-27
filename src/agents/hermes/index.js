@@ -12,6 +12,7 @@ import os from 'node:os';
 import { createHermes } from './client.js';
 import { copyAddresses, createCopies } from './copies.js';
 import { sshLabelComplete } from './labels.js';
+import { trimSlashes } from '../../slashes.js';
 
 // Hermes names a scheduled job's run sessions cron_<job id>_<YYYYMMDD>_<HHMMSS>.
 export function jobIdFromSession(id) {
@@ -55,6 +56,18 @@ export const HERMES_CONNECTION = Object.freeze({
     '    headers:',
     `      Authorization: "Bearer \${${tokenVar}}"`,
   ],
+  // Before new settings are kept: what goes on at a copy whose address is being taken out. Its tasks
+  // would start again on another copy while it carried on. '' when there is nothing to say; a copy
+  // that doesn't answer has nothing the app could wait for.
+  async leaving(cfg, had, { fetchImpl } = {}) {
+    const gone = copyAddresses(had?.copies, had?.url).filter((u) => u !== trimSlashes(cfg.url) && !copyAddresses(cfg.copies, cfg.url).includes(u));
+    const busy = [];
+    for (const url of gone) {
+      const n = await createHermes({ url, key: had.key, ...(fetchImpl ? { fetchImpl } : {}), log: { log() {}, error() {}, warn() {} } }).load().then((l) => l.active, () => 0);
+      if (n) busy.push(`${url} (${n})`);
+    }
+    return busy.length ? `Work is still going on at ${busy.join(' and ')}. If you take ${busy.length > 1 ? 'them' : 'it'} out now, those tasks start again on another copy while the old one carries on, so work can be done twice. Wait until it has finished, or pause those tasks first. To take ${busy.length > 1 ? 'them' : 'it'} out anyway, save the same change again within 10 minutes.` : '';
+  },
   async test(cfg, { fetchImpl } = {}) {
     const ask = (url) => createHermes({ url, key: cfg.key, ...(fetchImpl ? { fetchImpl } : {}), log: { log() {}, error() {}, warn() {} } }).check();
     let at = '';
@@ -108,6 +121,7 @@ export function createHermesAgent({ env = process.env, fetchImpl, log, labelComp
     // The gateway's process id: a new one means Hermes restarted in between.
     instanceId: c.gatewayPid,
     children: c.children,
+    placeOf: c.placeOf,
     session: c.session,
     complete: c.complete,
     jobs: c.jobs,

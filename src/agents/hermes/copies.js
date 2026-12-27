@@ -160,23 +160,28 @@ export function createCopies({ url, key, copies = '', make, db = null, log = con
     },
     // The process a run went to; with no run, the first copy's.
     gatewayPid: (runId = null) => clientOf(runId == null ? '' : copyOfRun(runId)).gatewayPid(),
+    // One copy that is down is asked again next time; with none answering, the caller hears why.
     async children() {
+      const failed = [];
       const lists = await Promise.all(all().map(async ([copy, c]) => {
         try {
           const list = await c.children();
           if (copy) for (const s of list) hold(s.id, copy);
           return list;
         } catch (e) {
-          if (!copy) throw e;
-          if (!isUnreachable(e)) log.error?.(`helpers of the copy at ${copy}: ${e.message}`);
-          return []; // restarting: asked again next time
+          failed.push(e);
+          if (others.size && !isUnreachable(e)) log.error?.(`helpers of ${copy ? `the copy at ${copy}` : 'the first copy'}: ${e.message}`);
+          return [];
         }
       }));
+      if (failed.length === lists.length) throw failed[0];
       return lists.flat();
     },
     runEnded() {
       for (const [, c] of all()) c.runEnded();
     },
+    // Which copy has a conversation ('' = the first): one that can't be reached holds up only its own.
+    placeOf: (sid) => copyOf(sid) || '',
     // How many copies there are, the first included.
     copyCount: () => 1 + others.size,
   };

@@ -1,0 +1,11 @@
+name: same_addons
+label: Same add-ons as the first copy
+kind: standalone
+version: 1.0.0
+manifest_version: 2
+author: TechTeamUp
+description: >
+  For an added copy of an agent. Refuses every tool while this copy lacks an add-on that the first copy
+  uses to refuse tools, until it is restarted.
+provides_hooks:
+  - pre_tool_call

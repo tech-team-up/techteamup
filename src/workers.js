@@ -1234,23 +1234,41 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
     }
   }
 
-  async function settle() {
-    if (!onSettle) return 0;
+  // One agent, or one copy of it, that can't be reached holds up only its own tasks: they are left out
+  // of the rest of the pass, and the pass ends by throwing (done), so the outage is reported once and
+  // the pass doesn't count as a full one.
+  function outOfReach() {
+    const down = new Map();
+    const at = (sessionId) => adapter.placeOf?.(sessionId ?? '') ?? '';
+    return {
+      has: (sessionId) => down.has(at(sessionId)),
+      add: (sessionId, e) => down.set(at(sessionId), e),
+      done() {
+        for (const e of down.values()) throw e;
+      },
+    };
+  }
+
+  async function settle(down = outOfReach()) {
+    if (!onSettle) return down.done() ?? 0;
     const since = resumeSince(db);
     const found = db.prepare(`SELECT DISTINCT t.id, t.ref, t.session_id, t.status FROM tasks t INDEXED BY tasks_open_refs CROSS JOIN workers w ON w.task_id = t.id
       WHERE t.status != 'done' AND (t.session_id IS NOT NULL OR w.review_held_args IS NOT NULL) AND (w.status = 'running' OR w.ended_at > ? OR w.review_held_at IS NOT NULL)`).all(since);
     let woken = 0;
     for (const t of found) {
       if (woken >= MAX_RESUMES) break;
+      if (down.has(t.session_id)) continue;
       try {
         const p = await pending(t);
         if (p && (await wake(t.id, p, `worker settle ${t.ref}`))) woken++;
       } catch (e) {
-        if (isUnreachable(e)) throw e;
-        log.error(`worker settle ${t.ref}: ${e.message}`);
+        if (isUnreachable(e)) down.add(t.session_id, e);
+        else log.error(`worker settle ${t.ref}: ${e.message}`);
       }
     }
-    return woken + (await attend(MAX_RESUMES - woken));
+    woken += await attend(MAX_RESUMES - woken, Date.now(), down);
+    down.done();
+    return woken;
   }
 
   // A worker that needs looking at gives its task one turn for it, without waiting for the other
@@ -1258,10 +1276,11 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
   // Hermes restart cut off while others still run (when none run, the usual ending turn covers it).
   // Each is raised once (alerted holds what was raised), so a quiet worker that wakes up and goes
   // quiet again is raised again, and extending its expected time (worker_update) re-arms it.
-  async function attend(room, now = Date.now()) {
+  async function attend(room, now = Date.now(), pass = null) {
+    const down = pass || outOfReach();
     if (!onSettle || room <= 0) return 0;
     const since = resumeSince(db, now);
-    const rows = db.prepare(`SELECT w.*, t.ref FROM tasks t INDEXED BY tasks_open_refs CROSS JOIN workers w ON w.task_id = t.id
+    const rows = db.prepare(`SELECT w.*, t.ref, t.session_id AS task_session FROM tasks t INDEXED BY tasks_open_refs CROSS JOIN workers w ON w.task_id = t.id
       WHERE t.status != 'done' AND t.session_id IS NOT NULL AND w.kind != 'cron_job' AND (w.status = 'running' OR (w.status = 'failed' AND w.ended_at > ?))`).all(since);
     const byTask = new Map();
     for (const w of rows) {
@@ -1281,6 +1300,8 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
     let woken = 0;
     for (const [taskId, list] of byTask) {
       if (woken >= room) break;
+      const at = list[0].w.task_session;
+      if (down.has(at)) continue;
       try {
         const t = db.prepare('SELECT paused_at FROM tasks WHERE id = ?').get(taskId) || {};
         if (Number(t.paused_at || 0) > 0) continue;
@@ -1290,10 +1311,11 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
           for (const x of list) mark.run(x.key, now, x.w.id);
         }
       } catch (e) {
-        if (isUnreachable(e)) throw e;
-        log.error(`worker attention ${list[0]?.w.ref}: ${e.message}`);
+        if (isUnreachable(e)) down.add(at, e);
+        else log.error(`worker attention ${list[0]?.w.ref}: ${e.message}`);
       }
     }
+    if (!pass) down.done();
     return woken;
   }
 
@@ -1372,7 +1394,8 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
   }
 
   // Each part of a pass runs on its own: one failing (a worker whose record can't be read) never
-  // stops the others. Hermes unreachable stops the pass (thrown on), reported once.
+  // stops the others. Hermes unreachable stops the pass (thrown on), reported once; when only one agent
+  // or copy is, the tasks elsewhere are still done (outOfReach).
   async function tick() {
     if (busy) return;
     busy = true;
@@ -1392,11 +1415,19 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
       const polled = db.prepare("SELECT task_id FROM workers WHERE status = 'running' UNION SELECT task_id FROM workers WHERE kind = 'cron_job' UNION SELECT task_id FROM workers WHERE settled_at IS NULL").all();
       // One task at a time with the thread given back in between: a scheduled check's refresh does
       // no I/O, so hundreds of them ran as one unbroken stretch.
+      const down = outOfReach();
+      const sessionOf = db.prepare('SELECT session_id FROM tasks WHERE id = ?');
       for (const r of polled) {
-        ok.push(await part(`worker refresh ${r.task_id}`, () => refresh(r.task_id)));
+        const sid = sessionOf.get(r.task_id)?.session_id;
+        if (down.has(sid)) continue;
+        try {
+          ok.push(await part(`worker refresh ${r.task_id}`, () => refresh(r.task_id)));
+        } catch (e) {
+          down.add(sid, e);
+        }
         await new Promise((res) => setImmediate(res));
       }
-      ok.push(await part('worker settle', settle));
+      ok.push(await part('worker settle', () => settle(down)));
       if (ok.every(Boolean)) setMeta(db, PASS_OK_KEY, Date.now());
     } catch (e) {
       // Hermes down or restarting: this pass stops here and the client reports the outage once.
