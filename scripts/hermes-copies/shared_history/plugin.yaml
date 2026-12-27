@@ -1,0 +1,11 @@
+name: shared_history
+label: One history across every copy of this agent
+kind: standalone
+version: 1.0.0
+manifest_version: 2
+author: TechTeamUp
+description: >
+  When one agent runs as several Hermes copies, each keeps its own session database. This adds what the
+  other copies hold to the normal history search, read-only, so a search on any copy finds everything.
+provides_hooks:
+  - transform_tool_result

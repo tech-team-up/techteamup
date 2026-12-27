@@ -2541,10 +2541,16 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // hook limit) with granted true and a grant id, or granted false and why. Then /start as each
   // helper starts (its own session), /beat every 30 s with the helpers it has running, /release as
   // one ends. Bearer = the MCP token or an agent key; each agent's helpers are kept apart.
-  const helperSource = (req) => {
+  // copy: which copy of the agent is asking, when it runs as several (agents/hermes/copies.js). Each
+  // reports only its own helpers, so one copy's report must not end another's.
+  const agentSource = (req) => {
     const token = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '');
     const a = agentOfKey(db, token);
     return a ? `agent:${a.id}` : 'main';
+  };
+  const helperSource = (req) => {
+    const copy = String(req.body?.copy || '');
+    return agentSource(req) + (/^[A-Za-z0-9_.-]{1,60}$/.test(copy) ? `#${copy}` : '');
   };
   // The task a delegate call belongs to: the task's own session, a helper of it (helpers start
   // helpers), a worker attached to the task (a hermes -z lane), or a later session of the task's
@@ -2552,10 +2558,11 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // source: whose key asked. A limited agent's sessions belong only to tasks it works.
   const taskOfAgentSession = (sid, source = 'main') => {
     const id = taskOfSession(sid);
-    const a = /^agent:/.test(source) ? agentById(db, source.slice(6)) : null;
+    const own = source.split('#')[0];
+    const a = /^agent:/.test(own) ? agentById(db, own.slice(6)) : null;
     if (id == null || !isLimited(a)) return id;
     const t = getTaskById(db, id);
-    return t && agentCanSee(db, a, t) && workerOf(db, t).key === source ? id : null;
+    return t && agentCanSee(db, a, t) && workerOf(db, t).key === own ? id : null;
   };
   const taskOfSession = (sid) => {
     if (!sid) return null;

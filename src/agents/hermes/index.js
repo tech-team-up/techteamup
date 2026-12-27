@@ -10,6 +10,7 @@
 //                         one-shot command on the agent's host instead of a full agent turn (./labels.js)
 import os from 'node:os';
 import { createHermes } from './client.js';
+import { copyAddresses, createCopies } from './copies.js';
 import { sshLabelComplete } from './labels.js';
 
 // Hermes names a scheduled job's run sessions cron_<job id>_<YYYYMMDD>_<HHMMSS>.
@@ -28,6 +29,8 @@ export function hermesSettings(env = process.env, { optional = false } = {}) {
   return { url, key, labelModel: env.LABEL_MODEL || undefined, labelProvider: env.LABEL_PROVIDER || undefined, labelHost: labelHost && env.LABEL_SSH_KEY ? labelHost : null, labelKey: env.LABEL_SSH_KEY ? env.LABEL_SSH_KEY.replace(/^~/, os.homedir()) : null };
 }
 
+const checkCopies = (v) => (copyAddresses(v).every((u) => /^https?:\/\/[^/]+/i.test(u)) ? '' : 'More copies of this agent: each should be a web address starting http:// or https://.');
+
 // How Admin settings > Agents connects a Hermes Agent: its address and key, kept
 // encrypted in the app's database, checked live before they are kept. AGENT_URL/AGENT_KEY (or the
 // older HERMES_API_URL/HERMES_API_KEY) in the env file are read once into it, then can go.
@@ -37,6 +40,7 @@ export const HERMES_CONNECTION = Object.freeze({
   fields: [
     { name: 'url', label: 'API server address', required: true, placeholder: 'http://127.0.0.1:8642', help: "Hermes' API server (API_SERVER_ENABLED=true in the agent's env file; port 8642 unless changed)." },
     { name: 'key', label: 'API server key', secret: true, required: true, help: "The API_SERVER_KEY in the agent's env file." },
+    { name: 'copies', label: 'More copies of this agent', placeholder: 'http://127.0.0.1:8652', help: 'Optional, for an agent with a lot to do at once. One Hermes uses about one processor core; each extra copy uses another, and new tasks go to the least busy. Their addresses, with a space between. They use the same key.', check: checkCopies, addresses: (v) => copyAddresses(v) },
   ],
   env: { url: ['AGENT_URL', 'HERMES_API_URL'], key: ['AGENT_KEY', 'HERMES_API_KEY'] },
   // Hermes sets its MCP servers and their headers once in its config, so a run can't carry its own
@@ -52,24 +56,35 @@ export const HERMES_CONNECTION = Object.freeze({
     `      Authorization: "Bearer \${${tokenVar}}"`,
   ],
   async test(cfg, { fetchImpl } = {}) {
+    const ask = (url) => createHermes({ url, key: cfg.key, ...(fetchImpl ? { fetchImpl } : {}), log: { log() {}, error() {}, warn() {} } }).check();
+    let at = '';
     try {
-      const c = createHermes({ url: cfg.url, key: cfg.key, ...(fetchImpl ? { fetchImpl } : {}), log: { log() {}, error() {}, warn() {} } });
-      const d = await c.check();
-      return { ok: true, message: `Hermes answered${d.pid ? ` (gateway process ${d.pid})` : ''}.` };
+      const d = await ask(cfg.url);
+      // Each more copy answers with the same key, and is a process of its own.
+      const seen = new Map(d.pid ? [[d.pid, cfg.url]] : []);
+      const more = copyAddresses(cfg.copies, cfg.url);
+      for (at of more) {
+        const c = await ask(at);
+        if (c.pid && seen.has(c.pid)) return { ok: false, message: `${at} is the same Hermes as ${seen.get(c.pid)}. Each copy needs its own Hermes, with its own home folder.` };
+        if (c.pid) seen.set(c.pid, at);
+      }
+      return { ok: true, message: more.length ? `Hermes answered on all ${more.length + 1} copies.` : `Hermes answered${d.pid ? ` (gateway process ${d.pid})` : ''}.` };
     } catch (e) {
       const m = String(e.message || e);
+      if (at) return { ok: false, message: / 401\b|unauthor/i.test(m) ? `The copy at ${at} is up but did not accept the key: every copy uses the same one.` : `The copy at ${at} did not answer: ${m.replace(/^Hermes GET \/health\/detailed failed: /, '')}`.slice(0, 300) };
       return { ok: false, message: / 401\b|unauthor/i.test(m) ? 'Hermes is up but did not accept that key.' : `Hermes did not answer: ${m.replace(/^Hermes GET \/health\/detailed failed: /, '')}`.slice(0, 300) };
     }
   },
 });
 
 // fetchImpl, log and the client's timing options are for tests.
-export function createHermesAgent({ env = process.env, fetchImpl, log, labelComplete, ...timing } = {}) {
+export function createHermesAgent({ env = process.env, fetchImpl, log, labelComplete, db = null, settings = null, ...timing } = {}) {
   const s = hermesSettings(env, { optional: true });
   const labels = labelComplete !== undefined
     ? labelComplete
     : s.labelHost ? sshLabelComplete({ host: s.labelHost, key: s.labelKey, model: s.labelModel, provider: s.labelProvider }) : null;
-  const c = createHermes({ url: s.url, key: s.key, labelModel: s.labelModel, labelProvider: s.labelProvider, labelComplete: labels, ...(fetchImpl ? { fetchImpl } : {}), ...(log ? { log } : {}), ...timing });
+  const make = (url, key) => createHermes({ url, key, labelModel: s.labelModel, labelProvider: s.labelProvider, labelComplete: labels, ...(fetchImpl ? { fetchImpl } : {}), ...(log ? { log } : {}), ...timing });
+  const c = createCopies({ url: s.url, key: s.key, copies: settings?.copies, make, db, ...(log ? { log } : {}) });
   return {
     id: 'hermes',
     name: 'Hermes',

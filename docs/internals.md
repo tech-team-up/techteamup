@@ -574,6 +574,19 @@ Too many tasks working at once make the agent slow (the app's own pages stay qui
 - **Every row in the line moves:** a routine run waiting in line has the same up / down arrows as a task (In line lists, project pages and Runs and limits; ends greyed; on a phone stacked with Run now). They post to `POST /runs/routine/<session>/line` (`move` = up / down), which moves it exactly like a task (crossing a priority takes that priority for that run only, never the routine's setting). A routine run has no task row, so its moved place is kept in `routine_line` (key `routine:<session>`, the counterpart of `tasks.line_key`), survives an app restart (the next ask rejoins at that place) and is forgotten once the run gets its slot or leaves the line (rows over a day old are cleared at start-up). A run the owner moved by hand is marked `moved`: changing the routine's priority later re-places its other waiting runs, never that one. Tests: test/line-routine-move.test.js.
 - Turned off with `RUN_SLOTS=off` in the app's env (tests and old behaviour); routine runs are then admitted at once. Tests: test/slots.test.js.
 
+## Several copies of one Hermes Agent
+
+One Hermes process works on about one processor core however many the machine has, so a busy agent can run as several processes, each with its own home and session database. To everything above the adapter they are still one agent. The addresses go in the main connection's `copies` field (`HERMES_CONNECTION`, one key for all), and `src/agents/hermes/copies.js` (`createCopies`) wraps one client per address. With no other address every call goes straight to the one client and nothing is written down.
+
+- A new conversation goes to the copy with the least going on (`load()`: `active_agents` in `/health/detailed`, plus what was placed there in the last `PLACED_MS`). A copy that is down or not `running` gets nothing new. Level copies: an added one before the first, which has the scheduled jobs and chats.
+- It stays there: `agent_copy_sessions` and `agent_copy_runs` keep each conversation's and run's copy by address, written before the session is made so a retry never moves it. No row, or an address since taken away, means the first copy. Helpers are written down as they appear (`streamRun`, `children`).
+- Work on a copy that is down waits for that copy (`unreachable`, like any outage). The rest carry on.
+- Each copy's run-slots plugin reports only its own helpers, so it sends `copy` with every `/api/slots/helpers*` call and `helperSource` keeps them apart. Without it one copy's report would end another's helpers.
+- Adding an address asks for the key again (`addresses` on the field, `newAddress` in `src/connections.js`): a saved key never goes to a new address. The live test refuses two addresses that answer with one process id.
+- Tests: `test/agents-copies.test.js`.
+
+`scripts/hermes-copies/` sets the copies up on the agent's machine: `hermes_copies.py add|refresh|list|remove`. It links what makes them one agent (memory, skills, sign-ins, scheduled jobs, scripts), leaves chat app tokens with the first copy, and installs two plugins. `shared_history` joins the other copies' answers to Hermes' own history search (`transform_tool_result`, read-only). `first_copy_schedules` is a scheduler that starts nothing, so only the first copy runs scheduled jobs; if it ever failed to load, Hermes' own lock in the shared `cron` folder still lets one copy fire each job. Tests: `test_copies.py` there, run by `test/hermes-copies.test.js`.
+
 ## Agents limited to workspaces
 
 An added agent can be limited to workspaces in Admin settings › Agents (`agents.limited`, `agent_workspaces`; `saveAgentAccess` in src/people.js). Any number of agents, each with any set of workspaces. The limit belongs to the agent's key and is checked on the server, so it holds whatever the agent was asked or passes. The main agent holds the account key and can't be limited.
