@@ -261,11 +261,11 @@ The runs bridge is asked for one thing at a time (`sshRunsReader()` in src/runs.
 - `started`, `ended`, `active` (when it last did something) and `msgs` (how many messages). With no `state` and no `ended`, a run counts as running for 5 minutes after `active`.
 - `usage`: a list of `provider`, `model`, `account`, `aux` (empty for the conversation itself, else what the side call was for), `in`, `out`, `cr`, `cw` (tokens in, out, read from cache and written to it) and `cost` (USD at list prices). These are the session's totals so far, never what was added since: the app works out the growth and files it under the day.
 
-`jobs` gives `agents`: `{ "<agent>": { "ok": true, "jobs": [...] } }` for every agent except the app's own, whose jobs come from its API. Each job has `id`, `name`, `schedule`, `enabled`, `last_run_at`, `last_status`, `last_error` and `next_run_at`. A job missing from an agent that is ok is shown as removed. With no other agents, `{ "agents": {} }`.
+`jobs` gives `agents`: `{ "<agent>": { "ok": true, "jobs": [...] } }` for every agent except the app's own, whose jobs come from its API. Each job has `id`, `name`, `schedule`, `enabled`, `last_run_at`, `last_status`, `last_error` and `next_run_at` (these two times as ISO dates). A job missing from an agent that is ok is shown as removed. With no other agents, `{ "agents": {} }`.
 
 `prices <model>...` gives `prices`: `{ "<model>": [in, out, cache read, cache write] }`, USD per million tokens, null for one it can't price.
 
-`outcomes <since>` gives `outcomes`, one for each scheduled run that finished: `job`, `agent`, `at`, `session`, `mode` (`check` when a quick check found nothing and the agent never woke, `script` for a plain script, else `agent`), `status` and `exec_status` (one that says fail or error is a failed run), `response` (its final reply), `trigger` (what woke it), `error` and `prompt_chars`.
+`outcomes <since>` gives `outcomes`, one for each scheduled run that finished: `job`, `agent`, `at`, `session`, `mode` (`check` when a quick check found nothing and the agent never woke, `script` for a plain script, else `agent`), `status` (one that says fail or error is a failed run) and `exec_status` (`failed` is one too), `response` (its final reply), `trigger` (what woke it), `error` and `prompt_chars`.
 
 ### The health answer
 
