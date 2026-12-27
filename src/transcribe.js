@@ -2,6 +2,7 @@ import { spawn } from './spawner.js'; // never from the app itself
 import fs from 'node:fs';
 import path from 'node:path';
 import { transcribeProvider } from './connections.js';
+import { dropFile } from './drop.js';
 
 // Voice notes typed up. Every audio file the owner sends (a voice note recorded in a
 // message box, or an audio file attached) is typed up by the speech-to-text service connected in
@@ -41,8 +42,8 @@ async function tidy(f) {
   if (!/\.(webm|ogg|oga)$/i.test(f.path) || !fs.existsSync(f.path)) return null;
   const tmp = `${f.path}.fix${f.path.slice(f.path.lastIndexOf('.'))}`;
   const r = await run('ffmpeg', ['-y', '-v', 'error', '-i', f.path, '-c', 'copy', tmp]);
-  if (r.code === 0 && fs.existsSync(tmp) && fs.statSync(tmp).size > 0) fs.renameSync(tmp, f.path);
-  else fs.rmSync(tmp, { force: true });
+  if (r.code === 0 && fs.existsSync(tmp) && fs.statSync(tmp).size > 0) await fs.promises.rename(tmp, f.path);
+  else await dropFile(tmp);
   const probe = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f.path]);
   const dur = Number(probe.out.trim());
   return Number.isFinite(dur) && dur > 0 ? dur : null;

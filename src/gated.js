@@ -179,34 +179,38 @@ export const ALWAYS_ASK = ['web', 'payment'];
 // The record's copy in a file of its own, one line each, in order. Each call writes whatever the file
 // doesn't hold yet, so a line that couldn't be written (a full disk, a stop part way) goes in with the
 // next one or at the next start. A gap would look the same as tampering to whoever checks the copy.
+// Written off the app's thread, one call after another, never two at once, so the order in the file is the record's.
 export function recordFile(db, file) {
   let last = null;
-  const read = () => {
-    let text = '';
-    try {
-      text = fs.readFileSync(file, 'utf8');
-    } catch (e) {
+  const read = async () => {
+    const text = await fs.promises.readFile(file, 'utf8').catch((e) => {
       if (e.code !== 'ENOENT') throw e;
-    }
+      return '';
+    });
     const whole = text.slice(0, text.lastIndexOf('\n') + 1);
-    if (whole.length < text.length) fs.truncateSync(file, Buffer.byteLength(whole));
+    if (whole.length < text.length) await fs.promises.truncate(file, Buffer.byteLength(whole));
     if (!whole) return 0;
     const end = JSON.parse(whole.trimEnd().split('\n').at(-1));
     // Not this record's line: nothing here is put right, so the break stays to be seen.
     return db.prepare('SELECT seal FROM gated_log WHERE id = ?').get(end.id)?.seal === end.seal ? end.id : -1;
   };
-  return (row = null) => {
-    last ??= read();
+  const write = async (row) => {
+    last ??= await read();
     const rows = last < 0 ? (row ? [row] : []) : db.prepare('SELECT id, at, what, prev, seal FROM gated_log WHERE id > ? ORDER BY id').all(last);
+    if (!rows.length) return;
     try {
-      for (const r of rows) {
-        fs.appendFileSync(file, `${JSON.stringify(r)}\n`, { mode: 0o600 });
-        if (last >= 0) last = r.id;
-      }
+      await fs.promises.appendFile(file, rows.map((r) => `${JSON.stringify(r)}\n`).join(''), { mode: 0o600 });
+      if (last >= 0) last = rows.at(-1).id;
     } catch (e) {
       last = null; // read again next time: part of a line may be there
       throw e;
     }
+  };
+  let before = Promise.resolve();
+  return (row = null) => {
+    const mine = before.then(() => write(row));
+    before = mine.catch(() => {}); // the caller of that one is told; the next still goes
+    return mine;
   };
 }
 

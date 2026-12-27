@@ -23,12 +23,12 @@ const readIf = (file) => {
 };
 
 // Written to a new file then moved over the old one, so a reader never sees half a key.
-function writeKey(file, key) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+async function writeKey(file, key) {
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${key}\n`, { mode: 0o600 });
-  fs.chmodSync(tmp, 0o600);
-  fs.renameSync(tmp, file);
+  await fs.promises.writeFile(tmp, `${key}\n`, { mode: 0o600 });
+  await fs.promises.chmod(tmp, 0o600);
+  await fs.promises.rename(tmp, file);
 }
 
 export const newKey = () => crypto.randomBytes(32).toString('base64url');
@@ -69,11 +69,14 @@ export function createAgentKeys({ dir = null, db = null, mcp = '', urgent = '', 
       }
     }
   }
-  function reissue(kind) {
+  // One at a time, so the key kept on disk is always the one in use.
+  let last = Promise.resolve();
+  const reissue = (kind) => (last = last.catch(() => {}).then(() => issue(kind)));
+  async function issue(kind) {
     if (!FILES[kind]) throw new Error(`No key called ${kind}.`);
     if (kind === 'urgent' && !now.urgent) throw Object.assign(new Error('No helper key is set up, so there is none to replace.'), { status: 400 });
     const key = newKey();
-    if (dir) writeKey(path.join(dir, FILES[kind]), key);
+    if (dir) await writeKey(path.join(dir, FILES[kind]), key);
     if (db) setMeta(db, ISSUED[kind], new Date().toISOString());
     now[kind] = key;
     return key;

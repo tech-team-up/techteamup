@@ -71,8 +71,8 @@ export const CLAUDE_CODE_CONNECTION = Object.freeze({
   async test(cfg, { sdk = loadClaudeSdk, spawnImpl = spawn, env = process.env, dataDir = null } = {}) {
     const s = settingsOf(cfg, env, dataDir);
     try {
-      fs.mkdirSync(s.folder, { recursive: true });
-      fs.accessSync(s.folder, fs.constants.W_OK);
+      await fs.promises.mkdir(s.folder, { recursive: true });
+      await fs.promises.access(s.folder, fs.constants.W_OK);
     } catch (e) {
       return { ok: false, message: `TechTeamUp can't use ${s.folder} as Claude Code's working folder (${e.code || e.message}).` };
     }

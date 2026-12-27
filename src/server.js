@@ -93,7 +93,7 @@ import { createUsageReporter } from './usagereport.js';
 import { createWalSync } from './walsync.js';
 import { prepareRamDb, leaveRamDb } from './ramdb.js';
 import { PERIODS, tokenUsagePage } from './tokenviews.js';
-import { appStopping, isStopped, markStopping } from './bridge.js';
+import { appStopping, controlDirOf, isStopped, markStopping } from './bridge.js';
 import { createLabeller } from './labeller.js';
 import * as v from './views.js';
 import { cardKey } from './cards.js';
@@ -4224,19 +4224,19 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // Issue a new key (the agent's, or the helper key for urgent requests): the old one stops working at
   // once. The page answers with the new key shown, the one time it is shown open, to send to the agent.
   const sameSite = (req) => (auth ? auth.sameOrigin(req) : true);
-  app.post('/admin/agents/key', (req, res) => {
+  app.post('/admin/agents/key', async (req, res) => {
     if (adminOnly(req, res)) return;
     if (!agentKeys || !sameSite(req)) return refuse(req, res, 'Forbidden');
-    agentKeys.reissue('mcp');
+    await agentKeys.reissue('mcp');
     log.log?.('agent key: a new one was issued in Admin settings; the old one no longer works');
     res.set('Cache-Control', 'no-store');
     agentsPage(res, { ok: joinsItself(setupCfg.kind) ? 'A new key is issued and given to your agent; the old one no longer works.' : 'A new key is issued and the old one no longer works. Send your agent the instruction below now, in your usual chat with it, so it uses the new key.', fresh: { kind: 'mcp' } });
   });
-  app.post('/admin/agents/urgent-key', (req, res) => {
+  app.post('/admin/agents/urgent-key', async (req, res) => {
     if (adminOnly(req, res)) return;
     if (!agentKeys || !sameSite(req)) return refuse(req, res, 'Forbidden');
     try {
-      const key = agentKeys.reissue('urgent');
+      const key = await agentKeys.reissue('urgent');
       log.log?.('helper key: a new one was issued in Admin settings; the old one no longer works');
       res.set('Cache-Control', 'no-store');
       agentsPage(res, { ok: 'A new helper key is issued and the old one no longer works. Give it to your helpers in place of the old URGENT_TOKEN now: it is shown only this once.', fresh: { kind: 'urgent', key } });
@@ -4673,12 +4673,14 @@ async function main() {
   // Child processes are started by a small helper (spawner.js), started now while the app is small:
   // a start from the app itself held its thread ~60 ms once its caches had grown.
   startSpawner();
+  // The folder for the ssh connections it shares, made now rather than by the first ssh call.
+  controlDirOf();
   // The id the add-on bridges report this app's own agent under (default 'main').
   setSelfAgent(env.SELF_AGENT);
   // BACKGROUND=0 (a scratch copy for checking pages): no run watchers, cron sync or worker polling.
   const background = env.BACKGROUND !== '0';
   const dbPath = env.DB_PATH || path.join(ROOT, 'data', 'techteamup.db');
-  // DB_RAM_DIR: the live database in memory, a durable copy on disk kept by the WAL worker (ramdb.js),
+  // DB_RAM_DIR: the live database in memory, a durable copy on disk kept by the WAL process (ramdb.js),
   // so a busy disk never holds the app's thread on a write.
   const ram = env.DB_RAM_DIR ? prepareRamDb({ dbPath, ramDir: env.DB_RAM_DIR }) : (leaveRamDb({ dbPath }), null);
   const db = openDb(dbPath);
@@ -4715,7 +4717,7 @@ async function main() {
     }
     return agentNamesHeld;
   });
-  // Commits are made durable and checkpointed by a worker thread, not this one.
+  // Commits are made durable and checkpointed by a small process beside the app (walsyncworker.js).
   const walSync = createWalSync({ db, durable: ram?.durable });
   // The database into the app's own cache, long values included (cachedreads.js), in the background
   // from the start, so the first reads after a restart don't wait on a busy disk.
@@ -5059,8 +5061,8 @@ async function main() {
   }
   // A replaced MCP key reaches an agent that joins the workspace itself at once.
   const reissue = agentKeys.reissue;
-  agentKeys.reissue = (which) => {
-    const k = reissue(which);
+  agentKeys.reissue = async (which) => {
+    const k = await reissue(which);
     if (which === 'mcp') joinItself(mainAdapter, mainOpts, 'new key');
     return k;
   };
@@ -5191,11 +5193,7 @@ async function main() {
   const systems = createSystems({ command: env.CONNECT_COMMAND || '', agents: commandAgents(env.AGENT_COMMANDS_FOR) });
   const app = createApp({ systems, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   // Any line of the record the copy missed last time.
-  try {
-    gateShip?.();
-  } catch (e) {
-    console.error(`approvals log: not copied at start: ${e.message}`);
-  }
+  gateShip?.().catch((e) => console.error(`approvals log: not copied at start: ${e.message}`));
   // Heavy libraries are loaded now, before the stall watch starts: loaded later by the first job that
   // needs them, their synchronous file reads froze the app's thread for over a second after each release.
   await loadSharp().catch((e) => console.error(`image library not loaded: ${e.message}`));

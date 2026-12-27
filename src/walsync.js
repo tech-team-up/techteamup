@@ -8,8 +8,8 @@
 // the kernel for the journal (pwrite64 of the WAL in wait_transaction_locked, 24 ms of CPU in
 // 1.5 s). And nothing made a commit durable before the next checkpoint: a power cut could lose minutes.
 //
-// Now the app's connection commits at NORMAL (explicitly) and never checkpoints itself. A worker
-// thread with its own connection:
+// Now the app's connection commits at NORMAL (explicitly) and never checkpoints itself. A small process
+// beside the app (walsyncworker.js, which says why it isn't a thread), with its own connection:
 // - makes each commit durable within a moment: when the WAL changed it fdatasyncs it (every SYNC_MS),
 //   so a power cut loses at most the last fraction of a second; an app crash or restart loses nothing
 //   (the data is already in the kernel's cache);
@@ -26,7 +26,7 @@
 // An in-process ':memory:' database (tests) has nothing to sync and is left alone.
 import fs from 'node:fs';
 import os from 'node:os';
-import { Worker } from 'node:worker_threads';
+import { fork } from 'node:child_process'; // once, as the app starts, while it is small
 
 export const SYNC_MS = 200;
 export const CHECKPOINT_PAGES = 1000;
@@ -82,7 +82,11 @@ export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointP
     log.error?.(`wal sync worker stopped (${why}): the app's thread checkpoints the database again`);
   };
   const start = () => {
-    const w = new Worker(new URL('./walsyncworker.js', import.meta.url), { workerData: { file, syncMs, checkpointPages, durable }, resourceLimits: { maxOldGenerationSizeMb: 32 } });
+    const w = fork(new URL('./walsyncworker.js', import.meta.url), [JSON.stringify({ file, syncMs, checkpointPages, durable })], { execArgv: ['--max-old-space-size=64'], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    const idle = () => {
+      w.unref();
+      w.channel?.unref();
+    };
     let gone = false;
     const end = (why) => {
       if (gone) return;
@@ -98,8 +102,8 @@ export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointP
       }
     });
     w.on('error', (e) => end(e.message));
-    w.on('exit', (code) => end(`exit ${code}`));
-    if (!waiting.size) w.unref();
+    w.on('exit', (code, signal) => end(`exit ${signal || code}`));
+    idle();
     worker = w;
   };
   start();
@@ -108,7 +112,7 @@ export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointP
   db.pragma('wal_autocheckpoint = 0');
   return {
     active: true,
-    // The running worker thread, or null (tests and diagnostics).
+    // The running process, or null (tests and diagnostics).
     worker: () => worker,
     // What the worker has done: syncs, checkpoints, the WAL change it last made durable (and with the
     // database in memory, how far the durable copy goes). Null while no worker is running.
@@ -116,13 +120,17 @@ export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointP
       if (stopping || fellBack || !worker) return resolve(null);
       const id = ++seq;
       const w = worker;
-      // Held open while a caller waits for the answer (the worker is otherwise unref'd).
+      // Held open while a caller waits for the answer (the process is otherwise unref'd).
       w.ref();
+      w.channel?.ref();
       waiting.set(id, (s) => {
-        if (!waiting.size) w.unref();
+        if (!waiting.size) {
+          w.unref();
+          w.channel?.unref();
+        }
         resolve(s);
       });
-      w.postMessage({ type: 'stats', id });
+      if (w.connected) w.send({ type: 'stats', id }, () => {}); // one that has ended answers null (ended)
     }),
     // Before the app's connection closes (that close checkpoints and removes the WAL as the last one).
     stop: () => new Promise((resolve) => {
@@ -130,12 +138,14 @@ export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointP
       stopping = true;
       const w = worker;
       if (!w) return resolve();
-      const t = setTimeout(() => w.terminate().then(resolve, resolve), 5000);
+      if (w.exitCode !== null || w.signalCode !== null) return resolve();
+      const t = setTimeout(() => w.kill('SIGKILL'), 5000);
+      w.ref();
       w.once('exit', () => {
         clearTimeout(t);
         resolve();
       });
-      w.postMessage({ type: 'stop' });
+      if (w.connected) w.send({ type: 'stop' }, () => {});
     }),
   };
 }

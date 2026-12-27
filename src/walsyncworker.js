@@ -1,5 +1,10 @@
-// Worker thread for walsync.js: makes the app's commits durable and checkpoints the WAL, off the app's
-// thread. Its own connection to the app's database; its own file handles on the -wal and -shm files.
+// The process walsync.js starts: makes the app's commits durable and checkpoints the WAL, outside the
+// app. Its own connection to the app's database; its own file handles on the -wal and -shm files.
+//
+// A process, not a thread: SQLite has one lock for the whole process that it holds while it makes or removes
+// a database's -shm file, and every write takes it for a moment. With the durable copy opened by a
+// thread of the app, a disk that held that open for 1.5 s held the app's next write as long, although the
+// app's own database was in memory.
 //
 // Database on disk: it fdatasyncs the WAL when it changed, and checkpoints when enough is waiting.
 //
@@ -9,29 +14,53 @@
 // WAL starts again (a new header, new salts, after a checkpoint) it first folds the durable WAL into the
 // durable database (wal_checkpoint TRUNCATE there), then copies the new WAL from its start.
 //
-// The copy can never fall behind a checkpoint: no checkpoint by anyone (this thread, or a program with
+// The copy can never fall behind a checkpoint: no checkpoint by anyone (this process, or a program with
 // its own connection) may copy live WAL frames into the live database that are not yet in the durable
 // WAL, or a restarted WAL would lose them. SQLite won't checkpoint past the snapshot of an open reader,
-// and won't start the WAL again while a reader is using it, so this thread always holds a read
+// and won't start the WAL again while a reader is using it, so this process always holds a read
 // transaction (a "pin") taken BEFORE it last read how far the WAL goes: every frame the pin can see has
 // been copied. Each pass takes a new pin first, copies up to the end it then reads, and only then lets
 // the old pin go (two connections, so there is never a moment without one); the copy is synced after. A reader that sees only the
 // database file (taken when the WAL was all checkpointed) blocks checkpoints entirely, and a WAL that
 // starts again under it had nothing left to copy.
 //
-// On start (and if this thread is ever started again) the durable copy is made afresh from the live
+// Another program may open the durable copy. While it reads, folding in waits. One left open knows only the
+// part of the WAL that was there when it looked, so folding in through its index would drop the rest: the
+// count is checked, and the copy made afresh when it is short. One that closes last removes the WAL file:
+// what the live WAL holds is then written to a new one.
+//
+// The app stopping any way at all closes the channel to it, and this process then does a last pass and ends. The
+// next one waits for that: only the holder of a lock beside the live database writes the durable copy.
+//
+// On start (and if this process is ever started again) the durable copy is made afresh from the live
 // database under a pin, unless it already holds the same bytes: whatever happened while no worker ran
 // (a crash, a close), the copy then matches the live database plus the WAL copied after it.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parentPort, workerData } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 import { walBacklog } from './walsync.js';
-import { nameThread } from './memprotect.js';
 
-nameThread('ttu-walsync');
-const { file, syncMs, checkpointPages, durable = null } = workerData;
+// Starts with the app's own name, so an out-of-memory killer told to leave the app alone (memprotect.js)
+// leaves this alone too.
+process.title = 'techteamup-wal';
+const { file, syncMs, checkpointPages, durable = null } = JSON.parse(process.argv[2]);
+const send = (m) => {
+  if (process.connected) process.send(m, () => {}); // the app going away is seen as 'disconnect'
+};
+// A service manager signals every process of a service when it stops it. The app says when this one is
+// done: ended by the signal, the last commits would not be on disk.
+for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => {});
+
+// One writer of the durable copy at a time (an empty database beside the live one; its lock goes with the
+// process, however that ends).
+let only = null;
+if (durable) {
+  only = new Database(`${file}-copying`);
+  only.pragma('busy_timeout = 5000');
+  only.pragma('journal_mode = MEMORY');
+  only.exec('BEGIN EXCLUSIVE');
+}
 const db = new Database(file, { fileMustExist: true });
 db.pragma('busy_timeout = 5000');
 db.pragma('wal_autocheckpoint = 0');
@@ -48,7 +77,7 @@ const shmBuf = Buffer.alloc(136);
 const little = os.endianness() === 'LE';
 
 // (Re)open a file handle if the file was replaced since (SQLite removes the WAL only when the last
-// connection closes, and this one stays open, but a missing file must not stop the thread).
+// connection closes, and this one stays open, but a missing file must not stop the copying).
 function handle(p, fd, ino) {
   try {
     const st = fs.statSync(p, { bigint: true });
@@ -104,7 +133,7 @@ function diskTick() {
 const pins = durable ? [new Database(file, { fileMustExist: true }), new Database(file, { fileMustExist: true })] : [];
 for (const p of pins) p.pragma('busy_timeout = 5000');
 let held = -1; // index of the pin holding a read transaction, -1 none
-let gen = null; // the live WAL generation being copied: { salt, frames }
+let gen = null; // the live WAL generation being copied: { salt, frames }; null = make the copy afresh
 let dfd = null; // the durable WAL, open for writing
 let unsynced = false; // frames written to it since its last sync
 const durableWal = durable && `${durable}-wal`;
@@ -134,13 +163,20 @@ function closeDurableWal() {
   dfd = null;
 }
 
-// Folds the durable WAL into the durable database. False when another program holds it open.
-function settleDurable() {
+// Folds the durable WAL into the durable database. False when another program is using it, or when fewer
+// than `frames` were folded in (that program's index of the WAL was used, from before the rest was written).
+function settleDurable(frames = 0) {
   closeDurableWal();
   if (!fs.existsSync(durable)) return true;
   const d = new Database(durable, { fileMustExist: true });
   try {
     d.pragma('busy_timeout = 5000');
+    const all = d.pragma('wal_checkpoint(FULL)')[0];
+    if (all?.busy) return false;
+    if (all.log < frames) {
+      gen = null;
+      return false;
+    }
     return !d.pragma('wal_checkpoint(TRUNCATE)')[0]?.busy;
   } finally {
     d.close();
@@ -208,9 +244,14 @@ function rebuild() {
 function copyFrames() {
   const h = indexHeader();
   if (!h) return false;
+  if (dfd !== null && fs.fstatSync(dfd).nlink === 0) {
+    // Another program closed the durable copy last, which folded the WAL in and removed the file.
+    closeDurableWal();
+    gen = { salt: null, frames: 0 };
+  }
   if (!gen.salt || !h.salt.equals(gen.salt)) {
     // The live WAL started again: everything in the old one is in the durable WAL; fold it in first.
-    if (gen.salt && !settleDurable()) return false;
+    if (gen.salt && !settleDurable(gen.frames)) return false;
     closeDurableWal();
     dfd = fs.openSync(durableWal, 'w', 0o600); // readable by this user only, like the database (filemodes.js)
     fs.fchmodSync(dfd, 0o600);
@@ -283,7 +324,7 @@ function safeTick() {
     if (durable) mirrorTick();
     else diskTick();
   } catch (e) {
-    parentPort.postMessage({ type: 'error', message: String(e?.message || e) });
+    send({ type: 'error', message: String(e?.message || e) });
   }
 }
 
@@ -293,23 +334,28 @@ function loop() {
   setTimeout(loop, syncMs);
 }
 
-parentPort.on('message', (m) => {
+function stop() {
+  if (stopped) return;
+  stopped = true;
+  safeTick();
+  closeDurableWal();
+  for (let i = 0; i < pins.length; i++) {
+    unpin(i);
+    pins[i].close();
+  }
+  for (const fd of [walFd, shmFd]) if (fd !== null) fs.closeSync(fd);
+  db.close();
+  only?.close();
+  process.exit(0);
+}
+
+process.on('message', (m) => {
   if (m.type === 'stats') {
     // Answered after one more pass, so a write made just before asking is counted.
     safeTick();
-    parentPort.postMessage({ type: 'stats', id: m.id, stats: { ...stats } });
+    send({ type: 'stats', id: m.id, stats: { ...stats } });
   }
-  if (m.type === 'stop') {
-    stopped = true;
-    safeTick();
-    closeDurableWal();
-    for (let i = 0; i < pins.length; i++) {
-      unpin(i);
-      pins[i].close();
-    }
-    for (const fd of [walFd, shmFd]) if (fd !== null) fs.closeSync(fd);
-    db.close();
-    process.exit(0);
-  }
+  if (m.type === 'stop') stop();
 });
+process.on('disconnect', stop);
 loop();

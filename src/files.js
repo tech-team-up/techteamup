@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { cutByStop, runSsh } from './bridge.js';
+import { dropFile } from './drop.js';
 import { allOwners, teamsOn } from './teams.js';
 import { folderRefs, isFolderOf } from './refs.js';
 
@@ -354,10 +355,10 @@ export function sshFetcher({ host, key, timeoutSec = 20, max = 4, spawnImpl = sp
       const r = await run([...base, ...words('get', p)], { out });
       await new Promise((res) => out.close(res));
       if (r.code !== 0) {
-        fs.rmSync(tmp, { force: true });
+        await dropFile(tmp);
         return false;
       }
-      fs.renameSync(tmp, dest);
+      await fs.promises.rename(tmp, dest);
       return true;
     },
   };
@@ -414,16 +415,16 @@ export function localFetcher({ roots }) {
     },
     async get(p, dest) {
       if (!ok(p)) return false;
-      let fd;
+      let from;
       try {
         // Non-blocking: a pipe named like a picture can't hold the open.
-        fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+        from = await fs.promises.open(p, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
       } catch {
         return false;
       }
       const tmp = `${dest}.part`;
       try {
-        let real = fdPath(fd);
+        let real = fdPath(from.fd);
         if (real == null) {
           try {
             real = fs.realpathSync(p);
@@ -431,22 +432,22 @@ export function localFetcher({ roots }) {
             return false;
           }
         }
-        if (!inside(real) || !fs.fstatSync(fd).isFile()) return false;
-        const out = fs.openSync(tmp, 'w', 0o600);
+        if (!inside(real) || !(await from.stat()).isFile()) return false;
+        const out = await fs.promises.open(tmp, 'w', 0o600);
         try {
           const buf = Buffer.allocUnsafe(1 << 20);
           let n;
-          while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) fs.writeSync(out, buf, 0, n);
+          while ((n = (await from.read(buf, 0, buf.length, null)).bytesRead) > 0) await out.writeFile(buf.subarray(0, n));
         } finally {
-          fs.closeSync(out);
+          await out.close();
         }
-        fs.renameSync(tmp, dest);
+        await fs.promises.rename(tmp, dest);
         return true;
       } catch {
-        fs.rmSync(tmp, { force: true });
+        await dropFile(tmp);
         return false;
       } finally {
-        fs.closeSync(fd);
+        await from.close();
       }
     },
   };
@@ -473,13 +474,12 @@ export function filesFetcherOf(cfg) {
   return roots.length ? localFetcher({ roots }) : null;
 }
 
+// Every file it writes, moves or deletes goes through Node's own threads, never the app's (test/disk-writes.test.js).
 // fetcher: how files on the agent's side are reached (sshFetcher or localFetcher), or a function
 // returning the current one (the Agent's files connection, which can change while the app runs).
 export function createFiles({ db, dir, fetcher: given = null, transcriber = null, log = console }) {
   const fetcherNow = () => (typeof given === 'function' ? given() : given);
-  fs.mkdirSync(path.join(dir, 'cache'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'uploads'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'thumbs'), { recursive: true });
+  for (const d of ['cache', 'uploads', 'thumbs', 'pages']) fs.mkdirSync(path.join(dir, d), { recursive: true });
   const newId = () => crypto.randomBytes(9).toString('base64url').replace(/[-_]/g, 'x').toLowerCase();
 
   const row = (id) => db.prepare('SELECT * FROM files WHERE id = ?').get(id) || null;
@@ -535,8 +535,8 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
       out.on('error', reject);
       out.on('finish', resolve);
       stream.pipe(out);
-    }).catch((e) => {
-      fs.rmSync(dest, { force: true });
+    }).catch(async (e) => {
+      await dropFile(dest, log);
       throw e;
     });
     const type = mime && mime !== 'application/octet-stream' ? mime : mimeOf(clean);
@@ -609,14 +609,14 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     if (thumbJobs.has(f.id)) return thumbJobs.get(f.id);
     const tmp = path.join(dir, 'thumbs', `.${f.id}-${crypto.randomBytes(4).toString('hex')}.webp`);
     const job = makeThumb(f, final, tmp)
-      .then((made) => {
+      .then(async (made) => {
         if (!made) return null;
-        fs.renameSync(tmp, final);
+        await fs.promises.rename(tmp, final);
         return final;
       })
       .finally(() => {
         thumbJobs.delete(f.id);
-        fs.rmSync(tmp, { force: true });
+        return dropFile(tmp, log);
       });
     thumbJobs.set(f.id, job);
     return job;
@@ -626,16 +626,9 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     if (f.size === 0) return null;
     const failed = `${final}.unreadable`;
     const version = `${f.path}:${f.size}`;
-    const knownBad = () => {
-      try {
-        return fs.readFileSync(failed, 'utf8') === version;
-      } catch {
-        return false;
-      }
-    };
-    if (knownBad()) return null;
-    const unreadable = (why) => {
-      fs.writeFileSync(failed, version);
+    if ((await fs.promises.readFile(failed, 'utf8').catch(() => null)) === version) return null;
+    const unreadable = async (why) => {
+      await fs.promises.writeFile(failed, version);
       log.log(`thumbnail ${f.id}: not a ${f.kind} the app can read (${why}): ${f.path}`);
       return null;
     };
@@ -652,21 +645,21 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
         if (dur) db.prepare('UPDATE files SET duration = ? WHERE id = ?').run(dur, f.id);
         const ff = await runCmd('ffmpeg', ['-y', '-v', 'error', '-ss', String(Math.min(1, (dur || 2) / 2)), '-i', src, '-frames:v', '1', frame]);
         // Cut off (code -1): what it wrote so far may be half a picture, which says nothing about the file.
-        if (ff.code === -1) return fs.rmSync(frame, { force: true }), null;
-        if (!fs.existsSync(frame)) return unreadable(ff.stderr.trim().split('\n')[0]?.slice(0, 120) || 'no frame');
+        if (ff.code === -1) return await dropFile(frame, log), null;
+        if (!fs.existsSync(frame)) return await unreadable(ff.stderr.trim().split('\n')[0]?.slice(0, 120) || 'no frame');
         await sharp(frame).resize(640, 640, { fit: 'inside' }).webp({ quality: 78 }).toFile(out);
-        fs.rmSync(frame, { force: true });
+        await dropFile(frame, log);
       } else {
         const base = `${out}-p`;
         const pp = await runCmd('pdftoppm', ['-png', '-f', '1', '-l', '1', '-scale-to', '640', '-singlefile', src, base]);
-        if (pp.code === -1) return fs.rmSync(`${base}.png`, { force: true }), null;
-        if (!fs.existsSync(`${base}.png`)) return unreadable(pp.stderr.trim().split('\n')[0]?.slice(0, 120) || 'no page');
+        if (pp.code === -1) return await dropFile(`${base}.png`, log), null;
+        if (!fs.existsSync(`${base}.png`)) return await unreadable(pp.stderr.trim().split('\n')[0]?.slice(0, 120) || 'no page');
         await sharp(`${base}.png`).webp({ quality: 78 }).toFile(out);
-        fs.rmSync(`${base}.png`, { force: true });
+        await dropFile(`${base}.png`, log);
       }
     } catch (e) {
       // Only a real fault (the image library or ffmpeg failing on a good file) is an app error.
-      if (UNREADABLE.test(e.message)) return unreadable(e.message);
+      if (UNREADABLE.test(e.message)) return await unreadable(e.message);
       log.error(`thumbnail ${f.id}: ${e.message}`);
       return null;
     }
@@ -691,24 +684,23 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
   async function pdfPage(f, n) {
     const pages = await pdfPages(f);
     if (!Number.isInteger(n) || n < 1 || n > Math.min(pages, PDF_PAGES)) return null;
-    fs.mkdirSync(path.join(dir, 'pages'), { recursive: true });
     const out = path.join(dir, 'pages', `${f.id}-${n}.webp`);
     if (fs.existsSync(out)) return out;
     if (pageJobs.has(out)) return pageJobs.get(out);
     const job = (async () => {
       const base = `${out}-p`;
       const pp = await runCmd('pdftoppm', ['-png', '-f', String(n), '-l', String(n), '-scale-to', '1600', '-singlefile', await local(f), base]);
-      if (pp.code === -1) return fs.rmSync(`${base}.png`, { force: true }), null; // cut off, perhaps half way through the page
+      if (pp.code === -1) return await dropFile(`${base}.png`, log), null; // cut off, perhaps half way through the page
       if (!fs.existsSync(`${base}.png`)) return null;
       const sharp = await loadSharp();
       // Whole or not at all (see thumb): another request may find the page file while it's written.
       const tmp = path.join(path.dirname(out), `.${path.basename(out, '.webp')}-${crypto.randomBytes(4).toString('hex')}.webp`);
       try {
         await sharp(`${base}.png`).webp({ quality: 82 }).toFile(tmp);
-        fs.renameSync(tmp, out);
+        await fs.promises.rename(tmp, out);
       } finally {
-        fs.rmSync(tmp, { force: true });
-        fs.rmSync(`${base}.png`, { force: true });
+        await dropFile(tmp, log);
+        await dropFile(`${base}.png`, log);
       }
       return out;
     })().catch((e) => {
@@ -727,18 +719,15 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     const t = await thumb(f).catch(() => null);
     if (!t) return false; // can't tell: a thumbnail that can't be made is dropped from the strip by its route
     const mark = `${t}.look`;
-    try {
-      return fs.readFileSync(mark, 'utf8') === 'blank';
-    } catch {
-      /* not looked at yet */
-    }
+    const said = await fs.promises.readFile(mark, 'utf8').catch(() => ''); // '' = not looked at yet, or being written now
+    if (said) return said === 'blank';
     const sharp = await loadSharp();
     const st = await sharp(t).stats().catch(() => null);
     if (!st) return false;
     const alpha = st.channels.length === 4 || st.channels.length === 2 ? st.channels.at(-1) : null;
     const colour = alpha ? st.channels.slice(0, -1) : st.channels;
     const empty = (alpha && alpha.max === 0) || colour.every((c) => c.stdev < 1.5 && c.mean > 247);
-    fs.writeFileSync(mark, empty ? 'blank' : 'ok');
+    await fs.promises.writeFile(mark, empty ? 'blank' : 'ok');
     return empty;
   }
 
@@ -840,8 +829,8 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
   function discard(id) {
     const f = row(id);
     if (!f || f.source !== 'upload' || f.task_id != null) return false;
-    fs.rmSync(f.path, { force: true });
     db.prepare('DELETE FROM files WHERE id = ?').run(id);
+    dropFile(f.path, log);
     return true;
   }
 

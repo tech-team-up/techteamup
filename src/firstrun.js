@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as webpush from 'web-push';
 import { getMeta, setMeta } from './db.js';
+import { dropFile } from './drop.js';
 import { accountOwnerId } from './people.js';
 import { dropEndSlashes } from './slashes.js';
 
@@ -105,7 +106,7 @@ export function saveBaseUrl(db, input) {
 export function setupCode(db, { dir = '.' } = {}) {
   const file = path.join(dir, 'setup-code');
   if (accountOwnerId(db)) {
-    if (fs.existsSync(file)) fs.rmSync(file, { force: true });
+    if (fs.existsSync(file)) dropFile(file);
     return null;
   }
   let code = readIf(file);

@@ -1,4 +1,4 @@
-// The live database in memory (DB_RAM_DIR), with a durable copy on disk kept by the WAL worker.
+// The live database in memory (DB_RAM_DIR), with a durable copy on disk kept by a process beside the app.
 //
 // Why: every write the app makes goes through its one thread, and a write to a file on a disk
 // filesystem can wait in the kernel for that filesystem's journal. On ext4 each write to the WAL
@@ -12,9 +12,9 @@
 //
 // So with DB_RAM_DIR set (a tmpfs folder such as /dev/shm/<name>), the database the app opens lives
 // there, DB_PATH becomes a link to it (so tools and backups that open DB_PATH open the live copy),
-// and the WAL worker (walsyncworker.js) copies every committed WAL frame into `durable/` beside DB_PATH
-// within a moment, syncing it on its own thread. The durable copy is an ordinary SQLite database plus
-// a byte-for-byte copy of the live WAL, so after a power cut SQLite's own recovery reads it.
+// and the process walsync.js starts (walsyncworker.js) copies every committed WAL frame into `durable/`
+// beside DB_PATH within a moment and syncs it. The durable copy is an ordinary SQLite database plus a
+// byte-for-byte copy of the live WAL, so after a power cut SQLite's own recovery reads it.
 //
 // prepareRamDb runs once as the app starts, before the database is opened:
 // - first start in memory: DB_PATH is a plain file; it is checkpointed and moved into durable/;
@@ -118,6 +118,7 @@ export function leaveRamDb({ dbPath, log = console }) {
     fs.renameSync(durable, `${durable}.left-${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}`);
   }
   removeLive(live);
+  fs.rmSync(`${live}-copying`, { force: true }); // walsyncworker.js
   log.log?.(`database: back on disk at ${dbPath} (no DB_RAM_DIR)`);
   return true;
 }

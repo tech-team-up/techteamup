@@ -179,7 +179,7 @@ test('helper key: replaced the same way when one is set up; the old one stops wo
   assert.equal(keys.mcp(), MCP, 'the agent key is unchanged');
   // With no helper key set up there is nothing to replace.
   const none = createAgentKeys({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-sec2-keys-')), mcp: MCP, urgent: '' });
-  assert.throws(() => none.reissue('urgent'), /No helper key/);
+  await assert.rejects(none.reissue('urgent'), /No helper key/);
 });
 
 // --- 3. The setup code stays out of the service log, browser history and proxy logs ------------------
@@ -416,6 +416,7 @@ test('uploads: ones never sent are deleted after 24 hours; sent, recent and Send
   a.db.prepare("INSERT INTO later (id, kind, files, due_at, created_at) VALUES ('l1', 'message', ?, ?, ?)").run(JSON.stringify([{ id: later.id, name: 'later.txt', kind: 'file' }]), Date.now() + DAY, Date.now());
   assert.equal(a.files.sweepUnsent(), 1);
   assert.equal(a.files.row(old.id), null);
+  for (let i = 0; i < 100 && fs.existsSync(old.path); i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal(fs.existsSync(old.path), false);
   for (const f of [recent, sent, later]) assert.ok(a.files.row(f.id), f.name);
 });
