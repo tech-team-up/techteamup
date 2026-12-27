@@ -2,7 +2,7 @@
 
 A task workspace for an AI agent (an adapter for Hermes Agent ships; others plug in, https://techteamup.com/docs/agent-adapters/). The user documentation lives on https://techteamup.com/docs/, not in this repo: a change in behaviour names the page to update in its pull request. How the code works, with file and test names, is in `docs/internals.md`. Build and review to the project's principles: working first, simple always beats more, read jobs as written, and no extra options, toggles, badges, charts or help text.
 
-- Stack: one Node 22 process (Express, better-sqlite3, server-rendered HTML, small browser modules for live task pages). No build step.
+- Stack: one Node 26 process (Express, better-sqlite3, server-rendered HTML, small browser modules for live task pages). No build step.
 - Folders: `docs/internals.md` 'Where things are'. New files go in those folders; scratch scripts, screenshots, logs and evidence never go in the checkout at all (`test/repo-layout.test.js` fails on anything outside them).
 - Code map:
   - `src/server.js`: routes and boot.
