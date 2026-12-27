@@ -61,11 +61,11 @@ test('a restart with a runs read in flight records nothing; a real host failure 
   const ssh = fakeSpawn();
   const { errors, log } = recorder();
   const sync = createRunSync({ db, read: sshRunsReader(opts(ssh)), log });
-  // Genuine: the host is unreachable while the app runs.
+  // Genuine: the bridge fails while the app runs.
   let p = sync.syncAll();
-  (await ssh.next()).end({ code: 255, stderr: 'ssh: connect to host agent port 22: Connection timed out\n' });
+  (await ssh.next()).end({ code: 1, stderr: 'bridge: bad request\n' });
   await p;
-  assert.deepEqual(errors, ['runs sync failed: runs host answered exit 255 (ssh: connect to host agent port 22: Connection timed out)']);
+  assert.deepEqual(errors, ['runs sync failed: runs host answered exit 1 (bridge: bad request)']);
   // The restart: ssh was up and exits 255 with nothing to say.
   errors.length = 0;
   p = sync.syncAll();
@@ -161,9 +161,9 @@ test('a restart with ledger reads in flight records nothing, for the main agent 
   // A real failure after the app is back.
   resetStopping();
   const q = tokens.syncOnce();
-  (await ssh.next()).end({ code: 255, stderr: 'Connection closed by 100.64.0.10 port 22\n' });
+  (await ssh.next()).end({ code: 1, stderr: 'bridge: bad request\n' });
   await q;
-  assert.deepEqual(errors, ['token usage: ledger host answered exit 255 (Connection closed by 100.64.0.10 port 22) without JSON']);
+  assert.deepEqual(errors, ['token usage: ledger host answered exit 1 (bridge: bad request) without JSON']);
 });
 
 test('a restart with a process read in flight records nothing; a genuine non-zero exit still does', async (t) => {

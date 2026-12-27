@@ -13,7 +13,7 @@
 // the one figure that compares work across models and accounts. Load (input + 1.25 x cache write
 // + 0.1 x cache read + 5 x output) is the older price-shaped weight, kept for callers that use it.
 import { spawn } from './spawner.js'; // never from the app itself
-import { describeEnd, endError, isStopped, runSsh } from './bridge.js';
+import { describeEnd, endError, isHostDown, isStopped, runSsh } from './bridge.js';
 import { claudeAccountId } from './runs.js';
 import { routineHref } from './links.js';
 import { isSelfAgent, selfAgent } from './self.js';
@@ -422,7 +422,7 @@ export function createTokenUse({ db, read = null, log = console, everyMs = 120_0
           await readAgent(agent);
           agentErrors.delete(agent);
         } catch (e) {
-          if (isStopped(e)) throw e;
+          if (isStopped(e) || isHostDown(e)) throw e; // nobody else can be read either
           const why = String(e?.message || e);
           if (/\bunknown agent\b/.test(why)) {
             retire(agent);
@@ -454,7 +454,7 @@ export function createTokenUse({ db, read = null, log = console, everyMs = 120_0
       return total;
     })()
       .catch((e) => {
-        if (isStopped(e)) return 0; // the app's own restart killed the read
+        if (isStopped(e) || isHostDown(e)) return 0; // the app's own restart, or the host away (reported by the bridge)
         const msg = String(e?.message || e).slice(0, 200);
         if (msg !== lastError) log.error?.(`token usage: ${msg}`);
         lastError = msg;

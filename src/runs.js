@@ -22,7 +22,7 @@ import { syncRunTasks } from './runtasks.js';
 //   an Ask box session -> the task it filed, or the Ask box
 //   anything else -> where it came from (Telegram chats, one-off runs, ...), so it still shows.
 import { spawn } from './spawner.js'; // never from the app itself
-import { describeEnd, endError, isStopped, runSsh } from './bridge.js';
+import { describeEnd, endError, isHostDown, isStopped, noteRestart, runSsh } from './bridge.js';
 import { addTags, brandTag, defaultBrand, getMeta, setMeta } from './db.js';
 import { fileType } from './projects.js';
 import { setupTokenUse } from './tokens.js';
@@ -214,11 +214,14 @@ export function sshRunsReader({ host, key, timeoutSec = 20, spawnImpl = spawn })
   return async (...args) => {
     const { out, end } = await runSsh(spawnImpl, ['-i', key, '-o', 'BatchMode=yes', '-o', `ConnectTimeout=${timeoutSec}`, host, ...args.map(String)], { timeoutMs: (timeoutSec + 160) * 1000, timeoutSec: timeoutSec + 160 });
     if (end.code !== 0) throw await endError(`runs host answered ${describeEnd(end)}`, end);
+    let doc;
     try {
-      return JSON.parse(out.toString('utf8'));
+      doc = JSON.parse(out.toString('utf8'));
     } catch {
       throw new Error('runs host answered something that is not JSON');
     }
+    if (args[0] === 'health' && doc) noteRestart(host, doc.restart_at * 1000);
+    return doc;
   };
 }
 
@@ -636,7 +639,7 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
       // price. The app itself stopping ends the pass there, as it does on the reads above.
       const aside = (what) => (e) => {
         if (isStopped(e)) throw e;
-        log.error(`${what}: ${e.message}`);
+        if (!isHostDown(e)) log.error(`${what}: ${e.message}`);
       };
       await syncPrices().catch(aside('model prices'));
       await syncOutcomes(changed).catch(aside('routine outcomes'));
@@ -658,9 +661,11 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
     } catch (e) {
       // The app itself stopping (a release restart) killed the read: nothing to report.
       if (isStopped(e)) return null;
-      // The host unreachable or restarting: say so once, not every minute.
-      if (e.message !== lastErr) log.error(`runs sync failed: ${e.message}`);
-      lastErr = e.message;
+      // A fault of the sync's own: say so once, not every minute. The host away is the bridge's to report.
+      if (!isHostDown(e)) {
+        if (e.message !== lastErr) log.error(`runs sync failed: ${e.message}`);
+        lastErr = e.message;
+      }
       // Only stale once the last good read is a few minutes old (one missed read is noise).
       state.failing = !state.at || Date.now() - state.at > 5 * 60_000;
       return null;
@@ -682,7 +687,7 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
       onHealth(health);
       return health;
     } catch (e) {
-      if (isStopped(e)) return null;
+      if (isStopped(e) || isHostDown(e)) return null;
       if (e.message !== healthErr) log.error(`host health: ${e.message}`);
       healthErr = e.message;
       return null;

@@ -6,7 +6,7 @@ import { hideInStep } from './stepsecrets.js';
 import { names } from './names.js';
 import { getTask, getMeta, setMeta } from './db.js';
 import { isUnreachable } from './agents/shared.js';
-import { isStopped } from './bridge.js';
+import { isHostDown, isStopped } from './bridge.js';
 import { UNIT_ID } from './procs.js';
 import { PROCESS_BY_HAND } from './toolneeds.js';
 import { parseToolCalls, parseArgs, unwrapCall } from './timeline.js';
@@ -539,7 +539,7 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
   let gatewayStart = null;
   let bridgeDown = '';
   const quietLog = (what, e) => {
-    if (isStopped(e)) return;
+    if (isStopped(e) || isHostDown(e)) return; // the host away is reported once, by the bridge
     const msg = `${what}: ${String(e?.message || e).slice(0, 200)}`;
     if (msg !== bridgeDown) log.error(msg);
     bridgeDown = msg;
@@ -590,7 +590,7 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
   // Background processes are read from the agent's host through its read-only bridge (procs:
   // pids -> { procs: { <pid>: { alive, started_at, adapter, session_id } } }), one call per pass
   // for every process being polled. Unreachable, or no bridge at all: their state is kept as it
-  // is (never guessed), and an outage is logged once, not on every poll.
+  // is (never guessed).
   let hostDown = '';
   async function readProcs(pids) {
     if (!procs || !pids.length) return null;
@@ -599,7 +599,7 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
       hostDown = '';
       return r?.procs || {};
     } catch (e) {
-      if (isStopped(e)) return null; // the app's own restart killed the read
+      if (isStopped(e) || isHostDown(e)) return null; // the app's own restart, or the host away (reported by the bridge)
       const msg = String(e?.message || e).slice(0, 200);
       if (msg !== hostDown) log.error(`process host: ${msg}`);
       hostDown = msg;

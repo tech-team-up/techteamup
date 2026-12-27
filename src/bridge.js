@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createOutage, LONG_OUTAGE_MS } from './agents/shared.js';
 
 // How an ssh bridge call ended, read the same way by every bridge on the agent's host (procs,
 // runs, token ledger, usage, step labels, file names), and by the programs run on this machine
@@ -17,8 +18,9 @@ import path from 'node:path';
 //
 // The child can see the signal before the app's own SIGTERM handler has run, so an ending that
 // looks like a stop (a stop signal, or exit 255 with no reason) waits a moment for that handler
-// before it is judged. A real host failure is still an error: ssh's exit 255 says why on stderr
-// (connection timed out, refused, closed), and any ending while the app keeps running is logged.
+// before it is judged. A real failure is still an error: ssh's exit 255 says why on stderr (the
+// host itself out of reach is one outage for every bridge, below), and any other ending while the app
+// keeps running is logged.
 
 let stopping = false;
 export const appStopping = () => stopping;
@@ -63,6 +65,7 @@ export async function endError(message, end, { graceMs = STOP_GRACE_MS, make = (
   const cut = await cutByStop(end, { graceMs });
   const e = make(message);
   if (cut) e.stopped = true;
+  if (end.hostDown) e.hostDown = true;
   return e;
 }
 
@@ -74,6 +77,75 @@ export async function cutByStop(end, { graceMs = STOP_GRACE_MS } = {}) {
 
 // For callers: a failure that is only the app stopping is not logged.
 export const isStopped = (e) => !!e?.stopped;
+
+// The agent's host out of reach is one state, kept here for every bridge, because every bridge call
+// ends here. ssh words one outage several ways (reset by, closed by, timed out, no route to host), so
+// readers that each compared the last message logged one restart hundreds of times, in a dozen
+// entries. Now the host's outage is reported once (createOutage, as for the agent's API) and its end
+// is one log line; a reader sees isHostDown(e), keeps what it last read and says nothing.
+//
+// What stays the reader's own to report: a bridge that answers with an error or something that isn't
+// JSON, a key the host refuses, no answer in time from a host that is otherwise there, and one bridge
+// that can't connect while the others get through (told once, by isHostDown being false once).
+export const isHostDown = (e) => !!e?.hostDown;
+
+// ssh's own words for a connection it couldn't make or keep. Anything else with exit 255 is not known
+// to be the host (a script there can end with 255 too).
+const LOST = /^(?:ssh: connect to host |ssh: Could not resolve hostname |kex_exchange_identification: |banner exchange: |client_loop: |Timeout, server |Read from remote host |Connection (?:reset|closed|refused|timed out)\b|Connection to \S+ (?:port \d+ )?(?:timed out|closed by remote host)|Shared connection to \S+ closed)/;
+export const lostConnection = (end) => !end.error && !end.timedOut && end.code === 255 && LOST.test(reasonOf(end.stderr));
+
+// Every bridge is asked at least once a minute, so in this long the others have been heard from too:
+// a shorter wait would take one bridge's fault for the host's.
+export const HOST_GRACE_MS = 90_000;
+// A restart starts when it was due, give or take the host's clock.
+const RESTART_SLACK_MS = 60_000;
+let hostLog = null; // null = the console, as it is when the line is written
+const hosts = new Map();
+export function resetHosts({ log = null } = {}) {
+  hosts.clear(); // tests only
+  hostLog = log;
+}
+function hostOf(host) {
+  let h = hosts.get(host);
+  if (!h) {
+    h = { lastOk: 0, restartAt: null, lost: new Map() }; // lost: key -> { othersFrom, told }
+    // A restart the host said was coming is no error unless it runs past any routine one.
+    const graceMs = (since) => (h.restartAt != null && since >= h.restartAt - RESTART_SLACK_MS ? LONG_OUTAGE_MS : HOST_GRACE_MS);
+    h.outage = createOutage({ name: `Host ${host}`, log: hostLog || console, graceMs, now: () => Date.now() });
+    hosts.set(host, h);
+  }
+  return h;
+}
+// When the host is due to restart (ms), as it last said (the runs bridge's health); null = no restart planned.
+export function noteRestart(host, at) {
+  hostOf(host).restartAt = Number(at) > 0 ? Number(at) : null;
+}
+
+// Reads one ending for what it says about the host, and marks it (`hostDown`) when it is the host's.
+function judgeHost(host, key, end, startedAt) {
+  if (!host || stopping) return;
+  const h = hostOf(host);
+  const now = Date.now();
+  if (!lostConnection(end)) {
+    if (end.timedOut) end.hostDown = h.outage.state().down; // part of an outage already going, else its own
+    else if (end.code != null && end.code !== 255) {
+      h.lastOk = now;
+      h.lost.delete(key);
+      for (const k of h.lost.values()) k.othersFrom ??= now;
+      h.outage.up();
+    }
+    return;
+  }
+  let k = h.lost.get(key);
+  if (!k) h.lost.set(key, (k = { othersFrom: null, told: false }));
+  end.hostDown = true;
+  // Nobody has got through since this bridge lost it (or for a good while): the host is away.
+  if (k.othersFrom == null || startedAt - h.lastOk > 2 * HOST_GRACE_MS) h.outage.down(new Error(`no answer over ssh: ${reasonOf(end.stderr)}`), startedAt);
+  else if (!k.told && h.lastOk - k.othersFrom >= HOST_GRACE_MS) {
+    k.told = true;
+    end.hostDown = false;
+  }
+}
 
 // One login per bridge, not one per call. Every bridge read (worker turns and progress,
 // processes, usage, runs, the token ledger, files, step labels) used to start its own `ssh`, a
@@ -203,7 +275,10 @@ export function runSsh(spawnImpl, args, opts = {}) {
     }
     const release = host ? await slot(host) : () => {};
     try {
-      return await spawnOnce(spawnImpl, cp ? shareArgs(args, cp) : args, opts);
+      const startedAt = Date.now();
+      const r = await spawnOnce(spawnImpl, cp ? shareArgs(args, cp) : args, opts);
+      judgeHost(host, key, r.end, startedAt);
+      return r;
     } finally {
       if (mine) {
         if (opening.get(cp) === mine) opening.delete(cp);

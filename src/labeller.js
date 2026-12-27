@@ -1,3 +1,4 @@
+import { isHostDown } from './bridge.js';
 import { grownTranscriptSoon, groupSteps, shorten } from './timeline.js';
 import { isSessionGone, isUnreachable } from './agents/shared.js';
 import { isNoAiAccount } from './aiready.js';
@@ -88,7 +89,9 @@ export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_0
   // notice), and one line when labels come back. A new install with no AI account connected yet is
   // not an outage to fix: that wait gets a normal line. Refused for want of an account while one is
   // connected (the label model's own provider has none) is a fault like any other.
-  const pause = { since: null, wait: 0, timer: null, reported: false, waiting: false };
+  // The agent's host out of reach is reported by the bridge (bridge.js), so time spent only on that
+  // doesn't count here: `fault` is when the first other failure of this pause came.
+  const pause = { since: null, fault: null, wait: 0, timer: null, reported: false, waiting: false };
   const secs = () => Math.round((Date.now() - pause.since) / 1000);
 
   function paused(e) {
@@ -98,7 +101,8 @@ export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_0
       pause.wait = backoffMs;
       log.log(`step labels paused: ${why}`);
     } else pause.wait = Math.min(pause.wait * 2, Math.max(retryMs, backoffMs));
-    const over = !pause.reported && Date.now() - pause.since >= retryMs;
+    if (!isHostDown(e)) pause.fault ??= Date.now();
+    const over = !pause.reported && !isHostDown(e) && Date.now() - pause.fault >= retryMs;
     if (over && isNoAiAccount(e.message) && noAccount()) {
       if (!pause.waiting) log.log('step labels still paused: no AI account is connected yet');
       pause.waiting = true;
@@ -118,6 +122,7 @@ export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_0
     if (pause.since == null) return;
     log.log(`step labels resumed after ${secs()}s`);
     pause.since = null;
+    pause.fault = null;
     pause.reported = false;
     pause.waiting = false;
   }

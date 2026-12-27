@@ -5,7 +5,7 @@
 // that account's windows from the provider's own usage endpoint. No token ever reaches
 // this app: the host answers with labels, percentages and times only.
 import { spawn } from './spawner.js'; // never from the app itself
-import { describeEnd, endError, isStopped, runSsh } from './bridge.js';
+import { describeEnd, endError, isHostDown, isStopped, runSsh } from './bridge.js';
 
 // How long one reading is reused here. Usage windows move in minutes, and the host keeps
 // its own per-account cache (2 minutes, Hermes' own picker refresh, honouring a provider's
@@ -46,7 +46,7 @@ export function createUsage({ read, ttlMs = USAGE_TTL_MS, now = () => Date.now()
           return last;
         })
         .catch((e) => {
-          if (isStopped(e)) return last; // the app's own restart killed the read
+          if (isStopped(e) || isHostDown(e)) return last; // the app's own restart, or the host away (reported by the bridge)
           const msg = String(e?.message || e).slice(0, 200);
           if (msg !== lastError) log.error?.(`usage: ${msg}`);
           lastError = msg;
