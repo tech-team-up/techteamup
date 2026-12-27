@@ -365,10 +365,15 @@ class Kit(unittest.TestCase):
         self.assertTrue((two / "tools/python-3").is_dir())  # a copy still running from there
         self.assertFalse((two / "tools").is_symlink() or (two / "tools/facts.json").exists())
 
+    def test_a_word_yaml_would_read_as_false_stays_a_word(self):
+        (self.first / "config.yaml").write_text("approvals: {mode: 'off', bare: off, when: '12:30', n: '1'}\n")
+        text = (self.add() / "config.yaml").read_text()
+        self.assertIn("mode: 'off'\n", text)
+        self.assertEqual(load("kit", HERE / "hermes_copies.py").Yaml().load(text)["approvals"], {"mode": "off", "bare": False, "when": "12:30", "n": "1"})
+
     def test_a_python_without_yaml_is_told_what_to_install(self):
         (self.tmp / "no").mkdir()
-        for m in ("yaml", "ruamel"):
-            (self.tmp / "no" / f"{m}.py").write_text("raise ImportError")
+        (self.tmp / "no" / "yaml.py").write_text("raise ImportError")
         with mock.patch.dict(os.environ, {"PYTHONPATH": str(self.tmp / "no")}):
             r = self.run_kit("add", "--port", "39652", "--hermes", "/x/hermes")
         self.assertIn("sudo apt install python3-yaml", r.stderr)

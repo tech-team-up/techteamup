@@ -61,29 +61,14 @@ def die(msg: str) -> None:
 
 
 class Yaml:
-    """PyYAML, or the YAML library Hermes brings with it: whichever this Python has."""
+    """PyYAML, which reads and writes settings as Hermes does (the word off is written in quotes: a bare one is false)."""
     def __init__(self) -> None:
         try:
             import yaml
-            self.load = yaml.safe_load
-            self.dump = lambda d: yaml.safe_dump(d, sort_keys=False, allow_unicode=True)
-            return
-        except ImportError:
-            pass
-        try:
-            from ruamel.yaml import YAML
         except ImportError:
             die("this Python can't read YAML. Install that first:  sudo apt install python3-yaml")
-        import io
-        y = YAML(typ="safe", pure=True)
-        y.default_flow_style, y.allow_unicode, y.sort_base_mapping_type_on_output = False, True, False
-        self.load = y.load
-
-        def dump(d) -> str:
-            out = io.StringIO()
-            y.dump(d, out)
-            return out.getvalue()
-        self.dump = dump
+        self.load = yaml.safe_load
+        self.dump = lambda d: yaml.safe_dump(d, sort_keys=False, allow_unicode=True)
 
 
 def env_lines(home: Path) -> list[str]:
