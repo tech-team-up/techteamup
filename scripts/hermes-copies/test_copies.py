@@ -248,6 +248,18 @@ class Kit(unittest.TestCase):
         self.run_kit("refresh")
         self.assertIn("API_SERVER_HOST=0.0.0.0\n", (self.root / "2" / ".env").read_text())
 
+    def test_the_settings_file_is_read_as_hermes_reads_it(self):
+        two, was = self.add(), (self.first / ".env").read_text()
+        for lines, want in ((("API_SERVER_HOST=0.0.0.0", "API_SERVER_HOST=127.0.0.1"), "127.0.0.1"),  # Hermes takes the last one
+                            (("API_SERVER_HOST=0.0.0.0", "API_SERVER_HOST="), None),
+                            (("export API_SERVER_HOST=10.0.0.5",), "10.0.0.5"),
+                            (("API_SERVER_HOST=127.0.0.1  # this machine only",), "127.0.0.1"),
+                            (("API_SERVER_HOST='::1' # this machine only",), "::1")):
+            (self.first / ".env").write_text(was + "\n".join(lines) + "\n")
+            self.run_kit("refresh")
+            got = [ln for ln in (two / ".env").read_text().splitlines() if "API_SERVER_HOST" in ln]
+            self.assertEqual(got, [f"API_SERVER_HOST={want}"] if want else [], lines)
+
     def test_refresh_brings_the_first_copys_shared_history_up_to_date(self):
         self.add()
         p = self.first / "plugins" / "shared_history" / "__init__.py"

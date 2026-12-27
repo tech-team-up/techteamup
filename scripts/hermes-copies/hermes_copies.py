@@ -77,10 +77,13 @@ def env_lines(home: Path) -> list[str]:
 
 
 def env_get(home: Path, name: str) -> str:
+    """As Hermes reads it: the last line for a name counts, with or without `export` before it or a note after it."""
+    said = ""
     for line in env_lines(home):
-        if line.startswith(name + "="):
-            return line.split("=", 1)[1].strip().strip("\"'")
-    return ""
+        if m := re.match(rf"\s*(?:export\s+)?{re.escape(name)}\s*=\s*(.*)", line):
+            quoted = re.match(r"""(["'])(.*?)\1""", m[1])
+            said = quoted[2] if quoted else re.sub(r"\s+#.*", "", m[1]).strip()
+    return said
 
 
 def copies() -> dict[str, Path]:
