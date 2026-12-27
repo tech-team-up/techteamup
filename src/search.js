@@ -20,6 +20,7 @@ import { STATUS_LABELS } from './db.js';
 import { routineHref } from './links.js';
 import { processHref } from './processes.js';
 import { projectAliases } from './lookup.js';
+import { typedRefs } from './refs.js';
 
 // Bump when the sources below change: the index and its triggers are made again.
 export const SEARCH_VERSION = '2';
@@ -573,11 +574,10 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
     };
 
     // 1. An exact ref.
-    const refLike = /^[a-z]{2,6}[- ]?\d+$/i.test(raw) ? raw.toLowerCase().replace(/^([a-z]+)[- ]?(\d)/, '$1-$2') : null;
-    const exact = refLike && cat.get(refs.get(refLike));
-    if (exact) found.set(exact.key, { e: exact, score: 1000, title: true });
-    // The start of a ref ("hc-103"): those tasks, newest first.
-    if (refLike) {
+    for (const refLike of typedRefs(raw)) {
+      const exact = cat.get(refs.get(refLike));
+      if (exact) found.set(exact.key, { e: exact, score: 1000, title: true });
+      // The start of a ref ("hc-103"): those tasks, newest first.
       for (const [r, key] of refs) {
         if (r !== refLike && r.startsWith(refLike)) {
           const e = cat.get(key);

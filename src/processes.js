@@ -18,6 +18,7 @@ import { names } from './names.js';
 import { appClock, formatter } from './clock.js';
 import { selfAgent } from './self.js';
 import { noTask } from './unknownref.js';
+import { refPattern } from './refs.js';
 
 const now = () => Date.now();
 const cleanText = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
@@ -342,7 +343,8 @@ const GOOD = new Set(['live', 'done', 'needs', 'progress']);
 export const isGood = (st) => GOOD.has(st);
 export const isBad = (st) => BAD.has(st);
 
-const plainReason = (s) => String(s || '').replace(/\s*\(?\b[A-Z]{2,5}-\d+\)?:?/g, '').replace(/\s+/g, ' ').trim().replace(/^[;:,.\s]+/, '');
+const REASON_REF = refPattern((ref) => `\\s*\\(?\\b${ref}\\)?:?`, 'g');
+export const plainReason = (s) => String(s || '').replace(REASON_REF(), '').replace(/\s+/g, ' ').trim().replace(/^[;:,.\s]+/, '');
 
 // --- When a step runs, in words ----------------------------------------------------------------
 // Scheduled jobs keep their schedule in the host's clock (UTC); the owner reads UK time.

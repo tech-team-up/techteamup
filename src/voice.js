@@ -13,6 +13,7 @@ import { getProcess, processIdOfChat } from './processes.js';
 import { appClock } from './clock.js';
 import { allOwners, isOwner, personSees, runSees, teamsOn } from './teams.js';
 import { noTask } from './unknownref.js';
+import { maybeRefs, otherKeys } from './refs.js';
 
 // Voice calls with the assistant on a task. The call itself (turn detection, speech to
 // text, the quick voice model and its voice) runs in the app's own voice service beside it
@@ -134,8 +135,7 @@ export function overviewOf(db, chat, nowMs = Date.now(), sees = () => true) {
 export function lookUp(db, query, { limit = 3, nowMs = Date.now(), sees = () => true } = {}) {
   const words = String(query || '').toLowerCase().match(/[a-z0-9]+/g)?.filter((w) => w.length > 2 && !STOP.has(w)) || [];
   if (!words.length) return [];
-  const ref = String(query).match(/\b[A-Z]{2,6}-\d+\b/)?.[0];
-  if (ref) {
+  for (const ref of maybeRefs(query)) {
     const t = getTask(db, ref);
     if (t && t.status !== 'chat') return sees(t) ? [t] : [];
   }
@@ -356,7 +356,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
     // The task and its recent conversation, for the start of a call.
     app.get('/api/voice/:ref/context', api(async (req) => {
       const t = taskOf(req.params.ref);
-      return { ...stateOf(db, t), ref: t.ref, thread: conversation(await messagesOf(t)), ...(t.status === 'chat' ? { overview: overviewOf(db, t, now(), reach(req.query.call, t)) } : {}), names: { owner: names.owner, assistant: names.assistant }, clock: { zone: appClock.zone, label: appClock.label, language: appClock.language } };
+      return { ...stateOf(db, t), ref: t.ref, thread: conversation(await messagesOf(t)), ...(t.status === 'chat' ? { overview: overviewOf(db, t, now(), reach(req.query.call, t)) } : {}), names: { owner: names.owner, assistant: names.assistant }, clock: { zone: appClock.zone, label: appClock.label, language: appClock.language }, ref_keys: otherKeys() };
     }));
     // Tasks matching what the owner called them, with where each stands; the best match also with
     // the latest of its conversation, so the voice can talk about it straight away.
@@ -539,7 +539,7 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
     } catch {
       return refuse(400, 'Bad Request');
     }
-    const m = /^\/t\/([A-Za-z]{2,6}-\d+)\/call$/.exec(u.pathname);
+    const m = /^\/t\/(\w{1,12}-\d+)\/call$/.exec(u.pathname);
     if (!m) return refuse(404, 'Not Found');
     if (!isOn()) return refuse(503, 'Service Unavailable');
     const { url: serviceUrl, token: serviceToken } = cfg();

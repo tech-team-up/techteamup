@@ -17,6 +17,7 @@
 // HELP_RELAY_URL=off turns it off (no button). Screenshots are never sent: they would show private work.
 import { scrub, scrubbedKinds } from './scrub.js';
 import { dropEndSlashes } from './slashes.js';
+import { refPattern } from './refs.js';
 
 export const HELP_SCHEMA = `
 CREATE TABLE IF NOT EXISTS help_reports (
@@ -134,6 +135,7 @@ export function reportBody({ sections, page, version, device, kind }) {
 }
 
 // The screen as a pattern with nothing private in it: /t/ABC-12 -> /t/<task>, query strings dropped.
+const REF_SEG = refPattern((ref) => `^${ref}$`, 'i');
 export function pagePattern(url) {
   let p;
   try {
@@ -145,7 +147,7 @@ export function pagePattern(url) {
     .split('/')
     .map((seg, i, all) => {
       if (!seg) return seg;
-      if (/^[A-Z]{2,5}-\d+$/i.test(seg) || /^CHAT-\d+$/i.test(seg)) return '<task>';
+      if (all[i - 1] === 't' || REF_SEG().test(seg)) return '<task>';
       if (/^\d+$/.test(seg)) return '<n>';
       if (/^[0-9a-f-]{8,}$/i.test(seg) || seg.length > 24) return '<id>';
       if (['w', 'p', 'projects', 'process', 'type', 'run', 'files', 'u'].includes(all[i - 1])) return '<name>';

@@ -34,6 +34,7 @@ import { KEYS_SCHEMA } from './keyasks.js';
 import { GATED_SCHEMA } from './gated.js';
 import { SECOND_STEP_SCHEMA } from './secondstep.js';
 import { TOKEN_SCHEMA } from './tokens.js';
+import { folderRefs, noteKeys, otherKeys } from './refs.js';
 
 // review = the assistant thinks it is finished and the owner checks it: Approve makes it Done,
 // "Not done" (any message) puts it back to Working. Only the owner sets Done.
@@ -713,6 +714,8 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   setupShown(db, { getMeta, setMeta });
   // How far each Working task is and when it should be done (estimates.js).
   setupEstimates(db, { getMeta, setMeta });
+  noteKeys(db.prepare('SELECT key FROM brands').all().map((b) => b.key));
+  filesByFolderOnce(db);
   return db;
 }
 
@@ -794,6 +797,30 @@ function queuedIdsOnce(db) {
   })();
 }
 
+// Files seen before a key with a number in it was recognised (refs.js): the folder of ABC2-12 read as
+// ABC-2's, so its files were recorded as that task's or nobody's. Once, each goes to its own.
+function filesByFolderOnce(db) {
+  if (getMeta(db, 'files_by_folder')) return;
+  if (otherKeys().length) {
+    const set = db.prepare('UPDATE files SET task_id = ? WHERE id = ?');
+    const byRef = db.prepare('SELECT id FROM tasks WHERE ref = ? COLLATE NOCASE');
+    const isOther = new Set(otherKeys());
+    let n = 0;
+    db.transaction(() => {
+      for (const f of db.prepare("SELECT f.id, f.path, t.ref FROM files f LEFT JOIN tasks t ON t.id = f.task_id WHERE f.source = 'remote' AND f.path LIKE '%/tmp/%'").all()) {
+        const m = /\/tmp\/([A-Za-z0-9][\w.-]{0,40})(?=\/)/.exec(f.path);
+        const ref = m && folderRefs(m[1]).find((r) => isOther.has(r.slice(0, r.lastIndexOf('-'))));
+        // ABC2-12's file: moved when nobody has it, or ABC-2 does.
+        if (!ref || (f.ref && f.ref !== ref.replace(/^(\D+)(\d+)-\d+$/, '$1-$2'))) continue;
+        const t = byRef.get(ref);
+        if (t) n += set.run(t.id, f.id).changes;
+      }
+    })();
+    if (n) console.log(`files: ${n} recorded under the task whose folder they are in`);
+  }
+  setMeta(db, 'files_by_folder', '1');
+}
+
 // SQLite cannot drop a column that is a foreign key, so the table is rebuilt without it.
 function rebuildWithout(db, table, col) {
   if (!hasColumn(db, table, col)) return;
@@ -829,6 +856,7 @@ export function importSeed(db, seed) {
     }
     setMeta(db, 'seeded', new Date().toISOString());
   })();
+  noteKeys((seed.brands || []).map((b) => b.key));
   return true;
 }
 
@@ -890,7 +918,9 @@ function newBrandKey(db, name) {
 
 function createBrand(db, name) {
   const sort = db.prepare('SELECT COALESCE(MAX(sort), -1) + 1 AS s FROM brands').get().s;
-  const info = db.prepare('INSERT INTO brands (key, name, sort) VALUES (?, ?, ?)').run(newBrandKey(db, name), name, sort);
+  const key = newBrandKey(db, name);
+  const info = db.prepare('INSERT INTO brands (key, name, sort) VALUES (?, ?, ?)').run(key, name, sort);
+  noteKeys([key]);
   // Teams on: a new workspace is a team nobody but the owners is in, until they put people in it.
   if (teamsOn(db)) db.prepare('INSERT OR IGNORE INTO teams (brand_id) VALUES (?)').run(info.lastInsertRowid); // closed, whoever made it: open is a person's choice (teams.js)
   return db.prepare('SELECT * FROM brands WHERE id = ?').get(info.lastInsertRowid);

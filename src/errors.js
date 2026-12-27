@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { outageOf } from './agents/shared.js';
 import { appClock, localeString } from './clock.js';
+import { REF_IN_ERROR } from './refs.js';
 
 export const ERRORS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS error_groups (
@@ -72,6 +73,7 @@ export function normaliseMessage(msg) {
     // digit) become #, so one fault hitting many sessions is one group.
     .replace(/\b(?:claude_code|codex):[^\s/?#&]+/g, '#')
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '#')
+    .replace(REF_IN_ERROR, '#')
     .replace(/\b\d+(?:_\d+)*_[0-9a-z]+\b/gi, '#')
     .replace(/\b[A-Za-z]+[_-][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*\b/g, '#')
     .replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b/gi, '#')

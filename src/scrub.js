@@ -1,11 +1,12 @@
 // Private details out of text that is about to be posted in public (Help & feedback reports to
-// the TechTeamUp project on GitHub). Plain functions with no imports: the app (src/help.js) and the
+// the TechTeamUp project on GitHub). Plain functions with nothing of the app's behind them: the app (src/help.js) and the
 // relay that posts the reports (relay/functions/api/report.js) both run the same rules, so a report
 // is cleaned on the install before it leaves and again by the relay before it is posted.
 //
 // What goes: email addresses, GitHub @mentions, web links, phone numbers, IP addresses, keys and tokens, task refs
 // (ABC-12), and every name the install knows (its people, agents, workspaces, projects, its own web
 // address). Each becomes a short placeholder in square brackets, so the report still reads.
+import { refPattern } from './refs.js';
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 // http(s) links, www. links and bare host names with a path (example.com/x); a bare word with a dot
@@ -23,7 +24,7 @@ const SECRET = [
 const IP = /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b/gi;
 // 7 or more digits, maybe with a leading + and spaces, dots, dashes or brackets between them.
 const PHONE = /(?<![\w.])\+?\(?\d[\d\s().-]{6,}\d(?![\w.])/g;
-const REF = /\b[A-Z]{2,5}-\d+(?:\/\d+)?\b/g;
+const REF = refPattern((ref) => `\\b${ref}(?:/\\d+)?\\b`, 'g');
 // A GitHub @mention (a person, or an org's team): posted by the project's app it would notify them.
 const MENTION = /(?<![\w@.])@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9_.-]+)?/g;
 
@@ -61,7 +62,7 @@ export function scrub(text, { names = [] } = {}) {
   s = s.replace(IP, '[address]');
   // dates and times are not phone numbers (2026-12-03, 03.12.2026 14:05)
   s = s.replace(PHONE, (m) => ((m.match(/\d/g) || []).length >= 7 && !/^\s*(\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4})\b/.test(m) ? '[phone]' : m));
-  s = s.replace(REF, '[task]');
+  s = s.replace(REF(), '[task]');
   for (const { re, as } of nameRules(names)) s = s.replace(re, `[${as}]`);
   return s;
 }

@@ -94,6 +94,9 @@ ASSISTANT = "the assistant"
 ZONE = "UTC"
 ZONE_LABEL = "UTC"
 LANGUAGE = "English"
+# A task's ref as the voice must never say it: letters and a number, or one of this install's other
+# workspace keys (ABC2, 3E), which the app sends with each call's context.
+REF_KEYS = []
 CREDS = os.path.expanduser(os.environ.get("CLAUDE_CREDENTIALS", "~/.claude/.credentials.json"))
 ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 MODEL_DIR = os.path.join(HERE, "models")
@@ -474,7 +477,8 @@ def speak(text):
 def for_voice(text):
     """What the voice should say: no markdown, links or task refs."""
     t = re.sub(r"https?://\S+", "the link", text)
-    t = re.sub(r"\(?\b(?:[Tt]ask )?[A-Z]{2,5}-\d+\b\)?", "", t)
+    keys = "|".join(["[A-Z]{2,4}", *(re.escape(k) for k in REF_KEYS)])
+    t = re.sub(rf"\(?\b(?:[Tt]ask )?(?:{keys})-\d+\b\)?", "", t)
     t = re.sub(r"[*_#`>|]+", "", t)
     t = re.sub(r"\s+", " ", t)
     # A ref left a gap ("this is , the banner task", "the banner, ."): close it up.
@@ -541,12 +545,13 @@ def call_tools(assistant=None):
 def settings(c):
     """The owner's name, clock and language the app sent with a call's context. The agent's name is
     each call's own (call_name): with several agents, two calls at once may be with different agents."""
-    global OWNER, ZONE, ZONE_LABEL, LANGUAGE
+    global OWNER, ZONE, ZONE_LABEL, LANGUAGE, REF_KEYS
     n, k = c.get("names") or {}, c.get("clock") or {}
     OWNER = n.get("owner") or OWNER
     ZONE = k.get("zone") or ZONE
     ZONE_LABEL = k.get("label") or ZONE_LABEL
     LANGUAGE = k.get("language") or LANGUAGE
+    REF_KEYS = c.get("ref_keys") or REF_KEYS
 
 
 def call_name(c):
@@ -1813,7 +1818,7 @@ async def handler(ws):
     from urllib.parse import parse_qs, urlparse
     q = parse_qs(urlparse(ws.request.path).query)
     ref, call_id = (q.get("ref") or [""])[0], (q.get("call") or [""])[0]
-    if not re.fullmatch(r"[A-Z]{2,6}-\d+", ref) or not call_id.isdigit():
+    if not re.fullmatch(r"[A-Z0-9]{1,12}-\d+", ref) or not call_id.isdigit():
         await ws.close(1008, "bad call")
         return
     held = CALLS.get(call_id)

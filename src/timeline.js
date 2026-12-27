@@ -7,6 +7,7 @@ import { callOutcome, describeCall, groupKey, toolName } from '../public/describ
 import { extractFiles, ownerFiles, stripAttachmentLines } from './files.js';
 import { names } from './names.js';
 import { dropEndSlashes } from './slashes.js';
+import { folderRefs } from './refs.js';
 
 export { toolName };
 
@@ -430,15 +431,7 @@ export function tmpRefs(rawTool, args = {}) {
 }
 export function refsIn(text) {
   const out = new Set();
-  for (const m of String(text || '').matchAll(/\/tmp\/([A-Za-z][\w.-]{0,40})/g)) {
-    // A ref is a whole word of the folder's name (sc144, sc-203, ttu-sc143-fix), never letters
-    // and digits inside a random name (tmpAb3x9q).
-    const words = m[1].split(/[-_.]/);
-    for (let i = 0; i < words.length; i++) {
-      const r = words[i].match(/^([a-z]{2,4})(\d{1,5})$/i) || (/^[a-z]{2,4}$/i.test(words[i]) && /^\d{1,5}$/.test(words[i + 1] || '') ? [null, words[i], words[i + 1]] : null);
-      if (r) out.add(`${r[1].toUpperCase()}-${Number(r[2])}`);
-    }
-  }
+  for (const m of String(text || '').matchAll(/\/tmp\/([A-Za-z0-9][\w.-]{0,40})/g)) for (const r of folderRefs(m[1])) out.add(r);
   return [...out];
 }
 
