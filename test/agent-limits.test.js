@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
 import { setStrategy, STRATEGY_MAX } from '../src/strategy.js';
-import { GOAL_TEXT_MAX } from '../src/goals.js';
+import { GOAL_TEXT } from '../src/goals.js';
 import { DONE_EXCEPT_MAX, WAITING_ON_MAX } from '../src/tasks.js';
 import { createWorkers } from '../src/workers.js';
 import * as estimatesMod from '../src/estimates.js';
@@ -288,10 +288,10 @@ test('estimate_minutes: the limit is stated from the constant and each refusal n
 });
 
 // The goal and scorecard tools refused long texts (a scorecard source of 344 characters, three
-// numbers in one pass) without ever saying the limit. Every text GOAL_TEXT_MAX limits states it in
+// numbers in one pass) without ever saying the limit. Every text GOAL_TEXT limits states it in
 // its own parameter description, read from the constant, and each tool says its texts are one short
 // plain line; the refusal names the length and how much to cut.
-test('goal_set and scorecard_set state every text limit from GOAL_TEXT_MAX', async (t) => {
+test('goal_set and scorecard_set state every text limit from GOAL_TEXT', async (t) => {
   const c = await serve(t);
   const list = await rpc(c.base, 'tools/list', {});
   const limited = { goal_set: ['title', 'measure', 'unit', 'baseline_source', 'source', 'basis'], scorecard_set: ['name', 'unit', 'source'] };
@@ -300,16 +300,16 @@ test('goal_set and scorecard_set state every text limit from GOAL_TEXT_MAX', asy
     assert.match(tool.description, /one short plain line/, `${name} description`);
     for (const k of keys) {
       const d = tool.inputSchema.properties[k]?.description || '';
-      assert.match(d, new RegExp(`at most ${GOAL_TEXT_MAX[k].toLocaleString('en-GB')} characters`), `${name}.${k}: "${d}"`);
+      assert.match(d, new RegExp(`${GOAL_TEXT[k].max.toLocaleString('en-GB')} characters at most`), `${name}.${k}: "${d}"`);
     }
   }
 });
 
 test('a scorecard source over the limit: the refusal names the length and the cut', async (t) => {
   const c = await serve(t);
-  const r = await callTool(c.base, 'scorecard_set', { brand: 'SC', name: 'Enquiries a week', source: 's'.repeat(GOAL_TEXT_MAX.source + 44) });
+  const r = await callTool(c.base, 'scorecard_set', { brand: 'SC', name: 'Enquiries a week', source: 's'.repeat(GOAL_TEXT.source.max + 44) });
   assert.equal(r.isError, true);
-  assert.match(r.data, new RegExp(`source is ${GOAL_TEXT_MAX.source + 44} characters; the limit is ${GOAL_TEXT_MAX.source}: cut at least 44 characters`));
+  assert.match(r.data, new RegExp(`source is ${GOAL_TEXT.source.max + 44} characters; the limit is ${GOAL_TEXT.source.max}: cut at least 44 characters`));
   assert.match(r.data, /Nothing was saved/);
   assert.match(r.data, /not the same text/);
 });

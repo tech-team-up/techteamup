@@ -1,3 +1,4 @@
+import { SEND_AGAIN } from './limits.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,6 +63,9 @@ const remoteRefusal = (sid) =>
 const PROCESS_CLOCK_MS = 60_000;
 const IDLE_MS = 30 * 60_000; // no activity at all for this long: treat as over
 const SETTLE_MS = 2 * 60_000; // a finished turn followed by this much quiet: finished
+export const WORKER_TITLE_MAX = 200;
+// How long a worker may be expected to take: a week.
+export const EXPECTED_MAX_MINUTES = 7 * 24 * 60;
 const RESULT_MAX = 20_000;
 // When a helper's work comes back, the task gets a turn to act on it. Only endings this recent
 // count, so an app restart or release never wakes a backlog of old tasks.
@@ -753,7 +757,7 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
     }
     if (expected_minutes != null && expected_minutes !== '') {
       const m = Number(expected_minutes);
-      if (!(m > 0) || m > 7 * 24 * 60) throw new Error('expected_minutes must be a number of minutes above 0 (at most a week).');
+      if (!(m > 0) || m > EXPECTED_MAX_MINUTES) throw new Error(`Nothing was saved: expected_minutes is ${JSON.stringify(expected_minutes)}; it must be above 0 and at most ${EXPECTED_MAX_MINUTES.toLocaleString('en-GB')} minutes (a week). Leave it out for work that runs longer. ${SEND_AGAIN}`);
       out.expected_end = Math.round(startedAt + m * 60_000);
     }
     return out;
@@ -808,10 +812,10 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
     // A scheduled check starts out scheduled unless one of its runs is going right now.
     const status = kind === 'cron_job' && cronJobState(db, sid, Date.now(), cronWaiting(sid)).state !== 'running' ? 'scheduled' : 'running';
     const wid = db.prepare('INSERT INTO workers (task_id, n, kind, source_id, title, brief, status, started_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(task.id, n, kind, sid, t.slice(0, 200), String(brief || ''), status, Date.now(), Date.now()).lastInsertRowid;
+      .run(task.id, n, kind, sid, t.slice(0, WORKER_TITLE_MAX), String(brief || ''), status, Date.now(), Date.now()).lastInsertRowid;
     saveDeclared(wid, decl);
     // A task with its own worker running is Working, never Waiting: the wait is kept.
-    const held = status === 'running' && kind !== 'cron_job' ? holdWait(db, task, `worker ${task.ref}/${n} ("${t.slice(0, 200)}") started`) : null;
+    const held = status === 'running' && kind !== 'cron_job' ? holdWait(db, task, `worker ${task.ref}/${n} ("${t.slice(0, WORKER_TITLE_MAX)}") started`) : null;
     onChange(task.id);
     refresh(task.id).catch(() => {});
     // Nobody will tell the app this one has ended.

@@ -10,6 +10,7 @@
 // what was there, and every task, chat and Ask run for that brand is given it. Memory and
 // rulebooks point here rather than keeping their own copy (one fact, one home). Each change is
 // kept with the owner's own words, so the history of the thinking survives.
+import { textMax } from './limits.js';
 import { brandInView } from './projectscope.js';
 import { closestBrandsAndProjects, GROUP_WORDS, resolveBrandName } from './lookup.js';
 import { goalLine, goalsOf, HORIZON_LABELS, scorecardOf, setupGoals, UPKEEP_LABEL } from './goals.js';
@@ -21,9 +22,12 @@ export const STRATEGY_MAX = 6000;
 // row (strategy_rules), added, changed or removed on its own with rule_set, so a workspace's rules have
 // no overall limit and one change never rewrites the others. Only a single rule and a step heading
 // have a length limit.
-export const PART_MAX = { values: 4000, vision: 800, strategy: 3000 };
-export const RULE_MAX = 1500;
-export const STEP_MAX = 200;
+const PART_REST = 'keep the few points that matter, and detail belongs in goals, process steps or tasks';
+export const PARTS = { values: textMax('values', 4000, { rest: PART_REST }), vision: textMax('vision', 800, { rest: PART_REST }), strategy: textMax('strategy', 3000, { rest: PART_REST }) };
+export const NOTES = textMax('text', STRATEGY_MAX, { rest: 'keep the standing goals and the standard work is judged by, and detail and rules belong in tasks, project purposes or rule_set (strategy_get shows room_left)' });
+export const RULE = textMax('that rule', 1500, { rest: 'if it is really several rulings, add each with its own rule_set call' });
+export const STEP = textMax('the step heading', 200, { rest: 'it names the process step, and the ruling goes in the rule itself' });
+export const VIA_MAX = 80;
 export { GROUP_WORDS };
 export const GROUP = 0; // brand_id 0 = every workspace
 const now = () => Date.now();
@@ -132,9 +136,9 @@ function renumber(db, brandId, rows) {
 
 function checkRule(step, text) {
   if (!text) throw new Error('A rule needs its text (the ruling, word for word). Nothing was saved.');
-  if (text.length > RULE_MAX) throw new Error(`That rule is ${text.length.toLocaleString('en-GB')} characters; one rule is at most ${RULE_MAX.toLocaleString('en-GB')}. If it is really several rulings, add each with its own rule_set call. Nothing was saved.`);
+  RULE.check(text);
   if (!step) throw new Error('A rule needs its step: the heading naming the process step it governs (e.g. "Link building > Send free link asks and follow-ups"). Nothing was saved.');
-  if (step.length > STEP_MAX) throw new Error(`The step heading is ${step.length} characters; at most ${STEP_MAX}. Nothing was saved.`);
+  STEP.check(step);
 }
 
 // Replace every rule of a workspace with this list (the whole-text route), keeping the id of each
@@ -255,21 +259,16 @@ export function setStrategy(db, { brand, text, values, vision, strategy, rules, 
   const scope = strategyScope(db, brand, { write: true });
   const have = db.prepare('SELECT * FROM strategies WHERE brand_id = ?').get(scope.brand_id);
   if ([text, values, vision, strategy, rules].every((x) => x === undefined)) throw new Error('Give at least one of values, vision, strategy, rules or text. Nothing was saved.');
-  const parts = { values, vision, strategy, rules };
-  for (const [k, v] of Object.entries(parts)) {
-    if (v !== undefined && clean(v).length > PART_MAX[k]) throw new Error(`${k} is ${clean(v).length.toLocaleString('en-GB')} characters; the limit is ${PART_MAX[k].toLocaleString('en-GB')}. Keep it to the few points that matter; detail belongs in goals, process steps or tasks. Nothing was saved.`);
-  }
+  for (const [k, v] of Object.entries({ values, vision, strategy })) if (v !== undefined) PARTS[k].check(clean(v));
   const t = text === undefined ? have?.text || '' : clean(text);
   const vt = values === undefined ? have?.values_text || '' : clean(values);
   const vi = vision === undefined ? have?.vision || '' : clean(vision);
   const ch = strategy === undefined ? have?.choices || '' : clean(strategy);
   const ruleList = rules === undefined ? null : parseRules(rules);
   if (ruleList) for (const r of ruleList) checkRule(r.step, r.text);
-  if (t.length > STRATEGY_MAX) {
-    throw new Error(`text is ${t.length.toLocaleString('en-GB')} characters; the limit is ${STRATEGY_MAX.toLocaleString('en-GB')}: cut at least ${(t.length - STRATEGY_MAX).toLocaleString('en-GB')} characters in one go (strategy_get shows room_left). Keep the standing goals and the standard work is judged by; detail and rules belong in tasks, project purposes or the rulebook. Send it again shortened, not the same text.`);
-  }
+  NOTES.check(t);
   const at = now();
-  const v = String(via || '').trim().slice(0, 80);
+  const v = String(via || '').trim().slice(0, VIA_MAX);
   let any = false;
   db.transaction(() => {
     if (ruleList) replaceRules(db, scope.brand_id, ruleList, at);
@@ -284,7 +283,7 @@ export function setStrategy(db, { brand, text, values, vision, strategy, rules, 
 
 // Each change is kept whole (every part as it stood after it), with the owner's words.
 function history(db, brandId, { t, vt, vi, ch, ru }, words, via, at) {
-  db.prepare('INSERT INTO strategy_history (brand_id, text, values_text, vision, choices, rules_text, owner_words, via, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(brandId, t, vt, vi, ch, ru, String(words || '').trim().slice(0, 6000), via, at);
+  db.prepare('INSERT INTO strategy_history (brand_id, text, values_text, vision, choices, rules_text, owner_words, via, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(brandId, t, vt, vi, ch, ru, String(words || '').trim(), via, at);
 }
 
 // Add, change or remove ONE working rule, leaving every other rule as it is.
@@ -297,7 +296,7 @@ export function setRule(db, { brand, id, step, text, remove = false, owner_words
   const b = scope.brand_id;
   const have = rulesOf(db, b);
   const at = now();
-  const v = String(via || '').trim().slice(0, 80);
+  const v = String(via || '').trim().slice(0, VIA_MAX);
   const named = (s) => {
     const k = stepKey(s);
     return have.find((h) => stepKey(h.step) === k)?.step || oneLine(s);

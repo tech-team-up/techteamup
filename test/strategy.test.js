@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
-import { getStrategy, GROUP, listStrategies, RULE_MAX, setRule, setStrategy, setupStrategy, strategiesFor, strategyHistory, strategyScope, STRATEGY_MAX } from '../src/strategy.js';
+import { getStrategy, GROUP, listStrategies, RULE, setRule, setStrategy, setupStrategy, strategiesFor, strategyHistory, strategyScope, STRATEGY_MAX } from '../src/strategy.js';
 import { intakeInstructions, createAsk } from '../src/ask.js';
 import { runInstructions } from '../src/tasks.js';
 import { quiet, setup, until } from './helpers.js';
@@ -258,7 +258,7 @@ test('rule_set adds, changes, moves and removes one rule and leaves the rest as 
   assert.throws(() => setRule(db, { brand: 'group', id: 9999, text: 'x' }), /No rule 9999 .*rule_list.*Nothing was saved/);
   assert.throws(() => setRule(db, { brand: 'group', step: 'Links > Asks', text: 'one\ntwo' }), /One rule per call/);
   assert.throws(() => setRule(db, { brand: 'group', step: 'Links > Asks', text: 'Stay safe, but aggressive' }), /already there/);
-  assert.throws(() => setRule(db, { brand: 'group', step: 'Links > Asks', text: 'x'.repeat(RULE_MAX + 1) }), /at most 1,500/);
+  assert.throws(() => setRule(db, { brand: 'group', step: 'Links > Asks', text: 'x'.repeat(RULE.max + 1) }), /that rule is 1,501 characters; the limit is 1,500/);
   assert.throws(() => setRule(db, { brand: 'group', text: 'no step' }), /needs its step/);
   assert.throws(() => setRule(db, { brand: 'Sample Co', id: b.id, remove: true }), /No rule .* in Sample Co/);
   assert.equal(getStrategy(db, GROUP).rules, after.rules);

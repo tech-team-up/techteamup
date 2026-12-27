@@ -9,6 +9,7 @@
 // input, or `<command...> remove NAME`. For an added agent named in AGENT_COMMANDS_FOR the words
 // `--agent <its key>` come first (agentcommand.js), so each agent's keys go to that agent alone. Exit 0 means the agent has it. Each install supplies its own
 // (techteamup.com/docs/security/#agent-keys); with none set up the feature says so and asks for nothing.
+import { textMax } from './limits.js';
 import { spawn } from './spawner.js';
 import { agentArgs } from './agentcommand.js';
 
@@ -49,17 +50,21 @@ function migrateKeys(db) {
 }
 
 // A key's name is the environment variable the agent reads it from, e.g. LINNWORKS_TOKEN.
+export const NAME_MAX = 64;
 export const NAME_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
 // Names the agent's own running depends on: a key given under one of these would break or take over
 // the agent's link to this app, so they are refused here (and again by the delivery command).
 export const RESERVED_RE = /^(API_SERVER_|HERMES_|TTU_|TECHTEAMUP_|MCP_|PATH$|HOME$|USER$|SHELL$|LD_|PYTHON|NODE_)/;
 export const LABEL_MAX = 120;
-export const WHY_MAX = 300;
 export const VALUE_MAX = 8192;
 const DELIVER_TIMEOUT_MS = 180_000;
 
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
+const NOT_ASKED = { none: 'Nothing was asked', fail: bad };
+export const KEY_NAME = textMax('name', NAME_MAX, { rest: 'it is the name of the setting you read the key from', ...NOT_ASKED });
+export const KEY_LABEL = textMax('label', LABEL_MAX, { rest: 'it is one short line, and what the key is for goes in why', ...NOT_ASKED });
+export const KEY_WHY = textMax('why', 300, { rest: 'it is one line, and more about it goes in the task', ...NOT_ASKED });
 
 export function nameProblem(name) {
   const n = String(name ?? '').trim();
@@ -148,12 +153,14 @@ export function createKeyAsks({ db, deliver = null, agents = [], log = console, 
     ask({ taskId = null, name, label, why = '', agent = 'main' }) {
       if (!configured(agent)) throw notReady(agent);
       const n = String(name ?? '').trim();
+      KEY_NAME.check(n);
       const p = nameProblem(n);
       if (p) throw bad(p);
       const l = oneLine(label);
       if (!l) throw bad('label is required: one short line saying what the key is and where to find it, e.g. "Your Linnworks application token (Linnworks > Apps > My applications)".');
-      if (l.length > LABEL_MAX) throw bad(`label is one short line (${LABEL_MAX} characters at most).`);
-      const w = oneLine(why).slice(0, WHY_MAX);
+      KEY_LABEL.check(l);
+      const w = oneLine(why);
+      KEY_WHY.check(w);
       const open = db.prepare("SELECT * FROM key_asks WHERE status = 'open' AND name = ? AND task_id IS ? AND agent = ?").get(n, taskId, agent);
       if (open) return open;
       const id = db.prepare('INSERT INTO key_asks (task_id, name, label, why, created_at, agent) VALUES (?, ?, ?, ?, ?, ?)').run(taskId, n, l, w, now(), agent).lastInsertRowid;

@@ -109,7 +109,7 @@ test('a Waiting update refused for another reason withdraws nothing', async (t) 
 
 test('question_settled is one short line, and is ignored when no question is open', async (t) => {
   const { db, tasks } = await asked(t);
-  assert.throws(() => tasks.update('SC-1', wait({ question_settled: 'x'.repeat(201) })), /question_settled is one short line/);
+  assert.throws(() => tasks.update('SC-1', wait({ question_settled: 'x'.repeat(201) })), /question_settled is 201 characters; the limit is 200/);
   assert.throws(() => tasks.update('SC-1', wait({ question_settled: '  ' })), /hasn't answered/);
   const f = setup();
   t.after(() => f.tasks.stop());

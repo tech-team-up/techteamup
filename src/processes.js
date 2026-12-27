@@ -21,6 +21,8 @@ import { noTask } from './unknownref.js';
 import { refPattern } from './refs.js';
 
 const now = () => Date.now();
+// What the words of a process, its steps and its areas are kept to (each tool field says so).
+export const PROCESS_TEXT = { name: 80, area: 60, about: 120, purpose: 300, done_when: 300, role: 20, key: 60, question: 200, cadence: 60, sop: 300, system: 80 };
 const cleanText = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
 
 // --- Areas ---------------------------------------------------------------------------------------
@@ -169,7 +171,7 @@ export function processAreas(db) {
 export const areaPath = (a) => (a ? [a.group_name, a.name].filter(Boolean).join(' > ') : '');
 
 // The area a name means: its key, or its name in any case. "Customer > Marketing" reads as Marketing.
-const areaWords = (s) => cleanText(String(s ?? '').split('>').pop(), 60);
+const areaWords = (s) => cleanText(String(s ?? '').split('>').pop(), PROCESS_TEXT.area);
 function findArea(db, s) {
   const n = areaWords(s);
   if (!n) return null;
@@ -201,7 +203,7 @@ function ensureArea(db, s) {
 // process_area_set: make, rename, move, order or remove an area. Removing one is refused while
 // anything sits in it, and takes with it the access that named it.
 export function processAreaSet(db, a) {
-  const name = cleanText(a.name, 60);
+  const name = cleanText(a.name, PROCESS_TEXT.area);
   if (!name) throw new Error('name is needed: the area to make or change.');
   const row = findArea(db, name);
   const under = (id) => db.prepare(AREAS_SQL.replace('ORDER', 'WHERE parent_id = ? ORDER')).all(id);
@@ -219,15 +221,15 @@ export function processAreaSet(db, a) {
     return { removed: row.name, areas: namesNow() };
   }
   const problems = [];
-  const to = a.rename_to !== undefined ? cleanText(a.rename_to, 60) : '';
+  const to = a.rename_to !== undefined ? cleanText(a.rename_to, PROCESS_TEXT.area) : '';
   if (a.rename_to !== undefined && !to) problems.push('rename_to is empty');
   if (to && !row) problems.push(`no area "${name}" to rename`);
   const taken = to ? findArea(db, to) : null;
   if (taken && taken.id !== row?.id) problems.push(`there is already an area called ${taken.name}`);
   let parent;
   if (a.part_of !== undefined) {
-    parent = cleanText(a.part_of, 60) ? findArea(db, a.part_of) : null;
-    if (cleanText(a.part_of, 60) && !parent) problems.push(`no area "${a.part_of}" to sit under (make it first)`);
+    parent = cleanText(a.part_of, PROCESS_TEXT.area) ? findArea(db, a.part_of) : null;
+    if (cleanText(a.part_of, PROCESS_TEXT.area) && !parent) problems.push(`no area "${a.part_of}" to sit under (make it first)`);
     else if (parent && row && parent.id === row.id) problems.push("an area can't sit under itself");
     else if (parent?.parent_id) problems.push(`${parent.name} already sits under another area, and areas go one level deep`);
     else if (parent && row && under(row.id).length) problems.push(`${row.name} has areas under it, and areas go one level deep`);
@@ -240,7 +242,7 @@ export function processAreaSet(db, a) {
     const parentId = parent !== undefined ? parent?.id ?? null : cur.parent_id;
     const moved = parentId !== cur.parent_id;
     const pos = a.pos !== undefined ? Math.round(Number(a.pos)) || 0 : moved ? db.prepare('SELECT COALESCE(MAX(pos), -1) + 1 AS n FROM process_areas WHERE parent_id IS ? AND id != ?').get(parentId, id).n : cur.pos;
-    db.prepare('UPDATE process_areas SET name = ?, about = ?, parent_id = ?, pos = ? WHERE id = ?').run(to || cur.name, a.about !== undefined ? cleanText(a.about, 120) : cur.about, parentId, pos, id);
+    db.prepare('UPDATE process_areas SET name = ?, about = ?, parent_id = ?, pos = ? WHERE id = ?').run(to || cur.name, a.about !== undefined ? cleanText(a.about, PROCESS_TEXT.about) : cur.about, parentId, pos, id);
   })();
   const saved = processAreas(db).find((x) => x.id === id);
   return { area: saved.name, key: saved.key, ...(saved.group ? { part_of: saved.group_name } : {}), ...(saved.about ? { about: saved.about } : {}), ...(row ? {} : { made: true }), areas: namesNow() };
@@ -1002,7 +1004,7 @@ export function listProcesses(db, { name, project, brand } = {}) {
 // process_set: make, change or remove a standard process. steps given = the whole list in order;
 // a step keeps its links while its key stays (key = given, else made from the title).
 export function processSet(db, a) {
-  const name = cleanText(a.name, 80);
+  const name = cleanText(a.name, PROCESS_TEXT.name);
   if (!name) throw new Error('name is needed: the process to make or change.');
   let row = findProcess(db, name);
   if (a.remove) {
@@ -1037,17 +1039,17 @@ export function processSet(db, a) {
           const above = ancestorIds(db, a.part_of !== undefined || !row ? parent?.id ?? null : row.parent_id);
           if (sub.id === row?.id || above.has(sub.id)) problems.push(sub.id === row?.id ? `step ${n}: a process can't be a step of itself (a loop)` : `step ${n}: "${sub.name}" is above "${name}", so it can't be its sub-process (a loop)`);
         }
-        const title = cleanText(s?.title || sub?.name, 80);
+        const title = cleanText(s?.title || sub?.name, PROCESS_TEXT.name);
         if (!title) problems.push(`step ${n} has no title`);
-        const key = slugify(s?.key || title).slice(0, 60);
+        const key = slugify(s?.key || title).slice(0, PROCESS_TEXT.key);
         if (seen.has(key)) problems.push(`step ${n}: two steps have the key "${key}"`);
         seen.add(key);
-        const role = cleanText(s?.who || mainWho(), 20).toLowerCase();
+        const role = cleanText(s?.who || mainWho(), PROCESS_TEXT.role).toLowerCase();
         if (!/^[a-z][a-z' -]*$/.test(role)) problems.push(`step ${n}: who "${s.who}" is not a first name`);
         const req = s?.requirement || 'required';
         if (!REQUIREMENTS.includes(req)) problems.push(`step ${n}: requirement is one of ${REQUIREMENTS.join(', ')}`);
-        if (req === 'decision' && !cleanText(s?.question, 200)) problems.push(`step ${n}: a decision step needs its question`);
-        return { key, pos: n, title, role, requirement: req, question: cleanText(s?.question, 200), gate: s?.gate ? 1 : 0, cadence: cleanText(s?.cadence, 60), sop: cleanText(s?.sop, 300), sub_id: sub?.id ?? null };
+        if (req === 'decision' && !cleanText(s?.question, PROCESS_TEXT.question)) problems.push(`step ${n}: a decision step needs its question`);
+        return { key, pos: n, title, role, requirement: req, question: cleanText(s?.question, PROCESS_TEXT.question), gate: s?.gate ? 1 : 0, cadence: cleanText(s?.cadence, PROCESS_TEXT.cadence), sop: cleanText(s?.sop, PROCESS_TEXT.sop), sub_id: sub?.id ?? null };
       });
     }
   }
@@ -1058,10 +1060,10 @@ export function processSet(db, a) {
     const fields = {
       function: area !== null ? (area ? ensureArea(db, area).key : '') : parent ? parent.function : row?.function ?? '',
       parent_id: a.part_of !== undefined ? parent?.id ?? null : row?.parent_id ?? null,
-      purpose: a.purpose !== undefined ? cleanText(a.purpose, 300) : row?.purpose || '',
+      purpose: a.purpose !== undefined ? cleanText(a.purpose, PROCESS_TEXT.purpose) : row?.purpose || '',
       kind: a.kind || row?.kind || 'loop',
-      owner: a.owner !== undefined ? cleanText(a.owner, 20).toLowerCase() : row?.owner || '',
-      done_when: a.done_when !== undefined ? cleanText(a.done_when, 300) : row?.done_when || '',
+      owner: a.owner !== undefined ? cleanText(a.owner, PROCESS_TEXT.role).toLowerCase() : row?.owner || '',
+      done_when: a.done_when !== undefined ? cleanText(a.done_when, PROCESS_TEXT.done_when) : row?.done_when || '',
       pos: a.pos !== undefined ? Number(a.pos) || 0 : row?.pos || 0,
     };
     if (!row) {
@@ -1069,7 +1071,7 @@ export function processSet(db, a) {
         .run(uniqueSlug(db, name), name, fields.function, fields.parent_id, fields.purpose, fields.kind, fields.owner, fields.done_when, fields.pos, t, t).lastInsertRowid;
       row = processRow(db, Number(id));
     } else {
-      const to = a.rename_to ? cleanText(a.rename_to, 80) : row.name;
+      const to = a.rename_to ? cleanText(a.rename_to, PROCESS_TEXT.name) : row.name;
       db.prepare('UPDATE processes SET name = ?, slug = ?, function = ?, parent_id = ?, purpose = ?, kind = ?, owner = ?, done_when = ?, pos = ?, updated_at = ? WHERE id = ?')
         .run(to, to === row.name ? row.slug : uniqueSlug(db, to, row.id), fields.function, fields.parent_id, fields.purpose, fields.kind, fields.owner, fields.done_when, fields.pos, t, row.id);
     }
@@ -1135,7 +1137,7 @@ export function processLink(db, a) {
   if (a.routine && !typeId) throw new Error(`No routine "${a.routine}" (give its scheduled job id or exact name).`);
   const ref = a.task ? cleanText(a.task, 20).toUpperCase() : '';
   if (ref && !getTask(db, ref)) throw noTask(ref);
-  const system = a.system ? cleanText(a.system, 80) : '';
+  const system = a.system ? cleanText(a.system, PROCESS_TEXT.system) : '';
   const url = a.system_url ? String(a.system_url).trim() : '';
   if (url && !/^https:\/\/[^\s"'<>]+$/i.test(url)) throw new Error('system_url must be a full https:// address.');
   if (!typeId && !ref && !system) throw new Error('Give a routine, a task, or the system that does this step (an automation in another app, a plugin).');

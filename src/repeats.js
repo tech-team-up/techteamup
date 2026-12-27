@@ -19,7 +19,6 @@ import { noteChange, startsIn, team, teamsOn } from './teams.js';
 export const EVERY = ['hour', 'day', 'weekday', 'week', 'month', 'once'];
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-export const WHAT_MAX = 4000;
 const HOUR = 3600_000;
 // A start this much after its time is late, and its turn is told so. Sooner is only the look every few seconds.
 const LATE_MS = 2 * 60_000;
@@ -194,7 +193,6 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
   const words = (what) => {
     const s = String(what ?? '').trim();
     if (!s) throw bad('Say what to do each time.');
-    if (s.length > WHAT_MAX) throw bad(`What to do is ${WHAT_MAX} characters at most.`);
     return s;
   };
   function add(task, userId, { what, ...when }) {

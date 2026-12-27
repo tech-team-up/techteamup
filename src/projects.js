@@ -67,7 +67,9 @@ export function setupProjects(db) {
 
 // --- Finding and making projects ----------------------------------------------------------
 
-const cleanName = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 60).trim();
+// What a project's words are kept to (each tool field says so).
+export const PROJECT_TEXT = { name: 60, alias: 80, purpose: 400, state: 160, result: 1000, date: 120 };
+const cleanName = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, PROJECT_TEXT.name).trim();
 
 function uniqueSlug(db, base, selfId = 0) {
   const b = slugify(base) || 'project';
@@ -224,7 +226,7 @@ export function projectDate(db, { project, brand, date, time, label, remove = fa
   if (!p) throw new Error(`No project "${project}". projects_list shows them.`);
   if (!isDate(date)) throw new Error(`date must be YYYY-MM-DD (${appClock.label} date), not "${date}".`);
   if (time && !isTime(time)) throw new Error(`time must be HH:MM (${appClock.label} time), not "${time}".`);
-  const l = String(label || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const l = String(label || '').replace(/\s+/g, ' ').trim().slice(0, PROJECT_TEXT.date);
   if (remove) {
     const n = db.prepare('DELETE FROM project_dates WHERE project_id = ? AND on_date = ? AND (? = \'\' OR label = ? COLLATE NOCASE)').run(p.id, date, l, l).changes;
     return { project: p.name, removed: n };
@@ -246,17 +248,15 @@ export function isDatedSchedule(s) {
 }
 
 // --- Changing a project -----------------------------------------------------------------------
-export const ALIASES_MAX = 30;
 
 // A project's other names as sent, checked: each one names this project only, never a brand or
 // another project (a name two things answer to would be read as neither).
 function checkAliases(db, p, aliases) {
   const list = [];
-  for (const a of namesFrom(aliases).map((x) => String(x).replace(/\s+/g, ' ').trim().slice(0, 80))) {
+  for (const a of namesFrom(aliases).map((x) => String(x).replace(/\s+/g, ' ').trim().slice(0, PROJECT_TEXT.alias))) {
     if (!nameKey(a) || nameKey(a) === nameKey(p.name) || list.some((x) => nameKey(x) === nameKey(a))) continue;
     list.push(a);
   }
-  if (list.length > ALIASES_MAX) throw new Error(`Nothing in this update was applied: aliases has ${list.length} names; the limit is ${ALIASES_MAX}. Keep the sites, companies and clients the project covers. Send it again changed, not the same text.`);
   for (const a of list) {
     const brand = findBrand(db, a) || db.prepare('SELECT * FROM brands').all().find((b) => [b.name, b.key, ...brandAliases(b)].some((n) => nameKey(n) === nameKey(a)));
     if (brand) throw new Error(`Nothing in this update was applied: "${a}" is the brand ${brand.name}'s name, and a brand is read by its own names. Take it out of aliases. Send it again changed, not the same text.`);
@@ -292,7 +292,7 @@ export function projectSet(db, { name, brand, rename_to, merge_into, ongoing, en
       // Its names stay findable: its name and other names become the target's other names.
       const kept = [...projectAliases(target)];
       for (const n of [p.name, ...projectAliases(p)]) if (nameKey(n) !== nameKey(target.name) && !kept.some((k) => nameKey(k) === nameKey(n)) && p.name !== OTHER) kept.push(n);
-      db.prepare('UPDATE projects SET aliases = ? WHERE id = ?').run(JSON.stringify(kept.slice(0, ALIASES_MAX)), target.id);
+      db.prepare('UPDATE projects SET aliases = ? WHERE id = ?').run(JSON.stringify(kept), target.id);
       db.prepare('UPDATE project_dates SET project_id = ? WHERE project_id = ?').run(target.id, p.id);
       // What its processes knew: links move; a process switched on or off keeps the target's own setting.
       db.prepare('UPDATE step_links SET project_id = ? WHERE project_id = ?').run(target.id, p.id);
@@ -317,8 +317,8 @@ export function projectSet(db, { name, brand, rename_to, merge_into, ongoing, en
       set.ends_on = ends_on || null;
       if (ends_on && ongoing == null) set.ongoing = 0;
     }
-    if (purpose != null) set.purpose = String(purpose).trim().slice(0, 400);
-    if (state != null) set.state = String(state).replace(/\s+/g, ' ').trim().slice(0, 160);
+    if (purpose != null) set.purpose = String(purpose).trim().slice(0, PROJECT_TEXT.purpose);
+    if (state != null) set.state = String(state).replace(/\s+/g, ' ').trim().slice(0, PROJECT_TEXT.state);
     if (set.state != null) set.state_at = now();
     if (status != null) {
       const s = String(status).trim().toLowerCase();
@@ -328,7 +328,7 @@ export function projectSet(db, { name, brand, rename_to, merge_into, ongoing, en
       set.status = s;
       if (s === 'open') set.finished_at = null;
     }
-    if (result != null) set.result = String(result).trim().slice(0, 1000);
+    if (result != null) set.result = String(result).trim().slice(0, PROJECT_TEXT.result);
     if (aliases != null) set.aliases = JSON.stringify(checkAliases(db, { ...p, name: set.name || p.name }, aliases));
     const keys = Object.keys(set);
     if (keys.length) db.prepare(`UPDATE projects SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => set[k]), now(), p.id);

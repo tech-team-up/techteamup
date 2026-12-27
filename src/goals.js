@@ -1,3 +1,4 @@
+import { textMax } from './limits.js';
 import { brandInView } from './projectscope.js';
 import { scopeFor } from './people.js';
 import { viewer } from './viewer.js';
@@ -103,13 +104,13 @@ const day = (v, what) => {
 // The longest each text of a goal or scorecard number may be (pt1201-03). Goals go into every run's
 // instructions in their workspace and on every page that shows its plan, so a tool call can't make
 // them any size: a short line each, like a process step's text.
-export const GOAL_TEXT_MAX = { title: 200, measure: 300, unit: 20, baseline_source: 300, source: 300, basis: 600, name: 120 };
+export const GOAL_TEXT = Object.fromEntries(Object.entries({ title: 200, measure: 300, unit: 20, baseline_source: 300, source: 300, basis: 600, name: 120 }).map(([k, max]) => [k, textMax(k, max, { rest: 'it is one short plain line, and detail belongs in the task or the source itself' })]));
 // Only a text the call gives is checked, so a goal saved before the limit still takes a new figure.
 const text = (a, have, k) => {
   if (a[k] == null) return k === 'title' || k === 'name' ? String(have?.[k] ?? '').trim() : have?.[k] ?? '';
   const v = a[k];
   const t = String(v).trim();
-  if (t.length > GOAL_TEXT_MAX[k]) throw new Error(`${k} is ${t.length.toLocaleString('en-GB')} characters; the limit is ${GOAL_TEXT_MAX[k].toLocaleString('en-GB')}: cut at least ${(t.length - GOAL_TEXT_MAX[k]).toLocaleString('en-GB')} characters. Keep it to one short plain line; detail belongs in the task or the source itself. Nothing was saved. Send it again shortened, not the same text.`);
+  GOAL_TEXT[k].check(t);
   return k === 'title' || k === 'name' ? t : String(v);
 };
 

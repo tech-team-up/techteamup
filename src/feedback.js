@@ -197,12 +197,13 @@ export async function listFeedback(db, { since, unreviewed_only = false, include
   return out;
 }
 
+export const REVIEW_NOTE_MAX = 2000;
 export function markReviewed(db, ids, note = '') {
   const list = (Array.isArray(ids) ? ids : [ids]).map(Number).filter((n) => Number.isInteger(n) && n > 0);
   if (!list.length) throw new Error('ids: give the ids from feedback_list.');
   const at = Date.now();
   const stmt = db.prepare('UPDATE decisions SET reviewed_at = ?, review_note = ? WHERE id = ? AND outcome IS NOT NULL');
-  const done = db.transaction(() => list.filter((id) => stmt.run(at, String(note || '').slice(0, 2000) || null, id).changes))();
+  const done = db.transaction(() => list.filter((id) => stmt.run(at, String(note || '').slice(0, REVIEW_NOTE_MAX) || null, id).changes))();
   const missing = list.filter((id) => !done.includes(id));
   return { reviewed: done.length, ...(missing.length ? { not_found_or_open: missing } : {}) };
 }

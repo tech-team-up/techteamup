@@ -6,6 +6,7 @@
 // - Connections: the agent's connected accounts (its MCP servers). An owner says which teams may use each.
 //   One nobody has set yet is used only in work that company owners alone read. A guard in the agent asks
 //   here before every such call (server.js /api/agent/may), so it never rests on what the agent decides.
+import { textMax } from './limits.js';
 import { POOL_SCHEMA } from './agents/pool.js';
 import { getTaskById } from './db.js';
 import { agentWorkspaces, isMainAgent, mainAgent, ownerIdOf, person } from './people.js';
@@ -13,9 +14,10 @@ import { allOwners, isOutside, memoryScopes, mustBeOwner, openTeams, sharesByDef
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 const line = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
-export const SKILL_NAME_MAX = 60;
-export const SKILL_ABOUT_MAX = 200;
-export const SKILL_BODY_MAX = 20_000;
+export const SKILL_NAME = textMax('name', 60, { fail: bad });
+export const SKILL_ABOUT = textMax('about', 200, { rest: 'it is one line on when to use it, and the steps go in body', fail: bad });
+// Read whole into a run each time it is used, and by the person who checks it.
+export const SKILL_BODY = textMax('body', 20_000, { rest: 'long reference material goes in a file on the task, given in files', fail: bad });
 export const USES = ['owners', 'everyone', 'teams'];
 
 export function setupTeamUse(db) {
@@ -96,9 +98,12 @@ export function skillPlace(db, who, { name, about, body, team: named = null }, c
   const n = line(name);
   const a = line(about);
   const text = String(body ?? '').trim();
-  if (!n || n.length > SKILL_NAME_MAX) throw bad(`name is ${SKILL_NAME_MAX} characters at most.`);
-  if (!a || a.length > SKILL_ABOUT_MAX) throw bad(`about is one line on when to use it, ${SKILL_ABOUT_MAX} characters at most.`);
-  if (!text || text.length > SKILL_BODY_MAX) throw bad(`body is the steps, ${SKILL_BODY_MAX} characters at most.`);
+  if (!n) throw bad('name is required: what the skill is called.');
+  if (!a) throw bad('about is required: one line on when to use it.');
+  if (!text) throw bad('body is required: the steps.');
+  SKILL_NAME.check(n);
+  SKILL_ABOUT.check(a);
+  SKILL_BODY.check(text);
   return { id: saveTo(db, who, named, checked), name: n, about: a, body: text };
 }
 export function saveSkill(db, who, given) {

@@ -48,7 +48,7 @@ test('questions: bad input is refused with a plain reason', async (t) => {
   assert.throws(ask([]), /at least one question/);
   assert.throws(ask([{ question: 'a', options: ['only one'] }]), /2 to 4 answers/);
   assert.throws(ask([{ question: 'a', options: ['x', 'y'], recommended: 'z' }]), /recommended must be one of its options/);
-  assert.throws(ask([{ question: 'a\n\nb'.repeat(200) }]), /too long/);
+  assert.throws(ask([{ question: 'a\n\nb'.repeat(200) }]), /question 1 is 600 characters; the limit is 300: cut at least 300/);
   assert.throws(ask([{ question: 'a' }], { options: ['x', 'y'] }), /leave out top-level options/);
   assert.throws(ask([{ question: 'a' }], { status: 'waiting', ...WAIT() }), /go with status needs_you/);
 });

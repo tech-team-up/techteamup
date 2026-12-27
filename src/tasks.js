@@ -1,3 +1,4 @@
+import { countMax, NOT_APPLIED, SEND_AGAIN, textMax } from './limits.js';
 import { noteWriter } from './teamuse.js';
 import { CARD_CHANGED, cardKey } from './cards.js';
 import { dueReason, isReview, lastReview } from './stale.js';
@@ -98,6 +99,12 @@ const validLiveView = (link) => !!liveSocket(link, ownLiveHosts()) && (LIVE_VIEW
 export const LIVE_VIEW_RULE = "browser is the live view link of the browser you are working in: a Browserbase session's (debuggerFullscreenUrl from GET /v1/sessions/<id>/debug, starting https://www.browserbase.com/devtools-fullscreen/) or this install's own live browser's (its live_url, on a host in LIVE_BROWSER_HOSTS). Empty string takes it off the page.";
 const TITLE_MAX = 100;
 export const NEEDS_MAX = 300;
+// A button's words: they stay on one line on a phone.
+const ACTION_MAX = 60;
+// Every tag shows on the task's row in the lists.
+const TAGS_MOST = 12;
+export const PAUSE_NOTE_MAX = 1000;
+export const HOLD_NOTE_MAX = 300;
 // Waiting's who-or-what: one short line (the list of parties and dates goes in the summary).
 export const WAITING_ON_MAX = 160;
 // Waiting's "Done except": the one step left, as one short line (detail goes in the summary).
@@ -114,6 +121,15 @@ export const OWN_WORKER_RULE = 'While a worker on the task is still running (one
 export const SETTLED_MAX = 200;
 export const openQuestionRule = (owner = names.owner) => `A task with a question ${owner} hasn't answered (Needs you, or questions open) is never moved to Waiting. If the question is still live, keep it Needs you and send only summary. If it is no longer live (${owner} did the step outside the app, it was answered on another task, or you moved it to another task), send the Waiting update with question_settled = one line saying how and where it was settled (e.g. "${owner} did the phone step on 17 Nov", "moved to SC-136"): the question is withdrawn and that line is logged on the task. If an outside reply has changed the question, ask the new one instead (needs_you with the new needs).`;
 export const HOME_BRAND_RULE = "The home brand (the one its ref uses) can't be taken off: never pass it in remove_tags. When the work turns out to belong to another brand, add that brand with add_tags and move the task with project = that brand's project (projects_list shows them).";
+// The limits on what an update may give, said by the task_update fields and by each refusal.
+export const LIMITS = {
+  needs: textMax('needs', NEEDS_MAX, { rest: 'it is one line with no line breaks, and the explanation, links and any draft go in context', none: NOT_APPLIED }),
+  waiting_on: textMax('waiting_on', WAITING_ON_MAX, { rest: 'name who or what in one short line (e.g. "5 publishers (invoices and publish dates)"), and the list of parties, dates and chases goes in summary', none: NOT_APPLIED }),
+  done_except: textMax('done_except', DONE_EXCEPT_MAX, { rest: 'name only the step left (e.g. "Acme Supplies to send the refund"), and what was delivered, the parties, dates and chases goes in summary', none: NOT_APPLIED }),
+  question_settled: textMax('question_settled', SETTLED_MAX, { rest: 'it is one line on how and where the question was settled, and the detail goes in summary', none: NOT_APPLIED }),
+  action: textMax('action', ACTION_MAX, { rest: 'it is a short button label, e.g. "Send the email", and the detail goes in context', none: NOT_APPLIED }),
+  tags: countMax('tags', TAGS_MOST, { of: 'tags', rest: 'a task has its brand and 1-2 types of work', none: 'Nothing was filed' }),
+};
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 // The owner reads every time in UK time.
 const UK = zoned({ weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }, 'en-GB');
@@ -334,13 +350,11 @@ function runInstructionsAll(task, baseUrl, { strategies = [], routine = null, pr
   ].filter(Boolean).join('\n');
 }
 
-// Why a needs is refused, or '' when it is fine: one line, NEEDS_MAX characters at most.
-export function needsProblem(needs) {
+// Refuses a needs that is not one line of NEEDS_MAX characters at most.
+function checkNeeds(needs) {
   const s = String(needs);
-  const parts = [];
-  if (s.length > NEEDS_MAX) parts.push(`needs is ${s.length.toLocaleString('en-GB')} characters; the limit is ${NEEDS_MAX}.`);
-  if (/\n\s*\n|\n.*\n/.test(s)) parts.push(`needs has ${(s.match(/\n/g) || []).length} line breaks; it must be one line.`);
-  return parts.join(' ');
+  LIMITS.needs.check(s);
+  if (/\n\s*\n|\n.*\n/.test(s)) throw new Error(`${NOT_APPLIED}: needs has ${(s.match(/\n/g) || []).length} line breaks; it must be one line. The explanation, links and any draft go in context. ${SEND_AGAIN}`);
 }
 
 // A needs the app writes itself (a run failed, a start was refused) carries text it did not choose,
@@ -1889,7 +1903,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     // Its own brand's name, however written, says no project.
     const ownName = !!project && !findProject(db, project) && recordedTag(db, project)?.brand_id === b.id;
     const projectName = (ownName || genericName(project, b.name) ? '' : String(project || '').trim()) || split.project || '';
-    if (wanted.length > 12) throw new Error('At most 12 tags: the brand, 1-2 types of work and any client, event or site.');
+    LIMITS.tags.check(wanted);
     // Over-long titles are trimmed; the full text goes to the top of the brief.
     const short = full.length > TITLE_MAX ? `${full.slice(0, TITLE_MAX - 1).trimEnd()}…` : full;
     const fullBrief = short === full ? String(brief || '') : `Full title: ${full}\n\n${String(brief || '')}`;
@@ -2336,7 +2350,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       questionsNote = 'The top-level context is shared by every question, so it is shown with the first question, ahead of its own context.';
     }
     const title = String(args.needs ?? '').replace(/\s+/g, ' ').trim() || `${items.length} ${items.length === 1 ? 'question' : 'questions'}`;
-    if (title.length > NEEDS_MAX) throw new Error(`needs is one short line naming the set of questions (${NEEDS_MAX} characters at most).`);
+    LIMITS.needs.check(title);
     createSet(db, task.id, { title, items, at: now() });
     const first = items[0];
     const { summary, notify, add_tags, remove_tags, project } = args;
@@ -2533,7 +2547,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const on = String(waiting_on ?? prev.waiting_on ?? '').replace(/\s+/g, ' ').trim();
     const fix = (msg) => new Error(`Can't set ${task.ref} to Waiting: ${msg} Waiting is only for a named outside person, supplier or dated outside event: give waiting_on (who or what), check_at (next useful check) and give_up_at (when the wait comes to ${names.owner}, from the real situation), all ISO with timezone. Our own scheduled job or run still doing the asked-for work is Working with that job attached; delivered work that a routine keeps going is review naming the routine.`);
     if (!on) throw fix('waiting_on is missing.');
-    if (on.length > WAITING_ON_MAX) throw fix(`waiting_on is ${on.length.toLocaleString('en-GB')} characters; the limit is ${WAITING_ON_MAX}: cut at least ${(on.length - WAITING_ON_MAX).toLocaleString('en-GB')}. Name who or what in one short line (e.g. "5 publishers (invoices and publish dates)"); the list of parties, dates and chases goes in summary. Send it again changed, not the same text.`);
+    LIMITS.waiting_on.check(on);
     if (isOwnWork(on)) throw fix(`"${on}" is our own work, not an outside party. If someone outside is the one to act, ${PARTY_FIRST} and send it again changed, not the same text.`);
     if (!system) {
       const w = db.prepare("SELECT n, title FROM workers WHERE task_id = ? AND status = 'running' AND kind != 'cron_job' ORDER BY n LIMIT 1").get(task.id);
@@ -2585,7 +2599,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (!system) {
       const owner = names.owner;
       const settled = String(question_settled ?? '').replace(/\s+/g, ' ').trim();
-      if (settled.length > SETTLED_MAX) throw new Error(`Can't set ${task.ref} to Waiting: question_settled is one short line (${SETTLED_MAX} characters at most; this is ${settled.length.toLocaleString('en-GB')}) saying how and where the question was settled. Nothing in this update was applied.`);
+      LIMITS.question_settled.check(settled);
       const set = openSet(db, task.id);
       const asked = task.status === 'needs_you' ? openDecision(db, task.id) : null;
       if (set && !settled) throw new Error(`Can't set ${task.ref} to Waiting: ${owner} has questions open on it ("${set.title}"). Nothing in this update was applied. ${openQuestionRule(owner)}`);
@@ -2612,7 +2626,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     }
     if (!since) since = prev.waiting_on === on && prev.waiting_since ? prev.waiting_since : now();
     const doneExcept = done_except === undefined ? (was ? prev.done_except || '' : '') : String(done_except || '').replace(/\s+/g, ' ').trim();
-    if (doneExcept.length > DONE_EXCEPT_MAX) throw fix(`Nothing in this update was applied: done_except is ${doneExcept.length.toLocaleString('en-GB')} characters; the limit is ${DONE_EXCEPT_MAX}: cut at least ${(doneExcept.length - DONE_EXCEPT_MAX).toLocaleString('en-GB')}. Name only the step left in one short line (e.g. "Acme Supplies to send the refund"); what was delivered, the parties, dates and chases goes in summary. Send it again changed, not the same text.`);
+    LIMITS.done_except.check(doneExcept);
     return { on, since, giveUp, doneExcept, log, checkAt, checkMoved, sinceMoved, withdraw };
   }
 
@@ -2670,8 +2684,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (next === 'needs_you' && !String(fields.needs).trim()) throw new Error(`needs is required when status is needs_you: say exactly what ${names.owner} must do.`);
     // needs is the one line on every list; the detail to decide on goes in context.
     if (next === 'needs_you' && needs != null) {
-      const problem = needsProblem(needs);
-      if (problem) throw new Error(`${problem} needs is one short line saying what ${names.owner} must do (${NEEDS_MAX} characters at most, no line breaks). Move the explanation, links and any draft into context, and if approving means you will do something, set action to it as a short button label, e.g. "Send the email". Send it again with a shorter needs, not the same text.`);
+      checkNeeds(needs);
     }
     const opts = (Array.isArray(fields.options) ? fields.options : []).map((o) => String(o).trim()).filter(Boolean);
     const wrongCount = optionsRefusal(opts, 'options', names.owner, 'or to approve one thing you will do, leave options out and give context + action');
@@ -2679,7 +2692,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const act = String(fields.action || '').replace(/\s+/g, ' ').trim();
     if (act && next !== 'needs_you') throw new Error('action only goes with status needs_you: it is the one thing you will do if the owner approves.');
     if (act && opts.length) throw new Error('Use action or options, not both: action is for approving one thing (buttons: the action, I\'ll do it, Reply); options are for choosing between answers.');
-    if (act.length > 60) throw new Error('action is a short button label (60 characters at most), e.g. "Send the email".');
+    LIMITS.action.check(act);
     if (grant != null && grant !== '' && !SCOPES[grant]) throw new Error(`grant is "task" (for all of this task) or "today" (until midnight ${appClock.label}).`);
     if (grant && !act) throw new Error('grant goes with action: it offers a wider approval of that one action.');
     const live = browser == null ? null : String(browser).trim();
@@ -3077,7 +3090,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const info = {
       ...prev,
       via,
-      note: String(note || prev.note || '').slice(0, 1000),
+      note: String(note || prev.note || '').slice(0, PAUSE_NOTE_MAX),
       status: prev.status || task.status,
       step: prev.step || currentStep(task.id) || '',
       run: run ? run.kind : prev.run || null,
@@ -4097,7 +4110,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const at = now();
     const end = holdUntil(until, at);
     const was = workHold(db);
-    const h = saveHold(db, { since: was?.since ?? at, until: end, note: String(note || was?.note || '').slice(0, 300), by: was?.by || by, routines: was?.routines || [] });
+    const h = saveHold(db, { since: was?.since ?? at, until: end, note: String(note || was?.note || '').slice(0, HOLD_NOTE_MAX), by: was?.by || by, routines: was?.routines || [] });
     const keep = new Set();
     for (const ref of [].concat(letThrough || [])) {
       const t = getTask(db, String(ref));

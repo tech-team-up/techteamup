@@ -2389,7 +2389,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // Jobs that repeat on a task (repeats.js). They act with its owner's access, so only its owner starts,
   // runs or changes one; whoever may answer for the task can stop one.
   const repeatsHtml = (task) => (repeats?.on ? repeatRows(task, repeats.forTask(task.id), { mine: !viewer() || ownerIdOf(db, task) === viewerId(), mayStop: !viewer() || isAdmin(viewer()) || ownerIdOf(db, task) === viewerId(), blocked: repeatBlock(db, task, viewer() ? viewerId() : null)?.why || '' }) : '');
-  app.post('/t/:ref/repeat/:id/:act', express.urlencoded({ extended: false }), express.json(), (req, res, next) => {
+  // (What to do has no length limit, so its form takes as much as an agent's call does.)
+  app.post('/t/:ref/repeat/:id/:act', express.urlencoded({ extended: false, limit: '2mb' }), express.json({ limit: '2mb' }), (req, res, next) => {
     const { ref, id, act } = req.params;
     if (!repeats?.on || !['edit', 'stop', 'start', 'now'].includes(act)) return next();
     const task = getTask(db, ref);

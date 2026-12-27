@@ -942,7 +942,9 @@ export const slugify = (s) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
-export const cleanTagName = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 40).trim();
+export const TAG_NAME_MAX = 40;
+export const BRAND_ALIAS_MAX = 80;
+export const cleanTagName = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, TAG_NAME_MAX).trim();
 
 // A tag by name, slug or (for brands) brand key.
 export function findTag(db, s) {
@@ -1139,7 +1141,7 @@ export const setAliases = (db, brandId, list) => db.prepare('UPDATE brands SET a
 function setBrandAliases(db, tag, aliases) {
   if (!tag.brand_id) throw new Error(`Only brands have other names; ${tag.name} is a type of work.`);
   const list = (Array.isArray(aliases) ? aliases : String(aliases).split(','))
-    .map((a) => String(a).trim().slice(0, 80))
+    .map((a) => String(a).trim().slice(0, BRAND_ALIAS_MAX))
     .filter((a, i, all) => nameKey(a) && all.findIndex((x) => nameKey(x) === nameKey(a)) === i);
   for (const a of list) {
     const other = [findBrand(db, a), ...db.prepare('SELECT * FROM brands WHERE id != ?').all(tag.brand_id).filter((b) => [b.name, b.key, ...brandAliases(b)].some((n) => nameKey(n) === nameKey(a)))].find((b) => b && b.id !== tag.brand_id);
