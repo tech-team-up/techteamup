@@ -114,10 +114,12 @@ For working on the code (the install script and the image are the way to run it 
 
 ```bash
 git clone https://github.com/tech-team-up/techteamup.git && cd techteamup
-npm ci
+npm ci --ignore-scripts
 npm run check                  # lint + tests (+ the voice service's tests once voice/setup.sh has run)
 npm start                      # reads ~/.config/techteamup/app.env if there is one, listens on 127.0.0.1:$PORT
 ```
+
+`--ignore-scripts` keeps the packages' ready-built native modules. Without it `better-sqlite3` is compiled from source, which stops on a machine with no Python and C++ compiler (scripts/check-native.js checks they load). The oldest Node.js accepted is `engines` in package.json and `NODE_MIN` in scripts/install.sh, which downloads its own copy of `NODE_MAJOR` only when it finds none that new. Each later run brings that copy to the newest release of its line, because nothing else updates it. Test: test/node-version.test.js.
 
 `npm test` runs one test run per machine at a time: it waits on a lock in /tmp shared by every checkout and worktree (scripts/test-lock.sh) and says so while it waits. A full run starts dozens of headless browsers, and several worktrees running it side by side filled a host's memory and disk journal until a live install on the same disk froze on its database writes. `TTU_TEST_LOCK=off npm test` skips the lock on a machine that only ever runs one checkout's tests.
 

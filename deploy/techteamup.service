@@ -4,7 +4,8 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=%h/projects/techteamup
-EnvironmentFile=%h/.config/techteamup/app.env
+# The leading dash: every setting is optional, so the file is too.
+EnvironmentFile=-%h/.config/techteamup/app.env
 ExecStart=/usr/bin/node src/server.js
 Restart=always
 RestartSec=3

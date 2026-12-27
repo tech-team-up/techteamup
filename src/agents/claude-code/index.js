@@ -33,7 +33,7 @@ export async function loadClaudeSdk() {
   try {
     return await import('@anthropic-ai/claude-agent-sdk');
   } catch (e) {
-    throw Object.assign(new Error(`The Claude Agent SDK is not installed (${e.message}). Run npm ci in the app's folder.`), { unreachable: true });
+    throw Object.assign(new Error(`The Claude Agent SDK is not installed (${e.message}). Run npm ci --omit=dev --ignore-scripts in the app's folder.`), { unreachable: true });
   }
 }
 
