@@ -171,6 +171,43 @@ test('worker_attach describes attaching only once the process runs', async (t) =
   const list = await rpc(c.base, 'tools/list', {});
   const w = list.tools.find((x) => x.name === 'worker_attach');
   assert.match(w.inputSchema.properties.id.description, /once it is running/);
+  // "Once it is running" read as met with the start command in the same step: calls sent together
+  // can't see each other's result, so a start that failed or was slow had its attach refused.
+  for (const text of [w.description, w.inputSchema.properties.id.description]) {
+    assert.match(text, /in a later step than the command that starts it/);
+    assert.match(text, /never in the same step/);
+  }
+});
+
+// Attached in the same step as `systemd-run --user --unit=lane-1 --collect ...`: the start failed or
+// was slow, and the refusal blamed another user or another name instead of a unit that isn't running.
+test('worker_attach: a unit that is not running is refused with the likely cause and what to do first', async (t) => {
+  const { db, adapter, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
+  const make = (units) => createWorkers({ db, adapter, log: quiet, procs: procHost(), procUnit: unitHost(units) });
+  const refused = async (workers, id) => {
+    let msg = '';
+    await assert.rejects(workers.attachTool('SYS-1', { kind: 'process', id, title: 'x' }), (e) => { msg = e.message; return true; });
+    return msg;
+  };
+  const gone = await refused(make({}), 'lane-1.service');
+  const ended = await refused(make({ 'lane-1.service': { unit: 'lane-1.service', found: true, active: 'failed', pid: 0 } }), 'lane-1.service');
+  const bare = await refused(make({}), 'lane-1');
+  assert.match(ended, /it is failed/);
+  for (const m of [gone, ended, bare]) {
+    assert.match(m, /hasn't started yet, or it has already ended/);
+    assert.match(m, /--collect is removed as soon as it ends/);
+    assert.match(m, /output of the command that starts it/);
+    assert.ok(m.includes('journalctl --user -u lane-1.service'), m);
+    assert.match(m, /in a later step/);
+    assert.match(m, /never in the same step/);
+    assert.doesNotMatch(m, /not the same id/); // the same id is right once the unit runs
+  }
+  // The likely cause comes before the rare ones: another name, another user, another host.
+  assert.ok(gone.indexOf("hasn't started yet") < gone.indexOf('another user'), gone);
+  assert.ok(gone.indexOf('another user') < gone.indexOf('another host'), gone);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM workers').get().n, 0);
 });
 
 // A question in a set with ONE option kept coming back on different tasks: agents reach for a

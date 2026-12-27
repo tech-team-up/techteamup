@@ -40,10 +40,21 @@ const unitRefusal = (u, why) =>
 const REMOTE_ID = /^(?:[\w.-]+@)?[a-z][\w.-]*:/i;
 // A unit name given without its suffix ("nightly-ship-r1" for `systemd-run --user --unit=nightly-ship-r1`).
 const BARE_UNIT = /^[A-Za-z0-9][A-Za-z0-9@_.-]*$/;
+// Nothing with that name is running. Nearly always the attach went out in the same step as the start
+// command, which failed or was slow, or the unit ended at once and `--collect` cleared it away, so
+// those come first; another name, user or host comes last. The same id is right once it runs.
+const notRunning = (unit) =>
+  `either it hasn't started yet, or it has already ended (a unit started with systemd-run --collect is removed as soon as it ends). Read the output of the command that starts it, and \`journalctl --user -u ${unit} -n 30 --no-pager\` on the agent's host. If the start failed, start it again; if its work is already done, say so in the task and attach nothing. Attach it in a later step, once that output shows it running, never in the same step as the start.`;
+const REMOTE_SHORT = 'For a process on another host, start a local follower as a background command, `ssh <host> \'tail --pid=<remote pid> -n +1 -f <remote log>\' > ~/.hermes/tmp/<task>/<name>.log 2>&1` (make the folder first), and attach the follower\'s PID.';
+const NOT_YET = 'Don\'t send this again until it runs.';
+const unitNotFound = (u) =>
+  new Error(`"${u}" isn't running on the agent's host: ${notRunning(u)} ${NOT_YET} If it is running, its name differs or it belongs to another user: run \`${unitCommand(u)}\` as that user and attach the number it gives. ${REMOTE_SHORT} <remote pid> of a unit there is \`ssh <host> ${unitCommand(u)}\`.`);
+const unitEnded = (u, active) =>
+  new Error(`"${u}" has no running main process (it is ${active || 'not running'}), so there is nothing to attach: ${notRunning(u)} ${NOT_YET}`);
 // An id that is neither a PID nor a running unit: agents attached before the process existed
 // ("PLACEHOLDER", "TBD") or gave a background command a name of their own.
 const notRunningRefusal = (sid) =>
-  new Error(`"${sid}" isn't a process PID or a running systemd --user unit of the agent's host, so there is nothing to follow. Attach a process only once it is running, with its real PID: the pid the terminal tool reports for a background command, or $! after starting it (a systemd-run --user unit by its name, e.g. lane-1.service). A placeholder (PLACEHOLDER, TBD) or a name you gave it yourself can't be followed. ${REMOTE_FOLLOWER} Send it changed, not the same id.`);
+  new Error(`"${sid}" isn't a process PID or a running systemd --user unit of the agent's host, so there is nothing to follow. If it is a unit, ${/^[\w@.-]+$/.test(sid) ? notRunning(`${sid}.service`) : notRunning('<unit>')} If it is anything else, attach it only once it is running, with its real PID: the pid the terminal tool reports for a background command, or $! after starting it. A placeholder (PLACEHOLDER, TBD) or a name you gave it yourself can't be followed. ${NOT_YET} ${REMOTE_SHORT}`);
 const remoteRefusal = (sid) =>
   new Error(`"${sid}" names a process on another host. ${REMOTE_FOLLOWER} Send it changed, not the same id.`);
 // A process that started this long after the worker was attached can't be the one attached
@@ -842,8 +853,8 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
     } catch (e) {
       throw unitRefusal(sid, `The agent's host couldn't be asked about "${sid}" just now (${String(e?.message || e).slice(0, 120)}).`);
     }
-    if (!u?.found) throw unitRefusal(sid, `"${sid}" isn't a systemd --user unit of the agent's host user (it may run under another user, or its name differs).`);
-    if (!(Number(u.pid) > 0)) throw new Error(`"${sid}" has no running main process (it is ${u.active || 'not running'}), so there is nothing running to attach: it has ended or not started. If it is still to start, attach it once it runs; for one that has ended, say what it did in the task instead.`);
+    if (!u?.found) throw unitNotFound(sid);
+    if (!(Number(u.pid) > 0)) throw unitEnded(sid, u.active);
     const pid = String(Math.trunc(Number(u.pid)));
     const r = attach(ref, { ...args, id: pid });
     return { ...r, pid: Number(pid), note: `${sid} is attached by its main process, PID ${pid}: it shows Running while that process runs, and its page shows the unit's journal.` };

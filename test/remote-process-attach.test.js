@@ -35,7 +35,7 @@ test('a host-qualified id is refused with the follower recipe, never asked of th
 
 test('a plain name that is not a PID or unit names the follower recipe too', async (t) => {
   const { workers } = await ready(t);
-  await assert.rejects(workers.attachTool('SYS-1', { kind: 'process', id: 'app-ship-r1', title: 'x' }), (e) => FOLLOWER.test(e.message) && /Send it changed/.test(e.message));
+  await assert.rejects(workers.attachTool('SYS-1', { kind: 'process', id: 'app-ship-r1', title: 'x' }), (e) => FOLLOWER.test(e.message) && /Don't send this again until it runs/.test(e.message));
 });
 
 test('a unit that is not on this host names the follower, not "run it on the other host and send its PID"', async (t) => {
@@ -44,7 +44,7 @@ test('a unit that is not on this host names the follower, not "run it on the oth
     FOLLOWER.test(e.message)
     && e.message.includes('ssh <host> systemctl --user show app-release.service -p MainPID --value')
     && !/on the host where the unit runs/.test(e.message)
-    && /Send it changed/.test(e.message));
+    && /Don't send this again until it runs/.test(e.message));
 });
 
 test('pid-style ids and local PIDs still attach', async (t) => {
