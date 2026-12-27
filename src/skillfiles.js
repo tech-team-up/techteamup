@@ -1,6 +1,7 @@
 // A team skill that carries files (a template, a script, a price sheet). Files are something an agent opens and
 // runs, and what it learned them from may have been a bad page, so nothing with a file is saved until a person of
 // that team has looked at the words and every file (server.js /skill-check/<id>). The agent only proposes.
+import { countMax } from './limits.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import { listSkills, saveSkill, skillPlace } from './teamuse.js';
 import { getTaskById } from './db.js';
 import { isOutside, startsIn } from './teams.js';
 
-export const SKILL_FILES_MOST = 10;
+export const SKILL_FILES = countMax('files', 10, { of: 'files', rest: 'put small ones together in one', fail: (m) => bad(m) });
 export const SKILL_FILE_MAX = 10 * 1024 * 1024;
 const SHOWN = 200_000;
 const TEXT = /\.(txt|md|csv|tsv|json|xml|py)$/i;
@@ -65,7 +66,7 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
     const has = old.length ? old.flatMap((o) => ofDraft(o.id)) : ofSkill(place.id, place.name);
     if (!ids.length && !has.length) return saveSkill(db, who, a);
     if (typeof who.at !== 'number') throw bad('A skill with files is saved from a task, so the person can check it there.');
-    if (ids.length > SKILL_FILES_MOST) throw bad(`${SKILL_FILES_MOST} files at most.`);
+    SKILL_FILES.check(ids);
     const rows = ids.map((id) => files.row(id));
     if (rows.some((f) => !f || f.source !== 'upload' || f.task_id !== who.at)) throw bad('Give files that are on this task. Hand one you made over to the task first.', 404);
     if (new Set(rows.map((f) => f.name.toLowerCase())).size !== rows.length) throw bad('Two files have the same name.');

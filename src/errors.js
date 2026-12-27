@@ -168,6 +168,8 @@ export function regroup(db) {
   return moved;
 }
 
+// A verdict's note is kept to this.
+export const NOTE_MAX = 2000;
 export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNew = null, isOlderBuild = gitBuildOrder() }) {
   try {
     regroup(db);
@@ -324,8 +326,8 @@ export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNe
     const at = now();
     const stmt = db.prepare(`UPDATE error_groups SET status = ?, reviewed_at = ?, note = COALESCE(?, note), task_ref = CASE WHEN ? = '' THEN NULL ELSE COALESCE(?, task_ref) END,
       fixed_build = CASE WHEN ? = 'fixed' THEN ? ELSE fixed_build END WHERE id = ?`);
-    const ref = task_ref == null ? null : clip(String(task_ref).trim(), 40);
-    const done = db.transaction(() => list.filter((id) => stmt.run(status, at, note ? clip(note, 2000) : null, ref, ref, status, build, id).changes))();
+    const ref = task_ref == null ? null : String(task_ref).trim();
+    const done = db.transaction(() => list.filter((id) => stmt.run(status, at, note ? clip(note, NOTE_MAX) : null, ref, ref, status, build, id).changes))();
     const missing = list.filter((id) => !done.includes(id));
     return { marked: done.length, status, ...(missing.length ? { not_found: missing } : {}) };
   }

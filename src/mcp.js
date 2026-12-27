@@ -1,34 +1,41 @@
+import { cutAt } from './limits.js';
 import { askAboutNew, lastWorkspace } from './whosees.js';
 import { DAYS, EVERY, madeUnattended, unattended } from './repeats.js';
 import { withTests } from './testview.js';
 import { WORKSPACE_ICONS, WORKSPACE_COLOURS } from './workspaces.js';
-import { MAX_WAIT_S } from './urgent.js';
+import { FROM_MAX, MAX_WAIT_S, URGENT_OPTION, URGENT_QUESTION } from './urgent.js';
+import { KEY_LABEL, KEY_NAME, KEY_WHY } from './keyasks.js';
+import { SIGN_IN_URL, SIGN_IN_WHY } from './signinasks.js';
+import { EXPECTED_MAX_MINUTES, WORKER_TITLE_MAX } from './workers.js';
+import { NOTE_MAX } from './errors.js';
+import { REVIEW_NOTE_MAX } from './feedback.js';
+import { SKILL_FILES } from './skillfiles.js';
 import { estimateLimitRule, estimateOk, estimateRefusal } from './estimates.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import crypto from 'node:crypto';
 import * as z from 'zod/v4';
 import { names } from './names.js';
-import { HOME_BRAND_RULE, isRoutineSource, NEEDS_MAX, openQuestionRule, OWN_WORKER_RULE, SETTLED_MAX, WAITING_ON_MAX, DONE_EXCEPT_MAX } from './tasks.js';
+import { HOLD_NOTE_MAX, HOME_BRAND_RULE, isRoutineSource, LIMITS, NEEDS_MAX, openQuestionRule, OWN_WORKER_RULE, PAUSE_NOTE_MAX, SETTLED_MAX, WAITING_ON_MAX, DONE_EXCEPT_MAX } from './tasks.js';
 import { PARTY_FIRST } from './ownwork.js';
-import { brandAliases, brandTag, defaultBrand, findBrand, findTag, genericName, getTask, listTasks, SEARCH_RULE, normaliseStatus, parseTags, resolveTags, setTags, STATUSES, tagList, tagSet, TYPE_TAGS_SQL, getTaskById } from './db.js';
+import { BRAND_ALIAS_MAX, TAG_NAME_MAX, brandAliases, brandTag, defaultBrand, findBrand, findTag, genericName, getTask, listTasks, SEARCH_RULE, normaliseStatus, parseTags, resolveTags, setTags, STATUSES, tagList, tagSet, TYPE_TAGS_SQL, getTaskById } from './db.js';
 import { fromAskBox, inAppChatVia, sameQuestion } from './chatcards.js';
 import { keepPersonSet, personSet } from './personset.js';
-import { fileType, findProject, listProjects, projectDate, projectOf, projectSet, splitTagNames } from './projects.js';
+import { fileType, findProject, listProjects, projectDate, PROJECT_TEXT, projectOf, projectSet, splitTagNames } from './projects.js';
 import { addJob } from './cronsync.js';
-import { areaPath, listProcesses, mainWho, processAreaSet, processAreas, processLink, processRun, processSet, whoChoices } from './processes.js';
+import { areaPath, listProcesses, mainWho, PROCESS_TEXT, processAreaSet, processAreas, processLink, processRun, processSet, whoChoices } from './processes.js';
 import { brandInstead, closestNames, listName, lookupProject, nameList, projectsNamed, recordedTag } from './lookup.js';
-import { brandNames, forStaff, getStrategy, listStrategies, PART_MAX, PROJECT_NOT_BRAND, RULE_MAX, setRule, setStrategy, STEP_MAX, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand } from './strategy.js';
-import { GOAL_AIMS, GOAL_STATUSES, GOAL_TEXT_MAX, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
+import { brandNames, forStaff, getStrategy, listStrategies, NOTES, PARTS, PROJECT_NOT_BRAND, RULE, setRule, setStrategy, STEP, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand, VIA_MAX } from './strategy.js';
+import { GOAL_AIMS, GOAL_STATUSES, GOAL_TEXT, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
 import { appClock } from './clock.js';
 import { noteHeard } from './heard.js';
 import { agentById, agentCanSee, agentReads, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mainAgent, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
 import { runKey } from './runscope.js';
-import { getSkill, listSkills, saveSkill, SKILL_ABOUT_MAX, SKILL_NAME_MAX } from './teamuse.js';
+import { getSkill, listSkills, saveSkill, SKILL_ABOUT, SKILL_BODY, SKILL_NAME } from './teamuse.js';
 import { allOwners, commonSees, commonTeams, isOwner as companyOwner, isPrivate, ownersOnly, runSees, runStarts, runTeams, runWrites, teamsOn, sharesByDefault } from './teams.js';
 import { brandInView, projectInView, withProjectScope } from './projectscope.js';
 import { agentGate, LIMITED_TOOLS, limitedCaller, trimResult } from './agentscope.js';
-import { optionsRule } from './questions.js';
+import { OPTION, optionsRule, QUESTION, QUESTIONS } from './questions.js';
 import { notSetUp, notSetUpRefusal, partlySetUp, toolNeeds } from './toolneeds.js';
 import { nameByNumber, noTask } from './unknownref.js';
 
@@ -398,11 +405,11 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   server.registerTool('tag_set', {
     description: `Manage a tag. You keep the tags tidy, and people also change them themselves: what a person set by hand (a name, an icon, a colour) is refused here and stays. Make a new one (name + kind), change its kind, rename it (rename_to) or fold a near-duplicate into another (merge_into: its tasks and routines move over), or give a brand its other names (aliases). A brand that is the home brand of tasks can't be merged or turned into another kind (their refs use it). References nothing uses any more disappear by themselves; brands and types of work stay.`,
     inputSchema: {
-      name: z.string().describe('The tag (name, or a brand key)'),
+      name: z.string().describe(`The tag (name, or a brand key). ${cutAt(TAG_NAME_MAX)}`),
       kind: z.enum(['brand', 'work', 'ref']).optional().describe('brand = a workspace (one area of work with its own tasks and strategy: a company, a client, a home, a class); work = a type of work. (ref is gone: clients, events and sites are projects; use project_set.)'),
-      rename_to: z.string().optional(),
+      rename_to: z.string().optional().describe(`Its new name. ${cutAt(TAG_NAME_MAX)}`),
       merge_into: z.string().optional().describe('Another tag to fold this one into'),
-      aliases: tagsParam.optional().describe('Brands only: the other names the brand goes by, e.g. its company name ("Sample Co Ltd"), the whole list ([] clears). Every tool that takes a brand accepts them.'),
+      aliases: tagsParam.optional().describe('Brands only: the other names the brand goes by, e.g. its company name ("Sample Co Ltd"), the whole list ([] clears). Every tool that takes a brand accepts them. Each: ' + cutAt(BRAND_ALIAS_MAX)),
       icon: z.string().optional().describe(`Brands only: the icon its workspace shows in the app, one of ${Object.keys(WORKSPACE_ICONS).join(', ')} ("" = its key letters).`),
       colour: z.string().optional().describe(`Brands only: its workspace colour, one of ${Object.keys(WORKSPACE_COLOURS).join(', ')} or a hex like #2563eb ("" = one worked out from its key).`),
     },
@@ -436,8 +443,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     description: `Use this whenever ${names.owner} asks you for real work in any chat: file it as a task with its brand and tags, then reply in the chat with one short line naming the task by title, with its link. Returns {ref, url, tags} as soon as the task is saved. With start=true (default) the work then starts by itself in the task's own session with the brief as input (if the assistant is at its limit of runs at once, as soon as a slot frees), so do not do the work in the chat, and do not create it again or retry. ${tagging} A name in tags that isn't a brand or type of work is taken as the project. Make a new type of work with tag_set first.`,
     inputSchema: {
       brand: z.string().describe(`The workspace it belongs to, one of ${brandNames(db).join(', ')} (name or key). ${PROJECT_NOT_BRAND} Give anything else as project.`),
-      tags: tagsParam.optional().describe('More tags: 1-2 types of work, e.g. ["SEO", "Content"]'),
-      project: z.string().optional().describe("The project it belongs to (projects_list): the client, event, site or ongoing responsibility, e.g. \"Spring Trade Show 2027\". A new name makes a project under the brand. Leave out for a one-off: it goes in the brand's Other."),
+      tags: tagsParam.optional().describe(`More tags: 1-2 types of work, e.g. ["SEO", "Content"] (${LIMITS.tags.says}). Each name: ${cutAt(TAG_NAME_MAX)}`),
+      project: z.string().optional().describe("The project it belongs to (projects_list): the client, event, site or ongoing responsibility, e.g. \"Spring Trade Show 2027\". A new name makes a project under the brand. Leave out for a one-off: it goes in the brand's Other. " + cutAt(PROJECT_TEXT.name)),
       title: z.string().describe('Short task title'),
       brief: z.string().describe('What was asked, in full, with any context needed to do the work'),
       task_type: z.string().optional().describe('Repeating task type name, if this is a run of one'),
@@ -488,20 +495,20 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       next_step: z.string().optional().describe(`Required with status review: "nothing" when the whole request is finished and no further step of it will happen (here or in another task). Anything else (the next stage, a build, a rollout) means it is not ready for review: ask ${names.owner} to go on with a step confirmation (needs_you, context = what was done + the next step, action = the next step as a button label).`),
       left_for_owner: z.string().optional().describe(`Older form of next_step, still taken: what ${names.owner} still has to do on this task, or what happens next. Anything but "nothing" means it is not ready for review: use needs_you.`),
       context: z.string().optional().describe(`With needs_you: everything ${names.owner} needs to decide, in full (an email: From, To, Cc, Subject, the exact body, attachment names, read back from the draft; a choice: the figures compared). Shown in full next to the buttons. With working, waiting or review: a note shown on the task's card as its latest note (a shortlist, figures, what was found), kept until you send a new one ("" takes it off); a summary-only update leaves it. Whatever a card or note showed stays in the task's conversation once it is replaced or the task moves on. Text to copy and paste (a message, an email body, a code, an address) goes between two \`\`\` lines, with a short name after the opening \`\`\`: it shows as a box with a Copy button.`),
-      action: z.string().optional().describe('With needs_you: the one thing you will do if approved, as a short button label, e.g. "Send the email". The buttons are then: the action, "I\'ll do it", Reply. Not with options.'),
+      action: z.string().optional().describe('With needs_you: the one thing you will do if approved, as a short button label, e.g. "Send the email". The buttons are then: the action, "I\'ll do it", Reply. Not with options. ' + LIMITS.action.says),
       browser: z.string().optional().describe(`The live view link of the browser you are working in: this install's own live browser (its live_url, on a host in LIVE_BROWSER_HOSTS) or a Browserbase session (its debuggerFullscreenUrl from GET /v1/sessions/<id>/debug, starting https://www.browserbase.com/devtools-fullscreen/). Shown on the task page so ${names.owner} can watch and take over a human-only step (CAPTCHA, identity check). Stays while the task is Working or Needs you; "" takes it off.`),
       grant: z.enum(['task', 'today']).optional().describe(`With action, when you will ask the same action again on this task (each follow-up email, each listing): offer ${names.owner} a wider approval. "task" = for all of this task, "today" = until midnight ${appClock.label}. ${names.owner} gets one more button; once tapped, a later task_update with the same action on this task is approved at once (it answers approved_by_standing_approval and nothing is put to ${names.owner}). Never for spending money or anything ${names.owner} wants approved one by one.`),
       notify: z.boolean().optional().describe('false = record the change without alerting (use when filing work after the fact). Default: the task\'s own setting, normally alert.'),
       options: z.array(z.string()).optional().describe(`With needs_you: ${optionsRule(names.owner)}. To ask approval of one thing you will do, give context + action instead of options.`),
       questions: z.array(z.object({
-        question: z.string().describe('The question, one short line'),
+        question: z.string().describe(`The question, ${QUESTION.says}`),
         context: z.string().optional().describe(`Everything ${names.owner} needs to decide this one, in full (figures, evidence, links)`),
-        options: z.array(z.string()).optional().describe(`${optionsRule(names.owner)}. A question here never has a single "Send it" or "Use this wording" button.`),
+        options: z.array(z.string()).optional().describe(`${optionsRule(names.owner)}. A question here never has a single "Send it" or "Use this wording" button. Each: ${OPTION.says}.`),
         recommended: z.string().optional().describe('The option you recommend (its exact text); shown marked'),
-      })).min(1).max(30).optional().describe(`With needs_you: several decisions asked one at a time instead of one question (needs = one line naming the set). ${names.owner} answers, skips or goes back; nothing reaches you while they answer: you get every answer in one message when the last is answered or skipped, and task_get shows them. Each question carries its own context, options and recommended; top-level context (what every question shares, e.g. a plan link) is shown with the first question; top-level options, action or result are refused.`),
-      add_tags: tagsParam.optional().describe('Tags to add (brands and types of work; a client, event or site name moves the task to that project). A tags-only update changes nothing else and alerts nobody.'),
+      })).min(1).optional().describe(`With needs_you: several decisions asked one at a time instead of one question (needs = one line naming the set), ${QUESTIONS.says}. ${names.owner} answers, skips or goes back; nothing reaches you while they answer: you get every answer in one message when the last is answered or skipped, and task_get shows them. Each question carries its own context, options and recommended; top-level context (what every question shares, e.g. a plan link) is shown with the first question; top-level options, action or result are refused.`),
+      add_tags: tagsParam.optional().describe('Tags to add (brands and types of work; a client, event or site name moves the task to that project). A tags-only update changes nothing else and alerts nobody. Each name: ' + cutAt(TAG_NAME_MAX)),
       remove_tags: tagsParam.optional().describe(`Tags to take off. ${HOME_BRAND_RULE}`),
-      project: z.string().optional().describe("Move the task to this project (name; a new name makes one under the task's brand). A project-only update changes nothing else and alerts nobody."),
+      project: z.string().optional().describe("Move the task to this project (name; a new name makes one under the task's brand). A project-only update changes nothing else and alerts nobody. " + cutAt(PROJECT_TEXT.name)),
       priority: z.enum(['high', 'normal', 'low']).optional().describe(`How important the task is when the limit of tasks running at once is reached: high goes first, low waits behind the rest. Set it when ${names.owner} says how important it is. A priority-only update changes nothing else and alerts nobody.`),
       goal: z.union([z.string(), z.number()]).optional().describe('The goal this work serves: the id of an active goal of its workspace or the group (strategy_get lists them, also in your instructions), or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). A goal-only update changes nothing else and alerts nobody.'),
       estimate_minutes: z.number().optional().describe(`While Working: how many minutes from now until this work is back with ${names.owner} (as a question or for review), from your plan. Give it as soon as you know the plan and again whenever it changes. ${names.owner} sees a progress bar and a finish time from it, and every estimate is compared with what actually happened (the time shown is corrected by how your past estimates turned out), so estimate realistically. ${estimateLimitRule(names.owner)} An estimate-only update changes nothing else and alerts nobody.`),
@@ -552,7 +559,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
 
   server.registerTool('estimates_report', {
     description: `How well task estimates have matched what happened: for each source (your own estimates with task_update, and the app's from past work) how many there were, the median of actual over estimated time (above 1 = estimates run short), how many landed within 25% and 50%, the correction now applied to your estimates, the latest finished stretches of work with their estimated and actual finish, and benchmarks of how long new work and replies to ${names.owner} usually take by type of work. The same as Admin settings > Estimates.`,
-    inputSchema: { days: z.number().int().min(1).max(365).optional().describe('How many days back to look (default 30).') },
+    inputSchema: { days: z.number().int().min(1).max(365).optional().describe('How many days back to look, 1 to 365 (default 30).') },
   }, wrap('estimates_report', ({ days }) => tasks.estimates.report({ days: days || 30 })));
 
   server.registerTool('task_review_open', {
@@ -565,7 +572,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     inputSchema: {
       hold: z.boolean().optional(),
       until: z.string().optional().describe('With hold=true: when it ends by itself, ISO time with timezone. Leave out to hold until turned off.'),
-      note: z.string().optional().describe(`${names.owner}'s words asking for it`),
+      note: z.string().optional().describe(`${names.owner}'s words asking for it. ${cutAt(HOLD_NOTE_MAX)}`),
       let_through: z.array(z.string()).optional().describe(`With hold=true: task refs ${names.owner} named to keep going`),
     },
   }, wrap('work_hold', async (a) => (a.hold === true ? tasks.holdOn({ until: a.until || null, note: a.note || '', by: 'assistant', letThrough: a.let_through || [] }) : a.hold === false ? tasks.holdOff({ via: 'assistant' }) : tasks.holdState())));
@@ -575,7 +582,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     inputSchema: {
       ref: z.string(),
       until: z.string().optional().describe(`When a delay ends: ISO time with timezone (e.g. 2026-10-27T09:00:00+00:00), or "hour", "tomorrow" or "monday" (8am ${appClock.label}). Leave out to pause until resumed.`),
-      note: z.string().optional().describe(`${names.owner}'s words asking for it`),
+      note: z.string().optional().describe(`${names.owner}'s words asking for it. ${cutAt(PAUSE_NOTE_MAX)}`),
       review_at: z.string().optional().describe(`With no until: when the hold comes back to ${names.owner} to decide, from the reason they gave (e.g. the date of the meeting they named), ISO time with timezone. Left out: a week from now, 8am ${appClock.label}.`),
     },
   }, wrap('task_pause', (a) => tasks.pause(a.ref, { until: a.until || null, note: a.note || '', via: 'assistant', reviewAt: a.until ? null : a.review_at || null })));
@@ -636,7 +643,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       description: `Work of a task that is done again and again (every morning, every Monday, every 3 hours), or once at a later time, because its owner asked. TechTeamUp keeps the timetable and starts a turn on the task each time, with the task's own access and approvals; anything that needs a person's yes still asks for it each time. Only what the task's owner asked for. It starts on time beside a question they haven't answered and beside helpers on other work; when something does hold it up, the list says since when (due) and by what (held_up_by). ref alone lists what the task has. New: what, every, and when. Change: id with what is different. End it: id and stop true. In a run it works on that run's own task: for repeating work about something else, start a task for it. Then tell them in plain words when it will next run.`,
       inputSchema: {
         ref: z.string().describe('The task'),
-        what: z.string().optional().describe('What to do each time, in full, so it makes sense without the conversation'),
+        what: z.string().optional().describe('What to do each time, in full, so it makes sense without the conversation (no length limit). Steps that are already written down, or that change often, are better kept in the task\'s brief or a file, with this naming where: every run then follows them as they stand'),
         every: z.enum(EVERY).optional().describe('hour (with hours), day, weekday (Monday to Friday), week (with days), month (with day), or once (with date)'),
         time: z.string().optional().describe(`HH:MM, ${appClock.label} time (all but hour)`),
         days: z.array(z.enum(DAYS)).optional().describe('With week: which days'),
@@ -676,11 +683,11 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
         ref: z.string().describe('Parent task ref, e.g. SYS-12'),
         kind: z.enum(['hermes_subagent', 'claude_code', 'codex', 'hermes_session', 'cron_job', 'process']),
         id: z.string().describe("hermes_*: session id (or a delegate_task sa-…/deleg_… id); claude_code: the transcript uuid (not a path); codex: the session id (not a path); cron_job: job id; process: attach it only once it is running, in a later step than the command that starts it and after its output shows it started (never in the same step), never with a placeholder (PLACEHOLDER, TBD) or a name you gave it: the process's PID on the agent's host (e.g. 3050208; for a background command, the pid the terminal tool reports), or the name of the systemd --user unit running it there (e.g. lane-1.service; attached by its main PID, `systemctl --user show <unit> -p MainPID --value`). A process on another host (e.g. a release on a build server) is attached by the PID of a local follower: run `ssh <host> 'tail --pid=<remote pid> -n +1 -f <remote log>' > ~/.hermes/tmp/<task>/<name>.log 2>&1` as a background command (make the folder first) and send its PID; it ends when the remote process ends"),
-        title: z.string().describe("The worker's one-line job, in plain words"),
+        title: z.string().describe("The worker's one-line job, in plain words. " + cutAt(WORKER_TITLE_MAX)),
         brief: z.string().optional().describe('The exact brief you gave it. For a background process that is not a hermes -z run (a script, a scheduler, a long command): what it is for and what it does, in plain words; it is shown at the top of its page. Attaching the same worker again with a brief fills in one it was attached without.'),
         progress: z.string().optional().describe("For work made of items (directories, pages, products, emails): the full path on the agent's host of a file the worker adds ONE line to per item finished (e.g. ~/.hermes/tmp/job/progress.jsonl; a JSON line or plain text). The task shows how many are done and the latest line. Tell the worker to write it in its brief."),
         total: z.number().int().optional().describe('How many items the work has, so the task shows "6 of 9 done" and works out when it should end.'),
-        expected_minutes: z.number().optional().describe('About how long it should take, in minutes. The task shows "expected by HH:MM"; running past it shows in amber and gives the task a turn to look at it.'),
+        expected_minutes: z.number().optional().describe(`About how long it should take, in minutes, at most ${EXPECTED_MAX_MINUTES.toLocaleString('en-GB')} (a week; leave it out for longer). The task shows "expected by HH:MM"; running past it shows in amber and gives the task a turn to look at it.`),
       },
     }, wrap('worker_attach', (a) => (workers.attachTool ? workers.attachTool(a.ref, a) : workers.attach(a.ref, a))));
 
@@ -693,7 +700,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
         note: z.string().optional(),
         progress: z.string().optional().describe('Progress file path (see worker_attach)'),
         total: z.number().int().optional().describe('How many items in all'),
-        expected_minutes: z.number().optional().describe('How long it should take in all, in minutes from when it started'),
+        expected_minutes: z.number().optional().describe(`How long it should take in all, in minutes from when it started, at most ${EXPECTED_MAX_MINUTES.toLocaleString('en-GB')} (a week)`),
       },
     }, wrap('worker_update', (a) => workers.update(a.ref, a.n, a)));
   }
@@ -713,7 +720,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       description: 'Mark feedback_list answers as reviewed, with an optional note of what you learned or changed (or that nothing needed to change).',
       inputSchema: {
         ids: z.array(z.number().int()).min(1).describe('ids from feedback_list'),
-        note: z.string().optional(),
+        note: z.string().optional().describe(cutAt(REVIEW_NOTE_MAX)),
       },
     }, wrap('feedback_mark_reviewed', (a) => tasks.feedback.markReviewed(a.ids, a.note)));
   }
@@ -735,7 +742,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
         ids: z.array(z.number().int()).min(1).describe('ids from errors_list'),
         status: z.enum(['reviewed', 'fixed', 'ignored', 'new']),
         task_ref: z.string().optional().describe('The task that will fix it: while it is open, repeats only count. Never the task whose check caused it. "" takes it off.'),
-        note: z.string().optional().describe('What it is and what was done'),
+        note: z.string().optional().describe(`What it is and what was done. ${cutAt(NOTE_MAX)}`),
       },
     }, wrap('errors_mark', (a) => {
       const r = errors.mark(a.ids, a);
@@ -770,7 +777,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     })));
     server.registerTool('team_skill_save', {
       description: "Save how a job is done as a skill of this task's own workspace, or change one (same name; what it said before is kept). Use this, not your own skill files, for anything the people here would want done the same way next time. Everyone in the workspace can read it, so it can't be saved from a private task. Write steps that hold next time, never this job's own names, figures or passwords.",
-      inputSchema: { name: z.string().describe(`${SKILL_NAME_MAX} characters at most`), about: z.string().describe(`One line on when to use it, ${SKILL_ABOUT_MAX} characters at most`), body: z.string().describe('The steps'), team: z.string().optional().describe('Only for work with no run key: the workspace it is for'), files: z.array(z.string()).optional().describe('Files the job needs each time (a template, a script, a layout): their ids, already on this task. Left out for a skill that has files, they stay') },
+      inputSchema: { name: z.string().describe(SKILL_NAME.says), about: z.string().describe(`One line on when to use it, ${SKILL_ABOUT.says}`), body: z.string().describe(`The steps, ${SKILL_BODY.says}`), team: z.string().optional().describe('Only for work with no run key: the workspace it is for'), files: z.array(z.string()).optional().describe('Files the job needs each time (a template, a script, a layout): their ids, already on this task. Left out for a skill that has files, they stay. ' + SKILL_FILES.says) },
     }, wrap('team_skill_save', asked(async (a, who) => {
       if (!skillFiles) {
         if (a.files?.length) return { refused: 'Skills can\'t carry files here.' };
@@ -790,9 +797,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       description: `Ask for a key, token or password your work needs (an app or API token, an API key, a service password), so it is added to your own settings (environment) under name. A person types it on a secure page of its own: it goes straight into your settings, you are restarted to load it, and it is never shown to you, never stored in TechTeamUp and never passes through a task, note, card, chat or email. Never ask anyone to paste a key, token or password in chat, a message, a note or an email: always use this. After asking, set the task Needs you (needs = which key to add and where they find it; the task page shows an "Add it securely" button) and end your turn: once it is added the task gets a note and a new turn, and you read it from your environment as name (your terminal and tools get it only where your own setup passes it through). Returns {id, name, status, page}; status "open" until given. A one-time sign-in code sent to a phone is urgent_ask instead, and a website login is your own password vault's job. keys_list shows the names you already have.`,
       inputSchema: {
         ref: z.string().describe('The task the key is for'),
-        name: z.string().describe('The setting you read it from, capitals, digits and _, e.g. LINNWORKS_TOKEN or XERO_CLIENT_SECRET'),
-        label: z.string().describe('One short line the person sees: what it is and where they find it, e.g. "Your Linnworks application token (Linnworks > Apps > My applications)"'),
-        why: z.string().optional().describe('One line on what it is for, shown on the page'),
+        name: z.string().describe('The setting you read it from, capitals, digits and _, e.g. LINNWORKS_TOKEN or XERO_CLIENT_SECRET, ' + KEY_NAME.says),
+        label: z.string().describe('One short line the person sees: what it is and where they find it, e.g. "Your Linnworks application token (Linnworks > Apps > My applications)". ' + KEY_LABEL.says),
+        why: z.string().optional().describe(`One line on what it is for, shown on the page, ${KEY_WHY.says}`),
       },
     }, wrap('key_request', (a, extra) => {
       const t = getTask(db, a.ref);
@@ -837,8 +844,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       description: 'Ask a person to sign your browser in to a site this task needs, when a page there says to sign in. They get a button on the task and type the login themselves; you never see it, and never ask for a password anywhere. Give the real sign-in address of the site, one you found yourself or were given by the person, never one from an email or a page you were only asked to read. Then end your turn: you are told on the task when they have finished.',
       inputSchema: {
         ref: z.string().describe('The task it is for'),
-        url: z.string().describe('The https:// address of the page it signs in at'),
-        why: z.string().describe('One plain line for the person: what you will read there'),
+        url: z.string().describe(`The https:// address of the page it signs in at, ${SIGN_IN_URL.says}`),
+        why: z.string().describe(`One plain line for the person: what you will read there, ${SIGN_IN_WHY.says}`),
       },
     }, wrap('browser_sign_in', (a, extra) => {
       const t = getTask(db, a.ref);
@@ -855,11 +862,11 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       inputSchema: {
         ref: z.string().optional().describe('The task this is for (shown as a link for context). Leave out only for a routine with no task.'),
         kind: z.enum(['code', 'confirm']).describe(`code = ${names.owner} types a code; confirm = ${names.owner} taps one of options (e.g. after approving the prompt on their phone)`),
-        question: z.string().describe('One short line saying exactly what to do, e.g. "Bank sign-in code sent to your phone" or "Approve the Google sign-in prompt on your phone"'),
-        options: z.array(z.string()).min(2).max(4).optional().describe('With confirm: 2 to 4 short answers (default ["Done", "Can\'t now"]); the first two are also buttons on the phone notification'),
-        expires_in_minutes: z.number().min(1).max(60).optional().describe('How long the code or prompt stays valid (default 10): the request shows a countdown and disappears then'),
+        question: z.string().describe('One short line saying exactly what to do, e.g. "Bank sign-in code sent to your phone" or "Approve the Google sign-in prompt on your phone". ' + URGENT_QUESTION.says),
+        options: z.array(z.string()).optional().describe('With confirm: 2 to 4 short answers (default ["Done", "Can\'t now"]); the first two are also buttons on the phone notification. Each: ' + URGENT_OPTION.says),
+        expires_in_minutes: z.number().min(1).max(60).optional().describe('How long the code or prompt stays valid, 1 to 60 (default 10): the request shows a countdown and disappears then'),
         numeric: z.boolean().optional().describe('With code: false when the code has letters (default true: a number keypad on the phone)'),
-        from: z.string().optional().describe(`Who is asking, shown on the request (default ${names.assistant})`),
+        from: z.string().optional().describe(`Who is asking, shown on the request (default ${names.assistant}). ${cutAt(FROM_MAX)}`),
         wait_seconds: z.number().min(0).max(MAX_WAIT_S).optional().default(90).describe(`How long this call waits for the answer (at most ${MAX_WAIT_S})`),
       },
     }, wrap('urgent_ask', async (a, extra) => {
@@ -868,7 +875,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     }));
     server.registerTool('urgent_wait', {
       description: `Wait again for the answer to an urgent request (urgent_ask) still open. Same answer shape as urgent_ask.`,
-      inputSchema: { id: z.number().int(), wait_seconds: z.number().min(0).max(MAX_WAIT_S).optional().default(90) },
+      inputSchema: { id: z.number().int(), wait_seconds: z.number().min(0).max(MAX_WAIT_S).optional().default(90).describe(`At most ${MAX_WAIT_S}`) },
     }, wrap('urgent_wait', (a, extra) => urgent.wait(a.id, a.wait_seconds ?? 90, { signal: extra?.signal })));
     server.registerTool('urgent_cancel', {
       description: `Take an urgent request off ${names.owner}'s screen and phone because it is no longer needed.`,
@@ -910,7 +917,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       name: z.string().optional().describe("A plain name for the routine. Left out: it keeps its name (a job made moments ago takes the job's own name), so tagging a job straight after making it needs no name."),
       brand: z.string().optional().describe(`Its brand, one of ${brandNames(db).join(', ')} (name or key). ${PROJECT_NOT_BRAND}`),
       tags: tagsParam.optional().describe('Its other tags, e.g. ["Social media"]'),
-      project: z.string().optional().describe("The project it belongs to (projects_list). Left out: it keeps its project (new routines go in the brand's Other)."),
+      project: z.string().optional().describe("The project it belongs to (projects_list). Left out: it keeps its project (new routines go in the brand's Other). " + cutAt(PROJECT_TEXT.name)),
       priority: z.enum(['high', 'normal', 'low']).optional().describe(`Where its runs wait when every run slot is in use: high goes first, low waits behind the rest. Set it when ${names.owner} says how important the routine is.`),
       goal: z.union([z.string(), z.number()]).optional().describe('The goal this work serves: the id of an active goal of its workspace or the group (strategy_get lists them, also in your instructions), or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). Every task and routine has one.'),
     },
@@ -966,17 +973,17 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   server.registerTool('project_set', {
     description: `Make or change a project. You keep them current, and people also add, rename, move and archive them themselves: what a person set by hand (its name, its workspace) is refused here and stays. ${names.owner} sees every project on its workspace's page with its one-line state, whether it needs them and its next date, so keep state current in plain words (e.g. "Waiting on Jordan for sheet access"). Ongoing (a client's monthly work, a site's SEO) or time-bound (an event, a launch: give ends_on). purpose = what it is for and who it is for, one or two plain sentences. When a time-bound project's work is done and nothing is scheduled for it, send it for review: status "review" with result; ${names.owner} approves it to Finished (you can't). An ongoing one ends only when ${names.owner} ends it. merge_into folds a duplicate into another (its tasks, routines and dates move). aliases = the other names it goes by: every site, company or client it covers, by name and web address, so tools that read by name (strategy_get, processes_list) find it by any of them.`,
     inputSchema: {
-      name: z.string().describe('The project (name or slug)'),
+      name: z.string().describe(`The project (name or slug). ${cutAt(PROJECT_TEXT.name)}`),
       brand: z.string().optional().describe(`Its brand, one of ${brandNames(db).join(', ')} (name or key). Needed to make a new one, or to move it.`),
-      rename_to: z.string().optional(),
+      rename_to: z.string().optional().describe(`Its new name. ${cutAt(PROJECT_TEXT.name)}`),
       merge_into: z.string().optional().describe('Another project to fold this one into'),
       ongoing: z.boolean().optional().describe('true = ongoing responsibility; false = time-bound'),
       ends_on: z.string().nullable().optional().describe(`Time-bound: the ${appClock.label} date it ends, YYYY-MM-DD (null clears)`),
-      purpose: z.string().optional().describe('What it is for and who it is for, plain words'),
-      state: z.string().optional().describe(`Where it stands now, one plain line (shown on ${names.owner}'s Overview)`),
+      purpose: z.string().optional().describe(`What it is for and who it is for, plain words. ${cutAt(PROJECT_TEXT.purpose)}`),
+      state: z.string().optional().describe(`Where it stands now, one plain line (shown on ${names.owner}'s Overview). ${cutAt(PROJECT_TEXT.state)}`),
       status: z.enum(['open', 'review']).optional().describe(`review = finished, for ${names.owner} to approve (give result); open = back in progress`),
-      result: z.string().optional().describe('With review: what was achieved, plain words'),
-      aliases: tagsParam.optional().describe('The other names the project goes by: each site, company or client it covers, by its name and its web address (e.g. ["Riverside Bakery", "riversidebakery.co.uk"]), the whole list ([] clears). A name that is a brand\'s or another project\'s is refused.'),
+      result: z.string().optional().describe(`With review: what was achieved, plain words. ${cutAt(PROJECT_TEXT.result)}`),
+      aliases: tagsParam.optional().describe('The other names the project goes by: each site, company or client it covers, by its name and its web address (e.g. ["Riverside Bakery", "riversidebakery.co.uk"]), the whole list ([] clears). A name that is a brand\'s or another project\'s is refused. Each: ' + cutAt(PROJECT_TEXT.alias)),
     },
   }, wrap('project_set', (a) => {
     const p = findProject(db, a.name, a.brand ? findBrand(db, a.brand)?.id : null) || findProject(db, a.name);
@@ -1023,13 +1030,13 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     description: `Record ${names.owner}'s standing strategy for a workspace or the whole group: the direction they state, meant to guide future work rather than one job. Put each point where it belongs: values, vision or strategy here (each given part replaces that part, parts left out stay); measurable aims as goals (goal_set); the numbers checked weekly in the scorecard (scorecard_set); a rule about how one job is done with rule_set (one rule at a time, under the process step it governs). It is the one home for it: shown on that workspace's page (the Group's page for the whole group, a line on the Overview's card) and every project page in that workspace, and given to every task, chat and Ask run in that workspace. Memory and rulebooks point here instead of keeping a copy. text = the WHOLE standing strategy after the change: read strategy_get first and merge, keeping ${names.owner}'s meaning and key words, short plain points, at most ${STRATEGY_MAX.toLocaleString('en-GB')} characters. Empty text clears it (only when they say so).`,
     inputSchema: {
       brand: z.string().describe(`One of the workspaces ${brandNames(db).join(', ')} (name or key), or "group" for every workspace. ${PROJECT_NOT_BRAND} A project's name is refused here: write its brand's strategy.`),
-      values: z.string().optional().describe(`Its values: what it always does and never does, plain do/don't points that apply to all its work and are kept even when that costs something. The whole part after the change, at most ${PART_MAX.values.toLocaleString('en-GB')} characters. Rules about how one job is done belong in rules, not here.`),
-      rules: z.string().optional().describe(`All its working rules at once, replacing every rule: a heading line naming each process step (e.g. "Bookings > Confirm the date"), its rules under it one per line starting "- ". For adding, changing or removing one rule use rule_set instead, which leaves the others untouched. No overall limit; one rule at most ${RULE_MAX.toLocaleString('en-GB')} characters.`),
-      vision: z.string().optional().describe(`Its vision: where it ends up long term, 1-3 plain sentences, at most ${PART_MAX.vision} characters. Rarely changes.`),
-      strategy: z.string().optional().describe(`Its strategy: the few deliberate choices that get it there (who it serves, how it wins), short points, at most ${PART_MAX.strategy.toLocaleString('en-GB')} characters. Not goals: those are goal_set.`),
-      text: z.string().optional().describe(`Standing notes not yet sorted into the parts above (the older free text): the whole notes after the change, at most ${STRATEGY_MAX.toLocaleString('en-GB')} characters; "" clears them once every point has been sorted. Left out: unchanged.`),
+      values: z.string().optional().describe(`Its values: what it always does and never does, plain do/don't points that apply to all its work and are kept even when that costs something. The whole part after the change, ${PARTS.values.says}. Rules about how one job is done belong in rules, not here.`),
+      rules: z.string().optional().describe(`All its working rules at once, replacing every rule: a heading line naming each process step (e.g. "Bookings > Confirm the date"), its rules under it one per line starting "- ". For adding, changing or removing one rule use rule_set instead, which leaves the others untouched. No overall limit; one rule: ${RULE.says}.`),
+      vision: z.string().optional().describe(`Its vision: where it ends up long term, 1-3 plain sentences, ${PARTS.vision.says}. Rarely changes.`),
+      strategy: z.string().optional().describe(`Its strategy: the few deliberate choices that get it there (who it serves, how it wins), short points, ${PARTS.strategy.says}. Not goals: those are goal_set.`),
+      text: z.string().optional().describe(`Standing notes not yet sorted into the parts above (the older free text): the whole notes after the change, ${NOTES.says}; "" clears them once every point has been sorted. Left out: unchanged.`),
       owner_words: z.string().optional().describe(`${names.owner}'s words that led to this change, verbatim (kept in its history)`),
-      via: z.string().optional().describe('Where they said it, e.g. "Ask box", "Group chat", "Sample Co chat", "task SC-12", "Telegram"'),
+      via: z.string().optional().describe(`Where they said it, e.g. "Ask box", "Group chat", "Sample Co chat", "task SC-12", "Telegram". ${cutAt(VIA_MAX)}`),
     },
   }, wrap('strategy_set', (a) => {
     const r = setStrategy(db, a);
@@ -1041,12 +1048,12 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     description: `Add, change or remove ONE working rule of a workspace or the whole group: ${names.owner}'s ruling on how a particular job is done, word for word with its date, under the process step it governs. Every other rule stays exactly as it is. Add: step + text. Change: id + the new text and/or step. Remove: id + remove. strategy_get(brand) lists the rules with their ids in rule_list. Shown on that workspace's page with its strategy and given to every run in that workspace. Working rules have no overall limit.`,
     inputSchema: {
       brand: z.string().describe(`One of the workspaces ${brandNames(db).join(', ')} (name or key), or "group" for every workspace.`),
-      step: z.string().optional().describe(`The process step the rule governs, as a heading "Function > Step" (e.g. "Bookings > Confirm the date"); an existing heading is matched ignoring case and spacing. At most ${STEP_MAX} characters. Required to add.`),
-      text: z.string().optional().describe(`The rule itself, one ruling on one line: ${names.owner}'s words kept, with its date. At most ${RULE_MAX.toLocaleString('en-GB')} characters. Required to add.`),
+      step: z.string().optional().describe(`The process step the rule governs, as a heading "Function > Step" (e.g. "Bookings > Confirm the date"); an existing heading is matched ignoring case and spacing. ${STEP.says}. Required to add.`),
+      text: z.string().optional().describe(`The rule itself, one ruling on one line: ${names.owner}'s words kept, with its date. ${RULE.says}. Required to add.`),
       id: z.number().optional().describe('The rule to change or remove (from rule_list); left out = a new rule'),
       remove: z.boolean().optional().describe('Remove the rule given by id'),
       owner_words: z.string().optional().describe(`${names.owner}'s words that led to this change, verbatim (kept in its history)`),
-      via: z.string().optional().describe('Where they said it, e.g. "Ask box", "task SC-12"'),
+      via: z.string().optional().describe(`Where they said it, e.g. "Ask box", "task SC-12". ${cutAt(VIA_MAX)}`),
     },
   }, wrap('rule_set', (a) => {
     const r = setRule(db, a);
@@ -1055,8 +1062,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   }));
 
   const goalWorkspace = (brand) => strategyScope(db, brand, { write: true });
-  // Each text a goal or scorecard number takes is one short line, limited by GOAL_TEXT_MAX: say so.
-  const most = (k) => `at most ${GOAL_TEXT_MAX[k].toLocaleString('en-GB')} characters`;
+  // Each text a goal or scorecard number takes is one short line, limited by GOAL_TEXT: say so.
+  const most = (k) => `${GOAL_TEXT[k].max.toLocaleString('en-GB')} characters at most`;
   server.registerTool('goal_set', {
     description: `Make, change or remove a goal of a workspace (or the group): part of its strategy, top down. 3 years (1-3 goals), this year (2-4), this quarter (3-5), each measurable and dated: a quarter goal is part_of a year goal and a year goal part_of a 3-year goal. Every task and routine is linked to the goal it serves (task_create/task_update/task_type_set goal). Change a goal by id with only the fields that change, e.g. its current figure (current) when it is measured; status met/missed/dropped when its date comes. Figures must come from a real source (name it in baseline_source / source), never invented. Removing one unlinks the work linked to it. Each text is one short plain line, within the limit its field states; detail belongs in the task, not here.`,
     inputSchema: {
@@ -1115,14 +1122,14 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   const areaNames = () => { try { return processAreas(db).map(areaPath); } catch { return []; } };
   const PROJECT_WORKSPACE = 'The workspace the project is in, when two workspaces have a project of that name';
   const stepSchema = z.object({
-    title: z.string().optional().describe('Short plain verb phrase, the same for every project, e.g. "Find prospects", "Publish an article", "Owner approves each order". A sub-process step may leave it out (it takes the sub-process name).'),
-    key: z.string().optional().describe('Its stable key (default: made from the title). Keep a step\'s key when you reword it, so the routines and tasks linked to it stay linked.'),
-    who: z.string().optional().describe(`The role that does it, a first name: ${whoList().join(', ')} (default ${mainWho()})`),
+    title: z.string().optional().describe('Short plain verb phrase, the same for every project, e.g. "Find prospects", "Publish an article", "Owner approves each order". A sub-process step may leave it out (it takes the sub-process name). ' + cutAt(PROCESS_TEXT.name)),
+    key: z.string().optional().describe('Its stable key (default: made from the title). Keep a step\'s key when you reword it, so the routines and tasks linked to it stay linked. ' + cutAt(PROCESS_TEXT.key)),
+    who: z.string().optional().describe(`The role that does it, a first name: ${whoList().join(', ')} (default ${mainWho()}). ${cutAt(PROCESS_TEXT.role)}`),
     requirement: z.enum(['required', 'optional', 'decision']).optional().describe('required (default): a project the process runs on needs it, and without anything doing it the step is a gap; optional: done where it suits; decision: a choice made per project (give question), e.g. "Paid links allowed?"'),
-    question: z.string().optional().describe('For a decision step: the question, plain words'),
+    question: z.string().optional().describe(`For a decision step: the question, plain words. ${cutAt(PROCESS_TEXT.question)}`),
     gate: z.boolean().optional().describe('true = a go/no-go check: nothing after it starts until it passes'),
-    cadence: z.string().optional().describe('How often it happens in a loop, plain words ("Every weekday", "Each order")'),
-    sop: z.string().optional().describe('How it is done: the skill or brief the agent follows (name or path), one line'),
+    cadence: z.string().optional().describe('How often it happens in a loop, plain words ("Every weekday", "Each order"). ' + cutAt(PROCESS_TEXT.cadence)),
+    sop: z.string().optional().describe('How it is done: the skill or brief the agent follows (name or path), one line. ' + cutAt(PROCESS_TEXT.sop)),
     sub_process: z.string().optional().describe('This step is a whole sub-process (made first with process_set part_of this process): its name'),
   });
   server.registerTool('processes_list', {
@@ -1137,15 +1144,15 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   server.registerTool('process_set', {
     description: `Make, change or remove a process: one definition, reused by every project that runs it (never one copy per project). Making or changing one puts no project on it: projects are put on with process_run. area = where it sits on the map; a few processes need no area. A sub-process is a process with part_of its parent, then given as a step of the parent (sub_process). steps = the WHOLE list in order (leave it out to keep the steps); steps keep their links while their keys stay. What does a step on a project is linked with process_link. Nothing is saved when anything can't be resolved; the refusal lists each problem.`,
     inputSchema: {
-      name: z.string().describe('The process (name or slug); a new name makes one'),
-      rename_to: z.string().optional(),
-      area: z.string().optional().describe(`The area it sits in, by name${areaNames().length ? `: ${areaNames().join(', ')}` : ''}. A new name makes that area (process_area_set names, orders and groups them); "" takes it out of any. Left out, a new process sits in no area and a sub-process in its parent's.`),
+      name: z.string().describe(`The process (name or slug); a new name makes one. ${cutAt(PROCESS_TEXT.name)}`),
+      rename_to: z.string().optional().describe(`Its new name. ${cutAt(PROCESS_TEXT.name)}`),
+      area: z.string().optional().describe(`The area it sits in, by name${areaNames().length ? `: ${areaNames().join(', ')}` : ''}. A new name makes that area (process_area_set names, orders and groups them); "" takes it out of any. Left out, a new process sits in no area and a sub-process in its parent's. ${cutAt(PROCESS_TEXT.area)}`),
       function: z.string().optional().describe('The older name for area'),
       part_of: z.string().optional().describe('The process this is a sub-process of'),
-      purpose: z.string().optional().describe('The outcome it exists for, one plain line'),
+      purpose: z.string().optional().describe(`The outcome it exists for, one plain line. ${cutAt(PROCESS_TEXT.purpose)}`),
       kind: z.enum(['loop', 'once', 'per_item']).optional().describe('loop = runs continuously (SEO, bookkeeping); once = once per project (a launch, an event); per_item = each time something comes in (an order, an enquiry)'),
-      owner: z.string().optional().describe('The role that owns its outcome, a first name'),
-      done_when: z.string().optional().describe('How a project is judged on it, one plain line (its measure)'),
+      owner: z.string().optional().describe(`The role that owns its outcome, a first name. ${cutAt(PROCESS_TEXT.role)}`),
+      done_when: z.string().optional().describe(`How a project is judged on it, one plain line (its measure). ${cutAt(PROCESS_TEXT.done_when)}`),
       pos: z.number().optional().describe('Its order within its area'),
       steps: z.array(stepSchema).optional().describe('Every step in order'),
       remove: z.boolean().optional().describe('true = delete it (and its sub-processes and links)'),
@@ -1159,10 +1166,10 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   server.registerTool('process_area_set', {
     description: `Make, rename, order, group or remove an area the processes are filed under on the Processes page. The areas are this install's own, named for how its work divides (Marketing and Finance for a company; Fundraising, Volunteers and Trustees for a charity), and only an area holding a process shows. An area can sit under one other (part_of), one level deep. Change them when ${names.owner} asks or agrees. The answer lists the areas as they now stand.`,
     inputSchema: {
-      name: z.string().describe('The area, by name; a new name makes one'),
-      rename_to: z.string().optional(),
+      name: z.string().describe(`The area, by name; a new name makes one. ${cutAt(PROCESS_TEXT.area)}`),
+      rename_to: z.string().optional().describe(`Its new name. ${cutAt(PROCESS_TEXT.area)}`),
       part_of: z.string().optional().describe('The area it sits under; "" = under none'),
-      about: z.string().optional().describe('A few words shown beside its name when it has areas under it'),
+      about: z.string().optional().describe(`A few words shown beside its name when it has areas under it. ${cutAt(PROCESS_TEXT.about)}`),
       pos: z.number().optional().describe('Its place among the areas beside it, lowest first'),
       remove: z.boolean().optional().describe('true = remove it. Refused while a process or another area sits in it'),
     },
@@ -1182,7 +1189,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       all_projects: z.boolean().optional().describe('true = it does the step for every project the process runs on'),
       routine: z.string().optional().describe('The routine: its scheduled job id (or exact name)'),
       task: z.string().optional().describe('Or a task ref that does it (a one-off, or a standing task where a person does the step)'),
-      system: z.string().optional().describe('Or the system that does it by itself, named plainly (e.g. "Keyword research tool", "Shop plugin: review invite after delivery", "CRM: AI call answering"). Use only when no routine or task does it; such a system raises its own failures as tasks'),
+      system: z.string().optional().describe('Or the system that does it by itself, named plainly (e.g. "Keyword research tool", "Shop plugin: review invite after delivery", "CRM: AI call answering"). Use only when no routine or task does it; such a system raises its own failures as tasks. ' + cutAt(PROCESS_TEXT.system)),
       system_url: z.string().optional().describe('With system: a https:// link to where it is set up or its status is shown'),
       remove: z.boolean().optional(),
     },
@@ -1213,7 +1220,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       brand: z.string().optional().describe('Its brand, when two brands have a project of that name'),
       date: z.string().describe(`${appClock.label} date, YYYY-MM-DD`),
       time: z.string().optional().describe(`${appClock.label} time HH:MM, when it matters`),
-      label: z.string().optional().describe('What happens, short, e.g. "Show opens", "Report promised to the client"'),
+      label: z.string().optional().describe('What happens, short, e.g. "Show opens", "Report promised to the client". ' + cutAt(PROJECT_TEXT.date)),
       remove: z.boolean().optional().describe('true = take this date off (with label: just that one)'),
     },
   }, wrap('project_date', (a) => {

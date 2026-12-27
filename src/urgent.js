@@ -4,6 +4,7 @@
 // page, pushed at once, answered with one tap or a typed code without opening any task, handed
 // straight back to the agent call that is waiting for it, and gone when answered, cancelled or
 // out of time. It names the task it is for, so the owner can open it for context.
+import { SEND_AGAIN, textMax } from './limits.js';
 import { accountOwnerId } from './people.js';
 import { noTask } from './unknownref.js';
 
@@ -32,7 +33,11 @@ CREATE INDEX IF NOT EXISTS urgent_task ON urgent_asks(task_id);
 
 export const KINDS = ['code', 'confirm'];
 export const CANT = "Can't now";
-const QUESTION_MAX = 200;
+const NOT_ASKED = { none: 'Nothing was asked' };
+export const URGENT_QUESTION = textMax('question', 200, { rest: 'it is one short line, read on a phone notification', ...NOT_ASKED });
+export const URGENT_OPTION = textMax('option', 30, { rest: 'each is a short button label, also on the phone notification', ...NOT_ASKED });
+export const FROM_MAX = 40;
+const OPTIONS_MOST = 4;
 const MIN_MINUTES = 1;
 const MAX_MINUTES = 60;
 export const DEFAULT_MINUTES = 10;
@@ -43,7 +48,7 @@ export const MAX_WAIT_S = 100;
 // does so within a model step (a few seconds), and the owner is waiting on the other end.
 const HANDOVER_MS = 5_000;
 // What the owner is told happens now, per answer (an armed request).
-const DOING_MAX = 60;
+const DOING = textMax('doing', 60, { rest: 'it is one short line for each answer', ...NOT_ASKED });
 export const ANY = '*';
 
 const parse = (s) => {
@@ -67,13 +72,13 @@ export function cleanRequest(a = {}, nowMs = Date.now()) {
   if (!KINDS.includes(kind)) throw new Error('kind is "code" (the owner types a code) or "confirm" (the owner taps one of the options).');
   const question = oneLine(a.question);
   if (!question) throw new Error('question is required: one short line saying exactly what to do, e.g. "Wise sign-in code sent to your phone".');
-  if (question.length > QUESTION_MAX) throw new Error(`question is one short line (${QUESTION_MAX} characters at most).`);
+  URGENT_QUESTION.check(question);
   let options = (Array.isArray(a.options) ? a.options : a.options ? String(a.options).split(/[|,]/) : []).map(oneLine).filter(Boolean);
   if (kind === 'code') options = [];
   if (kind === 'confirm') {
     if (!options.length) options = ['Done', CANT];
-    if (options.length < 2 || options.length > 4) throw new Error('options: 2 to 4 short answers to tap.');
-    if (options.some((o) => o.length > 30)) throw new Error('options are short button labels (30 characters at most).');
+    if (options.length < 2 || options.length > OPTIONS_MOST) throw new Error(`Nothing was asked: options has ${options.length} ${options.length === 1 ? 'answer' : 'answers'}; it takes 2 to ${OPTIONS_MOST} short answers to tap, or none (then ${`"Done" and "${CANT}"`}). ${SEND_AGAIN}`);
+    options.forEach((o, k) => URGENT_OPTION.check(o, `option ${k + 1}`));
   }
   // doing: what happens the moment the owner gives an answer, shown to them straight away ("On it:
   // ringing you now"). Keys are answers (any of the options, or "*" for any answer / any code).
@@ -85,13 +90,13 @@ export function cleanRequest(a = {}, nowMs = Date.now()) {
       const v = oneLine(v0);
       if (!k || !v) continue;
       if (k !== ANY && kind === 'confirm' && !options.includes(k) && k !== CANT) throw new Error(`doing: "${k}" is not one of the options.`);
-      if (v.length > DOING_MAX) throw new Error(`doing: one short line per answer (${DOING_MAX} characters at most).`);
+      DOING.check(v, `doing for "${k}"`);
       doing[k] = v;
     }
   }
   const minutes = a.expires_in_minutes == null || a.expires_in_minutes === '' ? DEFAULT_MINUTES : Number(a.expires_in_minutes);
   if (!Number.isFinite(minutes) || minutes < MIN_MINUTES || minutes > MAX_MINUTES) throw new Error(`expires_in_minutes is ${MIN_MINUTES} to ${MAX_MINUTES}: how long the code or prompt stays valid.`);
-  return { kind, question, options, doing, numeric: kind === 'code' && a.numeric === false ? 0 : 1, source: oneLine(a.from || a.source || '').slice(0, 40), expires_at: nowMs + Math.round(minutes * 60_000) };
+  return { kind, question, options, doing, numeric: kind === 'code' && a.numeric === false ? 0 : 1, source: oneLine(a.from || a.source || '').slice(0, FROM_MAX), expires_at: nowMs + Math.round(minutes * 60_000) };
 }
 
 // What the owner is told after giving this answer: the armed action, or that it went to the agent.

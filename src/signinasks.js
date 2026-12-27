@@ -1,6 +1,11 @@
 // An agent asking a person to sign its browser in to a site, from the task it is for. It asks for nothing but
 // their time: the person types the login in the live view (gatedroutes.js), and the agent never sees it.
-const MOST = 300;
+import { textMax } from './limits.js';
+
+const bad = (m) => Object.assign(new Error(m), { status: 400 });
+const NOT_ASKED = { none: 'Nothing was asked', fail: bad };
+export const SIGN_IN_WHY = textMax('why', 300, { rest: 'it is one line for the person, and more about it goes in the task', ...NOT_ASKED });
+export const SIGN_IN_URL = textMax('url', 500, { rest: 'give the plain address of the sign-in page, without the tracking after it', ...NOT_ASKED });
 export function createSignInAsks({ db, now = Date.now }) {
   db.exec(`CREATE TABLE IF NOT EXISTS sign_in_asks (
     id INTEGER PRIMARY KEY,
@@ -13,7 +18,6 @@ export function createSignInAsks({ db, now = Date.now }) {
     ended_by INTEGER
   );
   CREATE INDEX IF NOT EXISTS sign_in_asks_task ON sign_in_asks(task_id, ended_at);`);
-  const bad = (m) => Object.assign(new Error(m), { status: 400 });
   const view = (r) => r && { id: r.id, taskId: r.task_id, agent: r.agent, url: r.url, site: new URL(r.url).hostname, why: r.why, askedAt: r.asked_at, open: r.ended_at == null };
   function ask({ taskId, agent, url, why }) {
     let u;
@@ -23,9 +27,11 @@ export function createSignInAsks({ db, now = Date.now }) {
       throw bad('Give the address of the page it signs in at.');
     }
     // A name before an @, or one made of look-alike letters, could show the person a site it isn't.
-    if (u.protocol !== 'https:' || u.username || u.password || !u.hostname.includes('.') || /(^|\.)xn--/.test(u.hostname) || u.href.length > 500) throw bad('Give an ordinary https:// address.');
+    if (u.protocol !== 'https:' || u.username || u.password || !u.hostname.includes('.') || /(^|\.)xn--/.test(u.hostname)) throw bad('Give an ordinary https:// address.');
+    SIGN_IN_URL.check(u.href);
     const w = String(why || '').replace(/\s+/g, ' ').trim();
-    if (!w || w.length > MOST) throw bad(`Say in one line what it is for, ${MOST} characters at most.`);
+    if (!w) throw bad('why is required: one line on what it is for.');
+    SIGN_IN_WHY.check(w);
     // One at a time for a task and browser: a new one takes the last one's place.
     return db.transaction(() => {
       db.prepare('UPDATE sign_in_asks SET ended_at = ? WHERE task_id = ? AND agent = ? AND ended_at IS NULL').run(now(), taskId, agent);

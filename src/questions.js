@@ -2,6 +2,7 @@
 // them one after another. The question on screen is mirrored into the task's own Needs you
 // fields (needs, context, options), so every card, alert and answer button works unchanged;
 // this module keeps the set, where the owner is in it and every answer.
+import { countMax, NOT_APPLIED, textMax } from './limits.js';
 
 export const QUESTIONS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS question_sets (
@@ -32,6 +33,9 @@ CREATE TABLE IF NOT EXISTS questions (
 `;
 
 export const MAX_QUESTIONS = 30;
+export const QUESTIONS = countMax('questions', MAX_QUESTIONS, { of: 'questions', rest: 'ask the rest in a new set once these are answered', none: NOT_APPLIED });
+export const QUESTION = textMax('question', 300, { rest: 'it is one short line, and the detail goes in its context', none: NOT_APPLIED });
+export const OPTION = textMax('option', 80, { rest: 'each is a short button label, and the detail goes in context', none: NOT_APPLIED });
 export const OPTIONS_MAX = 4;
 
 // The answer-button rule, said once for every describe and refusal that mentions options.
@@ -47,7 +51,6 @@ export function optionsRefusal(options, where, owner = 'the owner', fix = 'or le
   const shown = options.map((o) => `"${o}"`).join(', ');
   return `Nothing in this update was applied: ${where} has ${n} option${n === 1 ? '' : 's'} (${shown}); options needs 2 to ${OPTIONS_MAX} answers, or none (${owner} then types the answer). For a yes/no or an approval, give two answers, e.g. ["Send it", "Change it"], ${fix}. Send it again changed, not the same text.`;
 }
-const QUESTION_MAX = 300;
 
 const parse = (s) => {
   try {
@@ -62,17 +65,17 @@ const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
 // The questions as the assistant passed them, checked and tidied. Throws with a plain reason.
 export function cleanQuestions(list, owner = 'the owner') {
   if (!Array.isArray(list) || !list.length) throw new Error('questions needs at least one question.');
-  if (list.length > MAX_QUESTIONS) throw new Error(`At most ${MAX_QUESTIONS} questions in one go.`);
+  QUESTIONS.check(list);
   return list.map((q, i) => {
     const n = i + 1;
     const item = typeof q === 'string' ? { question: q } : q || {};
     const question = String(item.question || '').replace(/\s+/g, ' ').trim();
     if (!question) throw new Error(`Question ${n} has no question text.`);
-    if (question.length > QUESTION_MAX) throw new Error(`Question ${n} is too long: keep the question to one short line and put the detail ${owner} needs in its context.`);
+    QUESTION.check(question, `question ${n}`);
     const options = (Array.isArray(item.options) ? item.options : []).map((o) => String(o).replace(/\s+/g, ' ').trim()).filter(Boolean);
     const wrong = optionsRefusal(options, `question ${n}`, owner);
     if (wrong) throw new Error(wrong);
-    if (options.some((o) => o.length > 80)) throw new Error(`Question ${n}: options are short button labels (80 characters at most).`);
+    options.forEach((o, k) => OPTION.check(o, `question ${n}'s option ${k + 1}`));
     let recommended = String(item.recommended ?? '').trim();
     if (/^\d+$/.test(recommended) && options[Number(recommended) - 1] && !options.some((o) => norm(o) === norm(recommended))) recommended = options[Number(recommended) - 1];
     if (recommended && options.length) {

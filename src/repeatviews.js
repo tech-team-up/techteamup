@@ -12,7 +12,7 @@ function editor(ref, r) {
   const u = r.rule;
   return `<details class="rep-edit" id="rep-edit-${r.id}"><summary class="btn secondary">Change</summary>
     <form class="rep-form" method="post" action="/t/${esc(ref)}/repeat/${r.id}/edit">
-      <label class="set-field">What to do each time<textarea name="what" rows="4" required maxlength="4000">${esc(r.what)}</textarea></label>
+      <label class="set-field">What to do each time<textarea name="what" rows="4" required>${esc(r.what)}</textarea></label>
       <div class="rep-when">
         <label class="set-field">How often<select name="every">${Object.entries(HOW).map(([k, w]) => `<option value="${k}"${k === u.every ? ' selected' : ''}>${w}</option>`).join('')}</select></label>
         <label class="set-field f-hour">Hours apart<input type="number" name="hours" min="1" max="24" value="${u.n || 1}"></label>

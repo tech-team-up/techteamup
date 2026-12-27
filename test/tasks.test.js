@@ -61,7 +61,7 @@ test('task_update: needs_you requires needs, alerts on Needs you and Ready for r
   await tasks.create({ brand: 'SC', project: 'Content', title: 'Write post', brief: 'b', start: false });
   assert.throws(() => tasks.update('SC-1', { status: 'needs_you' }), /needs is required/);
   // An over-long or multi-line needs is refused with the limit, the actual length and the rule that tripped.
-  assert.throws(() => tasks.update('SC-1', { status: 'needs_you', needs: 'x'.repeat(1116) }), /needs is 1,116 characters; the limit is 300\..*move the explanation, links and any draft into context/is);
+  assert.throws(() => tasks.update('SC-1', { status: 'needs_you', needs: 'x'.repeat(1116) }), /needs is 1,116 characters; the limit is 300: cut at least 816 characters.*the explanation, links and any draft go in context/is);
   assert.throws(() => tasks.update('SC-1', { status: 'needs_you', needs: 'a\nb\nc' }), /needs has 2 line breaks; it must be one line\./);
 
   tasks.update('SC-1', { summary: 'Drafting' });
@@ -325,7 +325,7 @@ test('decisions: context + action with Needs you, validation, cleared on answer 
   await tasks.create({ brand: 'SC', project: 'Content', title: 'Email', brief: 'b', start: false });
   const email = 'From: a@x.test\nTo: b@x.test\nSubject: Hello\n\nThe body, exactly as it will go.';
   assert.throws(() => tasks.update('SC-1', { status: 'waiting', ...WAIT(), action: 'Send the email' }), /action only goes with status needs_you/);
-  assert.throws(() => tasks.update('SC-1', { status: 'needs_you', needs: `Send this?\n\n${email}` }), /needs has 6 line breaks.*Move the explanation, links and any draft into context/);
+  assert.throws(() => tasks.update('SC-1', { status: 'needs_you', needs: `Send this?\n\n${email}` }), /needs has 6 line breaks.*The explanation, links and any draft go in context/);
   assert.throws(() => tasks.update('SC-1', { status: 'needs_you', needs: 'Send it?', action: 'Send the email', options: ['Yes', 'No'] }), /action or options, not both/);
   const r = tasks.update('SC-1', { status: 'needs_you', needs: 'Send this draft?', context: email, action: 'Send the email' });
   assert.equal(r.context, email);
