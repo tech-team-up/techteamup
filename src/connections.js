@@ -431,12 +431,14 @@ export function createConnections({ db, box, services = SERVICES, log = console,
   // saved, but only while the address stays the same: a saved key is never sent to a new address
   // (the test would hand it to whatever answers there), so a changed address needs it given again.
   // where: a field naming where keys go that isn't a web address (a mail server's host name).
+  // A field holding several addresses (f.addresses splits it): one that was not there before.
+  const newAddress = (f, v, had) => f.addresses(v).some((u) => !f.addresses(had).includes(u));
   const isAddress = (f) => !f.secret && (f.where || /address$/i.test(f.label));
   function shape(def, input, before) {
     const settings = {};
     const secrets = {};
     const fields = def.fields.filter((f) => applies(def, f, input));
-    const moved = !!before && fields.some((f) => isAddress(f) && before[f.name] != null && trimSlash(input?.[f.name]) !== trimSlash(before[f.name]));
+    const moved = !!before && fields.some((f) => (f.addresses ? newAddress(f, input?.[f.name], before[f.name]) : isAddress(f) && before[f.name] != null && trimSlash(input?.[f.name]) !== trimSlash(before[f.name])));
     for (const f of fields) {
       let v = input?.[f.name];
       v = v == null ? '' : String(v).trim();

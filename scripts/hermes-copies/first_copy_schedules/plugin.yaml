@@ -1,0 +1,6 @@
+name: first_copy_schedules
+description: >-
+  For an added copy of an agent (cron.provider: first_copy_schedules). The copies share one folder of scheduled jobs
+  and the first copy runs them; this one can add, change and list them but starts none.
+version: 1.0.0
+author: TechTeamUp

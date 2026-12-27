@@ -199,6 +199,12 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
       const d = await call('GET', '/health/detailed', null, {}, 10_000);
       return { pid: Number.isInteger(d?.pid) ? d.pid : null, version: d?.version || d?.hermes_version || null };
     },
+    // How much it has going now (runs, helpers and scheduled jobs in this process) and whether it takes
+    // new work, for sharing conversations between copies (copies.js).
+    async load() {
+      const d = await call('GET', '/health/detailed', null, {}, 5_000);
+      return { active: Math.max(0, Number(d?.active_agents) || 0), taking: !d?.gateway_state || d.gateway_state === 'running' };
+    },
     outage,
     async createSession(title, { id = null } = {}) {
       try {
