@@ -7,6 +7,7 @@ import { callOutcome, describeCall, groupKey, toolName } from '../public/describ
 import { extractFiles, ownerFiles, stripAttachmentLines } from './files.js';
 import { names } from './names.js';
 import { dropEndSlashes } from './slashes.js';
+import { copyOf } from './stepsecrets.js';
 import { folderRefs } from './refs.js';
 
 export { toolName };
@@ -574,7 +575,10 @@ function transcriptParser({ cron = false, lite = false } = {}) {
     const made = lite ? null : madeIn(entries);
     // Each as a whole parse gives it: what a call wrote comes last, and a call that failed after it was
     // worked out has none.
-    const out = entries.map(({ writes, ...e }) => ({ ...e, ...(e.files ? { files: e.files.map((f) => ({ ...f })) } : {}), ...(writes && !e.error ? { writes } : {}) }));
+    const out = entries.map((own) => {
+      const { writes, ...e } = own;
+      return copyOf({ ...e, ...(e.files ? { files: e.files.map((f) => ({ ...f })) } : {}), ...(writes && !e.error ? { writes } : {}) }, own);
+    });
     // A file in another task's folder is that task's work, whoever listed it: what shows or records
     // a file leaves those out (otherFolderTask), as only the database knows which folders are tasks'.
     if (!lite) unlookMade(out.filter((e) => e.kind === 'call').flatMap((e) => e.files || []), made);

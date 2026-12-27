@@ -1697,14 +1697,36 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // timers (the freeze watchdog's among them) and other requests waited for the whole page anyway.
   const turn = () => new Promise((r) => setTimeout(r, 0));
   // Turns a detected file reference into what the page shows (or nothing when it isn't available).
+  // Made for one page and let go with it. What is the same for every file on the page (who works the
+  // task, whether the person looking may open files on a given task) is read once, and a file named in
+  // several places is looked up once: a page naming hundreds of files read the whole task again, at
+  // least twice, for each of them. Anything that outlives a page (a live stream) asks for a new one.
   const resolver = (taskId) => {
     const ref = taskId != null ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(taskId)?.ref : null;
-    const fn = (f) => resolveFile(f, taskId, ref);
+    let limited = null;
+    const opens = new Map();
+    const once = {
+      limited: () => (limited ??= byLimited(taskId)),
+      // mayOpenFile looks at a file's task, and at who sent it when it is an upload: nothing else of it.
+      mayOpen: (r) => {
+        const key = `${r.task_id}|${r.source}|${r.source === 'upload' ? r.uploaded_by : ''}`;
+        if (!opens.has(key)) opens.set(key, mayOpenFile({ user: viewer() }, r));
+        return opens.get(key);
+      },
+    };
+    const found = new Map();
+    const answer = (f, people) => {
+      if (f.type !== 'path' && f.type !== 'upload') return resolveFile(f, taskId, ref, { people, once });
+      const key = JSON.stringify([f.type, f.path ?? f.id, people, f.from, !!f.looked, f.elsewhere]);
+      if (!found.has(key)) found.set(key, resolveFile(f, taskId, ref, { people, once }));
+      return found.get(key);
+    };
+    const fn = (f) => answer(f, false);
     // For people's words (the owner's and other people's messages, requests, answers).
-    fn.people = (f) => resolveFile(f, taskId, ref, { people: true });
+    fn.people = (f) => answer(f, true);
     return fn;
   };
-  const resolveFile = (f, taskId, ref, { people = false } = {}) => {
+  const resolveFile = (f, taskId, ref, { people = false, once }) => {
     // What a call that only looked printed is not this task's: left out wherever only a
     // tool's output named it, and never recorded as this task's file. Its own folder is the exception.
     if (f.looked && !(f.type === 'path' && ownFolder(f.path, ref))) return { other: true, looked: true };
@@ -1720,7 +1742,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       const r = files.row(f.id);
       if (!r || r.status !== 'ok') return null;
       // A member's view names (and plays, with its words) only a file they may open.
-      if (!mayOpenFile({ user: viewer() }, r)) return null;
+      if (!once.mayOpen(r)) return null;
       // other: not recorded as this task's file, left out where only a tool's output named it.
       const other = taskId != null && r.task_id !== taskId;
       return r.kind === 'audio' ? { id: r.id, kind: r.kind, name: r.name, duration: r.duration, transcript: r.transcript, tstatus: r.transcript_status, other } : { id: r.id, kind: r.kind, name: r.name, other };
@@ -1735,10 +1757,10 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       return { id: r.id, kind: r.kind, name: r.name, other: false };
     }
     // The app reads files from the main agent's machine only: a path a limited agent names is words.
-    if (f.type === 'path' && byLimited(taskId)) return null;
+    if (f.type === 'path' && once.limited()) return null;
     if (f.type === 'path' && files.enabled) {
       const r = files.forPath(f.path, theirs ? null : taskId);
-      if (!mayOpenFile({ user: viewer() }, r)) return null;
+      if (!once.mayOpen(r)) return null;
       // other: first seen in another task, left out where only a tool's output named it.
       return unavailable(r.status) ? null : { id: r.id, kind: r.kind, name: r.name, other: !theirs && taskId != null && r.task_id != null && r.task_id !== taskId };
     }
@@ -2018,7 +2040,11 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     task.skillDrafts = skillFiles?.toCheck(viewer(), task.id) || [];
     task.repeats_html = repeatsHtml(task);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
-    return { task, reading, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
+    const view = { task, reading, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
+    // Its conversation is drawn here, in slices, so every page that shows it puts the rest round it at once.
+    await turn();
+    view.thread = await v.taskThread(view);
+    return view;
   }
 
   app.get('/t/:ref', async (req, res) => {
@@ -2062,7 +2088,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     tasks.markSeen(task.id);
     const view = await taskView(task);
     await turn();
-    res.json({ top: task.status === 'chat' ? chatTop(task) : v.taskTop(task, view), thread: v.threadHtml(view.items, { request: task.request, requestThread: task.request_thread, requestTs: task.created_at, requestFiles: view.requestFiles, ref: task.ref, workers: view.workers, checks: view.checks, resolve: view.resolve, going: view.going, calls: view.calls }), queue: v.queueHtml(view.queued, { running: view.running, resolve: view.resolve, held: view.held, mayChange: view.mayChange }), later: v.laterHtml(view.later), running: view.running, runId: view.runId, labelling: view.labelling, error: view.error, retry: view.retry });
+    res.json({ top: task.status === 'chat' ? chatTop(task) : v.taskTop(task, view), thread: view.thread, queue: v.queueHtml(view.queued, { running: view.running, resolve: view.resolve, held: view.held, mayChange: view.mayChange }), later: v.laterHtml(view.later), running: view.running, runId: view.runId, labelling: view.labelling, error: view.error, retry: view.retry });
   });
 
   // A step's folded detail, or one call's whole input or result, read when its box is opened on
@@ -2096,7 +2122,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return sendCall(req, res, `/t/${encodeURIComponent(task.ref)}/calls`, () => taskItems(task));
   });
   app.get('/t/:ref/:n/calls/:id', (req, res) => sendCall(req, res, `/t/${encodeURIComponent(req.params.ref)}/${req.params.n}/calls`, () => workerView(req.params.ref, req.params.n, { detail: false })));
-  app.get('/run/:sid/calls/:id', (req, res) => sendCall(req, res, `/run/${encodeURIComponent(req.params.sid)}/calls`, () => runView(req.params.sid)));
+  app.get('/run/:sid/calls/:id', (req, res) => sendCall(req, res, `/run/${encodeURIComponent(req.params.sid)}/calls`, () => runView(req.params.sid, { draw: false })));
 
   app.get('/t/:ref/live', (req, res) => {
     const task = getTask(db, req.params.ref);
@@ -2104,8 +2130,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     // The owner's message that started the run, and any pushed into it, go with their html: their
     // words and the files sent with them as previews, as the thread shows them once the run ends.
-    const resolve = resolver(task.id);
-    const body = (text) => v.ownerBody(String(text || '').replace(/^\[Relayed from [^\]]+\] /, ''), resolve);
+    const body = (text) => v.ownerBody(String(text || '').replace(/^\[Relayed from [^\]]+\] /, ''), resolver(task.id));
     // With how it got here: read by the going run at a time, or started this run.
     const note = (text, ts, isSteer) => sendNote({ text: String(text || '').replace(/^\[Relayed from [^\]]+\] /, ''), ts, steer: isSteer }, sendsFor(db, task.id))?.text || null;
     const steer = (ev) => (ev?.event === 'owner.steer' ? { ...ev, html: body(ev.text), sent: note(ev.text, ev.at, true) } : ev);
@@ -2194,7 +2219,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         started = (started || []).map((x) => (x?.run?.session_id ? { ...x, href: runPathFor(db, x.run.session_id) } : x));
       }
     }
-    return { task, w, items, runs, labelling, error, proc, started, resolve: resolver(task.id) };
+    const view = { task, w, items, runs, labelling, error, proc, started, resolve: resolver(task.id) };
+    if (detail) await v.workerThreads(view);
+    return view;
   }
 
   // The newest few Hermes runs a background process started show their steps on its page; any
@@ -2728,9 +2755,10 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   };
   // Whether a task is worked by a limited agent (its words never make the app fetch a file).
   const byLimited = (taskId) => {
-    const t = taskId == null ? null : getTaskById(db, taskId);
+    // Only what workerOf reads, not the whole task with its counts and costs.
+    const t = taskId == null ? null : db.prepare('SELECT id, ref, status, brand_id, task_type_id, worker FROM tasks WHERE id = ?').get(taskId);
     const w = t ? workerOf(db, t) : null;
-    return w?.type === 'agent' && isLimited(w.agent);
+    return !!w && w.type === 'agent' && isLimited(w.agent);
   };
   const filesOfAsk = (id) => {
     try {
@@ -3121,7 +3149,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // A run's page: a routine's run (cron_runs), or any other run on record (runs: one-off runs,
   // chats, helpers not tied to a task), with what it used. Other agents keep their own steps:
   // their runs show when they ran and what they used.
-  async function runView(sid) {
+  // draw: its steps drawn too (not needed to find one of them).
+  async function runView(sid, { draw = true } = {}) {
     const cronRun = db.prepare('SELECT * FROM cron_runs WHERE session_id = ?').get(sid);
     let rec = db.prepare('SELECT * FROM runs WHERE session_id = ?').get(sid);
     // A run that started in the last minute is not in the runs sync yet (src/runs.js): Hermes has it.
@@ -3161,7 +3190,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         ({ error, retry } = stepsFailure(e, 'Run', { where: 'run view' }));
       }
     } else error = `${run.agent_name} keeps the steps of its own runs; this shows when it ran and what it used.`;
-    return { type, run, items, labelling, error, retry, resolve: resolver(null), usage: runTree(db, sid), back };
+    const view = { type, run, items, labelling, error, retry, resolve: resolver(null), usage: runTree(db, sid), back };
+    if (draw) view.thread = await v.runThread(view);
+    return view;
   }
 
   // A group of runs tied to no task or routine (or the Ask box), from Runs and limits.
@@ -3199,7 +3230,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   app.get('/run/:sid/partial', async (req, res) => {
     const view = await runView(req.params.sid);
     if (!view) return res.status(404).json({ error: 'not found' });
-    res.json({ thread: v.threadHtml(view.items, { openWork: true, resolve: view.resolve, calls: `/run/${encodeURIComponent(req.params.sid)}/calls` }), top: v.runTop(view), live: cronRunState(view.run) === 'running', labelling: view.labelling, error: view.error, retry: view.retry });
+    res.json({ thread: view.thread, top: v.runTop(view), live: cronRunState(view.run) === 'running', labelling: view.labelling, error: view.error, retry: view.retry });
   });
 
   // Help & feedback: a report for the TechTeamUp project on GitHub, written up by the agent (src/help.js).

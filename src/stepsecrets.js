@@ -34,16 +34,35 @@ export function hideInStep(text, known = null) {
   return s;
 }
 
-// A call as it may be shown. Kept per call: the same history is drawn again and again.
+// The same history is drawn again and again, and each reading of it gets its own copies of the calls (timeline.js
+// finish), so what is worked out for a call is kept by the reader's own one that they were copied from.
+const copied = new WeakMap();
+export const copyOf = (copy, of) => (copied.set(copy, of), copy);
+export const sameCall = (c) => copied.get(c) || c;
+
+// A call as it may be shown, kept for as long as it says the same.
 const shown = new WeakMap();
 export function shownCall(c) {
-  const had = shown.get(c);
-  if (had && had.of === c.result) return had;
+  const had = shown.get(sameCall(c));
+  if (had && had.of === c.result && had.given === c.args && had.line === c.preview) return had;
   const known = new Set();
   const read = () => [Object.keys(c.args || {}).length ? hideInStep(JSON.stringify(c.args, null, 2), known) : '', c.result == null ? null : hideInStep(c.result, known), hideInStep(c.preview, known)];
   read(); // once to find them all, then again so one named only in the answer goes from the question too
   const [args, result, preview] = read();
-  const now = { of: c.result, args, result, preview };
-  shown.set(c, now);
+  const now = { of: c.result, given: c.args, line: c.preview, args, result, preview };
+  shown.set(sameCall(c), now);
   return now;
+}
+
+// The words about a step (its label, why it failed, what was said before it) as they may be shown, kept with its
+// first call.
+const words = new WeakMap();
+export function shownWords(c, text) {
+  if (!c) return hideInStep(text);
+  const key = sameCall(c);
+  let had = words.get(key);
+  if (!had || had.size > 12) words.set(key, (had = new Map()));
+  const s = String(text ?? '');
+  if (!had.has(s)) had.set(s, hideInStep(s));
+  return had.get(s);
 }
