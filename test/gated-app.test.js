@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, makeLink, setOwner } from '../src/auth.js';
 import { mainAgent, savePerson } from '../src/people.js';
@@ -8,7 +9,7 @@ import { createSecretBox } from '../src/secretbox.js';
 import { createGate } from '../src/gated.js';
 import { createHeldYes } from '../src/heldyes.js';
 import { codeAt } from '../src/secondstep.js';
-import { quiet, setup } from './helpers.js';
+import { pageReady, quiet, setup } from './helpers.js';
 
 // Approvals through the whole app: what the assistant holds, and who a person is, over HTTP.
 const PW = ['correct', 'horse', 'battery', 'staple'].join(' ');
@@ -720,5 +721,36 @@ test('a yes to an action waits for Undo after the second sign-in step, then is d
   await tap(again.id, again);
   assert.equal((await me.form(`/approve/${again.id}`, { answer: 'no', hash: again.hash })).status, 303);
   await held.first(`g${again.id}`);
+  assert.equal(x.did.length, 1);
+});
+
+test('in a browser: the yes has its Undo line, and the page itself says what became of it', { timeout: 120_000 }, async (t) => {
+  let held;
+  const x = await rig(t, ({ db }) => ({ heldYes: (held = createHeldYes({ db, waitMs: 60_000, log: quiet })) }));
+  t.after(() => held.stop());
+  const r = await x.ask();
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', timeout: 30_000 });
+  t.after(() => browser.close());
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const [name, value] = me.cookie.split(/=(.*)/s);
+  await ctx.addCookies([{ name, value, url: x.base }]);
+  const page = await ctx.newPage();
+  await page.goto(`${x.base}/approve/${r.id}`);
+  await pageReady(page);
+  const yesButton = page.locator('form.ga-answer button[value=yes]');
+  await yesButton.click();
+  const undo = page.locator('.mi-toast').getByRole('button', { name: 'Undo' });
+  await undo.waitFor();
+  await page.locator('.ga [data-held-yes]').waitFor();
+  await page.waitForTimeout(700);
+  await undo.click();
+  await yesButton.waitFor();
+  assert.equal(x.did.length, 0);
+  await yesButton.click();
+  await page.locator('.ga [data-held-yes]').waitFor();
+  await held.first(`g${r.id}`);
+  await page.locator('.ga .set-ok').waitFor();
   assert.equal(x.did.length, 1);
 });
