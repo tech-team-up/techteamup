@@ -980,7 +980,16 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
 // With options: the options, Reply. Reply sends nothing; it opens the message box.
 // In question mode the recommended answer is the primary button and marked, and an answer
 // already given (after going back) is shown as chosen.
-function answerForm(t, options, { reply = false } = {}) {
+// An answer in its few seconds of Undo (heldyes.js): the card says what was chosen in place of its buttons, and
+// Undo is on the line at the foot of the screen. One that couldn't go says why above the buttons.
+let heldOn = () => null;
+export const setHeldYes = (fn) => (heldOn = fn);
+export const heldLine = (h) => (h.status === 'refused' ? `<p class="warn" role="alert">“${esc(h.label)}” didn’t go. ${esc(h.error)}</p>` : `<p class="answered" role="status" data-held-yes>“${esc(h.label)}” goes in a moment.</p>`);
+function answerForm(t, options, o = {}) {
+  const h = heldOn(t.id);
+  return h?.status === 'refused' ? `${heldLine(h)}${answerButtons(t, options, o)}` : h ? heldLine(h) : answerButtons(t, options, o);
+}
+function answerButtons(t, options, { reply = false } = {}) {
   const act = t.action || '';
   const q = qMode(t);
   // With a wider approval offered (grants.js): one more button, the same yes for all of this task or for today.
@@ -2225,22 +2234,22 @@ export function routinesPage({ groups, tags = [], active = [], status = 'active'
     const shared = groups.filter((g) => g.brand.slug !== active[0].slug).flatMap((g) => g.types);
     groups = [...own, ...(shared.length ? [{ brand: { slug: '', name: 'Shared with other workspaces' }, types: shared }] : [])];
   }
-  const keyed = groups.map((g) => ({ ...g, types: g.types.map((tt) => ({ tt, st: routineState(tt) })) }));
+  const keyed = groups.map((g) => ({ ...g, types: g.types.map((tt) => ({ tt, st: routineState(tt) })), jobs: (g.jobs || []).map((j) => ({ ...j, tab: j.on ? 'active' : 'off' })) }));
   const counts = { all: 0 };
-  for (const g of keyed) for (const { st } of g.types) (counts.all++, (counts[st.tab] = (counts[st.tab] || 0) + 1));
+  for (const g of keyed) for (const tab of [...g.types.map((x) => x.st.tab), ...g.jobs.map((j) => j.tab)]) (counts.all++, (counts[tab] = (counts[tab] || 0) + 1));
   const tabs = ROUTINE_TABS.map(([k, label]) => {
     const n = counts[k] || 0;
     return `<a class="tab tab-r${k}${n ? '' : ' zero'}" role="tab" href="${routinesHref(slugs, k)}" data-rtab="${k}" id="rtab-${k}" aria-controls="rpanel-${k}" aria-selected="${k === cur}"${k === cur ? '' : ' tabindex="-1"'}><span class="tab-l" data-l="${esc(label)}">${esc(label)}</span><span class="tab-n">${n}</span></a>`;
   }).join('');
   const panels = ROUTINE_TABS.map(([k, , empty]) => {
-    const shown = keyed.map((g) => ({ ...g, types: k === 'all' ? g.types : g.types.filter(({ st }) => st.tab === k) })).filter((g) => g.types.length);
-    const body = shown.length ? routineGroups(shown, active) : `<p class="empty tab-empty">${active.length ? (k === 'all' ? 'No routines with these tags.' : 'None with these tags.') : empty}</p>`;
+    const shown = keyed.map((g) => ({ ...g, types: k === 'all' ? g.types : g.types.filter(({ st }) => st.tab === k), jobs: k === 'all' ? g.jobs : g.jobs.filter((j) => j.tab === k) })).filter((g) => g.types.length || g.jobs.length);
+    const body = shown.length ? routineGroups(shown, active, k) : `<p class="empty tab-empty">${active.length ? (k === 'all' ? 'No routines with these tags.' : 'None with these tags.') : empty}</p>`;
     return `<section class="tabpanel" role="tabpanel" id="rpanel-${k}" data-rpanel="${k}" aria-labelledby="rtab-${k}"${k === cur ? '' : ' hidden'}>${body}</section>`;
   }).join('');
   return `<div class="widepage">${head || `${filterBar(active, '/routines')}<div class="head-row"><h1 class="headline">Routines</h1>${filterLink(tags, active, '/routines')}</div>`}${counts.all ? `<div class="tabs-fit"><nav class="tabs r-tabs" role="tablist" aria-label="Routines by status" data-rtabs>${tabs}</nav></div>${panels}` : `<p class="empty">${active.length ? 'No routines with these tags.' : 'No routines yet.'}</p>`}</div>`;
 }
 
-function routineGroups(groups, active) {
+function routineGroups(groups, active, tab) {
   return groups
     .map(
       (g) =>
@@ -2248,7 +2257,7 @@ function routineGroups(groups, active) {
           .map(({ tt, st }) => {
             return `<a class="row" href="${esc(routineHref(tt))}"><span class="row-body"><span class="row-title">${esc(noRefs(tt.name))}</span><span class="row-meta">${st.key === 'active' && Date.parse(tt.next_run_at || '') ? `<span class="meta-t r-next" title="When it is next due to run">Next ${esc(comingWhen({ kind: 'routine', at: Date.parse(tt.next_run_at) }, Date.now()).replace(/^To/, 'to'))}</span>` : ''}${st.key === 'active' && tt.last_status === 'error' ? '<span class="meta-t warn-t">Last run failed</span>' : ''}${tt.last ? `<span class="meta-t" title="Last ran">${st.key === 'active' ? 'ran ' : ''}${when(tt.last)}</span>` : ''}${tt.agent_name ? `<span class="meta-t">${esc(tt.agent_name)}</span>` : ''}${tt.week_cost >= 0.005 ? `<span class="meta-t used" title="Used in the last 7 days, at API prices">${money(tt.week_cost)} this week</span>` : ''}${weekLine(tt.week_outcomes)}${wsMarks(tt.tags, { skip: g.brand.slug, hide: active.map((a) => a.slug) })}</span></span>${st.key === 'active' ? '' : `<span class="pill ${st.cls}"><i></i>${st.label}</span>`}</a>`;
           })
-          .join('')}</div></section>`,
+          .join('')}${g.jobs.map((j) => `<div class="rep-row"><a class="row-title" href="/t/${esc(j.task.ref)}">${esc(noRefs(j.task.title))}</a>${j.html(`${tab}-`)}</div>`).join('')}</div></section>`,
     )
     .join('');
 }
@@ -2801,6 +2810,10 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
     </section>
     <section class="set-card" aria-labelledby="set-follow-h"><h2 class="sec-h" id="set-follow-h">Tasks I watch</h2>
       <fieldset class="set-group"><legend>Tell me</legend><div class="set-radios">${radios('follow', follows, prefs.follow)}</div></fieldset>
+    </section>
+    <section class="set-card" aria-labelledby="set-undo-h"><h2 class="sec-h" id="set-undo-h">Undo after a yes</h2>
+      <input type="hidden" name="undo_here" value="1">
+      <label class="set-check"><input type="checkbox" name="undo" value="1"${prefs.undo ? ' checked' : ''}><span>Wait 5 seconds before my yes starts anything, so I can undo it</span></label>
     </section>
     <div class="set-acts"><button class="btn primary">Save</button>${status}</div>
   </form>
