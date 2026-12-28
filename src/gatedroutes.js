@@ -56,7 +56,7 @@ function otherRows(r, o, when) {
   return `${past}<h2 class="sec-h">Same supplier, customer or order</h2>${says ? `<p>${says}</p>` : ''}${o.list.some((q) => q.cost) ? '<p class="set-note">Any in another currency aren’t in the total.</p>' : ''}${o.unseen ? '<p class="set-note">There are others that only an owner can see.</p>' : ''}${rows ? `<details class="ga-more"${o.list.length < 6 ? ' open' : ''}><summary>${o.list.length === 1 ? 'The other one' : `All ${o.list.length} from the last 7 days`}</summary><ul class="ga-log">${rows}</ul></details>` : ''}`;
 }
 
-export function approvalPage({ r, others = null, read = true, now = Date.now(), task, assistant, why = null, needCode = false, needSetUp = false, error = '', who = '', when = String }) {
+export function approvalPage({ r, others = null, read = true, now = Date.now(), task, assistant, why = null, needCode = false, needSetUp = false, error = '', who = '', when = String, held = '' }) {
   const val = (k, v) => (r.pence != null && k === r.amountField ? money(r.pence) : r.fields?.[k] === 'money' && !r.cost ? money(v * 100) : seen(v));
   // In the order its set-up lists them.
   const order = (k) => Object.keys(r.fields || {}).indexOf(k);
@@ -72,9 +72,10 @@ export function approvalPage({ r, others = null, read = true, now = Date.now(), 
   const by = r.choice ? 'It went ahead without asking, as an owner chose' : r.permit ? 'A written permission' : who;
   let form;
   if (r.status !== 'waiting') form = `<p class="set-msg ${r.status === 'done' ? 'set-ok' : 'set-err'}" role="status">${SAID[r.status]}.${by ? ` ${esc(by)}, ${esc(when(r.answeredAt))}.` : ''}</p>${r.outcome ? `<details class="ga-more"><summary>What ${esc(r.system)} answered</summary><p class="set-note ga-said">${seen(r.outcome)}</p></details>` : ''}${task ? `<div class="set-acts"><a class="btn secondary" href="/t/${esc(task.ref)}">Back to the task</a></div>` : ''}`;
+  else if (held) form = held;
   else if (why) form = errLine(why);
   else if (needSetUp) form = `<p>Before you can approve anything, set up a second sign-in step. It takes a minute.</p><div class="set-acts"><a class="btn primary" href="/second-step?next=/approve/${r.id}">Set it up</a></div>`;
-  else form = `<form method="post" action="/approve/${r.id}" autocomplete="off"><input type="hidden" name="hash" value="${esc(r.hash)}"><input type="hidden" name="seen" value="${esc(r.seen)}">${needCode ? codeField('Asked once on each device.') : ''}<div class="set-acts"><button class="btn primary" name="answer" value="yes">${esc(r.label)}${r.doneBefore ? ' again' : ''}</button><button class="btn secondary" name="answer" value="no">Don’t do it</button></div></form>`;
+  else form = `<form class="ga-answer" method="post" action="/approve/${r.id}" autocomplete="off"><input type="hidden" name="hash" value="${esc(r.hash)}"><input type="hidden" name="seen" value="${esc(r.seen)}">${needCode ? codeField('Asked once on each device.') : ''}<div class="set-acts"><button class="btn primary" name="answer" value="yes">${esc(r.label)}${r.doneBefore ? ' again' : ''}</button><button class="btn secondary" name="answer" value="no">Don’t do it</button></div></form>`;
   const about = task ? ` on the task <a href="/t/${esc(task.ref)}">${esc(task.title)}</a>` : '';
   return `<div class="widepage set-form"><section class="set-card ga"><h1 class="headline">${esc(r.label)}</h1>${amountOf(r) ? `<p class="ga-amount">${esc(amountOf(r))}</p>` : ''}
     <p class="set-note">${r.status === 'waiting' ? `${esc(assistant)} is asking${about}. ${web ? 'If you say yes, this is sent once, word for word. A page doesn’t always say who is paid or in what currency, so check the task if you’re unsure.' : `If you say yes, TechTeamUp does this in ${esc(r.system)}, once, exactly as shown.`}` : `${esc(assistant)} asked for this${about}, in ${esc(r.system)}.`}</p>
@@ -159,7 +160,14 @@ export function settingsPage({ passed, on, browser = '', systems = [], people = 
   <section class="set-card"><h2 class="sec-h">Record</h2>${broken ? `<p class="set-msg set-err" role="alert">This record was changed after it was written, from line ${broken}. Compare it with the copy kept off this server.</p>` : '<p class="set-note">Each line is sealed to the one before it, so a change shows.</p>'}<ol class="ga-log">${lines || '<li>Nothing yet.</li>'}</ol></section>`;
 }
 
-export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedIn = () => {}, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, tell, sameSite, assistant, when }) {
+export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedIn = () => {}, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, tell, sameSite, assistant, when, heldYes = null, waitsForUndo = () => false, yesSaid = null, userOf = null, heldLine = null }) {
+  const about = (id) => `g${id}`;
+  const heldOn = (id) => heldYes?.on(about(id)) || null;
+  // A yes whose few seconds of Undo are over (heldyes.js): checked again in full, by whoever said it.
+  heldYes?.sends('gated', async (h, { id, ...said }) => {
+    const r = await gate.approve({ id, user: userOf(h.user_id), ...said, at: h.asked_at });
+    tell(taskOf(r.taskId), r, nameOf(h.user_id));
+  });
   const form = express.urlencoded({ extended: false, limit: '64kb' });
   const show = (res, title, wide, status = 200) => res.status(status).set('Cache-Control', 'no-store').type('html').send(layout({ title, wide }, res));
   const no = (res, status = 404) => res.status(status).type('text').send(status === 403 ? 'Forbidden' : 'Not found.');
@@ -182,10 +190,11 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedI
     return sees || !gate.whyNot(req.user, r.id) ? { r, task, sees } : null;
   };
   const page = async (req, res, { r, task, sees }, error = '', status = 200) => {
+    if (!error && r.status === 'waiting' && heldOn(r.id)?.status === 'refused') error = heldOn(r.id).error;
     // The live record, as the page opens. After a tap it has just been read.
     const read = error ? status !== 502 : await gate.look(r.id);
     r = gate.view(r.id);
-    show(res, r.label, approvalPage({ r, read, others: gate.others(r.id, req.user), task: sees ? task : null, assistant: assistant(task), error, when, why: gate.whyNot(req.user, r.id), needSetUp: !second.has(req.user.id), needCode: !second.passed(req.user.id, device(req)), who: r.answeredBy ? nameOf(r.answeredBy) : '' }), status);
+    show(res, r.label, approvalPage({ r, read, others: gate.others(r.id, req.user), task: sees ? task : null, assistant: assistant(task), error, when, why: gate.whyNot(req.user, r.id), needSetUp: !second.has(req.user.id), needCode: !second.passed(req.user.id, device(req)), who: r.answeredBy ? nameOf(r.answeredBy) : '', held: ['pending', 'sending'].includes(heldOn(r.id)?.status) ? heldLine(heldOn(r.id)) : '' }), status);
   };
   app.get('/approvals', (req, res) => {
     if (!device(req)) return no(res);
@@ -208,6 +217,12 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedI
       if (!['yes', 'no'].includes(req.body?.answer)) throw Object.assign(new Error('Choose one of the buttons.'), { status: 400 });
       if (!second.passed(req.user.id, session)) second.pass(req.user.id, session, req.body?.code);
       const go = { id: f.r.id, user: req.user, session, hash: String(req.body?.hash || ''), seen: String(req.body?.seen || '') };
+      if (req.body.answer === 'yes' && waitsForUndo(req)) {
+        await gate.ready(go);
+        const h = heldYes.hold({ kind: 'gated', about: about(f.r.id), taskId: f.r.taskId, userId: req.user.id, label: f.r.label, body: { id: go.id, session, hash: go.hash, seen: go.seen } });
+        return res.json(yesSaid(req, h, f.sees ? f.task.title : f.r.label, f.sees ? `Approved “${f.r.label}”` : 'Approved', f.sees ? f.task.ref : ''));
+      }
+      heldYes?.drop(about(f.r.id)); // a no, or a yes given without the wait, settles it instead
       const r = req.body.answer === 'yes' ? await gate.approve(go) : gate.decline(go);
       tell(f.task, r, nameOf(req.user.id));
       res.redirect(303, `/approve/${r.id}`);

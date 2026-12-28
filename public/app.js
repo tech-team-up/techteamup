@@ -541,7 +541,7 @@ document.addEventListener('submit', async (e) => {
     try {
       // q: which question this is the answer to, so a tap on a card that had not caught up
       // never answers a later question (the server refuses it and this shows the one now on).
-      const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, q: form.elements.q?.value, qs: form.elements.qs?.value }) });
+      const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, q: form.elements.q?.value, qs: form.elements.qs?.value, undo: 1 }) });
       form.classList.remove('acting');
       if (r.status === 409) {
         const d = await r.json().catch(() => ({}));
@@ -552,6 +552,9 @@ document.addEventListener('submit', async (e) => {
         return;
       }
       if (!r.ok) throw new Error();
+      // The answer that starts the assistant waits a few seconds (src/heldyes.js), and its line has the Undo.
+      const { said } = await r.json().catch(() => ({}));
+      if (said) say(said);
       if (root?.__acted) root.__acted();
       else refreshInbox();
     } catch {
@@ -573,7 +576,7 @@ document.addEventListener('submit', async (e) => {
   const tapped = `${form.elements.card?.value}|${text}`;
   if (form.__tapped !== tapped) Object.assign(form, { __tapped: tapped, __receipt: sendId() });
   try {
-    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, tap: 1, card: form.elements.card?.value, receipt: form.__receipt }) });
+    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, tap: 1, card: form.elements.card?.value, receipt: form.__receipt, undo: 1 }) });
     form.classList.remove('acting');
     if (r.status === 409) {
       // The card changed on the server before the tap arrived: nothing was sent.
@@ -583,12 +586,54 @@ document.addEventListener('submit', async (e) => {
       return;
     }
     if (!r.ok) throw new Error();
-    if (form.isConnected) form.outerHTML = `<p class="answered">Sent “${esc(text)}”</p>`;
+    const { yes, said } = await r.json().catch(() => ({}));
+    if (said) say(said);
+    if (form.isConnected) form.outerHTML = `<p class="answered">${yes ? `You chose “${esc(yes.label)}”. It starts in a few seconds.` : `Sent “${esc(text)}”`}</p>`;
     refreshInbox();
   } catch {
     form.classList.remove('acting');
     form.querySelectorAll('button').forEach((b) => (b.disabled = false));
     (form.closest('.card-act') || card)?.insertAdjacentHTML('beforeend', '<p class="warn">Not sent. Try again.</p>');
+  }
+});
+
+// A yes to something TechTeamUp does itself (its own page, src/gatedroutes.js): the same few seconds, with Undo.
+// The page looks again until it is settled, so it says what became of it, also on another device.
+let yesTimer = null;
+async function showApproval(html) {
+  const now = document.querySelector('.ga')?.closest('.widepage');
+  const next = new DOMParser().parseFromString(html, 'text/html').querySelector('.ga')?.closest('.widepage');
+  if (now && next) morph(now, next.innerHTML);
+  watchApproval();
+}
+function watchApproval() {
+  clearTimeout(yesTimer);
+  if (!document.querySelector('.ga [data-held-yes]')) return;
+  yesTimer = setTimeout(async () => {
+    const r = await timedFresh(location.pathname, { headers: { Accept: 'text/html' }, cache: 'no-store' }, 30_000).catch(() => null);
+    if (r?.ok) showApproval(await r.text());
+    else watchApproval();
+  }, 1000);
+}
+watchApproval();
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('form.ga-answer');
+  if (!form || e.submitter?.value !== 'yes') return;
+  e.preventDefault();
+  const body = new URLSearchParams([...new FormData(form), ['answer', 'yes'], ['undo', '1']]);
+  form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  form.querySelector('.warn')?.remove();
+  try {
+    let r = await fetch(form.action, { method: 'POST', body });
+    if (r.headers.get('content-type')?.includes('json')) {
+      const { said } = await r.json();
+      if (said) say(said);
+      r = await timedFresh(form.action, { headers: { Accept: 'text/html' }, cache: 'no-store' }, 30_000);
+    }
+    await showApproval(await r.text());
+  } catch {
+    form.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    form.insertAdjacentHTML('beforeend', '<p class="warn" role="alert">No answer came back. Open this page again to see whether it went.</p>');
   }
 });
 
@@ -696,6 +741,7 @@ document.addEventListener('submit', async (e) => {
     if (root?.__refresh) root.__refresh();
     else if (root?.__acted) root.__acted();
     refreshInbox();
+    refreshRoutinePage();
   } catch (err) {
     form.insertAdjacentHTML('beforeend', '<p class="warn" role="alert"></p>');
     form.lastElementChild.textContent = err instanceof TypeError ? 'No connection. Try again.' : err.message;

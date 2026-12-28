@@ -535,3 +535,26 @@ test('staff can hold a message for later: only their own, on work they see', asy
   assert.match(later.get(a.d.item.id).error, /can't start work|aren't in a workspace/);
   assert.equal((await go('fin', `/later/${mine.d.item.id}/cancel`, {})).status, 200);
 });
+
+test('the Routines page lists each repeating job once, with its task, its next run and its controls, to those who may see it', async (t) => {
+  const c = await start(t);
+  const x = await c.daily('owner');
+  const his = await c.daily('fin');
+  await c.as('fin', `/t/${his.ref}/private`, { on: 1 });
+  const panel = (html, tab) => html.split(`id="rpanel-${tab}"`)[1].split('role="tabpanel"')[0];
+  const count = (s, re) => (s.match(re) || []).length;
+  let page = (await c.as('owner', '/routines')).text;
+  let on = panel(page, 'active');
+  assert.equal(count(on, /class="rep-what">Quokka report/g), 1);
+  assert.equal(count(on, new RegExp(`href="/t/${x.ref}"`, 'g')), 1);
+  assert.match(on, /Every hour[\s\S]*Next /);
+  for (const act of ['now', 'edit', 'stop']) assert.ok(on.includes(`action="/t/${x.ref}/repeat/${x.job}/${act}"`), act);
+  assert.ok(!page.includes(his.ref), 'a task he may not see');
+  assert.equal(new Set([...page.matchAll(/ id="([^"]+)"/g)].map((m) => m[1])).size, count(page, / id="/g), 'no id twice');
+  assert.equal((await c.as('owner', `/t/${x.ref}/repeat/${x.job}/stop`, {})).status, 200);
+  page = (await c.as('owner', '/routines')).text;
+  assert.ok(!panel(page, 'active').includes(x.ref));
+  on = panel(page, 'off');
+  assert.ok(on.includes(`/repeat/${x.job}/start"`));
+  assert.ok((await c.as('fin', '/routines')).status >= 300, 'staff have no Routines page, as before');
+});

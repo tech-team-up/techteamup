@@ -101,10 +101,14 @@ test('refused access is written to the log, without a key or a link anyone could
   a.lines.length = 0;
   await fetch(`${a.base}/admin/people?x=secret`, { headers: { cookie } });
   await a.rpc('tools/list', {}, {}, 'a-wrong-key');
+  await fetch(`${a.base}/login`, { method: 'POST', headers: { origin: a.base, 'content-type': 'application/x-www-form-urlencoded' }, body: 'email=owner%40example.test&password=a-wrong-guess' });
+  await fetch(`${a.base}/files/meta?key=a-wrong-file-key`);
   const refused = a.lines.filter((l) => l.startsWith('refused '));
-  assert.equal(refused.length, 2);
+  assert.equal(refused.length, 4);
   assert.match(refused[0], new RegExp(`^refused 403 GET /admin/people person ${a.priya} from `));
   assert.match(refused[1], /^refused 401 POST \/mcp /);
-  assert.doesNotMatch(refused.join('\n'), /secret|a-wrong-key/);
+  assert.match(refused[2], /^refused 401 POST \/login from /);
+  assert.match(refused[3], /^refused 401 GET \/files\/meta from /);
+  assert.doesNotMatch(refused.join('\n'), /secret|a-wrong|owner@|owner%40/);
   assert.equal(logPath(`/reset/${'Ab3_'.repeat(10)}?x=1`), '/reset/:link');
 });

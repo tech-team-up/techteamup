@@ -573,7 +573,8 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     finish(r, 'replaced', 'The system’s settings changed after this was asked.');
     throw refuse('This system’s settings changed since it was asked. The assistant has to ask again.', 409);
   }
-  async function approve({ id, user, session, hash, seen }) {
+  // Everything a yes is checked for, with nothing done yet.
+  async function ready({ id, user, session, hash, seen }) {
     let r = answerable(id, user, session, hash);
     asSetUp(r);
     const a = actionOf(r);
@@ -591,8 +592,13 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
       r = answerable(id, user, session, hash);
       asSetUp(r);
     }
+    return r;
+  }
+  // at: when they said it, for a yes that waited its few seconds for Undo.
+  async function approve({ id, user, session, hash, seen, at = null }) {
+    const r = await ready({ id, user, session, hash, seen });
     // Said first and once: a second tap, another device or a retry finds it taken.
-    if (!db.prepare("UPDATE gated_requests SET status = 'doing', answered_by = ?, answered_at = ? WHERE id = ? AND status = 'waiting'").run(user.id, now(), r.id).changes) throw refuse('This was already answered.', 409);
+    if (!db.prepare("UPDATE gated_requests SET status = 'doing', answered_by = ?, answered_at = ? WHERE id = ? AND status = 'waiting'").run(user.id, at ?? now(), r.id).changes) throw refuse('This was already answered.', 409);
     write({ event: 'approved', request: r.id, task: r.task_id, hash: r.hash, by: user.id, name: person(user) });
     return act(get(r.id));
   }
@@ -636,5 +642,5 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   const recent = (n = 50) => db.prepare('SELECT * FROM gated_log ORDER BY id DESC LIMIT ?').all(n);
   // Who may approve this one, so the right people are told.
   const mayApprove = (id, users) => users.filter((u) => !whyNot(u, get(id)));
-  return { builtIn, look, others, setChoice, choices, mayKind, record: write, mayApprove, everyWaiting, systems, systemOff, approvers, permits, endPermit, tryPermit, recent, canAsk, saveSystem, setApprover, whyNot: (user, id) => whyNot(user, get(id)), request, withdraw, approve, decline, waiting, view: (id) => view(get(id)), brokenAt, history: () => db.prepare('SELECT * FROM gated_log ORDER BY id').all() };
+  return { builtIn, look, others, setChoice, choices, mayKind, record: write, mayApprove, everyWaiting, systems, systemOff, approvers, permits, endPermit, tryPermit, recent, canAsk, saveSystem, setApprover, whyNot: (user, id) => whyNot(user, get(id)), request, withdraw, ready, approve, decline, waiting, view: (id) => view(get(id)), brokenAt, history: () => db.prepare('SELECT * FROM gated_log ORDER BY id').all() };
 }

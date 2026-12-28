@@ -32,6 +32,7 @@ import { areaPath, CUT_RUN, getProcess, processChatRef, processHref, processIdOf
 import { agentChatRef, workspaceById, workspaceChatRef, workspaceIdOfChat } from './dashboard.js';
 import { goalLabel } from './goals.js';
 import { GROUP } from './strategy.js';
+import { takesItBack } from './heldyes.js';
 import { answersText, cancelOpen, cleanQuestions, createSet, optionsRefusal, optionsRule, finishSet, itemAt, itemsOf, latestSet, moveTo, nextPos, openSet, recordItemAnswer, setForAgent, skipItem } from './questions.js';
 import { FULL_SYNC_MS } from './cronsync.js';
 import { cutRunTasks } from './runtasks.js';
@@ -1306,6 +1307,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // Safety nets and the message queue, applied whenever a run ends.
   // Repeating jobs (repeats.js): the timetable that starts them, once there is one.
   let repeats = null;
+  // Answers waiting their few seconds for Undo (heldyes.js); null where nothing waits.
+  let heldYes = null;
   // Starts one's turn. handed: called as the turn becomes this service's to start (written down here from
   // then on). A task that was finished or ready for review opens again, as it does for its owner's message.
   // One waiting on its owner's answer keeps its card just as it is: the turn works beside it.
@@ -2428,11 +2431,11 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   }
 
   // The owner's answer to the question on screen (a tapped option or typed text).
-  function answerQuestion(task, set, text, via, device = null) {
-    recordAnswer(db, task.id, text, { via });
+  function answerQuestion(task, set, text, via, device = null, at = null) {
+    recordAnswer(db, task.id, text, { via, ...(at ? { at } : {}) });
     // Where the answer came from (the app on which device, or a relay), kept with it so any
     // answer can be traced to the screen that sent it.
-    recordItemAnswer(db, set, text, via || (device ? `app (${device})` : 'app'), now());
+    recordItemAnswer(db, set, text, via || (device ? `app (${device})` : 'app'), at ?? now());
     const items = itemsOf(db, set.id);
     const next = nextPos(items, set.pos);
     let send = null;
@@ -2511,6 +2514,9 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const set = task.status === 'needs_you' ? openSet(db, task.id) : null;
     if (on?.q != null && on.q !== '' && (!set || Number(on.q) !== set.pos || (on.set != null && on.set !== '' && Number(on.set) !== set.id))) return { ref: task.ref, position: set?.pos ?? null, repeat: true };
     if (!set) throw new Error('No questions are open on this task.');
+    // Its last answer is in its seconds of Undo: moving about now would change what was just said.
+    const last = heldYes?.pending(`t${task.id}`);
+    if (last) throw new Error(`“${last.label}” was chosen a moment ago and is about to go.`);
     if (move === 'back') {
       if (set.pos <= 1) throw new Error('This is the first question.');
       recordSuperseded(db, task.id, { at: now(), status: 'question' });
@@ -3085,6 +3091,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   function pause(ref, { until = null, note = '', via = 'owner', reviewAt = null, holdSince = null } = {}) {
     const task = getTask(db, ref);
     if (!task) throw noTask(ref);
+    heldYes?.drop(`t${task.id}`); // a yes still in its seconds of Undo would start what this stops
     if (isChat(task)) throw new Error(`${task.ref} is a chat, not a task, so there is nothing to pause.`);
     if (task.status === 'done' && via !== HOLD_VIA) throw new Error(`${task.title} is Done, so there is nothing to pause.`);
     const at = now();
@@ -3470,10 +3477,22 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // card: the card that was up when it was written (cards.js; '' = none, null = not said). A tap counts only
   // for that card, and words written before the card now up reach the session without touching it.
   // qs: the questions q is one of.
-  async function message(ref, text, { via, files = null, q = null, qs = null, card = null, device = null, receipt = null, now: pushNow = false, request = false, byHand = true, tap = false, user = null, bystander = false, aside = false } = {}) {
+  // waited, answeredAt: a yes that waited its few seconds for Undo, and when it was tapped (what the record says).
+  async function message(ref, text, { via, files = null, q = null, qs = null, card = null, device = null, receipt = null, now: pushNow = false, request = false, byHand = true, tap = false, user = null, bystander = false, aside = false, waited = false, answeredAt = null } = {}) {
     let task = getTask(db, ref);
     if (!task) throw noTask(ref);
     if (task.deleted_at) throw Object.assign(new Error('That task was deleted.'), { status: 410 });
+    // A yes on this task is in its few seconds of Undo (heldyes.js). A second tap waits for that to be settled;
+    // words written after it follow it, unless they take it back, and then it never goes.
+    const waiting = waited || aside || request || bystander ? null : heldYes?.pending(`t${task.id}`);
+    if (waiting) {
+      if (tap) throw Object.assign(new Error(`“${waiting.label}” was chosen a moment ago and is about to go.`), { status: 409, stale: true });
+      if (takesItBack(text)) heldYes.drop(`t${task.id}`);
+      else {
+        await heldYes.first(`t${task.id}`);
+        task = getTask(db, ref);
+      }
+    }
     const up = isChat(task) ? '' : cardKey(task);
     if (!tap && !aside && !request && (q == null || q === '') && card != null && up && card !== up && !holdAsked(task)) {
       aside = true;
@@ -3583,14 +3602,14 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     if (held?.hold_before && !files) {
       const said = body.replace(/[.!\s]+$/, '').toLowerCase();
       if (said === HOLD_KEEP.toLowerCase()) {
-        recordAnswer(db, task.id, body, { via });
+        recordAnswer(db, task.id, body, { via, ...(answeredAt ? { at: answeredAt } : {}) });
         restoreHeld(task);
         db.prepare('UPDATE tasks SET hold_check_at = ?, updated_at = ? WHERE id = ?').run(holdCheckAt(now()), now(), task.id);
         emit(task.id, { type: 'task' });
         return { ref: task.ref, queued: false, held: true };
       }
       if (said === 'drop it') {
-        recordAnswer(db, task.id, body, { via });
+        recordAnswer(db, task.id, body, { via, ...(answeredAt ? { at: answeredAt } : {}) });
         db.prepare('UPDATE tasks SET paused_at = NULL, paused_until = NULL, hold_check_at = NULL, hold_asked_at = NULL, result = ? WHERE id = ?')
           .run(`Dropped by ${names.owner} on ${ukDay(now())} after being on hold since ${ukDay(task.paused_at)}.`, task.id);
         close(getTaskById(db, task.id));
@@ -3621,7 +3640,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     }
     if (set) {
       const answer = [body, files?.text].filter(Boolean).join('\n\n');
-      const send = answerQuestion(task, set, answer, via, device);
+      const send = answerQuestion(task, set, answer, via, device, answeredAt);
       touch(task.id);
       if (!send) return { ref: task.ref, queued: false, answered: true };
       return enqueue(getTask(db, ref), send, files?.images, { onId, author: user?.id ?? null }).then(steerIn).then((r) => ({ ref: task.ref, answered: true, ...r }));
@@ -3637,14 +3656,14 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     // "Close it" on the app's own stalled-task question: the owner has decided, so it is Done
     // straight away (no review of a close they asked for themselves).
     if (task.status === 'needs_you' && task.needs === STALL_NEEDS && /^close it\.?$/i.test(body) && !files) {
-      recordAnswer(db, task.id, body, { via });
+      recordAnswer(db, task.id, body, { via, ...(answeredAt ? { at: answeredAt } : {}) });
       close(task);
       return { ref: task.ref, queued: false, closed: true };
     }
     // Any message from the owner puts the assistant back to work: a Needs you, Ready for review,
     // Waiting or Done task reopens as Working, and the message goes to its own session with the full
     // history ("Not done: ..." on a task in review is just such a message).
-    if (task.status === 'needs_you') recordAnswer(db, task.id, body, { via });
+    if (task.status === 'needs_you') recordAnswer(db, task.id, body, { via, ...(answeredAt ? { at: answeredAt } : {}) });
     // Only the owner in the app gives a standing approval: a relayed message (a chat via task_message,
     // an urgent answer) never does, so no other session or caller can approve on the owner's behalf.
     const tap = !via && task.status === 'needs_you' && task.action && task.grant_offer ? parseGrantTap(body, task.action) : null;
@@ -3673,6 +3692,25 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       db.prepare('INSERT INTO message_receipts (id, task_id, created_at) VALUES (?, ?, ?)').run(receipt, task.id, now());
     })();
     return result;
+  }
+
+  // The words on the button tapped, when that answer would start the assistant now, so it waits for Undo first
+  // (heldyes.js). null when it goes at once: "I'll do it", an answer with more questions after it, one that starts
+  // nothing (keep holding, drop it, close it), or a tap message() will refuse and say why.
+  function startsWork(ref, text, { q = null, qs = null, card = null } = {}) {
+    const task = getTask(db, ref);
+    const said = String(text || '').trim();
+    if (!task || !said || task.status !== 'needs_you' || isChat(task) || personWorked(db, task)) return null;
+    if (q != null && q !== '') {
+      const set = openSet(db, task.id);
+      if (!set || Number(q) !== set.pos || (qs != null && qs !== '' && Number(qs) !== set.id) || nextPos(itemsOf(db, set.id), set.pos)) return null;
+      return said;
+    }
+    if ((card != null && card !== cardKey(task)) || !tapAnswers(task).some((a) => sameAnswer(a, said))) return null;
+    if (task.action) return sameAnswer(said, `I'll do it myself: ${task.action}`) ? null : task.action;
+    if (holdAsked(task) && [HOLD_KEEP, 'Drop it'].some((a) => sameAnswer(a, said))) return null;
+    if (task.needs === STALL_NEEDS && /^close it\.?$/i.test(said)) return null;
+    return said;
   }
 
   // Write a message for the task's session into its queue and start it if nothing is running.
@@ -4578,5 +4616,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return out.ref;
   }
 
-  return { startRepeat, repeatsBy: (r) => (repeats = r), tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { startRepeat, repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

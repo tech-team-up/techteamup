@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, makeLink, setOwner } from '../src/auth.js';
 import { mainAgent, savePerson } from '../src/people.js';
 import { createSecretBox } from '../src/secretbox.js';
 import { createGate } from '../src/gated.js';
+import { createHeldYes } from '../src/heldyes.js';
 import { codeAt } from '../src/secondstep.js';
-import { quiet, setup } from './helpers.js';
+import { pageReady, quiet, setup } from './helpers.js';
 
 // Approvals through the whole app: what the assistant holds, and who a person is, over HTTP.
 const PW = ['correct', 'horse', 'battery', 'staple'].join(' ');
@@ -43,7 +45,7 @@ async function rig(t, more = {}) {
   }));
   const auth = createAuth({ db: ctx.db, log: quiet, delayMs: 1, bearer: MCP });
   const mailer = { on: () => true, send: async () => true };
-  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, auth, mcpToken: MCP, gateBox: box, mailer, log: quiet, ...more });
+  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, auth, mcpToken: MCP, gateBox: box, mailer, log: quiet, ...(typeof more === 'function' ? more(ctx) : more) });
   const server = await listen(app);
   t.after(() => {
     for (const s of [server, biz]) {
@@ -58,6 +60,7 @@ async function rig(t, more = {}) {
   set.saveSystem(owner, 'set-up', { name: 'Books', baseUrl: at(biz), headers: { authorization: 'Bearer BOOKS-KEY' }, actions: { pay, buy } });
   const base = at(server);
   const as = (cookie, extra = {}) => ({
+    cookie,
     get: (p) => fetch(base + p, { redirect: 'manual', headers: { cookie, ...extra } }),
     form: (p, body, origin = base) => fetch(base + p, { method: 'POST', redirect: 'manual', headers: { cookie, Origin: origin, ...FORM, ...extra }, body: new URLSearchParams(body) }),
   });
@@ -682,4 +685,72 @@ test('a card on the task marks what can’t be seen, and copying still gives the
   assert.match(html, /sam<span class="hid" data-c="\[200b\]">\u200b<\/span>@example/);
   assert.match(html, /❤️/);
   assert.match(html, /Hi<span class="hid" data-c="\[200b\]">\u200b<\/span> Sam/);
+});
+
+test('a yes to an action waits for Undo after the second sign-in step, then is done once, checked again', async (t) => {
+  let held;
+  const x = await rig(t, ({ db }) => ({ heldYes: (held = createHeldYes({ db, waitMs: 60_000, log: quiet })) }));
+  t.after(() => held.stop());
+  const r = await x.ask();
+  const me = await x.login('owner@example.test');
+  const tap = async (id, more) => {
+    const a = await me.form(`/approve/${id}`, { ...yes(more), undo: '1' });
+    return { status: a.status, body: a.headers.get('content-type')?.includes('json') ? await a.json() : await a.text() };
+  };
+  assert.equal((await tap(r.id, r)).status, 409, 'no second step yet, so nothing waits');
+  assert.equal(held.on(`g${r.id}`), null);
+  await x.setUpStep(me);
+  const undo = (id) => fetch(`${x.base}/manage/undo`, { method: 'POST', headers: { 'content-type': 'application/json', Origin: x.base, cookie: me.cookie }, body: JSON.stringify({ id }) });
+  const one = await tap(r.id, r);
+  assert.deepEqual([one.body.said.name, one.body.said.text], ['Pay the bill', 'Approved “Pay an invoice”']);
+  const page = await (await me.get(`/approve/${r.id}`)).text();
+  assert.match(page, /starts in a few seconds/);
+  assert.doesNotMatch(page, /name="answer"/);
+  assert.equal((await undo(one.body.said.undo)).status, 200);
+  await held.first(`g${r.id}`);
+  assert.equal(x.did.length, 0);
+  assert.match(await (await me.get(`/approve/${r.id}`)).text(), /name="answer"/);
+  const two = await tap(r.id, r);
+  await held.first(`g${r.id}`);
+  assert.equal(x.did.length, 1);
+  assert.equal((await undo(two.body.said.undo)).status, 409);
+  const row = x.db.prepare('SELECT status, answered_by, answered_at FROM gated_requests WHERE id = ?').get(r.id);
+  assert.deepEqual([row.status, row.answered_by, row.answered_at], ['done', 1, held.row(two.body.said.undo).asked_at]);
+  // A no while a yes waits settles it.
+  const again = await x.ask({ invoice: 'INV-89' });
+  await tap(again.id, again);
+  assert.equal((await me.form(`/approve/${again.id}`, { answer: 'no', hash: again.hash })).status, 303);
+  await held.first(`g${again.id}`);
+  assert.equal(x.did.length, 1);
+});
+
+test('in a browser: the yes has its Undo line, and the page itself says what became of it', { timeout: 120_000 }, async (t) => {
+  let held;
+  const x = await rig(t, ({ db }) => ({ heldYes: (held = createHeldYes({ db, waitMs: 60_000, log: quiet })) }));
+  t.after(() => held.stop());
+  const r = await x.ask();
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', timeout: 30_000 });
+  t.after(() => browser.close());
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const [name, value] = me.cookie.split(/=(.*)/s);
+  await ctx.addCookies([{ name, value, url: x.base }]);
+  const page = await ctx.newPage();
+  await page.goto(`${x.base}/approve/${r.id}`);
+  await pageReady(page);
+  const yesButton = page.locator('form.ga-answer button[value=yes]');
+  await yesButton.click();
+  const undo = page.locator('.mi-toast').getByRole('button', { name: 'Undo' });
+  await undo.waitFor();
+  await page.locator('.ga [data-held-yes]').waitFor();
+  await page.waitForTimeout(700);
+  await undo.click();
+  await yesButton.waitFor();
+  assert.equal(x.did.length, 0);
+  await yesButton.click();
+  await page.locator('.ga [data-held-yes]').waitFor();
+  await held.first(`g${r.id}`);
+  await page.locator('.ga .set-ok').waitFor();
+  assert.equal(x.did.length, 1);
 });

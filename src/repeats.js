@@ -399,6 +399,8 @@ It is already on the timetable: don't set it up again. ${after(t)}${rule(r).ever
   let timer = null;
   return {
     on, add, edit, stop, start, runNow, tick, forTask, stopsStart,
+    // Every one on or stopped, for the Routines page: the next to run first.
+    listed: () => (on ? db.prepare("SELECT * FROM repeats WHERE status != 'done' ORDER BY status = 'on' DESC, COALESCE(due_at, next_at), id").all().map((r) => ({ ...view(r), task_id: r.task_id })) : []),
     // The next run of each one on, for the Upcoming tab.
     upcoming: () => (on ? db.prepare("SELECT * FROM repeats WHERE status = 'on' AND COALESCE(due_at, next_at) IS NOT NULL").all().map((r) => ({ ...view(r), task_id: r.task_id, next: r.due_at ?? r.next_at })) : []),
     startTimer() {
