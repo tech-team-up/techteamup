@@ -123,6 +123,8 @@ test('a year typed as 27 becomes 2027 in every date box, and Change on a repeati
   assert.equal(await date.inputValue(), '2099-02-06');
   await x.page.locator('details.later summary').last().click();
   const at = x.page.locator('.later-pop input[type=datetime-local]').last();
+  // opening it puts in the next whole hour, a moment after the press
+  await x.page.waitForFunction(() => [...document.querySelectorAll('.later-pop input[type=datetime-local]')].at(-1).value);
   await at.evaluate((e) => (e.value = '0099-02-06T09:00'));
   await at.press('Enter');
   assert.equal(await at.inputValue(), '2099-02-06T09:00');
