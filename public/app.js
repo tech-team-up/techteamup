@@ -8,7 +8,7 @@ import { initUsage } from './usage.js';
 import { initFloats, place } from './float.js';
 import { initTabsFit } from './tabsfit.js';
 import { say } from './manage.js';
-import { sendId, timed, timedFresh } from './net.js';
+import { sendId, timed, timedFresh, untilAnswered } from './net.js';
 import { sendUnsent } from './unsent.js';
 import { bringBack } from './refill.js';
 import { closeOnPop, onThumbInLink, onViewerClick } from './viewer.js';
@@ -1417,14 +1417,14 @@ async function syncTray() {
   if (!reg?.getNotifications || document.hidden || traySyncing) return;
   traySyncing = true;
   try {
-    const { tags } = await timed('/push/open', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {}));
+    const { tags } = (await untilAnswered('/push/open', { cache: 'no-store' })) || {};
     if (!Array.isArray(tags)) return;
     const here = (location.pathname.match(/^\/t\/([^/]+)$/) || [])[1];
     const open = new Set(tags);
     for (const n of await reg.getNotifications()) if (n.tag === 'user_visible_auto_notification' || n.tag === here || !open.has(n.tag)) n.close();
     (navigator.serviceWorker.controller || reg.active)?.postMessage({ type: 'sync', open: tags, here: here || null });
   } catch {
-    // offline: the next time the app is on screen
+    // the tray can't be read: the next time the app is on screen
   } finally {
     traySyncing = false;
   }
@@ -1477,7 +1477,7 @@ document.querySelector('.push-close')?.addEventListener('click', (e) => {
     return true;
   };
   if (blocked()) return;
-  const { key } = await timed('/push/key').then((r) => r.json()).catch(() => ({}));
+  const { key } = (await untilAnswered('/push/key')) || {};
   if (!key) return;
   const subscribed = await reg.pushManager.getSubscription();
   if (subscribed && Notification.permission === 'granted') {
@@ -1724,8 +1724,7 @@ if (ask) {
   async function syncLater() {
     if (syncing) return syncing;
     syncing = (async () => {
-      const r = await timed('/later', { headers: { Accept: 'application/json' } }).catch(() => null);
-      const d = r && r.ok ? await r.json().catch(() => null) : null;
+      const d = await untilAnswered('/later', { headers: { Accept: 'application/json' } });
       if (!d) return;
       const ids = new Set(d.items.map((x) => x.id));
       // Cancelled or sent from another device: a card still only waiting for its time goes.
@@ -2021,10 +2020,11 @@ function dropUnavailable() {
 function checkFiles() {
   const els = [...document.querySelectorAll('[data-fid]')].filter((el) => !checked.has(el));
   if (!els.length) return;
-  els.forEach((el) => checked.add(el));
+  els.forEach((el) => checked.add(el)); // asked about once: that one keeps on until it is answered
   const ids = [...new Set(els.map((el) => el.dataset.fid))];
   for (let i = 0; i < ids.length; i += 50) {
-    timed(`/files/meta?ids=${ids.slice(i, i + 50).join(',')}`).then((r) => r.json()).then((meta) => {
+    untilAnswered(`/files/meta?ids=${ids.slice(i, i + 50).join(',')}`).then((meta) => {
+      if (!meta) return;
       for (const el of els) {
         const m = meta[el.dataset.fid];
         if (!m) continue;
@@ -2046,15 +2046,33 @@ new MutationObserver(() => {
   clearTimeout(pendingCheck);
   pendingCheck = setTimeout(checkFiles, 150);
 }).observe(document.body, { childList: true, subtree: true });
-// A thumbnail that fails to load is taken out rather than left as a broken image.
-document.addEventListener('error', (e) => {
-  const img = e.target;
-  if (img?.tagName !== 'IMG') return;
+// A thumbnail that fails to load is taken out rather than left as a broken image, but only once the app
+// has said there is none, or what it sent is no picture. One lost with the connection keeps its place,
+// empty, and is drawn when the connection is back.
+const askedFor = new WeakSet();
+function pictureFailed(img) {
   const el = img.closest('[data-fid]');
   if (!el || !/\/files\//.test(img.getAttribute('src') || '')) return;
-  unavailable.add(el.dataset.fid);
-  dropFile(el);
-}, true);
+  const out = () => {
+    unavailable.add(el.dataset.fid);
+    dropFile(el);
+  };
+  if (askedFor.has(img)) return out();
+  askedFor.add(img);
+  img.style.visibility = 'hidden';
+  const src = img.getAttribute('src');
+  untilAnswered(src, {}, (r) => r.blob()).then((picture) => {
+    if (!picture) return out();
+    img.addEventListener('load', () => {
+      askedFor.delete(img);
+      img.style.visibility = '';
+    }, { once: true });
+    img.src = src;
+  });
+}
+document.addEventListener('error', (e) => e.target?.tagName === 'IMG' && pictureFailed(e.target), true);
+// Those that failed before this script was running, as when the connection drops while the page opens.
+for (const img of document.querySelectorAll('[data-fid] img, img[data-fid]')) if (img.complete && !img.naturalWidth) pictureFailed(img);
 dropUnavailable();
 checkFiles();
 // A picture from another website that doesn't load shows as its link instead.
@@ -2210,17 +2228,11 @@ for (const sel of document.querySelectorAll('select[data-choice]')) showChoice(s
 // dialog, which asks first; the parts redraw from /api/hold whenever the hold changes anywhere.
 const holdDlg = () => document.querySelector('[data-hold-dlg]');
 async function refreshHold() {
-  try {
-    const r = await timed('/api/hold', { headers: { Accept: 'application/json' }, cache: 'no-store' });
-    if (!r.ok) return;
-    const { parts } = await r.json();
-    for (const el of document.querySelectorAll('[data-hold-part]')) {
-      const html = parts?.[el.dataset.holdPart];
-      if (html == null || (el.dataset.holdPart === 'dlg' && el.open)) continue;
-      el.outerHTML = html;
-    }
-  } catch {
-    // the next change or page load redraws it
+  const { parts } = (await untilAnswered('/api/hold', { headers: { Accept: 'application/json' }, cache: 'no-store' })) || {};
+  for (const el of document.querySelectorAll('[data-hold-part]')) {
+    const html = parts?.[el.dataset.holdPart];
+    if (html == null || (el.dataset.holdPart === 'dlg' && el.open)) continue;
+    el.outerHTML = html;
   }
 }
 document.addEventListener('click', (e) => {
@@ -2260,7 +2272,7 @@ document.addEventListener('submit', async (e) => {
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || 'That did not work. Try again.');
     holdDlg()?.close();
-    await refreshHold();
+    refreshHold(); // not waited for: with the connection gone it keeps asking, and the hold is already set
     refreshInbox();
   } catch (x) {
     if (err) {

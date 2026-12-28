@@ -139,14 +139,29 @@
     try { return new URL(url, location.href).origin === location.origin; } catch { return true; }
   }
 
+  // A connection that drops takes every request in flight with it at the same moment, and is often back
+  // before the server can be asked, so each would look like a fault of its own. Different requests
+  // that got no answer within a second of each other are one dropped connection, and so is one lost in
+  // the ten seconds after (asked again before the connection had settled). By route, not address: one
+  // route failing twice at once is that route's own fault.
+  var lost = []; // the latest requests that got no answer: { shown, at }
+  var dropAt = 0; // when a connection last dropped under the page
+  function noAnswer(shown, at) {
+    lost = lost.filter(function (l) { return at - l.at <= 1000; });
+    if (lost.some(function (l) { return l.shown !== shown; })) dropAt = at;
+    lost.push({ shown: shown, at: at });
+  }
+  function dropped(at) { return dropAt && at >= dropAt - 1000 && at <= dropAt + 10000; }
+
   // Requests: an answer of 500 or more, or no answer at all while online, on the page and awake
-  // the whole time it was in flight.
+  // the whole time it was in flight. What a page only reads is left out when the connection dropped;
+  // what the owner sent is always reported, as a lost send is theirs to know of.
   window.fetch = function (input, init) {
     var url = typeof input === 'string' ? input : (input && input.url) || String(input);
     if (!ours(url)) return origFetch(input, init);
     var method = (init && init.method) || (input && input.method) || 'GET';
     var path = url.replace(location.origin, '');
-    var shown = path.replace(/\?.*$/, '').replace(/^\/t\/[^/]+/, '/t/:ref').replace(/^\/run\/[^/]+/, '/run/:sid').replace(/^\/(runs|routines|errors)\/[2-9a-hjkmnp-tv-z]{6}(\/[^/]+)?/, '/$1/:code');
+    var shown = path.replace(/\?.*$/, '').replace(/^\/t\/[^/]+/, '/t/:ref').replace(/^\/run\/[^/]+/, '/run/:sid').replace(/^\/files\/[a-z0-9]{6,32}(?=\/|$)/, '/files/:id').replace(/^\/(runs|routines|errors)\/[2-9a-hjkmnp-tv-z]{6}(\/[^/]+)?/, '/$1/:code');
     var started = Date.now();
     return origFetch(input, init).then(function (res) {
       var status = res.status;
@@ -157,10 +172,13 @@
       else if (status >= 500) report('fetch', said, null, detail);
       return res;
     }, function (err) {
+      var failed = Date.now();
+      var reads = /^(GET|HEAD)$/i.test(method);
+      if (err && err.name !== 'AbortError' && err.name !== 'TimeoutError' && !leaving) noAnswer(method + ' ' + shown, failed);
       if (err && err.name !== 'AbortError' && err.name !== 'TimeoutError' && !leaving && navigator.onLine && document.visibilityState === 'visible' && !sleptSince(started)) {
         var said = method + ' ' + shown + ' failed: ' + (err.message || err);
         var detail = { url: path.slice(0, 300), ms: Date.now() - started };
-        afterCheck(function () { if (!sleptSince(started)) report('fetch', said, err.stack, detail); });
+        afterCheck(function () { if (!sleptSince(started) && !(reads && dropped(failed))) report('fetch', said, err.stack, detail); });
       }
       throw err;
     });
