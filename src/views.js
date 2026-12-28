@@ -984,7 +984,7 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
 // Undo is on the line at the foot of the screen. One that couldn't go says why above the buttons.
 let heldOn = () => null;
 export const setHeldYes = (fn) => (heldOn = fn);
-export const heldLine = (h) => (h.status === 'refused' ? `<p class="warn" role="alert">“${esc(h.label)}” didn’t go. ${esc(h.error)}</p>` : `<p class="answered" role="status" data-held-yes>“${esc(h.label)}” goes in a moment.</p>`);
+export const heldLine = (h) => (h.status === 'refused' ? `<p class="warn" role="alert">“${esc(h.label)}” didn’t go. ${esc(h.error)}</p>` : `<p class="answered" role="status" data-held-yes>You chose “${esc(h.label)}”. It starts in a few seconds.</p>`);
 function answerForm(t, options, o = {}) {
   const h = heldOn(t.id);
   return h?.status === 'refused' ? `${heldLine(h)}${answerButtons(t, options, o)}` : h ? heldLine(h) : answerButtons(t, options, o);
@@ -1176,9 +1176,10 @@ const reviewForm = (t) =>
 
 // Snooze: one button on anything waiting on the owner; once snoozed, the line saying until when and Unsnooze.
 const snoozeForm = (t) =>
-  isSnoozed(t)
-    ? `<form class="snooze is-snoozed" method="post" action="/t/${esc(t.ref)}/snooze" data-ref="${esc(t.ref)}"><span class="snooze-l">${I.clock}<span>${esc(snoozeLabel(t.snoozed_until))}</span></span><button class="btn secondary" name="snooze" value="off">Unsnooze</button></form>`
-    : `<form class="snooze" method="post" action="/t/${esc(t.ref)}/snooze" data-ref="${esc(t.ref)}"><button class="btn link" name="snooze" value="on">${I.clock}<span>Snooze until tomorrow</span></button></form>`;
+  ['pending', 'sending'].includes(heldOn(t.id)?.status) ? '' // just answered
+    : isSnoozed(t)
+      ? `<form class="snooze is-snoozed" method="post" action="/t/${esc(t.ref)}/snooze" data-ref="${esc(t.ref)}"><span class="snooze-l">${I.clock}<span>${esc(snoozeLabel(t.snoozed_until))}</span></span><button class="btn secondary" name="snooze" value="off">Unsnooze</button></form>`
+      : `<form class="snooze" method="post" action="/t/${esc(t.ref)}/snooze" data-ref="${esc(t.ref)}"><button class="btn link" name="snooze" value="on">${I.clock}<span>Snooze until tomorrow</span></button></form>`;
 
 // Pause / Delay on the task page. Paused: the line saying since or until when, what was going on
 // when it stopped, and Resume. Otherwise one quiet strip: Pause, and Delay with quick choices or a

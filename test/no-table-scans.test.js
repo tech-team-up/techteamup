@@ -12,6 +12,7 @@ import { openDb } from '../src/db.js';
 import { setupRuns } from '../src/runs.js';
 import { setupTokenUse } from '../src/tokens.js';
 import { setupLater } from '../src/later.js';
+import { setupHeldYes } from '../src/heldyes.js';
 import { setupProjects } from '../src/projects.js';
 import { setupStrategy } from '../src/strategy.js';
 import { setupVoiceSends } from '../src/voicesend.js';
@@ -29,7 +30,7 @@ const SRC = new URL('../src/', import.meta.url);
 // Tables that grow with use (one or more rows per task, run, session, call or file).
 const GROWING = ['tasks', 'task_runs', 'workers', 'notes', 'questions', 'question_sets', 'asks', 'subagent_ids', 'files', 'runs', 'cron_runs',
   'step_labels', 'token_calls', 'token_sessions', 'token_daily', 'usage_days', 'routine_outcomes', 'decisions', 'error_events', 'waiting_log',
-  'queued', 'sent_now', 'grants', 'urgent_asks', 'key_asks', 'task_tags', 'task_projects', 'later', 'calls', 'call_lines', 'voice_sends', 'help_reports', 'shown_log', 'spells', 'estimates'];
+  'queued', 'sent_now', 'grants', 'urgent_asks', 'key_asks', 'task_tags', 'task_projects', 'later', 'held_yes', 'calls', 'call_lines', 'voice_sends', 'help_reports', 'shown_log', 'spells', 'estimates'];
 
 // Statements that knowingly read the whole table, each with why that is fine.
 const ALLOWED = new Map([
@@ -69,7 +70,7 @@ test('every lookup by a value on a growing table uses an index (no full scans)',
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-scan-'));
   const db = openDb(path.join(dir, 'db.sqlite'));
   try {
-    for (const setup of [setupRuns, setupTokenUse, setupLater, setupProjects, setupStrategy, setupVoiceSends, migrateCalls, setupSearch]) setup(db);
+    for (const setup of [setupRuns, setupTokenUse, setupLater, setupHeldYes, setupProjects, setupStrategy, setupVoiceSends, migrateCalls, setupSearch]) setup(db);
     db.exec(APP_FEEDBACK_SCHEMA);
     db.exec(HELP_SCHEMA);
     createLinkNames({ db, log: { log() {}, error() {} } });

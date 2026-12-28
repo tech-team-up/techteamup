@@ -588,7 +588,7 @@ document.addEventListener('submit', async (e) => {
     if (!r.ok) throw new Error();
     const { yes, said } = await r.json().catch(() => ({}));
     if (said) say(said);
-    if (form.isConnected) form.outerHTML = `<p class="answered">${yes ? `“${esc(yes.label)}” goes in a moment.` : `Sent “${esc(text)}”`}</p>`;
+    if (form.isConnected) form.outerHTML = `<p class="answered">${yes ? `You chose “${esc(yes.label)}”. It starts in a few seconds.` : `Sent “${esc(text)}”`}</p>`;
     refreshInbox();
   } catch {
     form.classList.remove('acting');

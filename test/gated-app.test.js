@@ -703,7 +703,7 @@ test('a yes to an action waits for Undo after the second sign-in step, then is d
   const one = await tap(r.id, r);
   assert.deepEqual([one.body.said.name, one.body.said.text], ['Pay the bill', 'Approved “Pay an invoice”']);
   const page = await (await me.get(`/approve/${r.id}`)).text();
-  assert.match(page, /goes in a moment/);
+  assert.match(page, /starts in a few seconds/);
   assert.doesNotMatch(page, /name="answer"/);
   assert.equal((await undo(one.body.said.undo)).status, 200);
   await held.first(`g${r.id}`);

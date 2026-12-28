@@ -66,8 +66,9 @@ test('a yes says so with its own Undo, starts nothing for five seconds, then goe
   assert.equal(x.sent(), 0);
   assert.equal(x.answers(ref).length, 0, 'nothing is on record before it goes');
   const page = (await x.as('owner', `/t/${ref}`)).text;
-  assert.match(page, /“Send Taylor the email” goes in a moment/);
+  assert.match(page, /You chose “Send Taylor the email”\. It starts in a few seconds/);
   assert.doesNotMatch(page, /value="Go ahead/, 'nobody can press it again meanwhile');
+  assert.doesNotMatch(page, /class="snooze/, 'nor put it off');
   assert.doesNotMatch(/data-held-yes.*?<\/p>/.exec(page)[0], /Undo/, 'Undo is on the line, not in the card');
   await x.over(ref);
   await until(() => x.sent() === 1);

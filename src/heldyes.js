@@ -37,7 +37,8 @@ export function setupHeldYes(db) {
     ended_at INTEGER
   );
   CREATE UNIQUE INDEX IF NOT EXISTS held_yes_one ON held_yes(about) WHERE status = 'pending';
-  CREATE INDEX IF NOT EXISTS held_yes_task ON held_yes(task_id, asked_at);`);
+  CREATE INDEX IF NOT EXISTS held_yes_task ON held_yes(task_id);
+  CREATE INDEX IF NOT EXISTS held_yes_status ON held_yes(status);`);
 }
 
 const refuse = (message, status = 409) => Object.assign(new Error(message), { status, stale: true });
