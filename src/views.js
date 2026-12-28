@@ -2705,7 +2705,7 @@ export function peoplePage({ markOf = () => '', teams = null, people, agents, br
       <details class="ppl-more"><summary>${p.is_owner || p.id === me?.id ? 'New password' : `New password, or remove ${esc(p.label)}`}</summary>
         <form method="post" action="/people/${p.id}/password" class="ppl-line"><label>New password<input type="password" name="password" minlength="12" autocomplete="new-password" required></label><button class="btn secondary">Set it</button></form>
         ${p.id === me?.id ? '' : mailOn ? `<form method="post" action="/people/${p.id}/reset-link" class="ppl-line"><button class="btn secondary">Email ${esc(p.label)} a link to set a new password</button></form>` : '<p class="set-note">Or connect Email (Admin settings, Connections) to email people a link to set their own.</p>'}
-        ${p.is_owner || p.id === me?.id ? '' : `<form method="post" action="/people/${p.id}/remove" class="ppl-remove"><button class="btn secondary danger">Remove ${esc(p.label)}</button><span class="set-note">Their tasks go back to their owners or to ${esc(ownerP?.label || 'the account owner')}.</span></form>`}
+        ${p.is_owner || p.id === me?.id ? '' : `<form method="post" action="/people/${p.id}/remove" class="ppl-remove" data-confirm="Remove ${esc(p.label)}? They are signed out at once and can't sign in again. Their tasks go back to their own owners or to ${esc(ownerP?.label || 'the account owner')}."><button class="btn secondary danger">Remove ${esc(p.label)}</button></form>`}
       </details></section>`;
   };
   return `${err}

@@ -238,7 +238,7 @@ test('the Usage page renders every section, also empty, and needs a login', asyn
   assert.match(html, /title="At API list prices">Cost</);
   assert.doesNotMatch(html, />Load</);
   const empty = tokenUsagePage(tokenReport(setup().db, { days: 7, nowMs: NOW }), { enabled: false });
-  assert.match(empty, /Not connected/);
+  assert.match(empty, /usage add-on is on\. It is off on this install/);
 
   const tokens = createTokenUse({ db: w.db });
   const app = createApp({ db: w.db, tasks: w.tasks, adapter: w.adapter, mcpToken: 'secret', log: quiet, tokens });

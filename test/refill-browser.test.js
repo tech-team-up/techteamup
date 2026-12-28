@@ -82,4 +82,18 @@ test('a refused settings form keeps what was typed and says why beside its butto
   await page.goto(`${base}/admin/people`);
   await pageReady(page);
   assert.equal(await page.locator('.set-msg').count(), 0, 'said once');
+
+  // Removing someone asks first, with Cancel under the cursor.
+  const gone = page.locator('.set-card', { hasText: 'ben@example.test' });
+  const people = () => ctx.db.prepare("SELECT COUNT(*) FROM users WHERE email = 'ben@example.test'").pluck().get();
+  await gone.locator('summary', { hasText: 'remove Ben Marsh' }).click();
+  const ask = page.locator('dialog[open]');
+  await gone.getByRole('button', { name: 'Remove Ben Marsh' }).click();
+  assert.match(await ask.innerText(), /^Remove Ben Marsh\?\s+They are signed out at once/);
+  await page.keyboard.press('Enter');
+  await ask.waitFor({ state: 'detached' });
+  assert.equal(people(), 1);
+  await gone.getByRole('button', { name: 'Remove Ben Marsh' }).click();
+  await Promise.all([page.waitForNavigation(), ask.getByRole('button', { name: 'Remove Ben Marsh' }).click()]);
+  assert.equal(people(), 0);
 });

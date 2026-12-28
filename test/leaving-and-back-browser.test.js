@@ -1,4 +1,4 @@
-/* global document, history, innerHeight, window */
+/* global document, history, innerHeight */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -76,6 +76,12 @@ test('Esc on a computer closes the menu and leaves its task open; Tab out of the
   await x.page.evaluate(() => document.activeElement.blur());
   await x.page.keyboard.press('Escape');
   await items.first().waitFor({ state: 'detached' });
+  assert.equal(new URL(x.page.url()).pathname, `/t/${ref}`);
+  // The clock beside Send is the same (the phone's Back goes by the same watcher as Esc).
+  const later = x.page.locator('.composer details.later');
+  await later.locator('summary').click();
+  await x.page.keyboard.press('Escape');
+  await x.page.waitForFunction(() => !document.querySelector('.composer details.later').open);
   assert.equal(new URL(x.page.url()).pathname, `/t/${ref}`);
 });
 
