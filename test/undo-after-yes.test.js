@@ -61,6 +61,7 @@ test('a yes says so with its own Undo, starts nothing for five seconds, then goe
   const r = await x.tap(ref);
   assert.equal(r.status, 200, r.text);
   assert.deepEqual([r.said.name, r.said.text], ['Proof for Taylor', 'Approved']);
+  assert.equal(r.said.ref, ref, 'the line can open its task');
   assert.ok(r.said.undo && r.said.ms > 55_000 && r.said.ms <= 60_000);
   await tick(50);
   assert.equal(x.sent(), 0);

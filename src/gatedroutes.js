@@ -220,7 +220,7 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedI
       if (req.body.answer === 'yes' && waitsForUndo(req)) {
         await gate.ready(go);
         const h = heldYes.hold({ kind: 'gated', about: about(f.r.id), taskId: f.r.taskId, userId: req.user.id, label: f.r.label, body: { id: go.id, session, hash: go.hash, seen: go.seen } });
-        return res.json(yesSaid(req, h, f.sees ? f.task.title : f.r.label, f.sees ? `Approved “${f.r.label}”` : 'Approved'));
+        return res.json(yesSaid(req, h, f.sees ? f.task.title : f.r.label, f.sees ? `Approved “${f.r.label}”` : 'Approved', f.sees ? f.task.ref : ''));
       }
       heldYes?.drop(about(f.r.id)); // a no, or a yes given without the wait, settles it instead
       const r = req.body.answer === 'yes' ? await gate.approve(go) : gate.decline(go);

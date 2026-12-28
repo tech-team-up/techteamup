@@ -628,7 +628,7 @@ document.addEventListener('submit', async (e) => {
     if (r.headers.get('content-type')?.includes('json')) {
       const { said } = await r.json();
       if (said) say(said);
-      r = await fetch(form.action, { headers: { Accept: 'text/html' }, cache: 'no-store' });
+      r = await timedFresh(form.action, { headers: { Accept: 'text/html' }, cache: 'no-store' }, 30_000);
     }
     await showApproval(await r.text());
   } catch {

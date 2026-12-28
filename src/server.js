@@ -1697,7 +1697,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return { ok: true, text };
   }
   // The answer to the tap: the line to show, with this yes's own Undo for as long as it stands.
-  const yesSaid = (req, h, name, text) => ({ yes: h, ...(h.status === 'pending' && heldYes.row(h.id).user_id === (req.user?.id ?? null) ? { said: { text, name, undo: h.id, ms: h.left_ms } } : {}) });
+  const yesSaid = (req, h, name, text, ref = '') => ({ yes: h, ...(h.status === 'pending' && heldYes.row(h.id).user_id === (req.user?.id ?? null) ? { said: { text, name, ...(ref ? { ref } : {}), undo: h.id, ms: h.left_ms } } : {}) });
   v.setHeldYes((taskId) => heldYes?.on(`t${taskId}`) || null);
   app.get('/archive', (req, res) => page(res, { title: 'Archived and deleted', page: 'wide', active: 'archive', wide: putAwayPage(putAway(db, req.user), { when: v.when, days: DELETED_DAYS }) }));
 
@@ -2363,7 +2363,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         const h = heldYes.hold({ id: yesId, about: `t${task.id}`, taskId: task.id, userId: req.user?.id ?? null, label: starts, body: { text: req.body.text, on: { ...said, device } } });
         if (h.status === 'refused') throw Object.assign(new Error(h.error), { status: 409 });
         tasks.markSeen(task.id);
-        return res.json({ ref: task.ref, ...yesSaid(req, h, task.title, task.action ? 'Approved' : `Answered “${h.label}”`) });
+        return res.json({ ref: task.ref, ...yesSaid(req, h, task.title, task.action ? 'Approved' : `Answered “${h.label}”`, task.ref) });
       }
       const r = await tasks.message(req.params.ref, req.body.text, { files: files ? await attachmentsFor(ids, { wait: !asking || beside }) : null, q: req.body.q ?? null, qs: req.body.qs ?? null, card: cardOf(req), device, receipt, tap, ...(beside ? { aside: true, via: 'the message box' } : {}), user: req.user || null, bystander: !!task && !ownsOrAdmin(req, task) });
       if (r.answered) console.log(`answer ${r.ref}${req.body.q != null ? ` q${req.body.q}` : ''}${r.repeat ? ' (repeat)' : ''} from ${device || 'unknown device'}: ${String(req.body.text || '').replace(/\s+/g, ' ').slice(0, 60)}`);
