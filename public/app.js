@@ -1465,7 +1465,9 @@ window.addEventListener('online', refreshInbox);
 // is a connection, from whichever page is up (unsent.js), with a line saying so.
 async function flushUnsent() {
   if (!navigator.onLine) return;
-  const went = await sendUnsent([...document.querySelectorAll('[data-task-root]')].map((x) => x.dataset.ref));
+  const open = [...document.querySelectorAll('[data-task-root]')];
+  for (const root of open) root.__resend?.();
+  const went = await sendUnsent(open.map((x) => x.dataset.ref));
   if (!went.length) return;
   const words = (went.at(-1).text || 'your files').replace(/\s+/g, ' ');
   topLine(went.length > 1 ? `Sent ${went.length} messages that were waiting` : `Sent: ${words.length > 60 ? `${words.slice(0, 60)}…` : words}`);

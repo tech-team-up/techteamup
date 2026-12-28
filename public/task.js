@@ -533,19 +533,25 @@ export function initTask(root) {
   // thread itself shows it (the run starts with it, it joins the queue, or the run is over).
   function setState(li, state) {
     li.className = `t-owner ${state}`;
-    li.querySelector('.sendstate').innerHTML = { sending: `<i class="spin"></i>Sending…`, again: `<i class="spin"></i>Sending… reconnecting`, sent: `${CHECK}Sent`, failed: 'Not sent. <button type="button" class="retry">Try again</button>' }[state];
+    li.querySelector('.sendstate').innerHTML = { sending: `<i class="spin"></i>Sending…`, again: `<i class="spin"></i>Sending… reconnecting`, sent: `${CHECK}Sent`, failed: 'Not sent. <button type="button" class="retry">Try again</button>', waits: 'Not sent yet. It goes by itself once you’re connected.' }[state];
     if (state === 'again') li.className = 't-owner sending';
+    if (state === 'waits') li.className = 't-owner pending waits';
     if (state === 'failed') li.querySelector('.retry').onclick = () => post(li);
   }
 
   // Messages go to the server one after another, in the order they were sent, so the
   // assistant always gets them in that order (the server answers each within a couple of seconds at most).
   let sending = Promise.resolve();
-  function post(li) {
+  function post(li, since) {
     setState(li, 'sending');
-    sending = sending.then(() => postNow(li));
+    sending = sending.then(() => postNow(li, since));
     return sending;
   }
+  // Words still without a connection after that wait on the page. app.js asks for them again when there is
+  // one, as it sends those of tasks that aren't open: one try each, in the order they were written.
+  root.__resend = () => {
+    for (const li of outbox.querySelectorAll('li.waits')) post(li, 0);
+  };
 
   // A send the connection dropped (a release restart, the phone changing network or locking, a
   // stalled signal) is sent again by itself, for a few minutes: it carries the page's own id for
@@ -604,7 +610,8 @@ export function initTask(root) {
         if (!navigator.onLine) await new Promise((ok) => { const t = setTimeout(ok, 15_000); addEventListener('online', () => { clearTimeout(t); ok(); }, { once: true }); });
         return postNow(li, since, n + 1);
       }
-      setState(li, 'failed');
+      // A tapped button is not kept (unsent.js): its card is still up and asks again.
+      setState(li, dropped && !li.dataset.tap ? 'waits' : 'failed');
     }
   }
 
