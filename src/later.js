@@ -36,12 +36,12 @@ export function sendAt(v, nowMs = Date.now()) {
   } catch {
     throw Object.assign(new Error('Pick a date and time to send it.'), { status: 400 });
   }
+  if (at < nowMs + MIN_AHEAD) throw Object.assign(new Error('That time has passed. Pick a later one, or just send it now.'), { status: 400 });
   const local = String(v).match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
   if (local && (ukLocalValue(at) !== v || ukLocalValue(at - 3600_000) === v || ukLocalValue(at + 3600_000) === v)) {
     throw Object.assign(new Error(`That ${appClock.label} time is skipped or repeated when the clocks change. Pick another time.`), { status: 400 });
   }
   if (!Number.isFinite(at)) throw Object.assign(new Error('Pick a date and time to send it.'), { status: 400 });
-  if (at < nowMs + MIN_AHEAD) throw Object.assign(new Error('That time has passed. Pick a later one, or just send it now.'), { status: 400 });
   return at;
 }
 

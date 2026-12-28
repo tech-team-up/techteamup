@@ -7,8 +7,10 @@ import { clickToggles, keyToggles, syncContext } from './context.js';
 import { initUsage } from './usage.js';
 import { initFloats, place } from './float.js';
 import { initTabsFit } from './tabsfit.js';
-import './manage.js';
+import { say } from './manage.js';
 import { sendId, timed, timedFresh } from './net.js';
+import { sendUnsent } from './unsent.js';
+import { bringBack } from './refill.js';
 import { closeOnPop, onThumbInLink, onViewerClick } from './viewer.js';
 import { editorHtml, fileRefs, keepSure, laterPost, sure } from './later.js';
 import { installExternalLinks } from './external-links.js';
@@ -19,11 +21,32 @@ import { initLiveType } from './livetype.js';
 import { searchClosesOnPop } from './search.js';
 import { tickProgress } from './progress.js';
 import { initCopyGrip } from './copygrip.js';
+import { initYears } from './years.js';
+
+// Menus and pop-ups made of <details>.
+const OPEN_MENUS = 'details.account-menu, details.area-menu, details.later';
 
 // Decision buttons ignore a tap that lands while they have just moved or changed.
 initTapGuard();
 initLiveType();
 initCopyGrip();
+initYears();
+
+// Change on a repeating job opens its form below the buttons: on a phone that is out of sight in the page's
+// header, and the press looked as if it had only taken the button away.
+document.addEventListener('toggle', (e) => e.target.matches?.('.rep-edit[open]') && e.target.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), true);
+
+// The phone's Back (and Esc) closes a menu or Send later that is open, as it does the app's boxes and
+// pop-ups, instead of leaving the page under it. Browsers without CloseWatcher keep to the next tap outside.
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!('CloseWatcher' in window) || !d.matches?.(OPEN_MENUS)) return;
+  d.__watch?.destroy();
+  d.__watch = null;
+  if (!d.open) return;
+  d.__watch = new window.CloseWatcher();
+  d.__watch.onclose = () => (d.open = false);
+}, true);
 
 // Links to other websites open in a new tab, ours stay in the same tab.
 installExternalLinks(['techteamup.com']);
@@ -441,10 +464,32 @@ window.addEventListener('popstate', () => {
   else location.reload();
 });
 
-// A form that changes something hard to undo (a new agent key) asks first.
+// A form that changes something hard to undo (a new agent key, removing a person) asks first, in the app's
+// own box: the question, what follows from it, and the safe answer under the cursor.
 document.addEventListener('submit', (e) => {
   const form = e.target.closest('form[data-confirm]');
-  if (form && !window.confirm(form.dataset.confirm)) e.preventDefault();
+  if (!form || form.__sure) return void (form && (form.__sure = false));
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const by = e.submitter;
+  const [, ask, rest] = /^(.*?\?)\s*([\s\S]*)$/.exec(form.dataset.confirm) || [null, form.dataset.confirm, ''];
+  const d = document.createElement('dialog');
+  d.className = 'hold-dlg';
+  d.setAttribute('aria-labelledby', 'sure-h');
+  d.innerHTML = `<div class="call-off-in"><h2 id="sure-h">${esc(ask)}</h2>${rest ? `<p>${esc(rest)}</p>` : ''}<div class="hold-acts"><button type="button" class="btn secondary" data-no autofocus>Cancel</button><button type="button" class="btn primary" data-yes>${esc(by?.textContent.trim() || 'Go ahead')}</button></div></div>`;
+  d.addEventListener('close', () => {
+    d.remove();
+    by?.focus();
+  });
+  d.addEventListener('click', (c) => {
+    if (!c.target.closest('[data-no], [data-yes]')) return;
+    d.close();
+    if (!c.target.closest('[data-yes]')) return;
+    form.__sure = true;
+    form.requestSubmit(by?.form === form ? by : null);
+  });
+  document.body.append(d);
+  d.showModal();
 }, true);
 
 // Done: Mark all as read, without leaving the page.
@@ -571,6 +616,8 @@ document.addEventListener('submit', async (e) => {
       return;
     }
     if (!r.ok) throw new Error();
+    const { said } = await r.json().catch(() => ({}));
+    if (said) say(said.text, said.undo);
     if (root?.__acted) root.__acted();
     else if (form.isConnected) form.outerHTML = '<p class="answered">Approved, it is Done.</p>';
     refreshInbox();
@@ -855,7 +902,19 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   showTab(tabs[j].dataset.tab, true);
 });
-document.addEventListener('visibilitychange', () => !document.hidden && refreshInbox());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  refreshInbox();
+  refreshUrgent();
+});
+// Back (or Forward) to a page: the browser draws it as it was when it was left, so a card answered since was
+// up again with its buttons on. The list and the urgent requests are asked for at once, not at the next change.
+addEventListener('pageshow', (e) => {
+  if (!e.persisted && performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return;
+  refreshLive();
+  refreshUrgent();
+  refreshRoutinePage();
+});
 
 const events = liveStream('/events');
 events.onmessage = (m) => {
@@ -1088,6 +1147,8 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   const typing = e.target.closest('input, textarea, [contenteditable]');
   if (e.key === 'Escape') {
+    // It closes what is open over the task first (a menu, Send later), never the task with it.
+    if (document.querySelector(':popover-open, dialog[open], :is(details.account-menu, details.area-menu, details.later)[open]')) return;
     if (!typing && wide() && document.querySelector('#detail [data-task-root]')) {
       if (disposeTask) disposeTask();
       disposeTask = null;
@@ -1399,6 +1460,20 @@ document.querySelector('.push-close')?.addEventListener('click', (e) => {
 })();
 
 window.addEventListener('online', refreshInbox);
+
+// Messages sent on a task that isn't open now and never got through (no signal): they go as soon as there
+// is a connection, from whichever page is up (unsent.js), with a line saying so.
+async function flushUnsent() {
+  if (!navigator.onLine) return;
+  const went = await sendUnsent([...document.querySelectorAll('[data-task-root]')].map((x) => x.dataset.ref));
+  if (!went.length) return;
+  const words = (went.at(-1).text || 'your files').replace(/\s+/g, ' ');
+  topLine(went.length > 1 ? `Sent ${went.length} messages that were waiting` : `Sent: ${words.length > 60 ? `${words.slice(0, 60)}…` : words}`);
+  refreshInbox();
+}
+window.addEventListener('online', flushUnsent);
+setInterval(flushUnsent, 30_000);
+flushUnsent();
 
 // Ask the assistant anything. Each message gets its own card and its own state, so several
 // can be on the go at once and none replaces another. The task is made the moment it is sent: the box
@@ -2148,6 +2223,8 @@ document.addEventListener('submit', async (e) => {
     btn.disabled = false;
   }
 });
+
+bringBack();
 
 // The page's script has run to its end: every handler above is set up. Tests that drive a real
 // browser wait for this rather than for the network to go quiet: on a busy machine the last download

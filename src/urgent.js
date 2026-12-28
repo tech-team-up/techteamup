@@ -141,6 +141,20 @@ export const urgentCount = (db, at = Date.now(), ownerId = null) => {
   return db.prepare(`SELECT COUNT(*) AS n FROM urgent_asks u LEFT JOIN tasks t ON t.id = u.task_id WHERE u.status = 'open' AND u.expires_at > ? AND t.deleted_at IS NULL${f.sql}`).get(at, ...f.args).n;
 };
 
+// What the task's session is told once a request is answered, and what a person reading the task sees in its
+// place: the rest is instructions for the assistant, and it stood there as if they had written it.
+const answeredText = (r) =>
+  r.kind === 'code'
+    ? `Your urgent request ${r.id} "${r.question}" was answered. The code is not written here: call urgent_wait with id ${r.id} now to get it (it is cleared once collected, or when its time is up). They are waiting on what happens next: act on it now.`
+    : `Answer to your urgent request "${r.question}" (urgent_wait ${r.id} returns it too): ${r.answer}. They are waiting on what happens next: act on it now.`;
+export function answeredWords(text) {
+  const s = String(text || '');
+  const code = /^Your urgent request \d+ "([\s\S]*)" was answered\. The code is not written here: /.exec(s);
+  if (code) return `Answered “${code[1]}”. The code isn’t kept here.`;
+  const said = /^Answer to your urgent request "([\s\S]*)" \(urgent_wait \d+ returns it too\): ([\s\S]*)\. They are waiting on what happens next: act on it now\.$/.exec(s);
+  return said ? `Answer to “${said[1]}”: ${said[2]}` : s;
+}
+
 // notifier: { urgent(row), sweepSoon() }; deliver(task, text): the answer to the task's own session
 // (into the turn going there, if any); report(task, text): what an armed action did, to the task as
 // a note; changed(): every page refreshes its list and counts.
@@ -238,9 +252,7 @@ export function createUrgent({ db, notifier = null, deliver = null, report = nul
     if (!markDelivered(id, code ? 'told' : 'task')) return false;
     // A code is not written into the task's conversation (it would stay in its transcript): the task
     // is told to collect it with urgent_wait, which hands it over once.
-    const text = code
-      ? `Your urgent request ${r.id} "${r.question}" was answered. The code is not written here: call urgent_wait with id ${r.id} now to get it (it is cleared once collected, or when its time is up). They are waiting on what happens next: act on it now.`
-      : `Answer to your urgent request "${r.question}" (urgent_wait ${r.id} returns it too): ${r.answer}. They are waiting on what happens next: act on it now.`;
+    const text = answeredText(r);
     try {
       await deliver(task, text);
       log.log(`urgent ${id} answer ${code ? 'waiting for collection, task told' : 'handed to'} ${task.ref}`);

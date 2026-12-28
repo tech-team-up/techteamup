@@ -201,7 +201,7 @@ export function tokenUsagePage(r, { syncedAt = null, ledgerStart = null, enabled
   const filters = [r.brand ? `<a class="chip on" href="${q(r, { brand: '' })}">${esc(r.brand.name)} ✕</a>` : '', r.cat ? `<a class="chip on" href="${q(r, { cat: '' })}">${esc(CATEGORIES[r.cat])} ✕</a>` : ''].join('');
   const total = r.total?.cost || 0;
   if (!enabled && !total) {
-    return `<div class="widepage tu"><h1 class="headline">Usage</h1><p class="muted">Not connected: set LEDGER_SSH_KEY (and LEDGER_SSH_HOST or FILES_SSH_HOST) to read the assistant's usage ledger.</p>${running}</div>`;
+    return `<div class="widepage tu"><h1 class="headline">Usage</h1><p class="muted">Where your AI allowance goes, task by task, shows here once the usage add-on is on. It is off on this install. <a href="https://techteamup.com/docs/settings-and-connections/#add-ons" target="_blank" rel="noopener">How to turn it on</a></p>${running}</div>`;
   }
   const cats = table('Where it went', r.byCategory, {
     total,

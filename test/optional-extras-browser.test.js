@@ -52,13 +52,13 @@ test('optional extras on a phone: calls and voice notes are visible before set-u
   await page.goto(`${base}/`);
   const top = page.locator('header.top [data-call]');
   assert.ok(await top.isVisible(), 'the top bar has the Call about all your work, dimmed');
-  assert.equal(await top.evaluate((el) => getComputedStyle(el).opacity), '0.5');
+  assert.equal(await top.evaluate((el) => getComputedStyle(el).opacity), '0.72'); // quieter, and still readable
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the top bar still fits the phone');
   await shot('0-inbox-calls-not-set-up');
   await page.goto(`${base}/t/SC-1`);
   const call = page.locator('.task-head .call-btn');
   assert.ok(await call.isVisible(), 'the Call button shows before calls are set up');
-  assert.equal(await call.evaluate((el) => getComputedStyle(el).opacity), '0.5');
+  assert.equal(await call.evaluate((el) => getComputedStyle(el).opacity), '0.72'); // quieter, and still readable
   await shot('1-task-calls-not-set-up');
   await call.tap();
   const dlg = page.locator('[data-call-off-dlg]');

@@ -8,6 +8,7 @@ import { extractFiles, ownerFiles, stripAttachmentLines } from './files.js';
 import { names } from './names.js';
 import { dropEndSlashes } from './slashes.js';
 import { copyOf } from './stepsecrets.js';
+import { answeredWords } from './urgent.js';
 import { folderRefs } from './refs.js';
 
 export { toolName };
@@ -492,7 +493,7 @@ function transcriptParser({ cron = false, lite = false } = {}) {
         const steered = steerText(content);
         if (steered !== null) {
           const relayed = steered.match(RELAYED);
-          entries.push({ kind: 'owner', text: stripAttachmentLines(relayed ? steered.replace(RELAYED, '') : steered), via: relayed ? relayed[1] : null, brief: false, steer: true, files: lite ? [] : saidFiles(steered), ts });
+          entries.push({ kind: 'owner', text: stripAttachmentLines(relayed ? answeredWords(steered.replace(RELAYED, '')) : steered), via: relayed ? relayed[1] : null, brief: false, steer: true, files: lite ? [] : saidFiles(steered), ts });
           first = false;
           answer = true;
           continue;
@@ -508,7 +509,7 @@ function transcriptParser({ cron = false, lite = false } = {}) {
           entries.push({ kind: 'system', label, text: content, ts });
         } else {
           const relayed = content.match(RELAYED);
-          const text = stripAttachmentLines(relayed ? content.replace(RELAYED, '') : content);
+          const text = stripAttachmentLines(relayed ? answeredWords(content.replace(RELAYED, '')) : content);
           // brief: whether this, the first thing said, is shown as the brief (finish() sets it).
           if (first) briefAt = entries.length;
           entries.push({ kind: 'owner', text, via: relayed ? relayed[1] : null, brief: false, files: lite ? [] : saidFiles(content), ts });

@@ -556,7 +556,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const approves = Object.keys(GATED_KINDS).some((k) => gate.mayKind(u, k)) && gate.systems().length > 0;
     return firstSteps(db, u.id, { needsCode: approves ? !second.has(u.id) : null, repeatsOn: !!repeats?.on });
   };
-  const nav = (req = null) => ({ side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav(), staffOverview: hasStaffOverview(db, viewer()), first: firstOf() });
+  const nav = (req = null) => ({ me: viewerId(), side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member(), help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav(), staffOverview: hasStaffOverview(db, viewer()), first: firstOf() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -624,6 +624,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   }
   // The task's owner, or an admin: answers its questions, approves it, snoozes or pauses it.
   const ownsOrAdmin = (req, task) => !req.user || isAdmin(req.user) || (task && ownerIdOf(db, task) === req.user.id);
+  // A link to a task that is gone and one to a task this person can't see say the same, so neither tells which.
+  const NO_TASK_HERE = "This task has gone, or it's in a workspace you're not in.";
   const missing = (res, what) => res.status(404).type('html').send(v.layout({ nav: nav(), title: 'Not found', page: 'wide', wide: v.notFound(what) }));
   // The tag filter from ?tags=a,b (slugs or names); unknown ones (an old link) are dropped, and so is
   // one the person can't see, or naming it back would confirm that it exists.
@@ -733,7 +735,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         req.lockedTask = t;
         return next();
       }
-      if (req.method === 'GET' && req.accepts(['html', 'json']) === 'html') return missing(res, `No task ${ref}.`);
+      if (req.method === 'GET' && req.accepts(['html', 'json']) === 'html') return missing(res, NO_TASK_HERE);
       return res.status(404).json({ error: `No task ${ref}.` });
     });
     app.get('/tests/view', (req, res) => {
@@ -2050,7 +2052,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   app.get('/t/:ref', async (req, res) => {
     if (req.lockedTask) return page(res, { title: 'Private task', page: 'wide', active: 'tasks', wide: lockedPage(db, req.lockedTask) });
     const task = getTask(db, req.params.ref);
-    if (!task) return missing(res, `No task ${req.params.ref}.`);
+    if (!task) return missing(res, NO_TASK_HERE);
     const active = activeTags(req.query.tags);
     if (task.status === 'chat' && processIdOfChat(task)) {
       const p = getProcess(db, processIdOfChat(task));
@@ -2415,8 +2417,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
     if (!ownsOrAdmin(req, getTask(db, req.params.ref))) return refuse(req, res, 'Only its owner approves a task.');
     try {
-      const r = tasks.approve(req.params.ref, { card: cardOf(req) });
-      if (wantsJson) return res.json(r);
+      let back = null;
+      const r = tasks.approve(req.params.ref, { card: cardOf(req), undoable: (f) => (back = f) });
+      if (wantsJson) return res.json({ ...r, ...(back ? { said: manage.offer(req.user, r.ref, 'Approved', back) } : {}) });
       res.redirect(303, `/t/${r.ref}`);
     } catch (e) {
       const code = e.status === 409 ? 409 : 400;
@@ -2709,7 +2712,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       const r = off ? await tasks.resumeTask(req.params.ref, { via: 'owner' }) : tasks.pause(req.params.ref, { until, via: 'owner' });
       if (wantsJson) return res.json(r);
       res.redirect(303, `/t/${r.ref}`);
-    } catch (e) {
+    } catch (err) {
+      // The words for the assistant's tool name its own argument; a person picked a time.
+      const e = err.passed ? new Error('That time has passed. Pick a later one.') : err;
       if (wantsJson) return res.status(400).json({ error: e.message });
       res.status(400).set('Content-Type', 'text/plain; charset=utf-8').send(e.message);
     }
@@ -4629,6 +4634,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       process.stderr.write(`${err.stack || err.message}\n`);
     } else log.error(err.stack || err.message);
     if (res.headersSent) return next(err);
+    // The installed app has no Reload of its own, so the page carries the way on. Drawn without the menu: what
+    // failed may be what the menu reads.
+    if (req.method === 'GET' && !wantsJsonOf(req) && req.accepts(['html', 'text']) === 'html') return res.status(500).type('html').send(v.brokenPage());
     res.status(500).type('text').send('Something went wrong. Reload to try again.');
   });
 

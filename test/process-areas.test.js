@@ -115,7 +115,7 @@ test('a start-up on areas it cannot read leaves the processes as they are, and t
 test('a new install has no areas, and makes its own as its processes are filed', async (t) => {
   const { db, page } = await serve(t);
   const empty = await page('/processes');
-  assert.match(empty, /<p class="empty tab-empty">No processes yet\.<\/p>/);
+  assert.match(empty, /<p class="empty tab-empty">No processes yet\. Ask [^<]+ to write one down, and it shows here\.<\/p>/);
   for (const word of ['CEO', 'what we sell', 'No process yet', 'class="sarea"', 'every required step']) assert.ok(!empty.includes(word), word);
   assert.match(await page('/overview'), /Process gaps<\/h2><p class="empty">No processes yet\.<\/p>/);
   assert.deepEqual(processAreas(db), []);

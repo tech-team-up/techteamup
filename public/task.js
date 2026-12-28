@@ -6,6 +6,7 @@ import { sendId, timed, timedFresh } from './net.js';
 import { morph } from './morph.js';
 import { tickProgress } from './progress.js';
 import { hm, timeTag } from './when.js';
+import { keepUnsent, messageBody, sentNow, unsentOn } from './unsent.js';
 import { editorHtml, fileRefs, keepSure, laterPost, sure } from './later.js';
 
 // One open task: live steps while the assistant works, the owner's messages with their send state,
@@ -558,10 +559,11 @@ export function initTask(root) {
         // While questions are open the words answer the one on screen: say which, so they can't
         // land on a later one if it moved on meanwhile (another screen answered it).
         // Words begun before the questions came are a message, not an answer to one of them (beside).
-        body: JSON.stringify({ text: li.dataset.text, files: JSON.parse(li.dataset.files || '[]'), receipt: li.dataset.receipt, ...(li.dataset.tap ? { tap: 1 } : {}), ...(li.dataset.card != null ? { card: li.dataset.card } : {}), ...(li.dataset.beside ? { beside: 1 } : li.dataset.q ? { q: li.dataset.q, qs: li.dataset.qs } : {}) }),
+        body: JSON.stringify(messageBody({ ...li.dataset, files: JSON.parse(li.dataset.files || '[]') })),
       }, 30_000);
       if (r.status >= 500) throw Object.assign(new Error('the app is restarting'), { again: true });
       const d = await r.json().catch(() => ({}));
+      if (r.ok || r.status === 409) sentNow(li.dataset.receipt);
       if (r.status === 409) {
         // That question was answered elsewhere: say so on the bubble, put the words back in the
         // box for the question now showing, and bring the page up to date.
@@ -606,7 +608,7 @@ export function initTask(root) {
     }
   }
 
-  function send(text, attached = [], { tap = false, beside = false, card = null } = {}) {
+  function send(text, attached = [], { tap = false, beside = false, card = null, again = null } = {}) {
     const li = document.createElement('li');
     li.dataset.text = text;
     // A card button's answer: the server takes it only while it is still on the card.
@@ -616,10 +618,13 @@ export function initTask(root) {
     // the answer to a question asked in between.
     const shown = card ?? top.querySelector('.task-head')?.dataset.card;
     if (shown != null) li.dataset.card = shown;
-    const q = !beside && qForm();
+    const q = !beside && !again && qForm();
     if (q) Object.assign(li.dataset, { q: q.elements.q.value, qs: q.elements.qs?.value || '' });
-    li.dataset.files = JSON.stringify(attached.map((a) => a.id));
-    li.dataset.receipt = sendId();
+    if (again?.q) Object.assign(li.dataset, { q: again.q, qs: again.qs || '' });
+    li.dataset.files = JSON.stringify(attached.map(({ id }) => ({ id })));
+    li.dataset.receipt = again?.receipt || sendId();
+    // On this device until the server has it, so leaving the task never loses it (unsent.js).
+    if (!tap && !again) keepUnsent({ ref, text, files: attached.map(({ id, name, kind, voice: v }) => ({ id, name, kind, ...(v != null ? { voice: v } : {}) })), receipt: li.dataset.receipt, at: Date.now(), ...(shown != null ? { card: shown } : {}), ...(beside ? { beside: 1 } : {}), ...(q ? { q: li.dataset.q, qs: li.dataset.qs } : {}) });
     // Voice notes show as a player at once (it plays from the phone's copy while it sends).
     const voices = attached.filter((a) => a.voice != null);
     if (voices.length) li.dataset.voice = '1';
@@ -631,8 +636,18 @@ export function initTask(root) {
     li.innerHTML = `<div class="bubble"><div class="who sendstate"></div>${esc(text)}${grid}${voiceCards ? `<div class="files">${voiceCards}</div>` : ''}</div>`;
     outbox.appendChild(li);
     toBottom();
-    post(li);
+    if (!again?.refused) return void post(li);
+    setState(li, 'failed');
+    li.querySelector('.sendstate').prepend(`${again.refused} `);
   }
+  // Sent on this device before and never taken (no signal, the app closed): it goes again.
+  const sendKept = () => {
+    for (const u of unsentOn(ref)) {
+      if (outbox.querySelector(`li[data-receipt="${u.receipt}"]`)) continue;
+      const files = (u.files || []).map((f) => ({ ...f, preview: f.voice != null || f.kind === 'image' || f.kind === 'video' ? `/files/${f.id}` : '' }));
+      send(u.text, files, { beside: !!u.beside, card: u.card ?? null, again: u });
+    }
+  };
 
   // Queued messages: Edit, Cancel and Send now. The server decides; the page shows the
   // queue it answers with. A message being edited keeps its editor through refreshes, and if the
@@ -664,7 +679,10 @@ export function initTask(root) {
   // A send the server already holds (its answer was lost and it is being sent again)
   // shows once, as the server's: the page's own bubble for it goes, and with it the resend.
   function dropHeld() {
-    for (const li of outbox.querySelectorAll('li[data-receipt]')) if (queue.querySelector(`li[data-hid="web-${li.dataset.receipt}"]`)) li.remove();
+    for (const li of outbox.querySelectorAll('li[data-receipt]')) if (queue.querySelector(`li[data-hid="web-${li.dataset.receipt}"]`)) {
+      sentNow(li.dataset.receipt);
+      li.remove();
+    }
   }
 
   const qpost = async (id, act, body = {}) => {
@@ -1171,6 +1189,7 @@ export function initTask(root) {
     box.focus();
   };
 
+  sendKept();
   initQReply();
   if (location.hash === '#reply') root.__reply();
   else if (location.hash === '#notdone') root.__notDone();
