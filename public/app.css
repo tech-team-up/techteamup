@@ -3325,6 +3325,10 @@ a.mi-i:hover { text-decoration: none; }
 .mi-toasts { position: fixed; z-index: 75; left: 50%; box-sizing: border-box; width: max-content; max-width: calc(100vw - 24px); border: 1px solid color-mix(in srgb, var(--line-strong), var(--muted) 30%); border-radius: var(--r); overflow: hidden; background: color-mix(in srgb, var(--surface), #fff 7%); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28); transform: translateX(-50%); }
 .mi-toast { position: relative; display: flex; align-items: center; gap: 14px; box-sizing: border-box; padding: 11px 14px; color: var(--ink); font-size: 15px; font-weight: 550; }
 .mi-toast:not(:last-child) { border-bottom: 1px solid var(--line-strong); }
+/* Swiped away to either side (manage.js swipes). */
+.mi-toast { touch-action: pan-y; user-select: none; }
+.mi-toasts, .mi-toast { transition: translate 0.16s ease-out, opacity 0.16s ease-out; }
+.mi-toasts.swiping, .mi-toast.swiping { transition: none; }
 /* Named lines are all one width, so an Undo stays put when a longer line joins it. */
 .mi-toasts:has(.named) { width: min(440px, calc(100vw - 24px)); }
 .mi-toast.named { min-height: 60px; padding: 9px 10px 9px 14px; }

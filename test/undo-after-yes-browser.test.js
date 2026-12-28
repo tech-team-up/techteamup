@@ -87,3 +87,19 @@ test('on the task page, on a phone: the line stands clear of the message box, to
   await x.over(1);
   await until(() => x.sent(1) === 1);
 });
+
+test('a yes whose line is swiped away in its seconds of Undo still goes', { timeout: 120_000 }, async (t) => {
+  const x = await start(t);
+  await x.page.goto(`${x.base}/?tab=needs_you`);
+  await tapSettled(x.page, x.go(0));
+  await x.undo(0).waitFor();
+  const at = await x.line(0).boundingBox();
+  await x.page.mouse.move(at.x + 40, at.y + at.height / 2);
+  await x.page.mouse.down();
+  await x.page.mouse.move(at.x + 200, at.y + at.height / 2, { steps: 8 });
+  await x.page.mouse.up();
+  await x.line(0).waitFor({ state: 'detached' });
+  assert.equal(x.sent(0), 0);
+  await x.over(0);
+  await until(() => x.sent(0) === 1);
+});

@@ -209,3 +209,55 @@ test('on a computer the line opens its task beside the list, by keyboard too, an
   const back = await x.page.evaluate((id) => fetch('/manage/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }).then((r) => r.json()), gone.undo);
   assert.equal(back.ref, x.refs[2]);
 });
+
+test('a line swiped to either side goes, its change stands, and a short or upward drag leaves it', { timeout: 120_000 }, async (t) => {
+  const x = await start(t, { viewport: { width: 448, height: 900 }, isMobile: true, hasTouch: true });
+  const cdp = await x.page.context().newCDPSession(x.page);
+  const touch = (type, px, py) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: px, y: py }] });
+  // From a place on the line, by dx and dy, held at the end so only the distance counts.
+  const swipe = async (at, dx, dy = 0) => {
+    const [px, py] = [at.x + at.width / 2, at.y + at.height / 2];
+    await touch('touchStart', px, py);
+    for (let i = 1; i <= 8; i++) await touch('touchMove', px + (dx * i) / 8, py + (dy * i) / 8);
+    await x.page.waitForTimeout(400);
+    await touch('touchEnd');
+    await x.page.waitForTimeout(400);
+  };
+  await x.approve(0);
+  await x.approve(1);
+  await x.still(0);
+  const home = await x.line(0).boundingBox();
+  await swipe(home, 45);
+  await swipe(home, 0, -60);
+  assert.deepEqual(await x.line(0).boundingBox(), home); // back where it was
+  // Started on Undo itself: a swipe, not a press.
+  await swipe(await x.undo(1).boundingBox(), -150);
+  assert.equal(await x.line(1).count(), 0);
+  assert.equal(await x.line(0).count(), 1);
+  await swipe(await x.line(0).boundingBox(), 150);
+  assert.equal(await x.page.locator('.mi-toasts').count(), 0);
+  assert.equal(new URL(x.page.url()).pathname, '/');
+  await x.page.reload();
+  await pageReady(x.page);
+  assert.equal(await x.page.locator('.mi-toasts').count(), 0); // gone for good
+  assert.deepEqual([x.status(0), x.status(1)], ['done', 'done']);
+  // The next one is drawn in its place, and still opens its task.
+  await x.approve(2);
+  await x.still(2);
+  await x.line(2).locator('b').tap();
+  await x.page.waitForURL(`**/t/${x.refs[2]}`);
+});
+
+test('a mouse can drag a line away without opening its task', { timeout: 120_000 }, async (t) => {
+  const x = await start(t);
+  await x.approve(0);
+  await x.still(0);
+  const at = await x.line(0).locator('b').boundingBox();
+  await x.page.mouse.move(at.x + 20, at.y + 8);
+  await x.page.mouse.down();
+  await x.page.mouse.move(at.x + 170, at.y + 10, { steps: 8 });
+  await x.page.mouse.up();
+  await until(async () => (await x.page.locator('.mi-toasts').count()) === 0);
+  assert.equal(new URL(x.page.url()).pathname, '/');
+  assert.equal(x.status(0), 'done');
+});
