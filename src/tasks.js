@@ -3489,6 +3489,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     if (waiting && tap) throw Object.assign(new Error(`“${waiting.label}” was chosen a moment ago and is about to go.`), { status: 409, stale: true });
     // Words that take it back also stop a yes given on one of this task's approval pages (a payment, an order).
     // An answer to a question is only about that question.
+    // Somebody who doesn't lead the task takes back only their own.
+    if (bystander && user && !waited && !tap && takesItBack(text)) heldYes?.stopTask(task.id, user.id);
     if (settles && !tap && (waiting || q == null || q === '') && takesItBack(text)) heldYes?.stopTask(task.id);
     else if (waiting) {
       await heldYes.first(`t${task.id}`);

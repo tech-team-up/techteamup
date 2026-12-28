@@ -17,8 +17,9 @@ const GRACE_MS = 1000;
 // Why one didn't go stays on its task for this long.
 const SAY_MS = 10 * 60_000;
 export const TOO_LATE = 'Too late to undo. It has already started.';
-// Words that open by taking the yes back. Anything else written after it follows it.
-export const takesItBack = (text) => /^\W*(no\s*([,.!]|$)|nope\b|stop\b|wait\b|cancel\b|undo\b|pause\b|hold (on|off|it|fire)\b|do ?n.?t\b|do not\b|not (yet|now|that)\b)/i.test(String(text || ''));
+// Words that open by taking the yes back, after any "sorry" or "please". Anything else written after it follows it.
+// Where it could be read either way it stops: a yes can be given again, a payment can't be taken back.
+export const takesItBack = (text) => /^\W*(?:(?:sorry|oh|oops|ah|ok|okay|please|actually|hey|um)\W+)*(no(?! (?:problem|worries)\b)\b|nope\b|nah\b|stop\b|wait\b|cancel\b|undo\b|pause\b|hang on\b|hold (?:on|off|it|fire)\b|never ?mind\b|leave (?:it|that)\b|scrap (?:it|that)\b|do ?n.?t\b|do not\b|not (?:yet|now|that)\b)/i.test(String(text || ''));
 const CHOSEN = (label) => `“${label}” was chosen a moment ago and is about to go.`;
 
 export function setupHeldYes(db) {
@@ -159,8 +160,9 @@ export function createHeldYes({ db, send = {}, onChange = () => {}, log = consol
       return r ? undo(r.id).undone : false;
     },
     // Everything said yes to on one task, its approval pages too (a payment, an order): the task was told to stop.
-    stopTask(taskId) {
-      for (const r of db.prepare("SELECT id FROM held_yes WHERE task_id = ? AND status = 'pending'").all(taskId)) undo(r.id);
+    // by: only what this person said yes to.
+    stopTask(taskId, by = null) {
+      for (const r of db.prepare("SELECT id, user_id FROM held_yes WHERE task_id = ? AND status = 'pending'").all(taskId)) if (by == null || r.user_id === by) undo(r.id);
     },
     on(about) {
       const r = shown.get(about);

@@ -406,8 +406,8 @@ test('a task runs end to end on Claude Code: session, first run with its rules, 
   const wait = WAIT();
   const sdk = fakeSdk(({ input, options }) => {
     const ref = /T-\d+|[A-Z]+-\d+/.exec(options.systemPrompt.append || '')?.[0];
-    // Every turn settles the task, or the app's own reminder can be the last thing said.
-    if (ref) setTimeout(() => tasks.update(ref, { status: 'waiting', ...wait }), 0);
+    // Every turn settles the task before it answers, as a real one does, or the app's own reminder can come next.
+    if (ref) tasks.update(ref, { status: 'waiting', ...wait });
     return { tools: [['mcp__techteamup__task_update', { ref, status: 'waiting' }, '{"ok":true}']], say: `Reply to: ${typeof input === 'string' ? input : '[parts]'}` };
   });
   const adapter = make(sdk);
