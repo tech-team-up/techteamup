@@ -3314,20 +3314,26 @@ a.mi-i:hover { text-decoration: none; }
 .mi-form { display: flex; flex-direction: column; gap: 10px; padding: 8px; }
 .mi-form label { display: flex; flex-direction: column; gap: 5px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
 .mi-form select, .mi-add select { min-height: 38px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font: inherit; font-weight: 500; }
-.mi-toasts { position: fixed; z-index: 75; left: 50%; width: max-content; max-width: calc(100vw - 24px); border-radius: 12px; overflow: hidden; box-shadow: 0 10px 30px rgba(17, 24, 39, 0.28); transform: translateX(-50%); }
-.mi-toast { display: flex; align-items: center; gap: 16px; box-sizing: border-box; padding: 11px 16px; background: var(--ink); color: var(--surface); font-size: 15px; font-weight: 550; }
-.mi-toast + .mi-toast { border-top: 1px solid color-mix(in srgb, var(--surface) 22%, var(--ink)); }
+/* A card like the app's own, a shade lighter in the dark so it stands clear of those behind it. */
+.mi-toasts { position: fixed; z-index: 75; left: 50%; box-sizing: border-box; width: max-content; max-width: calc(100vw - 24px); border: 1px solid color-mix(in srgb, var(--line-strong), var(--muted) 30%); border-radius: var(--r); overflow: hidden; background: color-mix(in srgb, var(--surface), #fff 7%); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28); transform: translateX(-50%); }
+.mi-toast { position: relative; display: flex; align-items: center; gap: 14px; box-sizing: border-box; padding: 11px 14px; color: var(--ink); font-size: 15px; font-weight: 550; }
+.mi-toast:not(:last-child) { border-bottom: 1px solid var(--line-strong); }
 /* Named lines are all one width, so an Undo stays put when a longer line joins it. */
 .mi-toasts:has(.named) { width: min(440px, calc(100vw - 24px)); }
-.mi-toast.named { min-height: 48px; padding: 4px 8px 4px 16px; }
-.mi-said { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.mi-toast.named .mi-said > span { font-size: 13px; line-height: 1.35; }
+.mi-toast.named { min-height: 60px; padding: 9px 10px 9px 14px; }
+.mi-said { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow-wrap: anywhere; color: inherit; }
+.mi-toast.named .mi-said > span { color: var(--muted); font-size: 13px; line-height: 1.35; }
 .mi-said b { overflow: hidden; font-weight: 650; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
-.mi-toast button { flex: none; min-height: 28px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.mi-toast.named button { min-width: 56px; min-height: 40px; padding: 0 8px; }
-.mi-toast button:focus-visible { outline-offset: -2px; }
-.mi-toast button:disabled { opacity: 0.5; cursor: default; }
-.mi-toast.bad { background: var(--coral-ink); color: #fff; }
+/* The whole line opens its task, Undo and the room round it apart. */
+a.mi-said:hover { text-decoration: none; }
+a.mi-said::after { content: ''; position: absolute; inset: 0; }
+a.mi-said:focus-visible { outline: none; }
+a.mi-said:focus-visible::after { outline: 2px solid var(--primary); outline-offset: -3px; border-radius: var(--r); }
+.mi-toast:has(a.mi-said:hover) { background: color-mix(in srgb, transparent, var(--ink) 5%); }
+.mi-toast .btn { position: relative; flex: none; padding: 0 14px; }
+.mi-toast .btn::before { content: ''; position: absolute; inset: -9px -10px; }
+.mi-toast.bad, .mi-toast.bad:has(a.mi-said:hover) { background: var(--coral-bg); color: var(--coral-ink); }
+.mi-toast.bad.named .mi-said > span { color: inherit; }
 /* On a phone the Feedback tab at the edge lay over the end of the lines, beside Undo: it steps aside while they show. */
 @media (max-width: 699px) { body:has(> .mi-toasts) .fbt-tab { display: none !important; } }
 .mi-add { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px; }

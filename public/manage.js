@@ -68,14 +68,14 @@ async function redraw() {
 // each one's time.
 const KEPT = 'ttu-said';
 const MOVED_MS = 600;
-let lines = []; // newest first: { text, name, undo, until, bad, keep, busy, el }
+let lines = []; // newest first: { text, name, ref, undo, until, bad, keep, busy, el }
 let stack = null;
 let spots = []; // where each Undo is drawn: { line, at }
 let lately = { spots: [], till: 0 }; // where they were until a moment ago
 
 function keepLines() {
   try {
-    sessionStorage.setItem(KEPT, JSON.stringify(lines.filter((l) => l.undo || l.keep).map(({ text, name, undo, until }) => ({ text, name, undo, until }))));
+    sessionStorage.setItem(KEPT, JSON.stringify(lines.filter((l) => l.undo || l.keep).map(({ text, name, ref, undo, until }) => ({ text, name, ref, undo, until }))));
   } catch {
     // no room, or not allowed: they still show on this page
   }
@@ -114,19 +114,31 @@ function drawLine(l) {
   if (!l.el) l.el = el('div');
   l.el.className = cls;
   l.el.setAttribute('role', l.bad ? 'alert' : 'status');
-  const words = el('span', { className: 'mi-said' }, el('span', { textContent: l.text }), l.name ? el('b', { textContent: l.name, title: l.name }) : null);
-  const undo = l.undo ? el('button', { type: 'button', textContent: 'Undo', onclick: (e) => takeBack(l, e) }) : null;
+  // Pressed anywhere but Undo, the line opens its task, where app.js opens any link to one.
+  const words = el(l.ref ? 'a' : 'span', { className: 'mi-said' }, el('span', { textContent: l.text }), l.name ? el('b', { textContent: l.name, title: l.name }) : null);
+  if (l.ref) {
+    words.href = `/t/${encodeURIComponent(l.ref)}`;
+    words.dataset.task = l.ref;
+    words.onclick = (e) => {
+      // A second tap on an Undo that has just gone, or this task already open: nothing to do.
+      if (!meantForAnother(null, e) && location.pathname !== words.pathname) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+  }
+  const undo = l.undo ? el('button', { type: 'button', className: 'btn secondary', textContent: 'Undo', onclick: (e) => takeBack(l, e) }) : null;
   undo?.setAttribute('aria-label', `Undo: ${[l.text, l.name].filter(Boolean).join(', ')}`);
   l.el.replaceChildren(words, ...(undo ? [undo] : []));
   clearTimeout(l.timer);
   l.timer = setTimeout(() => l.busy || drop(l), Math.max(0, l.until - Date.now()));
 }
-// said: words, or what the server answered { text, name, undo, ms }. ms = how long its Undo stands.
+// said: words, or what the server answered { text, name, ref, undo, ms }. ref = the task it opens, ms = how
+// long its Undo stands.
 export function say(said, { bad = false, keep = false } = {}) {
   const d = typeof said === 'string' ? { text: said } : said;
   // Words with nothing to press give way to the next line.
   for (const x of lines.filter((x) => !x.undo && !x.busy)) drop(x);
-  const l = { text: d.text, name: d.name || '', undo: d.undo || '', until: d.until || Date.now() + (d.ms || (d.undo ? 10_000 : 5000)), bad, keep };
+  const l = { text: d.text, name: d.name || '', ref: d.ref || '', undo: d.undo || '', until: d.until || Date.now() + (d.ms || (d.undo ? 10_000 : 5000)), bad, keep };
   if (!stack) {
     stack = el('div', { className: 'mi-toasts' });
     document.body.append(stack);
@@ -146,9 +158,10 @@ async function takeBack(l, e) {
   e.currentTarget.disabled = true;
   try {
     const d = await call('/manage/undo', { id: l.undo });
-    Object.assign(l, { text: d.text, name: d.name || l.name || l.text, undo: '', bad: false, keep: true, until: Date.now() + 5000 });
+    Object.assign(l, { text: d.text, name: d.name || l.name || l.text, ref: d.ref ?? l.ref, undo: '', bad: false, keep: true, until: Date.now() + 5000 });
     drawLine(l);
     keepLines();
+    settle();
     if (!goOn(d)) await redraw();
   } catch (err) {
     // Refused: it stands, and there is nothing left to press. Never answered: it can be pressed again.
@@ -170,6 +183,9 @@ function goOn(d) {
 async function run(body) {
   try {
     const d = await call('/manage', body);
+    // Deleted: its earlier lines still up have nothing to open now.
+    for (const l of lines.filter((l) => l.ref && d.gone === `/t/${l.ref}`)) drawLine(Object.assign(l, { ref: '' }));
+    keepLines();
     if (d.text !== 'No change') say(d, { keep: true });
     if (!goOn(d)) await redraw();
     return d;

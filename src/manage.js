@@ -83,6 +83,11 @@ export function createManage({ db, tasks }) {
     setTimeout(() => undos.delete(id), UNDO_MS).unref?.();
     return { ok: true, text, undo: id, ...more };
   }
+  // The task a line opens when it is pressed: none once the task is deleted.
+  const opens = (ref) => {
+    const t = getTask(db, ref);
+    return t && !t.deleted_at ? t.ref : '';
+  };
   async function undo(user, id) {
     const u = undos.get(String(id || ''));
     if (!u || u.by !== (user?.id ?? null)) throw bad('That can no longer be undone.');
@@ -92,7 +97,7 @@ export function createManage({ db, tasks }) {
     undos.delete(String(id));
     const more = (await u.back()) || {};
     changed('projects');
-    return { ok: true, text: 'Undone', name: (u.kind === 'task' && getTask(db, u.ref)?.title) || u.name, ...more };
+    return { ok: true, text: 'Undone', name: (u.kind === 'task' && getTask(db, u.ref)?.title) || u.name, ...(u.kind === 'task' ? { ref: opens(u.ref) } : {}), ...more };
   }
   // What a change set, read again before its undo: changed again since (by someone else, or on another
   // screen), putting the old values back would undo that too.
@@ -472,15 +477,16 @@ export function createManage({ db, tasks }) {
     const r = await going;
     const u = r.undo && undos.get(r.undo);
     // A task's line says which task (its name as it now is). The others have it in their words.
-    if (kind === 'task') r.name = getTask(db, r.ref || rest.join(':'))?.title || '';
-    if (u) Object.assign(u, { name: r.name || r.text, kind, ref: kind === 'task' ? r.ref || rest.join(':') : null, set: set.map((x) => ({ ...x, is: x.read() })) });
+    const ref = kind === 'task' ? r.ref || rest.join(':') : null;
+    if (ref) Object.assign(r, { name: getTask(db, ref)?.title || '', ref: opens(ref) });
+    if (u) Object.assign(u, { name: r.name || r.text, kind, ref, set: set.map((x) => ({ ...x, is: x.read() })) });
     changed(kind === 'task' ? 'task' : kind === 'project' ? 'projects' : 'tags');
     return r;
   }
 
   // A change made by its own button elsewhere on the page (Approve): the same line, with the same Undo.
   function offer(user, ref, text, back) {
-    const r = said(user, text, back, { name: getTask(db, ref)?.title || '' });
+    const r = said(user, text, back, { name: getTask(db, ref)?.title || '', ref: opens(ref) });
     Object.assign(undos.get(r.undo), { kind: 'task', ref });
     return r;
   }
