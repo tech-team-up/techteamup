@@ -71,9 +71,14 @@ export function say(text, undo = '', bad = false) {
   t.setAttribute('role', bad ? 'alert' : 'status');
   if (undo) t.append(el('button', { type: 'button', textContent: 'Undo', onclick: () => run({ undo }) }));
   // On a wide screen it sits clear of the boxes people type in.
-  const bar = [...document.querySelectorAll('form.ask, form.composer, .composer')].filter((f) => f.offsetParent).map((f) => f.getBoundingClientRect()).filter((r) => r.bottom > innerHeight - 160 && r.height < innerHeight / 2);
-  t.style.bottom = `${bar.length ? Math.round(innerHeight - Math.min(...bar.map((r) => r.top)) + 12) : 24}px`;
+  const settle = () => {
+    const bar = [...document.querySelectorAll('form.ask, form.composer, .composer')].filter((f) => f.offsetParent).map((f) => f.getBoundingClientRect()).filter((r) => r.bottom > innerHeight - 160 && r.height < innerHeight / 2);
+    t.style.bottom = `${bar.length ? Math.round(innerHeight - Math.min(...bar.map((r) => r.top)) + 12) : 24}px`;
+  };
   document.body.append(t);
+  settle();
+  // A box can come back just after (a card folding away when it is approved): clear of that one too.
+  for (const ms of [250, 800, 2000]) setTimeout(() => t.isConnected && settle(), ms);
   toastTimer = setTimeout(() => t.remove(), undo ? 10_000 : 5000);
 }
 async function run(body) {

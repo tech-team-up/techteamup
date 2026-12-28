@@ -93,6 +93,10 @@ test('Approve offers Undo, which brings the result back for review', { timeout: 
   const line = x.page.locator('.mi-toast', { hasText: 'Approved' });
   await line.waitFor();
   assert.equal(getTask(x.db, ref).status, 'done');
+  await x.page.waitForFunction(() => {
+    const box = document.querySelector('.composer').getBoundingClientRect();
+    return box.height > 0 && document.querySelector('.mi-toast').getBoundingClientRect().bottom <= box.top;
+  }); // clear of the message box that comes back as the card folds away
   await line.getByRole('button', { name: 'Undo' }).click();
   await x.page.locator('form.approve').waitFor();
   assert.equal(getTask(x.db, ref).status, 'review');
