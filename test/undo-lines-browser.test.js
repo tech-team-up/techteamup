@@ -1,0 +1,155 @@
+/* global document, getComputedStyle */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { createApp } from '../src/server.js';
+import { getTask } from '../src/db.js';
+import { pageReady, pageSettled, quiet, setup, until } from './helpers.js';
+
+// Several changes one after another: each has its own line, naming its task, and its Undo takes back that
+// one and no other (public/manage.js say).
+const TITLES = ['Order ten saddles', 'Book the village hall for the spring open day and the evening talk that follows it', 'Renew the van insurance'];
+
+async function start(t, opts = {}) {
+  const { db, tasks, adapter } = setup();
+  const refs = [];
+  for (const title of TITLES) {
+    const { ref } = await tasks.create({ brand: 'Harbour Coffee', title, brief: 'b', start: false });
+    tasks.update(ref, { status: 'review', summary: 's', result: 'All finished.', purpose: 'Asked for, and now there.', next_step: 'nothing' });
+    refs.push(ref);
+  }
+  const app = createApp({ db, tasks, adapter, log: quiet });
+  const server = await new Promise((r) => {
+    const s = app.listen(0, '127.0.0.1', () => r(s));
+  });
+  t.after(() => {
+    tasks.stop();
+    server.closeAllConnections();
+    server.close();
+  });
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', timeout: 30_000 });
+  t.after(() => browser.close());
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', ...opts })).newPage();
+  // How long each Undo stands is the server's to say: long here, so a slow machine doesn't end one mid-test.
+  const stands = [];
+  await page.route('**/approve', async (route) => {
+    const r = await route.fetch();
+    const d = await r.json();
+    if (d.said) d.said.ms = stands.shift() || 90_000;
+    await route.fulfill({ response: r, json: d });
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  await page.goto(`${base}/?tab=needs_you`);
+  await pageSettled(page);
+  const status = (i) => getTask(db, refs[i]).status;
+  const line = (i) => page.locator('.mi-toast', { hasText: TITLES[i] });
+  const undo = (i) => line(i).getByRole('button', { name: 'Undo' });
+  const approve = async (i) => {
+    // A press while its card is still moving up is not taken (the tap guard), as for a person: press again.
+    await until(async () => {
+      if (status(i) === 'review') await page.locator(`form.approve[action="/t/${refs[i]}/approve"] button`).first().click({ timeout: 2000 }).catch(() => {});
+      return undo(i).waitFor({ timeout: 1000 }).then(() => true, () => false);
+    }, 20_000);
+  };
+  // Long enough on screen for a press to count, and where it is drawn.
+  const still = async (i) => {
+    await page.waitForTimeout(700);
+    return undo(i).boundingBox();
+  };
+  return { db, tasks, page, base, refs, status, line, undo, approve, still, stands };
+}
+
+test('approving several tasks: each has its own line, and Undo takes back its own task only', { timeout: 120_000 }, async (t) => {
+  const x = await start(t);
+  await x.approve(0);
+  assert.match(await x.line(0).innerText(), /^Approved\s+Order ten saddles\s+Undo$/);
+  const first = await x.still(0);
+  await x.approve(1);
+  await x.approve(2);
+  assert.equal(await x.page.locator('.mi-toast').count(), 3);
+  // The first one's Undo has not moved, so a press on its way to it lands on it.
+  const now = await x.undo(0).boundingBox();
+  assert.deepEqual([now.x, now.y], [first.x, first.y]);
+  await x.page.mouse.click(first.x + first.width / 2, first.y + first.height / 2);
+  await until(() => x.status(0) === 'review');
+  assert.deepEqual([1, 2].map(x.status), ['done', 'done']);
+  await x.line(0).getByText('Undone').waitFor();
+  // The one in the middle of the three, then the last: still there, still their own.
+  await x.still(1);
+  await x.undo(1).click();
+  await until(() => x.status(1) === 'review');
+  assert.equal(x.status(2), 'done');
+  await x.undo(2).click();
+  await until(() => x.status(2) === 'review');
+  // A long name is cut to one line with dots and is whole for whoever asks.
+  assert.equal(await x.line(1).locator('b').getAttribute('title'), TITLES[1]);
+});
+
+test('a press where another Undo was a moment ago does nothing', { timeout: 120_000 }, async (t) => {
+  const x = await start(t);
+  x.stands.push(12_000);
+  await x.approve(0);
+  await x.approve(1);
+  const at = await x.still(0);
+  const [px, py] = [at.x + at.width / 2, at.y + at.height / 2];
+  await x.page.mouse.move(px, py);
+  // Pressed in the same moment as the lower line's time runs out and the other comes down into its place:
+  // the finger was on its way to the one that went.
+  await x.page.evaluate(([cx, cy]) => {
+    const lower = [...document.querySelectorAll('.mi-toast')].at(-1);
+    globalThis.landed = new Promise((done) => {
+      new globalThis.MutationObserver(() => {
+        if (lower.isConnected) return;
+        setTimeout(() => {
+          const b = document.elementFromPoint(cx, cy)?.closest('.mi-toast button');
+          b?.dispatchEvent(new globalThis.MouseEvent('click', { bubbles: true, detail: 1, clientX: cx, clientY: cy }));
+          done(!!b);
+        }, 50);
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+  }, [px, py]);
+  assert.equal(await x.page.evaluate(() => globalThis.landed), true);
+  await x.page.waitForTimeout(700);
+  assert.deepEqual([0, 1].map(x.status), ['done', 'done']);
+  // Pressed again now it has settled there, it is this task's.
+  await x.page.mouse.click(px, py);
+  await until(() => x.status(1) === 'review');
+  assert.equal(x.status(0), 'done');
+});
+
+test('on a phone the lines fit, stay for the next page, and Undo can be pressed again after no answer', { timeout: 120_000 }, async (t) => {
+  const x = await start(t, { viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  await x.approve(0);
+  await x.approve(1);
+  const box = await x.line(1).boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 360, JSON.stringify(box));
+  assert.ok((await x.undo(1).boundingBox()).height >= 40);
+  const name = await x.line(1).locator('b').evaluate((b) => ({ cut: b.scrollWidth > b.clientWidth, dots: getComputedStyle(b).textOverflow, high: b.offsetHeight }));
+  assert.ok(name.cut && name.dots === 'ellipsis' && name.high < 30, JSON.stringify(name));
+  // The next task opens as a page of its own: both can still be taken back.
+  await x.page.goto(`${x.base}/t/${x.refs[2]}`);
+  await pageReady(x.page);
+  assert.equal(await x.page.locator('.mi-toast').count(), 2);
+  await x.page.route('**/manage/undo', (r) => r.abort(), { times: 1 });
+  await x.still(0);
+  await x.undo(0).tap();
+  await x.line(0).getByText(/no connection/).waitFor();
+  assert.equal(x.status(0), 'done');
+  await x.still(0);
+  await x.undo(0).tap();
+  await until(() => x.status(0) === 'review');
+  assert.equal(x.status(1), 'done');
+});
+
+test('Undo on a task that has moved on is refused by name, and the others keep theirs', { timeout: 120_000 }, async (t) => {
+  const x = await start(t);
+  await x.approve(0);
+  await x.approve(1);
+  await x.tasks.message(x.refs[0], 'One more thing');
+  await x.still(0);
+  await x.undo(0).click();
+  await x.line(0).getByText(/moved on since/).waitFor();
+  assert.equal(await x.undo(0).count(), 0);
+  assert.equal(await x.undo(1).count(), 1);
+  assert.notEqual(x.status(0), 'review');
+});

@@ -54,7 +54,7 @@ test('managing things where they are seen, on a computer and a phone', { timeout
   await pc.locator('.mi-m input').fill('repa');
   await pc.keyboard.press('Enter');
   await until(() => projectOf(db, 'task', getTask(db, ref).id).name === 'Repairs');
-  await pc.locator('.mi-toast button').click();
+  await pc.locator('.mi-toast', { hasText: 'Moved to Repairs' }).getByRole('button', { name: 'Undo' }).click();
   await until(() => projectOf(db, 'task', getTask(db, ref).id).name === 'Bikes');
   // A right-click in the list, with the arrow keys kept to the menu.
   await pc.goto(`${base}/?tab=working`);
@@ -66,7 +66,7 @@ test('managing things where they are seen, on a computer and a phone', { timeout
   await entry(pc, 'Delete').click();
   await until(() => getTask(db, ref).deleted_at);
   await pc.waitForFunction((r) => ![...document.querySelectorAll(`a[data-task="${r}"]`)].some((a) => a.offsetParent), ref);
-  await pc.locator('.mi-toast button').click();
+  await pc.locator('.mi-toast', { hasText: 'Task deleted' }).getByRole('button', { name: 'Undo' }).click();
   await until(() => !getTask(db, ref).deleted_at);
   // A project, typed into the sidebar.
   const row = pc.locator(`.side [data-ws-id="${shop}"] > .mi-row`);
@@ -75,7 +75,7 @@ test('managing things where they are seen, on a computer and a phone', { timeout
   await pc.keyboard.type('Helmets');
   await pc.keyboard.press('Enter');
   await pc.waitForURL(/\/projects\/helmets$/);
-  assert.match(await pc.locator('.mi-toast').innerText(), /Helmets added/);
+  assert.match(await pc.locator('.mi-toast', { hasText: 'Helmets' }).innerText(), /Helmets added/);
 
   // On a phone the same menu is a sheet from the bottom, opened from the ... that is always there.
   const phone = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }, '/w/shop');

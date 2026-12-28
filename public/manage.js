@@ -1,6 +1,6 @@
 // Managing things where they are seen (src/manage.js). One menu, from ... or a right-click, on a
 // workspace, a project, a task or a type of work; + adds one with its name typed in place; a task's
-// title and project change with a click; the sidebar's order is dragged. Every change shows Undo.
+// title and project change with a click; the sidebar's order is dragged. Every change has a line with its Undo.
 import { place } from './float.js';
 import { morph } from './morph.js';
 import { timed } from './net.js';
@@ -36,7 +36,7 @@ async function call(path, body) {
     throw new Error("That didn't save: no connection. Try again.");
   }
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || "That didn't save. Try again.");
+  if (!r.ok) throw Object.assign(new Error(d.error || "That didn't save. Try again."), { refused: r.status < 500 });
   return d;
 }
 
@@ -61,51 +61,137 @@ async function redraw() {
   }
 }
 
-// --- The line that says what happened, with Undo -------------------------------------------------------
+// --- The lines that say what happened, each with its own Undo -------------------------------------------
+// One line for each change, naming what it was done to. A second change never takes the first one's line:
+// a new line goes on top and those under it stay where they are, so an Undo someone is reaching for never
+// turns into another task's. The lines are kept for this tab, so the next page still offers what is left of
+// each one's time.
 const KEPT = 'ttu-said';
-let toastTimer = null;
-export function say(text, undo = '', bad = false) {
-  $('.mi-toast')?.remove();
-  clearTimeout(toastTimer);
-  const t = el('div', { className: `mi-toast${bad ? ' bad' : ''}` }, el('span', { textContent: text }));
-  t.setAttribute('role', bad ? 'alert' : 'status');
-  if (undo) t.append(el('button', { type: 'button', textContent: 'Undo', onclick: () => run({ undo }) }));
-  // On a wide screen it sits clear of the boxes people type in.
-  const settle = () => {
-    const bar = [...document.querySelectorAll('form.ask, form.composer, .composer')].filter((f) => f.offsetParent).map((f) => f.getBoundingClientRect()).filter((r) => r.bottom > innerHeight - 160 && r.height < innerHeight / 2);
-    t.style.bottom = `${bar.length ? Math.round(innerHeight - Math.min(...bar.map((r) => r.top)) + 12) : 24}px`;
-  };
-  document.body.append(t);
+const MOVED_MS = 600;
+let lines = []; // newest first: { text, name, undo, until, bad, keep, busy, el }
+let stack = null;
+let spots = []; // where each Undo is drawn: { line, at }
+let lately = { spots: [], till: 0 }; // where they were until a moment ago
+
+function keepLines() {
+  try {
+    sessionStorage.setItem(KEPT, JSON.stringify(lines.filter((l) => l.undo || l.keep).map(({ text, name, undo, until }) => ({ text, name, undo, until }))));
+  } catch {
+    // no room, or not allowed: they still show on this page
+  }
+}
+// Clear of the boxes people type in, and of Skip and Next above one. When that moves the lines, or one
+// under them goes, where each Undo was is remembered for a moment: a press landing there then was meant
+// for the one it was.
+function settle() {
+  if (!stack) return;
+  const bar = [...document.querySelectorAll('form.ask, form.composer, .composer, .qrun')].filter((f) => f.offsetParent).map((f) => f.getBoundingClientRect()).filter((r) => r.bottom > innerHeight - 160 && r.height < innerHeight / 2);
+  // Beside a list, over the open task: in the middle of the window they lay on the list's answer buttons.
+  const over = bar.reduce((a, r) => (!a || r.left > a.left ? r : a), null);
+  stack.style.left = over ? `${Math.round(over.left + over.width / 2)}px` : '';
+  stack.style.maxWidth = over ? `${Math.round(over.width)}px` : '';
+  stack.style.bottom = `${bar.length ? Math.round(innerHeight - Math.min(...bar.map((r) => r.top)) + 12) : 24}px`;
+  const now = lines.filter((l) => l.undo).map((line) => ({ line, at: line.el.querySelector('button').getBoundingClientRect() }));
+  if (spots.some((s) => !now.some((n) => n.line === s.line && Math.abs(n.at.top - s.at.top) < 4 && Math.abs(n.at.left - s.at.left) < 4))) lately = { spots, till: Date.now() + MOVED_MS };
+  spots = now;
+}
+const meantForAnother = (l, e) => e.detail > 0 && Date.now() < lately.till && lately.spots.some((s) => s.line !== l && e.clientX >= s.at.left && e.clientX <= s.at.right && e.clientY >= s.at.top && e.clientY <= s.at.bottom);
+addEventListener('resize', settle);
+function drop(l) {
+  clearTimeout(l.timer);
+  l.el.remove();
+  lines = lines.filter((x) => x !== l);
+  if (!lines.length) {
+    stack?.remove();
+    stack = null;
+    spots = [];
+  }
+  keepLines();
+  settle();
+}
+function drawLine(l) {
+  const cls = `mi-toast${l.name ? ' named' : ''}${l.bad ? ' bad' : ''}`;
+  if (!l.el) l.el = el('div');
+  l.el.className = cls;
+  l.el.setAttribute('role', l.bad ? 'alert' : 'status');
+  const words = el('span', { className: 'mi-said' }, el('span', { textContent: l.text }), l.name ? el('b', { textContent: l.name, title: l.name }) : null);
+  const undo = l.undo ? el('button', { type: 'button', textContent: 'Undo', onclick: (e) => takeBack(l, e) }) : null;
+  undo?.setAttribute('aria-label', `Undo: ${[l.text, l.name].filter(Boolean).join(', ')}`);
+  l.el.replaceChildren(words, ...(undo ? [undo] : []));
+  clearTimeout(l.timer);
+  l.timer = setTimeout(() => l.busy || drop(l), Math.max(0, l.until - Date.now()));
+}
+// said: words, or what the server answered { text, name, undo, ms }. ms = how long its Undo stands.
+export function say(said, { bad = false, keep = false } = {}) {
+  const d = typeof said === 'string' ? { text: said } : said;
+  // Words with nothing to press give way to the next line.
+  for (const x of lines.filter((x) => !x.undo && !x.busy)) drop(x);
+  const l = { text: d.text, name: d.name || '', undo: d.undo || '', until: d.until || Date.now() + (d.ms || (d.undo ? 10_000 : 5000)), bad, keep };
+  if (!stack) {
+    stack = el('div', { className: 'mi-toasts' });
+    document.body.append(stack);
+  }
+  lines.unshift(l);
+  drawLine(l);
+  stack.prepend(l.el);
+  keepLines();
   settle();
   // A box can come back just after (a card folding away when it is approved): clear of that one too.
-  for (const ms of [250, 800, 2000]) setTimeout(() => t.isConnected && settle(), ms);
-  toastTimer = setTimeout(() => t.remove(), undo ? 10_000 : 5000);
+  for (const ms of [250, 800, 2000]) setTimeout(settle, ms);
+}
+// Undo on one line takes back that line's change and says so in its own place.
+async function takeBack(l, e) {
+  if (l.busy || meantForAnother(l, e)) return;
+  l.busy = true;
+  e.currentTarget.disabled = true;
+  try {
+    const d = await call('/manage/undo', { id: l.undo });
+    Object.assign(l, { text: d.text, name: d.name || l.name || l.text, undo: '', bad: false, keep: true, until: Date.now() + 5000 });
+    drawLine(l);
+    keepLines();
+    if (!goOn(d)) await redraw();
+  } catch (err) {
+    // Refused: it stands, and there is nothing left to press. Never answered: it can be pressed again.
+    Object.assign(l, { text: err.message, name: l.name || l.text, bad: true, until: Date.now() + 10_000, ...(err.refused ? { undo: '' } : {}) });
+  } finally {
+    l.busy = false;
+    drawLine(l);
+    keepLines();
+    settle();
+  }
+}
+// A change can leave this page with nothing to show, or have one of its own to open.
+function goOn(d) {
+  const here = location.pathname;
+  const go = d.go && (!d.from || here === d.from || here.startsWith(`${d.from}/`)) ? d.go : d.gone && here === d.gone ? '/' : '';
+  if (go) location.assign(go);
+  return !!go;
 }
 async function run(body) {
   try {
-    const d = await call(body.undo ? '/manage/undo' : '/manage', body.undo ? { id: body.undo } : body);
-    const here = location.pathname;
-    const go = d.go && (!d.from || here === d.from || here.startsWith(`${d.from}/`)) ? d.go : d.gone && here === d.gone ? '/' : '';
-    if (go) {
-      sessionStorage.setItem(KEPT, JSON.stringify({ text: d.text, undo: d.undo || '' }));
-      location.assign(go);
-      return d;
-    }
-    if (d.text !== 'No change') say(d.text, d.undo);
-    await redraw();
+    const d = await call('/manage', body);
+    if (d.text !== 'No change') say(d, { keep: true });
+    if (!goOn(d)) await redraw();
     return d;
   } catch (e) {
-    say(e.message, '', true);
+    say(e.message, { bad: true });
     return null;
   }
 }
-try {
-  const kept = JSON.parse(sessionStorage.getItem(KEPT) || 'null');
-  sessionStorage.removeItem(KEPT);
-  if (kept) say(kept.text, kept.undo);
-} catch {
-  // nothing kept
+function showKept() {
+  for (const l of lines) (clearTimeout(l.timer), l.el.remove());
+  lines = [];
+  stack?.remove();
+  stack = null;
+  try {
+    for (const d of JSON.parse(sessionStorage.getItem(KEPT) || '[]').reverse()) if (d.until > Date.now()) say(d, { keep: true });
+  } catch {
+    // nothing kept
+  }
 }
+showKept();
+// Back to a page the browser had put aside: what was undone or ran out meanwhile is not on offer.
+addEventListener('pageshow', (e) => e.persisted && showKept());
 
 // --- The menu -------------------------------------------------------------------------------------------
 let panel = null;
@@ -148,7 +234,7 @@ async function open(m, from, rect, step = '') {
   try {
     d = await call(`/manage?m=${encodeURIComponent(m)}`);
   } catch (e) {
-    return say(e.message, '', true);
+    return say(e.message, { bad: true });
   }
   if (at !== mine || !d.items.length) return;
   from?.closest?.('.mi-row')?.classList.add('mi-open');

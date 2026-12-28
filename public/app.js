@@ -617,7 +617,7 @@ document.addEventListener('submit', async (e) => {
     }
     if (!r.ok) throw new Error();
     const { said } = await r.json().catch(() => ({}));
-    if (said) say(said.text, said.undo);
+    if (said) say(said);
     if (root?.__acted) root.__acted();
     else if (form.isConnected) form.outerHTML = '<p class="answered">Approved, it is Done.</p>';
     refreshInbox();

@@ -3314,8 +3314,19 @@ a.mi-i:hover { text-decoration: none; }
 .mi-form { display: flex; flex-direction: column; gap: 10px; padding: 8px; }
 .mi-form label { display: flex; flex-direction: column; gap: 5px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
 .mi-form select, .mi-add select { min-height: 38px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font: inherit; font-weight: 500; }
-.mi-toast { position: fixed; z-index: 75; left: 50%; display: flex; align-items: center; gap: 16px; max-width: calc(100vw - 24px); padding: 11px 16px; border-radius: 12px; background: var(--ink); color: var(--surface); font-size: 15px; font-weight: 550; box-shadow: 0 10px 30px rgba(17, 24, 39, 0.28); transform: translateX(-50%); }
-.mi-toast button { min-height: 28px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.mi-toasts { position: fixed; z-index: 75; left: 50%; width: max-content; max-width: calc(100vw - 24px); border-radius: 12px; overflow: hidden; box-shadow: 0 10px 30px rgba(17, 24, 39, 0.28); transform: translateX(-50%); }
+.mi-toast { display: flex; align-items: center; gap: 16px; box-sizing: border-box; padding: 11px 16px; background: var(--ink); color: var(--surface); font-size: 15px; font-weight: 550; }
+.mi-toast + .mi-toast { border-top: 1px solid color-mix(in srgb, var(--surface) 22%, var(--ink)); }
+/* Named lines are all one width, so an Undo stays put when a longer line joins it. */
+.mi-toasts:has(.named) { width: min(440px, calc(100vw - 24px)); }
+.mi-toast.named { min-height: 48px; padding: 4px 8px 4px 16px; }
+.mi-said { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mi-toast.named .mi-said > span { font-size: 13px; line-height: 1.35; }
+.mi-said b { overflow: hidden; font-weight: 650; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.mi-toast button { flex: none; min-height: 28px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.mi-toast.named button { min-width: 56px; min-height: 40px; padding: 0 8px; }
+.mi-toast button:focus-visible { outline-offset: -2px; }
+.mi-toast button:disabled { opacity: 0.5; cursor: default; }
 .mi-toast.bad { background: var(--coral-ink); color: #fff; }
 .mi-add { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px; }
 .mi-add input { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font: inherit; }
