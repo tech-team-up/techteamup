@@ -403,10 +403,11 @@ test('a task runs end to end on Claude Code: session, first run with its rules, 
   const db = openDb(':memory:');
   importSeed(db, seed);
   let tasks;
+  const wait = WAIT();
   const sdk = fakeSdk(({ input, options }) => {
     const ref = /T-\d+|[A-Z]+-\d+/.exec(options.systemPrompt.append || '')?.[0];
     // Every turn settles the task, or the app's own reminder can be the last thing said.
-    if (ref) setTimeout(() => tasks.update(ref, { status: 'waiting', ...WAIT() }), 0);
+    if (ref) setTimeout(() => tasks.update(ref, { status: 'waiting', ...wait }), 0);
     return { tools: [['mcp__techteamup__task_update', { ref, status: 'waiting' }, '{"ok":true}']], say: `Reply to: ${typeof input === 'string' ? input : '[parts]'}` };
   });
   const adapter = make(sdk);
