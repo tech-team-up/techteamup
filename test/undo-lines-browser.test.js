@@ -261,3 +261,31 @@ test('a mouse can drag a line away without opening its task', { timeout: 120_000
   assert.equal(new URL(x.page.url()).pathname, '/');
   assert.equal(x.status(0), 'done');
 });
+
+test('on a computer the lines lie over the list of tasks, not over the task or chat beside it', { timeout: 120_000 }, async (t) => {
+  const x = await start(t);
+  const box = (sel) => x.page.locator(sel).first().boundingBox();
+  const overList = async () => {
+    const [l, list, ask] = [await box('.mi-toasts'), await box('.col-list'), await box('form.ask')];
+    assert.ok(l.x >= list.x && l.x + l.width <= list.x + list.width, JSON.stringify([l, list]));
+    assert.ok(l.y + l.height <= ask.y, JSON.stringify([l, ask]));
+  };
+  await x.approve(0);
+  await x.still(0);
+  await overList();
+  // With a task open beside it, approved there or in the list.
+  await x.line(0).locator('b').click();
+  await x.page.waitForURL(`**/t/${x.refs[0]}`);
+  await x.page.locator('form.composer').waitFor();
+  await x.approve(1);
+  await x.still(1);
+  await overList();
+  // The list dragged narrower takes them with it.
+  await x.page.evaluate(() => (document.querySelector('.col-list').style.maxWidth = '300px'));
+  await until(async () => (await box('.mi-toasts')).width <= 276);
+  await overList();
+  // A page with neither: the middle of the page, not of the window with its menu.
+  await x.page.goto(`${x.base}/overview`);
+  const [l, wide] = [await box('.mi-toasts'), await box('.col-wide')];
+  assert.ok(Math.abs(l.x + l.width / 2 - (wide.x + wide.width / 2)) <= 1, JSON.stringify([l, wide]));
+});
