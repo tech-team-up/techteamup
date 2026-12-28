@@ -10,6 +10,7 @@ import { initTabsFit } from './tabsfit.js';
 import './manage.js';
 import { sendId, timed, timedFresh } from './net.js';
 import { sendUnsent } from './unsent.js';
+import { bringBack } from './refill.js';
 import { closeOnPop, onThumbInLink, onViewerClick } from './viewer.js';
 import { editorHtml, fileRefs, keepSure, laterPost, sure } from './later.js';
 import { installExternalLinks } from './external-links.js';
@@ -2163,6 +2164,8 @@ document.addEventListener('submit', async (e) => {
     btn.disabled = false;
   }
 });
+
+bringBack();
 
 // The page's script has run to its end: every handler above is set up. Tests that drive a real
 // browser wait for this rather than for the network to go quiet: on a busy machine the last download

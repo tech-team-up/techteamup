@@ -2081,6 +2081,8 @@ html.call-framed body > :not(.callbar):not(.call-frame) { display: none !importa
 .set-tz { min-height: 42px; display: flex; align-items: center; font-size: 14px; color: var(--muted); }
 .set-note { margin: 0; font-size: 14px; color: var(--muted); }
 .set-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+.set-card { scroll-margin-top: 76px; }
+.set-card .set-msg { margin: 10px 0; }
 .set-msg { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink-2); }
 .set-ok { color: var(--primary); }
 .set-err { color: var(--coral-ink); }
