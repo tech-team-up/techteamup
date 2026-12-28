@@ -2657,12 +2657,15 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     if (released) tasks.hub.emit('any', { type: 'slots' });
     return { released };
   }));
-  // What is running against the limits now, for the agent host's capacity monitor (numbers only).
+  // What is running against the limits now, for the agent host's capacity monitor, and which scheduled
+  // jobs are high priority (their ids). A run asks for its slot only once its scheduler has begun it,
+  // so the scheduler needs to know beforehand which jobs not to keep behind the others.
+  const highRoutines = db.prepare("SELECT cron_job_id AS id FROM task_types WHERE priority = 'high' AND cron_job_id IS NOT NULL ORDER BY cron_job_id").pluck();
   app.get('/api/slots/status', (req, res) => {
     if (!bearerOk(req)) return res.status(401).json({ error: 'Not signed in.' });
     const st = tasks.slots?.status();
     if (!st) return res.json({ off: true });
-    res.set('Cache-Control', 'no-store').json({ limit: st.limit, used: st.used, tasks: st.tasksUsed, helpers: st.helpers, helper_limit: st.helperLimit, helpers_per_task: st.helpersPerTask, routines: st.routinesUsed, routine_limit: st.routineLimit, waiting: st.waiting.length });
+    res.set('Cache-Control', 'no-store').json({ limit: st.limit, used: st.used, tasks: st.tasksUsed, helpers: st.helpers, helper_limit: st.helperLimit, helpers_per_task: st.helpersPerTask, routines: st.routinesUsed, routine_limit: st.routineLimit, waiting: st.waiting.length, high_routines: highRoutines.all() });
   });
 
   // How many helpers may run at once in all, and for one task.
