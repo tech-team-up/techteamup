@@ -11,7 +11,7 @@ test('intake is tasks only: a new task or the existing one, discussions included
     assert.match(prompt, /do not settle open decisions or start implementing/);
     assert.match(prompt, /tasks only/);
     assert.match(prompt, /Never answer it here, however quick the question/);
-    assert.match(prompt, files ? /always becomes a new task/ : /An existing task: [\s\S]*task_message[\s\S]*reopens it if it was finished/);
+    assert.match(prompt, /An existing task: [\s\S]*task_message[\s\S]*reopens it if it was finished/);
     assert.match(prompt, files ? /start=false/ : /start=true/);
   }
 });

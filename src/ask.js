@@ -28,8 +28,9 @@ import { isNoAiAccount } from './aiready.js';
 // failed, or it replied without filing anything), the app files the task itself (tasks.fileAsk). With
 // no AI account the task waits for one, saying so plainly, and starts by itself once one is connected
 // (aiready.js).
-// Files sent with the ask are shown to the intake, then go to the task it files: they show
-// with the request and the task's first run gets them (images inline).
+// Files sent with the ask (a voice note is one) are shown to the intake, then go where the words go. A
+// new task shows them with its request and its first run gets them (images inline). When the words go
+// into an existing task, task_message takes the files along with them (filesOf), in the one message.
 //
 // Asks live in the database (table asks), not in memory: the Hermes run carries on while the
 // app restarts for a release, so on start-up every ask still going is picked up again and ends
@@ -51,8 +52,9 @@ export function intakeInstructions(baseUrl, { files = false, strategies = [], as
     `The Ask box is tasks only: everything typed here becomes a task, or goes into the existing task it belongs to. Never answer it here, however quick the question: a quick question is a task too, and the answer is given in that task. Do not do the work here; it runs in the task.`,
     `A new task: file it straight away with ONE call to the TechTeamUp task_create tool (through tool_call when it is deferred; you do not need tool_describe, tags_list or projects_list first: its arguments and the current brands, types of work and projects are below). Arguments: brand (one brand below), tags (1-2 types of work below; any client, event or site goes in project), project (one of that brand's projects below, a new name for a new client, event, site or ongoing responsibility, or leave out for a one-off), title (short), brief (the full request with any context needed), request (${who}'s words exactly), start=${files ? 'false' : 'true'}${askId ? `, ask="${askId}"` : ''}. Reuse these names exactly; only call tags_list or projects_list if you genuinely need more detail than this. Then reply with just the task ref, e.g. SC-14.`,
     files
-      ? `${who} attached files (listed below the message; images are included so you can see them), so this always becomes a new task: describe in the brief what they show where it matters to the work. TechTeamUp attaches the files to the task and starts it with them, which is why start=false.`
-      : `An existing task: when the words plainly continue a task that already exists (they name it, its title or subject, or follow up work already in hand, open or done), find it with task_list (query = a few of its words) and post the words there with ONE call to task_message (ref, text = ${who}'s words exactly, via="Ask box"${askId ? `, ask="${askId}"` : ''}). That carries the task on, and reopens it if it was finished. A question about a task ("how is X getting on?") goes to it the same way and is answered there. When the task is waiting on ${who} (status needs_you or review), the words reach it and its card stays open, unanswered: that is right for anything they ask, add or comment. Only when the words plainly answer the question it has on screen (needs in the task_list result) also pass answers = that question word for word; never for an approval (send, buy, publish), which ${who} taps on the card. Then reply with just that task's ref. When it is not plainly the same work, or you are unsure, file a new task.`,
+      ? `${who} attached files, voice notes included (listed below the message; images are inline so you can see them, and a voice note's words are typed up there). TechTeamUp takes the files to whichever task the words go to, new or existing, so having files never makes it a new task: decide from what they say and show. It starts a new one with them itself, which is why start=false there; in its brief, describe what the files show where it matters to the work.`
+      : '',
+    `An existing task: when the words plainly continue a task that already exists (they name it, its title or subject, or follow up work already in hand, open or done), find it with task_list (query = a few of its words) and post the words there with ONE call to task_message (ref, text = ${who}'s ${files ? 'typed words exactly, or "" when they typed none (never the typed-up voice note: it goes with its file)' : 'words exactly'}, via="Ask box"${askId ? `, ask="${askId}"` : ''}). That carries the task on, and reopens it if it was finished. A question about a task ("how is X getting on?") goes to it the same way and is answered there. When the task is waiting on ${who} (status needs_you or review), the words reach it and its card stays open, unanswered: that is right for anything they ask, add or comment. Only when the words plainly answer the question it has on screen (needs in the task_list result) also pass answers = that question word for word; never for an approval (send, buy, publish), which ${who} taps on the card. Then reply with just that task's ref. When it is not plainly the same work, or you are unsure, file a new task.`,
     'A request for a discussion, conversation, brainstorming or planning becomes a task for the continuing exchange, even when no implementation is requested. For a discussion task, the brief must say to begin the conversation and ask the first unresolved question; do not settle open decisions or start implementing merely because a task was created.',
     asker ? '' : `Big picture: ${strategyRule(owner, baseUrl)} Here in the Ask box that means: record it with strategy_set (via="Ask box"), then file one task (start=true, in that brand's Other unless a project fits${askId ? `, ask="${askId}"` : ''}) to check the brand's plans, open tasks, routines and project purposes against it, with their words in full in the brief, and say in its brief that the strategy is now held on the Overview (${baseUrl}/overview). Reply with just that task's ref.`,
     asker ? '' : strategyBlock(strategies, owner, baseUrl),
@@ -125,6 +127,15 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     const state = a.status === 'running' && !ref ? 'waiting' : a.status === 'failed' ? 'failed' : a.answer ? 'answer' : ref ? 'filed' : 'failed';
     return { id: a.id, text: a.text || '', label: n ? (n === 1 ? '1 file' : `${n} files`) : '', started: a.started, ended: a.ended_at || null, thread: a.session_id || a.id, state, answer: a.answer || null, ref, title: a.title || null, error: a.error || null };
   };
+  // The files sent with an ask, for the message that takes its words into an existing task (mcp.js
+  // task_message). typed: whether any words were typed with them. Null when it carries none.
+  async function filesOf(id) {
+    const ask = live.get(String(id)) || load(db.prepare("SELECT * FROM asks WHERE id = ? AND status = 'running'").get(String(id)));
+    if (!ask?.files?.length) return null;
+    const att = ask.att || (await attachments(ask.files));
+    return att && { ...att, typed: !!ask.text };
+  }
+  tasks?.askFilesBy?.(filesOf);
   const finish = (ask, fields) => save(ask.id, { ...fields, ended_at: Date.now() });
   // Claude rate limits: the same hold the tasks use, so an ask and the tasks back off together.
   const cool = tasks?.claude || createClaudeCool({ db });
@@ -275,6 +286,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     let att = null;
     try {
       att = ask.files.length ? await attachments(ask.files) : null;
+      ask.att = att;
       // No AI account connected (aiready.js): the intake can't run, so the app files the words
       // itself and the task waits for an account, rather than a run Hermes refuses.
       if (!ask.run_id && tasks?.aiMissing?.(askAgent(ask).id)) {
@@ -406,9 +418,11 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
     save(ask.id, { ref });
     tasks?.landAsk?.(ask.id, ref); // an intake that filed a task without naming the ask
-    if (att) await handOver(ref, ask, att);
+    // Words that went into an existing task took their files with them: never its first run again.
+    if (att && !filesSent(ask.id)) await handOver(ref, ask, att);
     finish(ask, { status: 'done', title: getTask(db, ref)?.title || '' });
   }
+  const filesSent = (id) => !!db.prepare('SELECT files_sent FROM asks WHERE id = ?').get(id)?.files_sent;
   // The task this ask's intake filed with task_create(ask=...), known the moment it was filed.
   const filedRef = (id) => db.prepare('SELECT filed_ref FROM asks WHERE id = ?').get(id)?.filed_ref || null;
 
@@ -492,7 +506,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     // On start-up: every ask that was still going when the app stopped is watched again.
     resume() {
       const rows = db.prepare(`SELECT a.* FROM asks a WHERE a.status = 'running' OR (
-        a.status = 'done' AND a.files != '[]' AND EXISTS (
+        a.status = 'done' AND a.files != '[]' AND a.files_sent = 0 AND EXISTS (
           SELECT 1 FROM tasks t WHERE t.ref = a.ref AND t.status = 'working'
           AND t.start_pending = 0 AND t.turn_pending IS NULL
           AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id = t.id)
@@ -505,7 +519,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
           // recording any durable task start. Recover that input, never replay a run.
           const task = getTask(db, ask.ref);
           const ran = task && db.prepare('SELECT 1 FROM task_runs WHERE task_id = ? LIMIT 1').get(task.id);
-          if (task && ask.files.length && !ran && !task.turn_pending && !task.start_pending) {
+          if (task && ask.files.length && !ask.files_sent && !ran && !task.turn_pending && !task.start_pending) {
             attachments(ask.files).then((att) => handOver(ask.ref, ask, att)).then(() => finish(ask, { status: 'done', title: task.title })).catch((e) => log.error(`ask handover ${ask.id}: ${e.message}`));
           } else finish(ask, { status: 'done', title: task?.title || '' });
         } else run(ask);

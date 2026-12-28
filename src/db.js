@@ -526,6 +526,8 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // after an app restart sends them again unchanged, since Hermes refuses a changed request under
   // a key it already took (409).
   addColumn('asks', 'sent_rules', 'TEXT');
+  // 1 once the ask's files went with its words into a task that was there before it (mcp.js task_message).
+  addColumn('asks', 'files_sent', 'INTEGER NOT NULL DEFAULT 0');
   // A task filed from a reply in the Ask box: the earlier exchange it continued, shown above the
   // owner's words on the task ([{who: 'owner'|'assistant', text}], JSON). NULL otherwise.
   addColumn('tasks', 'request_thread', 'TEXT');
