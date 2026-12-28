@@ -212,6 +212,15 @@ test('POST /api/slots/helpers: bearer only; places by task, from the task\'s ses
   const st = await (await get('/api/slots/status')).json();
   assert.deepEqual([st.helper_limit, st.helpers_per_task, st.limit], [4, 2, 6]);
   assert.equal((await get('/api/slots/status', null)).status, 401);
+  // Which scheduled jobs are high priority, read as they stand now.
+  assert.deepEqual(st.high_routines, []);
+  const addType = db.prepare('INSERT INTO task_types (name, cron_job_id, priority) VALUES (?, ?, ?)');
+  addType.run('Inbox', 'job-inbox', 'high');
+  addType.run('Tidy', 'job-tidy', 'normal');
+  addType.run('No job', null, 'high');
+  assert.deepEqual((await (await get('/api/slots/status')).json()).high_routines, ['job-inbox']);
+  db.prepare("UPDATE task_types SET priority = 'normal' WHERE cron_job_id = 'job-inbox'").run();
+  assert.deepEqual((await (await get('/api/slots/status')).json()).high_routines, []);
   assert.deepEqual(await (await post('/api/slots/helpers/release', { grant: one.grant })).json(), { released: true });
 });
 
