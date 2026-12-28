@@ -462,6 +462,14 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
     return as.length ? db.prepare(`SELECT MIN(COALESCE(last_active, started_at)) at FROM runs WHERE ref_hint IN (${as.map(() => '?').join(',')})`).get(...as).at : null;
   }
 
+  // The first time the bridge says when scheduled runs began, the last week's runs are read once more:
+  // a routine is timed by its latest runs, and those would count their wait in line as work.
+  function beganSince(now) {
+    if (getMeta(db, 'runs_began')) return null;
+    setMeta(db, 'runs_began', '1');
+    return now - 7 * DAY;
+  }
+
   async function syncRuns(changed = new Set()) {
     const nowLocal = Date.now() / 1000;
     let origin = Number(getMeta(db, 'runs_origin'));
@@ -566,7 +574,9 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
         seen++;
       }
     })();
-    setMeta(db, 'runs_cursor', ((d.sessions || []).some((s) => s.dir) && misreadSince()) || now);
+    const sessions = d.sessions || [];
+    const again = [sessions.some((s) => s.dir) && misreadSince(), sessions.some((s) => s.began) && beganSince(now)].filter(Boolean);
+    setMeta(db, 'runs_cursor', again.length ? Math.min(...again) : now);
     const owners = await resolveOwnersSoon(db, { sinceSec: now - 8 * DAY });
     return { seen, owners, agents: d.agents };
   }

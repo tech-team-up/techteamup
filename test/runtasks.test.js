@@ -174,6 +174,20 @@ test('the run sync makes the run tasks as it reads', async (t) => {
   assert.equal(routineRunTasks(db, routineId)[0].summary, 'Done the thing.');
 });
 
+test('the first time runs come with when they began, the last week is read once more', async (t) => {
+  const { db } = await fixture(t);
+  const asked = [];
+  const read = async (cmd, since) => {
+    if (cmd !== 'runs') return cmd === 'outcomes' ? { outcomes: [] } : cmd === 'prices' ? { prices: {} } : { now: NOW, agents: {} };
+    asked.push(since);
+    return { now: NOW, agents: { main: { ok: true } }, sessions: [{ id: 'local-x', agent: 'main', source: 'cron', title: '', root: 'local-x', job: 'aaa111bbb222', started: NOW - 160, began: NOW - 130, active: NOW - 100, msgs: 5, state: 'completed', usage: [] }] };
+  };
+  const sync = createRunSync({ db, read, log: quiet });
+  for (let i = 0; i < 3; i++) await sync.syncRuns();
+  assert.ok(Math.abs(NOW - asked[1] - 7 * 86400) < 600, 'then from a week back');
+  assert.ok(NOW - asked[2] < 600, 'and from then on only what is new');
+});
+
 test('inbox rows show the routine a task belongs to, and the mark opens the routine', async (t) => {
   const ctx = await fixture(t);
   const rh = routineHref(ctx.db.prepare('SELECT id, name, link_code FROM task_types WHERE id = ?').get(ctx.routineId));
