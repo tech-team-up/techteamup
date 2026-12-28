@@ -261,7 +261,7 @@ export function initTask(root) {
   // live thread. A run can carry several (sent together, oldest first), each with any
   // attachment list after its text, so every bubble whose words are in the input goes.
   function confirmSent(input) {
-    for (const li of outbox.querySelectorAll('li:not(.failed)')) if (li.dataset.text ? input.includes(li.dataset.text) : input.includes('[Attached files]')) li.remove();
+    for (const li of outbox.querySelectorAll('li:not(.failed, .waits)')) if (li.dataset.text ? input.includes(li.dataset.text) : input.includes('[Attached files]')) li.remove();
   }
 
   // The message that started the run: the owner's words, or one quiet line for a run the app
