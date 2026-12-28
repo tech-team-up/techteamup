@@ -3328,6 +3328,8 @@ a.mi-i:hover { text-decoration: none; }
 .mi-toast button:focus-visible { outline-offset: -2px; }
 .mi-toast button:disabled { opacity: 0.5; cursor: default; }
 .mi-toast.bad { background: var(--coral-ink); color: #fff; }
+/* On a phone the Feedback tab at the edge lay over the end of the lines, beside Undo: it steps aside while they show. */
+@media (max-width: 699px) { body:has(> .mi-toasts) .fbt-tab { display: none !important; } }
 .mi-add { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px; }
 .mi-add input { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font: inherit; }
 .mi-add select { max-width: 40%; min-height: 40px; }
