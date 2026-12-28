@@ -119,8 +119,12 @@ test('a press where another Undo was a moment ago does nothing', { timeout: 120_
 
 test('on a phone the lines fit, stay for the next page, and Undo can be pressed again after no answer', { timeout: 120_000 }, async (t) => {
   const x = await start(t, { viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  // The Feedback tab, where an install has it, keeps to the same edge: out of the way while a line shows.
+  await x.page.evaluate(() => document.body.append(Object.assign(document.createElement('button'), { className: 'fbt-tab', textContent: 'Feedback' })));
+  assert.equal(await x.page.locator('.fbt-tab').isVisible(), true);
   await x.approve(0);
   await x.approve(1);
+  assert.equal(await x.page.locator('.fbt-tab').isVisible(), false);
   const box = await x.line(1).boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= 360, JSON.stringify(box));
   assert.ok((await x.undo(1).boundingBox()).height >= 40);
