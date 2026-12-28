@@ -80,16 +80,21 @@ function keepLines() {
     // no room, or not allowed: they still show on this page
   }
 }
-// Clear of the boxes people type in, and of Skip and Next above one. When that moves the lines, or one
+// Over the list of tasks where there is one, never over the task or chat beside it; with no list, over the
+// chat. Clear of the boxes people type in there, and of Skip and Next above one. When that moves the lines, or one
 // under them goes, where each Undo was is remembered for a moment: a press landing there then was meant
 // for the one it was.
+const sized = new ResizeObserver(() => settle()); // a column dragged wider, or a task opened beside a chat
 function settle() {
   if (!stack) return;
-  const bar = [...document.querySelectorAll('form.ask, form.composer, .composer, .qrun')].filter((f) => f.offsetParent).map((f) => f.getBoundingClientRect()).filter((r) => r.bottom > innerHeight - 160 && r.height < innerHeight / 2);
-  // Beside a list, over the open task: in the middle of the window they lay on the list's answer buttons.
-  const over = bar.reduce((a, r) => (!a || r.left > a.left ? r : a), null);
+  const list = document.querySelector('.col-list:not(:has(.chats-list))');
+  const col = list?.offsetWidth ? list.getBoundingClientRect() : null;
+  if (col) sized.observe(list);
+  const bars = [...document.querySelectorAll('form.ask, form.composer, .composer, .qrun')].filter((f) => f.offsetParent).map((f) => (sized.observe(f), f.getBoundingClientRect())).filter((r) => r.bottom > innerHeight - 160 && r.height < innerHeight / 2);
+  const over = col || bars.reduce((a, r) => (!a || r.left < a.left ? r : a), null) || document.querySelector('.col-wide')?.getBoundingClientRect();
+  const bar = over ? bars.filter((r) => r.left < over.right && r.right > over.left) : bars;
   stack.style.left = over ? `${Math.round(over.left + over.width / 2)}px` : '';
-  stack.style.maxWidth = over ? `${Math.round(over.width)}px` : '';
+  stack.style.maxWidth = over ? `${Math.round(over.width - (col ? 24 : 0))}px` : '';
   stack.style.bottom = `${bar.length ? Math.round(innerHeight - Math.min(...bar.map((r) => r.top)) + 12) : 24}px`;
   const now = lines.filter((l) => l.undo).map((line) => ({ line, at: line.el.querySelector('button').getBoundingClientRect() }));
   if (spots.some((s) => !now.some((n) => n.line === s.line && Math.abs(n.at.top - s.at.top) < 4 && Math.abs(n.at.left - s.at.left) < 4))) lately = { spots, till: Date.now() + MOVED_MS };
@@ -105,6 +110,7 @@ function drop(l) {
     stack?.remove();
     stack = null;
     spots = [];
+    sized.disconnect();
   }
   keepLines();
   settle();
