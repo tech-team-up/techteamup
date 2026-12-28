@@ -1,3 +1,4 @@
+import { say } from './manage.js';
 import { liveStream } from './live.js';
 import { argsFromPreview, callOutcome, describeCall, groupKey, toolName } from './describe.js';
 import { initComposer } from './compose.js';
@@ -565,7 +566,7 @@ export function initTask(root) {
         // While questions are open the words answer the one on screen: say which, so they can't
         // land on a later one if it moved on meanwhile (another screen answered it).
         // Words begun before the questions came are a message, not an answer to one of them (beside).
-        body: JSON.stringify(messageBody({ ...li.dataset, files: JSON.parse(li.dataset.files || '[]') })),
+        body: JSON.stringify({ ...messageBody({ ...li.dataset, files: JSON.parse(li.dataset.files || '[]') }), ...(li.dataset.tap ? { undo: 1 } : {}) }),
       }, 30_000);
       if (r.status >= 500) throw Object.assign(new Error('the app is restarting'), { again: true });
       const d = await r.json().catch(() => ({}));
@@ -585,7 +586,11 @@ export function initTask(root) {
         return;
       }
       if (!r.ok) throw new Error(d.error || 'Could not send');
-      if (d.queued || d.held) {
+      if (d.yes) {
+        // It waits a few seconds (src/heldyes.js): the card says so, and the line has its Undo.
+        if (d.said) say(d.said);
+        li.remove();
+      } else if (d.queued || d.held) {
         // Swap the sending bubble for the queue as it now stands, in one step. Answers can
         // come back out of order; the queue only grows while a run goes, so keep the longer one.
         keepDown(() => {

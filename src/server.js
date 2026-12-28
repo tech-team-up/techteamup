@@ -19,6 +19,7 @@ import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGr
 import { brandTag, brandTags, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setDefaultBrand, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
+import { answerSender, createHeldYes } from './heldyes.js';
 import { createRepeats, repeatBlock, taskIdsWithJobs } from './repeats.js';
 import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
@@ -350,7 +351,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ systems = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ systems = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -568,7 +569,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // Access that was refused, and a machine caller with a wrong key: one line in the log.
   app.use((req, res, next) => {
     res.on('finish', () => {
-      if (res.statusCode !== 403 && !(res.statusCode === 401 && /^\/(mcp$|api\/)/.test(req.path))) return;
+      if (res.statusCode !== 403 && !(res.statusCode === 401 && /^\/(mcp$|login$|api\/|files\/)/.test(req.path))) return;
       log.log(`refused ${res.statusCode} ${req.method} ${logPath(req.originalUrl)}${req.user ? ` person ${req.user.id}` : ''} from ${req.ip}`);
     });
     next();
@@ -1415,6 +1416,18 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       if (!g || g.brand.slug !== t.brand.slug) groups.push((g = { brand: t.brand, types: [] }));
       g.types.push(t);
     }
+    // Jobs that repeat inside a task (repeats.js), each once under its task's workspace: only those on tasks this person may see.
+    const order = brandOrder();
+    for (const r of repeats?.listed() || []) {
+      const t = getTaskById(db, r.task_id);
+      if (!t || t.deleted_at || t.test || !canSee(db, viewer(), t) || !active.every((g) => t.tags?.some((x) => x.id === g.id))) continue;
+      const slug = brandTag(db, t.brand_id).slug;
+      const brand = order.get(slug) || { i: 1e9, key: '', name: 'No workspace', slug: '' };
+      let g = groups.find((x) => x.brand.slug === brand.slug);
+      if (!g) groups.push((g = { brand, types: [] }));
+      (g.jobs ||= []).push({ task: t, on: r.status === 'on', html: (id) => repeatRows(t, [r], { ...repeatRights(t), id }) });
+    }
+    groups.sort((a, b) => a.brand.i - b.brand.i);
     page(res, { title: 'Routines', page: 'wide', active: 'routines', place: placeSlug(active), chips: true, filter: { active, base: '/routines' }, wide: v.routinesPage({ head: placeHeadOf(active, 'routines'), groups, tags: tagsFor(), active, status: String(req.query.status || '') }) });
   });
 
@@ -1673,7 +1686,19 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   };
   app.get('/manage', manages((req) => manage.menu(req.user, req.query.m)));
   app.post('/manage', express.json({ limit: '32kb' }), manages((req) => manage.act(req.user, req.body || {})));
-  app.post('/manage/undo', express.json({ limit: '4kb' }), manages((req) => manage.undo(req.user, req.body?.id)));
+  app.post('/manage/undo', express.json({ limit: '4kb' }), manages((req) => (heldYes?.row(req.body?.id) ? undoYes(req) : manage.undo(req.user, req.body?.id))));
+  // A yes in its few seconds of Undo (heldyes.js). Only the person who said it takes it back, and whether they
+  // were in time is the server's to say, once and for good.
+  const waitsForUndo = (req) => !!heldYes && !!req.body?.undo && readPrefs(db, req.user?.id ?? null).undo;
+  function undoYes(req) {
+    if (heldYes.row(req.body.id).user_id !== (req.user?.id ?? null)) throw Object.assign(new Error('That can no longer be undone.'), { status: 404 });
+    const { undone, text } = heldYes.undo(req.body.id);
+    if (!undone) throw Object.assign(new Error(text), { status: 409 });
+    return { ok: true, text };
+  }
+  // The answer to the tap: the line to show, with this yes's own Undo for as long as it stands.
+  const yesSaid = (req, h, name, text, ref = '') => ({ yes: h, ...(h.status === 'pending' && heldYes.row(h.id).user_id === (req.user?.id ?? null) ? { said: { text, name, ...(ref ? { ref } : {}), undo: h.id, ms: h.left_ms } } : {}) });
+  v.setHeldYes((taskId) => heldYes?.on(`t${taskId}`) || null);
   app.get('/archive', (req, res) => page(res, { title: 'Archived and deleted', page: 'wide', active: 'archive', wide: putAwayPage(putAway(db, req.user), { when: v.when, days: DELETED_DAYS }) }));
 
   // Every tag, behind Filter on the lists.
@@ -2330,6 +2355,16 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         return res.redirect(303, `/t/${task.ref}`);
       }
       const tap = req.body.tap === true || req.body.tap === 1 || req.body.tap === '1';
+      // A tapped answer that would start the assistant waits a few seconds, with Undo (heldyes.js).
+      const said = { q: req.body.q ?? null, qs: req.body.qs ?? null, card: cardOf(req) };
+      const yesId = `t${task?.id}-${receipt || crypto.randomUUID()}`;
+      const starts = answering && !beside && !ids.length && waitsForUndo(req) ? tasks.startsWork(req.params.ref, req.body.text, said) : null;
+      if (task && (starts || heldYes?.row(yesId))) {
+        const h = heldYes.hold({ id: yesId, about: `t${task.id}`, taskId: task.id, userId: req.user?.id ?? null, label: starts, body: { text: req.body.text, on: { ...said, device } } });
+        if (h.status === 'refused') throw Object.assign(new Error(h.error), { status: 409 });
+        tasks.markSeen(task.id);
+        return res.json({ ref: task.ref, ...yesSaid(req, h, task.title, task.action ? 'Approved' : `Answered “${h.label}”`, task.ref) });
+      }
       const r = await tasks.message(req.params.ref, req.body.text, { files: files ? await attachmentsFor(ids, { wait: !asking || beside }) : null, q: req.body.q ?? null, qs: req.body.qs ?? null, card: cardOf(req), device, receipt, tap, ...(beside ? { aside: true, via: 'the message box' } : {}), user: req.user || null, bystander: !!task && !ownsOrAdmin(req, task) });
       if (r.answered) console.log(`answer ${r.ref}${req.body.q != null ? ` q${req.body.q}` : ''}${r.repeat ? ' (repeat)' : ''} from ${device || 'unknown device'}: ${String(req.body.text || '').replace(/\s+/g, ' ').slice(0, 60)}`);
       const t = getTask(db, r.ref);
@@ -2409,7 +2444,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
 
   // Jobs that repeat on a task (repeats.js). They act with its owner's access, so only its owner starts,
   // runs or changes one; whoever may answer for the task can stop one.
-  const repeatsHtml = (task) => (repeats?.on ? repeatRows(task, repeats.forTask(task.id), { mine: !viewer() || ownerIdOf(db, task) === viewerId(), mayStop: !viewer() || isAdmin(viewer()) || ownerIdOf(db, task) === viewerId(), blocked: repeatBlock(db, task, viewer() ? viewerId() : null)?.why || '' }) : '');
+  const repeatRights = (task) => ({ mine: !viewer() || ownerIdOf(db, task) === viewerId(), mayStop: !viewer() || isAdmin(viewer()) || ownerIdOf(db, task) === viewerId(), blocked: repeatBlock(db, task, viewer() ? viewerId() : null)?.why || '' });
+  const repeatsHtml = (task) => (repeats?.on ? repeatRows(task, repeats.forTask(task.id), repeatRights(task)) : '');
   // (What to do has no length limit, so its form takes as much as an agent's call does.)
   app.post('/t/:ref/repeat/:id/:act', express.urlencoded({ extended: false, limit: '2mb' }), express.json({ limit: '2mb' }), (req, res, next) => {
     const { ref, id, act } = req.params;
@@ -3366,6 +3402,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     telegram: { chat: String(b.tg_chat ?? ''), when: String(b.tg_when || '') },
     email: { when: String(b.email_when || '') },
     follow: String(b.follow || ''),
+    // A page opened before this was on it leaves it as it is.
+    ...(b.undo_here === '1' ? { undo: b.undo === '1' } : {}),
   });
   const saveMySettings = (b) => {
     const input = settingsFrom(b);
@@ -4010,6 +4048,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       tasks.hub?.emit('any', { type: 'task', ref: task.ref });
     },
     gate, second, auth, sameSite: (req) => sameSite(req),
+    heldYes, waitsForUndo, yesSaid, userOf: (id) => person(db, id), heldLine: v.heldLine,
     // Reading it is an owner's too: the record holds the details of requests on tasks others can't open.
     adminOnly: (req, res) => adminOnly(req, res) || (gateOwner(req.user) ? null : refuse(req, res, 'Only a company owner can open this.')),
     layout: ({ title, wide }, res) => v.layout({ nav: nav(res.req), title, page: 'wide', wide }),
@@ -5197,6 +5236,9 @@ async function main() {
     onChange: (kind, taskId) => (kind === 'message' && taskId ? tasks.changed(taskId) : tasks.hub.emit('any', { type: 'later' })),
   });
   if (background) later.start();
+  // A tapped yes waits a few seconds, with Undo, before it starts anything. One left waiting by a restart still goes.
+  const heldYes = createHeldYes({ db, send: { answer: answerSender({ db, tasks }) }, onChange: (r) => r.task_id && tasks.changed(r.task_id) });
+  tasks.heldYesBy(heldYes);
   const feedback = createAppFeedback({ db, tasks, files, baseUrl, brand: env.FEEDBACK_BRAND || '', project: env.FEEDBACK_PROJECT || '' });
   // Help & feedback to the TechTeamUp project (HELP_RELAY_URL; 'off' = no button).
   // HELP_PRIVATE without the socket has nobody to read it: no button then, never GitHub instead.
@@ -5229,7 +5271,8 @@ async function main() {
   const gateShip = approvalsFile === 'off' ? null : recordFile(db, approvalsFile);
   const browserGate = browserGates(env);
   const systems = createSystems({ command: env.CONNECT_COMMAND || '', agents: commandAgents(env.AGENT_COMMANDS_FOR) });
-  const app = createApp({ systems, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ systems, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  if (background) heldYes.start();
   // Any line of the record the copy missed last time.
   gateShip?.().catch((e) => console.error(`approvals log: not copied at start: ${e.message}`));
   // Heavy libraries are loaded now, before the stall watch starts: loaded later by the first job that
@@ -5264,6 +5307,7 @@ async function main() {
     review.stop();
     ask.stop();
     later.stop();
+    heldYes.stop();
     repeats.stopTimer();
     tokens.stop();
     operator?.close();

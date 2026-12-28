@@ -1452,6 +1452,13 @@ body.viewing .fbt-tab { display: none !important; }
 .repeat.off .rep-when-w b { color: var(--muted); font-weight: 600; }
 .rep-body { padding: 0 12px 12px; }
 .rep-what { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rep-row { padding: 12px 14px 4px; border-top: 1px solid var(--line-2); }
+.rep-row:first-child { border-top: 0; }
+.rep-row > .row-title { color: var(--ink); overflow-wrap: anywhere; }
+.rep-row > .repeat { margin: 0; border: 0; background: none; }
+.rep-row > .repeat > summary { padding: 4px 0; font-size: 14px; }
+.rep-row .rep-next { font-size: 13.5px; }
+.rep-row .rep-body { padding: 0 0 12px; }
 .rep-acts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 10px; }
 .rep-acts .btn { min-height: 44px; }
 .rep-edit > summary { display: inline-flex; align-items: center; cursor: pointer; list-style: none; }

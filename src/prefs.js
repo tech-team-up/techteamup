@@ -8,6 +8,7 @@
 //                  or never ('off'); with their own chat ID. Needs the Telegram connection.
 //   email          the same choice for email (backup by default), to their own sign-in address.
 //                  Needs the Email connection.
+//   undo           a tapped yes waits a few seconds, with Undo, before it starts anything (heldyes.js).
 //   follow         how closely they follow tasks they watch: every update, status changes, or only
 //                  when one is finished.
 // Stored in user_prefs (quiet.js has the table and the account owner's row 0). Missing values read as
@@ -35,6 +36,7 @@ export const DEFAULT_PREFS = Object.freeze({
   telegram: Object.freeze({ chat: '', when: 'backup' }),
   email: Object.freeze({ when: 'backup' }),
   follow: 'status',
+  undo: true,
 });
 
 export function readPrefs(db, userId = null) {
@@ -47,6 +49,7 @@ export function readPrefs(db, userId = null) {
     telegram: { chat: String(p.telegram?.chat || ''), when: TELEGRAM_WHEN[p.telegram?.when] ? p.telegram.when : DEFAULT_PREFS.telegram.when },
     email: { when: EMAIL_WHEN[p.email?.when] ? p.email.when : DEFAULT_PREFS.email.when },
     follow: FOLLOW[p.follow] ? p.follow : DEFAULT_PREFS.follow,
+    undo: typeof p.undo === 'boolean' ? p.undo : DEFAULT_PREFS.undo,
   };
 }
 
@@ -67,7 +70,7 @@ export function savePrefs(db, userId, input = {}) {
   if (!EMAIL_WHEN[emailWhen]) throw bad('Pick when email is used.');
   const follow = String(input.follow || DEFAULT_PREFS.follow);
   if (!FOLLOW[follow]) throw bad('Pick how closely to follow tasks you watch.');
-  const p = { ...readPrefsRaw(db, userId), quiet, alerts, telegram: { chat, when }, email: { when: emailWhen }, follow };
+  const p = { ...readPrefsRaw(db, userId), quiet, alerts, telegram: { chat, when }, email: { when: emailWhen }, follow, undo: typeof input.undo === 'boolean' ? input.undo : readPrefs(db, userId).undo };
   writePrefsRaw(db, userId, p);
   return readPrefs(db, userId);
 }
