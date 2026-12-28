@@ -157,3 +157,55 @@ test('Undo on a task that has moved on is refused by name, and the others keep t
   assert.equal(await x.undo(1).count(), 1);
   assert.notEqual(x.status(0), 'review');
 });
+
+test('pressing a line anywhere but Undo opens its task, and a double tap on Undo does not', { timeout: 120_000 }, async (t) => {
+  // On a phone: a page of its own.
+  const x = await start(t, { viewport: { width: 448, height: 900 }, isMobile: true, hasTouch: true });
+  await x.approve(0);
+  await x.still(0);
+  const at = await x.undo(0).boundingBox();
+  const [px, py] = [at.x + at.width / 2, at.y + at.height / 2];
+  await x.page.touchscreen.tap(px, py);
+  await x.line(0).getByText('Undone').waitFor();
+  await x.page.touchscreen.tap(px, py);
+  await until(() => x.status(0) === 'review');
+  await x.page.waitForTimeout(700);
+  assert.equal(new URL(x.page.url()).pathname, '/');
+  await x.approve(1);
+  await x.still(1);
+  // The very edge of the line, off the words.
+  const box = await x.line(1).boundingBox();
+  await x.page.touchscreen.tap(box.x + 5, box.y + box.height - 5);
+  await x.page.waitForURL(`**/t/${x.refs[1]}`);
+  await pageReady(x.page);
+  assert.equal(x.status(1), 'done');
+  assert.equal(await x.undo(1).count(), 1); // still on offer there
+});
+
+test('on a computer the line opens its task beside the list, by keyboard too, and a deleted task opens nothing', { timeout: 120_000 }, async (t) => {
+  const x = await start(t);
+  await x.approve(0);
+  await x.approve(1);
+  await x.still(0);
+  await x.page.evaluate(() => (globalThis.samePage = true));
+  await x.line(0).locator('b').click();
+  await x.page.waitForURL(`**/t/${x.refs[0]}`);
+  await x.line(1).getByRole('link').focus();
+  await x.page.keyboard.press('Enter');
+  await x.page.waitForURL(`**/t/${x.refs[1]}`);
+  assert.equal(await x.page.evaluate(() => globalThis.samePage), true);
+  // Light on a light page, dark on a dark one.
+  const shade = () => x.page.evaluate(() => {
+    const c = document.createElement('canvas').getContext('2d');
+    c.fillStyle = getComputedStyle(document.querySelector('.mi-toasts')).backgroundColor;
+    c.fillRect(0, 0, 1, 1);
+    return c.getImageData(0, 0, 1, 1).data[0];
+  });
+  assert.ok((await shade()) > 240);
+  await x.page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  assert.ok((await shade()) < 60);
+  const gone = await x.page.evaluate((m) => fetch('/manage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ m, do: 'delete' }) }).then((r) => r.json()), `task:${x.refs[2]}`);
+  assert.deepEqual([gone.name, gone.ref], [TITLES[2], '']);
+  const back = await x.page.evaluate((id) => fetch('/manage/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }).then((r) => r.json()), gone.undo);
+  assert.equal(back.ref, x.refs[2]);
+});
