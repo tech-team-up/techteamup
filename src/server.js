@@ -569,7 +569,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // Access that was refused, and a machine caller with a wrong key: one line in the log.
   app.use((req, res, next) => {
     res.on('finish', () => {
-      if (res.statusCode !== 403 && !(res.statusCode === 401 && /^\/(mcp$|api\/)/.test(req.path))) return;
+      if (res.statusCode !== 403 && !(res.statusCode === 401 && /^\/(mcp$|login$|api\/|files\/)/.test(req.path))) return;
       log.log(`refused ${res.statusCode} ${req.method} ${logPath(req.originalUrl)}${req.user ? ` person ${req.user.id}` : ''} from ${req.ip}`);
     });
     next();
