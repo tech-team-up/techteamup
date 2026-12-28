@@ -13,6 +13,7 @@ import { SKILL_FILES } from './skillfiles.js';
 import { estimateLimitRule, estimateOk, estimateRefusal } from './estimates.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { answerModern, isModern } from './mcpmodern.js';
 import crypto from 'node:crypto';
 import * as z from 'zod/v4';
 import { names } from './names.js';
@@ -301,7 +302,9 @@ const said = (e) => ({ content: [{ type: 'text', text: JSON.stringify({ refused:
 
 function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null, listing = false }) {
   const tagging = taggingRule(db);
-  const server = new McpServer({ name: 'techteamup', version: '1.0.0' }, { instructions: filingRule(tagging) });
+  const about = { info: { name: 'techteamup', version: '1.0.0' }, instructions: filingRule(tagging) };
+  const server = new McpServer(about.info, { instructions: about.instructions });
+  server.about = about; // what this caller is told, for mcpmodern.js
   // A limited agent's key (agentscope.js): only its tools are here, each checked against its
   // workspaces before it runs, whatever run key or arguments come with the call.
   const limited = limitedCaller(db, { caller, scope: bearerScope });
@@ -1291,6 +1294,17 @@ export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, 
     const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, gate, signIns, newWorkspace, hasBrowser, skillFiles, repeats, errors, adapter, bearerScope, caller, listing });
     const limited = limitedCaller(db, { caller, scope: bearerScope });
     const server = limited ? withProjectScope(agentWorkspaces(db, limited), make, { brands: true }) : make();
+    if (isModern(req.headers, req.body)) {
+      try {
+        const out = await answerModern(req.headers, req.body, server);
+        if (out.body) res.status(out.status).json(out.body);
+        else res.status(out.status).end();
+      } catch (e) {
+        logger.error(`mcp: ${e.message}`);
+        if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
+      }
+      return;
+    }
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       transport.close();

@@ -104,7 +104,7 @@ import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './n
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
 import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, ownTakesTask, walledFrom } from './people.js';
-import { captureConsole, createErrorLog } from './errors.js';
+import { captureConsole, createErrorLog, logPath } from './errors.js';
 import { operatorSocket } from './operator.js';
 import { agentsHeard } from './heard.js';
 import { createGcWatch, createStallWatch, createWaitSampler } from './stall.js';
@@ -411,6 +411,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const writeHead = res.writeHead;
     res.writeHead = function (...args) {
       if (appStopping() && !this.headersSent) this.setHeader('Connection', 'close');
+      // Nothing between the app and the person may keep a page, whatever its address ends in. Only where the answer has
+      // no rule of its own, and not no-store: a browser then loads a page again on Back instead of showing it at once.
+      if (!this.headersSent && !this.hasHeader('Cache-Control')) this.setHeader('Cache-Control', 'private, no-cache');
       return writeHead.apply(this, args);
     };
     next();
@@ -560,7 +563,16 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
-    errors?.record({ source: 'server', kind, message: e.message || String(e), stack: e.stack, where: `${req.method} ${req.route?.path || req.path}`, route: `${req.method} ${req.originalUrl}`.slice(0, 500), ref: reqRef(req), ...extra });
+    errors?.record({ source: 'server', kind, message: e.message || String(e), stack: e.stack, where: `${req.method} ${req.route?.path || req.path}`, route: `${req.method} ${req.path.startsWith('/reset/') ? logPath(req.originalUrl) : req.originalUrl}`.slice(0, 500), ref: reqRef(req), ...extra });
+
+  // Access that was refused, and a machine caller with a wrong key: one line in the log.
+  app.use((req, res, next) => {
+    res.on('finish', () => {
+      if (res.statusCode !== 403 && !(res.statusCode === 401 && /^\/(mcp$|api\/)/.test(req.path))) return;
+      log.log(`refused ${res.statusCode} ${req.method} ${logPath(req.originalUrl)}${req.user ? ` person ${req.user.id}` : ''} from ${req.ip}`);
+    });
+    next();
+  });
 
   // Any answer of 500 or more is an error, whatever produced it.
   if (errors) {
@@ -825,6 +837,13 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   app.get('/favicon.ico', (req, res) => sendFrom(res, path.join(ROOT, 'public', 'brand', 'icon-192.png')));
   // The first time the agent comes in with the token, the setup's Join step shows it has joined.
   const mcpSeen = { done: false };
+  // Assistants call from their own machines and send no Origin. A browser names the website it is on, and only the
+  // app's own pages may call this from one.
+  app.use('/mcp', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.headers.origin || !auth || auth.sameOrigin(req)) return next();
+    res.status(403).json({ jsonrpc: '2.0', error: { code: -32000, message: "This address isn't open to other websites." }, id: null });
+  });
   app.all('/mcp', express.json({ limit: '2mb' }), (req, res, next) => {
     if (!mcpSeen.done && mcpKey()) {
       const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
@@ -3865,7 +3884,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return out;
   };
   // typed: rules someone wrote on a card that had changed, kept to copy.
-  const agentsPage = (res, { error = '', ok = '', fresh = null, typed = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', (typed ? `<section class="set-card"><h2 class="sec-h">What you typed</h2>${v.copyBox(typed, 'Your rules')}</section>` : '') + v.agentsPage({ markOf, uses: (a) => connectionsCard(db, viewer(), a, listConnections(db, a.id)), workspaces: db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all(), agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
+  const agentsPage = (res, { error = '', ok = '', fresh = null, typed = '' } = {}) => page(res.set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', (typed ? `<section class="set-card"><h2 class="sec-h">What you typed</h2>${v.copyBox(typed, 'Your rules')}</section>` : '') + v.agentsPage({ markOf, uses: (a) => connectionsCard(db, viewer(), a, listConnections(db, a.id)), workspaces: db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all(), agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
   // An added agent's own join instruction, with its own key (shown the one time it is issued).
   const agentJoin = (key, kind) => joinInstruction({ baseUrl: names.baseUrl, token: key, joinHelp: joinHelpOf(kind) });
   // Add an agent: its name (and kind, when the app has adapters for more than one). It gets its own

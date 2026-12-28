@@ -168,6 +168,9 @@ export function regroup(db) {
   return moved;
 }
 
+// An address as it may be written down: no query, and never a link that sets a password.
+export const logPath = (url) => String(url || '').split('?')[0].replace(/^\/reset\/.*/, '/reset/:link').slice(0, 300);
+
 // A verdict's note is kept to this.
 export const NOTE_MAX = 2000;
 export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNew = null, isOlderBuild = gitBuildOrder() }) {
