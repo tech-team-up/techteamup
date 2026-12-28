@@ -632,6 +632,10 @@ User docs: https://techteamup.com/docs/security/#agent-keys. Tests: test/key-ask
 
 ## How long a text may be
 
+**Where a request came from, and what is kept of it.** A signed-in change needs an `Origin` or `Referer` of the app itself (`sameOrigin`, src/auth.js). `/mcp` is called by assistants, which send none; one from another website is refused with 403 (src/server.js). An answer with no caching rule of its own goes out `private, no-cache`, so no proxy or content network keeps it, while a browser can still bring a page straight back on Back. Refused access (403, and 401 on `/mcp` and `/api/`) is one `refused ...` line in the log, its address cut by `logPath` (src/errors.js) so no query or password link is written down.
+
+**The MCP version without a handshake (2026-07-28).** src/mcpmodern.js answers clients that name their version in each request: `server/discover`, `tools/list` and `tools/call`, by the same server the older versions get, with headers that must say what the body says. Lists are marked private to the key. When the SDK answers this version itself, this file can go. Tests: test/request-checks.test.js.
+
 What an agent's call can be refused for by length or count is said in that field's own description. One limit is made once, with `textMax` or `countMax` (`src/limits.js`): its `says` goes in the field's `describe` in src/mcp.js, and its `check` refuses a longer one with what was sent, the limit, how much to cut and where the rest goes. A text that is taken at any length but kept only up to a point says so with `cutAt`.
 
 - **Nothing to remember.** test/tool-limits.test.js calls every tool through the real endpoint with each text and list far too long. It fails when one is refused, or quietly cut, without its description saying so, and when a refusal leaves out what to do. A new tool or field fails it until it has an example call there.
