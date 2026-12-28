@@ -9,6 +9,7 @@ import { initFloats, place } from './float.js';
 import { initTabsFit } from './tabsfit.js';
 import './manage.js';
 import { sendId, timed, timedFresh } from './net.js';
+import { sendUnsent } from './unsent.js';
 import { closeOnPop, onThumbInLink, onViewerClick } from './viewer.js';
 import { editorHtml, fileRefs, keepSure, laterPost, sure } from './later.js';
 import { installExternalLinks } from './external-links.js';
@@ -1399,6 +1400,20 @@ document.querySelector('.push-close')?.addEventListener('click', (e) => {
 })();
 
 window.addEventListener('online', refreshInbox);
+
+// Messages sent on a task that isn't open now and never got through (no signal): they go as soon as there
+// is a connection, from whichever page is up (unsent.js), with a line saying so.
+async function flushUnsent() {
+  if (!navigator.onLine) return;
+  const went = await sendUnsent([...document.querySelectorAll('[data-task-root]')].map((x) => x.dataset.ref));
+  if (!went.length) return;
+  const words = (went.at(-1).text || 'your files').replace(/\s+/g, ' ');
+  topLine(went.length > 1 ? `Sent ${went.length} messages that were waiting` : `Sent: ${words.length > 60 ? `${words.slice(0, 60)}…` : words}`);
+  refreshInbox();
+}
+window.addEventListener('online', flushUnsent);
+setInterval(flushUnsent, 30_000);
+flushUnsent();
 
 // Ask the assistant anything. Each message gets its own card and its own state, so several
 // can be on the go at once and none replaces another. The task is made the moment it is sent: the box
