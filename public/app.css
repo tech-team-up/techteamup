@@ -426,6 +426,7 @@ code { font: 13.5px var(--mono); background: var(--line-2); padding: 1px 4px; bo
 .search { position: relative; margin: 0 0 16px; }
 .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; color: var(--muted); }
 .search input { width: 100%; height: 42px; padding: 0 12px 0 38px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); font: inherit; color: var(--ink); }
+::placeholder { color: var(--muted); opacity: 1; } /* the browser's own grey is too faint on the dark boxes */
 .search input::placeholder { color: var(--muted); }
 /* A phone has the search in its top bar and Filter at the end of the workspace row. */
 .find-row, .filter-link { display: none; }
@@ -1924,8 +1925,8 @@ body.viewing .fbt-tab { display: none !important; }
 .call-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .call-btn + .files-link { margin-left: 0; }
 /* Calls not set up yet: the buttons stay, dimmed; a tap says how to set calls up. */
-.call-off { opacity: 0.5; }
-.call-off:hover { opacity: 0.8; }
+.call-off { opacity: 0.72; }
+.call-off:hover { opacity: 0.9; }
 .call-off-in { display: flex; flex-direction: column; gap: 12px; padding: 20px; }
 /* Several agents: the top bar's Call asks which agent to call, one button each. */
 .call-pick-list { display: flex; flex-direction: column; gap: 8px; }
@@ -3343,7 +3344,8 @@ a.mi-i:hover { text-decoration: none; }
 .hid { unicode-bidi: isolate; }
 .hid::before { content: attr(data-c); }
 .ga-key { font-size: 1.1rem; font-weight: 600; overflow-wrap: anywhere; user-select: all; }
-.ga-spares { columns: 2; padding-left: 18px; }
+.ga-spares { columns: 2 210px; padding-left: 18px; }
+.ga-spares li { white-space: nowrap; }
 .ga-amount { font-size: 1.7rem; font-weight: 700; margin: 0 0 8px; }
 .ga-code { max-width: 260px; border-color: var(--line-strong); }
 .ga-said { overflow-wrap: anywhere; }
@@ -3537,3 +3539,6 @@ a.mi-i:hover { text-decoration: none; }
 }
 /* The soft edge over the answers means there is more below it: none on a card that fits, or it dims the last line. */
 .task-top > .decide-box > .answer:not(.more-below)::before { display: none; }
+
+/* The page shown when the app itself failed (views.js brokenPage). */
+.broken-acts { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 320px; margin: 6px auto 0; }

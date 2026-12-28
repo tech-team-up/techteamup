@@ -462,6 +462,7 @@ export function initComposer(form, { draftKey: firstKey, onSend, onLater = null,
     });
     later.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
+      e.stopPropagation(); // Send later closes, not the task it is on (app.js)
       later.open = false;
       box.focus();
     });

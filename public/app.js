@@ -7,7 +7,7 @@ import { clickToggles, keyToggles, syncContext } from './context.js';
 import { initUsage } from './usage.js';
 import { initFloats, place } from './float.js';
 import { initTabsFit } from './tabsfit.js';
-import './manage.js';
+import { say } from './manage.js';
 import { sendId, timed, timedFresh } from './net.js';
 import { sendUnsent } from './unsent.js';
 import { bringBack } from './refill.js';
@@ -21,11 +21,17 @@ import { initLiveType } from './livetype.js';
 import { searchClosesOnPop } from './search.js';
 import { tickProgress } from './progress.js';
 import { initCopyGrip } from './copygrip.js';
+import { initYears } from './years.js';
 
 // Decision buttons ignore a tap that lands while they have just moved or changed.
 initTapGuard();
 initLiveType();
 initCopyGrip();
+initYears();
+
+// Change on a repeating job opens its form below the buttons: on a phone that is out of sight in the page's
+// header, and the press looked as if it had only taken the button away.
+document.addEventListener('toggle', (e) => e.target.matches?.('.rep-edit[open]') && e.target.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), true);
 
 // Links to other websites open in a new tab, ours stay in the same tab.
 installExternalLinks(['techteamup.com']);
@@ -573,6 +579,8 @@ document.addEventListener('submit', async (e) => {
       return;
     }
     if (!r.ok) throw new Error();
+    const { said } = await r.json().catch(() => ({}));
+    if (said) say(said.text, said.undo);
     if (root?.__acted) root.__acted();
     else if (form.isConnected) form.outerHTML = '<p class="answered">Approved, it is Done.</p>';
     refreshInbox();
@@ -857,7 +865,19 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   showTab(tabs[j].dataset.tab, true);
 });
-document.addEventListener('visibilitychange', () => !document.hidden && refreshInbox());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  refreshInbox();
+  refreshUrgent();
+});
+// Back (or Forward) to a page: the browser draws it as it was when it was left, so a card answered since was
+// up again with its buttons on. The list and the urgent requests are asked for at once, not at the next change.
+addEventListener('pageshow', (e) => {
+  if (!e.persisted && performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return;
+  refreshLive();
+  refreshUrgent();
+  refreshRoutinePage();
+});
 
 const events = liveStream('/events');
 events.onmessage = (m) => {
@@ -1090,6 +1110,8 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   const typing = e.target.closest('input, textarea, [contenteditable]');
   if (e.key === 'Escape') {
+    // It closes what is open over the task first (a menu, Send later), never the task with it.
+    if (document.querySelector(':popover-open, dialog[open]')) return;
     if (!typing && wide() && document.querySelector('#detail [data-task-root]')) {
       if (disposeTask) disposeTask();
       disposeTask = null;

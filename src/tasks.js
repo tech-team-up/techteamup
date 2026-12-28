@@ -395,6 +395,8 @@ export const cardStaysVia = (via) => `${String(via || 'Ask box').replace(/[[\]\n
 // card as they are, as it did the first time: a routine's note, or words sent beside an open card.
 // Under a task the Ask box has just made, until it is filed.
 const SORTING_LINE = 'Finding where this belongs';
+// Nobody is finding anything while the assistant can't be reached, or on a new install where none is connected yet.
+const heldLine = () => `Waiting to reach ${names.assistant}, then it starts by itself`;
 const keepsCard = (text) => /^\[Relayed from [^\]]*\((?:a note, not |the card stays open\))/.test(text);
 // Sources that are routines/jobs, not a chat the owner wrote in: their task_message is taken as a note.
 // Statuses where a note is kept on the task page instead of starting a turn.
@@ -2033,6 +2035,15 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     db.prepare('DELETE FROM tasks WHERE id = ?').run(held.id);
   }
 
+  // The ask can't get to the assistant (ask.js startup): its task says so for as long as that is true.
+  const asksHeld = new Set();
+  function askHeld(askId, on) {
+    if (asksHeld.has(askId) === on) return;
+    asksHeld[on ? 'add' : 'delete'](askId);
+    const t = askTask(askId);
+    if (t) emit(t.id, { type: 'task' });
+  }
+
   // The owner cancelled the ask: its task goes, and its files are free to be sent again.
   function dropAsk(askId) {
     const held = askTask(askId);
@@ -2980,13 +2991,16 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   }
 
   // card: the card the person had up (cardKey). A result sent since is not what they approved.
-  function approve(ref, { card = null } = {}) {
+  // undoable: handed the way to take it back, as Mark as done has (manage.js offers it).
+  function approve(ref, { card = null, undoable = null } = {}) {
     const task = getTask(db, ref);
     if (!task) throw noTask(ref);
     if (task.status === 'done') return publicTask(task);
     if (task.status !== 'review') throw Object.assign(new Error(`${task.title} is not ready for review any more, so nothing was approved.`), { status: 409 });
     if (card != null && card !== cardKey(task)) throw Object.assign(new Error('The result changed after this page showed it, so nothing was approved. Check the one now on screen.'), { status: 409, stale: true });
+    const back = standing(task.id);
     close(task);
+    undoable?.(notMovedOn(task.id, back));
     return publicTask(getTask(db, ref));
   }
 
@@ -3075,7 +3089,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (task.status === 'done' && via !== HOLD_VIA) throw new Error(`${task.title} is Done, so there is nothing to pause.`);
     const at = now();
     const end = parseUntil(until, at);
-    if (end != null && end <= at + 30_000) throw new Error(`until is ${end <= at ? 'in the past' : 'less than a minute away'} (${ukWhen(end, at)} ${appClock.label}); give a later time, or leave it out to pause until resumed.`);
+    if (end != null && end <= at + 30_000) throw Object.assign(new Error(`until is ${end <= at ? 'in the past' : 'less than a minute away'} (${ukWhen(end, at)} ${appClock.label}); give a later time, or leave it out to pause until resumed.`), { passed: true });
     // An open-ended pause comes back to the owner at its hold check: review_at when the
     // reason gives a date, else a week on. Re-pausing a held task keeps the date it already had.
     const want = end == null ? parseUntil(reviewAt, at) : null;
@@ -4026,14 +4040,21 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const job = pausing.get(task.id);
     if (job) job.finally(tidy);
     else tidy();
-    const doneAt = db.prepare('SELECT done_at FROM tasks WHERE id = ?').get(task.id)?.done_at;
+    const undo = notMovedOn(task.id, back);
     return async () => {
-      const is = db.prepare('SELECT status, done_at FROM tasks WHERE id = ?').get(task.id);
-      // Opened again or deleted since: putting back how it stood would undo what was said or done meanwhile.
-      if (is?.status !== 'done' || is.done_at !== doneAt || getTaskById(db, task.id)?.deleted_at) throw Object.assign(new Error('This task has moved on since, so that can no longer be undone.'), { status: 409 });
-      back();
-      emit(task.id, { type: 'task' });
+      undo();
       if (stop) carryOnSoon(ref);
+    };
+  }
+  // Puts a task just made Done back as it stood, unless it has moved on since.
+  function notMovedOn(id, back) {
+    const doneAt = db.prepare('SELECT done_at FROM tasks WHERE id = ?').get(id)?.done_at;
+    return () => {
+      const is = db.prepare('SELECT status, done_at FROM tasks WHERE id = ?').get(id);
+      // Opened again or deleted since: putting back how it stood would undo what was said or done meanwhile.
+      if (is?.status !== 'done' || is.done_at !== doneAt || getTaskById(db, id)?.deleted_at) throw Object.assign(new Error('This task has moved on since, so that can no longer be undone.'), { status: 409 });
+      back();
+      emit(id, { type: 'task' });
     };
   }
 
@@ -4290,7 +4311,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     if (!live) {
       if (claudeWaits.has(taskId)) return CLAUDE_WAIT_LINE;
       const askId = db.prepare('SELECT sorting FROM tasks WHERE id = ?').get(taskId)?.sorting;
-      if (askId) return db.prepare('SELECT note FROM asks WHERE id = ?').get(askId)?.note || SORTING_LINE;
+      if (askId) return db.prepare('SELECT note FROM asks WHERE id = ?').get(askId)?.note || (asksHeld.has(askId) ? heldLine() : SORTING_LINE);
       const place = slots?.placeOf(taskId);
       return place ? slotLine(place) : null;
     }
@@ -4557,5 +4578,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return out.ref;
   }
 
-  return { startRepeat, repeatsBy: (r) => (repeats = r), tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { startRepeat, repeatsBy: (r) => (repeats = r), tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

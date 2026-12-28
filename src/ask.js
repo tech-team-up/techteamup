@@ -106,7 +106,7 @@ export const CUT_MAX = 6;
 
 // How many times a 500 from Hermes is tried again while an ask starts (see startup).
 export const BUSY_RETRIES = 6;
-export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = async () => null, claim = () => {}, log = console, pollMs = 2000, keepMs = 7 * DAY, retryMs = 2000, cancelWaitMs = 20_000 }) {
+export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = async () => null, claim = () => {}, log = console, pollMs = 2000, keepMs = 7 * DAY, retryMs = 2000, cancelWaitMs = 20_000, outMs = 5000 }) {
   const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl; // live: the setup can change it
   let stopped = false;
   const live = new Map(); // id -> the ask a run() in this process is following
@@ -187,16 +187,25 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   async function startup(ask, fn) {
     let wait = retryMs;
     let busy = 0;
-    for (;;) {
-      if (stopped || ask.cancelled) throw Object.assign(new Error('ask stopped'), { name: 'AbortError' });
-      try {
-        return await fn();
-      } catch (e) {
-        const busyHermes = e?.status === 500 && ++busy <= BUSY_RETRIES;
-        if (stopped || ask.cancelled || !(isUnreachable(e) || busyHermes)) throw e;
-        await delay(wait, undefined, { signal: ask.abort.signal });
-        wait = Math.min(30_000, wait * 2);
+    // Not said for the few seconds of a planned restart, only once the assistant has stayed out of reach.
+    const held = (on) => tasks?.askHeld?.(ask.id, on);
+    let out = 0;
+    try {
+      for (;;) {
+        if (stopped || ask.cancelled) throw Object.assign(new Error('ask stopped'), { name: 'AbortError' });
+        try {
+          return await fn();
+        } catch (e) {
+          const busyHermes = e?.status === 500 && ++busy <= BUSY_RETRIES;
+          if (stopped || ask.cancelled || !(isUnreachable(e) || busyHermes)) throw e;
+          if (out >= outMs) held(true);
+          await delay(wait, undefined, { signal: ask.abort.signal });
+          out += wait;
+          wait = Math.min(30_000, wait * 2);
+        }
       }
+    } finally {
+      held(false);
     }
   }
 

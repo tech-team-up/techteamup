@@ -476,6 +476,13 @@ export function createManage({ db, tasks }) {
     return r;
   }
 
+  // A change made by its own button elsewhere on the page (Approve): the same line, with the same Undo.
+  function offer(user, ref, text, back) {
+    const r = said(user, text, back);
+    Object.assign(undos.get(r.undo), { kind: 'task', ref });
+    return r;
+  }
+
   // --- The menu for one thing -----------------------------------------------------------------------
   const projectChoices = (user) => {
     const by = sideProjects(db);
@@ -540,5 +547,5 @@ export function createManage({ db, tasks }) {
     throw bad('Reload the page and try again.');
   }
 
-  return { act, menu, undo };
+  return { act, menu, offer, undo };
 }

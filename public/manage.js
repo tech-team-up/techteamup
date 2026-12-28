@@ -64,7 +64,7 @@ async function redraw() {
 // --- The line that says what happened, with Undo -------------------------------------------------------
 const KEPT = 'ttu-said';
 let toastTimer = null;
-function say(text, undo = '', bad = false) {
+export function say(text, undo = '', bad = false) {
   $('.mi-toast')?.remove();
   clearTimeout(toastTimer);
   const t = el('div', { className: `mi-toast${bad ? ' bad' : ''}` }, el('span', { textContent: text }));
@@ -411,6 +411,9 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
+      close({ focus: true });
+    } else if (e.key === 'Tab' && items.length && document.activeElement === items[e.shiftKey ? 0 : items.length - 1]) {
+      // Out of the menu: it closes, and Tab carries on from the button that opened it.
       close({ focus: true });
     } else if (next != null && items.length && !e.target.matches('select')) {
       e.preventDefault();

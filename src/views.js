@@ -1,3 +1,4 @@
+import { answeredWords } from './urgent.js';
 import { signInRows, skillRows, waitingRows } from './gatedroutes.js';
 import { markHidden } from './hidden.js';
 import { cardKey, projectCard } from './cards.js';
@@ -222,6 +223,9 @@ function richWords(s) {
 // One-line previews: markdown marks removed, whitespace collapsed.
 export function plainText(s) {
   return noRefsText(s)
+    // A table: its cells as a list, without the bars and the line of dashes under its heading.
+    .replace(/^[ \t]*\|?[ \t:|-]*-{3}[ \t:|-]*\|[ \t:|-]*$/gm, '')
+    .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (_, r) => `${r.split('|').map((c) => c.trim()).filter(Boolean).join(', ')}.`)
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s+/gm, '')
     .replace(/(\*\*|__|`)/g, '')
@@ -848,7 +852,7 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
 <div class="app${wide ? ' is-wide' : ''}">
   <aside class="side" data-open-cookie="${esc(cookieName('ttu_open'))}">
     <i class="brand-bars" aria-hidden="true"></i>
-    <div class="side-top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><a href="/search" class="side-toggle side-find" data-search aria-label="Search" title="Search (Ctrl K)">${I.search}</a><button type="button" class="side-toggle" data-side-toggle aria-label="Hide the sidebar" title="Hide the sidebar">${I.panel}</button></div>
+    <div class="side-top"><a class="logo" href="/" aria-label="TechTeamUp, to your tasks">${brandMark()}<span class="word">TechTeamUp</span></a><a href="/search" class="side-toggle side-find" data-search aria-label="Search" title="Search (Ctrl K)">${I.search}</a><button type="button" class="side-toggle" data-side-toggle aria-label="Hide the sidebar" title="Hide the sidebar">${I.panel}</button></div>
     <nav class="side-nav main-nav">
       ${mainAreas(nav, q).map((a) => `<a href="${a.href}" class="nav-item${active === a.key && !place ? ' on' : ''}"${active === a.key && !place ? ' aria-current="page"' : ''}>${a.icon}<span class="nav-label">${a.label}</span>${a.extra}</a>`).join('\n      ')}
       ${nav.role === 'member' ? '' : allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc((nav.calls || [])[0]?.name || names.assistant)}</span>`)}
@@ -858,7 +862,7 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
   </aside>
   <div class="col-resize" data-resize="side" role="separator" aria-orientation="vertical" aria-label="Sidebar width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>
   ${wide ? '' : `<div class="col-resize" data-resize="${own ? 'place' : 'list'}" role="separator" aria-orientation="vertical" aria-label="${own ? 'Page' : 'Task list'} width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>`}
-  <header class="top"><a class="logo" href="/">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${mainAreas(nav, q).length < 2 ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
+  <header class="top"><a class="logo" href="/" aria-label="TechTeamUp, to your tasks">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${mainAreas(nav, q).length < 2 ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
   ${nav.signedIn ? holdStrip(nav.hold) : ''}
   ${chipsHtml}
   ${body}
@@ -1791,7 +1795,7 @@ function fileCard(d) {
 // attachment lines the app adds for the assistant). Used wherever the message shows: the thread,
 // the queue, and the live run it started.
 export function ownerBody(text, resolve, seen = new Set()) {
-  const s = String(text || '');
+  const s = answeredWords(text);
   const words = stripAttachmentLines(s);
   return `${words ? richText(words, ppl(resolve)) : ''}${filesHtml(ownerFiles(s, { appBase: names.baseUrl }), ppl(resolve), seen)}`;
 }
@@ -2712,6 +2716,25 @@ export function peoplePage({ markOf = () => '', teams = null, people, agents, br
   ${people.map(personCard).join('')}
   ${teams ? '' : '<p class="set-note">Who each workspace\'s new tasks go to is on the <a href="/admin/new-tasks">New tasks</a> tab.</p>'}`;
 }
+
+// A page the app failed on, on its own with no menu (server.js, the last handler).
+export const brokenPage = () => `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+${themeBoot()}
+<meta name="color-scheme" content="light dark">
+<title>Something went wrong · TechTeamUp</title>
+<link rel="icon" href="/static/brand/ttu-icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="${asset('app.css')}">
+</head><body class="p-login">
+<main class="login">
+  <img class="login-logo only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="200">
+  <img class="login-logo only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="200">
+  <h1 class="login-h">Something went wrong</h1>
+  <p class="login-alt">The fault is ours, not something you did.</p>
+  <div class="broken-acts"><a class="btn primary" href="">Try again</a><a class="btn secondary" href="/">Go to your tasks</a></div>
+</main>
+</body></html>`;
 
 export function notFound(what, heading = 'Not found') {
   return `<div class="widepage notfound"><h1 class="headline">${esc(heading)}</h1><p class="empty">${esc(what)}</p><p><a class="btn secondary" href="/">Back to Tasks</a></p></div>`;
@@ -3705,7 +3728,7 @@ export function processesPage({ map, tags = [], active = [], tab = 'map', head =
     return `<a class="tab tab-p${k}${n ? '' : ' zero'}" role="tab" href="${processesHref(slugs, k)}" data-rtab="${k}" id="ptab-${k}" aria-controls="ppanel-${k}" aria-selected="${k === cur}"${k === cur ? '' : ' tabindex="-1"'}><span class="tab-l" data-l="${esc(label)}">${esc(label)}</span><span class="tab-n">${n}</span></a>`;
   }).join('');
   // What the map and the gaps say when there is no process to show.
-  const none = `<p class="empty tab-empty">${head ? 'No project here runs a process yet.' : map.scoped ? 'No project with these tags runs a process yet.' : 'No processes yet.'}</p>`;
+  const none = `<p class="empty tab-empty">${head ? 'No project here runs a process yet.' : map.scoped ? 'No project with these tags runs a process yet.' : `No processes yet. Ask ${esc(names.assistant || 'your assistant')} to write one down, and it shows here.`}</p>`;
   // The map: the processes in no area, then the areas in order. An area with others under it is a
   // band with those side by side in it; areas with none under them stand side by side themselves.
   const mapBody = () => {
