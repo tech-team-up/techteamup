@@ -30,7 +30,7 @@ async function rig(t) {
     await page.click('form.composer .send');
   };
   const got = (words) => ctx.adapter.runs.filter((r) => r.input.includes(words)).length;
-  return { ...ctx, page, go, say, got, lose: () => page.route('**/message', (r) => r.abort()), back: () => page.unroute('**/message') };
+  return { ...ctx, page, go, say, got, offline: (on) => page.context().setOffline(on), lose: () => page.route('**/message', (r) => r.abort()), back: () => page.unroute('**/message') };
 }
 
 // Words sent with no signal used to live only in the open page: leaving the task lost them without a word.
@@ -77,4 +77,35 @@ test('opened again before they went, they show on the task and go once; what the
   await x.go(`/t/${ref}`);
   assert.equal(await x.page.locator('[data-part=outbox] li').count(), 0);
   assert.equal(x.got('Not yours'), 0);
+});
+
+// With the task left open the page stopped trying after three minutes, and the signal coming back sent nothing.
+test('left open on the task with no signal for five minutes, the words go once when it is back, in order', { timeout: 120000 }, async (t) => {
+  const x = await rig(t);
+  const { ref } = await x.tasks.create({ brand: 'SC', title: 'Banners', brief: 'b', start: false });
+  await x.page.clock.install();
+  await x.go(`/t/${ref}`);
+  await x.offline(true);
+  await x.say('Add our phone number');
+  await x.say('And our address');
+  const pass = async (minutes) => {
+    for (let i = 0; i < minutes * 12; i++) {
+      await x.page.clock.runFor(5000);
+      await x.page.waitForTimeout(30);
+    }
+  };
+  await pass(7);
+  const waits = x.page.locator('[data-part=outbox] li.waits');
+  assert.equal(await waits.count(), 2);
+  assert.match(await waits.first().innerText(), /Not sent yet\. It goes by itself[\s\S]*Add our phone number/);
+  assert.equal(x.got('Add our phone number'), 0);
+  const [bubble, pill] = [await waits.last().locator('.bubble').boundingBox(), await x.page.locator('.conn').boundingBox()];
+  assert.ok(bubble.y + bubble.height <= pill.y, 'the Offline label covers none of the words');
+  await x.offline(false);
+  await pass(1);
+  await until(async () => (await x.page.evaluate(() => localStorage.getItem('unsent'))) == null);
+  assert.equal(await waits.count(), 0);
+  const said = x.db.prepare('SELECT text FROM queued').all().map((q) => q.text);
+  assert.equal(x.got('Add our phone number'), 1);
+  assert.equal(x.got('And our address') + said.filter((q) => q.includes('And our address')).length, 1);
 });
