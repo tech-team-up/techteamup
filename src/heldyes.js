@@ -158,6 +158,10 @@ export function createHeldYes({ db, send = {}, onChange = () => {}, log = consol
       const r = pendingOn(about);
       return r ? undo(r.id).undone : false;
     },
+    // Everything said yes to on one task, its approval pages too (a payment, an order): the task was told to stop.
+    stopTask(taskId) {
+      for (const r of db.prepare("SELECT id FROM held_yes WHERE task_id = ? AND status = 'pending'").all(taskId)) undo(r.id);
+    },
     on(about) {
       const r = shown.get(about);
       if (r?.status === 'refused' && r.ended_at <= now() - SAY_MS) shown.delete(about);

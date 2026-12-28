@@ -724,6 +724,33 @@ test('a yes to an action waits for Undo after the second sign-in step, then is d
   assert.equal(x.did.length, 1);
 });
 
+test('pausing the task, or words that take it back, stop a yes given on its approval page; other words don’t', async (t) => {
+  let held;
+  const x = await rig(t, ({ db }) => ({ heldYes: (held = createHeldYes({ db, waitMs: 60_000, log: quiet })) }));
+  t.after(() => held.stop());
+  x.tasks.heldYesBy(held);
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  const say = async (text) => (await me.form(`/t/${x.task.ref}/message`, { text })).status;
+  const tries = [
+    ['INV-1', () => say('No, wrong amount'), 0],
+    ['INV-2', () => x.tasks.pause(x.task.ref, { note: 'later' }), 0],
+    ['INV-3', () => say('Thanks, copy in Morgan'), 1],
+  ];
+  for (const [invoice, then, done] of tries) {
+    const r = await x.ask({ invoice });
+    const a = await me.form(`/approve/${r.id}`, { ...yes(r), undo: '1' });
+    assert.equal(a.status, 200, invoice);
+    const { said } = await a.json();
+    const s = await then();
+    if (typeof s === 'number') assert.ok(s < 400, `${invoice} ${s}`);
+    await held.first(`g${r.id}`);
+    assert.equal(x.did.filter((d) => d.invoice === invoice).length, done, invoice);
+    assert.equal(held.row(said.undo).status, done ? 'sent' : 'undone', invoice);
+    if (!done) assert.match(await (await me.get(`/approve/${r.id}`)).text(), /name="answer"/, 'it can be answered again');
+  }
+});
+
 test('in a browser: the yes has its Undo line, and the page itself says what became of it', { timeout: 120_000 }, async (t) => {
   let held;
   const x = await rig(t, ({ db }) => ({ heldYes: (held = createHeldYes({ db, waitMs: 60_000, log: quiet })) }));
