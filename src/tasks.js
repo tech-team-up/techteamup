@@ -3091,7 +3091,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   function pause(ref, { until = null, note = '', via = 'owner', reviewAt = null, holdSince = null } = {}) {
     const task = getTask(db, ref);
     if (!task) throw noTask(ref);
-    heldYes?.drop(`t${task.id}`); // a yes still in its seconds of Undo would start what this stops
+    heldYes?.stopTask(task.id); // a yes still in its seconds of Undo would start what this stops
     if (isChat(task)) throw new Error(`${task.ref} is a chat, not a task, so there is nothing to pause.`);
     if (task.status === 'done' && via !== HOLD_VIA) throw new Error(`${task.title} is Done, so there is nothing to pause.`);
     const at = now();
@@ -3484,14 +3484,15 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     if (task.deleted_at) throw Object.assign(new Error('That task was deleted.'), { status: 410 });
     // A yes on this task is in its few seconds of Undo (heldyes.js). A second tap waits for that to be settled;
     // words written after it follow it, unless they take it back, and then it never goes.
-    const waiting = waited || aside || request || bystander ? null : heldYes?.pending(`t${task.id}`);
-    if (waiting) {
-      if (tap) throw Object.assign(new Error(`“${waiting.label}” was chosen a moment ago and is about to go.`), { status: 409, stale: true });
-      if (takesItBack(text)) heldYes.drop(`t${task.id}`);
-      else {
-        await heldYes.first(`t${task.id}`);
-        task = getTask(db, ref);
-      }
+    const settles = !waited && !aside && !request && !bystander;
+    const waiting = settles ? heldYes?.pending(`t${task.id}`) : null;
+    if (waiting && tap) throw Object.assign(new Error(`“${waiting.label}” was chosen a moment ago and is about to go.`), { status: 409, stale: true });
+    // Words that take it back also stop a yes given on one of this task's approval pages (a payment, an order).
+    // An answer to a question is only about that question.
+    if (settles && !tap && (waiting || q == null || q === '') && takesItBack(text)) heldYes?.stopTask(task.id);
+    else if (waiting) {
+      await heldYes.first(`t${task.id}`);
+      task = getTask(db, ref);
     }
     const up = isChat(task) ? '' : cardKey(task);
     if (!tap && !aside && !request && (q == null || q === '') && card != null && up && card !== up && !holdAsked(task)) {
