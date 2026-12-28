@@ -108,6 +108,7 @@ test('a picture and a PDF with typed words carry a Done task on, shown with that
   assert.equal(task.status, 'working');
   for (const f of [img, pdf]) assert.equal(c.files.row(f.id).task_id, task.id);
   assert.deepEqual(c.files.requestFiles(task.id), []);
+  assert.equal(task.request, '', 'a later message is never the request the task was made from');
   assert.equal(count(c.db, 'SELECT COUNT(*) n FROM tasks'), 1);
   // The task's page shows the words and both files.
   c.adapter.messagesBySession[task.session_id] = [{ role: 'user', content: words(run.input) }];

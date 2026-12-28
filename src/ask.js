@@ -413,9 +413,14 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  // The task the words ended up in: it keeps them as its request, and gets the files.
+  // A task made for the words keeps them as its request. One that was there before them doesn't: they
+  // show there as the message they are, and its page would otherwise open with words sent long after it.
+  function keepWords(ask, ref) {
+    if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = '' AND created_at >= ?").run(ask.text, ref, ask.started);
+  }
+  // The task the words ended up in, with the files unless they went with the words.
   async function settle(ask, ref, att) {
-    if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
+    keepWords(ask, ref);
     save(ask.id, { ref });
     tasks?.landAsk?.(ask.id, ref); // an intake that filed a task without naming the ask
     // Words that went into an existing task took their files with them: never its first run again.
@@ -432,7 +437,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   async function fileItself(ask, att, noAi) {
     if (!tasks?.fileAsk) throw new Error('no task service to file it in');
     const ref = await tasks.fileAsk({ text: ask.text, userId: ask.user_id, place: placeOf(ask), askId: ask.id, noAi, start: !att, extra: noAi && att?.text ? att.text : '' });
-    if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
+    keepWords(ask, ref);
     save(ask.id, { ref });
     if (att && !noAi) await handOver(ref, ask, att);
     else if (att) claim(ask.files, getTask(db, ref).id, 'request');
@@ -469,7 +474,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     while (Date.now() < end && !(await outcome(ask).catch(() => ({})))) await sleep(Math.min(pollMs, 500));
     const ref = await filedBefore(ask);
     if (ref) {
-      if (ask.text) db.prepare("UPDATE tasks SET request = ? WHERE ref = ? AND request = ''").run(ask.text, ref);
+      keepWords(ask, ref);
       finish(ask, { status: 'done', ref, title: getTask(db, ref)?.title || '' });
       log.log(`ask cancelled after it filed ${ref}`);
     }
