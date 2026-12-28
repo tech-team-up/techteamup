@@ -599,7 +599,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     description: `Post a follow-up from ${names.owner} (e.g. from Telegram) into an existing task: only ${names.owner}'s own words. A routine or job passing on what it found uses task_note instead (a message whose via names a routine or job is taken as a note). It runs in the task's own session (queued if a run is going) and shows in the task as relayed. Reply in the chat briefly and point to the task. From one of this app's own chats (via "<name> chat", the Group chat), words for a task waiting on ${names.owner} (Needs you or Ready for review) are refused: its card is there to answer, so point ${names.owner} to it instead. From the Ask box, words for a task waiting on ${names.owner} reach its session and are answered there, and its card stays open as it was, unless answers says they are the answer to it.`,
     inputSchema: {
       ref: z.string(),
-      text: z.string().describe(`${names.owner}'s message, as written`),
+      text: z.string().describe(`${names.owner}'s message, as written. Files they sent with it go along: from the Ask box by themselves (with ask), from any other chat only when the text carries each file's own line or link.`),
       via: z.string().optional().default('Telegram').describe('Chat it came from'),
       ask: z.string().optional().describe('Only when passing on words from the "Ask" box: the ask id its instructions give. Leave out everywhere else.'),
       answers: z.string().optional().describe(`Only from the Ask box, and only when ${names.owner}'s words plainly answer the question the task has on screen: that question word for word (needs in task_get). Never for a question of theirs, a comment, new information or a request, and never to approve something (send, buy, publish, go ahead): that is tapped on the card. Leave it out when unsure.`),
@@ -625,9 +625,12 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     if (answers && !sameQuestion(answers, target.needs)) {
       throw new Error(`Not passed on: the question on screen for ${target.ref} ("${target.title}") is "${target.needs}", not "${answers}". If ${names.owner}'s words plainly answer that one, send this again with answers = that question word for word; otherwise send it without answers, and they reach the task with its card left open. Nothing was changed.`);
     }
-    const r = await tasks.message(a.ref, a.text, { via: a.via || 'Telegram', aside: ask && !answers, ...(by ? { user: by, bystander: ownerIdOf(db, getTask(db, a.ref)) !== by.id } : {}) });
+    // Files sent with an ask go in the same message as its words. A voice note's words are in its file's
+    // line, so with nothing typed the text is left empty rather than saying them twice.
+    const files = a.ask ? await tasks.askFiles(a.ask) : null;
+    const r = await tasks.message(a.ref, files && !files.typed ? '' : a.text, { files, via: a.via || 'Telegram', aside: ask && !answers, ...(by ? { user: by, bystander: ownerIdOf(db, getTask(db, a.ref)) !== by.id } : {}) });
     // From the Ask box: the ask opens this task, as it does one it filed.
-    if (a.ask) tasks.linkAskMessage(a.ask, a.ref);
+    if (a.ask) tasks.linkAskMessage(a.ask, a.ref, { files: !!files });
     return r;
   }));
 

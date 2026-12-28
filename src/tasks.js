@@ -146,6 +146,9 @@ export const withImages = (text, images) => (images?.length ? [{ role: 'user', c
 export const CHAT = 'chat';
 export const isChat = (t) => t?.status === CHAT;
 
+// Every chat's rule on files: task_message and task_create carry text only, so the files' links go in it.
+const chatFilesRule = (owner) => `- Files ${owner} sent here (a screenshot, a PDF, a voice note) go along with the words: put each file's own line from the [Attached files] list, link included, in the text or brief, or the task never gets them.`;
+
 // strategies: the owner's standing strategy for this run (strategy.js strategiesFor).
 export function chatInstructions(task, baseUrl, { strategies = [], routine = null, process = null, workspace = null } = {}) {
   if (processIdOfChat(task)) return processChatInstructions(task, baseUrl, { strategies, process });
@@ -160,6 +163,7 @@ export function chatInstructions(task, baseUrl, { strategies = [], routine = nul
     `- Answer from the live state, re-read every time: ${p ? `projects_list, task_list(project="${p.name}") and task_get` : 'projects_list, task_list and task_get'}. Never answer how something stands from memory.`,
     `- Keep ${p ? 'the project' : 'the projects'} current: project_set (${p ? `name="${p.name}"; ` : ''}its one-line state, purpose, ongoing or ends_on${p ? '' : '; make a new project when new work starts'}) and project_date for dates that matter (events, deadlines, dates promised to clients).`,
     `- Turn what is agreed into tasks: new work is task_create(brand, project${p ? `="${p.name}"` : ''}, tags, title, brief, start=true) with ${owner}'s words in full in the brief; an instruction about an existing task goes to it with task_message(ref, text, via="${p ? `${p.name} chat` : 'Big picture chat'}") quoting ${owner}'s words; moving a task between projects or retagging it is task_update(ref, project or add_tags). Then say in one short line what you filed, naming each task by its title with its own link (the url task_create, task_get or task_list gives, ending /t/<ref>).`,
+    chatFilesRule(owner),
     `- Do not do long work in this chat: it runs in the tasks. Never call task_update on this chat itself (${task.ref}); it has no status.`,
     `- Replies are short and plain, in ${appClock.language}. Refer to tasks by title and link, never by ref. Ask ${owner} only what the live state can't answer.`,
     `- Cards are answered only on the card. ${p ? "This project's" : "A task's"} questions and work to review show as cards ${p ? 'in this chat' : 'on their task'}, with their own buttons. When ${owner}'s words here answer or approve a card ("yes", "send it", "go ahead", "approve it"), never pass them on with task_message and never answer for ${owner}: say in one short line that its card is ${p ? 'here in the chat' : 'on the task'} to answer, naming the task by its title with its link. The app refuses words from this chat on a task waiting on ${owner}.`,
@@ -187,6 +191,7 @@ export function workspaceChatInstructions(task, baseUrl, { strategies = [], work
     `- ${strategyRule(owner, baseUrl)}${w.group ? '' : ` Here brand = "${w.name}" unless ${owner} means every workspace ("group").`}`,
     `- Keep projects current: project_set (one-line state, purpose, ongoing or ends_on; a new project when new work starts) and project_date for dates that matter.`,
     `- Turn what is agreed into tasks: new work is task_create(brand${w.group ? '' : `="${w.name}"`}, project, tags, title, brief, start=true) with ${owner}'s words in full in the brief; an instruction about an existing task goes to it with task_message(ref, text, via="${w.group ? 'Group chat' : `${w.name} chat`}") quoting ${owner}'s words. Then say in one short line what you filed, naming each task by its title with its own link.`,
+    chatFilesRule(owner),
     `- Do not do long work in this chat: it runs in the tasks. Never call task_update on this chat itself (${task.ref}); it has no status.`,
     `- Replies are short and plain, in ${appClock.language}. Refer to tasks by title and link, never by ref. Ask ${owner} only what the live state can't answer.`,
     `- Cards are answered only on the card. ${w.group ? "A task's questions and work to review show as cards on the task" : "This workspace's questions and work to review show as cards in this chat"}, with their own buttons. When ${owner}'s words here answer or approve a card ("yes", "send it", "go ahead", "approve it"), never pass them on with task_message and never answer for ${owner}: say in one short line that its card is ${w.group ? 'on the task' : 'here in the chat'} to answer, naming the task by its title with its link. The app refuses words from this chat on a task waiting on ${owner}.`,
@@ -215,6 +220,7 @@ export function processChatInstructions(task, baseUrl, { strategies = [], proces
     `- Answer from the live state, re-read every time: processes_list(name="${q}") gives its steps and each project's state on every step; processes_list(name="${q}", project="<project>") gives one project in full with the routines and tasks doing each step. Never answer from memory.`,
     `- Change the definition with process_set(name="${q}", ...) (steps = the whole list in order; a step keeps its links while its key stays). Link the work that does a step for a project with process_link(process, step, project or all_projects, routine or task); put a project on it or take it off with process_run(state "on" or "off"), only on evidence or ${owner}'s word; where it is unclear whether a project should run it, ask ${owner}. Read back and say in one line what changed.`,
     `- A gap (a required step nothing does on a project) is closed by real work: a routine made or extended to that project and linked, or a task. Work bigger than a link or definition edit goes into a task: task_create(brand, project, tags, title, brief with ${owner}'s words in full, start=true), then name it by its title with its link.`,
+    chatFilesRule(owner),
     `- Never call task_update on this chat itself (${task.ref}); it has no status.`,
     `- Replies are short and plain, in ${appClock.language}. Refer to tasks by title and link, never by ref. Ask ${owner} only what the live state can't answer.`,
     `- ${strategyRule(owner, baseUrl)}`,
@@ -242,6 +248,7 @@ export function routineChatInstructions(task, baseUrl, { strategies = [], routin
     `- Answer from the live state, re-read every time: the job, its recent runs (task_list(query="${name.replace(/"/g, '')}", runs=true), then task_get on a run) and their output. Never answer how it is going from memory.`,
     `- When ${owner} agrees a change to the routine (its instructions, schedule, quick check, pausing or removing it), make it on the job itself, read the job back to confirm it took, then say in one line what changed. Work bigger than a job edit (fixing a script, a rebuild, an investigation) goes into a task: task_create(brand, project, tags, title, brief with ${owner}'s words in full, start=true), then name it by its title with its link.`,
     job ? `- Its name, tags and project: task_type_set(cron_job_id="${routine.cron_job_id}", ...).` : '',
+    chatFilesRule(owner),
     `- Never call task_update on this chat itself (${task.ref}); it has no status.`,
     `- Replies are short and plain, in ${appClock.language}. Refer to tasks by title and link, never by ref. Ask ${owner} only what the live state can't answer.`,
     `- ${strategyRule(owner, baseUrl)}`,
@@ -2015,12 +2022,15 @@ If the answer/question is unchanged, preserve it and any open multi-question set
 
   // The words went to a task that already exists (or the intake filed one of its own): that is their
   // task. Anything written on or attached to the one that held them goes along, and it is gone.
-  function landAsk(askId, ref) {
+  // joined: the words went into a task that was there before them, so their files show with that
+  // message, never with the request the task was filed with.
+  function landAsk(askId, ref, { joined = false } = {}) {
     const held = askTask(askId);
     const t = getTask(db, ref);
     if (!held || !t || held.id === t.id) return;
     const wrote = !!waitingFor(held.id).length;
     db.transaction(() => {
+      if (joined) db.prepare("UPDATE files SET sent_with = 'message' WHERE task_id = ? AND sent_with = 'request'").run(held.id);
       for (const table of ['queued', 'files', 'later', 'voice_sends', 'calls']) {
         if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) db.prepare(`UPDATE ${table} SET task_id = ? WHERE task_id = ?`).run(t.id, held.id);
       }
@@ -2068,12 +2078,17 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   }
 
   // The intake put the words into this task (task_message with ask=): the ask shows it straight away.
-  function linkAskMessage(askId, ref) {
+  // files: whether its files went along in that message (askFiles), so they are not handed over again.
+  function linkAskMessage(askId, ref, { files = false } = {}) {
     const t = getTask(db, ref);
     if (!t) return;
+    if (files) db.prepare("UPDATE asks SET files_sent = 1 WHERE id = ? AND status = 'running'").run(String(askId));
     db.prepare("UPDATE asks SET filed_ref = ?, title = ? WHERE id = ? AND status = 'running' AND ref IS NULL AND filed_ref IS NULL").run(t.ref, t.title, String(askId));
-    landAsk(askId, t.ref);
+    landAsk(askId, t.ref, { joined: true });
   }
+  // The files sent with an ask, as a message carries them (ask.js filesOf).
+  let askFilesOf = null;
+  const askFiles = async (askId) => (askId && askFilesOf ? askFilesOf(askId) : null);
   // The intake filed this task (task_create with ask=).
   function linkAsk(askId, ref, taskId, title) {
     const a = db.prepare("SELECT text, user_id FROM asks WHERE id = ? AND status = 'running' AND ref IS NULL AND filed_ref IS NULL").get(askId);
@@ -4619,5 +4634,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return out.ref;
   }
 
-  return { startRepeat, repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }
