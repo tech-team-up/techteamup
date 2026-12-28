@@ -60,6 +60,40 @@ export async function timedFresh(url, init = {}, ms = POLL_MS) {
   return r;
 }
 
+// A read the page makes only once (nothing polls it): asked again until the app has answered it. A
+// phone's connection that drops takes every request in flight with it, and without this whatever that
+// read was for stays missing until the next page load. Soon at first, as a drop is mostly over within a
+// second or two, then at most once a minute, and at once when the phone is back online or the page back on
+// screen. No answer from the app itself (a gateway's 502 while it restarts, a 500, too many at once) counts
+// as none. `read` takes what is needed from the answer, in here so that one cut off half way is asked for
+// again too. Gives null when the app answered with a refusal, or with something `read` can't make sense of.
+const AGAIN_MS = [1000, 3000, 8000, 15_000, 30_000, 60_000];
+export async function untilAnswered(url, init = {}, read = (r) => r.json(), ms = POLL_MS) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await timed(url, init, ms);
+      if (r.status < 500 && r.status !== 429) return r.ok ? await read(r) : null;
+    } catch (e) {
+      if (e?.name === 'SyntaxError') return null;
+    }
+    await connectionBack(AGAIN_MS[Math.min(i, AGAIN_MS.length - 1)]);
+  }
+}
+function connectionBack(ms) {
+  return new Promise((resolve) => {
+    const seen = () => document.hidden || go();
+    const timer = setTimeout(go, ms);
+    function go() {
+      clearTimeout(timer);
+      window.removeEventListener('online', go);
+      document.removeEventListener('visibilitychange', seen);
+      resolve();
+    }
+    window.addEventListener('online', go);
+    document.addEventListener('visibilitychange', seen);
+  });
+}
+
 export function timed(url, init = {}, ms = POLL_MS) {
   const ac = new AbortController();
   setTimeout(() => ac.abort(), ms);
