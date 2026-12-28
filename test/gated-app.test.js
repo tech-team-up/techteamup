@@ -734,6 +734,7 @@ test('pausing the task, or words that take it back, stop a yes given on its appr
   const say = async (text) => (await me.form(`/t/${x.task.ref}/message`, { text })).status;
   const tries = [
     ['INV-1', () => say('No, wrong amount'), 0],
+    ['INV-4', () => say('No thanks'), 0],
     ['INV-2', () => x.tasks.pause(x.task.ref, { note: 'later' }), 0],
     ['INV-3', () => say('Thanks, copy in Morgan'), 1],
   ];
@@ -748,6 +749,24 @@ test('pausing the task, or words that take it back, stop a yes given on its appr
     assert.equal(x.did.filter((d) => d.invoice === invoice).length, done, invoice);
     assert.equal(held.row(said.undo).status, done ? 'sent' : 'undone', invoice);
     if (!done) assert.match(await (await me.get(`/approve/${r.id}`)).text(), /name="answer"/, 'it can be answered again');
+  }
+});
+
+test('an approver who doesn’t lead the task takes back their own yes by typing no, and nobody else’s', async (t) => {
+  let held;
+  const x = await rig(t, ({ db }) => ({ heldYes: (held = createHeldYes({ db, waitMs: 60_000, log: quiet })) }));
+  t.after(() => held.stop());
+  x.tasks.heldYesBy(held);
+  x.set.setApprover(x.owner, 'set-up', x.priya, 'payment', 48000);
+  const me = await x.login('owner@example.test');
+  const her = await x.login('priya@example.test');
+  for (const who of [me, her]) await x.setUpStep(who);
+  for (const [invoice, who, done] of [['INV-5', her, 0], ['INV-6', me, 1]]) {
+    const r = await x.ask({ invoice });
+    assert.equal((await who.form(`/approve/${r.id}`, { ...yes(r), undo: '1' })).status, 200, invoice);
+    assert.ok((await her.form(`/t/${x.task.ref}/message`, { text: 'No, wrong amount' })).status < 400, invoice);
+    await held.first(`g${r.id}`);
+    assert.equal(x.did.filter((d) => d.invoice === invoice).length, done, invoice);
   }
 });
 

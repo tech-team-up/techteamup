@@ -228,8 +228,8 @@ test('questions: only the answer that sends them waits, and Undo brings that que
 });
 
 test('words written straight after follow the yes; words that take it back, or a pause, stop it', async (t) => {
-  for (const s of ['No, leave it', 'no', 'Stop', "Don't send that", 'Wait, wrong one', 'not yet']) assert.ok(takesItBack(s), s);
-  for (const s of ['Not only Taylor, Morgan too', 'Nobody else needs it', 'Also stop at the shop', 'Thanks']) assert.ok(!takesItBack(s), s);
+  for (const s of ['No, leave it', 'no', 'Stop', "Don't send that", 'Wait, wrong one', 'not yet', 'No thanks', 'No - wrong one', 'No I meant Morgan', 'Sorry, no', 'Please stop', 'Oh no, wrong amount', 'Hang on', 'Never mind', 'Leave it']) assert.ok(takesItBack(s), s);
+  for (const s of ['Not only Taylor, Morgan too', 'Nobody else needs it', 'Also stop at the shop', 'Thanks', 'No problem, copy in Morgan', 'Please copy in Morgan', 'Now add the invoice']) assert.ok(!takesItBack(s), s);
   const x = await rig(t);
   const a = await x.card('A');
   await x.tap(a);
