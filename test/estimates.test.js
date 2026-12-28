@@ -450,6 +450,49 @@ test('a routine with too few runs of its own is estimated from the runs of every
   assert.match(progressWhy({ ...v, own: 1 }), /has run only once\./);
 });
 
+// A due run can wait in line for a slot for an hour or more: that wait is not how long its work takes.
+test("a routine's estimate counts its latest woken runs from when their work began", async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  const nowMs = Date.now();
+  const type = db.prepare("INSERT INTO task_types (name, cron_job_id) VALUES ('Hourly', 'hourly1')").run().lastInsertRowid;
+  const add = db.prepare('INSERT INTO cron_runs (session_id, cron_job_id, started_at, began_at, ended_at, message_count) VALUES (?, ?, ?, ?, ?, ?)');
+  const row = (i, { hours, wait = 0, minutes, msgs = 5 }) => {
+    const s = (nowMs - hours * 3600_000) / 1000;
+    add.run(`h${i}`, 'hourly1', s, msgs ? s + wait * 60 : null, s + (wait + minutes) * 60, msgs);
+  };
+  for (let i = 0; i < 30; i++) row(i, { hours: 100 + i, minutes: 60 }); // how long it took weeks ago
+  for (let i = 30; i < 40; i++) row(i, { hours: 10 + i, wait: 90, minutes: 10 + (i % 3) });
+  for (let i = 40; i < 60; i++) row(i, { hours: (i - 39) / 10, minutes: 0, msgs: 0 }); // quick checks that woke nobody
+  await tasks.create({ brand: 'SC', title: 'Hourly run', brief: 'b', start: false });
+  const task = getTask(db, 'SC-1');
+  add.run('now', 'hourly1', nowMs / 1000 - 7200, nowMs / 1000 - 120, null, 3); // due 2 hours ago, at work for 2 minutes
+  db.prepare("UPDATE spells SET kind = 'routine', type_id = ? WHERE task_id = ?").run(type, task.id);
+  const v = createEstimates(db, { now: () => nowMs }).view({ ...task, task_type_id: type, run_session: 'now' }, { nowMs, log: false });
+  assert.equal(v.basis, 'routine');
+  assert.ok(Math.abs(v.start - (nowMs - 120_000)) < 1000, 'its clock starts when its work began');
+  assert.ok(Math.abs(v.end - v.start - 11 * MIN) < 1000, `about 11 minutes of work, got ${(v.end - v.start) / MIN}`);
+});
+
+test('history rests on the newest spells, and never on ones with no work in them', async (t) => {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Past', brief: 'b', start: false });
+  await tasks.create({ brand: 'SC', title: 'Now', brief: 'b', start: false });
+  const nowMs = Date.now();
+  const add = db.prepare("INSERT INTO spells (task_id, kind, started_at, ended_at, end_status, active_ms) VALUES (1, 'new', ?, ?, 'review', ?)");
+  const spell = (ago, minutes) => add.run(nowMs - ago - 90 * MIN, nowMs - ago, minutes * MIN);
+  for (let i = 0; i < 300; i++) spell((30 + i / 100) * 86400_000, 5);
+  for (let i = 0; i < 200; i++) spell((1 + i / 100) * 86400_000, 40);
+  for (let i = 0; i < 250; i++) spell(i * MIN, 0);
+  const est = createEstimates(db, { now: () => nowMs });
+  const task = getTask(db, 'SC-2');
+  db.prepare("INSERT INTO task_runs (run_id, task_id, kind, status, created_at) VALUES ('r1', ?, 'start', 'running', ?)").run(task.id, nowMs - 1000);
+  const v = est.view(task, { nowMs, log: false });
+  assert.equal(v.source, 'history');
+  assert.ok(Math.abs(v.end - v.start - 40 * MIN) < 1000, `40 minutes like the recent ones, got ${(v.end - v.start) / MIN}`);
+});
+
 // The findings of the task-duration study fed back into the estimates.
 test('work time: turns and helpers in a stretch, overlaps once, filled in for ended spells', async (t) => {
   const { db, tasks } = setup();

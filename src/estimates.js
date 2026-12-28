@@ -10,7 +10,8 @@
 // - agent: the agent's own, given with task_update (estimate_minutes, steps_done, steps_total). Once
 //   enough of its spells have ended, the time shown is corrected by how its estimates have turned out
 //   (the median of actual over estimated time left, over its most recent spells).
-// - history: what similar spells took. A routine run is compared with that routine's own past runs;
+// - history: what similar spells took. A routine run is compared with that routine's own latest runs,
+//   from when their work began (not the time they waited in line for a slot);
 //   anything else with past spells of the same kind (new work or a reply) and, when there are enough,
 //   the same type of work, counted in work time (turns and helpers going, active_ms), so a spell parked
 //   between scheduled checks doesn't count its idle hours. Only spells that have already had as much
@@ -177,12 +178,18 @@ export const ENOUGH = 6;
 export const TAIL = 0.25;
 // How many logged spells of a kind before the ones rebuilt from before the log stop counting.
 export const LOGGED_ENOUGH = 40;
-export function fromHistory(durations, elapsed) {
+// Only the newest count, because how long work takes moves with the briefs, the models and how busy the
+// host is: of the past spells of a kind the last HIST_RECENT, of a routine's own runs the last
+// ROUTINE_RECENT (with so few, ROUTINE_LONGER of them having run this long is enough to go on).
+export const HIST_RECENT = 200;
+export const ROUTINE_RECENT = 10;
+export const ROUTINE_LONGER = 3;
+export function fromHistory(durations, elapsed, enough = ENOUGH) {
   const longer = sorted(durations.filter((d) => d > elapsed));
   if (!durations.length) return null;
   // Past three quarters of similar work, what is left is the long tail (work left waiting for days),
   // whose middle is no honest finish time: it says how unusual the wait is instead.
-  if (longer.length < ENOUGH || longer.length < durations.length * TAIL) return { beyond: true, n: durations.length, share: 1 - longer.length / durations.length };
+  if (longer.length < enough || longer.length < durations.length * TAIL) return { beyond: true, n: durations.length, share: 1 - longer.length / durations.length };
   return { total: at(longer, 0.5), low: at(longer, 0.25), high: at(longer, 0.75), n: longer.length };
 }
 
@@ -214,9 +221,11 @@ export function createEstimates(db, { now = Date.now } = {}) {
   const workOf = db.prepare("SELECT g.name FROM task_tags x JOIN tags g ON g.id = x.tag_id WHERE x.task_id = ? AND g.kind = 'work'");
   const kindSamples = db.prepare(`SELECT started_at, ended_at, work, active_ms, backfill FROM spells WHERE kind = ? AND ended_at > ? AND end_status IN (${REAL_ENDS_SQL}) ORDER BY ended_at DESC LIMIT 3000`);
   const jobOf = db.prepare('SELECT cron_job_id FROM task_types WHERE id = ?');
-  const jobRuns = db.prepare('SELECT started_at, ended_at FROM cron_runs WHERE cron_job_id = ? AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT 40');
-  const runStart = db.prepare('SELECT started_at FROM cron_runs WHERE session_id = ?');
-  const allJobRuns = db.prepare('SELECT started_at, ended_at FROM cron_runs WHERE ended_at IS NOT NULL AND started_at > ? ORDER BY started_at DESC LIMIT 3000');
+  // Runs that woke the agent (a quick check that found nothing says nothing about how long the work
+  // takes), from when the work began: a run due while every slot is taken waits in line first.
+  const jobRuns = db.prepare(`SELECT COALESCE(began_at, started_at) AS began, ended_at FROM cron_runs WHERE cron_job_id = ? AND ended_at IS NOT NULL AND COALESCE(message_count, 1) > 0 ORDER BY started_at DESC LIMIT ${ROUTINE_RECENT}`);
+  const runStart = db.prepare('SELECT COALESCE(began_at, started_at) AS began FROM cron_runs WHERE session_id = ?');
+  const allJobRuns = db.prepare('SELECT COALESCE(began_at, started_at) AS began, ended_at FROM cron_runs WHERE ended_at IS NOT NULL AND started_at > ? AND COALESCE(message_count, 1) > 0 ORDER BY started_at DESC LIMIT 3000');
   const agentFirsts = db.prepare(`SELECT s.ended_at, e.made_at, e.end_at FROM spells s JOIN estimates e ON e.id = (SELECT MIN(id) FROM estimates WHERE spell_id = s.id AND source = 'agent' AND end_at IS NOT NULL)
     WHERE s.ended_at > ? AND s.end_status IN (${REAL_ENDS_SQL}) ORDER BY s.ended_at DESC`);
   // Spells still Working with an agent estimate: how long each has run against what it said so far.
@@ -269,11 +278,12 @@ export function createEstimates(db, { now = Date.now } = {}) {
   function samplesFor(kind, work) {
     const all = cached(`k:${kind}`, 10 * MIN, () => {
       fillActive();
-      const rows = kindSamples.all(kind, now() - HIST_DAYS * 86400_000).map((s) => ({ d: s.active_ms ?? s.ended_at - s.started_at, work: s.work ? s.work.split(',') : [], rebuilt: s.backfill === 1 }));
+      // A spell with no work in it (a task filed for later, answered elsewhere) says nothing either.
+      const rows = kindSamples.all(kind, now() - HIST_DAYS * 86400_000).filter((s) => s.active_ms !== 0).map((s) => ({ d: s.active_ms ?? s.ended_at - s.started_at, work: s.work ? s.work.split(',') : [], rebuilt: s.backfill === 1 }));
       // Spells rebuilt from before the log ran about twice as long as the logged ones, so history
       // estimates drawn from them ran long. Once there are enough logged ones, they are left out.
       const logged = rows.filter((s) => !s.rebuilt);
-      return logged.length >= LOGGED_ENOUGH ? logged : rows;
+      return (logged.length >= LOGGED_ENOUGH ? logged : rows).slice(0, HIST_RECENT);
     });
     const same = work.length ? all.filter((s) => s.work.some((w) => work.includes(w))) : [];
     return same.length >= 40 ? { list: same.map((s) => s.d), on: work.join(', ') } : { list: all.map((s) => s.d), on: '' };
@@ -281,12 +291,12 @@ export function createEstimates(db, { now = Date.now } = {}) {
   function routineSamples(typeId) {
     const job = typeId && jobOf.get(typeId)?.cron_job_id;
     if (!job) return null;
-    return cached(`r:${job}`, 5 * MIN, () => jobRuns.all(job).map((r) => (r.ended_at - r.started_at) * 1000).filter((d) => d >= 0));
+    return cached(`r:${job}`, 5 * MIN, () => jobRuns.all(job).map((r) => (r.ended_at - r.began) * 1000).filter((d) => d >= 0));
   }
   // Every routine's finished runs in the last 60 days: what a routine with too few runs of its own is
   // compared with.
   function allRoutineSamples() {
-    return cached('r:*', 10 * MIN, () => allJobRuns.all(Math.floor((now() - HIST_DAYS * 86400_000) / 1000)).map((r) => (r.ended_at - r.started_at) * 1000).filter((d) => d >= 0));
+    return cached('r:*', 10 * MIN, () => allJobRuns.all(Math.floor((now() - HIST_DAYS * 86400_000) / 1000)).map((r) => (r.ended_at - r.began) * 1000).filter((d) => d >= 0));
   }
   function bias() {
     return cached('bias', 10 * MIN, () => {
@@ -402,7 +412,7 @@ export function createEstimates(db, { now = Date.now } = {}) {
       list = routineSamples(s.type_id);
       basis = 'routine';
       const rs = task.run_session ? runStart.get(task.run_session) : null;
-      if (rs?.started_at) start = Math.round(rs.started_at * 1000);
+      if (rs?.began) start = Math.round(rs.began * 1000);
       // A routine with too few runs of its own is compared with the runs of every routine; only with
       // too few of those as well is there nothing to go on.
       if (list && list.length < ENOUGH) {
@@ -425,7 +435,7 @@ export function createEstimates(db, { now = Date.now } = {}) {
       // had work going, and a stretch parked between scheduled checks only counts while worked.
       start = nowMs - activeMs(task.id, s.started_at, nowMs);
     }
-    const h = fromHistory(list, nowMs - start);
+    const h = fromHistory(list, nowMs - start, basis === 'routine' ? ROUTINE_LONGER : ENOUGH);
     if (!h) return null;
     if (h.beyond) return { ...out, start, beyond: true, share: h.share, n: h.n, source: 'history', basis, on };
     const end = start + h.total;

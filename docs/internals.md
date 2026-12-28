@@ -509,8 +509,9 @@ campaign between its scheduled checks has no made-up finish.
   work is back with the owner; Waiting with `check_at` when it waits on someone outside; the cap,
   lowered as the date nears, when our own scheduled job carries it past a week) into the tool
   description, the run rule and the estimate nudge, and `estimateRefusal` names the same alternative.
-- Until it does, the estimate comes from history: a routine run from that routine's own last 40 runs,
-  anything else from finished spells of the same kind (new work or a reply) in the last 60 days,
+- Until it does, the estimate comes from history: a routine run from that routine's own last 10 runs
+  that woke the agent (`ROUTINE_RECENT`), anything else from the last 200 finished spells of the same
+  kind (new work or a reply, `HIST_RECENT`, at most 60 days back, spells with no work in them left out),
   narrowed to the same type of work when there are enough. Those spells are counted in work time
   (`active_ms`: the time a turn or a non-cron worker was going inside the spell, overlaps once,
   filled in once a spell has ended), because over half of the spells longer than an hour were more
@@ -529,6 +530,10 @@ campaign between its scheduled checks has no made-up finish.
   from`); from 20 it gives a share, never 100% while any ran longer, and `all` when none did. The list
   and the task page refresh on their own, so every figure on screen is redrawn from the same moment
   each time either is swapped in.
+- A routine run is timed from when its work began (`cron_runs.began_at`, the first message of the run,
+  from the runs bridge's `began`), not from when it was due: with every slot taken it can wait in line
+  for an hour or more first, and counting that made routines look far longer than they are. Until its
+  work begins it is in the In line list and is not a task yet (src/runtasks.js).
 - A routine with fewer than six runs of its own is compared with the finished runs of every routine
   in the last 60 days instead (`basis: 'routines'`, the line under the bar says so); only with too
   few of those as well does it say there are too few runs to estimate from.
