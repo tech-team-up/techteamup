@@ -79,6 +79,14 @@ test('what a page asks for once is asked again after the connection drops', { ti
   await page.waitForFunction(() => !/gone\.docx/.test(document.querySelector('[data-task-root]').innerText), null, { timeout: 20000 });
   await page.waitForFunction(() => !document.querySelector('[data-fid][data-name="bad.png"]'), null, { timeout: 20000 });
 
+  // A live update draws the tiles again from the server, which doesn't send the sizes: they stay.
+  const redrawn = page.waitForResponse((x) => /\/t\/SC-1\/partial/.test(x.url()), { timeout: 20000 });
+  ctx.adapter.messagesBySession[getTask(ctx.db, 'SC-1').session_id].push({ role: 'user', content: 'One more thing' }, { role: 'assistant', content: 'Noted, all done.' });
+  await ctx.tasks.update('SC-1', { summary: 'Files made' });
+  await redrawn;
+  await page.getByText('Noted, all done.').waitFor({ timeout: 20000 });
+  assert.match(await page.locator('[data-size]').first().textContent(), /300 KB/, 'a size stays through a live update');
+
   // The task list: the notifications button, the ask waiting to be sent, and a hold set from another device.
   down = true;
   lost.length = 0;

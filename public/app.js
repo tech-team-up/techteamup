@@ -2003,7 +2003,9 @@ fitDecisions();
 // Files: hide what isn't available, fill in sizes and video lengths. What is known not to be
 // there is remembered: a live refresh that brings its tile back has it taken out again before
 // the page is drawn, so nothing flashes in and out.
-const checked = new Set();
+// What the app said of each file is kept by its id, not by its tile: a live update draws the tile again
+// without its size, or gives its place to another file, and the size goes back in before the page is drawn.
+const told = new Map(); // file id -> { size, duration }, or null while asked or with nothing to show
 const unavailable = new Set();
 let pendingCheck = null;
 function dropFile(el) {
@@ -2017,57 +2019,59 @@ function dropUnavailable() {
   if (!unavailable.size) return;
   for (const el of document.querySelectorAll('[data-fid]')) if (unavailable.has(el.dataset.fid)) dropFile(el);
 }
+function fillSizes() {
+  for (const el of document.querySelectorAll('[data-size]:empty, [data-dur]:empty')) {
+    const m = told.get(el.closest('[data-fid]')?.dataset.fid);
+    if (!m) continue;
+    if ('size' in el.dataset) {
+      if (m.size) el.textContent = `${m.size > 1048576 ? (m.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(m.size / 1024)) + ' KB'} · `;
+    } else if (m.duration) el.textContent = `${Math.floor(m.duration / 60)}:${String(Math.round(m.duration % 60)).padStart(2, '0')}`;
+  }
+}
+// Each file is asked about once: that one keeps on until it is answered.
 function checkFiles() {
-  const els = [...document.querySelectorAll('[data-fid]')].filter((el) => !checked.has(el));
-  if (!els.length) return;
-  els.forEach((el) => checked.add(el)); // asked about once: that one keeps on until it is answered
-  const ids = [...new Set(els.map((el) => el.dataset.fid))];
+  const ids = [...new Set([...document.querySelectorAll('[data-fid]')].map((el) => el.dataset.fid))].filter((id) => !told.has(id));
+  ids.forEach((id) => told.set(id, null));
   for (let i = 0; i < ids.length; i += 50) {
     untilAnswered(`/files/meta?ids=${ids.slice(i, i + 50).join(',')}`).then((meta) => {
-      if (!meta) return;
-      for (const el of els) {
-        const m = meta[el.dataset.fid];
-        if (!m) continue;
-        if (!m.ok) {
-          unavailable.add(el.dataset.fid);
-          dropFile(el);
-          continue;
-        }
-        const size = el.querySelector('[data-size]');
-        if (size && m.size) size.textContent = `${m.size > 1048576 ? (m.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(m.size / 1024)) + ' KB'} · `;
-        const dur = el.querySelector('[data-dur]');
-        if (dur && m.duration) dur.textContent = `${Math.floor(m.duration / 60)}:${String(Math.round(m.duration % 60)).padStart(2, '0')}`;
+      for (const [id, m] of Object.entries(meta || {})) {
+        if (m.ok) told.set(id, m);
+        else unavailable.add(id);
       }
-    }).catch(() => {});
+      dropUnavailable();
+      fillSizes();
+    });
   }
 }
 new MutationObserver(() => {
   dropUnavailable(); // runs before the page is drawn: a tile known to be gone never shows
+  fillSizes();
   clearTimeout(pendingCheck);
   pendingCheck = setTimeout(checkFiles, 150);
 }).observe(document.body, { childList: true, subtree: true });
 // A thumbnail that fails to load is taken out rather than left as a broken image, but only once the app
 // has said there is none, or what it sent is no picture. One lost with the connection keeps its place,
 // empty, and is drawn when the connection is back.
-const askedFor = new WeakSet();
+const askedFor = new WeakMap(); // picture -> the address asked about
 function pictureFailed(img) {
   const el = img.closest('[data-fid]');
-  if (!el || !/\/files\//.test(img.getAttribute('src') || '')) return;
+  const src = img.getAttribute('src') || '';
+  if (!el || !/\/files\//.test(src)) return;
   const out = () => {
     unavailable.add(el.dataset.fid);
     dropFile(el);
   };
-  if (askedFor.has(img)) return out();
-  askedFor.add(img);
+  if (askedFor.get(img) === src) return out();
+  askedFor.set(img, src);
   img.style.visibility = 'hidden';
-  const src = img.getAttribute('src');
+  img.addEventListener('load', () => {
+    askedFor.delete(img);
+    img.style.visibility = '';
+  }, { once: true });
   untilAnswered(src, {}, (r) => r.blob()).then((picture) => {
-    if (!picture) return out();
-    img.addEventListener('load', () => {
-      askedFor.delete(img);
-      img.style.visibility = '';
-    }, { once: true });
-    img.src = src;
+    if (img.getAttribute('src') !== src) return; // a live update gave its place to another picture
+    if (picture) img.src = src;
+    else out();
   });
 }
 document.addEventListener('error', (e) => e.target?.tagName === 'IMG' && pictureFailed(e.target), true);
