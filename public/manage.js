@@ -109,9 +109,58 @@ function drop(l) {
   keepLines();
   settle();
 }
+// Swiped to either side, a line goes and its change stands. The last one takes its box with it.
+const AWAY_PX = 80;
+function swipes(l) {
+  let from = null; // where the finger went down: { x, y, t, box }
+  let dx = 0;
+  const place = (box, x) => {
+    box.style.translate = x ? `${x}px` : '';
+    box.style.opacity = x ? String(Math.max(0, 1 - Math.abs(x) / 320)) : '';
+  };
+  const end = (e) => {
+    // The words or Undo losing the finger to the line is the swipe beginning, not its end.
+    if (!from || (e.type === 'lostpointercapture' && e.target !== l.el)) return;
+    const { box, t } = from;
+    from = null;
+    if (!dx) return;
+    box.classList.remove('swiping');
+    const flick = Math.abs(dx) > 30 && Math.abs(dx) / (e.timeStamp - t) > 0.5;
+    if (e.type !== 'pointerup' || l.busy || !(flick || Math.abs(dx) > AWAY_PX)) return place(box, 0);
+    l.el.style.pointerEvents = 'none';
+    place(box, Math.sign(dx) * innerWidth);
+    setTimeout(() => {
+      drop(l);
+      if (box === stack) place(box, 0); // a new line came as this one left
+    }, 160);
+  };
+  l.el.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.button || l.busy) return;
+    dx = 0;
+    from = { x: e.clientX, y: e.clientY, t: e.timeStamp, box: null };
+  });
+  l.el.addEventListener('pointermove', (e) => {
+    if (!from) return;
+    const x = e.clientX - from.x;
+    if (!from.box) {
+      if (Math.abs(x) < 10 || Math.abs(x) < Math.abs(e.clientY - from.y)) return;
+      from.box = lines.length > 1 ? l.el : stack;
+      from.box.classList.add('swiping');
+      l.el.setPointerCapture(e.pointerId);
+    }
+    dx = x || 1;
+    place(from.box, dx);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) l.el.addEventListener(type, end);
+  // Letting go after a swipe is not a press on the task or on Undo.
+  l.el.addEventListener('click', (e) => dx && e.detail && (e.preventDefault(), e.stopPropagation()), true);
+}
 function drawLine(l) {
   const cls = `mi-toast${l.name ? ' named' : ''}${l.bad ? ' bad' : ''}`;
-  if (!l.el) l.el = el('div');
+  if (!l.el) {
+    l.el = el('div');
+    swipes(l);
+  }
   l.el.className = cls;
   l.el.setAttribute('role', l.bad ? 'alert' : 'status');
   // Pressed anywhere but Undo, the line opens its task, where app.js opens any link to one.
@@ -119,6 +168,7 @@ function drawLine(l) {
   if (l.ref) {
     words.href = `/t/${encodeURIComponent(l.ref)}`;
     words.dataset.task = l.ref;
+    words.draggable = false; // a mouse swipes the line, not the link
     words.onclick = (e) => {
       // A second tap on an Undo that has just gone, or this task already open: nothing to do.
       if (!meantForAnother(null, e) && location.pathname !== words.pathname) return;
