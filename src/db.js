@@ -568,6 +568,8 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // A test task an automated check filed: never in the owner's lists, counts or alerts.
   addColumn('tasks', 'test', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('cron_runs', 'files_json', 'TEXT');
+  // When the run's work began (seconds): later than started_at when it first waited in line for a slot.
+  addColumn('cron_runs', 'began_at', 'REAL');
   // When a worker's final state and times were recorded; settled workers are not polled again.
   addColumn('workers', 'settled_at', 'INTEGER');
   // A settled helper's files for the card strip, worked out once from its finished transcript

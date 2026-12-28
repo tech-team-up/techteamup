@@ -92,7 +92,7 @@ export function syncRunTasks(db, { nowSec = Date.now() / 1000 } = {}) {
   const brandTagOf = db.prepare("SELECT id FROM tags WHERE kind = 'brand' AND brand_id = ?");
   let n = 0;
 
-  const make = (rt, { key, session, agent, kind, startedSec, endSec, response = '', error = '', status = '', trigger = '' }) => {
+  const make = (rt, { key, session, agent, kind, startedSec, endSec, response = '', error = '', status = '', trigger = '', beganSec = null }) => {
     const brandId = brandOf.get(rt.id)?.brand_id || defaultBrand(db)?.id;
     if (!brandId) return;
     const ref = nextRunRef(db);
@@ -104,7 +104,7 @@ export function syncRunTasks(db, { nowSec = Date.now() / 1000 } = {}) {
     // Something to read (a report or a failure) arrives unread; the rest (and the first backfill) arrive read.
     const backfill = startedSec < nowSec - 2 * 3600;
     const seen = !done || backfill || kind === 'quiet' || kind === 'skipped' ? at : 0;
-    const id = ins.run(ref, brandId, rt.id, title, brief, done ? 'done' : 'working', runSummary(kind, { response, error, status, startedSec }), done && (kind === 'reported' || kind === 'script') ? String(response || '').trim() : kind === 'failed' ? String(error || status || '').trim() : '',
+    const id = ins.run(ref, brandId, rt.id, title, brief, done ? 'done' : 'working', runSummary(kind, { response, error, status, startedSec: beganSec || startedSec }), done && (kind === 'reported' || kind === 'script') ? String(response || '').trim() : kind === 'failed' ? String(error || status || '').trim() : '',
       Math.round(startedSec * 1000), at, seen, key, session, agent || selfAgent.id, kind, trigger || null).lastInsertRowid;
     const tagIds = typeTags.all(rt.id).map((r) => r.tag_id);
     const home = brandTagOf.get(brandId)?.id;
@@ -120,6 +120,16 @@ export function syncRunTasks(db, { nowSec = Date.now() / 1000 } = {}) {
     const unread = kind === 'reported' || kind === 'failed' || kind === 'script';
     db.prepare(`UPDATE tasks SET status = 'done', run_kind = ?, summary = ?, result = ?, run_trigger = COALESCE(?, run_trigger), updated_at = ?, seen_at = ? WHERE id = ?`)
       .run(kind, runSummary(kind, { response, error, status }), kind === 'reported' || kind === 'script' ? String(response || '').trim() : kind === 'failed' ? String(error || status || '').trim() : '', trigger || null, Math.max(at, task.updated_at), unread ? task.seen_at || 0 : Math.max(at, task.updated_at), task.id);
+    n++;
+  };
+
+  // A run closed as finished with no outcome (it had gone quiet) that the scheduler still has running
+  // and that is at work again: Working again, until its outcome arrives.
+  const reopen = (task, r) => {
+    if (task.status !== 'done' || task.run_kind !== 'done' || r.state !== 'running' || !(r.last_active >= nowSec - 600) || !appRun(db, task)) return;
+    const at = Math.round(nowSec * 1000);
+    db.prepare("UPDATE tasks SET status = 'working', run_kind = 'running', summary = ?, updated_at = ?, seen_at = ? WHERE id = ?").run(runSummary('running', { startedSec: r.began_at || r.started_at }), at, at, task.id);
+    db.prepare("UPDATE spells SET kind = 'routine' WHERE task_id = ? AND ended_at IS NULL").run(task.id);
     n++;
   };
 
@@ -164,14 +174,23 @@ export function syncRunTasks(db, { nowSec = Date.now() / 1000 } = {}) {
     }
     // 2. Runs going now that have woken the agent: Working until their outcome arrives. (A run the
     // scheduler gives no state for is going while it has no end and was active in the last minutes.)
-    const going = db.prepare(`SELECT r.session_id, r.agent, r.job_id, r.started_at, r.msgs FROM runs r
+    const going = db.prepare(`SELECT r.session_id, r.agent, r.job_id, r.started_at, r.msgs, r.state, r.last_active, r.began_at FROM runs r
       WHERE r.root_id = r.session_id AND r.job_id IS NOT NULL AND r.started_at >= ?
         AND (r.state = 'running' OR (r.state IS NULL AND r.ended_at IS NULL AND COALESCE(r.last_active, r.started_at) >= ?))`).all(recent, nowSec - 600);
     for (const r of going) {
       const rt = routines.get(r.job_id);
-      if (!rt || byKey.get(`s:${r.session_id}`)) continue;
+      if (!rt) continue;
+      const key = `s:${r.session_id}`;
+      const have = byKey.get(key);
+      if (have) {
+        reopen({ ...have, run_key: key }, r);
+        continue;
+      }
+      // Due but still waiting in line for a slot: nothing said and nothing done yet. It shows In line,
+      // and becomes a task when its work begins.
+      if (r.msgs === 0 && !r.last_active) continue;
       if (!(r.msgs > 0) && nowSec - r.started_at < WOKE_AFTER_SEC) continue;
-      make(rt, { key: `s:${r.session_id}`, session: r.session_id, agent: r.agent, kind: 'running', startedSec: r.started_at });
+      make(rt, { key, session: r.session_id, agent: r.agent, kind: 'running', startedSec: r.started_at, beganSec: r.began_at });
     }
     // 2b. Runs that woke the agent and ended a while ago with no outcome on record (the scheduler's
     // record missed them): a task all the same, from what the run itself left. Only the runs not
@@ -195,10 +214,10 @@ export function syncRunTasks(db, { nowSec = Date.now() / 1000 } = {}) {
     db.prepare('UPDATE routine_outcomes SET task_synced = 1 WHERE task_synced IS NULL').run();
     // 3. The app's own Working run tasks whose run has ended with no outcome on record: closed.
     for (const t of db.prepare("SELECT t.id, t.status, t.run_kind, t.run_key, t.run_session, t.updated_at, t.seen_at FROM tasks t WHERE t.run_key IS NOT NULL AND t.status = 'working' AND t.run_kind = 'running'").all()) {
-      const r = t.run_session ? db.prepare('SELECT state, ended_at, last_active, started_at FROM runs WHERE session_id = ?').get(t.run_session) : null;
-      const cr = t.run_session ? db.prepare('SELECT ended_at, last_active, final_text FROM cron_runs WHERE session_id = ?').get(t.run_session) : null;
+      const r = t.run_session ? db.prepare('SELECT state, ended_at, last_active, started_at, began_at FROM runs WHERE session_id = ?').get(t.run_session) : null;
+      const cr = t.run_session ? db.prepare('SELECT started_at, ended_at, last_active, final_text FROM cron_runs WHERE session_id = ?').get(t.run_session) : null;
       const end = r?.ended_at || cr?.ended_at || (r && r.state !== 'running' ? r.last_active || r.started_at : null);
-      const stale = !r && !cr ? true : !end && nowSec - (r?.last_active || cr?.last_active || 0) > 3 * 3600;
+      const stale = !r && !cr ? true : !end && nowSec - (r?.last_active || cr?.last_active || r?.began_at || r?.started_at || cr?.started_at || 0) > 3 * 3600;
       if ((end && nowSec - end > NO_OUTCOME_SEC) || stale) {
         const failed = r?.state === 'failed';
         finish(t, { kind: failed ? 'failed' : cr?.final_text && cr.final_text !== '[SILENT]' ? 'reported' : 'done', endSec: end || nowSec, response: cr?.final_text || '', error: failed ? 'The run failed' : '' });

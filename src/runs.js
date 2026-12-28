@@ -128,6 +128,9 @@ export function setupRuns(db) {
   // working folder is named after (~/.hermes/tmp/<REF>/), from the bridge.
   if (!rc.has('state')) db.exec('ALTER TABLE runs ADD COLUMN state TEXT');
   if (!rc.has('ref_hint')) db.exec('ALTER TABLE runs ADD COLUMN ref_hint TEXT');
+  // When its work began: a scheduled run's session starts when it is due, which can be hours before a
+  // slot is free. From the bridge (began); empty until then, or when the agent doesn't say.
+  if (!rc.has('began_at')) db.exec('ALTER TABLE runs ADD COLUMN began_at REAL');
   // What is running now (liveRuns, on every list render): the few runs the scheduler has running, and
   // the unended ones by when they last did something, instead of scanning every run.
   db.exec("CREATE INDEX IF NOT EXISTS runs_state_running ON runs(started_at) WHERE state = 'running'");
@@ -388,12 +391,12 @@ export async function resolveOwnersSoon(db, opts = {}) {
 }
 
 export function createRunSync({ db, read, log = console, onChange = () => {}, onHealth = () => {} }) {
-  const upRun = db.prepare(`INSERT INTO runs (session_id, agent, source, title, parent_id, root_id, job_id, started_at, ended_at, last_active, msgs, tokens, cost, usage_json, state, ref_hint)
-    VALUES (@id, @agent, @source, @title, @parent, @root, @job, @started, @ended, @active, @msgs, @tokens, @cost, @usage, @state, @ref)
+  const upRun = db.prepare(`INSERT INTO runs (session_id, agent, source, title, parent_id, root_id, job_id, started_at, ended_at, last_active, msgs, tokens, cost, usage_json, state, ref_hint, began_at)
+    VALUES (@id, @agent, @source, @title, @parent, @root, @job, @started, @ended, @active, @msgs, @tokens, @cost, @usage, @state, @ref, @began)
     ON CONFLICT(session_id) DO UPDATE SET agent = excluded.agent, source = excluded.source, title = excluded.title, parent_id = excluded.parent_id,
       root_id = excluded.root_id, job_id = excluded.job_id, started_at = excluded.started_at, ended_at = excluded.ended_at,
       last_active = excluded.last_active, msgs = excluded.msgs, tokens = excluded.tokens, cost = excluded.cost, usage_json = excluded.usage_json,
-      state = excluded.state, ref_hint = excluded.ref_hint,
+      state = excluded.state, ref_hint = excluded.ref_hint, began_at = COALESCE(excluded.began_at, runs.began_at),
       task_checked = CASE WHEN runs.ended_at IS excluded.ended_at AND runs.last_active IS excluded.last_active AND runs.state IS excluded.state
         AND runs.msgs IS excluded.msgs AND runs.job_id IS excluded.job_id AND runs.root_id IS excluded.root_id THEN runs.task_checked ELSE NULL END`);
   const getRun = db.prepare('SELECT 1 FROM runs WHERE session_id = ?');
@@ -406,10 +409,10 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
   // A routine run (any agent) also goes in cron_runs, which the routine and run pages and the
   // scheduled-check workers read: Hermes' newer local-<hash> run ids carry no job in the id.
   const knownJob = db.prepare('SELECT 1 FROM task_types WHERE cron_job_id = ?');
-  const oldCron = db.prepare('SELECT ended_at, last_active, title, message_count FROM cron_runs WHERE session_id = ?');
-  const upCron = db.prepare(`INSERT INTO cron_runs (session_id, cron_job_id, started_at, ended_at, last_active, title, message_count)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(session_id) DO UPDATE SET ended_at = excluded.ended_at, last_active = excluded.last_active, title = excluded.title,
+  const oldCron = db.prepare('SELECT ended_at, last_active, title, message_count, began_at FROM cron_runs WHERE session_id = ?');
+  const upCron = db.prepare(`INSERT INTO cron_runs (session_id, cron_job_id, started_at, ended_at, last_active, title, message_count, began_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET began_at = excluded.began_at, ended_at = excluded.ended_at, last_active = excluded.last_active, title = excluded.title,
         message_count = excluded.message_count, checked = CASE WHEN cron_runs.message_count = excluded.message_count AND cron_runs.ended_at IS NOT NULL THEN cron_runs.checked ELSE 0 END`);
 
   // Other agents' scheduled jobs become routines too (the main agent's come from its own API, cronsync.js).
@@ -546,7 +549,7 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
         upRun.run({
           id: s.id, agent: s.agent || selfAgent.id, source: s.source || '', title: s.title || '', parent: s.parent || null, root: s.root || s.id,
           job: jobKey(s.agent, s.job), started: s.started ?? null, ended: s.ended ?? null, active: s.active ?? null, msgs: s.msgs ?? null,
-          tokens, cost, usage: JSON.stringify([...byAcct.values()]), state: s.state || null, ref: (s.dir ? folderRef(s.dir) : s.ref) || null,
+          tokens, cost, usage: JSON.stringify([...byAcct.values()]), state: s.state || null, ref: (s.dir ? folderRef(s.dir) : s.ref) || null, began: s.began ?? null,
         });
         // A routine run, linked by the job its admission names (or its root's).
         const jk = jobKey(s.agent, s.job);
@@ -554,9 +557,9 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
           const b = oldCron.get(s.id);
           // Hermes leaves most routine runs without an end: the scheduler's own state closes them.
           const ended = s.ended ?? (s.state && s.state !== 'running' ? s.active || s.started || null : null);
-          const next = { ended_at: ended, last_active: s.active ?? null, title: s.title ?? null, message_count: s.msgs ?? null };
+          const next = { ended_at: ended, last_active: s.active ?? null, title: s.title ?? null, message_count: s.msgs ?? null, began_at: s.began ?? b?.began_at ?? null };
           if (!b || !Object.keys(next).every((k) => (b[k] ?? null) === next[k])) {
-            upCron.run(s.id, jk, s.started ?? now, next.ended_at, next.last_active, next.title, next.message_count);
+            upCron.run(s.id, jk, s.started ?? now, next.ended_at, next.last_active, next.title, next.message_count, next.began_at);
             changed.add(jk);
           }
         }

@@ -5,7 +5,7 @@ import { setup, quiet } from './helpers.js';
 import { routineHref } from '../src/links.js';
 import { createApp } from '../src/server.js';
 import { getTask, listTasks } from '../src/db.js';
-import { syncRunTasks, routineRunTasks } from '../src/runtasks.js';
+import { syncRunTasks, routineRunTasks, runWhen } from '../src/runtasks.js';
 import { dueReason } from '../src/stale.js';
 import { createRunSync } from '../src/runs.js';
 
@@ -97,6 +97,45 @@ test('a run going now is a Working task until its outcome arrives, then Done; no
   assert.equal(done.summary, 'Filed 3 receipts.');
 });
 
+// With every slot taken a due run waits in line, for hours on a busy day: no message, no activity. It
+// was made a Working task after 90 seconds and closed as finished a minute later, so it read Done all
+// the while it waited and worked.
+test('a run waiting in line for a slot is no task until its work begins, then Working until it ends', async (t) => {
+  const { db, routineId, run, outcome } = await fixture(t);
+  run('local-line', { started: NOW - 4 * 3600, state: 'running', msgs: 0 });
+  db.prepare("UPDATE runs SET last_active = NULL WHERE session_id = 'local-line'").run();
+  syncRunTasks(db, { nowSec: NOW });
+  syncRunTasks(db, { nowSec: NOW + 60 });
+  assert.equal(routineRunTasks(db, routineId).length, 0, 'still in line: not a task, and never Done');
+  db.prepare("UPDATE runs SET msgs = 1, began_at = ? WHERE session_id = 'local-line'").run(NOW + 100);
+  syncRunTasks(db, { nowSec: NOW + 120 });
+  syncRunTasks(db, { nowSec: NOW + 180 });
+  const task = getTask(db, routineRunTasks(db, routineId)[0].ref);
+  assert.equal(task.status, 'working', 'at work, with no activity time on record yet');
+  assert.equal(task.summary, `Running since ${runWhen(NOW + 100).slice(-5)}`, 'from when its work began');
+  outcome({ at: NOW + 600, kind: 'quiet', response: '[SILENT]', session: 'local-line' });
+  syncRunTasks(db, { nowSec: NOW + 660 });
+  assert.equal(getTask(db, task.ref).status, 'done');
+});
+
+test('a run closed as finished too soon is Working again while the scheduler has it running and it is active', async (t) => {
+  const { db, routineId, run } = await fixture(t);
+  run('local-back', { started: NOW - 7200, active: NOW - 30, state: 'running', msgs: 9 });
+  syncRunTasks(db, { nowSec: NOW });
+  const { ref } = routineRunTasks(db, routineId)[0];
+  const id = getTask(db, ref).id;
+  db.prepare("UPDATE tasks SET status = 'done', run_kind = 'done', summary = 'Finished' WHERE id = ?").run(id);
+  syncRunTasks(db, { nowSec: NOW + 60 });
+  assert.equal(getTask(db, ref).status, 'working');
+  assert.match(getTask(db, ref).summary, /^Running since/);
+  assert.equal(db.prepare('SELECT kind FROM spells WHERE task_id = ? AND ended_at IS NULL').get(id).kind, 'routine', 'timed as a routine run');
+  // Quiet for hours: closed, and it stays closed.
+  syncRunTasks(db, { nowSec: NOW + 4 * 3600 });
+  assert.equal(getTask(db, ref).status, 'done');
+  syncRunTasks(db, { nowSec: NOW + 4 * 3600 + 60 });
+  assert.equal(getTask(db, ref).status, 'done');
+});
+
 test('a run that woke the agent but has no outcome on record still becomes a task once it has ended', async (t) => {
   const { db, routineId, run } = await fixture(t);
   run('local-old', { started: NOW - 3600, ended: NOW - 3500, msgs: 8 });
@@ -125,12 +164,13 @@ test('the run sync makes the run tasks as it reads', async (t) => {
     if (cmd === 'outcomes') return { outcomes: [{ agent: 'main', job: 'aaa111bbb222', at: NOW - 100, mode: 'agent', response: 'Done the thing.', session: 'local-x', exec_status: 'completed' }] };
     if (cmd === 'prices') return { prices: {} };
     if (cmd === 'jobs') return { now: NOW, agents: {} };
-    return { now: NOW, agents: { main: { ok: true } }, sessions: [{ id: 'local-x', agent: 'main', source: 'cron', title: '', root: 'local-x', job: 'aaa111bbb222', started: NOW - 160, ended: NOW - 100, active: NOW - 100, msgs: 5, state: 'completed', usage: [] }] };
+    return { now: NOW, agents: { main: { ok: true } }, sessions: [{ id: 'local-x', agent: 'main', source: 'cron', title: '', root: 'local-x', job: 'aaa111bbb222', started: NOW - 160, began: NOW - 130, ended: NOW - 100, active: NOW - 100, msgs: 5, state: 'completed', usage: [] }] };
   };
   let seen = null;
   const sync = createRunSync({ db, read, log: quiet, onChange: (jobs, r) => (seen = r) });
   await sync.syncAll();
   assert.equal(seen.runTasks, 1);
+  assert.equal(db.prepare("SELECT began_at FROM cron_runs WHERE session_id = 'local-x'").get().began_at, NOW - 130, 'when its work began is kept');
   assert.equal(routineRunTasks(db, routineId)[0].summary, 'Done the thing.');
 });
 
