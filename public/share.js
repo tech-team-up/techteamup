@@ -15,6 +15,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 const CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
 const TASKS = 'share:tasks';
+const ME = document.documentElement.dataset.me || '';
+const mine = (r) => !r.me || r.me === ME;
 // Background Sync sends a kept share with the app closed. The phone app's web view has none: there it goes when the
 // app is next open (app.js flushShares).
 const BY_WORKER = 'SyncManager' in window;
@@ -29,7 +31,11 @@ async function init() {
   const find = root.querySelector('.share-find input');
   const btn = root.querySelector('.share-send');
   let rec = await load();
-  if (!rec) return nothing();
+  if (!rec || !mine(rec)) return nothing();
+  if (!rec.me) {
+    rec.me = ME;
+    S.put(rec).catch(() => {});
+  }
   let choice = null; // { ref, title } or { ask: true }
   let sending = false;
   let recent = { tasks: [], icons: {} };
@@ -89,10 +95,10 @@ async function init() {
   function showTasks() {
     const words = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const has = (t) => words.every((w) => `${t.title} ${t.ref}`.toLowerCase().includes(w));
-    const mine = recent.tasks.filter(has);
-    const more = found && found.q === find.value.trim() ? found.tasks.filter((t) => !mine.some((m) => m.ref === t.ref)) : [];
+    const kept = recent.tasks.filter(has);
+    const more = found && found.q === find.value.trim() ? found.tasks.filter((t) => !kept.some((m) => m.ref === t.ref)) : [];
     const icons = { ...recent.icons, ...(found?.icons || {}) };
-    const all = [...mine, ...more];
+    const all = [...kept, ...more];
     list.innerHTML = all.length
       ? all.map((t) => row(t, icons)).join('')
       : `<p class="share-none">${words.length ? (online ? 'No task matches that.' : 'No task matches that on this phone. More can be found once you’re online.') : online ? '' : 'Your tasks show here once you’re online.'}</p>`;
@@ -275,7 +281,7 @@ async function init() {
   // so this page links to the last of them.
   S.all()
     .then((list) => {
-      const left = list.filter((r) => r.id !== rec.id && !r.queued).sort((a, b) => b.at - a.at);
+      const left = list.filter((r) => r.id !== rec.id && !r.queued && mine(r)).sort((a, b) => b.at - a.at);
       const old = (r) => Date.now() - r.at > 14 * 86400_000;
       left.filter(old).forEach((r) => S.del(r.id));
       const next = left.find((r) => !old(r));

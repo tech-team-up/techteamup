@@ -743,6 +743,12 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       }
       next();
     });
+    // Something kept on a device for one person (public/shareout.js) and sent once another has signed in there.
+    app.use((req, res, next) => {
+      const by = req.get('x-for-person');
+      if (by && req.user && by !== String(req.user.id)) return res.status(409).json({ error: 'Someone else is signed in on this device.', otherPerson: true });
+      next();
+    });
     // Who is looking, for every list, count and badge in this request (viewer.js).
     app.use((req, res, next) => withViewer(req.user || null, next));
     // A member who may use one agent of several: the app names that agent for them (the Ask box goes to it).

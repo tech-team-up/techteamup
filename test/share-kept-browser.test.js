@@ -9,7 +9,7 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
 import { createAsk } from '../src/ask.js';
-import { createAuth, setOwner } from '../src/auth.js';
+import { addPerson, createAuth, setOwner } from '../src/auth.js';
 import { createFiles } from '../src/files.js';
 import { quiet, setup } from './helpers.js';
 
@@ -129,4 +129,34 @@ test('its task was deleted meanwhile: the app says so until it is opened, and it
   await p.click('.share-send');
   await p.waitForURL(`${x.base}/t/${x.other}`);
   await until(() => x.got(x.other), 10_000, 'sent to the other task');
+});
+
+test('two people on one phone: a kept share waits for its own sender, and nothing kept for one shows to the other', { timeout: 120_000 }, async (t) => {
+  const x = await rig(t);
+  await addPerson(x.db, { email: 'sam@example.test', name: 'Sam', role: 'admin', password: PW });
+  const sam = x.db.prepare("SELECT id FROM users WHERE email = 'sam@example.test'").get().id;
+  const p = await x.open('/login');
+  const signIn = async (email) => {
+    await p.goto(`${x.base}/login`);
+    await p.fill('input[name=email]', email);
+    await p.fill('input[name=password]', PW);
+    await p.click("form[action='/login'] button:not([type=button])");
+    await p.waitForURL(`${x.base}/`);
+  };
+  const cached = () => p.evaluate(() => caches.open('ttu-pages-v1').then((c) => c.match('/share')).then((r) => (r ? r.text() : '')).then((h) => /data-me="([^"]*)"/.exec(h)?.[1] || ''));
+  await p.context().clearCookies(); // the owner's sign-in ran out before the share could go
+  await signIn('sam@example.test');
+  await until(async () => (await cached()) === String(sam), 10_000, "the kept Share page is Sam's");
+  await p.goto(`${x.base}/`);
+  await p.waitForTimeout(2500);
+  assert.equal(x.got(x.ref), false, "not sent under Sam's name");
+  assert.equal(await x.kept(p), 1, 'still kept');
+  assert.equal(await p.locator(LINE).count(), 0, 'and Sam is not told about it');
+  await p.goto(`${x.base}/share?k=k1`);
+  await p.waitForSelector('text=Nothing to send here');
+  assert.doesNotMatch(await p.textContent('body'), /4471/);
+  await p.evaluate(() => fetch('/logout', { method: 'POST' }));
+  assert.equal(await cached(), '', 'signing out takes the kept pages');
+  await signIn('owner@example.test');
+  await until(() => x.got(x.ref), 15_000, 'sent once its sender is back');
 });

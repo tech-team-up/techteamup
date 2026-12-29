@@ -1403,6 +1403,15 @@ document.addEventListener('submit', async (e) => {
 
 // Installed app: service worker (instant open, offline inbox, notifications).
 const swReady = 'serviceWorker' in navigator ? navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).catch(() => null) : Promise.resolve(null);
+// Another person signed in on this device: the pages and the share page's task list kept for opening offline were the
+// last one's.
+swReady.then((reg) => {
+  const me = document.documentElement.dataset.me || '';
+  if (!reg?.active || localStorage.getItem('pages:me') === me) return;
+  localStorage.removeItem('share:tasks');
+  reg.active.postMessage({ type: 'new-person' });
+  localStorage.setItem('pages:me', me);
+}).catch(() => {});
 // Shares sent while offline go as soon as the app is open and online again.
 const flushShares = () => swReady.then((reg) => reg?.active?.postMessage({ type: 'share-flush' })).catch(() => {});
 flushShares();
@@ -1410,7 +1419,7 @@ window.addEventListener('online', flushShares);
 document.addEventListener('visibilitychange', () => document.hidden || flushShares());
 // One the server refused is still on this device: say so, and open it to pick again.
 navigator.serviceWorker?.addEventListener('message', (e) => {
-  if (e.data?.type !== 'share-refused' || location.pathname === '/share') return;
+  if (e.data?.type !== 'share-refused' || location.pathname === '/share' || (e.data.me && e.data.me !== document.documentElement.dataset.me)) return;
   say({ text: 'What you shared wasn’t sent. Tap to choose where it goes.', name: e.data.what, href: `/share?k=${encodeURIComponent(e.data.id)}`, ms: 20_000 }, { bad: true });
 });
 

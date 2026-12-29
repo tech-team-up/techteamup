@@ -80,7 +80,7 @@ test('the service worker takes shares in and keeps the share page for offline; i
   assert.match(sw, /importScripts\(`\$\{BUILD_DIR\}shareout\.js`\)/);
   assert.match(sw, /req\.method === 'POST' && url\.pathname === '\/share'/);
   assert.match(sw, /e\.tag === 'ttu-share'/);
-  assert.match(sw, /c\.put\('\/share', res\)/);
+  assert.match(sw, /keepPage\('\/share'\)/);
 });
 
 test('the share page lists the most recently active tasks (no chats or routine runs), and finds older ones by their words', async (t) => {

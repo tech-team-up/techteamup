@@ -3,7 +3,9 @@
 // there is one way to keep and send a share. Plain script, no imports or exports: it sets
 // self.TTUShare.
 //
-// A share is { id, at, text, files: [{ name, type, size, blob | id }], target, queued, error }.
+// A share is { id, at, text, files: [{ name, type, size, blob | id }], target, queued, error, seen, me }.
+// me is whose it is (set by the share page): every request names them (X-For-Person), and the server refuses it when
+// somebody else is signed in, so what one person shared never goes under another's name.
 // Sending one does what the message box does: each file is uploaded (PUT /ask/upload, held with no
 // task), then the words and the file ids go to the task (POST /t/<ref>/message, the share's id as the
 // message receipt, so a retry after a lost answer is the same message) or to the Ask box (POST /ask).
@@ -72,7 +74,7 @@
     if (r.status === 401 || (r.redirected && new URL(r.url).pathname === '/login')) throw Object.assign(new Error('Sign in to TechTeamUp again, then tap Send.'), { signin: true });
     if ([502, 503, 504].includes(r.status)) throw Object.assign(new Error('TechTeamUp can’t be reached right now.'), { offline: true });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(d.error || 'It could not be sent.'), { status: r.status });
+    if (!r.ok) throw Object.assign(new Error(d.error || 'It could not be sent.'), { status: r.status, other: !!d.otherPerson });
     return d;
   }
   const call = (url, init) =>
@@ -95,14 +97,15 @@
       }
       if (!rec) return { gone: true };
       if (!rec.target) throw new Error('Pick where it goes first.');
+      const from = rec.me ? { 'X-For-Person': rec.me } : {};
       for (const f of rec.files) {
         if (f.id) continue;
-        const d = await answer(await call(`/ask/upload?name=${encodeURIComponent(f.name)}`, { method: 'PUT', headers: { 'Content-Type': f.type || 'application/octet-stream' }, body: f.blob }));
+        const d = await answer(await call(`/ask/upload?name=${encodeURIComponent(f.name)}`, { method: 'PUT', headers: { 'Content-Type': f.type || 'application/octet-stream', ...from }, body: f.blob }));
         f.id = d.id;
         if (kept) await put(rec).catch(() => {});
       }
       const ids = rec.files.map((f) => f.id);
-      const json = { 'Content-Type': 'application/json', Accept: 'application/json' };
+      const json = { 'Content-Type': 'application/json', Accept: 'application/json', ...from };
       let out;
       if (rec.target.ask) {
         const d = await answer(await call('/ask', { method: 'POST', headers: json, body: JSON.stringify({ text: rec.text || '', files: ids, ...(rec.target.team ? { team: Number(rec.target.team) } : {}) }) }));
