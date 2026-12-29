@@ -622,7 +622,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     ['POST', /^\/api\/native\/push-token$/],
     // Send later: each person's own (checked in the routes, and again when it goes).
     ['GET', /^\/later$/], ['POST', /^\/later(\/[\w-]+\/\w+)?$/],
-    ['POST', /^\/ask$/], ['PUT', /^\/ask\/upload$/], ['GET', /^\/ask\/[^/]+$/], ['POST', /^\/ask\/[^/]+\/cancel$/], ['GET', /^\/asks(\/[^/]+)?$/],
+    ['GET', /^\/share(\/tasks)?$/], ['POST', /^\/share$/], ['POST', /^\/ask$/], ['PUT', /^\/ask\/upload$/], ['GET', /^\/ask\/[^/]+$/], ['POST', /^\/ask\/[^/]+\/cancel$/], ['GET', /^\/asks(\/[^/]+)?$/],
   ];
   const memberMay = (method, p) => MEMBER_ROUTES.some(([m, re]) => m === method && re.test(p)) || (method === 'GET' && p === '/overview' && hasStaffOverview(db, viewer()));
   // The agents for Admin settings, each with whether a member's runs with it rest on its rules.
