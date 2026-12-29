@@ -204,3 +204,27 @@ test('a pause during a drain ends the waiting turn: nothing starts when Hermes i
   assert.ok(!api.posts.slice(1).some((p) => /still marked Working/.test(String(p.input))), 'the nudge never started');
   assert.notEqual(getTask(db, 'SC-1').status, 'needs_you');
 });
+
+test("a background review refused by an outage already reported adds no error of its own; one refused for another reason does", { timeout: 8000 }, async (t) => {
+  const errors = [];
+  const log = { log() {}, error: (m) => errors.push(m) };
+  const db = openDb(':memory:');
+  importSeed(db, seed);
+  let down = false;
+  let no = null;
+  const api = fakeApi({ down: () => down, as: '502', reject: () => no });
+  const adapter = createHermes({ url: 'http://hermes.test', key: 'k', fetchImpl: api.fetchImpl, log, outageGraceMs: 0, ...FAST });
+  const tasks = createTaskService({ db, adapter, log, pollMs: 5 });
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Review me', brief: 'b', start: false });
+  await until(() => !db.prepare("SELECT session_pending FROM tasks WHERE ref = 'SC-1'").get().session_pending, 4000);
+  // Waiting past its give-up date: a review is due.
+  db.prepare("UPDATE tasks SET status = 'waiting', waiting_on = 'Acme', check_at = ?, give_up_at = ? WHERE ref = 'SC-1'").run(Date.now() - 120_000, Date.now() - 60_000);
+  down = true;
+  assert.equal(await tasks.review('SC-1'), 'busy');
+  assert.deepEqual(errors.map((m) => m.split(' for ')[0]), ['Hermes unreachable']);
+  down = false;
+  no = { status: 400, body: { error: 'bad request' } };
+  assert.equal(await tasks.review('SC-1'), 'busy');
+  assert.match(errors[1], /^review SC-1: .* -> 400/);
+});

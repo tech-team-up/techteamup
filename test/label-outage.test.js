@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
 import { createLabeller } from '../src/labeller.js';
 import { createHermes } from '../src/agents/hermes/client.js';
+import { createOutage } from '../src/agents/shared.js';
 
 // When the label model is rate-limited, Hermes still answers the label call with a 200:
 // the "reply" is its own failure line and no model tokens were used. The
@@ -152,4 +153,107 @@ test('the Hermes client reports a provider failure reply as an error, not as the
   await assert.rejects(errored.complete('s', 'u'), (e) => e.modelUnavailable === true && /API call failed after 3 retries/.test(e.message));
   const fine = createHermes({ url: 'http://h', key: 'k', log: quietLog, fetchImpl: reply({ message: { content: '{"steps":[]}' }, finish_reason: 'stop' }, { total_tokens: 80 }) });
   assert.equal(await fine.complete('s', 'u'), '{"steps":[]}');
+});
+
+// The agent's own outage has its entry already (createOutage), so the labels add none, however long it
+// lasts. What they can't get while the agent answers everything else has no other entry, so it gets this one.
+const DRAINING = () => Object.assign(new Error('label model unavailable: Error: Gateway draining: not_ready'), { modelUnavailable: true });
+const until = async (ok, ms = 5000) => {
+  for (const end = Date.now() + ms; !ok() && Date.now() < end;) await wait(5);
+  assert.ok(ok());
+};
+
+test('an outage of the agent that begins with the gateway draining is one error, its own, and none from the labels', async () => {
+  const { errors, logs, log } = collect();
+  let down = false;
+  let reads = 0;
+  const fetchImpl = async () => {
+    reads++;
+    return down ? { ok: false, status: 502, text: async () => '' } : { ok: true, status: 200, text: async () => JSON.stringify({ data: run(3) }) };
+  };
+  const labelComplete = async (system, prompt) => {
+    if (logs.some((m) => /reachable again/.test(m))) return goodReply(callsIn(prompt));
+    down = true;
+    throw DRAINING();
+  };
+  const adapter = createHermes({ url: 'http://hermes.test', key: 'k', fetchImpl, log, labelComplete, outageGraceMs: 0 });
+  const labeller = createLabeller({ db: openDb(':memory:'), adapter, log, backoffMs: 10, retryMs: 40 });
+  labeller.request('sess_a', 'Task "One"', {});
+  await wait(250); // six times retryMs
+  assert.ok(reads >= 4, `kept trying (${reads} reads)`);
+  assert.equal(errors.length, 1, errors.join('\n'));
+  assert.match(errors[0], /^Hermes unreachable for /);
+  down = false;
+  await until(() => labeller.stored('sess_a').length === 3);
+  assert.equal(errors.length, 1);
+  assert.equal(logs.filter((m) => /^step labels resumed/.test(m)).length, 1);
+});
+
+test('the gateway that words the labels being down is no second error when the session itself can still be read elsewhere', async () => {
+  const { errors, log } = collect();
+  const outage = createOutage({ name: 'Hermes', log, graceMs: 0 });
+  let tries = 0;
+  const adapter = { outage, messages: async () => run(3), complete: async () => { tries++; throw DRAINING(); } };
+  outage.down(new Error('Hermes GET /api/jobs -> 502: '));
+  const labeller = createLabeller({ db: openDb(':memory:'), adapter, log, backoffMs: 10, retryMs: 40 });
+  labeller.request('sess_a', 'Task "One"', {});
+  await until(() => tries >= 5);
+  assert.deepEqual(errors.filter((m) => /step labels/.test(m)), []);
+  // The agent is back and the label model still refuses: that is the labels' own fault to report, once.
+  outage.up();
+  await until(() => errors.some((m) => /^step labels paused for/.test(m)));
+  await wait(150);
+  assert.equal(errors.filter((m) => /step labels/.test(m)).length, 1);
+});
+
+test('time spent on the agent\'s outage never counts towards the labels\' own error', async (t) => {
+  const MIN = 60_000;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 11, 29, 2) });
+  const { errors, log } = collect();
+  const outage = createOutage({ name: 'Hermes', log });
+  const refusing = () => Object.assign(new Error('label model unavailable: rate-limited'), { modelUnavailable: true });
+  const adapter = { outage, messages: async () => run(3), complete: async () => { throw refusing(); } };
+  const labeller = createLabeller({ db: openDb(':memory:'), adapter, log, backoffMs: MIN, retryMs: 15 * MIN });
+  const pass = async (minutes) => {
+    for (let i = 0; i < minutes; i++) {
+      t.mock.timers.tick(MIN);
+      if (outage.state().down) outage.down(new Error('Hermes GET /api/jobs -> 502: '));
+      for (let k = 0; k < 20; k++) await new Promise((r) => setImmediate(r));
+    }
+  };
+  const said = () => errors.filter((m) => /step labels/.test(m)).length;
+  labeller.request('sess_a', 'Task "One"', {});
+  await pass(3); // refused for 3 minutes, then the agent goes away for 40
+  outage.down(new Error('Hermes GET /api/jobs -> 502: '));
+  await pass(40);
+  assert.equal(said(), 0);
+  outage.up();
+  await pass(10);
+  assert.equal(said(), 0, 'back 10 minutes: under 15 of its own');
+  await pass(40);
+  assert.equal(said(), 1);
+});
+
+test('a label call that keeps failing while the rest of the agent answers still gets its one error', async () => {
+  for (const fail of [
+    () => { throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }); },
+    () => ({ ok: false, status: 502, text: async () => 'bad gateway' }),
+  ]) {
+    const { errors, log } = collect();
+    let tries = 0;
+    const api = fakeHermesApi({ calls: 3 });
+    const fetchImpl = async (url, opts) => {
+      if (!/\/chat$/.test(url)) return api.fetch(url, opts);
+      tries++;
+      return fail();
+    };
+    const adapter = createHermes({ url: 'http://hermes.test', key: 'k', fetchImpl, log });
+    const labeller = createLabeller({ db: openDb(':memory:'), adapter, log, backoffMs: 10, retryMs: 40 });
+    labeller.request('sess_a', 'Task "One"', {});
+    await until(() => errors.length > 0);
+    const at = tries;
+    await until(() => tries >= at + 2);
+    assert.equal(errors.length, 1, errors.join('\n'));
+    assert.match(errors[0], /^step labels paused for \d+s: /);
+  }
 });

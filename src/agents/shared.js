@@ -56,6 +56,10 @@ export function outageOf(message) {
 // a few seconds) are no error at all; a longer one is logged once when it passes graceMs, once more
 // if it passes longMs, and its end once as a plain log line. The error log groups these by outageOf.
 // graceMs may be a function of when the outage began (a restart known beforehand gets longer).
+// An error that is part of an outage already logged is marked, so whoever catches it adds no second entry
+// (isOutageReported). isUnreachable alone can't say that: one kind of call timing out while the agent
+// answers the rest looks the same and never becomes an outage here, so it is the caller's to report.
+export const isOutageReported = (e) => !!e?.outageReported;
 export function createOutage({ name = 'The agent', log = console, graceMs = 60_000, longMs = LONG_OUTAGE_MS, now = Date.now } = {}) {
   let since = null;
   let lastOk = 0;
@@ -75,6 +79,7 @@ export function createOutage({ name = 'The agent', log = console, graceMs = 60_0
         reportedLong = long;
         log.error(`${name} ${long ? 'still unreachable after' : 'unreachable for'} ${secs()}s (last error: ${err?.message || err})`);
       }
+      if (reported && err && typeof err === 'object') err.outageReported = true;
     },
     up() {
       lastOk = now();
