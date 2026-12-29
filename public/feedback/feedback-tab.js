@@ -116,8 +116,9 @@ function onScreen(part) {
       if ((s.display === 'none' && n instanceof HTMLElement && !/^(SOURCE|TRACK|STYLE)$/.test(n.tagName)) || (shut && n !== shut)) { hidden.add(n); continue; }
       all.push(n);
       // emptied only where that can't move what is beside it: words in a line and parts lined up by their text are copied
-      // whole, and a box split between two text columns is looked into
-      const box = !/baseline/.test(by + s.alignSelf) && (BOX.test(s.display) || (s.display === 'table-cell' && !seen.has(parent))), pieces = n.getClientRects().length;
+      // whole, and a box split between two text columns is looked into. A table can take its column widths from its first
+      // row, so there only the cells are emptied; other rows go whole.
+      const box = !/baseline/.test(by + s.alignSelf) && (BOX.test(s.display) || (s.display === 'table-row' ? n.tagName === 'TR' && n.closest('table')?.rows[0] !== n : s.display === 'table-cell' && !seen.has(parent))), pieces = n.getClientRects().length;
       if (box && !show && !whole && pieces === 1) empty.add(n); else walk(n, whole || (!show && !/^(contents|table)/.test(s.display) && !(box && pieces > 1)));
     }
   };
