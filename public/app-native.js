@@ -192,9 +192,11 @@
   /* ---------- Android's share menu ---------- */
   // The app keeps what another app shared (its words, and its own copies of the files) until a signed-in page takes it,
   // so a share made signed out, or before a server is chosen, waits. It is then kept the way the home screen version keeps
-  // one (shareout.js), the app's copies go, and the Share page opens on it.
+  // one (shareout.js), the app's copies go, and the Share page opens on it. Several can wait (app 1.0.4): the newest opens
+  // first, and an older one never takes the place of the share on screen. It comes once that one is sent or left.
   var here = (document.currentScript && document.currentScript.src) || '';
   var taking = false;
+  var pageAt = Date.now();
   function shareStore() {
     if (window.TTUShare) return Promise.resolve(window.TTUShare);
     return new Promise(function (ok, no) {
@@ -209,8 +211,8 @@
     var S = P.ShellShare;
     if (!S || taking || window.top !== window || FIRST.test(location.pathname)) return;
     taking = true;
-    S.pending().then(function (r) {
-      if (!r || !r.id) return null;
+    S.pending({ newest: true }).then(function (r) {
+      if (!r || !r.id || (location.pathname === '/share' && !(r.at > pageAt))) return null;
       return shareStore().then(function (T) {
         return Promise.all((r.files || []).map(function (f) {
           return fetch(window.Capacitor.convertFileSrc(f.path), { signal: AbortSignal.timeout(120000) }).then(function (x) { return x.ok ? x.blob() : null; }).then(function (b) {

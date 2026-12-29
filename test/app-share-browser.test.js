@@ -40,11 +40,13 @@ async function rig(t) {
   browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', timeout: 60_000 });
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: UA, serviceWorkers: 'block' });
   // What the phone holds: the share waiting, and its copies of the files at the shell's own path.
-  const phone = { share: null, done: [], files: {} };
-  await c.exposeFunction('__pending', () => phone.share || {});
+  // `queue` is app 1.0.4, where several can wait.
+  const phone = { share: null, queue: [], done: [], files: {} };
+  await c.exposeFunction('__pending', (o) => phone.share || [...phone.queue].sort((a, b) => (o?.newest ? b.at - a.at : a.at - b.at))[0] || {});
   await c.exposeFunction('__done', (id) => {
     phone.done.push(id);
     if (phone.share?.id === id) phone.share = null;
+    phone.queue = phone.queue.filter((s) => s.id !== id);
   });
   await c.route('**/_capacitor_file_/**', (r) => {
     const f = phone.files[new URL(r.request().url()).pathname.replace('/_capacitor_file_', '')];
@@ -53,7 +55,7 @@ async function rig(t) {
   await c.addInitScript(() => {
     const on = {};
     const App = { addListener: async (ev, fn) => ((on[ev] ||= []).push(fn), { remove: async () => { on[ev] = on[ev].filter((f) => f !== fn); } }), minimizeApp: async () => {} };
-    const ShellShare = { pending: () => window.__pending(), done: ({ id }) => window.__done(id) };
+    const ShellShare = { pending: (o) => window.__pending(o), done: ({ id }) => window.__done(id) };
     window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android', convertFileSrc: (p) => `${location.origin}/_capacitor_file_${p}`, Plugins: { App, ShellShare } };
     window.__resume = () => on.resume.forEach((f) => f({}));
   });
@@ -109,6 +111,30 @@ test('shared while the app is open: taken when it comes back to the front; a fil
   await x.page.evaluate(() => window.__resume());
   assert.deepEqual(await x.onShare(), { text: 'Only words', files: 0 });
   assert.deepEqual(x.phone.done, ['s3']);
+});
+
+test('two shares made signed out: the newest opens first, and the other opens once that one is sent', { timeout: 120000 }, async (t) => {
+  const x = await rig(t);
+  const { ref } = await x.tasks.create({ brand: 'SC', title: 'Van hire', brief: 'b', start: false, notify: false });
+  const at = Date.now() - 60000;
+  x.phone.queue = [{ id: 'q1', at, title: '', text: 'First', files: [] }, { id: 'q2', at: at + 5000, title: '', text: 'Second', files: [] }];
+  await x.page.goto(`${x.base}/login`);
+  await x.signIn();
+  assert.deepEqual(await x.onShare(), { text: 'Second', files: 0 });
+  // Coming back to the front with it still unsent keeps it on screen, and the first stays on the phone.
+  await x.page.waitForFunction(() => window.__resume);
+  await x.page.evaluate(() => window.__resume());
+  await x.page.waitForTimeout(800);
+  assert.equal((await x.onShare()).text, 'Second');
+  assert.deepEqual(x.phone.done, ['q2']);
+  await x.page.click(`.share-opt[data-ref="${ref}"]`);
+  await x.page.click('.share-send');
+  await x.page.waitForFunction(() => document.querySelector('.share-text')?.value === 'First', null, { timeout: 15000 });
+  assert.deepEqual(x.phone.done, ['q2', 'q1']);
+  // One shared after the Share page opened is what the person wants now, so it does open.
+  x.phone.queue = [{ id: 'q3', at: Date.now() + 1000, title: '', text: 'Third', files: [] }];
+  await x.page.evaluate(() => window.__resume());
+  await x.page.waitForFunction(() => document.querySelector('.share-text')?.value === 'Third', null, { timeout: 15000 });
 });
 
 test('a member can share too: only to tasks they may see', { timeout: 60000 }, async (t) => {
