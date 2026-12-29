@@ -78,9 +78,7 @@ test('goals top down, scorecard, strategy parts; work linked to goals; shown and
   const u = await callTool(base, 'task_update', { ref: c2.data.ref, goal: 'upkeep' });
   assert.equal(u.data.goal, 'Keeping things running');
   assert.deepEqual([getTask(db, c2.data.ref).status, getTask(db, c2.data.ref).summary], [before.status, before.summary]); // a goal-only update changes nothing else
-  // A goal by title, and a goal of another workspace refused.
-  const scg = (await callTool(base, 'goal_set', { brand: 'SC', horizon: 'quarter', title: 'SC goal' })).data.goal;
-  assert.match((await callTool(base, 'task_update', { ref: c.data.ref, goal: scg.id })).data, /not an active goal/);
+  // A goal by title (another workspace's: test/goals-across-workspaces.test.js).
   assert.equal((await callTool(base, 'task_update', { ref: c.data.ref, goal: '30 shop orders a month' })).data.goal, '30 shop orders a month');
   // Group goals serve every workspace.
   const gg = (await callTool(base, 'goal_set', { brand: 'group', horizon: '1y', title: 'Cash preserved' })).data.goal;

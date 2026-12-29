@@ -3595,7 +3595,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
         // A member hands work only to an agent they may use (checked in tasks.assign on the resolved worker).
         tasks.assign(task.ref, { owner: b.owner || null, worker: b.worker || null, add_watchers: b.add_watchers || null, remove_watchers: b.remove_watchers || null }, { by: req.user || null });
       }
-      if (wantsJsonOf(req)) return res.json(tasks.publicTask(getTask(db, task.ref)));
+      // Not its goal: the workspace that goal belongs to may not be one this person sees.
+      if (wantsJsonOf(req)) return res.json({ ...tasks.publicTask(getTask(db, task.ref)), goal: undefined });
       res.redirect(303, `/t/${task.ref}`);
     } catch (e) {
       if (e.status === 403) return refuse(req, res, e.message);

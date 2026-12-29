@@ -83,8 +83,8 @@ export async function agentGate(db, name, agent, a = {}, { adapter = null, membe
     if (!member && ['owner', 'watchers', 'add_watchers', 'remove_watchers'].some((k) => a[k] != null && [].concat(a[k]).some((x) => String(x).trim()))) throw no(`${agent.name} doesn't choose who owns or watches a task: a person does that on the task.`);
     if (a.goal != null && a.goal !== '' && !/^(upkeep|keeping things running|0)$/i.test(String(a.goal).trim())) {
       const g = String(a.goal).trim();
-      const row = /^\d+$/.test(g) ? db.prepare('SELECT brand_id FROM goals WHERE id = ?').get(Number(g)) : db.prepare('SELECT brand_id FROM goals WHERE lower(title) = lower(?)').get(g);
-      if (!row || !ids.has(row.brand_id)) throw no(`goal "${g}" is not a goal of ${agent.name}'s workspaces: strategy_get lists them, or use "upkeep".`);
+      const rows = /^\d+$/.test(g) ? db.prepare('SELECT brand_id FROM goals WHERE id = ?').all(Number(g)) : db.prepare('SELECT brand_id FROM goals WHERE lower(title) = lower(?)').all(g);
+      if (!rows.some((r) => ids.has(r.brand_id))) throw no(`goal "${g}" is not a goal of ${agent.name}'s workspaces: strategy_get lists them, or use "upkeep".`);
     }
   }
   if (name === 'task_create') {
