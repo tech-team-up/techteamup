@@ -410,3 +410,93 @@ test('one copy of the agent down holds up only its own tasks, and the pass does 
   await until(() => adapter.runs.length === 1);
   assert.equal(adapter.runs[0].sessionId, sid(3));
 });
+
+// A finished check whose wake waited in line for a run slot, and a routine's note that arrived
+// meanwhile: the note's turn takes the wake's place and counts as having dealt with the ending, so it
+// has to be told of it. Without that the task sat Working with nothing running, saying the check was
+// still going.
+const noteOf = (run) => String(run.input).split('<memory-context>[TechTeamUp note]')[1] || '';
+const lastEnded = (db, id) => until(() => db.prepare('SELECT status FROM task_runs WHERE run_id = ?').get(id)?.status === 'completed');
+
+for (const how of ["a routine's note", "the owner's message"]) {
+  test(`${how} that takes the place of a wake waiting for a slot tells the agent which worker ended`, async (t) => {
+    const { db, adapter, tasks } = setup();
+    t.after(() => tasks.stop());
+    const workers = wakeWith(db, adapter, tasks, []);
+    await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Renewal', brief: 'b', start: false });
+    addWorker(db, 'SYS-1', { kind: 'process', id: '437723', status: 'finished', ended: Date.now() - 60_000, title: 'Second read of the form' });
+    const real = adapter.startRun;
+    const waiting = waitsForSlot(adapter);
+    assert.equal(await workers.settle(), 1, 'queued for a slot');
+    assert.match(waiting[0], /A worker on SYS-1 ended/);
+    adapter.startRun = real; // a slot comes free just as the other words arrive
+    if (how.startsWith('a routine')) await tasks.note('SYS-1', 'Thanks, saved.', { source: 'Another task' });
+    else await tasks.message('SYS-1', 'Thanks, saved.');
+    await until(() => adapter.runs.length === 1);
+    assert.match(adapter.runs[0].input, /Thanks, saved\./);
+    assert.match(noteOf(adapter.runs[0]), /SYS-1\/1 "Second read of the form" finished at /);
+    await until(() => db.prepare('SELECT COUNT(*) n FROM task_runs').get().n === 1);
+    assert.doesNotMatch(db.prepare('SELECT input FROM task_runs').get().input, /Second read/, 'the page shows only the words written');
+    // Told once: the next turn is not told again.
+    tasks.update('SYS-1', { status: 'needs_you', needs: 'Sign the form' });
+    adapter.status.run_1 = { status: 'completed' };
+    await lastEnded(db, 'run_1');
+    await tasks.message('SYS-1', 'And another thing.');
+    await until(() => adapter.runs.some((r) => /another thing/.test(r.input)));
+    assert.doesNotMatch(noteOf(adapter.runs.find((r) => /another thing/.test(r.input))), /Second read/);
+  });
+}
+
+test('a wake names the ended worker itself, so its note does not say it twice; one the agent ended is not told back', async (t) => {
+  const { db, adapter, tasks } = setup();
+  t.after(() => tasks.stop());
+  const workers = withWorkers({ db, adapter, tasks });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Build', brief: 'b', start: false });
+  addWorker(db, 'SYS-1', { kind: 'process', id: '11', status: 'finished', ended: Date.now() - 60_000, title: 'Full check' });
+  assert.equal(await workers.settle(), 1);
+  assert.match(adapter.runs[0].input, /SYS-1\/1 "Full check" finished/);
+  assert.doesNotMatch(noteOf(adapter.runs[0]), /Full check/);
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Other', brief: 'b', start: false });
+  addWorker(db, 'SYS-2', { kind: 'process', id: '12', status: 'finished', ended: Date.now() - 60_000, title: 'Ended by hand' });
+  db.prepare('UPDATE workers SET manual = 1 WHERE source_id = ?').run('12');
+  await tasks.message('SYS-2', 'Hello');
+  await until(() => adapter.runs.length === 2);
+  assert.doesNotMatch(noteOf(adapter.runs[1]), /Ended by hand/);
+});
+
+// A booked job ahead keeps the usual "nothing running" reminder away, which hid an ending the turn
+// never looked at until that job's date.
+test('a worker that ends during a turn is raised when only a booked job is left to carry the task', async (t) => {
+  const { db, adapter, tasks } = setup();
+  t.after(() => tasks.stop());
+  tasks.repeatsBy({ carries: () => true, stopsStart: () => null, isDue: () => false });
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Renewal', brief: 'b' });
+  await until(() => db.prepare('SELECT COUNT(*) n FROM task_runs').get().n === 1);
+  addWorker(db, 'SYS-1', { kind: 'process', id: '21', status: 'finished', ended: Date.now() + 1, title: 'Second read' });
+  await tick(5);
+  adapter.status.run_1 = { status: 'completed' };
+  await until(() => adapter.runs.length === 2);
+  assert.match(adapter.runs[1].input, /ended during it: SYS-1\/1 "Second read" finished\. The job booked ahead doesn't cover that/);
+  assert.equal(appNudge(adapter.runs[1].input), `Reminded ${names.assistant} to set the status`);
+  adapter.status.run_2 = { status: 'completed' };
+  await lastEnded(db, 'run_2');
+  await tick(60);
+  assert.equal(adapter.runs.length, 2, 'raised once');
+});
+
+test('a look at a quiet worker that gave way to a message in the line is raised again after it', async (t) => {
+  const { db, adapter, tasks } = setup();
+  t.after(() => tasks.stop());
+  const workers = wakeWith(db, adapter, tasks, []);
+  await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Long build', brief: 'b', start: false });
+  addWorker(db, 'SYS-1', { kind: 'process', id: '31', title: 'Build' });
+  db.prepare('UPDATE workers SET active_at = ?, read_at = ? WHERE source_id = ?').run(Date.now() - 25 * 60_000, Date.now(), '31');
+  const real = adapter.startRun;
+  waitsForSlot(adapter);
+  assert.equal(await workers.settle(), 1, 'the look waits for a slot');
+  assert.ok(db.prepare('SELECT alerted FROM workers').get().alerted);
+  adapter.startRun = real;
+  await tasks.message('SYS-1', 'Hello');
+  await until(() => workers.waking().length === 0);
+  assert.equal(db.prepare('SELECT alerted FROM workers').get().alerted, null, 'not counted as looked at');
+});
