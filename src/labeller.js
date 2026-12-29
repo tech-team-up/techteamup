@@ -1,6 +1,6 @@
 import { isHostDown } from './bridge.js';
 import { grownTranscriptSoon, groupSteps, shorten } from './timeline.js';
-import { isSessionGone, isUnreachable } from './agents/shared.js';
+import { isOutageReported, isSessionGone, isUnreachable } from './agents/shared.js';
 import { isNoAiAccount } from './aiready.js';
 
 // The label model couldn't answer at all (as opposed to answering badly): the provider refused or
@@ -89,9 +89,12 @@ export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_0
   // notice), and one line when labels come back. A new install with no AI account connected yet is
   // not an outage to fix: that wait gets a normal line. Refused for want of an account while one is
   // connected (the label model's own provider has none) is a fault like any other.
-  // The agent's host out of reach is reported by the bridge (bridge.js), so time spent only on that
-  // doesn't count here: `fault` is when the first other failure of this pause came.
-  const pause = { since: null, fault: null, wait: 0, timer: null, reported: false, waiting: false };
+  // An outage somebody else reports doesn't count here: the agent's host out of reach (bridge.js) and the
+  // agent's own API down (createOutage), told by the error or, when it was the label model that failed
+  // (the gateway it goes through draining or gone), by the agent's outage record. `own` is the time spent
+  // failing for any other reason, `ownAt` the last such failure (null after one that was somebody else's).
+  const reportedElsewhere = (e) => isHostDown(e) || isOutageReported(e) || !!adapter?.outage?.state().reported;
+  const pause = { since: null, own: 0, ownAt: null, wait: 0, timer: null, reported: false, waiting: false };
   const secs = () => Math.round((Date.now() - pause.since) / 1000);
 
   function paused(e) {
@@ -101,8 +104,11 @@ export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_0
       pause.wait = backoffMs;
       log.log(`step labels paused: ${why}`);
     } else pause.wait = Math.min(pause.wait * 2, Math.max(retryMs, backoffMs));
-    if (!isHostDown(e)) pause.fault ??= Date.now();
-    const over = !pause.reported && !isHostDown(e) && Date.now() - pause.fault >= retryMs;
+    const elsewhere = reportedElsewhere(e);
+    const at = Date.now();
+    if (!elsewhere) pause.own += at - (pause.ownAt ?? at);
+    pause.ownAt = elsewhere ? null : at;
+    const over = !pause.reported && !elsewhere && pause.own >= retryMs;
     if (over && isNoAiAccount(e.message) && noAccount()) {
       if (!pause.waiting) log.log('step labels still paused: no AI account is connected yet');
       pause.waiting = true;
@@ -122,7 +128,8 @@ export function createLabeller({ db, adapter, log = console, retryMs = 10 * 60_0
     if (pause.since == null) return;
     log.log(`step labels resumed after ${secs()}s`);
     pause.since = null;
-    pause.fault = null;
+    pause.own = 0;
+    pause.ownAt = null;
     pause.reported = false;
     pause.waiting = false;
   }

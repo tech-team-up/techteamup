@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { HOLD_VIA, endHold, holdExempt, holdInstructions, holdUntil, migrateUsageHold, saveHold, workHold } from './workhold.js';
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleepFor } from 'node:timers/promises';
-import { APP_AUTHOR, isSessionGone, isUnreachable } from './agents/shared.js';
+import { APP_AUTHOR, isOutageReported, isSessionGone, isUnreachable } from './agents/shared.js';
 import { addTags, brandTag, cleanTagName, defaultBrand, findBrand, findTag, genericName, getMeta, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, setMeta, STATUS_LABELS, taskOptions } from './db.js';
 import { isSnoozed, snoozeEnd, SNOOZABLE } from './snooze.js';
 import { HOLD_KEEP, HOLD_OPTIONS, asksToPause, holdAsked, holdCheckAt, isPaused, parseUntil, pauseLabel, pauseNote, ukWhen } from './pause.js';
@@ -1865,7 +1865,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       } catch (e) {
         if (e.paused) return null;
         if (e.status === 429) return 'busy';
-        log.error(`review ${ref}: ${e.message}`);
+        if (!isOutageReported(e)) log.error(`review ${ref}: ${e.message}`);
         return 'busy'; // infrastructure failure: don't spam or rewrite every task as an owner question
       }
     }) : Promise.resolve(null);
