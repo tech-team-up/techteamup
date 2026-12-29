@@ -408,7 +408,7 @@ export function strategyBlock(list, owner, baseUrl) {
 }
 
 // Every task and routine serves a goal: the rule each run is given.
-export const goalRule = () => `Every task and routine serves one goal of its workspace or the group (by its id above), or keeps things running ("upkeep": maintenance, fixes, admin that serves no goal). Set it when you make the work (task_create goal, task_type_set goal) and keep it right (task_update goal) when the work turns out to serve another; never leave work you file unlinked. Work that serves no goal and is not upkeep is worth questioning before doing it: say so.`;
+export const goalRule = () => `Every task and routine serves one goal of its workspace or the group (by its id above), or another workspace's goal when that is what the work is really for (strategy_get with that workspace's name gives the id, and it is taken with no extra tag), or keeps things running ("upkeep": maintenance, fixes, admin that serves no goal). Set it when you make the work (task_create goal, task_type_set goal) and keep it right (task_update goal) when the work turns out to serve another; never leave work you file unlinked. Work that serves no goal and is not upkeep is worth questioning before doing it: say so.`;
 export const UPKEEP_NAME = UPKEEP_LABEL;
 
 // How any run recognises and records big picture direction. Used by tasks, chats and the Ask box.

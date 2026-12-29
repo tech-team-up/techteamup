@@ -31,7 +31,7 @@ import { VOICE_PENDING } from './files.js';
 import { routineHref } from './links.js';
 import { areaPath, CUT_RUN, getProcess, processChatRef, processHref, processIdOfChat, routineGap } from './processes.js';
 import { agentChatRef, workspaceById, workspaceChatRef, workspaceIdOfChat } from './dashboard.js';
-import { goalLabel } from './goals.js';
+import { goalInView, goalServed } from './goals.js';
 import { GROUP } from './strategy.js';
 import { takesItBack } from './heldyes.js';
 import { answersText, cancelOpen, cleanQuestions, createSet, optionsRefusal, optionsRule, finishSet, itemAt, itemsOf, latestSet, moveTo, nextPos, openSet, recordItemAnswer, setForAgent, skipItem } from './questions.js';
@@ -955,7 +955,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const startOn = async (sessionId, extra = '', idem = key) => {
         const again = !runKey && idem && sent?.key === idem && sent.sessionId === sessionId && typeof sent.instructions === 'string' ? sent : null;
         const words = again && again.input !== undefined ? again.input : input;
-        const turn = again ? { rules: again.instructions, told: () => {} } : await runRules.forTurn({ task: nowTask, sessionId, audience, hint: isChat(nowTask) ? '' : hintOf(), viewOf: adapter.viewStart ? () => adapter.viewStart(sessionId) : null, rules: runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: inReach(strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP })), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, goalOf((getTaskById(db, task.id) || task).goal_id ?? null)), hold: workHold(db), repeats: !!repeats }) + memberRules });
+        const turn = again ? { rules: again.instructions, told: () => {} } : await runRules.forTurn({ task: nowTask, sessionId, audience, hint: isChat(nowTask) ? '' : hintOf(), viewOf: adapter.viewStart ? () => adapter.viewStart(sessionId) : null, rules: runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: inReach(strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP })), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalServed(db, goalOf((getTaskById(db, task.id) || task).goal_id ?? null), nowTask.brand_id), hold: workHold(db), repeats: !!repeats }) + memberRules });
         const instructions = turn.rules;
         // The model is part of the request: a start sent again under the same key names the same one.
         const strong = again ? !!again.strong : onStrongModel(db, getTaskById(db, task.id));
@@ -4169,7 +4169,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       })(),
       result: t.result,
       purpose: t.purpose || '',
-      goal: t.goal_id == null ? null : goalLabel(db, t.goal_id),
+      goal: t.goal_id == null ? null : goalInView(db, t.goal_id),
       url: `${baseOf()}/t/${t.ref}`,
       running: !!activeRun(t.id),
       updated_at: new Date(t.updated_at).toISOString(),

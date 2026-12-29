@@ -29,7 +29,7 @@ import { addJob } from './cronsync.js';
 import { areaPath, listProcesses, mainWho, PROCESS_TEXT, processAreaSet, processAreas, processLink, processRun, processSet, whoChoices } from './processes.js';
 import { brandInstead, closestNames, listName, lookupProject, nameList, projectsNamed, recordedTag } from './lookup.js';
 import { brandNames, forStaff, getStrategy, listStrategies, NOTES, PARTS, PROJECT_NOT_BRAND, RULE, setRule, setStrategy, STEP, STRATEGY_MAX, strategyHistory, strategyScope, unknownBrand, VIA_MAX } from './strategy.js';
-import { GOAL_AIMS, GOAL_STATUSES, GOAL_TEXT, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
+import { GOAL_AIMS, GOAL_STATUSES, GOAL_ARG, GOAL_TEXT, goalInView, goalLabel, goalSet, hasGoals, HORIZONS, resolveGoal, scorecardSet } from './goals.js';
 import { appClock } from './clock.js';
 import { noteHeard } from './heard.js';
 import { agentById, agentCanSee, agentReads, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mainAgent, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
@@ -460,7 +460,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       test: z.boolean().optional().default(false).describe(`true = a throwaway task for an automated live check (title starting "Test:"): it never shows in ${names.owner}'s lists, counts or badges and never alerts them, so it never starts, is never reviewed, and a tool call can't message, note, resume or hand it over; a browser the check signs in with sees it after GET /tests/view?on=1. Nothing else closes it, so close it yourself in the same check: review, then the owner Approve route, then task_get to read back done.`),
       priority: z.enum(['high', 'normal', 'low']).optional().describe(`How important the task is when the limit of tasks running at once is reached: high goes first, low waits behind the rest. Set it only when ${names.owner} says how important it is; default normal.`),
       ...(strongModel() ? { strong: z.boolean().optional().describe(`${strongField()} Leave it out for ordinary work.`) } : {}),
-      goal: z.union([z.string(), z.number()]).optional().describe('The goal this work serves: the id of an active goal of its workspace or the group (strategy_get lists them, also in your instructions), or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). Every task and routine has one.'),
+      goal: z.union([z.string(), z.number()]).optional().describe(GOAL_ARG),
       owner: z.string().optional().describe('Who owns it, only when someone other than the usual owner should: a person (name or email). The owner gets its Needs you cards and approves it to Done. Leave out: the workspace default (or whoever asked in the Ask box).'),
       worker: z.string().optional().describe('Who works it, only when it is not you: one agent or one person (name or email), never several. A task a person works gets no agent turns. Leave out: the workspace default.'),
       watchers: z.array(z.string()).optional().describe('People who follow it (names or emails): they are told about it and may write on it, but it is not theirs to do.'),
@@ -477,7 +477,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     if (goalId != null && r?.ref) db.prepare('UPDATE tasks SET goal_id = ? WHERE ref = ?').run(goalId, r.ref);
     // Until a workspace has goals there is nothing to link to, so nothing is said about it.
     if (goalId == null && (a.test || !hasGoals(db, b ? [b.id] : []))) return r;
-    return { ...r, goal: goalId == null ? null : goalLabel(db, goalId), ...(goalId == null ? { goal_missing: 'Not linked to a goal: set it with task_update(ref, goal) (a goal id, or "upkeep").' } : {}) };
+    return { ...r, goal: goalId == null ? null : goalInView(db, goalId) ?? String(goal), ...(goalId == null ? { goal_missing: 'Not linked to a goal: set it with task_update(ref, goal) (a goal id, or "upkeep").' } : {}) };
   }));
 
   server.registerTool('task_update', {
@@ -517,7 +517,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       project: z.string().optional().describe("Move the task to this project (name; a new name makes one under the task's brand). A project-only update changes nothing else and alerts nobody. " + cutAt(PROJECT_TEXT.name)),
       priority: z.enum(['high', 'normal', 'low']).optional().describe(`How important the task is when the limit of tasks running at once is reached: high goes first, low waits behind the rest. Set it when ${names.owner} says how important it is. A priority-only update changes nothing else and alerts nobody.`),
       ...(strongModel() ? { strong: z.boolean().optional().describe(`${strongField()} Set during a turn, it counts from the next one: end the turn before doing the work, and the next starts by itself. Changes nothing else and alerts nobody.`) } : {}),
-      goal: z.union([z.string(), z.number()]).optional().describe('The goal this work serves: the id of an active goal of its workspace or the group (strategy_get lists them, also in your instructions), or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). A goal-only update changes nothing else and alerts nobody.'),
+      goal: z.union([z.string(), z.number()]).optional().describe(`${GOAL_ARG} A goal-only update changes nothing else and alerts nobody.`),
       estimate_minutes: z.number().optional().describe(`While Working: how many minutes from now until this work is back with ${names.owner} (as a question or for review), from your plan. Give it as soon as you know the plan and again whenever it changes. ${names.owner} sees a progress bar and a finish time from it, and every estimate is compared with what actually happened (the time shown is corrected by how your past estimates turned out), so estimate realistically. ${estimateLimitRule(names.owner)} An estimate-only update changes nothing else and alerts nobody.`),
       steps_done: z.number().int().optional().describe('While Working, with steps_total: how many of the steps in your plan are done. The progress bar follows the steps when you give them.'),
       steps_total: z.number().int().optional().describe('While Working: how many steps your plan for this work has (1 to 1000), with steps_done.'),
@@ -528,6 +528,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     },
   }, wrap('task_update', (a, extra) => {
     const { priority, goal, strong, estimate_minutes, steps_done, steps_total, ...rest } = a;
+    const first = getTask(db, a.ref);
+    // A wrong goal is refused before anything is saved.
+    const goalId = goal == null || goal === '' || !first ? null : resolveGoal(db, [first.brand_id, ...db.prepare("SELECT tg.brand_id FROM task_tags x JOIN tags tg ON tg.id = x.tag_id WHERE x.task_id = ? AND tg.kind = 'brand'").all(first.id).map((r) => r.brand_id)].filter((x) => x != null), goal);
     if (a.worker) noToolRunOnTest(a.ref); // a handover starts a turn with its brief
     const from = extra?.scope?.taskId ?? getTask(db, a.ref)?.id;
     if ((a.owner || a.worker || a.add_watchers?.length) && from != null && unattended(db, from)) throw limit('This turn was started by the timetable, with nobody asking just now, so it changes no task\'s owner, worker or watchers: say what you suggest in the result. Nothing was done.');
@@ -547,22 +550,39 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       if (!t) throw noTask(a.ref);
       return withEstimate(tasks.publicTask(t));
     }
+    // The goal, priority and model go on first; when the rest of the update is refused they go back to
+    // what they were, because the refusal says nothing in it was applied.
+    const COLS = ['goal_id', 'priority', 'strong', 'strong_go', 'strong_miss'];
+    const was = first && (goalId != null || priority || strong != null) ? db.prepare(`SELECT ${COLS.join(', ')} FROM tasks WHERE id = ?`).get(first.id) : null;
+    const putBack = () => {
+      if (!was) return;
+      db.prepare(`UPDATE tasks SET ${COLS.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...COLS.map((c) => was[c]), first.id);
+      if (priority) tasks.slots?.reprioritise(first.id, was.priority);
+      tasks.touched?.(first.id);
+      if (goalId != null) tasks.broadcast?.('projects');
+    };
     if (goal != null && goal !== '') {
-      const t = getTask(db, a.ref);
-      if (!t) throw noTask(a.ref);
-      const ids = [t.brand_id, ...db.prepare("SELECT tg.brand_id FROM task_tags x JOIN tags tg ON tg.id = x.tag_id WHERE x.task_id = ? AND tg.kind = 'brand'").all(t.id).map((r) => r.brand_id)].filter((x) => x != null);
-      db.prepare('UPDATE tasks SET goal_id = ? WHERE id = ?').run(resolveGoal(db, ids, goal), t.id);
+      if (!first) throw noTask(a.ref);
+      db.prepare('UPDATE tasks SET goal_id = ? WHERE id = ?').run(goalId, first.id);
       tasks.broadcast?.('projects');
       if (!priority && strong == null && !more()) return withEstimate(tasks.publicTask(getTask(db, a.ref)));
     }
-    if (priority) {
-      const r = tasks.setPriority(a.ref, priority);
-      if (strong == null && !more()) return withEstimate(r);
+    let r;
+    let kept;
+    try {
+      if (priority) {
+        const p = tasks.setPriority(a.ref, priority);
+        if (strong == null && !more()) return withEstimate(p);
+      }
+      const model = strong == null ? null : tasks.setStrong(a.ref, strong);
+      if (model && !more()) return withEstimate(model);
+      const own = keepOnTask(db, a.ref, rest);
+      kept = own.kept;
+      r = { ...tasks.update(a.ref, checkReview(db, own.given)), ...(model?.next ? { next: model.next } : {}) };
+    } catch (err) {
+      putBack();
+      throw err;
     }
-    const model = strong == null ? null : tasks.setStrong(a.ref, strong);
-    if (model && !more()) return withEstimate(model);
-    const { given, kept } = keepOnTask(db, a.ref, rest);
-    const r = { ...tasks.update(a.ref, checkReview(db, given)), ...(model?.next ? { next: model.next } : {}) };
     return withEstimate(kept.length ? { ...r, kept_as_set: `${kept.join(' and ')} stayed as a person set ${kept.length === 1 ? 'it' : 'them'} by hand; the rest of the update was applied.` } : r);
   }));
 
@@ -933,7 +953,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       tags: tagsParam.optional().describe('Its other tags, e.g. ["Social media"]'),
       project: z.string().optional().describe("The project it belongs to (projects_list). Left out: it keeps its project (new routines go in the brand's Other). " + cutAt(PROJECT_TEXT.name)),
       priority: z.enum(['high', 'normal', 'low']).optional().describe(`Where its runs wait when every run slot is in use: high goes first, low waits behind the rest. Set it when ${names.owner} says how important the routine is.`),
-      goal: z.union([z.string(), z.number()]).optional().describe('The goal this work serves: the id of an active goal of its workspace or the group (strategy_get lists them, also in your instructions), or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). Every task and routine has one.'),
+      goal: z.union([z.string(), z.number()]).optional().describe(GOAL_ARG),
     },
   }, wrap('task_type_set', async ({ cron_job_id, brand, tags, project, name, priority, goal }) => {
     const rowOf = () => db.prepare('SELECT id, name FROM task_types WHERE cron_job_id = ?').get(cron_job_id);

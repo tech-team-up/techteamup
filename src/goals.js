@@ -1,5 +1,5 @@
 import { textMax } from './limits.js';
-import { brandInView } from './projectscope.js';
+import { brandInView, workspaceInView } from './projectscope.js';
 import { scopeFor } from './people.js';
 import { viewer } from './viewer.js';
 import { appClock, localeDate } from './clock.js';
@@ -9,7 +9,8 @@ import { appClock, localeDate } from './clock.js';
 // each measurable and dated, each quarter goal part of a year goal and each year goal part of a
 // 3-year one. The scorecard is the few numbers checked weekly that lead to the goals.
 //
-// Every task and routine serves one goal of its workspace (or the group's), or keeps things running:
+// Every task and routine serves one goal (its workspace's, the group's, or another workspace's when that
+// is what the work is for: a link won for a shop is the shop's goal, whoever does it), or keeps things running:
 // tasks.goal_id / task_types.goal_id hold the goal's id, 0 for "Keeping things running" and NULL for
 // not linked yet. So the workspace page can show the work behind each goal, and the monthly check
 // what serves no goal and which goals have no work behind them.
@@ -292,22 +293,45 @@ export function scorecardSet(db, brandId, a) {
 }
 
 // The goal a task or routine serves, from what a call gives: a goal's id, its exact title, or
-// "upkeep" / "Keeping things running". It must be a goal of the work's own workspace or the group's.
+// "upkeep" / "Keeping things running". Any active goal of a workspace the caller sees is taken, whatever
+// workspace the work is in (brandIds: its own, which come first when a title is in several). A goal
+// out of the caller's sight is refused in the words used for one that doesn't exist.
+export const GOAL_ARG = 'The goal this work serves: the id of an active goal, or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). Usually a goal of its own workspace or the group (in your instructions). When the work is really for another workspace\'s goal, give that goal\'s id: it is taken as it is, with no extra tag (strategy_get with that workspace\'s name lists its goals). Every task and routine has one.';
 export function resolveGoal(db, brandIds, goal) {
   const s = String(goal ?? '').trim();
   if (!s) return null;
   if (/^(upkeep|keeping things running|0)$/i.test(s)) return UPKEEP;
-  const ids = [...new Set([0, ...brandIds])];
-  const mine = db.prepare(`SELECT id, title, brand_id, horizon FROM goals WHERE status = 'active' AND brand_id IN (${ids.map(() => '?').join(', ')})`).all(...ids).filter((g) => brandInView(g.brand_id));
-  const hit = /^\d+$/.test(s) ? mine.find((g) => g.id === Number(s)) : mine.find((g) => g.title.toLowerCase() === s.toLowerCase());
-  if (hit) return hit.id;
-  const list = mine.length ? mine.map((g) => `${g.id} "${g.title}" (${HORIZON_LABELS[g.horizon]})`).join('; ') : 'none yet';
-  throw new Error(`goal "${s}" is not an active goal of this work's workspace or the group. Its goals: ${list}. Or "upkeep" for keeping things running. Nothing was saved.`);
+  const own = new Set([0, ...brandIds]);
+  // Its own workspace's and the group's as before; anyone else's only where the caller sees that workspace.
+  const all = db.prepare('SELECT g.id, g.title, g.brand_id, g.horizon, g.status, b.name AS workspace FROM goals g LEFT JOIN brands b ON b.id = g.brand_id ORDER BY g.id').all().filter((g) => brandInView(g.brand_id) && (own.has(g.brand_id) || workspaceInView(g.brand_id)));
+  const named = all.filter((g) => (/^\d+$/.test(s) ? g.id === Number(s) : g.title.toLowerCase() === s.toLowerCase()));
+  const live = named.filter((g) => g.status === 'active');
+  const hits = live.some((g) => own.has(g.brand_id)) ? live.filter((g) => own.has(g.brand_id)).slice(0, 1) : live;
+  if (hits.length === 1) return hits[0].id;
+  // Only what the caller may read is named, and none of it goes in the log, which groups by wording.
+  const read = (g) => workspaceInView(g.brand_id);
+  const no = (message, logged) => Object.assign(new Error(message), { logged });
+  if (hits.length) throw no(`goal "${s}" is a goal of several workspaces, so give the id of the one meant: ${hits.map((g) => `${g.id} (${g.workspace})`).join(', ')}. Nothing was saved.`, 'goal is a title several workspaces have');
+  const mine = all.filter((g) => g.status === 'active' && own.has(g.brand_id) && read(g));
+  const list = mine.length ? mine.map((g) => `${g.id} "${g.title}" (${HORIZON_LABELS[g.horizon]})`).join('; ') : 'none here';
+  const next = `Nothing was saved. Send it again with an active goal's id. The goals of this work's own workspace and the group: ${list}. Another workspace's goal is taken too, when that is what the work is for (strategy_get with its name lists them). Or "upkeep" for keeping things running.`;
+  const over = named.find(read);
+  if (over) throw no(`goal ${over.id} "${over.title}" (${over.workspace || 'the group'}) is ${over.status}, so no work is linked to it. ${next}`, `goal is ${over.status}, not active`);
+  throw no(`goal "${s}" is not an active goal of any workspace you can see here. ${next}`, 'goal is not an active goal of any workspace in view');
 }
 
 // Whether a workspace (or the group) has any active goal for work to be linked to.
 export const hasGoals = (db, brandIds) => !!db.prepare(`SELECT 1 FROM goals WHERE status = 'active' AND brand_id IN (${[0, ...brandIds].map(() => '?').join(', ')}) LIMIT 1`).get(0, ...brandIds);
 export const goalLabel = (db, id) => (id == null ? null : id === UPKEEP ? UPKEEP_LABEL : db.prepare('SELECT title FROM goals WHERE id = ?').get(id)?.title || null);
+// The same for a tool's answer: a goal of a workspace the caller doesn't see is not named to them.
+export const goalInView = (db, id) => (id == null || id === UPKEEP || workspaceInView(db.prepare('SELECT brand_id FROM goals WHERE id = ?').get(id)?.brand_id) ? goalLabel(db, id) : null);
+// And for a run's own rules: another workspace's goal says whose it is, as it is in none of the lists the
+// run is given and would look like a mistake to put right.
+export function goalServed(db, id, brandId) {
+  const title = goalLabel(db, id);
+  const g = title && id !== UPKEEP ? db.prepare('SELECT g.brand_id, b.name FROM goals g JOIN brands b ON b.id = g.brand_id WHERE g.id = ?').get(id) : null;
+  return g && g.brand_id !== brandId ? `${title} (a goal of ${g.name})` : title;
+}
 
 // The open tasks and live routines of a workspace (its brand tag) that serve no goal yet.
 export function unlinkedWork(db, brandId) {
