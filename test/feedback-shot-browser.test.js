@@ -146,9 +146,15 @@ const many = `<!doctype html><html><head><style>
 <script>window.copied = 0; const real = window.getComputedStyle; window.getComputedStyle = (n, p) => { if (p === '::before') window.copied++; return real.call(window, n, p); }; // the library asks this once for every part it copies</script>
 <script type="module" src="/static/feedback/feedback-tab.js" data-endpoint="/api/feedback" data-app="Test"></script></body></html>`;
 
-test('feedback screenshot: a page of hundreds of rows copies only what is on screen, and nothing moves', { timeout: 90000 }, async (t) => {
+// the same for a table, which takes its column widths from its first row
+const sheet = `<!doctype html><html><head><style>body { margin: 0; background: #fff; } table { table-layout: fixed; width: 100%; border-spacing: 0; } td { padding: 0; }</style></head>
+<body><table><thead><tr><th style="width:20%">A</th><th style="width:60%">B</th><th>C</th></tr></thead><tbody>${Array.from({ length: 480 }, (_, i) => `<tr class="row" style="height:${30 + (i * 13) % 40}px;background:rgb(${colour(i)})"><td><b></b></td><td><i></i></td><td><u></u></td></tr>`).join('')}</tbody></table>
+<script>window.copied = 0; const real = window.getComputedStyle; window.getComputedStyle = (n, p) => { if (p === '::before') window.copied++; return real.call(window, n, p); }; // the library asks this once for every part it copies</script>
+<script type="module" src="/static/feedback/feedback-tab.js" data-endpoint="/api/feedback" data-app="Test"></script></body></html>`;
+
+for (const [what, page] of [['a page of hundreds of rows', many], ['a long table', sheet]]) test(`feedback screenshot: ${what} copies only what is on screen, and nothing moves`, { timeout: 90000 }, async (t) => {
   const srv = http.createServer((req, res) => {
-    if (req.url === '/') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(many); }
+    if (req.url === '/') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(page); }
     const m = req.url.match(/^\/static\/feedback\/([\w.-]+\.m?js)/);
     if (m && fs.existsSync(path.join(pub, 'feedback', m[1]))) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(pub, 'feedback', m[1]))); }
     res.writeHead(404); res.end();
@@ -165,7 +171,7 @@ test('feedback screenshot: a page of hundreds of rows copies only what is on scr
     // the middle of every row on screen, and its own colour
     const rows = await tab.evaluate(() => [...document.querySelectorAll('.row')].map((n) => ({ r: n.getBoundingClientRect(), c: getComputedStyle(n).backgroundColor.match(/\d+/g).map(Number) }))
       .filter(({ r }) => r.top >= 0 && r.bottom <= window.innerHeight).flatMap(({ r, c }) => [r.top + 4, r.bottom - 4].map((top) => ({ x: r.left + r.width / 2, top, c }))));
-    assert.ok(rows.length > 20, `rows in both columns (${rows.length})`);
+    assert.ok(rows.length > 20, `rows on screen (${rows.length})`);
     await tab.click('.fbt-tab');
     await tab.waitForFunction(() => { const i = document.querySelector('[data-shot-img]'); return i && !i.hidden && i.src.startsWith('data:'); }, null, { timeout: 60000 });
     const wrong = await tab.evaluate(async (points) => {
