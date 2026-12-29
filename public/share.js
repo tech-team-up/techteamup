@@ -15,6 +15,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 const CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
 const TASKS = 'share:tasks';
+const ME = document.documentElement.dataset.me || '';
+const mine = (r) => !r.me || r.me === ME;
+// Background Sync sends a kept share with the app closed. The phone app's web view has none: there it goes when the
+// app is next open (app.js flushShares).
+const BY_WORKER = 'SyncManager' in window;
 
 if (root && S) init();
 
@@ -26,7 +31,11 @@ async function init() {
   const find = root.querySelector('.share-find input');
   const btn = root.querySelector('.share-send');
   let rec = await load();
-  if (!rec) return nothing();
+  if (!rec || !mine(rec)) return nothing();
+  if (!rec.me) {
+    rec.me = ME;
+    S.put(rec).catch(() => {});
+  }
   let choice = null; // { ref, title } or { ask: true }
   let sending = false;
   let recent = { tasks: [], icons: {} };
@@ -86,10 +95,10 @@ async function init() {
   function showTasks() {
     const words = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const has = (t) => words.every((w) => `${t.title} ${t.ref}`.toLowerCase().includes(w));
-    const mine = recent.tasks.filter(has);
-    const more = found && found.q === find.value.trim() ? found.tasks.filter((t) => !mine.some((m) => m.ref === t.ref)) : [];
+    const kept = recent.tasks.filter(has);
+    const more = found && found.q === find.value.trim() ? found.tasks.filter((t) => !kept.some((m) => m.ref === t.ref)) : [];
     const icons = { ...recent.icons, ...(found?.icons || {}) };
-    const all = [...mine, ...more];
+    const all = [...kept, ...more];
     list.innerHTML = all.length
       ? all.map((t) => row(t, icons)).join('')
       : `<p class="share-none">${words.length ? (online ? 'No task matches that.' : 'No task matches that on this phone. More can be found once you’re online.') : online ? '' : 'Your tasks show here once you’re online.'}</p>`;
@@ -194,7 +203,11 @@ async function init() {
       showTasks();
     }
   }
-  if (rec.error) say(`It wasn’t sent: ${rec.error} Pick where it goes and tap Send again.`, 'err');
+  if (rec.error) {
+    say(`It wasn’t sent: ${rec.error} Pick where it goes and tap Send again.`, 'err');
+    rec.seen = true; // no page needs to say so again
+    save();
+  }
   if (rec.queued) go();
 
   btn.addEventListener('click', () => {
@@ -202,6 +215,7 @@ async function init() {
     rec.text = box.value;
     rec.target = choice.ask ? { ask: true, team: choice.team || '' } : { ref: choice.ref, title: choice.title };
     rec.error = null;
+    rec.seen = false;
     go();
   });
 
@@ -226,16 +240,19 @@ async function init() {
         await save();
         navigator.serviceWorker?.ready.then((reg) => reg.sync?.register('ttu-share')).catch(() => {});
         const to = rec.target.ask ? 'as a new ask' : `to “${rec.target.title}”`;
-        say(`${e.message} It’s kept on this phone and goes ${to} by itself as soon as you’re back online. You can close the app.`, 'off');
+        say(`${e.message} It’s kept on this phone and goes ${to} by itself ${BY_WORKER ? 'as soon as you’re back online. You can close the app.' : 'once you’re back online and the app is open.'}`, 'off');
         btn.disabled = true;
         btn.innerHTML = `${CLOCK}<span>Sends when you’re back online</span>`;
         root.classList.add('is-sending');
         retry = setTimeout(go, 15000);
         return;
       }
-      rec.queued = false;
+      // Signed out, or somebody else signed in, while this page was open: it goes when its sender is back (app.js
+      // flushShares), so it is kept as one to send.
+      const away = e.signin || e.other;
+      rec.queued = !!away;
       await save();
-      say(e.message, 'err');
+      say(away ? `${e.signin ? 'You’re signed out.' : e.message} It’s kept on this phone and goes when you next open TechTeamUp signed in.` : e.message, 'err');
       ready();
     }
   }
@@ -263,9 +280,22 @@ async function init() {
     location.replace(out.ref ? `/t/${encodeURIComponent(out.ref)}` : '/');
   }
 
-  // Shares left unsent for a fortnight are let go (the owner backed out of them).
+  // Shares left unsent for a fortnight are let go (the owner backed out of them). A newer one hides those left since,
+  // so this page links to the last of them.
   S.all()
-    .then((list) => list.filter((r) => r.id !== rec.id && !r.queued && Date.now() - r.at > 14 * 86400_000).forEach((r) => S.del(r.id)))
+    .then((list) => {
+      const left = list.filter((r) => r.id !== rec.id && !r.queued && mine(r)).sort((a, b) => b.at - a.at);
+      const old = (r) => Date.now() - r.at > 14 * 86400_000;
+      left.filter(old).forEach((r) => S.del(r.id));
+      const next = left.find((r) => !old(r));
+      if (!next) return;
+      const what = (next.text || next.files[0]?.name || '').replace(/\s+/g, ' ').trim();
+      const a = document.createElement('a');
+      a.className = 'share-left';
+      a.href = `/share?k=${encodeURIComponent(next.id)}`;
+      a.textContent = `Also not sent yet: ${what.length > 60 ? `${what.slice(0, 60)}…` : what || 'an earlier share'}`;
+      note.after(a);
+    })
     .catch(() => {});
 }
 

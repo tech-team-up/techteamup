@@ -44,12 +44,12 @@ async function dropOtherBuilds() {
 }
 
 // The share page opens offline too (a share can arrive with no connection): kept for this build.
-const keepSharePage = () =>
-  fetch('/share', { credentials: 'same-origin' })
-    .then((res) => (res.ok && !res.redirected ? caches.open(PAGES).then((c) => c.put('/share', res)) : null))
+const keepPage = (url) =>
+  fetch(url, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
+    .then((res) => (res.ok && !res.redirected ? caches.open(PAGES).then((c) => c.put(url, res)) : null))
     .catch(() => {});
 
-self.addEventListener('activate', (e) => e.waitUntil(dropOtherBuilds().catch(() => {}).then(() => Promise.all([self.clients.claim(), keepSharePage()]))));
+self.addEventListener('activate', (e) => e.waitUntil(dropOtherBuilds().catch(() => {}).then(() => Promise.all([self.clients.claim(), keepPage('/share')]))));
 
 // A share from the phone's share menu (the manifest's share_target, POST /share): kept on the device
 // and the share page opened on it, online or not. If it can't be kept, the server takes it in.
@@ -69,6 +69,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
   if (req.method === 'POST' && url.pathname === '/share' && self.TTUShare) return e.respondWith(takeShare(req));
+  // The pages kept for opening offline go with the person who signs out.
+  if (req.method === 'POST' && url.pathname === '/logout') e.waitUntil(caches.delete(PAGES));
   if (req.method !== 'GET') return;
   // Pages: network first; keep the last good inbox (and other pages) for offline. The copy is
   // taken before the page is handed over: once the browser reads it, it can no longer be copied.
@@ -197,7 +199,9 @@ self.addEventListener('message', (e) => {
 // Shares sent while offline: sent once the connection is back, here so it happens with the
 // app closed (Background Sync 'ttu-share'), or when an open page asks ('share-flush'). An open page
 // waiting on one is told; with no page on screen a notification says where it went. A share the
-// server refuses (the task has gone, say) is kept, and the notification opens it to pick again.
+// server refuses (the task has gone, say) is kept, and the notification opens it to pick again. Pages are told of
+// every refused one until it has been opened (share.js sets seen): with the app on screen, and in the phone app, whose
+// web view shows no notifications of a worker's, nothing else would say so.
 async function shareNotice(title, url) {
   const wins = await self.clients.matchAll({ type: 'window' });
   if (wins.some((w) => w.visibilityState === 'visible')) return;
@@ -219,10 +223,17 @@ async function flushShares() {
         later = true;
         continue;
       }
+      // Signed out, or somebody else signed in: it stays theirs, and goes the next time they open the app.
+      if (err.other) continue;
+      if (err.signin) {
+        await shareNotice('Sign in to TechTeamUp to send what you shared', '/');
+        continue;
+      }
       await S.put({ ...rec, queued: false, error: err.message }).catch(() => {});
       await shareNotice(`Not sent: ${err.message}`, `/share?k=${encodeURIComponent(rec.id)}`);
     }
   }
+  for (const r of await S.all()) if (r.error && !r.queued && !r.seen) await tellPages({ type: 'share-refused', id: r.id, me: r.me || '', what: (r.text || r.files[0]?.name || '').replace(/\s+/g, ' ').slice(0, 80) });
   if (later) throw new Error('still offline'); // the browser runs the sync again later
 }
 
@@ -231,6 +242,9 @@ self.addEventListener('sync', (e) => {
 });
 self.addEventListener('message', (e) => {
   if (e.data?.type === 'share-flush') e.waitUntil(flushShares().catch(() => {}));
+  // Signing out took the kept Share page: back, now somebody is signed in.
+  if (e.data?.type === 'share-flush') e.waitUntil(caches.match('/share', { cacheName: PAGES }).then((r) => r || keepPage('/share')));
+  if (e.data?.type === 'new-person') e.waitUntil(caches.delete(PAGES).then(() => Promise.all(['/', '/share'].map(keepPage))));
 });
 
 self.addEventListener('notificationclose', (e) => e.waitUntil(reportTray(e.notification.tag)));
