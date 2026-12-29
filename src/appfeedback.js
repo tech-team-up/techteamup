@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
 import { getTask } from './db.js';
+import { workerOf } from './people.js';
 import { withImages } from './tasks.js';
 
 // The Feedback tab on every page (the house in-app feedback, the same jobs as a hosted feedback widget): the owner says what is
@@ -77,6 +78,7 @@ export function createAppFeedback({ db, tasks, files = null, baseUrl, brand, pro
     if (file) {
       const taskId = getTask(db, t.ref).id;
       files.claim([file.id], taskId, 'request');
+      if (workerOf(db, getTask(db, t.ref)).type !== 'agent') return thanks(t.ref); // the workspace gives new tasks to a person
       // Written down first, so a restart while it waits for a run slot still starts it (with the brief).
       db.prepare('UPDATE tasks SET start_pending = 1 WHERE id = ?').run(taskId);
       const att = await files.attachments([file.id], baseOf());

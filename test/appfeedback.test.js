@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setOwner } from '../src/auth.js';
 import { createApp } from '../src/server.js';
 import { createAppFeedback, decodeImage } from '../src/appfeedback.js';
 import { createFiles } from '../src/files.js';
-import { getTask } from '../src/db.js';
+import { findBrand, getTask } from '../src/db.js';
+import { saveWorkspaceRule } from '../src/people.js';
 import { quiet, setup, until } from './helpers.js';
 
 import sharp from 'sharp';
@@ -64,6 +66,21 @@ test('the screenshot is attached to the task and its first run sees it', async (
   const input = adapter.runs[0].input;
   assert.ok(Array.isArray(input), 'run input carries the image');
   assert.ok(input[0].content.some((c) => c.type === 'image_url'));
+});
+
+test('where new tasks go to a person, feedback waits for them, with or without a picture', async () => {
+  const { db, adapter, feedback } = rig();
+  await setOwner(db, 'owner@example.test', 'correct horse battery staple');
+  saveWorkspaceRule(db, findBrand(db, 'Systems').id, { assign_to: 'person' });
+  for (const image of [null, JPEG]) {
+    const r = await feedback.submit({ message: 'Wrong count on the card', image });
+    const t = getTask(db, r.ref);
+    assert.match(t.worker, /^user:/);
+    assert.equal(t.start_pending, 0, image ? 'with a picture' : 'without one');
+    if (image) assert.ok(db.prepare("SELECT 1 FROM files WHERE task_id = ? AND source = 'upload'").get(t.id), 'the picture is on the task');
+  }
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(adapter.runs.length, 0);
 });
 
 test('refuses empty, over-long and non-image sends; caps at 20 an hour', async () => {

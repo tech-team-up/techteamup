@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createAppFeedback } from '../src/appfeedback.js';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, setOwner } from '../src/auth.js';
 import { ensureTag } from '../src/db.js';
@@ -10,7 +11,7 @@ const PW = 'correct horse battery staple';
 
 // A small company: an owner, a second owner, someone who runs the settings (an admin who isn't an
 // owner), and two people in Finance.
-async function start(t, { on = true } = {}) {
+async function start(t, { on = true, tab = false } = {}) {
   const ctx = setup();
   const { db, tasks } = ctx;
   await setOwner(db, 'owner@example.test', PW);
@@ -28,7 +29,8 @@ async function start(t, { on = true } = {}) {
     T.setPeople(db, team['Company-wide'], [], 1);
     T.setPeople(db, team.Finance, [id.clerk, id.lead], 1);
   }
-  const app = createApp({ db, tasks, notifier, adapter: ctx.adapter, auth: createAuth({ db, log: quiet, delayMs: 1 }), mcpToken: 'k', urgentToken: 'u', log: quiet });
+  const feedback = tab ? createAppFeedback({ db, tasks, baseUrl: 'https://app.test', brand: 'Finance', log: quiet }) : null;
+  const app = createApp({ db, tasks, notifier, feedback, adapter: ctx.adapter, auth: createAuth({ db, log: quiet, delayMs: 1 }), mcpToken: 'k', urgentToken: 'u', log: quiet });
   const server = await new Promise((r) => {
     const s = app.listen(0, '127.0.0.1', () => r(s));
   });
@@ -190,4 +192,20 @@ test('the screens call the place work lives a workspace, never a team', async (t
   }
   db.prepare("DELETE FROM meta WHERE key = 'teams_on'").run();
   assert.doesNotMatch(words((await owner('/admin/teams')).text), /\bteams?\b/i, 'before it is switched on');
+});
+
+test('the Feedback tab shows only to people whose send is taken', async (t) => {
+  for (const on of [true, false]) {
+    const { as } = await start(t, { on, tab: true });
+    for (const who of ['owner', 'settings', 'clerk']) {
+      const go = await as(who);
+      const sent = await go('/api/feedback', {});
+      for (const path of ['/', '/admin/people']) {
+        const r = await go(path);
+        if (r.status !== 200) continue;
+        assert.equal(r.text.includes('feedback/feedback-tab.js'), sent.status !== 403, `${who} on ${path}, workspace access ${on ? 'on' : 'off'}: send answers ${sent.status}`);
+      }
+      assert.equal(sent.status === 403, who === 'clerk' || (on && who === 'settings'), `${who}: ${sent.status}`);
+    }
+  }
 });
