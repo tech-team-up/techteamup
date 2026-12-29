@@ -9,7 +9,7 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
 import { createAsk } from '../src/ask.js';
-import { createAuth, setOwner } from '../src/auth.js';
+import { addPerson, createAuth, setOwner } from '../src/auth.js';
 import { createFiles } from '../src/files.js';
 import { quiet, setup } from './helpers.js';
 
@@ -109,4 +109,20 @@ test('shared while the app is open: taken when it comes back to the front; a fil
   await x.page.evaluate(() => window.__resume());
   assert.deepEqual(await x.onShare(), { text: 'Only words', files: 0 });
   assert.deepEqual(x.phone.done, ['s3']);
+});
+
+test('a member can share too: only to tasks they may see', { timeout: 60000 }, async (t) => {
+  const x = await rig(t);
+  const id = await addPerson(x.db, { email: 'sam@example.test', name: 'Sam', role: 'member', password: PW });
+  const mine = await x.tasks.create({ brand: 'SC', title: 'Van hire', brief: 'b', start: false, notify: false });
+  await x.tasks.create({ brand: 'SC', title: 'Payroll', brief: 'b', start: false, notify: false });
+  x.db.prepare('UPDATE tasks SET owner_id = ? WHERE ref = ?').run(id, mine.ref);
+  const r = await fetch(`${x.base}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: x.base }, body: new URLSearchParams({ email: 'sam@example.test', password: PW, next: '/' }) });
+  const Cookie = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  assert.equal((await fetch(`${x.base}/share`, { headers: { Cookie } })).status, 200);
+  const list = await (await fetch(`${x.base}/share/tasks`, { headers: { Cookie } })).json();
+  assert.deepEqual(list.tasks.map((k) => k.title), ['Van hire']);
+  const form = new FormData();
+  form.set('text', 'A note');
+  assert.equal((await fetch(`${x.base}/share`, { method: 'POST', headers: { Cookie, Origin: x.base }, body: form })).status, 200);
 });
