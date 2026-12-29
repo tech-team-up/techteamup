@@ -70,7 +70,7 @@ export function cleanQuestions(list, owner = 'the owner') {
     const n = i + 1;
     const item = typeof q === 'string' ? { question: q } : q || {};
     const question = String(item.question || '').replace(/\s+/g, ' ').trim();
-    if (!question) throw new Error(`Question ${n} has no question text.`);
+    if (!question) throw new Error(`Question ${n} has no question text (${QUESTION.most}).`);
     QUESTION.check(question, `question ${n}`);
     const options = (Array.isArray(item.options) ? item.options : []).map((o) => String(o).replace(/\s+/g, ' ').trim()).filter(Boolean);
     const wrong = optionsRefusal(options, `question ${n}`, owner);

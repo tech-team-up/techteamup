@@ -98,9 +98,9 @@ export function skillPlace(db, who, { name, about, body, team: named = null }, c
   const n = line(name);
   const a = line(about);
   const text = String(body ?? '').trim();
-  if (!n) throw bad('name is required: what the skill is called.');
-  if (!a) throw bad('about is required: one line on when to use it.');
-  if (!text) throw bad('body is required: the steps.');
+  if (!n) throw bad(`name is required: what the skill is called (${SKILL_NAME.most}).`);
+  if (!a) throw bad(`about is required: one line on when to use it (${SKILL_ABOUT.most}).`);
+  if (!text) throw bad(`body is required: the steps (${SKILL_BODY.most}).`);
   SKILL_NAME.check(n);
   SKILL_ABOUT.check(a);
   SKILL_BODY.check(text);

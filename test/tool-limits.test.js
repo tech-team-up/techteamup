@@ -17,6 +17,7 @@ import { createSecretBox } from '../src/secretbox.js';
 import { createUrgent } from '../src/urgent.js';
 import { createWorkers } from '../src/workers.js';
 import * as T from '../src/teams.js';
+import { LIMITS } from '../src/tasks.js';
 import { quiet, setup } from './helpers.js';
 
 // What an agent's call can be refused for, or have cut, by length or count is said in that field's own
@@ -245,6 +246,11 @@ async function probe(x, tool, example, f, problems) {
     return;
   }
   if (typeof has !== 'string') return;
+  // Left empty first, and taken back: a call that goes through would be there already for the next one.
+  const field = f.at.at(-1);
+  x.db.exec('SAVEPOINT empty');
+  const empty = typeof field === 'string' ? await send('') : '';
+  x.db.exec('ROLLBACK TO empty; RELEASE empty');
   let no = '';
   for (const way of WAYS) {
     let long = `zqheadqz${has}${way.many(LONG)}zqtailqz`;
@@ -259,6 +265,9 @@ async function probe(x, tool, example, f, problems) {
     const n = Math.max(...numbers(no));
     if (!most) unsaid(`${LONG} characters`, no);
     else if (n < LONG / 2 || !numbers(no).includes(n - most) || !inForm(no)) unclear(no);
+    // A refusal that asks for the field is the only word on it an agent with an older copy of the tool
+    // gets, so it says the limit too.
+    if (most && new RegExp(`\\b${field}\\b`).test(empty) && !numbers(empty).includes(most)) problems.push(`${label}: left empty, the refusal asks for it without saying it takes ${most} characters at most (the limit's .most, src/limits.js): "${empty.slice(0, 300)}"`);
     return;
   }
   if (no) return;
@@ -310,6 +319,27 @@ test('every tool says how long each text and list may be, and refuses a longer o
     }
   }
   assert.deepEqual([...new Set(problems)], [], `\n${[...new Set(problems)].join('\n\n')}\n`);
+});
+
+// A refusal that sends the agent to another field, to write something new there, says how long that may be.
+test('a refusal that asks for another field says that field\'s limit', async (t) => {
+  const x = await install(t);
+  const wait = { status: 'waiting', summary: 's', waiting_on: 'Acme Supplies', check_at: soon(1), give_up_at: soon(5), owner_action: 'nothing', our_action: 'nothing' };
+  const review = { status: 'review', summary: 's', result: 'Done', purpose: 'Flour' };
+  const refused = async (args, ...limits) => {
+    const { no } = await x.call('task_update', { ref: x.ref, ...args });
+    assert.ok(no, `refused: ${JSON.stringify(args)}`);
+    for (const l of limits) assert.ok(no.includes(l.most), `"${l.most}" is not in: ${no}`);
+  };
+  await refused({ ...wait, owner_action: 'Pay the invoice' }, LIMITS.needs);
+  await refused({ ...wait, our_action: 'Send the form' }, LIMITS.done_except);
+  await refused({ ...wait, check_at: '' }, LIMITS.waiting_on);
+  await refused({ ...wait, ref: x.asked }, LIMITS.question_settled, LIMITS.needs);
+  await refused({ ...review, left_for_owner: 'Send the email' }, LIMITS.needs, LIMITS.action);
+  await refused({ ...review, next_step: 'Build it' }, LIMITS.needs, LIMITS.action);
+  await refused(review, LIMITS.needs, LIMITS.action);
+  await refused({ status: 'needs_you', needs: 'Pick', options: ['Only one'] }, LIMITS.action);
+  await refused({ status: 'needs_you', needs: 'Pick', options: ['A', 'B'], grant: 'task' }, LIMITS.action);
 });
 
 // A limit the schema itself holds (a number's range, a list's length) reads the same way to an agent:

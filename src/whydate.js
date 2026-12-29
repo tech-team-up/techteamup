@@ -34,7 +34,7 @@ export function whatFixes(given, at, { nowMs = Date.now(), none, field }) {
   FIXED_BY.check(reason);
   const real = !!reason && !NO_REASON.test(reason);
   if (at - nowMs > FAR_HOURS * 3600_000 && !real) {
-    throw Object.assign(new Error(`${none}: ${ukWhen(at, nowMs)} is more than ${FAR_HOURS} hours ahead, and ${reason ? `"${reason}" isn't something outside that fixes it` : 'nothing says what fixes it'}. ${DATE_RULE} When something outside does fix it, send this again with fixed_by saying what, e.g. ${EXAMPLE}. If your copy of this tool has no fixed_by, end ${field} with a line "Date fixed by: ..." instead.`), { answer: true });
+    throw Object.assign(new Error(`${none}: ${ukWhen(at, nowMs)} is more than ${FAR_HOURS} hours ahead, and ${reason ? `"${reason}" isn't something outside that fixes it` : 'nothing says what fixes it'}. ${DATE_RULE} When something outside does fix it, send this again with fixed_by saying what (${FIXED_BY.most}), e.g. ${EXAMPLE}. If your copy of this tool has no fixed_by, end ${field} with a line "Date fixed by: ..." instead (${FIXED_BY.most}).`), { answer: true });
   }
   return real ? reason : '';
 }

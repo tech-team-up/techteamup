@@ -1347,15 +1347,15 @@ export function checkReview(db, a) {
   if (t.status === 'review') return a;
   const none = (s) => /^(nothing|none|no|n\/a)\.?$/i.test(s);
   const left = String(a.left_for_owner ?? '').trim();
-  if (left && !none(left)) throw new Error(`Not ready for review: ${names.owner} still has to "${left}". Set status needs_you with needs = that one line (with context, or an action if you will do it once they approve), and send it for review after they confirm.`);
+  if (left && !none(left)) throw new Error(`Not ready for review: ${names.owner} still has to "${left}". Set status needs_you with needs = that in one line (${LIMITS.needs.most}), with context, or an action (${LIMITS.action.most}) if you will do it once they approve, and send it for review after they confirm.`);
   // Review means the whole request is finished. A finished step with more to come is a step
   // confirmation (the yellow question card), not the review card whose Approve makes it Done.
   const step = String(a.next_step ?? '').trim();
-  if (step && !none(step)) throw new Error(`Not ready for review: the request goes on ("${step}"). Review (Approve = Done) is only for a request that is finished. Show ${names.owner} the step instead: status needs_you, needs = one line "Confirm <what was done> and go on to <next step>", context = what was done (with links) and what the next step does, action = the next step as a short button label. Send it for review once the whole request is finished.`);
+  if (step && !none(step)) throw new Error(`Not ready for review: the request goes on ("${step}"). Review (Approve = Done) is only for a request that is finished. Show ${names.owner} the step instead: status needs_you, needs = one line "Confirm <what was done> and go on to <next step>" (${LIMITS.needs.most}), context = what was done (with links) and what the next step does, action = the next step as a short button label (${LIMITS.action.most}). Send it for review once the whole request is finished.`);
   // A refusal names the missing field and its fix, and says nothing was applied, so the next call
   // is a changed one rather than the same call again.
   const missing = (field, add) => new Error(`Nothing in this update was applied: ${field} is missing. Add ${add} Send it again changed, not the same text.`);
-  if (!step && !left) throw missing('next_step', `next_step: "nothing" (the whole request is finished, no further step of it here or in another task) alongside status review, result and purpose. If another step of this request follows, it is not finished: instead ask ${names.owner} to go on with a step confirmation (status needs_you, context = what was done + the next step, action = the next step as a short button label).`);
+  if (!step && !left) throw missing('next_step', `next_step: "nothing" (the whole request is finished, no further step of it here or in another task) alongside status review, result and purpose. If another step of this request follows, it is not finished: instead ask ${names.owner} to go on with a step confirmation (status needs_you, needs = "Confirm <what was done> and go on to <next step>" (${LIMITS.needs.most}), context = what was done + the next step, action = the next step as a short button label (${LIMITS.action.most})).`);
   if (!String(a.result ?? t.result ?? '').trim()) throw missing('result', 'result: what was delivered, with evidence links.');
   if (a.purpose === undefined && !String(t.purpose || '').trim()) {
     throw missing('purpose', `purpose: what ${names.owner}'s original request was for, in plain words, and how that is now achieved. Check the purpose, not just your own output: if it still waits on someone else's step, use waiting (named person, check_at) or needs_you instead.`);
