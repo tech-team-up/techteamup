@@ -597,6 +597,18 @@ Too many tasks working at once make the agent slow (the app's own pages stay qui
 - **Every row in the line moves:** a routine run waiting in line has the same up / down arrows as a task (In line lists, project pages and Runs and limits; ends greyed; on a phone stacked with Run now). They post to `POST /runs/routine/<session>/line` (`move` = up / down), which moves it exactly like a task (crossing a priority takes that priority for that run only, never the routine's setting). A routine run has no task row, so its moved place is kept in `routine_line` (key `routine:<session>`, the counterpart of `tasks.line_key`), survives an app restart (the next ask rejoins at that place) and is forgotten once the run gets its slot or leaves the line (rows over a day old are cleared at start-up). A run the owner moved by hand is marked `moved`: changing the routine's priority later re-places its other waiting runs, never that one. Tests: test/line-routine-move.test.js.
 - Turned off with `RUN_SLOTS=off` in the app's env (tests and old behaviour); routine runs are then admitted at once. Tests: test/slots.test.js.
 
+## A stronger model for the work that matters most
+
+`STRONG_MODEL` (src/strong.js) names a model kept for work where a mistake costs most. Unset, nothing about it shows. With it, `task_create` and `task_update` take `strong`, the Ask box is told how to judge it, and every run is told which model its task is on.
+
+The test is what a mistake could do (money, a legal duty, someone's data or safety, anything that can't be undone), never the words in a title. It is written once, in `STRONG_JUDGE`.
+
+A marked task has every turn started on that model (`strong` on `startRun`; the Hermes adapter sends `model` and `provider`). Marked by the assistant during a turn, `strong_go` starts the next turn as that one ends, so the work itself is done on it. An owner's own choice on the task page is kept (`person_set`).
+
+The agent's own fallback decides what happens when the model is at its limit. The app reads `runtime.model` from the finished run, says on the task when another model answered (`strong_miss`), and tells the next turn to check that work again.
+
+A routine's model belongs to its scheduled job. The app only reads it (`task_types.job_model`), so a run opened as a task carries on with the same one.
+
 ## Several copies of one Hermes Agent
 
 One Hermes process works on about one processor core however many the machine has, so a busy agent can run as several processes, each with its own home and session database. To everything above the adapter they are still one agent. The addresses go in the main connection's `copies` field (`HERMES_CONNECTION`, one key for all), and `src/agents/hermes/copies.js` (`createCopies`) wraps one client per address. With no other address every call goes straight to the one client and nothing is written down.

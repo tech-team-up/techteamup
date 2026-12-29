@@ -1,4 +1,5 @@
 import { cutAt } from './limits.js';
+import { strongField, strongModel } from './strong.js';
 import { askAboutNew, lastWorkspace } from './whosees.js';
 import { DAYS, EVERY, madeUnattended, unattended } from './repeats.js';
 import { DATE_RULE, fixedByField } from './whydate.js';
@@ -458,6 +459,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       ask: z.string().optional().describe('Only when filing from the "Ask" box: the ask id its instructions give. Leave out everywhere else.'),
       test: z.boolean().optional().default(false).describe(`true = a throwaway task for an automated live check (title starting "Test:"): it never shows in ${names.owner}'s lists, counts or badges and never alerts them, so it never starts, is never reviewed, and a tool call can't message, note, resume or hand it over; a browser the check signs in with sees it after GET /tests/view?on=1. Nothing else closes it, so close it yourself in the same check: review, then the owner Approve route, then task_get to read back done.`),
       priority: z.enum(['high', 'normal', 'low']).optional().describe(`How important the task is when the limit of tasks running at once is reached: high goes first, low waits behind the rest. Set it only when ${names.owner} says how important it is; default normal.`),
+      ...(strongModel() ? { strong: z.boolean().optional().describe(`${strongField()} Leave it out for ordinary work.`) } : {}),
       goal: z.union([z.string(), z.number()]).optional().describe('The goal this work serves: the id of an active goal of its workspace or the group (strategy_get lists them, also in your instructions), or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). Every task and routine has one.'),
       owner: z.string().optional().describe('Who owns it, only when someone other than the usual owner should: a person (name or email). The owner gets its Needs you cards and approves it to Done. Leave out: the workspace default (or whoever asked in the Ask box).'),
       worker: z.string().optional().describe('Who works it, only when it is not you: one agent or one person (name or email), never several. A task a person works gets no agent turns. Leave out: the workspace default.'),
@@ -514,6 +516,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       remove_tags: tagsParam.optional().describe(`Tags to take off. ${HOME_BRAND_RULE}`),
       project: z.string().optional().describe("Move the task to this project (name; a new name makes one under the task's brand). A project-only update changes nothing else and alerts nobody. " + cutAt(PROJECT_TEXT.name)),
       priority: z.enum(['high', 'normal', 'low']).optional().describe(`How important the task is when the limit of tasks running at once is reached: high goes first, low waits behind the rest. Set it when ${names.owner} says how important it is. A priority-only update changes nothing else and alerts nobody.`),
+      ...(strongModel() ? { strong: z.boolean().optional().describe(`${strongField()} Set during a turn, it counts from the next one: end the turn before doing the work, and the next starts by itself. Changes nothing else and alerts nobody.`) } : {}),
       goal: z.union([z.string(), z.number()]).optional().describe('The goal this work serves: the id of an active goal of its workspace or the group (strategy_get lists them, also in your instructions), or "upkeep" for keeping things running (maintenance, fixes, admin that serves no goal). A goal-only update changes nothing else and alerts nobody.'),
       estimate_minutes: z.number().optional().describe(`While Working: how many minutes from now until this work is back with ${names.owner} (as a question or for review), from your plan. Give it as soon as you know the plan and again whenever it changes. ${names.owner} sees a progress bar and a finish time from it, and every estimate is compared with what actually happened (the time shown is corrected by how your past estimates turned out), so estimate realistically. ${estimateLimitRule(names.owner)} An estimate-only update changes nothing else and alerts nobody.`),
       steps_done: z.number().int().optional().describe('While Working, with steps_total: how many of the steps in your plan are done. The progress bar follows the steps when you give them.'),
@@ -524,7 +527,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       remove_watchers: tagsParam.optional().describe('Watchers to take off.'),
     },
   }, wrap('task_update', (a, extra) => {
-    const { priority, goal, estimate_minutes, steps_done, steps_total, ...rest } = a;
+    const { priority, goal, strong, estimate_minutes, steps_done, steps_total, ...rest } = a;
     if (a.worker) noToolRunOnTest(a.ref); // a handover starts a turn with its brief
     const from = extra?.scope?.taskId ?? getTask(db, a.ref)?.id;
     if ((a.owner || a.worker || a.add_watchers?.length) && from != null && unattended(db, from)) throw limit('This turn was started by the timetable, with nobody asking just now, so it changes no task\'s owner, worker or watchers: say what you suggest in the result. Nothing was done.');
@@ -539,7 +542,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       return out?.recorded === false ? { ...(fresh || r), estimate_not_recorded: out.why } : { ...(r || {}), ...(fresh?.progress ? { progress: fresh.progress } : {}) };
     };
     const more = () => Object.keys(rest).some((k) => k !== 'ref' && rest[k] !== undefined);
-    if (estimate && !priority && (goal == null || goal === '') && !more()) {
+    if (estimate && !priority && strong == null && (goal == null || goal === '') && !more()) {
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
       return withEstimate(tasks.publicTask(t));
@@ -550,14 +553,16 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       const ids = [t.brand_id, ...db.prepare("SELECT tg.brand_id FROM task_tags x JOIN tags tg ON tg.id = x.tag_id WHERE x.task_id = ? AND tg.kind = 'brand'").all(t.id).map((r) => r.brand_id)].filter((x) => x != null);
       db.prepare('UPDATE tasks SET goal_id = ? WHERE id = ?').run(resolveGoal(db, ids, goal), t.id);
       tasks.broadcast?.('projects');
-      if (!priority && !more()) return withEstimate(tasks.publicTask(getTask(db, a.ref)));
+      if (!priority && strong == null && !more()) return withEstimate(tasks.publicTask(getTask(db, a.ref)));
     }
     if (priority) {
       const r = tasks.setPriority(a.ref, priority);
-      if (!more()) return withEstimate(r);
+      if (strong == null && !more()) return withEstimate(r);
     }
+    const model = strong == null ? null : tasks.setStrong(a.ref, strong);
+    if (model && !more()) return withEstimate(model);
     const { given, kept } = keepOnTask(db, a.ref, rest);
-    const r = tasks.update(a.ref, checkReview(db, given));
+    const r = { ...tasks.update(a.ref, checkReview(db, given)), ...(model?.next ? { next: model.next } : {}) };
     return withEstimate(kept.length ? { ...r, kept_as_set: `${kept.join(' and ')} stayed as a person set ${kept.length === 1 ? 'it' : 'them'} by hand; the rest of the update was applied.` } : r);
   }));
 

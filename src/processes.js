@@ -118,6 +118,7 @@ export function setupProcesses(db) {
   if (!cols.has('job_repeat_times')) db.exec('ALTER TABLE task_types ADD COLUMN job_repeat_times INTEGER');
   if (!cols.has('job_timezone')) db.exec('ALTER TABLE task_types ADD COLUMN job_timezone TEXT');
   if (!cols.has('job_paused_reason')) db.exec('ALTER TABLE task_types ADD COLUMN job_paused_reason TEXT');
+  if (!cols.has('job_model')) db.exec('ALTER TABLE task_types ADD COLUMN job_model TEXT');
   const lcols = new Set(db.prepare('PRAGMA table_info(step_links)').all().map((c) => c.name));
   if (!lcols.has('system')) db.exec("ALTER TABLE step_links ADD COLUMN system TEXT NOT NULL DEFAULT ''");
   if (!lcols.has('system_url')) db.exec("ALTER TABLE step_links ADD COLUMN system_url TEXT NOT NULL DEFAULT ''");

@@ -33,6 +33,7 @@ import { scheduleWords } from './schedule.js';
 import { weekStart } from './dashboard.js';
 import { STAFF_DAYS } from './staffoverview.js';
 import { viewer } from './viewer.js';
+import { strongModel } from './strong.js';
 
 
 export function esc(s) {
@@ -1506,7 +1507,11 @@ export function slotRow(t, slot = null) {
     ? `<form class="slotctl slot-wait" method="post" action="${action}/run-now"><span class="slot-l"><i class="spin"></i><span>${slot.allHeld ? (slot.heldBy ? `Waiting: ${esc(slot.heldBy)}` : 'On hold with all work') : slot.claudeOut ? 'Waiting for a free Claude account' : `Waiting for a free slot, ${nth(slot.position)} in line`}</span></span><button class="btn link" name="go" value="now">Run now</button></form>`
     : '';
   const prio = `<form class="slotctl prio" method="post" action="${action}/priority" aria-label="Priority"><span class="prio-l">Priority</span><span class="segs">${PRIO.map(([k, l]) => `<button class="seg p-${k}${k === p ? ' on' : ''}" name="priority" value="${k}" aria-pressed="${k === p}"><i class="p-dot" aria-hidden="true"></i>${l}</button>`).join('')}</span></form>`;
-  return `<div class="slot-row">${wait}${prio}</div>`;
+  const strong = strongModel();
+  const model = strong && !/^RUN-/i.test(t.ref || '')
+    ? `<form class="slotctl prio model" method="post" action="${action}/model" aria-label="Model"><span class="prio-l">Model</span><span class="segs">${[['usual', 'Usual'], ['strong', strong.name]].map(([k, l]) => `<button class="seg${(k === 'strong') === !!t.strong ? ' on' : ''}" name="model" value="${k}" aria-pressed="${(k === 'strong') === !!t.strong}">${esc(l)}</button>`).join('')}</span>${t.strong && t.strong_miss ? `<span class="muted model-miss">The last turn ran on ${esc(modelName(t.strong_miss) || t.strong_miss)}, as ${esc(strong.name)} wasn't available.</span>` : ''}</form>`
+    : '';
+  return `<div class="slot-row">${wait}${prio}${model}</div>`;
 }
 
 // Voice calls: an optional extra. The Call buttons always show, so people know calls exist; until an

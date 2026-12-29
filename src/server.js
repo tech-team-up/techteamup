@@ -2539,6 +2539,10 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     }
   };
   app.post('/t/:ref/priority', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => tasks.setPriority(req.params.ref, req.body?.priority)));
+  app.post('/t/:ref/model', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => {
+    if (!['usual', 'strong'].includes(req.body?.model)) throw new Error('model must be usual or strong.');
+    return tasks.setStrong(req.params.ref, req.body.model === 'strong', { person: true, by: req.user?.id ?? null });
+  }));
   app.post('/t/:ref/line', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => tasks.moveInLine(req.params.ref, req.body?.move)));
   app.post('/t/:ref/run-now', express.urlencoded({ extended: false }), express.json(), slotAnswer((req) => tasks.runNow(req.params.ref)));
   // A routine's priority: where its runs wait in the line.

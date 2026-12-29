@@ -98,6 +98,8 @@ import { createEstimates, estimateLimitRule } from './estimates.js';
 import { NOTE_RULE, createRunRules, noteText, plainWords, withNote } from './runrules.js';
 import { progressOf, minutes as spanOf } from '../public/progress.js';
 import { noTask } from './unknownref.js';
+import { missedNote, onStrongModel, strongCarryOn, strongModel, strongRule } from './strong.js';
+import { markSet, personSet } from './personset.js';
 
 // The run rule on estimates: the agent's own estimate drives the bar and finish time the owner sees.
 export const progressRule = (owner) => `progress: as soon as you know your plan, and again whenever it changes, pass estimate_minutes with task_update (how many minutes from now until this work is back with ${owner}, as a question or for review) and, when the work has countable steps, steps_done and steps_total. ${owner} sees a progress bar and a finish time from them while waiting, and every estimate is compared with what actually happened, so estimate realistically, not hopefully. ${estimateLimitRule(owner)} An estimate-only update changes nothing else and alerts nobody.`;
@@ -341,6 +343,7 @@ function runInstructionsAll(task, baseUrl, { strategies = [], routine = null, pr
     ...runTaskLines(task, baseUrl, routine),
     !/^RUN-/i.test(task.ref || '') && strategies.some((s) => s.goals?.length) ? (goal ? `This task serves: ${goal}.` : `This task is not linked to a goal yet: link it with task_update(ref "${task.ref}", goal = the goal id it serves, or "upkeep").`) : '',
     holdInstructions(task, hold),
+    strongRule(task),
     `Keep the task current with the TechTeamUp task_update tool (ref "${task.ref}"):`,
     `- summary: always; one line of what ${owner} needs to know now.`,
     `- ${progressRule(owner)}`,
@@ -878,6 +881,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     let freeSlot = null;
     let counted = false;
     let runKey = null;
+    let ranStrong = false;
     try {
       await ensureSession(task);
       const signal = AbortSignal.any([stopping.signal, mine?.signal, given].filter(Boolean));
@@ -953,11 +957,14 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         const words = again && again.input !== undefined ? again.input : input;
         const turn = again ? { rules: again.instructions, told: () => {} } : await runRules.forTurn({ task: nowTask, sessionId, audience, hint: isChat(nowTask) ? '' : hintOf(), viewOf: adapter.viewStart ? () => adapter.viewStart(sessionId) : null, rules: runInstructions(withPeople(getTaskById(db, task.id) || task), baseOf(), { caps: capsOf(sessionId), strategies: inReach(strategiesFor(db, task, { all: isChat(task) && !task.project && !task.task_type_id && workspaceIdOfChat(task) === GROUP })), routine: routineOf(task), process: processOf(task), workspace: isChat(task) && !task.project && workspaceIdOfChat(task) != null ? workspaceById(db, workspaceIdOfChat(task)) : null, goal: goalLabel(db, goalOf((getTaskById(db, task.id) || task).goal_id ?? null)), hold: workHold(db), repeats: !!repeats }) + memberRules });
         const instructions = turn.rules;
-        const note = again ? again.note || '' : noteText([forWhom, extra, turn.note]);
+        // The model is part of the request: a start sent again under the same key names the same one.
+        const strong = again ? !!again.strong : onStrongModel(db, getTaskById(db, task.id));
+        ranStrong = strong;
+        const note = again ? again.note || '' : noteText([forWhom, extra, strong && nowTask.strong_miss ? missedNote(nowTask.strong_miss) : '', turn.note]);
         const writer = again ? again.author ?? null : (member && !appWritten(kind) && author !== APP_AUTHOR && memoryPlace(db, member.id, task.id)) || author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
-        if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(runKey ? {} : { instructions, note }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
+        if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(strong ? { strong } : {}), ...(runKey ? {} : { instructions, note }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
         noteWriter(sessionId, writer);
-        const id = await adapter.startRun({ ...(runKey ? { scope: runKey } : {}), input: withNote(words, note), sessionId, instructions, priority: runNowOn() ? 'now' : linePriority(getTaskById(db, task.id) || task, kind, note), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
+        const id = await adapter.startRun({ ...(runKey ? { scope: runKey } : {}), ...(strong ? { strong } : {}), input: withNote(words, note), sessionId, instructions, priority: runNowOn() ? 'now' : linePriority(getTaskById(db, task.id) || task, kind, note), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
         turn.told();
         return id;
       };
@@ -1010,6 +1017,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     const startedAt = now();
     const busyBefore = !!activeRun(task.id);
     db.prepare('INSERT OR IGNORE INTO task_runs (run_id, task_id, kind, input, created_at) VALUES (?, ?, ?, ?, ?)').run(runId, task.id, kind, inputText, startedAt);
+    if (ranStrong) db.prepare('UPDATE task_runs SET strong = 1 WHERE run_id = ?').run(runId);
+    db.prepare('UPDATE tasks SET strong_go = 0 WHERE id = ? AND strong_go = 1').run(task.id);
     // The owner picking up a Working task that had gone quiet starts a new stretch to estimate.
     try { estimates.restartIfIdle(getTaskById(db, task.id), kind, { busy: busyBefore, at: startedAt }); } catch (e) { log.error(`progress ${task.ref}: ${e.message}`); }
     freeSlot?.(); // now recorded as running, so it counts as holding its slot
@@ -1374,8 +1383,35 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         status = 'interrupted';
         error = RESTART_REASON;
       }
+      if (run.runId) await modelRan(taskId, run.runId).catch((e) => log.error(`model of ${run.runId}: ${e.message}`));
       return nextAfterRun(taskId, kind, status, error, run.runId, { ran: run.ran, stoppedBy: run.stoppedBy });
     });
+  }
+
+  // A turn meant for the stronger model: which one answered it (strong.js). Another one means the agent
+  // fell back; the task says so, and its next turn is told. An agent that doesn't say is taken at its word.
+  async function modelRan(taskId, runId) {
+    if (!strongModel() || !db.prepare('SELECT strong FROM task_runs WHERE run_id = ?').get(runId)?.strong) return;
+    const ran = (await adapter.getRun(runId))?.runtime?.model;
+    if (!ran) return;
+    const miss = ran === strongModel().id ? '' : String(ran).slice(0, 100);
+    if (db.prepare('UPDATE tasks SET strong_miss = ? WHERE id = ? AND strong_miss <> ?').run(miss, taskId, miss).changes) emit(taskId, { type: 'task' });
+  }
+
+  // Marks a task as work for the stronger model, or takes that back. by: the person who set it on the
+  // page (the assistant then leaves it); null when the assistant did. Marked by the assistant during its
+  // own turn, the next turn starts as that one ends, whatever the task was left at to begin it.
+  function setStrong(ref, on, { by = null, person = false } = {}) {
+    const task = getTask(db, ref);
+    if (!task) throw noTask(ref);
+    if (!strongModel()) throw new Error('No stronger model is set up here (STRONG_MODEL).');
+    const kept = !person && personSet(db, 'task', task.id, 'strong');
+    if (kept) return { ...publicTask(task), kept_as_set: 'The model stayed as a person set it by hand.' };
+    const go = on && !person && !task.strong && !!activeRun(task.id);
+    db.prepare('UPDATE tasks SET strong = ?, strong_go = ?, strong_miss = CASE WHEN ? THEN strong_miss ELSE \'\' END WHERE id = ?').run(on ? 1 : 0, go ? 1 : 0, on ? 1 : 0, task.id);
+    if (person) markSet(db, 'task', task.id, 'strong', by);
+    emit(task.id, { type: 'task' });
+    return { ...publicTask(getTask(db, ref)), ...(go ? { next: `This turn still runs on the usual model. End it now, before doing the work: the next one starts by itself on ${strongModel().name}.` } : {}) };
   }
 
   // A limited turn: did part of it run? Hermes' closing notice in the session says ("did not
@@ -1728,6 +1764,11 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         }
         return;
       }
+      // Marked for the stronger model during this turn: carried on there at once.
+      if (status === 'completed' && task.status === 'working' && task.strong_go) {
+        await startRun(task, 'continue', strongCarryOn(), { follows: true });
+        return;
+      }
       // Helpers or other workers still going: the task really is Working, and it gets a turn when they end.
       if (status === 'completed' && task.status === 'working') {
         const going = await workerGoing(taskId);
@@ -2015,7 +2056,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // Answers as soon as the task is saved: its Hermes session (id chosen here) and first run start
   // in the background, written down first (session_pending, start_pending) so a restart finishes
   // them (resume). ask = the Ask box ask whose intake is filing this: the ask shows the task at once.
-  async function create({ brand, tags, project, title, brief, task_type, request, notify = true, start = true, ask = null, priority = 'normal', test = false, owner = null, worker = null, watchers = null, by = null, caller = null, isPrivate = null, onSaved = null }) {
+  async function create({ brand, tags, project, title, brief, task_type, request, notify = true, start = true, ask = null, priority = 'normal', test = false, owner = null, worker = null, watchers = null, by = null, caller = null, isPrivate = null, onSaved = null, strong = false }) {
     // Check everything before a ref is allocated, so a failed create never uses one up.
     const b = findBrand(db, brand);
     if (!b) throw unknownBrand(db, brand);
@@ -2076,6 +2117,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
           .run(r, b.id, typeId, short, fullBrief, String(request || '').trim(), 'working', sessionId, starting ? 1 : 0, notify === false || test ? 0 : 1, prio, test ? 1 : 0, roles.owner_id, roles.worker, now(), now()).lastInsertRowid;
       }
       addTags(db, 'task', taskId, all);
+      if (strong && strongModel()) db.prepare('UPDATE tasks SET strong = 1 WHERE id = ?').run(taskId);
       onSaved?.(taskId);
       // A team's own setting, unless the person chose when they asked.
       if (teamsOn(db)) setPrivate(db, taskId, !!(isPrivate ?? teamRow(db, b.id)?.new_tasks === 'private'), by?.id ?? roles.owner_id ?? accountOwnerId(db));
@@ -4147,6 +4189,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       ...(isPaused(t) ? { paused: { since: new Date(t.paused_at).toISOString(), until: t.paused_until ? new Date(t.paused_until).toISOString() : null, label: pauseLabel(t), ...(pauseNote(t).fixed_by ? { fixed_by: pauseNote(t).fixed_by } : {}), ...(pauseNote(t).report ? { report: pauseNote(t).report } : {}) } } : {}),
       last_review: lastReview(db, t.id),
       priority: taskPriority(t),
+      ...(strongModel() ? { strong: onStrongModel(db, t), ...(t.strong_miss ? { last_turn_ran_on: t.strong_miss } : {}) } : {}),
       ...progressFor(t),
       ...(() => {
         const place = slots?.placeOf(t.id);
@@ -4764,5 +4807,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return out.ref;
   }
 
-  return { startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, faultLine, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, setStrong, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, faultLine, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }
