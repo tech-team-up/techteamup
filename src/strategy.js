@@ -135,9 +135,9 @@ function renumber(db, brandId, rows) {
 }
 
 function checkRule(step, text) {
-  if (!text) throw new Error('A rule needs its text (the ruling, word for word). Nothing was saved.');
+  if (!text) throw new Error(`A rule needs its text (the ruling, word for word, ${RULE.most}). Nothing was saved.`);
   RULE.check(text);
-  if (!step) throw new Error('A rule needs its step: the heading naming the process step it governs (e.g. "Link building > Send free link asks and follow-ups"). Nothing was saved.');
+  if (!step) throw new Error(`A rule needs its step: the heading (${STEP.most}) naming the process step it governs (e.g. "Link building > Send free link asks and follow-ups"). Nothing was saved.`);
   STEP.check(step);
 }
 

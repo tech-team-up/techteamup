@@ -172,6 +172,25 @@ test('an agent whose copy of the tools is from before the field can still say it
   assert.match((await c.call('task_repeat', { ref, ...once(4 * DAY) })).refused, /Date fixed by:/);
 });
 
+// The refusal is the only place an agent with an older copy of the tools can learn the limit: one gave a
+// reason two and a half times too long and was refused a second time for its length.
+test('the first refusal says how long the reason may be, in the field and in the line', async (t) => {
+  const c = await start(t);
+  const ref = await c.make('How long');
+  const { id } = (await c.call('task_repeat', { ref, ...once(3 * DAY), fixed_by: WHY })).repeats[0];
+  const { date } = parts(Date.now() + 9 * DAY);
+  for (const [tool, args, field] of [['task_repeat', once(4 * DAY), 'what'], ['task_repeat', { id, date }, 'what'], ['task_pause', { until: iso(5 * DAY) }, 'note']]) {
+    const { refused } = await c.call(tool, { ref, ...args });
+    assert.ok(refused.includes(`with fixed_by saying what (${FIXED_BY.most})`), refused);
+    assert.ok(refused.includes(`end ${field} with a line "Date fixed by: ..." instead (${FIXED_BY.most})`), refused);
+  }
+  assert.equal(FIXED_BY.most, `${FIXED_BY.max} characters at most`);
+  // Exactly that long goes through by either way.
+  const long = 'x'.repeat(FIXED_BY.max);
+  assert.equal((await c.call('task_repeat', { ref, ...once(5 * DAY), fixed_by: long })).refused, undefined);
+  assert.equal((await c.call('task_pause', { ref, until: iso(5 * DAY), note: `hold it\nDate fixed by: ${long}` })).paused.fixed_by, long);
+});
+
 test('the reason is one short line on Upcoming, on the task and on a delayed task\'s row, with no refs', async (t) => {
   const c = await start(t);
   const other = await c.make('The other job');

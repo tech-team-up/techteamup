@@ -71,7 +71,7 @@ export function cleanRequest(a = {}, nowMs = Date.now()) {
   const kind = String(a.kind || (Array.isArray(a.options) && a.options.length ? 'confirm' : 'code')).toLowerCase();
   if (!KINDS.includes(kind)) throw new Error('kind is "code" (the owner types a code) or "confirm" (the owner taps one of the options).');
   const question = oneLine(a.question);
-  if (!question) throw new Error('question is required: one short line saying exactly what to do, e.g. "Wise sign-in code sent to your phone".');
+  if (!question) throw new Error(`question is required: one short line (${URGENT_QUESTION.most}) saying exactly what to do, e.g. "Wise sign-in code sent to your phone".`);
   URGENT_QUESTION.check(question);
   let options = (Array.isArray(a.options) ? a.options : a.options ? String(a.options).split(/[|,]/) : []).map(oneLine).filter(Boolean);
   if (kind === 'code') options = [];

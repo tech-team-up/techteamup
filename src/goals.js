@@ -215,7 +215,7 @@ export function goalSet(db, brandId, a) {
   if (!HORIZONS.includes(horizon)) throw new Error(`horizon must be one of ${HORIZONS.join(', ')}. Nothing was saved.`);
   if (a.status != null && !GOAL_STATUSES.includes(a.status)) throw new Error(`status must be one of ${GOAL_STATUSES.join(', ')}. Nothing was saved.`);
   const title = text(a, have, 'title');
-  if (!title) throw new Error('title is required: the goal in a short plain line, e.g. "40 orders a month". Nothing was saved.');
+  if (!title) throw new Error(`title is required: the goal in a short plain line (${GOAL_TEXT.title.most}), e.g. "40 orders a month". Nothing was saved.`);
   let parent = a.part_of === undefined ? have?.parent_id ?? null : a.part_of === null || a.part_of === '' ? null : Number(a.part_of);
   if (parent != null) {
     const p = db.prepare('SELECT * FROM goals WHERE id = ?').get(parent);
@@ -269,7 +269,7 @@ export function scorecardSet(db, brandId, a) {
   const have = a.id != null ? db.prepare('SELECT * FROM scorecard WHERE id = ? AND brand_id = ?').get(Number(a.id), brandId) : null;
   if (a.id != null && !have) throw new Error(`No scorecard number ${a.id} in this workspace. Nothing was saved.`);
   const name = text(a, have, 'name');
-  if (!name) throw new Error('name is required, e.g. "Orders this week". Nothing was saved.');
+  if (!name) throw new Error(`name is required (${GOAL_TEXT.name.most}), e.g. "Orders this week". Nothing was saved.`);
   let goal = a.goal === undefined ? have?.goal_id ?? null : a.goal === null || a.goal === '' ? null : Number(a.goal);
   if (goal != null) {
     const g = db.prepare('SELECT brand_id FROM goals WHERE id = ?').get(goal);

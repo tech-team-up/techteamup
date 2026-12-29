@@ -15,12 +15,16 @@ const sentence = (s) => (s ? ` ${s[0].toUpperCase()}${s.slice(1)}.` : '');
 export const SEND_AGAIN = 'Send it again changed, not the same text.';
 export const NOT_APPLIED = 'Nothing in this update was applied';
 
+// most: the limit alone, for a refusal that asks for the field. An agent keeps the tools it read when it
+// started, so for a field newer than its copy that refusal is the only place it can learn the limit.
 // rest: where what doesn't fit goes, as words that end a sentence ("the detail goes in context").
 // none: what the refusal opens with. fail: makes the error, for a module with its own kind.
 export function textMax(field, max, { rest = '', none = 'Nothing was saved', fail = (m) => new Error(m) } = {}) {
+  const most = `${num(max)} characters at most`;
   return {
     max,
-    says: `${num(max)} characters at most${rest ? `; ${rest}` : ''}`,
+    most,
+    says: `${most}${rest ? `; ${rest}` : ''}`,
     // as: the field in this place, when there are several ("question 2").
     check(text, as = field) {
       const n = String(text).length;

@@ -133,7 +133,7 @@ export const OWN_WORKER_RULE = 'While a worker on the task is still running (one
 // update itself with question_settled, and how it was settled is logged on the task. One rule, said in
 // the run instructions, the status description and every refusal.
 export const SETTLED_MAX = 200;
-export const openQuestionRule = (owner = names.owner) => `A task with a question ${owner} hasn't answered (Needs you, or questions open) is never moved to Waiting. If the question is still live, keep it Needs you and send only summary. If it is no longer live (${owner} did the step outside the app, it was answered on another task, or you moved it to another task), send the Waiting update with question_settled = one line saying how and where it was settled (e.g. "${owner} did the phone step on 17 Nov", "moved to SC-136"): the question is withdrawn and that line is logged on the task. If an outside reply has changed the question, ask the new one instead (needs_you with the new needs).`;
+export const openQuestionRule = (owner = names.owner) => `A task with a question ${owner} hasn't answered (Needs you, or questions open) is never moved to Waiting. If the question is still live, keep it Needs you and send only summary. If it is no longer live (${owner} did the step outside the app, it was answered on another task, or you moved it to another task), send the Waiting update with question_settled = one line (${SETTLED_MAX} characters at most) saying how and where it was settled (e.g. "${owner} did the phone step on 17 Nov", "moved to SC-136"): the question is withdrawn and that line is logged on the task. If an outside reply has changed the question, ask the new one instead (needs_you with the new needs, one line of ${NEEDS_MAX} characters at most).`;
 export const HOME_BRAND_RULE = "The home brand (the one its ref uses) can't be taken off: never pass it in remove_tags. When the work turns out to belong to another brand, add that brand with add_tags and move the task with project = that brand's project (projects_list shows them).";
 // The limits on what an update may give, said by the task_update fields and by each refusal.
 export const LIMITS = {
@@ -2744,7 +2744,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const prev = held || task;
     if (!checkAt && held?.check_at > now()) checkAt = held.check_at;
     const on = String(waiting_on ?? prev.waiting_on ?? '').replace(/\s+/g, ' ').trim();
-    const fix = (msg) => new Error(`Can't set ${task.ref} to Waiting: ${msg} Waiting is only for a named outside person, supplier or dated outside event: give waiting_on (who or what), check_at (next useful check) and give_up_at (when the wait comes to ${names.owner}, from the real situation), all ISO with timezone. Our own scheduled job or run still doing the asked-for work is Working with that job attached; delivered work that a routine keeps going is review naming the routine.`);
+    const fix = (msg) => new Error(`Can't set ${task.ref} to Waiting: ${msg} Waiting is only for a named outside person, supplier or dated outside event: give waiting_on (who or what, ${LIMITS.waiting_on.most}), check_at (next useful check) and give_up_at (when the wait comes to ${names.owner}, from the real situation), all ISO with timezone. Our own scheduled job or run still doing the asked-for work is Working with that job attached; delivered work that a routine keeps going is review naming the routine.`);
     if (!on) throw fix('waiting_on is missing.');
     LIMITS.waiting_on.check(on);
     if (isOwnWork(on)) throw fix(`"${on}" is our own work, not an outside party. If someone outside is the one to act, ${PARTY_FIRST} and send it again changed, not the same text.`);
@@ -2808,8 +2808,8 @@ If the answer/question is unchanged, preserve it and any open multi-question set
         const mine = String(owner_action ?? '').replace(/\s+/g, ' ').trim();
         const ours = String(our_action ?? '').replace(/\s+/g, ' ').trim();
         if (!mine || !ours) throw fix(`going into Waiting also needs owner_action (what ${owner} must do or decide now) and our_action (work we can do now), each "nothing" when there is none.`);
-        if (!NOTHING.test(mine)) throw new Error(`Can't set ${task.ref} to Waiting: ${owner} has something to do or decide ("${mine.slice(0, 200)}"). A task that needs ${owner} is never Waiting: status needs_you with that as needs (who else it waits on goes in context). Once ${owner} has acted and only the outside party's step is left, it can go to Waiting.`);
-        if (!NOTHING.test(ours)) throw new Error(`Can't set ${task.ref} to Waiting: there is work for us now ("${ours.slice(0, 200)}"). Do it first while the task stays Working; it goes to Waiting only when the next move is the outside party's and nothing is left for us or ${owner}. If it is done and only an outside step is left, Waiting with done_except; if the whole request is done, review.`);
+        if (!NOTHING.test(mine)) throw new Error(`Can't set ${task.ref} to Waiting: ${owner} has something to do or decide ("${mine.slice(0, 200)}"). A task that needs ${owner} is never Waiting: status needs_you with that as needs (${LIMITS.needs.most}; who else it waits on goes in context). Once ${owner} has acted and only the outside party's step is left, it can go to Waiting.`);
+        if (!NOTHING.test(ours)) throw new Error(`Can't set ${task.ref} to Waiting: there is work for us now ("${ours.slice(0, 200)}"). Do it first while the task stays Working; it goes to Waiting only when the next move is the outside party's and nothing is left for us or ${owner}. If it is done and only an outside step is left, Waiting with done_except (${LIMITS.done_except.most}); if the whole request is done, review.`);
       }
     }
     let since = was && on === prev.waiting_on ? prev.waiting_since : null;
@@ -2880,20 +2880,20 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       context: context ?? (keep || (next !== 'needs_you' && task.status !== 'needs_you') ? task.context : ''),
       action: action ?? (keep && options == null ? task.action : ''),
     };
-    if (next === 'needs_you' && !String(fields.needs).trim()) throw new Error(`needs is required when status is needs_you: say exactly what ${names.owner} must do.`);
+    if (next === 'needs_you' && !String(fields.needs).trim()) throw new Error(`needs is required when status is needs_you: say exactly what ${names.owner} must do, in one line (${LIMITS.needs.most}).`);
     // needs is the one line on every list; the detail to decide on goes in context.
     if (next === 'needs_you' && needs != null) {
       checkNeeds(needs);
     }
     const opts = (Array.isArray(fields.options) ? fields.options : []).map((o) => String(o).trim()).filter(Boolean);
-    const wrongCount = optionsRefusal(opts, 'options', names.owner, 'or to approve one thing you will do, leave options out and give context + action');
+    const wrongCount = optionsRefusal(opts, 'options', names.owner, `or to approve one thing you will do, leave options out and give context + action (${LIMITS.action.most})`);
     if (wrongCount) throw new Error(wrongCount);
     const act = String(fields.action || '').replace(/\s+/g, ' ').trim();
     if (act && next !== 'needs_you') throw new Error('action only goes with status needs_you: it is the one thing you will do if the owner approves.');
     if (act && opts.length) throw new Error('Use action or options, not both: action is for approving one thing (buttons: the action, I\'ll do it, Reply); options are for choosing between answers.');
     LIMITS.action.check(act);
     if (grant != null && grant !== '' && !SCOPES[grant]) throw new Error(`grant is "task" (for all of this task) or "today" (until midnight ${appClock.label}).`);
-    if (grant && !act) throw new Error('grant goes with action: it offers a wider approval of that one action.');
+    if (grant && !act) throw new Error(`grant goes with action (${LIMITS.action.most}): it offers a wider approval of that one action.`);
     const live = browser == null ? null : String(browser).trim();
     // Its page connection (wss=) must be on the same service: the type box sends the owner's typing there.
     if (live && !validLiveView(live)) throw new Error(LIVE_VIEW_RULE);

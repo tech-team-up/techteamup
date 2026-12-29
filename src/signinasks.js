@@ -30,7 +30,7 @@ export function createSignInAsks({ db, now = Date.now }) {
     if (u.protocol !== 'https:' || u.username || u.password || !u.hostname.includes('.') || /(^|\.)xn--/.test(u.hostname)) throw bad('Give an ordinary https:// address.');
     SIGN_IN_URL.check(u.href);
     const w = String(why || '').replace(/\s+/g, ' ').trim();
-    if (!w) throw bad('why is required: one line on what it is for.');
+    if (!w) throw bad(`why is required: one line (${SIGN_IN_WHY.most}) on what it is for.`);
     SIGN_IN_WHY.check(w);
     // One at a time for a task and browser: a new one takes the last one's place.
     return db.transaction(() => {
