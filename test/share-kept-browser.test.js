@@ -1,4 +1,4 @@
-/* global window, self, indexedDB, caches, ServiceWorkerRegistration */
+/* global document, window, self, indexedDB, caches, ServiceWorkerRegistration */
 // A share sent with no signal, where the browser has no Background Sync (the Android app's web view): it goes when the
 // app is next open, the Share page says so, and one the server refuses is never left on the phone in silence.
 import { test } from 'node:test';
@@ -159,4 +159,19 @@ test('two people on one phone: a kept share waits for its own sender, and nothin
   assert.equal(await cached(), '', 'signing out takes the kept pages');
   await signIn('owner@example.test');
   await until(() => x.got(x.ref), 15_000, 'sent once its sender is back');
+  // The same person out and in again: the Share page opens offline as before.
+  await p.evaluate(() => fetch('/logout', { method: 'POST' }));
+  await signIn('owner@example.test');
+  await until(async () => !!(await cached()), 10_000, 'the Share page is kept again');
+  // Signed out with the Share page open: it still goes once they are back.
+  await p.evaluate(() => self.TTUShare?.put || new Promise((ok) => { const s = document.createElement('script'); s.src = '/static/shareout.js'; s.onload = ok; document.head.appendChild(s); }));
+  await p.evaluate(() => self.TTUShare.put({ id: 'k3', at: Date.now(), text: 'The gate code is 4471', files: [] }));
+  await p.goto(`${x.base}/share?k=k3`);
+  await p.click(`.share-opt[data-ref="${x.other}"]`);
+  await p.context().clearCookies();
+  await p.click('.share-send');
+  await p.waitForSelector('.share-note:has-text("goes when you next open TechTeamUp signed in")');
+  assert.equal(x.got(x.other), false);
+  await signIn('owner@example.test');
+  await until(() => x.got(x.other), 15_000, 'sent after signing in again');
 });

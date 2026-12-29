@@ -247,9 +247,12 @@ async function init() {
         retry = setTimeout(go, 15000);
         return;
       }
-      rec.queued = false;
+      // Signed out, or somebody else signed in, while this page was open: it goes when its sender is back (app.js
+      // flushShares), so it is kept as one to send.
+      const away = e.signin || e.other;
+      rec.queued = !!away;
       await save();
-      say(e.message, 'err');
+      say(away ? `${e.signin ? 'You’re signed out.' : e.message} It’s kept on this phone and goes when you next open TechTeamUp signed in.` : e.message, 'err');
       ready();
     }
   }

@@ -242,6 +242,8 @@ self.addEventListener('sync', (e) => {
 });
 self.addEventListener('message', (e) => {
   if (e.data?.type === 'share-flush') e.waitUntil(flushShares().catch(() => {}));
+  // Signing out took the kept Share page: back, now somebody is signed in.
+  if (e.data?.type === 'share-flush') e.waitUntil(caches.match('/share', { cacheName: PAGES }).then((r) => r || keepPage('/share')));
   if (e.data?.type === 'new-person') e.waitUntil(caches.delete(PAGES).then(() => Promise.all(['/', '/share'].map(keepPage))));
 });
 

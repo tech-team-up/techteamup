@@ -89,7 +89,9 @@ test('once it has run the usual clock starts from that run', async (t) => {
 });
 
 test('a job that comes round: parked at its next run, checked a day after it ran, weekly if it never does', async (t) => {
-  for (const rule of [{ every: 'day', time: '07:30' }, { every: 'week', days: ['mon'], time: '09:00' }, { every: 'hour', hours: 3 }]) {
+  // Half a day off, whatever the clock says: a set time failed whenever the tests ran in the 16 minutes before it.
+  const time = new Date(Date.now() + 12 * HOUR).toISOString().slice(11, 16);
+  for (const rule of [{ every: 'day', time }, { every: 'week', days: ['mon'], time }, { every: 'hour', hours: 3 }]) {
     const c = await filed(t, rule);
     const later = (ms) => c.set({ next_at: Date.now() + ms + HOUR }); // it moved on, as the timetable does
     assert.equal(c.parked().next, c.repeats.upcoming()[0].next);
