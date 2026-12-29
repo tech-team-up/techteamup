@@ -2336,6 +2336,7 @@ a.pcell:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
 .share-doc .chip-ext { width: 38px; height: 38px; }
 .sd-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .sd-t small { color: var(--muted); font-size: 12.5px; }
+.share-left { display: block; margin: -4px 0 4px; padding: 10px 0; color: var(--ink); font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .share-note { margin: 0; padding: 10px 12px; border-radius: var(--r-sm); font-size: 14.5px; background: var(--cyan-bg); color: var(--cyan-ink); }
 .share-note.off { background: var(--amber-bg); color: var(--amber-ink); border: 1px solid var(--amber-line); }
 .share-note.err { background: var(--coral-bg); color: var(--coral-ink); border: 1px solid var(--coral-line); }

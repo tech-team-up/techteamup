@@ -38,7 +38,9 @@ All requests are `POST` with a JSON body; answers are JSON.
 - `data`: up to ten extra text values for the app.
 - `actions` and `action_token` (Android, always together): up to three buttons, `[{"id": "snooze", "title":
   "Snooze until tomorrow"}]`, and a random token your server made for this one alert (32 to 64 characters
-  of `A-Z a-z 0-9 - _`). Send them only to an app whose user agent says `AppShellPush/3` or later: an
+  of `A-Z a-z 0-9 - _`). An id is up to 20 small letters, digits or `_`, starting with a letter, and no two are
+  the same. A title is up to 40 characters on one line. Anything else in a button is a `400`, and the whole
+  notification with it. Send them only to an app whose user agent says `AppShellPush/3` or later: an
   older one shows nothing. iPhones get the alert without buttons.
 
 ### What the phone receives

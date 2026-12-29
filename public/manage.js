@@ -170,8 +170,11 @@ function drawLine(l) {
   l.el.className = cls;
   l.el.setAttribute('role', l.bad ? 'alert' : 'status');
   // Pressed anywhere but Undo, the line opens its task, where app.js opens any link to one.
-  const words = el(l.ref ? 'a' : 'span', { className: 'mi-said' }, el('span', { textContent: l.text }), l.name ? el('b', { textContent: l.name, title: l.name }) : null);
-  if (l.ref) {
+  const words = el(l.ref || l.href ? 'a' : 'span', { className: 'mi-said' }, el('span', { textContent: l.text }), l.name ? el('b', { textContent: l.name, title: l.name }) : null);
+  if (l.href) {
+    words.href = l.href;
+    words.draggable = false;
+  } else if (l.ref) {
     words.href = `/t/${encodeURIComponent(l.ref)}`;
     words.dataset.task = l.ref;
     words.draggable = false; // a mouse swipes the line, not the link
@@ -188,13 +191,13 @@ function drawLine(l) {
   clearTimeout(l.timer);
   l.timer = setTimeout(() => l.busy || drop(l), Math.max(0, l.until - Date.now()));
 }
-// said: words, or what the server answered { text, name, ref, undo, ms }. ref = the task it opens, ms = how
-// long its Undo stands.
+// said: words, or what the server answered { text, name, ref, undo, ms }. ref = the task it opens (href = another
+// page), ms = how long its Undo stands.
 export function say(said, { bad = false, keep = false } = {}) {
   const d = typeof said === 'string' ? { text: said } : said;
   // Words with nothing to press give way to the next line.
   for (const x of lines.filter((x) => !x.undo && !x.busy)) drop(x);
-  const l = { text: d.text, name: d.name || '', ref: d.ref || '', undo: d.undo || '', until: d.until || Date.now() + (d.ms || (d.undo ? 10_000 : 5000)), bad, keep };
+  const l = { text: d.text, name: d.name || '', ref: d.ref || '', href: d.href || '', undo: d.undo || '', until: d.until || Date.now() + (d.ms || (d.undo ? 10_000 : 5000)), bad, keep };
   if (!stack) {
     stack = el('div', { className: 'mi-toasts' });
     document.body.append(stack);

@@ -197,7 +197,9 @@ self.addEventListener('message', (e) => {
 // Shares sent while offline: sent once the connection is back, here so it happens with the
 // app closed (Background Sync 'ttu-share'), or when an open page asks ('share-flush'). An open page
 // waiting on one is told; with no page on screen a notification says where it went. A share the
-// server refuses (the task has gone, say) is kept, and the notification opens it to pick again.
+// server refuses (the task has gone, say) is kept, and the notification opens it to pick again. Pages are told of
+// every refused one until it has been opened (share.js sets seen): with the app on screen, and in the phone app, whose
+// web view shows no notifications of a worker's, nothing else would say so.
 async function shareNotice(title, url) {
   const wins = await self.clients.matchAll({ type: 'window' });
   if (wins.some((w) => w.visibilityState === 'visible')) return;
@@ -223,6 +225,7 @@ async function flushShares() {
       await shareNotice(`Not sent: ${err.message}`, `/share?k=${encodeURIComponent(rec.id)}`);
     }
   }
+  for (const r of await S.all()) if (r.error && !r.queued && !r.seen) await tellPages({ type: 'share-refused', id: r.id, what: (r.text || r.files[0]?.name || '').replace(/\s+/g, ' ').slice(0, 80) });
   if (later) throw new Error('still offline'); // the browser runs the sync again later
 }
 

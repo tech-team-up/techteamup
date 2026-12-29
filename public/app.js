@@ -1407,6 +1407,12 @@ const swReady = 'serviceWorker' in navigator ? navigator.serviceWorker.register(
 const flushShares = () => swReady.then((reg) => reg?.active?.postMessage({ type: 'share-flush' })).catch(() => {});
 flushShares();
 window.addEventListener('online', flushShares);
+document.addEventListener('visibilitychange', () => document.hidden || flushShares());
+// One the server refused is still on this device: say so, and open it to pick again.
+navigator.serviceWorker?.addEventListener('message', (e) => {
+  if (e.data?.type !== 'share-refused' || location.pathname === '/share') return;
+  say({ text: 'What you shared wasn’t sent. Tap to choose where it goes.', name: e.data.what, href: `/share?k=${encodeURIComponent(e.data.id)}`, ms: 20_000 }, { bad: true });
+});
 
 // Notifications left in this device's tray for things that no longer need the owner (handled here,
 // on another device, or by the assistant) go whenever the app is on screen, and so does the one
