@@ -16,7 +16,7 @@ import { saidMessage } from '../runrules.js';
 export const REQUIRED = Object.freeze({
   createSession: 'createSession(title, { id }) -> session id. With id (the app picks "ttu-task-<uuid>"), creating the same id twice returns it, never a second session.',
   startRun: 'startRun({ input, sessionId, instructions, idempotencyKey, priority, signal, onWait, onSend, author, urgent }) -> run id. One turn of the agent in that session. The same idempotencyKey never starts two runs.',
-  getRun: 'getRun(runId) -> { status, error?, output? }. status: queued | running | completed | failed | cancelled | interrupted | unknown.',
+  getRun: 'getRun(runId) -> { status, error?, output?, agentFault? }. status: queued | running | completed | failed | cancelled | interrupted | unknown. agentFault: true on a failed run (here and on its run.failed event) when the agent\'s own software broke rather than the turn: the app waits and tries again instead of asking the owner.',
   streamRun: 'streamRun(runId, onEvent, signal, afterSeq) -> resolves when the stream ends. Calls onEvent for each run event (https://techteamup.com/docs/agent-adapters/#events), ending with run.<status>.',
   stopRun: 'stopRun(runId). Safe on a run that has already ended.',
   messages: 'messages(sessionId) -> the whole conversation, oldest first, as chat messages (https://techteamup.com/docs/agent-adapters/#messages).',

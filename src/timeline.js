@@ -206,12 +206,16 @@ export function handoverLabel(s) {
   return to ? `${by} handed it${from ? ` from ${from}` : ''} to ${to}` : null;
 }
 
+// How a carry-on after a fault in the agent's own software opens (tasks.js waitOutFault).
+export const FAULT_CARRY_ON = 'Your last turn broke off because of a fault in your own software, not over the task.';
+
 // Runs the app starts itself (safety nets) and harness hand-overs: one neutral line, never shown as the owner's words.
 export function appNudge(content) {
   const s = String(content || '').replace(/^\s*\[TechTeamUp\]\s*/, '');
   if (/^Your last turn on \S+ ended with the task still marked Working/.test(s)) return `Reminded ${names.assistant} to set the status`;
   if (/^Your run of a repeating job on \S+ ended without a word/.test(s)) return `Asked ${names.assistant} what the repeating job found`;
   if (/^\S+ is still Working with work going, but you have not said how long/.test(s)) return `Asked ${names.assistant} how long it will take`;
+  if (s.startsWith(FAULT_CARRY_ON)) return `${names.assistant} had a fault in its own software, so asked it to carry on`;
   if (/^The previous run ended with .*; continue the task\.$/s.test(s)) return `Asked ${names.assistant} to carry on`;
   if (/^Your last turn on \S+ was started just before TechTeamUp restarted/.test(s)) return 'Picked up the turn that started as the app restarted';
   if (/^Results from background helpers you started on \S+ came back/.test(s)) return `Helpers' results came back, so asked ${names.assistant} to pick them up`;

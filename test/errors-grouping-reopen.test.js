@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createErrorLog, fingerprint, gitBuildOrder, normaliseMessage } from '../src/errors.js';
-import { setup } from './helpers.js';
+import { getTask, importSeed, openDb } from '../src/db.js';
+import { createTaskService } from '../src/tasks.js';
+import { fakeAgent, quiet, seed, settling, setup, until } from './helpers.js';
 
 // Real messages from the 22/10 03:45 UK Hermes restart: one fault, 41 rows before this fix.
 const restart = [
@@ -93,4 +95,37 @@ test('the app orders its own builds by git history by default', () => {
   errors.mark([id], { status: 'fixed' });
   errors.record({ source: 'server', kind: 'log', message: 'boom on head', build: parent });
   assert.equal(errors.group(id).status, 'fixed');
+});
+
+// An ignored run failure went on stopping tasks unseen: "it recovered" was true of the runs it was
+// ignored for, and says nothing about one that left a task on a card.
+test('an ignored run failure opens again when it leaves a task on a run failed card, not when the task carries on', async (t) => {
+  const db = openDb(':memory:');
+  importSeed(db, seed);
+  const adapter = fakeAgent();
+  const errors = createErrorLog({ db, build: 'b1', isOlderBuild: () => false });
+  const tasks = settling(createTaskService({ db, adapter, telegram: { send: async () => {} }, baseUrl: 'https://app.test', log: quiet, pollMs: 10, errors }));
+  t.after(() => tasks.stop());
+  const failing = (kind) => errors.groups().find((g) => g.message.startsWith('Run failed: boom') && g.where_at === `run ${kind}`);
+  const fail = async (n) => {
+    await until(() => adapter.runs.length === n);
+    adapter.status[`run_${n}`] = { status: 'failed', error: 'boom' };
+  };
+  await tasks.create({ brand: 'SC', project: 'Content', title: 'One', brief: 'b' });
+  await fail(1);
+  await fail(2);
+  await until(() => getTask(db, 'SC-1').status === 'needs_you');
+  errors.mark([failing('start').id, failing('continue').id], { status: 'ignored', note: 'recovered' });
+  // The next task's first failure is carried on: still ignored, still counted.
+  await tasks.create({ brand: 'SC', project: 'Content', title: 'Two', brief: 'b' });
+  await fail(3);
+  await until(() => adapter.runs.length === 4);
+  assert.equal(failing('start').status, 'ignored');
+  assert.equal(failing('start').count, 2);
+  // The carry-on fails too, and that one stops the task.
+  await fail(4);
+  await until(() => getTask(db, 'SC-2').status === 'needs_you');
+  assert.equal(failing('continue').status, 'new');
+  assert.equal(failing('continue').count, 2, 'counted once');
+  assert.equal(failing('start').status, 'ignored');
 });
