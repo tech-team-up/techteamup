@@ -53,8 +53,9 @@
   // The bridge goes back one step itself (canGoBackInApp). More than one, past a page nobody should land on, is done here,
   // and only where the bridge would: nothing open over the page and no back arrow of its own.
   function onBack() {
+    if (shown('dialog[open], [aria-modal="true"]')) return false; // what is on top closes first (the bridge does it), then the card under it
     if (foldCard()) return true;
-    if (isHome() || shown('dialog[open], [aria-modal="true"], a.back')) return false;
+    if (isHome() || shown('a.back')) return false;
     var n = stepsBack();
     if (n < 2) return false;
     history.go(-n);

@@ -205,6 +205,23 @@ test('in the phone app, Android back with a task card open folds the card and st
   await pageSettled(page);
   await page.waitForFunction(() => window.NativeBridge && document.querySelector('.task')?.classList.contains('drawer-open'), null, { timeout: 10000 });
   await page.waitForTimeout(1500); // the bridge re-attaches its listeners after load
+  // What is open over the card closes first, and the card stays as it was: a picture opened from it, then a panel.
+  const above = () => page.evaluate(() => ({ card: document.querySelector('.task').classList.contains('drawer-open'), over: document.querySelectorAll('dialog[open], .viewer').length }));
+  const opens = {
+    picture: () => page.evaluate(async () => {
+      const base = document.querySelector('script[src*="native-bridge.js"]').src.replace('native-bridge.js', '');
+      (await import(`${base}viewer.js`)).openViewer([{ key: 'p', src: '/static/icon-192.png', kind: 'image', name: 'Banner', id: null }], 0);
+    }),
+    panel: () => page.evaluate(() => document.querySelector('dialog').showModal()),
+  };
+  for (const [what, show] of Object.entries(opens)) {
+    await show();
+    await page.waitForTimeout(300);
+    assert.deepEqual(await above(), { card: true, over: 1 }, `the ${what} is open over the card`);
+    await page.evaluate(() => window.__pressBack());
+    await page.waitForTimeout(600);
+    assert.deepEqual(await above(), { card: true, over: 0 }, `back closes the ${what} and leaves the card open`);
+  }
   await page.evaluate(() => window.__pressBack());
   await page.waitForTimeout(600);
   let m = await measure(page);
