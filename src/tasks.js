@@ -18,7 +18,7 @@ import { liveHosts, liveSocket } from '../public/livetype.js';
 import { alertText } from './telegram.js';
 import { names, refsToTitles } from './names.js';
 import { hideInStep } from './stepsecrets.js';
-import { queuedParts, readableResult, readResult, runInput, steerText } from './timeline.js';
+import { queuedParts, readableResult, readResult, runInput, steerText, FAULT_CARRY_ON } from './timeline.js';
 
 import { attentionOf, cronJobState, isCutOff, MISSED, missedOneShot, span, workerLine } from './workers.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, NOT_PROCESSED, PART_RAN, runFailure } from './ratelimit.js';
@@ -69,6 +69,8 @@ export const RESTART_NOTICE = /(^|\n)Gateway (restarting|shutting down): this tu
 const NOTHING = /^\s*(nothing|none|no|n\/a)\b[\s.!]*$/i;
 const UK_DAY = zoned({ weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }, 'en-GB');
 const ukDay = (ms) => UK_DAY.format(new Date(ms)).replace(',', '');
+const UK_CLOCK = zoned({ hour: '2-digit', minute: '2-digit' }, 'en-GB');
+const ukClock = (ms) => UK_CLOCK.format(new Date(ms));
 
 export const RESTART_REASON = 'the turn was cut off when the agent restarted';
 // A carry-on turn that a restart cut off or lost goes again, since a restart is not the turn
@@ -81,7 +83,15 @@ export const RESTART_CARRY_MAX = 5;
 // with these words, before any notice is in the session.
 const SHUTDOWN_REASON = 'Gateway shutdown interrupted the run.';
 const BY_RESTART = new Set([RESTART_REASON, LOST_REASON, SHUTDOWN_REASON, 'the turn was cut off when Hermes restarted', 'the turn was lost when Hermes restarted before it finished']);
+// The agent answers but its own software is broken, so every turn fails in seconds until it is put right
+// or restarts. Waited out like an outage: tried again after each of these. The spells recorded lasted
+// from under a minute to 1 min 53 s (Dec 2026), and a routine stop of the agent up to 562 s
+// (LONG_OUTAGE_MS), so past these 15 and a half minutes it won't come back by itself.
+export const FAULT_WAITS_MS = [0.5, 1, 2, 4, 8].map((m) => m * 60_000);
 const STALL_NEEDS = 'Nothing is running on this. Carry on, or close it?';
+const FAULT_NEEDS = / kept breaking for .+, so this has stopped\. Try again now, or close it\?$/;
+// The app's own cards whose "Close it" closes the task without a turn.
+const closesByCard = (task) => task.needs === STALL_NEEDS || FAULT_NEEDS.test(task.needs || '');
 const now = () => Date.now();
 import { createEstimates, estimateLimitRule } from './estimates.js';
 import { NOTE_RULE, createRunRules, noteText, plainWords, withNote } from './runrules.js';
@@ -513,7 +523,7 @@ export async function helpersActiveAt({ db, adapter, taskId, sid }) {
   return unread && !newest ? undefined : newest;
 }
 
-export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null, estimateSweepOn = false, aiReady = null, aiReadyOf = null }) {
+export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null, faultWaits = FAULT_WAITS_MS, faultPollMs = 5000, estimateSweepOn = false, aiReady = null, aiReadyOf = null }) {
   const estimates = createEstimates(db, { now });
   // How the agent's recent estimates ran, for its run rules (cached in estimates.js).
   const runRules = createRunRules(db);
@@ -833,7 +843,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // sent: the request this key was sent with before an app restart (run_sent): sent again as it was.
   // note: a message turn that holds only routines' notes (nothing a person wrote): it waits in line.
   // follows: the turn follows directly from one that just ended (nextAfterRun), so a test task gets it.
-  async function startRun(task, kind, input, { onWait = null, onSend = null, signal: given = null, idempotencyKey = null, author = null, keepTurn = false, restartCut = false, follows = false, by = null, sent = null, note = false } = {}) {
+  // hold: a wait before it goes because the agent is broken (waitForAgent), written down with the turn.
+  async function startRun(task, kind, input, { onWait = null, onSend = null, signal: given = null, idempotencyKey = null, author = null, keepTurn = false, restartCut = false, follows = false, by = null, sent = null, note = false, hold = null } = {}) {
     if (kind !== 'pause' && (isPaused(getTaskById(db, task.id)) || getTaskById(db, task.id)?.deleted_at)) throw pausedError(task);
     // Still being filed from the Ask box: its first run starts once it is, and anything written on it waits.
     if (kind !== 'pause' && getTaskById(db, task.id)?.sorting) throw Object.assign(new Error(`${task.ref} is still being filed`), { paused: true });
@@ -858,7 +869,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     const key = idempotencyKey || (keep || kind === 'start' ? crypto.randomUUID() : null);
     const mine = keep ? new AbortController() : null;
     if (keep) {
-      db.prepare('UPDATE tasks SET turn_pending = ? WHERE id = ?').run(JSON.stringify({ kind, input, key }), task.id);
+      db.prepare('UPDATE tasks SET turn_pending = ? WHERE id = ?').run(JSON.stringify({ kind, input, key, ...(hold ? { hold } : {}) }), task.id);
       waitingTurns.set(task.id, mine);
       waitingTurnKind.set(task.id, kind);
     }
@@ -869,6 +880,10 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     try {
       await ensureSession(task);
       const signal = AbortSignal.any([stopping.signal, mine?.signal, given].filter(Boolean));
+      if (hold) {
+        await waitForAgent(task, hold, signal);
+        input = await withLostWords(task, hold, input);
+      }
       // Claude rate-limited or out: a turn that does not wait in the line waits for it here.
       if (kind === 'pause' || !slots) await waitForClaude(task, kind, signal);
       // Run slots off: a start waits out Hold all work here instead of in the line.
@@ -1024,7 +1039,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     watchers.set(runId, state);
 
     // pending: what Hermes could not hand the turn from Send now before it ended (pending_steer).
-    const finish = (status, error, pending = null) => {
+    // agentFault: it failed because the agent's own software broke (contract.js getRun).
+    const finish = (status, error, pending = null, agentFault = false) => {
       if (state.done) return;
       state.done = true;
       endRunKeyOf(runId); // a member run's key ends with it
@@ -1032,15 +1048,16 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       clearInterval(state.timer);
       setTimeout(() => state.ac.abort(), 1000);
       watchers.delete(runId);
-      db.prepare('UPDATE task_runs SET status = ?, error = ?, ended_at = ? WHERE run_id = ?').run(status, error || null, now(), runId);
+      const fault = status === 'failed' && !!agentFault;
+      db.prepare('UPDATE task_runs SET status = ?, error = ?, ended_at = ?, agent_fault = ? WHERE run_id = ?').run(status, error || null, now(), fault ? 1 : 0, runId);
       // Claude refused the turn with a rate limit: hold starts; a completed turn ends a hold.
       const limited = status === 'failed' && isRateLimited(error);
       // A turn a Hermes restart cut off held a slot: it stays the task's until its carry-on has asked
       //, so the task is never overtaken by the line it had already left.
       const keptSlot = slots && status === 'interrupted' && BY_RESTART.has(error) && !isReview(kind) ? slots.keep(taskId) : null;
       // Run now has done its job once a turn of the task really ends; a turn cut by a Hermes
-      // restart, or refused by a rate limit, goes again and keeps it.
-      if (!limited && !(status === 'interrupted' && BY_RESTART.has(error)) && !isReview(kind)) db.prepare('UPDATE tasks SET run_now_at = NULL WHERE id = ?').run(taskId);
+      // restart, refused by a rate limit or broken by the agent's own fault goes again and keeps it.
+      if (!limited && !fault && !(status === 'interrupted' && BY_RESTART.has(error)) && !isReview(kind)) db.prepare('UPDATE tasks SET run_now_at = NULL WHERE id = ?').run(taskId);
       if (limited) limitedTurn();
       else if (status === 'completed') claude.clear();
       // No AI account (aiready.js): not a fault in the run, and not one to try again; the task
@@ -1067,13 +1084,18 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (kind === 'pause' && !limited) pauseReported(taskId).catch((e) => log.error(`pause report ${runId}: ${e.message}`));
       // A rate limit is Claude being busy, handled here (the turn goes again), not a fault to fix.
       if (limited) log.log?.(`run ${runId} (${kind}) hit a Claude rate limit; it goes again when Claude is free`);
-      if (errors && !deliberate && !limited && !noAi && (status === 'failed' || status === 'interrupted')) {
-        errors.record({ source: 'server', kind: 'run', message: `Run ${status}: ${error || 'no reason given'}`, where: `run ${kind}`, ref: getTaskById(db, taskId)?.ref, detail: { run_id: runId, kind } });
-      }
+      let errorId = null;
+      const recordError = () => (errorId ??= errors?.record({ source: 'server', kind: 'run', message: `Run ${status}: ${error || 'no reason given'}`, where: `run ${kind}`, ref: getTaskById(db, taskId)?.ref, detail: { run_id: runId, kind } }));
+      // Nor is a fault of the agent's own while it is waited out (as a short outage isn't): one that
+      // lasts is recorded when it stops the task.
+      if (fault) log.log?.(`run ${runId} (${kind}) failed on a fault in the agent's own software`);
+      else if (!deliberate && !limited && !noAi && (status === 'failed' || status === 'interrupted')) recordError();
+      // The task is left on a card over this run: the error is for whoever fixes the app, ignored before or not.
+      const stoppedBy = () => errors?.stoppedTask(recordError());
       // Whether the turn did anything before it ended (a step started): a limited turn that did is
       // carried on, never sent again. The session's closing notice decides when it has one.
       const ran = state.events.some((ev) => ev.event === 'tool.started');
-      afterRun(taskId, kind, status, error, { runId, deliberate, pending, ran }).catch((e) => log.error(`afterRun ${runId}: ${e.message}`)).finally(() => {
+      afterRun(taskId, kind, status, error, { runId, deliberate, pending, ran, stoppedBy }).catch((e) => log.error(`afterRun ${runId}: ${e.message}`)).finally(() => {
         keptSlot?.();
         if (isReview(kind)) {
           const t = getTaskById(db, taskId);
@@ -1164,7 +1186,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (name.startsWith('subagent.')) onRunEvent(taskId, ev);
       if (name.startsWith('run.')) {
         const status = name.slice(4);
-        if (TERMINAL.has(status)) finish(status, runFailure(ev, status) || null, ev.pending_steer ?? '');
+        if (TERMINAL.has(status)) finish(status, runFailure(ev, status) || null, ev.pending_steer ?? '', ev.agentFault);
       }
     };
     // Hermes holds a run's events only while someone reads them: a stream nobody read for 5
@@ -1293,7 +1315,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       state.checking = true;
       try {
         const r = await adapter.getRun(runId);
-        if (TERMINAL.has(r.status)) finish(r.status, runFailure(r) || null, r.pending_steer ?? '');
+        if (TERMINAL.has(r.status)) finish(r.status, runFailure(r) || null, r.pending_steer ?? '', r.agentFault);
         else if (r.status === 'unknown') await lost(r);
         else if (r.status === 'running') {
           if (state.partial) await progress();
@@ -1351,7 +1373,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         status = 'interrupted';
         error = RESTART_REASON;
       }
-      return nextAfterRun(taskId, kind, status, error, run.runId, { ran: run.ran });
+      return nextAfterRun(taskId, kind, status, error, run.runId, { ran: run.ran, stoppedBy: run.stoppedBy });
     });
   }
 
@@ -1498,6 +1520,85 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     return n;
   }
 
+  // --- The agent's own software broken (agentFault) ---
+  // The task's turns in a row that ended that way: how many, since when, the last one, and what the first
+  // was given when that was somebody's words. A carry-on a restart cut in between is part of the same
+  // spell; any other turn, or the owner's own words, starts a new one.
+  function faultSpell(taskId) {
+    const rows = db.prepare('SELECT run_id, kind, status, error, input, agent_fault, gateway_pid, created_at, ended_at FROM task_runs WHERE task_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100').all(taskId);
+    const spell = { n: 0, since: 0, last: rows[0], first: null };
+    for (const r of rows) {
+      if (r.agent_fault) {
+        spell.n++;
+        spell.since = r.ended_at;
+      } else if (!(r.kind === 'continue' && r.status === 'interrupted' && BY_RESTART.has(r.error))) break;
+      if (r.kind === 'continue') continue;
+      if (['start', 'message', 'repeat'].includes(r.kind)) spell.first = { words: r.input, at: r.created_at };
+      break;
+    }
+    return spell;
+  }
+
+  // Tries the task again once the agent has had time to come right. False when it has been broken for
+  // longer than all the waits together. Call inside serial().
+  async function waitOutFault(task) {
+    const { n, since, last, first } = faultSpell(task.id);
+    if (n > faultWaits.length && now() - since >= faultWaits.reduce((a, b) => a + b, 0)) return false;
+    const hold = { until: now() + faultWaits[Math.min(n, faultWaits.length) - 1], runId: last.run_id, pid: last.gateway_pid ?? null, ...(first || {}) };
+    log.log?.(`${task.ref}: ${agentName(task)}'s own software broke (${n} in a row); trying again by ${ukClock(hold.until)}`);
+    await startRun(task, 'continue', `[TechTeamUp] ${FAULT_CARRY_ON} Some of its steps may already have run, so check what was done before doing anything again, then carry on from where you were. If ${names.owner}'s last message is not answered yet, answer it.`, { restartCut: true, follows: true, hold });
+    return true;
+  }
+
+  // The wait itself: over when its time is up, or as soon as the agent runs as another process than the
+  // one that broke. Its signal ends it (the owner's words, a pause, the app stopping).
+  const faultHolds = new Map();
+  const faultLine = (taskId) => (faultHolds.has(taskId) ? `${agentName(getTaskById(db, taskId))} has a fault in its own software. Trying again at ${ukClock(faultHolds.get(taskId))}` : '');
+  async function waitForAgent(task, hold, signal) {
+    if (now() >= hold.until) return;
+    faultHolds.set(task.id, hold.until);
+    emit(task.id, { type: 'task' });
+    let { pid } = hold;
+    try {
+      while (now() < hold.until) {
+        await sleepFor(Math.min(hold.until - now(), faultPollMs), undefined, { signal });
+        if (!adapter.instanceId || now() >= hold.until) continue;
+        const at = await Promise.race([adapter.instanceId(hold.runId).catch(() => null), sleepFor(faultPollMs, null, { signal, ref: false })]);
+        if (at == null) continue;
+        pid ??= at;
+        if (at !== pid) return;
+      }
+    } finally {
+      faultHolds.delete(task.id);
+      emit(task.id, { type: 'task' });
+    }
+  }
+
+  // The words the broken turn was given, when the agent broke before writing them down: they go with the
+  // carry-on, so nothing said is lost. A conversation that can't be read is taken to hold them.
+  async function withLostWords(task, hold, input) {
+    const words = String(hold.words || '').trim();
+    if (!words) return input;
+    const said = await ownerWordsSince(getTaskById(db, task.id)?.session_id, hold.at - 60_000);
+    if (!said || said.some((m) => m.text.includes(words.slice(0, 80)))) return input;
+    return `${input}\n\nWhat that turn was given never reached this conversation, so here it is:\n\n${words}`;
+  }
+
+  // Still broken after all the waits: the owner's to see. The agent's own words stay in the error log: they
+  // are the same every time and can name commands of its own (/retry) that do nothing here.
+  function faultCard(task) {
+    const { n, since } = faultSpell(task.id);
+    const mins = Math.max(1, Math.round((now() - since) / 60_000));
+    const who = agentName(task);
+    return update(task.ref, {
+      status: 'needs_you',
+      needs: `${who} kept breaking for ${mins} minute${mins === 1 ? '' : 's'}, so this has stopped. Try again now, or close it?`,
+      options: ['Try again now', 'Close it'],
+      context: [`The fault is in ${who}'s own software, not in what you asked for. The app tried ${n} times. If trying again doesn't help, ${who} needs restarting or repairing where it runs.`, task.summary ? `Last update: ${task.summary}` : ''].filter(Boolean).join('\n\n'),
+      system: true,
+    });
+  }
+
   // A turn Claude refused with a rate limit did not happen: Hermes wrote "Your request was
   // not processed" into the session. It goes again as the same turn once Claude can take it (it
   // waits in the line meanwhile, written down), so it is never the owner's Needs you and never uses
@@ -1507,9 +1608,10 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // A turn the limit stopped part-way: some steps ran, so sending it again would repeat them.
   const LIMITED_PART_RAN = `[TechTeamUp] Claude was rate-limited part-way through your last turn, so it stopped before finishing (some steps may already have run). Check what was done, then carry on from where you were; if ${names.owner}'s last message is not answered yet, answer it.`;
 
-  async function nextAfterRun(taskId, kind, status, error, runId = null, { ran = false } = {}) {
+  async function nextAfterRun(taskId, kind, status, error, runId = null, { ran = false, stoppedBy = () => {} } = {}) {
     if (activeRun(taskId)) return;
     const task = getTaskById(db, taskId);
+    const fault = status === 'failed' && !!db.prepare('SELECT agent_fault FROM task_runs WHERE run_id = ?').get(runId)?.agent_fault;
     const limited = status === 'failed' && isRateLimited(error);
     const part = limited && kind !== 'pause' ? await partRan(task, ran) : false;
     // No AI account: the turn never reached a model, and trying again can't help until one is
@@ -1579,6 +1681,10 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       }
       // A chat has no status to put right: a failed run gets one more go, otherwise it waits for the owner.
       if (isChat(task)) {
+        if (fault) {
+          if (!(await waitOutFault(task))) stoppedBy();
+          return;
+        }
         if ((status === 'failed' || status === 'interrupted') && (kind !== 'continue' || (restartCarries(task.id) || Infinity) <= RESTART_CARRY_MAX)) await startRun(task, 'continue', `[TechTeamUp] The previous run ended with ${error || `the run was ${status}`}; answer ${names.owner}'s last message.`);
         return;
       }
@@ -1592,14 +1698,23 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (kind === 'message' && status === 'completed' && task.status === 'working' && runId && (await restoreWaiting(task, runId))) return;
       if (status === 'failed' || status === 'interrupted') {
         const why = error || `the run was ${status}`;
+        if (fault) {
+          if (!(await waitOutFault(task))) {
+            stoppedBy();
+            faultCard(task);
+          }
+          return;
+        }
         // A restart (cut off or lost) is not the turn failing again, so such a carry-on goes again too,
         // unless restarts keep taking every carry-on in a row.
         const restarts = kind === 'continue' ? restartCarries(task.id) : 0;
         if (kind !== 'continue' || (restarts && restarts <= RESTART_CARRY_MAX)) {
           await startRun(task, 'continue', `[TechTeamUp] The previous run ended with ${why}; continue the task.`, { restartCut: status === 'interrupted' && BY_RESTART.has(error) && !isReview(kind), follows: true });
         } else if (restarts) {
+          stoppedBy();
           update(task.ref, { status: 'needs_you', needs: `${agentName(task)} restarted during ${restarts} carry-on turns in a row, so ${agentName(task)} stopped carrying on by itself. Carry on, or close it?`, system: true });
         } else {
+          stoppedBy();
           update(task.ref, { status: 'needs_you', needs: `${agentName(task)}'s run failed: ${why}`, system: true });
         }
         return;
@@ -3671,9 +3786,9 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     // the owner's previous point in the same call.
     const going = activeRun(task.id);
     if (going && going.kind !== 'pause' && via !== 'Voice call' && asksToPause(body)) setTimeout(() => cutShort(going.run_id, 'the owner asked to stop or hold off'), 0).unref?.();
-    // "Close it" on the app's own stalled-task question: the owner has decided, so it is Done
+    // "Close it" on the app's own stalled-task question, or over a broken agent: the owner has decided, so it is Done
     // straight away (no review of a close they asked for themselves).
-    if (task.status === 'needs_you' && task.needs === STALL_NEEDS && /^close it\.?$/i.test(body) && !files) {
+    if (task.status === 'needs_you' && closesByCard(task) && /^close it\.?$/i.test(body) && !files) {
       recordAnswer(db, task.id, body, { via, ...(answeredAt ? { at: answeredAt } : {}) });
       close(task);
       return { ref: task.ref, queued: false, closed: true };
@@ -3727,7 +3842,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     if ((card != null && card !== cardKey(task)) || !tapAnswers(task).some((a) => sameAnswer(a, said))) return null;
     if (task.action) return sameAnswer(said, `I'll do it myself: ${task.action}`) ? null : task.action;
     if (holdAsked(task) && [HOLD_KEEP, 'Drop it'].some((a) => sameAnswer(a, said))) return null;
-    if (task.needs === STALL_NEEDS && /^close it\.?$/i.test(said)) return null;
+    if (closesByCard(task) && /^close it\.?$/i.test(said)) return null;
     return said;
   }
 
@@ -4320,7 +4435,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
           return;
         }
         try {
-          await startOwed(fresh, was.kind, was.input, { idempotencyKey: was.key, keepTurn: firstStart, sent: sentOf(fresh) });
+          await startOwed(fresh, was.kind, was.input, { idempotencyKey: was.key, keepTurn: firstStart, sent: sentOf(fresh), hold: was.hold || null });
         } catch (e) {
           if (stopping.signal.aborted || e.paused) return;
           log.error(`start failed for ${t.ref}: ${e.message}`);
@@ -4366,6 +4481,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const live = liveEvents(taskId);
     if (!live) {
       if (claudeWaits.has(taskId)) return CLAUDE_WAIT_LINE;
+      if (faultHolds.has(taskId)) return faultLine(taskId);
       const askId = db.prepare('SELECT sorting FROM tasks WHERE id = ?').get(taskId)?.sorting;
       if (askId) return db.prepare('SELECT note FROM asks WHERE id = ?').get(askId)?.note || (asksHeld.has(askId) ? heldLine() : SORTING_LINE);
       const place = slots?.placeOf(taskId);
@@ -4634,5 +4750,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return out.ref;
   }
 
-  return { startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, faultLine, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

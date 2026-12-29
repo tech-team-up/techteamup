@@ -48,7 +48,7 @@ CREATE INDEX IF NOT EXISTS error_events_group ON error_events(group_id, at);
 export const SOURCES = ['server', 'browser'];
 // new = not looked at; reviewed = looked at (a fix task filed, or noted); fixed = a release fixed it
 // (it opens again if it comes back); ignored = expected noise (still counted, stays closed, except where
-// ignoring one says nothing about the next: see ignoredOpens).
+// ignoring one says nothing about the next: see ignoredOpens and stoppedTask).
 export const ERROR_STATUSES = ['new', 'reviewed', 'fixed', 'ignored'];
 export const ERROR_STATUS_LABELS = { new: 'New', reviewed: 'Reviewed', fixed: 'Fixed', ignored: 'Ignored' };
 
@@ -210,7 +210,8 @@ export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNe
   // Ignored entries that open again. A long outage. A refused tool call, each time: any agent can hit
   // the same rule, and nothing in a call tells a check's own probe from real work, so an entry ignored
   // after a probe hid the real ones. And anything seen only in our own checks, once somebody real hits it.
-  const ignoredOpens = (g, e) => !!outageOf(g.message)?.long || g.kind === 'mcp'
+  // So is a carry-on that could not start, which always leaves its task on a card.
+  const ignoredOpens = (g, e) => !!outageOf(g.message)?.long || g.kind === 'mcp' || g.message.startsWith('afterRun start failed for ')
     || (!fromCheck(e.detail, e.ref) && kept.all(g.id).every((ev) => fromCheck(ev.detail, ev.ref)));
   const reopens = (g, b, e) => (g.status === 'fixed' && (!g.fixed_build || (g.fixed_build !== b && !isOlderBuild(b, g.fixed_build))))
     || (g.status === 'reviewed' && !taskOpen(g.task_ref))
@@ -251,6 +252,10 @@ export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNe
       return null;
     }
   }
+
+  // A run failure already recorded has left its task on a "run failed" card. Ignoring it was said of ones
+  // the task carried on from, so an ignored entry opens again.
+  const stoppedTask = (id) => void db.prepare("UPDATE error_groups SET status = 'new' WHERE id = ? AND status = 'ignored'").run(id ?? -1);
 
   const groupOut = (g) => ({
     id: g.id,
@@ -335,7 +340,7 @@ export function createErrorLog({ db, build = 'dev', now = () => Date.now(), onNe
     return { marked: done.length, status, ...(missing.length ? { not_found: missing } : {}) };
   }
 
-  return { record, groups, group, events, list, mark, openCount, build, groupOut, eventOut };
+  return { record, stoppedTask, groups, group, events, list, mark, openCount, build, groupOut, eventOut };
 }
 
 // Every console.error in the server becomes a recorded error (with where it was called from),

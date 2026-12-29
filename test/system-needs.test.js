@@ -4,8 +4,9 @@ import { openDb, importSeed, getTask } from '../src/db.js';
 import { createTaskService, NEEDS_MAX } from '../src/tasks.js';
 import { fakeAgent, seed, settling, until } from './helpers.js';
 
-// Hermes' standard failure text when a turn breaks, word for word (about 300 characters with the prefix the app adds).
-const HERMES_FAILURE = "⚠️ Something went wrong and I couldn't finish this reply. Use /retry to try again, or /new to start a fresh conversation. Technical details are in the gateway log (`hermes logs`). This turn did not complete. Some actions may already have run; verify their effects before resending.";
+// Hermes' failure text when the model service refuses a turn, word for word (over 300 characters with the prefix
+// the app adds). The same text without the refusal is Hermes itself broken, which is waited out: agent-fault.test.js.
+const HERMES_FAILURE = "⚠️ Something went wrong and I couldn't finish this reply. The AI model service rejected the request.\nUse /retry to try again, or /new to start a fresh conversation. Technical details are in the gateway log (`hermes logs`). This turn did not complete. Some actions may already have run; verify their effects before resending.";
 
 function setupLogged() {
   const db = openDb(':memory:');
@@ -52,7 +53,7 @@ test('a carry-on that cannot start with a long refusal still puts the task to th
   const task = getTask(db, 'SC-1');
   assert.ok(task.needs.length <= NEEDS_MAX, `needs is ${task.needs.length} characters`);
   assert.match(task.needs, /^Assistant's run failed: The agent refused the run/);
-  assert.ok(task.context.includes(refusal), task.context);
+  assert.ok(task.context.includes(refusal.replace(/\s+/g, ' ')), task.context);
   // The start failure is logged once, and the card that follows does not throw.
   assert.equal(errors.length, 1, errors.join('\n'));
   assert.match(errors[0], /^afterRun start failed for SC-1/);

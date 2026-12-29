@@ -2080,6 +2080,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     // A project's or workspace's chat: that work's cards in its conversation (chatcards.js).
     if (task.status === 'chat') kept.push(...v.chatEntries(chatCards(db, chatScope(db, task)), taskOptions));
     if (task.sorting) kept.push({ ts: Date.now(), html: v.sortingHtml(tasks.currentStep(task.id)) });
+    // The agent's own software is broken and the app is waiting it out: said where its broken turn ended.
+    const fault = tasks.faultLine?.(task.id);
+    if (fault) kept.push({ ts: Date.now(), html: v.sortingHtml(fault) });
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
     task.signIns = signIns.openOn(task.id);

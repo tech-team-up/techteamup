@@ -36,6 +36,14 @@ export function fullHistory(messages) {
   return out;
 }
 
+// A turn that ended because Hermes itself broke (its code failed before or around the model, or its own
+// database was held), in the words of its locales/en.yaml: gateway.errors.generic_failed and the busy and
+// unavailable session storage lines. No model said it couldn't do the work, so the same turn works once
+// Hermes does. A hint after the first sentence (generic_failed_with_hint) means the model service refused
+// the request or the account, and a full disk needs somebody: waiting puts neither right.
+const OWN_FAULT = /^⚠️ (?:Something went wrong and I couldn't finish this reply\.\s+Use \/retry\b|(?:No reply: )?the turn was stopped because session storage was busy\b|Session storage was temporarily unavailable\b(?!.*check available disk space))/;
+const withFault = (r, status) => (status === 'failed' && [r.error, r.last_error, r.output].some((t) => OWN_FAULT.test(String(t || '').trim())) ? { ...r, agentFault: true } : r);
+
 // A chat completion Hermes answered without the model: the run failed (finish_reason "error",
 // its reason in `hermes.error`), or the provider refused before any model call (rate-limited or
 // no credentials). The last comes back as a 200 whose content is Hermes' own "⚠️ <label>:
@@ -287,7 +295,8 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
       return call('POST', `/v1/runs/${encodeURIComponent(runId)}/steer`, { input: text });
     },
     async getRun(runId) {
-      return call('GET', `/v1/runs/${encodeURIComponent(runId)}`);
+      const r = await call('GET', `/v1/runs/${encodeURIComponent(runId)}`);
+      return withFault(r, r?.status);
     },
     // A run Hermes lost when it restarted mid-turn reads 'unknown'. That is not an ending: the
     // session's later turns wait behind it until someone says it will not finish, which this does.
@@ -317,7 +326,8 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
           }
           if (!line.startsWith('data:')) continue;
           try {
-            onEvent(JSON.parse(line.slice(5).trim()));
+            const ev = JSON.parse(line.slice(5).trim());
+            onEvent(withFault(ev, ev.event === 'run.failed' ? 'failed' : ''));
           } catch {
             // ignore malformed lines
           }

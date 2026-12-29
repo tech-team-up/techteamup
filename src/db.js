@@ -561,6 +561,8 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // The Hermes gateway process the run started under: a different one when the run ends means a
   // restart cut it, even when the forced exit came before Hermes wrote its notice.
   addColumn('task_runs', 'gateway_pid', 'INTEGER');
+  // The run failed because the agent's own software broke, not over the task (tasks.js waitOutFault).
+  addColumn('task_runs', 'agent_fault', 'INTEGER NOT NULL DEFAULT 0');
   // The Waiting a task had when the owner's message reopened it, until that message's run starts.
   addColumn('tasks', 'reopened_from', 'TEXT');
   // The wait a Waiting task had when its own worker started and moved it to Working.
