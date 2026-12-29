@@ -2770,7 +2770,7 @@ const errorRow = (g, withPill = true) =>
 
 // My settings (quiet hours and everything a person decides for themselves): name,
 // which alerts reach them and how, quiet hours, and how closely they follow tasks they watch.
-export function settingsPage({ me = null, prefs, quietNow = false, saved = false, tested = '', error = '', telegramOn = false, emailOn = false, kinds = {}, whens = {}, follows = {}, devices = [], admin = false, stepOpen = false }) {
+export function settingsPage({ me = null, prefs, quietNow = false, saved = false, tested = '', error = '', telegramOn = false, emailOn = false, kinds = {}, whens = {}, follows = {}, devices = [], unreached = [], admin = false, stepOpen = false }) {
   const quiet = prefs.quiet;
   const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
     .map((d, i) => `<label class="set-day"><input type="checkbox" name="days" value="${i + 1}"${quiet.days.includes(i + 1) ? ' checked' : ''}><span>${d}</span></label>`)
@@ -2779,9 +2779,8 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
   const timeBad = /time|end after/.test(error);
   const chatBad = /Telegram chat/.test(error);
   const radios = (name, map, sel) => Object.entries(map).map(([k, l]) => `<label class="set-check"><input type="radio" name="${name}" value="${esc(k)}"${k === sel ? ' checked' : ''}><span>${esc(l)}</span></label>`).join('');
-  const deviceLine = devices.length
-    ? `App notifications are on for ${devices.map((d) => `<b>${esc(d.device || 'a device')}</b>`).join(', ')}.`
-    : 'App notifications are not on for any of your devices yet.';
+  const named = (list) => list.map((d) => `<b>${esc(d.device || 'a device')}</b>`).join(', ');
+  const deviceLine = `${devices.length ? `App notifications are on for ${named(devices)}.` : 'App notifications are not on for any of your devices yet.'}${unreached.length ? ` They are not working yet for ${named(unreached)}, because this server couldn't reach the notification service.` : ''}`;
   const telegram = telegramOn
     ? `<fieldset class="set-group"><legend>Telegram</legend><div class="set-radios">${radios('tg_when', whens, prefs.telegram.when)}</div></fieldset>
       <label class="set-field">Your Telegram chat ID<input name="tg_chat" inputmode="numeric" autocomplete="off" value="${esc(prefs.telegram.chat)}" placeholder="e.g. 123456789"${chatBad ? ' aria-invalid="true"' : ''}><span class="set-note">Message the bot once in Telegram, then ask @userinfobot for your ID.</span></label>`
@@ -2805,7 +2804,7 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
       <fieldset class="set-group"><legend>Tell me when</legend><div class="set-radios">${Object.entries(kinds).map(([k, l]) => `<label class="set-check"><input type="checkbox" name="alert_${esc(k)}" value="1"${prefs.alerts[k] ? ' checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div></fieldset>
       <p class="set-note">Urgent requests (a code or a confirm-now) always reach you. ${deviceLine}</p>
       <div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications on this device</button></div>
-      <p class="set-note push-blocked" hidden>Notifications are blocked on this device. Allow them for TechTeamUp in your browser or phone settings, then open this page again.</p>
+      <p class="set-note push-blocked" hidden>Notifications are blocked on this device. Allow them for TechTeamUp in your browser or phone settings, then open this page again.</p>${inApp() ? '\n      <p class="set-note push-state" id="push-state" role="status" hidden></p>' : ''}
       ${telegram}
       ${email}
       <div><button class="btn secondary" formaction="/settings/test-alert" formnovalidate>Send me a test alert</button></div>

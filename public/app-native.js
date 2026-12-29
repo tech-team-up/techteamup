@@ -87,6 +87,7 @@
     canGoBackInApp: function () { return stepsBack() === 1; },
     // the 'new version of the app' bar waits while a task card is folded out or a call is on
     updates: { blockSelector: '[data-task-root].drawer-open, .callbar, .call-frame' },
+    onPush: function (s) { heard = s; pushButtons(); },
     onResume: function () { paint(); syncTray(); takeShare(); },
   });
 
@@ -136,26 +137,65 @@
   // "Turn on notifications" (home and My settings) asks the phone, not the browser. Once allowed, the bridge
   // hands the token over at every start. The one over the task list stays closed once closed (app.js keeps
   // it as pushAskClosed); My settings always has it, or says the phone blocks them.
+  // Allowed is not the same as working: the phone, or this server, may have failed to register it. The bridge says
+  // what became of it (onPush); My settings then says why, and the button over the task list leads there.
+  var heard = null;
+  var waited = false;
+  var pushWait = null;
+  function pushFault() {
+    var a = heard && heard.ok ? heard.answer : null;
+    if (!heard) return waited ? { why: 'phone', detail: 'no answer from the phone' } : null;
+    if (!heard.ok) return heard.at === 'network' ? null : { why: heard.at, detail: heard.error };
+    return a && a.push === false ? { why: a.reason === 'off' ? 'off' : 'relay' } : null;
+  }
+  function faultWords(f) {
+    if (f.why === 'off') return 'Notifications in the app are switched off on this server.';
+    if (f.why === 'relay') return "This server couldn't reach the notification service, so alerts won't arrive on this phone yet. It tries again each time you open the app. If this stays, the server's log says why on the lines with \"push relay\".";
+    if (f.why === 'server') return "This server didn't accept this phone for notifications (error " + f.detail + '). Close the app fully and open it again.';
+    return "This phone couldn't register for notifications, so alerts won't arrive on it. Close the app fully and open it again. If this stays, tell whoever looks after your server what the phone said" + (f.detail ? ', "' + f.detail + '".' : '.');
+  }
   function pushButtons() {
     var ctas = document.querySelectorAll('.push-cta');
     if (!ctas.length || !P.PushNotifications) return;
     P.PushNotifications.checkPermissions().then(function (s) {
       var ask = s.receive === 'prompt' || s.receive === 'prompt-with-rationale';
+      var fault = s.receive === 'granted' ? pushFault() : null;
+      var nag = !!fault && fault.why !== 'off';
+      var state = document.querySelector('.push-state');
+      if (state) {
+        state.hidden = !fault;
+        state.classList.toggle('set-err', nag);
+        if (fault && state.textContent !== faultWords(fault)) {
+          state.textContent = faultWords(fault);
+          if (location.hash === '#push-state') state.scrollIntoView({ block: 'start' });
+        }
+      }
+      // No word from the phone at all within 20 seconds counts as failed.
+      if (s.receive === 'granted' && !heard && !waited && !pushWait) pushWait = setTimeout(function () { waited = true; pushButtons(); }, 20000);
       var closed = false;
       try {
-        if (s.receive === 'granted') localStorage.removeItem('pushAskClosed');
+        if (s.receive === 'granted' && heard && heard.ok && !fault) localStorage.removeItem('pushAskClosed');
         closed = localStorage.getItem('pushAskClosed') === '1';
       } catch { /* storage off */ }
       var note = document.querySelector('.push-blocked');
       if (note) note.hidden = s.receive !== 'denied';
       Array.prototype.forEach.call(ctas, function (cta) {
-        cta.hidden = !ask || (closed && !!cta.querySelector('.push-close'));
+        var list = !!cta.querySelector('.push-close');
+        cta.hidden = !(ask || (nag && list)) || (closed && list);
         var b = cta.querySelector('button');
-        if (!b || b.dataset.nativePush) return;
+        if (!b) return;
+        if (list) {
+          if (!b.dataset.ask) b.dataset.ask = b.textContent;
+          var words = nag ? 'Fix notifications on this phone' : b.dataset.ask;
+          if (b.textContent !== words) b.textContent = words;
+          b.dataset.fault = nag ? '1' : '';
+        }
+        if (b.dataset.nativePush) return;
         b.dataset.nativePush = '1';
         b.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopImmediatePropagation();
+          if (b.dataset.fault) { open('/settings#push-state'); return; }
           B.enablePush().then(pushButtons);
         }, true);
       });

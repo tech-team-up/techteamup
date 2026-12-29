@@ -156,9 +156,11 @@ export async function registerDevice(db, relay, { platform, token, userId, sessi
     db.prepare('INSERT INTO native_devices (platform, token, user_id, session_hash, app_version, buttons, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(platform, token, userId, sessionHash, appVersion, buttons ? 1 : 0, at, at);
   }
   const row = db.prepare('SELECT * FROM native_devices WHERE platform = ? AND token = ?').get(platform, token);
-  if (!relay?.on) return { ok: true, push: false };
+  // reason: why its alerts can't be sent yet, for the app to say (app-native.js).
+  if (!relay?.on) return { ok: true, push: false, reason: 'off' };
   if (!row.push_key) await keyFor(db, relay, row, log);
-  return { ok: true, push: !!db.prepare('SELECT push_key FROM native_devices WHERE id = ?').get(row.id)?.push_key };
+  const push = !!db.prepare('SELECT push_key FROM native_devices WHERE id = ?').get(row.id)?.push_key;
+  return push ? { ok: true, push } : { ok: true, push, reason: 'relay' };
 }
 
 // The relay's key for a device, registering it now if it has none yet.

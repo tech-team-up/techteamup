@@ -3426,8 +3426,10 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const me = viewer() ? person(db, viewer().id) : null;
     const prefs = opts.prefs || readPrefs(db, meId());
     const mine = (s) => (s.user_id ?? accountOwnerId(db)) === (meId() ?? accountOwnerId(db));
-    const devices = [...db.prepare('SELECT device, user_id FROM push_subs').all(), ...nativeDevices(db)].filter(mine);
-    return v.settingsPage({ me, prefs, quietNow: isQuiet(prefs.quiet), telegramOn: !!connections.config('telegram'), emailOn: !!connections.config('email'), kinds: ALERT_KINDS, whens: TELEGRAM_WHEN, follows: FOLLOW, devices, admin: !viewer() || isAdmin(viewer()), stepOpen: !!viewer() && second.unfinished(viewer().id), ...opts });
+    // A phone the push relay hasn't taken yet gets no alerts, so it is never listed as on.
+    const phones = relay?.on ? nativeDevices(db).filter(mine) : [];
+    const devices = [...db.prepare('SELECT device, user_id FROM push_subs').all().filter(mine), ...phones.filter((d) => d.push_key)];
+    return v.settingsPage({ unreached: phones.filter((d) => !d.push_key), me, prefs, quietNow: isQuiet(prefs.quiet), telegramOn: !!connections.config('telegram'), emailOn: !!connections.config('email'), kinds: ALERT_KINDS, whens: TELEGRAM_WHEN, follows: FOLLOW, devices, admin: !viewer() || isAdmin(viewer()), stepOpen: !!viewer() && second.unfinished(viewer().id), ...opts });
   };
   const settingsFrom = (b = {}) => ({
     quiet: { on: b.on === '1', days: [].concat(b.days ?? []).map(Number), start: String(b.start || ''), end: String(b.end || ''), summary: b.summary === '1' },
@@ -3466,8 +3468,9 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   app.post('/settings/test-alert', express.urlencoded({ extended: false }), async (req, res) => {
     try {
       saveMySettings(req.body || {});
-      const r = notifier ? await notifier.testAlert(meId()) : { push: 0, telegram: null };
-      const bits = [r.push ? `sent to ${r.push} device${r.push > 1 ? 's' : ''}` : 'no device has app notifications on', r.telegram === true ? 'and to Telegram' : r.telegram === false ? 'Telegram did not take it (check your chat ID and that you messaged the bot)' : '', r.email === true ? 'and by email' : r.email === false ? 'the email did not go (an admin can test Email in Admin settings, Connections)' : ''].filter(Boolean);
+      const r = notifier ? await notifier.testAlert(meId()) : { push: 0, tried: 0, telegram: null };
+      const missed = Math.max(0, (r.tried || 0) - r.push);
+      const bits = [r.push ? `sent to ${r.push} device${r.push > 1 ? 's' : ''}` : missed ? '' : 'no device has app notifications on', missed ? `did not reach ${missed} device${missed > 1 ? 's' : ''} (the server's log says why)` : '', r.telegram === true ? 'and to Telegram' : r.telegram === false ? 'Telegram did not take it (check your chat ID and that you messaged the bot)' : '', r.email === true ? 'and by email' : r.email === false ? 'the email did not go (an admin can test Email in Admin settings, Connections)' : ''].filter(Boolean);
       res.redirect(303, `/settings?tested=${encodeURIComponent(`Saved. Test alert ${bits.join(', ')}.`)}`);
     } catch (e) {
       res.status(e.status || 400);
