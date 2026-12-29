@@ -90,23 +90,110 @@ async function otherSite(url) {
   } catch { return PLACEHOLDER; }
 }
 
+// The copy the library draws has no scrolling, so everything is moved in it to where it is on screen: the contents of a
+// scrolled part shift by its scroll, and what stays put while the page scrolls (a bottom menu, a header that is fixed
+// or sticky, a banner) is placed where the person sees it. The marks are read by placeInCopy and removed by undo().
+// wholePage: the picture is the whole page, not the window, so the page itself isn't shifted.
+let marks = new Map();
+function markPlaces(wholePage = false) {
+  const root = document.body, all = [root, ...root.querySelectorAll('*')], moves = new Map(), lifts = new Map(), scrolled = [], panes = [], stuck = [], held = [], fixed = [];
+  const styles = new Map(), css = (n) => styles.get(n) || styles.set(n, getComputedStyle(n)).get(n);
+  const move = (n, dx, dy) => { const m = moves.get(n) || [0, 0]; moves.set(n, [m[0] + dx, m[1] + dy]); };
+  // a parent that makes its own frame: what is fixed inside it goes by that parent, not by the window
+  const frames = (n) => { const s = css(n); return ['transform', 'translate', 'scale', 'rotate', 'perspective', 'filter', 'backdropFilter'].some((k) => s[k] && s[k] !== 'none') || /paint|layout|strict|content/.test(s.contain) || /transform|translate|scale|rotate|perspective|filter/.test(s.willChange); };
+  for (const n of all) {
+    const at = css(n).position;
+    if (n !== root && at === 'sticky') stuck.push(n);
+    if (n !== root && at === 'fixed' && n.getClientRects().length) fixed.push(n);
+    const page = n === root && !wholePage, x = n.scrollLeft || (page ? scrollX : 0), y = n.scrollTop || (page ? scrollY : 0);
+    // a pane whose scrollbar takes no room (phones) would get a desktop one in the copy
+    if (n !== root && (n.scrollHeight > n.clientHeight || n.scrollWidth > n.clientWidth) && /auto|scroll/.test(css(n).overflow) && n.offsetWidth - n.clientWidth - n.clientLeft * 2 < 2) panes.push(n);
+    if (!x && !y) continue;
+    scrolled.push(n);
+    for (const c of n.children) if (css(c).position !== 'fixed' || frames(n)) move(c, -x, -y);
+  }
+  // how far each sticky part is from where it would sit unstuck, less what a sticky parent already moves it
+  if (stuck.length) {
+    const now = stuck.map((n) => n.getBoundingClientRect()), off = new Map(), rule = document.head.appendChild(document.createElement('style'));
+    rule.textContent = '[data-shot-unstick]{position:static!important}';
+    for (const n of stuck) n.setAttribute('data-shot-unstick', '');
+    stuck.forEach((n, i) => { const flat = n.getBoundingClientRect(); off.set(n, [now[i].left - flat.left, now[i].top - flat.top]); });
+    for (const n of stuck) n.removeAttribute('data-shot-unstick');
+    rule.remove();
+    for (const n of stuck) {
+      let up = n.parentElement; while (up && !off.has(up)) up = up.parentElement;
+      const o = off.get(n), u = off.get(up) || [0, 0];
+      move(n, o[0] - u[0], o[1] - u[1]);
+      if (Math.abs(o[0]) > 0.5 || Math.abs(o[1]) > 0.5) held.push(n);
+    }
+  }
+  // fixed parts: in the copy a moved parent makes its own frame, so they are measured from it
+  const corner = (n) => { if (!n) return [0, 0]; const r = n.getBoundingClientRect(); return [r.left + n.clientLeft, r.top + n.clientTop]; };
+  const pins = new Map(), moved = (n) => { const m = moves.get(n); return !!m && !!(m[0] || m[1]); };
+  for (const n of fixed) {
+    let real = null, copy = null;
+    for (let p = n.parentElement; p && p !== document.documentElement; p = p.parentElement) { if (!copy && (moved(p) || frames(p))) copy = p; if (frames(p)) { real = p; break; } }
+    const s = css(n), r = n.getBoundingClientRect(), a = corner(real), b = copy ? corner(copy) : wholePage ? [-scrollX, -scrollY] : [0, 0];
+    if (copy === real && (real || !wholePage)) continue;
+    const px = (v, edge, m) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : edge - (parseFloat(m) || 0));
+    pins.set(n, [px(s.left, r.left - a[0], s.marginLeft) + a[0] - b[0], px(s.top, r.top - a[1], s.marginTop) + a[1] - b[1], s.width, s.height]);
+  }
+  // moved parts are drawn as layers in page order, so a part holding a bar is lifted to the bar's own level, and a bar
+  // beside such parts (not moved itself) stays above them
+  const parents = new Set(scrolled), beside = new Map();
+  let top = 0;
+  for (const n of [...fixed, ...held]) {
+    let z = 1;
+    for (let p = n; p && p !== root; p = p.parentElement) {
+      const own = parseInt(css(p).zIndex, 10); if (!Number.isNaN(own)) z = own;
+      if (z < 0 || !parents.has(p.parentElement)) continue;
+      if (moves.has(p)) { lifts.set(p, Math.max(z, lifts.get(p) ?? 0)); top = Math.max(top, z); } else beside.set(p, z);
+    }
+  }
+  for (const [n, z] of beside) lifts.set(n, z + top);
+  // the library fixes every block's height, so a last child's bottom margin no longer passes through its parent and
+  // everything below would move up: the parent carries it instead
+  const gaps = new Map(), flows = (n) => /^(block|flex|grid|table|list-item)$/.test(css(n).display) && !/absolute|fixed/.test(css(n).position) && css(n).float === 'none';
+  for (const n of all.slice(1).reverse()) {
+    const s = css(n); if (!/^(block|list-item)$/.test(s.display) || !flows(n) || parseFloat(s.paddingBottom) || parseFloat(s.borderBottomWidth)) continue;
+    let last = n.lastElementChild; while (last && (css(last).display === 'none' || /absolute|fixed/.test(css(last).position))) last = last.previousElementSibling;
+    if (!last || !flows(last)) continue;
+    const gap = gaps.get(last) ?? (parseFloat(css(last).marginBottom) || 0), own = parseFloat(s.marginBottom) || 0;
+    if (gap > 0 && gap > own && Math.abs(last.getBoundingClientRect().bottom - n.getBoundingClientRect().bottom) < 0.6) gaps.set(n, own < 0 ? own + gap : gap);
+  }
+  const mark = (n, k, v) => { const m = marks.get(n) || {}; m[`data-shot-${k}`] = String(v); marks.set(n, m); };
+  const mine = marks = new Map();
+  for (const n of [...scrolled, ...panes]) mark(n, 'scroll', '');
+  for (const n of stuck) mark(n, 'stuck', '');
+  for (const [n, p] of pins) mark(n, 'pin', p.join());
+  for (const [n, z] of lifts) mark(n, 'lift', z);
+  for (const [n, gap] of gaps) mark(n, 'gap', gap);
+  for (const [n, m] of moves) if (m[0] || m[1]) {
+    const was = css(n).translate, [tx, ty = '0px'] = was && was !== 'none' ? was.split(' ') : ['0px'];
+    mark(n, 'move', /^[-\d.]+(px|%)$/.test(tx) && /^[-\d.]+(px|%)$/.test(ty) ? `calc(${tx} + ${m[0]}px) calc(${ty} + ${m[1]}px)` : `${m[0]}px ${m[1]}px`);
+  }
+  for (const n of marks.keys()) keepMarks(n);
+  return () => { for (const [n, m] of mine) for (const k in m) n.removeAttribute(k); if (marks === mine) marks = new Map(); };
+}
+// the marks are put on again just before a part is copied: a page that refreshes itself meanwhile takes them off
+function keepMarks(n) { const m = marks.get(n); if (m) for (const k in m) if (n.getAttribute(k) !== m[k]) n.setAttribute(k, m[k]); return true; }
+function placeInCopy(n) {
+  if (!n.getAttribute || !n.style) return;
+  const set = (o) => { for (const k in o) n.style.setProperty(k, o[k], 'important'); };
+  if (n.hasAttribute('data-shot-scroll')) set({ overflow: 'hidden' });
+  if (n.hasAttribute('data-shot-stuck')) set({ position: 'relative', inset: 'auto' });
+  const pin = n.getAttribute('data-shot-pin'), lift = n.getAttribute('data-shot-lift'), move = n.getAttribute('data-shot-move'), gap = n.getAttribute('data-shot-gap');
+  if (pin) { const [x, y, w, h] = pin.split(','); set({ inset: 'auto', left: `${x}px`, top: `${y}px`, width: w, height: h }); }
+  if (lift) { set({ 'z-index': lift }); if (/^(static)?$/.test(n.style.position)) set({ position: 'relative' }); }
+  if (move) set({ translate: move });
+  if (gap) set({ 'margin-bottom': `${gap}px` });
+}
+
 // What the person sees: the visible part of the page, at most 1400px wide, as a JPEG under ~2.5 MB.
 async function capture() {
   const { domToJpeg } = await import(cfg.lib);
   const w = innerWidth, h = innerHeight, scale = Math.min(1, 1400 / w) * Math.min(2, devicePixelRatio || 1);
-  // The copy the library draws loses scroll positions, so each element is moved in the copy to where it is on
-  // screen: the contents of a scrolled element shift by its scroll, and a pinned (sticky) element, which stays put
-  // while its list scrolls (the quick chat at the foot of the inbox), is drawn unpinned and moved to its place.
   const all = [document.body, ...document.body.querySelectorAll('*')];
-  const moves = new Map();
-  const move = (n, dx, dy) => { const m = moves.get(n) || [0, 0]; moves.set(n, [m[0] + dx, m[1] + dy]); };
-  const scrolled = [];
-  for (const n of all) {
-    const x = n === document.body ? scrollX : n.scrollLeft, y = n === document.body ? scrollY : n.scrollTop;
-    if (!(x || y)) continue;
-    scrolled.push(n);
-    for (const c of n.children) move(c, -x, -y);
-  }
   // Parts the browser isn't drawing at all (the other tabs' lists, closed menus) take no space, so leaving them out
   // can't change the picture. Copying them anyway could hold the page still for most of a minute on a phone: the
   // library restyles every element it copies and re-reads its pictures, though it keeps only the visible part.
@@ -116,36 +203,13 @@ async function capture() {
     if (n === document.body || !(n instanceof HTMLElement) || /^(SOURCE|TRACK|STYLE)$/.test(n.tagName)) continue;
     if (getComputedStyle(n).display === 'none') unseen.add(n);
   }
-  const pinned = [];
-  const unpin = document.head.appendChild(document.createElement('style'));
-  unpin.textContent = '[data-fbt-unpin]{position:static!important}';
-  for (const n of all) {
-    if (n === document.body || unseen.has(n) || getComputedStyle(n).position !== 'sticky') continue;
-    const now = n.getBoundingClientRect();
-    n.setAttribute('data-fbt-unpin', '');
-    const flat = n.getBoundingClientRect();
-    n.removeAttribute('data-fbt-unpin');
-    if (now.left !== flat.left || now.top !== flat.top) { pinned.push(n); move(n, now.left - flat.left, now.top - flat.top); }
-  }
-  unpin.remove();
-  for (const n of scrolled) n.setAttribute('data-fbt-scroll', '');
-  for (const n of pinned) { const z = getComputedStyle(n).zIndex; n.setAttribute('data-fbt-pin', z === 'auto' ? '1' : z); }
-  for (const [n, [dx, dy]] of moves) if (dx || dy) n.setAttribute('data-fbt-move', `${dx},${dy}`);
-  const onCloneEachNode = (n) => {
-    if (!n.getAttribute) return;
-    if (n.hasAttribute('data-fbt-scroll')) n.style.overflow = 'hidden';
-    // no longer pinned, but still drawn over the shifted rows it floats above on screen
-    const z = n.getAttribute('data-fbt-pin');
-    if (z) for (const [k, v] of [['position', 'relative'], ['top', 'auto'], ['right', 'auto'], ['bottom', 'auto'], ['left', 'auto'], ['z-index', z]]) n.style.setProperty(k, v, 'important');
-    const v = n.getAttribute('data-fbt-move');
-    if (v) { const [dx, dy] = v.split(',').map(Number); n.style.translate = `${dx}px ${dy}px`; }
-  };
-  const opts = { width: w, height: h, scale, backgroundColor: pageBackground(), filter: (n) => !unseen.has(n) && !(n.hasAttribute && n.hasAttribute(EX)), onCloneEachNode, fetchFn: otherSite, timeout: 15000 };
+  const opts = { width: w, height: h, scale, backgroundColor: pageBackground(), filter: (n) => keepMarks(n) && !unseen.has(n) && !(n.hasAttribute && n.hasAttribute(EX)), onCloneEachNode: placeInCopy, style: { margin: getComputedStyle(document.body).margin }, fetchFn: otherSite, timeout: 15000 };
+  const undo = markPlaces();
   try {
     let url = await domToJpeg(document.body, { ...opts, quality: 0.82 });
     if (url.length * 0.75 > 2.5 * 1024 * 1024) url = await domToJpeg(document.body, { ...opts, quality: 0.6, scale: scale / 2 });
     return url;
-  } finally { for (const n of all) for (const a of ['data-fbt-scroll', 'data-fbt-pin', 'data-fbt-move']) n.removeAttribute(a); }
+  } finally { undo(); }
 }
 
 function mount() {

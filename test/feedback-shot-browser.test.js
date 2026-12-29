@@ -1,4 +1,4 @@
-/* global document, Image */
+/* global document, Image, window */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -69,7 +69,7 @@ test('feedback screenshot: pinned header and footer of a scrolled list are drawn
 
   // The page is left exactly as it was.
   const after = await tab.evaluate(() => ({
-    marks: document.querySelectorAll('[data-fbt-scroll], [data-fbt-pin], [data-fbt-move]').length,
+    marks: document.querySelectorAll('[data-shot-scroll], [data-shot-pin], [data-shot-move], [data-shot-stuck], [data-shot-lift]').length,
     styles: [...document.querySelectorAll('.head, .foot')].map((n) => n.getAttribute('style')),
     foot: document.querySelector('.foot').getBoundingClientRect().top,
     scroll: document.querySelector('.list').scrollTop,
@@ -77,4 +77,59 @@ test('feedback screenshot: pinned header and footer of a scrolled list are drawn
   assert.deepEqual(after, { marks: 0, styles: [null, null], foot: 520, scroll: 1500 });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ proof: 'scrolled list: sticky header and footer drawn in place', px }));
+});
+
+// A bottom menu, a header or a floating button fixed to the window was drawn higher up a scrolled page, over the
+// content, by the distance scrolled: the copy shifts the page up and carried them with it.
+const long = `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>
+  body { margin: 0; background: #fff; } .row { height: 100px; background: rgb(200, 200, 200); border-bottom: 2px solid #fff; }
+  header { position: fixed; top: 0; left: 0; right: 0; height: 50px; background: rgb(0, 0, 255); z-index: 5; }
+  .sub { position: sticky; top: 50px; height: 30px; background: rgb(255, 200, 0); }
+  nav { position: fixed; bottom: 0; left: 0; right: 0; height: 60px; background: rgb(255, 0, 0); }
+  .gap { height: 20px; margin: 0 0 40px; } /* the space under it passes through both its parents */
+  .round { position: fixed; left: 50%; bottom: 100px; width: 80px; height: 80px; transform: translateX(-50%); background: rgb(0, 160, 0); }
+</style></head><body><div><header></header><main style="padding-top:50px"><div class="sub"></div><div><div><p class="gap"></p></div></div>${'<div class="row"></div>'.repeat(30)}</main><div class="round"></div></div><nav></nav>
+<script>setInterval(() => { for (const n of document.querySelectorAll('*')) for (const a of [...n.attributes]) if (a.name.startsWith('data-shot-') && !/img|state|include/.test(a.name)) n.removeAttribute(a.name); }, 5); // a live page that refreshes itself takes marks off</script>
+<script type="module" src="/static/feedback/feedback-tab.js" data-endpoint="/api/feedback" data-app="Test"></script></body></html>`;
+
+test('feedback screenshot: on a scrolled phone page the header, bottom menu and floating button are where they are on screen', { timeout: 90000 }, async (t) => {
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(long); }
+    const m = req.url.match(/^\/static\/feedback\/([\w.-]+\.m?js)/);
+    if (m && fs.existsSync(path.join(pub, 'feedback', m[1]))) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(pub, 'feedback', m[1]))); }
+    res.writeHead(404); res.end();
+  }).listen(0, '127.0.0.1');
+  await once(srv, 'listening');
+  t.after(() => { srv.closeAllConnections(); srv.close(); });
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+  t.after(() => browser.close());
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 40);
+  for (const y of [0, 700]) {
+    const tab = await browser.newPage({ viewport: { width: 412, height: 915 } });
+    await tab.goto(`http://127.0.0.1:${srv.address().port}/`);
+    await tab.waitForSelector('.fbt-tab');
+    await tab.evaluate((to) => window.scrollTo(0, to), y);
+    assert.equal(await tab.evaluate(() => window.scrollY), y);
+    await tab.click('.fbt-tab');
+    await tab.waitForFunction(() => { const i = document.querySelector('[data-shot-img]'); return i && !i.hidden && i.src.startsWith('data:'); }, null, { timeout: 60000 });
+    const px = await tab.evaluate(async () => {
+      const img = new Image();
+      img.src = document.querySelector('[data-shot-img]').src;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const k = img.naturalWidth / 412;
+      const at = (x, top) => [...g.getImageData(Math.round(x * k), Math.round(top * k), 1, 1).data.slice(0, 3)];
+      return { header: at(200, 25), sub: at(200, 65), round: at(206, 775), gap: at(200, 120), row: at(200, 150), menu: at(200, 885), marks: document.querySelectorAll('[data-shot-pin], [data-shot-move], [data-shot-scroll], [data-shot-stuck], [data-shot-lift]').length };
+    });
+    assert.ok(near(px.header, [0, 0, 255]), `header, scrolled ${y} (got ${px.header})`);
+    assert.ok(near(px.sub, [255, 200, 0]), `sticky line under the header, scrolled ${y} (got ${px.sub})`);
+    if (!y) assert.ok(near(px.gap, [255, 255, 255]) && near(px.row, [200, 200, 200]), `the space above the first row (got ${px.gap} then ${px.row})`);
+    assert.ok(near(px.round, [0, 160, 0]), `floating button, scrolled ${y} (got ${px.round})`);
+    assert.ok(near(px.menu, [255, 0, 0]), `bottom menu, scrolled ${y} (got ${px.menu})`);
+    assert.equal(px.marks, 0, 'the page is left as it was');
+    await tab.close();
+  }
 });
