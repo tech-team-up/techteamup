@@ -99,6 +99,7 @@ import { createLabeller } from './labeller.js';
 import * as v from './views.js';
 import { cardKey } from './cards.js';
 import { markField, sameCard } from './samecard.js';
+import { drawsButtons, press as pressAlert } from './alertactions.js';
 import { appPages, appVersionOf, createRelay, forgetPerson, forgetSession, nativeDevices, registerDevice } from './nativeapp.js';
 import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
@@ -705,6 +706,25 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // login page and installed app need to load.
   if (auth) {
     app.use(auth.middleware);
+    // A button on the phone app's alert, pressed without opening the app (alertactions.js). It goes on as the request
+    // the same button on the page makes, before anything below looks at who is asking or for what, so the same checks
+    // decide it.
+    app.post('/api/native/action', express.json({ limit: '8kb' }), (req, res, next) => {
+      let go;
+      try {
+        go = pressAlert(db, req.body, { userId: req.user?.id ?? null, sessionHash: auth.session(req)?.token_hash || null });
+      } catch (e) {
+        if (!e.status) throw e;
+        log.log(`alert button not carried out: ${e.message}`);
+        return res.status(e.status).json({ error: e.message });
+      }
+      if (go.done) return res.json({ ok: true });
+      res.on('finish', () => go.finish(res.statusCode < 400));
+      log.log(`alert button: ${req.body.action} -> ${go.url}`);
+      req.url = go.url;
+      req.body = go.body;
+      next();
+    });
     // With teams on, an admin who isn't a company owner runs the settings, and everywhere else sees what
     // any person in their teams sees.
     app.use((req, res, next) => {
@@ -3049,7 +3069,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // person signed in, and registered with the push relay (nativeapp.js). Signed out: 401.
   app.post('/api/native/push-token', express.json({ limit: '8kb' }), async (req, res) => {
     try {
-      const r = await registerDevice(db, relay, { platform: String(req.body?.platform || ''), token: req.body?.token, userId: req.user?.id ?? null, sessionHash: auth?.session(req)?.token_hash || null, appVersion: appVersionOf(req.get('user-agent')), log });
+      const r = await registerDevice(db, relay, { platform: String(req.body?.platform || ''), token: req.body?.token, userId: req.user?.id ?? null, sessionHash: auth?.session(req)?.token_hash || null, appVersion: appVersionOf(req.get('user-agent')), buttons: drawsButtons(req.get('user-agent')), log });
       res.json(r);
     } catch (e) {
       if (!e.status) log.error(`native push token: ${e.message}`);

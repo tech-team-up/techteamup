@@ -4,7 +4,7 @@
 // and forwards. Runs as a Cloudflare Pages function (relay/push/README.md).
 //
 //   POST /v1/register   {app, platform: android|ios, token} -> 200 {pushKey}
-//   POST /v1/send       {pushKey, title, body, url, tag, badge?, data?} -> 202 {ok} | 410 {error: gone, reason}
+//   POST /v1/send       {pushKey, title, body, url, tag, badge?, data?, actions? + action_token?} -> 202 {ok} | 410 {error: gone, reason}
 //                       (forget the device) | 429 | 400 | 502/503 (try again later)
 //   POST /v1/unregister {pushKey} -> 200 {ok}
 //   GET  /healthz       -> 200 {ok, fcm, apns}
@@ -140,12 +140,27 @@ export function readMessage(b) {
         m.data[key] = val;
       }
     }
+    if (b.actions != null || b.action_token != null) Object.assign(m, readActions(b));
     return m;
   } catch (e) {
     return e.message;
   }
 }
-const RESERVED = new Set(['url', 'title', 'body', 'tag', 'badge', 'aps', 'from', 'message_type', 'collapse_key', 'notification', 'shell', 'actions', 'action_url']);
+
+/** The buttons for an alert, and the token the app hands back to its own server when one is pressed. */
+function readActions(b) {
+  if (!Array.isArray(b.actions) || b.actions.length < 1 || b.actions.length > 3) throw new Error('actions must be a list of 1 to 3 buttons');
+  if (typeof b.action_token !== 'string' || !/^[A-Za-z0-9_-]{32,64}$/.test(b.action_token)) throw new Error('action_token must be 32 to 64 letters, digits, - or _');
+  const actions = b.actions.map((a) => {
+    if (!a || typeof a !== 'object' || Object.keys(a).sort().join() !== 'id,title') throw new Error('each action is {id, title} and nothing else');
+    if (typeof a.id !== 'string' || !/^[a-z][a-z0-9_]{0,19}$/.test(a.id)) throw new Error('an action id is up to 20 small letters, digits or _');
+    if (typeof a.title !== 'string' || !a.title.trim() || a.title.length > 40 || [...a.title].some((c) => c < ' ' || c === '\u007f')) throw new Error('an action title is 1 to 40 characters on one line');
+    return { id: a.id, title: a.title };
+  });
+  if (new Set(actions.map((a) => a.id)).size !== actions.length) throw new Error('action ids must differ');
+  return { actions, action_token: b.action_token };
+}
+const RESERVED = new Set(['url', 'title', 'body', 'tag', 'badge', 'aps', 'from', 'message_type', 'collapse_key', 'notification', 'shell', 'actions', 'action_url', 'action_token']);
 
 // ---- what each platform receives -----------------------------------------------------------------
 /** FCM HTTP v1 message for an Android device (a notification the system draws; tap opens data.url). */
@@ -153,6 +168,12 @@ export function fcmMessage(token, m) {
   const data = { ...m.data };
   if (m.url) data.url = m.url;
   if (m.tag) data.tag = m.tag;
+  // With buttons, the app draws the notification itself: data only (a server asks for this only from an app that says it can).
+  if (m.actions) {
+    Object.assign(data, { shell: '1', title: m.title, body: m.body, actions: JSON.stringify(m.actions), action_token: m.action_token });
+    if (m.badge != null) data.badge = String(m.badge);
+    return { message: { token, data, android: { priority: 'HIGH', ttl: `${TTL_SECONDS}s`, ...(m.tag ? { collapse_key: m.tag } : {}) } } };
+  }
   return {
     message: {
       token,

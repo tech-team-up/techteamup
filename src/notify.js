@@ -11,6 +11,7 @@ import { readQuiet, isQuiet, isPhone, heldRefs, setHeld, summaryRefs, setSummary
 import { readPrefs } from './prefs.js';
 import { accountOwnerId, canSee, ownerIdOf, person, watchersOf } from './people.js';
 import { nativeDevices, sendToDevice } from './nativeapp.js';
+import { withButtons } from './alertactions.js';
 import { ownerIds, teamsOn } from './teams.js';
 
 // The one notification that tells someone what was held during their quiet hours (one per person:
@@ -353,7 +354,8 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
     return ok + (await pushNative(body, to));
   }
   // The same alert to every phone app the same rule picks (to: whose, and phones or not), through
-  // the push relay: title, body, the page it opens, its tag, and the badge (what still needs them).
+  // the push relay: title, body, the page it opens, its tag, the badge (what still needs them), and the alert's
+  // buttons on an app that can show them (alertactions.js).
   async function pushNative(body, to = () => true) {
     if (!nativeOn()) return 0;
     let b;
@@ -367,7 +369,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
     let ok = 0;
     for (const d of nativeDevices(db)) {
       if (!to(d)) continue;
-      if (!(await sendToDevice(db, relay, d, { ...msg, badge: visibleTags(open, idOf(d.user_id)).length }, log))) continue;
+      if (!(await sendToDevice(db, relay, d, withButtons(db, d, { ...msg, badge: visibleTags(open, idOf(d.user_id)).length }, b), log))) continue;
       log.log(`push delivered: ${msg.tag} -> ${d.device}`);
       ok++;
     }

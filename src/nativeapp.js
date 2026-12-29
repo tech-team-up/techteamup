@@ -145,15 +145,15 @@ export function createRelay({ url, fetchImpl = (...a) => fetch(...a), timeoutMs 
 }
 
 // The app handed over its device token (the bridge posts {platform, token, kind, app}).
-export async function registerDevice(db, relay, { platform, token, userId, sessionHash = null, appVersion = null, log = console, at = Date.now() }) {
+export async function registerDevice(db, relay, { platform, token, userId, sessionHash = null, appVersion = null, buttons = false, log = console, at = Date.now() }) {
   if (!PLATFORMS.includes(platform)) throw new NativeError(400, 'platform must be android or ios.');
   if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new NativeError(400, 'Not a device token.');
   if (userId == null) throw new NativeError(401, 'Sign in first.');
   const had = db.prepare('SELECT * FROM native_devices WHERE platform = ? AND token = ?').get(platform, token);
   if (had) {
-    db.prepare('UPDATE native_devices SET user_id = ?, session_hash = ?, app_version = COALESCE(?, app_version), last_seen_at = ? WHERE id = ?').run(userId, sessionHash, appVersion, at, had.id);
+    db.prepare('UPDATE native_devices SET user_id = ?, session_hash = ?, app_version = COALESCE(?, app_version), buttons = ?, last_seen_at = ? WHERE id = ?').run(userId, sessionHash, appVersion, buttons ? 1 : 0, at, had.id);
   } else {
-    db.prepare('INSERT INTO native_devices (platform, token, user_id, session_hash, app_version, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(platform, token, userId, sessionHash, appVersion, at, at);
+    db.prepare('INSERT INTO native_devices (platform, token, user_id, session_hash, app_version, buttons, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(platform, token, userId, sessionHash, appVersion, buttons ? 1 : 0, at, at);
   }
   const row = db.prepare('SELECT * FROM native_devices WHERE platform = ? AND token = ?').get(platform, token);
   if (!relay?.on) return { ok: true, push: false };

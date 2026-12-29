@@ -1,5 +1,6 @@
 import { brandInView } from './projectscope.js';
 import { notTest } from './testview.js';
+import { ALERT_ACTIONS_SCHEMA } from './alertactions.js';
 import { NATIVE_SCHEMA } from './nativeapp.js';
 import { checkIcon, checkColour } from './workspaces.js';
 import { fileType, findProject, setupProjects } from './projects.js';
@@ -647,6 +648,8 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   db.exec(CONNECTIONS_SCHEMA);
   // The phone apps' devices, for notifications through the push relay (nativeapp.js).
   db.exec(NATIVE_SCHEMA);
+  addColumn('native_devices', 'buttons', 'INTEGER NOT NULL DEFAULT 0'); // its app can show an alert's buttons
+  db.exec(ALERT_ACTIONS_SCHEMA); // the buttons on alerts already sent (alertactions.js)
   // delegate_task's own ids for a helper (sa-N-xxxxxxxx) and its delegation id (deleg_xxxxxxxx),
   // mapped to the helper's real session as its events arrive, so an attach by either id lands on
   // the real helper instead of making a second row that never resolves.
