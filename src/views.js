@@ -12,6 +12,7 @@ import { grantLabel, grantValue, SCOPES } from './grants.js';
 import { KIND_LABELS, STATUS_LABELS } from './db.js';
 import { isSnoozed, snoozeLabel, ukParts } from './snooze.js';
 import { delayChoices, holdAsked, isPaused, pauseLabel, pauseNote, ukWhen } from './pause.js';
+import { whyLine } from './whydate.js';
 import { cronRunState } from './cronsync.js';
 import { sameCall, shownCall, shownWords } from './stepsecrets.js';
 import { queuedParts, toThread } from './timeline.js';
@@ -121,7 +122,7 @@ export const setFileResolver = (fn) => (fileResolverOf = fn);
 // The resolver for people's words (messages, requests, answers): a host path there never makes a
 // file of its own (server.js resolveFile).
 const ppl = (resolve) => resolve?.people || resolve;
-const noRefs = (text) => refsToTitles(text, (ref) => taskTitle(ref));
+export const noRefs = (text) => refsToTitles(text, (ref) => taskTitle(ref));
 // Same for running text (messages, summaries); links are left as they are.
 const noRefsText = (text) => String(text ?? '').split(/(https?:\/\/[^\s<>"']+)/).map((part, i) => (i % 2 ? part : noRefs(part))).join('');
 
@@ -947,6 +948,9 @@ export function doneExceptLine(t) {
   return `Done except: ${t.done_except}${t.waiting_on ? ` (waiting on ${t.waiting_on}${since})` : since ? ` (waiting${since})` : ''}`;
 }
 
+// What fixes the date a task is held to or a job is booked for, in one line under it (whydate.js).
+const whyRow = (reason) => (reason ? `<span class="row-line up-why">${esc(noRefs(whyLine(reason)))}</span>` : '');
+
 export function taskRow(t, { pillShown = false, now = null, selected = '', q = '', place = null } = {}) {
   if (t.global_held_since) { now = null; place = null; }
   const line = t.global_held_since && !isPaused(t)
@@ -966,11 +970,12 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
       : t.summary
         ? `<span class="row-line">${esc(plainText(t.summary))}</span>`
         : '';
+  const why = isPaused(t) && !place && !now && !holdAsked(t) && !t.global_held_since ? whyRow(pauseNote(t).fixed_by) : '';
   const pos = place ? `<span class="line-pos${place.held ? ' held' : ''}" title="${esc(lineText(place))}">${place.position}</span>` : '';
   const est = place || t.global_held_since ? null : estimate(t);
   const prog = est ? progressRow(est, progressWhy(est)) : '';
   const a = `<a class="row${selected === t.ref ? ' sel' : ''}${now && !place ? ' is-live' : ''}${place ? ' is-queued' : ''}${unseen(t) ? ' unseen' : ''}" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
-  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked ? `<span class="pill s-waiting"><i></i>Picks up ${t.parked.next ? esc(shortDay(t.parked.next)) : 'by itself'}</span>` : pill(t.status)}`) : meta(t, q, prog)}</span>
+  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${why}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked ? `<span class="pill s-waiting"><i></i>Picks up ${t.parked.next ? esc(shortDay(t.parked.next)) : 'by itself'}</span>` : pill(t.status)}`) : meta(t, q, prog)}</span>
   ${pos || (now && !pillShown ? '<span class="live-dot" title="Working now"></span>' : '')}
 </a>`;
   return place ? `<div class="lrow">${a}<div class="line-ctl">${lineGo(`/t/${t.ref}/run-now`)}${lineMove(t.ref, place)}</div></div>` : a;
@@ -1194,7 +1199,7 @@ export function pauseForm(t, nowMs = Date.now()) {
     const n = pauseNote(t);
     const was = n.report || (n.step ? `Was: ${n.step}` : '');
     const stopping = !n.stopped_at && n.active ? '<span class="pause-sub">Stopping what was running…</span>' : '';
-    return `<form class="pause is-paused" method="post" action="${action}" data-ref="${esc(t.ref)}"><span class="pause-l">${I.clock}<span>${esc(pauseLabel(t, nowMs))}${t.paused_until ? '. It carries on by itself then.' : holdAsked(t) ? '.' : `. Nothing will start until you resume it${t.hold_check_at ? `; back to you ${ukWhen(t.hold_check_at, nowMs)}` : ''}.`}</span></span>${stopping}${was ? `<span class="pause-was" title="${esc(plainText(was))}">${esc(plainText(was).replace(/\s+/g, ' '))}</span>` : ''}<button class="btn primary" name="pause" value="off">${t.paused_until ? 'Resume now' : 'Resume'}</button></form>`;
+    return `<form class="pause is-paused" method="post" action="${action}" data-ref="${esc(t.ref)}"><span class="pause-l">${I.clock}<span>${esc(pauseLabel(t, nowMs))}${t.paused_until ? '. It carries on by itself then.' : holdAsked(t) ? '.' : `. Nothing will start until you resume it${t.hold_check_at ? `; back to you ${ukWhen(t.hold_check_at, nowMs)}` : ''}.`}</span></span>${n.fixed_by ? `<span class="pause-sub">${esc(noRefs(whyLine(n.fixed_by)))}</span>` : ''}${stopping}${was ? `<span class="pause-was" title="${esc(plainText(was))}">${esc(plainText(was).replace(/\s+/g, ' '))}</span>` : ''}<button class="btn primary" name="pause" value="off">${t.paused_until ? 'Resume now' : 'Resume'}</button></form>`;
   }
   const choices = delayChoices(nowMs).map((c) => `<button class="btn link" name="until" value="${esc(c.key)}">${esc(c.label)}</button>`).join('');
   return `<form class="pause" method="post" action="${action}" data-ref="${esc(t.ref)}"><input type="hidden" name="pause" value="on"><button class="btn link" name="until" value="">${I.clock}<span>Pause</span></button><details class="delay"><summary class="btn link"><span>Delay</span>${I.chevron}</summary><div class="delay-opts">${choices}<label class="delay-at"><span>Until</span><input type="datetime-local" name="at" aria-label="Delay until (${esc(appClock.label)} time)"></label><button class="btn secondary" name="until" value="at">Delay</button></div></details></form>`;
@@ -1292,7 +1297,7 @@ export function upcomingHtml(list, { active = [], nowMs = Date.now() } = {}) {
   const first = list[0].next;
   const hide = active.map((a) => a.slug);
   const taskUp = (t) =>
-    `<a class="row up-row up-task" href="/t/${esc(t.ref)}" data-task="${esc(t.ref)}"><span class="row-body"><span class="row-title">${esc(t.title)}</span><span class="row-line">${t.parked.line ? esc(String(t.parked.line).slice(0, 160)) : `Picks up by itself: ${esc(noRefs(t.parked.title))}`}</span><span class="row-meta">${wsMarks(t.tags, { hide })}${prioBadge(t)}</span></span>${timeTag(t.parked.next, { cls: 'up-t', short: true })}</a>`;
+    `<a class="row up-row up-task" href="/t/${esc(t.ref)}" data-task="${esc(t.ref)}"><span class="row-body"><span class="row-title">${esc(t.title)}</span><span class="row-line">${t.parked.line ? esc(String(t.parked.line).slice(0, 160)) : `Picks up by itself: ${esc(noRefs(t.parked.title))}`}</span>${whyRow(t.parked.why)}<span class="row-meta">${wsMarks(t.tags, { hide })}${prioBadge(t)}</span></span>${timeTag(t.parked.next, { cls: 'up-t', short: true })}</a>`;
   const row = (tt) => tt.task ? taskUp(tt.task) :
     `<a class="row up-row" href="${esc(routineHref(tt))}"><span class="row-body"><span class="row-title">${esc(noRefs(tt.name))}</span>${wsMarks(tt.tags, { hide }) || tt.per_run >= 0.005 || tt.agent_name ? `<span class="row-meta">${wsMarks(tt.tags, { hide })}${tt.agent_name ? `<span class="meta-t">${esc(tt.agent_name)}</span>` : ''}${tt.per_run >= 0.005 ? `<span class="meta-t used" title="Average of its recent runs, at API prices">about ${money(tt.per_run)} a run</span>` : ''}</span>` : ''}</span>${timeTag(tt.next, { cls: 'up-t', short: true })}</a>`;
   const next = list.filter((tt) => tt.next === first);

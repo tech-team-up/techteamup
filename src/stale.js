@@ -89,7 +89,8 @@ export function carriedBySchedule(db, taskId, now = Date.now()) {
 // it under Upcoming at that time, not under Working. Otherwise tasks a week old sit in the
 // Working list while each only waits for a dated job (a link going live, a switch on a set day).
 // Returns { next (ms), title (the soonest job's worker title), dated: [cron job ids that are dated
-// one-offs] } or null; soonest on TechTeamUp's own timetable: { next, line, repeat (its id), dated }. The task's own status stays Working: agents' rules are unchanged.
+// one-offs] } or null; soonest on TechTeamUp's own timetable: { next, line, why (what fixes
+// a one-off's date), repeat (its id), dated }. The task's own status stays Working: agents' rules are unchanged.
 export function parkedOn(db, taskId, nowMs = Date.now()) {
   if (goingOn(db, taskId).length || !carriedBySchedule(db, taskId, nowMs)) return null;
   const jobs = jobsAhead(db, taskId, nowMs);
@@ -104,7 +105,7 @@ export function parkedOn(db, taskId, nowMs = Date.now()) {
     .filter((r) => Number.isFinite(r.next));
   const dated = rows.filter((r) => isDatedSchedule(r.schedule)).map((r) => r.source_id);
   const soonest = rows.length ? rows.reduce((a, b) => (b.next < a.next ? b : a)) : null;
-  if (jobs.length && !(soonest?.next < jobs[0].next)) return { next: jobs[0].next, line: jobs[0].line, repeat: jobs[0].id, dated };
+  if (jobs.length && !(soonest?.next < jobs[0].next)) return { next: jobs[0].next, line: jobs[0].line, ...(jobs[0].why ? { why: jobs[0].why } : {}), repeat: jobs[0].id, dated };
   return soonest && { next: soonest.next, title: soonest.title, dated };
 }
 

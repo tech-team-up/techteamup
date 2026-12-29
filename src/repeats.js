@@ -15,6 +15,8 @@ import { isAdmin, mayUseAgent, ownerIdOf, person, visibleWorkspaces, workerOf } 
 import { isPaused, ukWhen } from './pause.js';
 import { ukParts, ukToMs } from './snooze.js';
 import { noteChange, startsIn, team, teamsOn } from './teams.js';
+import { names } from './names.js';
+import { reasonIn, whatFixes } from './whydate.js';
 
 export const EVERY = ['hour', 'day', 'weekday', 'week', 'month', 'once'];
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
@@ -43,13 +45,15 @@ export function setupRepeats(db) {
     last_at INTEGER,
     skipped TEXT NOT NULL DEFAULT '',
     held TEXT NOT NULL DEFAULT '',
+    fixed_by TEXT NOT NULL DEFAULT '', -- a one-off: what outside fixes its date (whydate.js)
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS repeats_task ON repeats(task_id, status);
   -- Tasks a turn started by the timetable made: nobody has asked for anything on them until a person writes there.
   CREATE TABLE IF NOT EXISTS repeat_tasks (task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE);
   CREATE INDEX IF NOT EXISTS repeats_user ON repeats(user_id);`);
-  if (!db.prepare('PRAGMA table_info(repeats)').all().some((c) => c.name === 'held')) db.exec("ALTER TABLE repeats ADD COLUMN held TEXT NOT NULL DEFAULT ''");
+  const has = new Set(db.prepare('PRAGMA table_info(repeats)').all().map((c) => c.name));
+  for (const c of ['held', 'fixed_by']) if (!has.has(c)) db.exec(`ALTER TABLE repeats ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
 }
 
 // --- When ------------------------------------------------------------------------------------------
@@ -166,7 +170,7 @@ export function jobsAhead(db, taskId, nowMs = Date.now()) {
   if (!timetables.has(db)) return [];
   return db.prepare("SELECT * FROM repeats WHERE task_id = ? AND status = 'on' AND COALESCE(due_at, next_at) > ? ORDER BY COALESCE(due_at, next_at), id").all(taskId, nowMs - LATE_MS).filter((r) => !r.skipped.startsWith(COULD_NOT)).map((r) => {
     const rule = JSON.parse(r.rule);
-    return { id: r.id, next: r.due_at ?? r.next_at, due: r.due_at != null, last: r.last_at || 0, once: rule.every === 'once', line: `${ruleWords(rule)}: ${r.what}` };
+    return { id: r.id, next: r.due_at ?? r.next_at, due: r.due_at != null, last: r.last_at || 0, once: rule.every === 'once', line: `${ruleWords(rule)}: ${r.what}`, why: r.fixed_by };
   });
 }
 // When a one-off last ran on the task: it carried the work until then.
@@ -183,7 +187,7 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
   const set = (id, o) => db.prepare(`UPDATE repeats SET ${Object.keys(o).map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...o, id });
 
   const view = (r) => ({
-    id: r.id, what: r.what, rule: rule(r), when: ruleWords(rule(r)), status: r.status, why: r.why, skipped: r.skipped,
+    id: r.id, what: r.what, rule: rule(r), when: ruleWords(rule(r)), status: r.status, why: r.why, skipped: r.skipped, fixed_by: r.fixed_by,
     next: r.status === 'on' ? r.next_at : null, next_words: r.status === 'on' && r.next_at ? ukWhen(r.next_at, now()) : '',
     due: r.status === 'on' && r.due_at != null, due_words: r.status === 'on' && r.due_at != null ? ukWhen(r.due_at, now()) : '', held: r.status === 'on' && r.due_at != null ? r.held : '', last_words: r.last_at ? ukWhen(r.last_at, now()) : '', user_id: r.user_id, who: label(r.user_id),
   });
@@ -195,7 +199,10 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
     if (!s) throw bad('Say what to do each time.');
     return s;
   };
-  function add(task, userId, { what, ...when }) {
+  // agent: an agent asked, so a date well ahead says what fixes it. A person's own change in the app doesn't.
+  const dateOf = (r) => (r.every === 'once' ? nextAfter(r, 0) : null);
+  function add(task, userId, { what: given, fixed_by, ...when }, { agent = false } = {}) {
+    const { text: what, reason } = agent ? reasonIn(given) : { text: given };
     const block = repeatBlock(db, task, userId);
     if (block) throw bad(`It can't repeat here: ${block.why}.`, 403);
     const text = words(what);
@@ -204,7 +211,8 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
     // Asked for twice (each turn reads the whole conversation again): there is still one of it.
     const same = db.prepare("SELECT * FROM repeats WHERE task_id = ? AND status = 'on' AND rule = ? AND what = ?").get(task.id, json, text);
     if (same) return view(same);
-    const id = db.prepare('INSERT INTO repeats (task_id, user_id, what, rule, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(task.id, userId ?? null, text, json, nextAfter(r, now()), now()).lastInsertRowid;
+    const why = agent && r.every === 'once' ? whatFixes(fixed_by || reason, dateOf(r), { nowMs: now(), none: 'Nothing was booked', field: 'what' }) : '';
+    const id = db.prepare('INSERT INTO repeats (task_id, user_id, what, rule, next_at, fixed_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(task.id, userId ?? null, text, json, nextAfter(r, now()), why, now()).lastInsertRowid;
     log.log?.(`repeating job ${id} on ${task.ref}: ${ruleWords(r)}`);
     changed(row(id));
     return view(row(id));
@@ -214,12 +222,22 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
     if (!r || r.task_id !== task.id || r.status === 'done') throw bad('That repeating job has gone.', 404);
     return r;
   };
-  function edit(task, userId, id, { what, ...when }) {
+  function edit(task, userId, id, { what: given, fixed_by, ...when }, { agent = false } = {}) {
     const r = mine(task, id);
+    const { text: what, reason } = agent ? reasonIn(given) : { text: given };
     const block = repeatBlock(db, task, userId);
     if (block) throw bad(`It can't be changed: ${block.why}.`, 403);
-    const next = when.every == null ? rule(r) : ruleOf(when, now());
-    set(r.id, { what: what == null ? r.what : words(what), rule: JSON.stringify(next), ...(when.every == null ? {} : { next_at: nextAfter(next, now()), due_at: null, held: '' }) });
+    // Only a new date, or only a new time: the rest of when stays as it was.
+    const was = rule(r);
+    if (when.every == null && Object.values(when).some((v) => v != null && v !== '')) when = { every: was.every, hours: was.n, days: was.days, day: was.day, time: was.time, date: was.date, ...when };
+    const next = when.every == null ? was : ruleOf(when, now());
+    const moved = JSON.stringify(next) !== r.rule;
+    // A new date needs its own reason; one that stays keeps the reason it has.
+    const said = fixed_by || reason;
+    let why = moved ? '' : r.fixed_by;
+    if (next.every === 'once' && agent && (said || when.every != null)) why = whatFixes(said || why, dateOf(next), { nowMs: now(), none: 'Nothing was changed', field: 'what' });
+    else if (next.every === 'once' && moved) why = `${label(userId) || names.owner} set this date`.replace(/^the /, 'The ');
+    set(r.id, { what: what == null ? r.what : words(what), rule: JSON.stringify(next), fixed_by: why, ...(when.every == null ? {} : { next_at: nextAfter(next, now()), due_at: null, held: '' }) });
     changed(r);
     return view(row(r.id));
   }
