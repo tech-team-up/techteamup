@@ -213,7 +213,7 @@
       if (!r || !r.id) return null;
       return shareStore().then(function (T) {
         return Promise.all((r.files || []).map(function (f) {
-          return fetch(window.Capacitor.convertFileSrc(f.path)).then(function (x) { return x.ok ? x.blob() : null; }).then(function (b) {
+          return fetch(window.Capacitor.convertFileSrc(f.path), { signal: AbortSignal.timeout(120000) }).then(function (x) { return x.ok ? x.blob() : null; }).then(function (b) {
             if (!b || b.size !== f.size) throw new Error('a shared file could not be read');
             return { name: f.name, type: f.type, size: f.size, blob: new File([b], f.name, { type: f.type }) };
           });
