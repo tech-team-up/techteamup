@@ -18,6 +18,7 @@
  *   onResume: () => {},                            // app came back to the foreground (after a system-browser sign-in)
  *   updates: { canPrompt, hasUnsent },             // the 'new version in the store' prompt (on by default; false = off):
  *                                                  // canPrompt() false while the app is busy, hasUnsent() true while work waits to send
+ *                                                  // words: { 'Later': 'Plus tard', ... } for an app in another language. {name} is the app
  * })
  *
  * Apps whose server is chosen in the app (app-shell runtimeOrigin, e.g. TechTeamUp): NativeBridge.serverChoice() is
@@ -32,6 +33,8 @@
   var cfg = {};
   var started = false;
 
+  /** This prompt's own words, in the app's language when it gives them */
+  function W(k) { var w = cfg.updates && cfg.updates.words; return ((w && w[k]) || k).replace('{name}', (cfg.updates && cfg.updates.name) || W.app || ''); }
   function platform() { return native ? cap.getPlatform() : 'web'; }
   function abs(url) { if (!url) return url; if (/^[a-z]+:/i.test(url)) return url; return (cfg.apiOrigin || '') + url; }
   function sameApp(u) {
@@ -278,12 +281,19 @@
     if (cfg.onNavigate) cfg.onNavigate(path, { replace: !!replace });
     else if (replace) location.replace(path); else location.assign(path);
   }
-  var lastOverlay = null;
+  // An overlay that ignores Back must not trap the person: the next press on it carries on with back. "The next press"
+  // means it stayed up since the last one. Pages open the same element again and again, so once it has gone from the
+  // screen it is forgotten, and opened again it closes on Back like the first time. (Looked at after the press, not in
+  // it: a panel may fade out first, and one that opens itself again as it closes still counts as ignoring Back.)
+  var OVERLAY = 'dialog[open], [aria-modal="true"]';
+  var lastOverlay = null, overlayWatch = null;
+  function forgetOverlay() { clearInterval(overlayWatch); overlayWatch = lastOverlay = null; }
   function closeOverlay() {
-    var o = first('dialog[open], [aria-modal="true"]');
-    if (!o) { lastOverlay = null; return false; }
-    if (o === lastOverlay) { lastOverlay = null; return false; } // it ignored the last press: carry on with back
+    var o = first(OVERLAY), ignored = !!o && o === lastOverlay;
+    forgetOverlay();
+    if (!o || ignored) return false;
     lastOverlay = o;
+    overlayWatch = setInterval(function () { if (!o.matches(OVERLAY) || !visible(o)) forgetOverlay(); }, 100);
     var t = o.contains(document.activeElement) ? document.activeElement : o;
     t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
     if (o.tagName === 'DIALOG' && o.open && o.close) o.close();
@@ -626,7 +636,7 @@
         up.wall.msg = make('div', 'font-size:16px;line-height:1.45;max-width:320px;margin-bottom:8px', 'This version no longer works. Everything you have saved is kept.');
         up.wall.msg.setAttribute('role', 'status');
         box.appendChild(up.wall.msg);
-        box.appendChild(button(f.how === 'restart' ? 'Restart' : 'Update', true, d, act));
+        box.appendChild(button(f.how === 'restart' ? W('Restart') : W('Update'), true, d, act));
         up.wall.root.appendChild(box);
       });
       return;
@@ -639,16 +649,16 @@
     if (up.bar && up.bar.kind === kind) { place(); return; }
     drop('bar');
     var dk = dark();
-    up.bar = host('region', 'App update', 'position:fixed;left:12px;right:12px;max-width:520px;margin:0 auto;z-index:9990;border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.28);background:' + (dk ? '#2a313c' : '#fff') + ';border:1px solid ' + (dk ? '#465061' : '#d9dee6'));
+    up.bar = host('region', W('App update'), 'position:fixed;left:12px;right:12px;max-width:520px;margin:0 auto;z-index:9990;border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.28);background:' + (dk ? '#2a313c' : '#fff') + ';border:1px solid ' + (dk ? '#465061' : '#d9dee6'));
     up.bar.kind = kind;
-    up.bar.text = kind === 'downloading' ? 'Downloading the update. Carry on as normal.' : kind === 'restart' ? 'The update is ready.' : 'A new version of ' + name + ' is out.';
+    up.bar.text = kind === 'downloading' ? W('Downloading the update. Carry on as normal.') : kind === 'restart' ? W('The update is ready.') : (W.app = name, W('A new version of {name} is out.'));
     var row = make('div', FONT + 'display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 4px;padding:8px 8px 8px 16px;color:' + (dk ? '#fff' : '#14181f'));
     up.bar.msg = make('div', 'flex:1 1 150px;font-size:15px;line-height:1.35;padding:6px 8px 6px 0', up.bar.text);
     up.bar.msg.setAttribute('role', 'status');
     row.appendChild(up.bar.msg);
     if (kind !== 'downloading') { // the two buttons stay together: on a narrow phone they go under the words as a pair
       var pair = make('div', 'display:flex;gap:4px;flex:none');
-      pair.appendChild(button('Later', false, dk, later)); pair.appendChild(button(kind === 'restart' ? 'Restart' : 'Update', true, dk, act));
+      pair.appendChild(button(W('Later'), false, dk, later)); pair.appendChild(button(kind === 'restart' ? W('Restart') : W('Update'), true, dk, act));
       row.appendChild(pair);
     }
     up.bar.root.appendChild(row);
