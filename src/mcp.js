@@ -1,6 +1,7 @@
 import { cutAt } from './limits.js';
 import { askAboutNew, lastWorkspace } from './whosees.js';
 import { DAYS, EVERY, madeUnattended, unattended } from './repeats.js';
+import { DATE_RULE, fixedByField } from './whydate.js';
 import { withTests } from './testview.js';
 import { WORKSPACE_ICONS, WORKSPACE_COLOURS } from './workspaces.js';
 import { FROM_MAX, MAX_WAIT_S, URGENT_OPTION, URGENT_QUESTION } from './urgent.js';
@@ -581,14 +582,15 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
   }, wrap('work_hold', async (a) => (a.hold === true ? tasks.holdOn({ until: a.until || null, note: a.note || '', by: 'assistant', letThrough: a.let_through || [] }) : a.hold === false ? tasks.holdOff({ via: 'assistant' }) : tasks.holdState())));
 
   server.registerTool('task_pause', {
-    description: `Pause or delay a task because ${names.owner} asked (on the task, or in any chat: "pause X", "hold X until Monday", "leave X till next week"). Everything going on for it stops now: its running turn is interrupted, its helpers, background processes and other workers are stopped, and its scheduled checks are paused; nothing starts on it again (no nudges, reviews or results turns) until ${names.owner} resumes it, sends a message on it, or the delay ends, when it carries on by itself from where it stopped. until = when a delay ends (ISO time with timezone, or "hour", "tomorrow", "monday" for 8am ${appClock.label}); leave it out to pause until resumed. note = ${names.owner}'s words. Use it for the WHOLE task only: when ${names.owner} wants just one part held (e.g. "don't send the email until Monday"), don't pause the task: stop that part now and carry on with the rest. Calling it from the task's own turn ends that turn straight after it answers. A pause with no until comes back to ${names.owner} at its hold check (review_at, else a week on, 8am ${appClock.label}) as a question: carry on, keep holding, or drop it; nothing runs on it meanwhile. Only ${names.owner} pauses: a task held up by someone outside (a reply, a confirmation, a payment) is Waiting with their name and dates, never a pause; "drop it" or "close it" is not a pause either (send it for review saying it was dropped).`,
+    description: `Pause or delay a task because ${names.owner} asked (on the task, or in any chat: "pause X", "hold X until Monday", "leave X till next week"). Everything going on for it stops now: its running turn is interrupted, its helpers, background processes and other workers are stopped, and its scheduled checks are paused; nothing starts on it again (no nudges, reviews or results turns) until ${names.owner} resumes it, sends a message on it, or the delay ends, when it carries on by itself from where it stopped. until = when a delay ends (ISO time with timezone, or "hour", "tomorrow", "monday" for 8am ${appClock.label}); leave it out to pause until resumed. ${DATE_RULE} Say it in fixed_by. note = ${names.owner}'s words. Use it for the WHOLE task only: when ${names.owner} wants just one part held (e.g. "don't send the email until Monday"), don't pause the task: stop that part now and carry on with the rest. Calling it from the task's own turn ends that turn straight after it answers. A pause with no until comes back to ${names.owner} at its hold check (review_at, else a week on, 8am ${appClock.label}) as a question: carry on, keep holding, or drop it; nothing runs on it meanwhile. Only ${names.owner} pauses: a task held up by someone outside (a reply, a confirmation, a payment) is Waiting with their name and dates, never a pause; "drop it" or "close it" is not a pause either (send it for review saying it was dropped).`,
     inputSchema: {
       ref: z.string(),
       until: z.string().optional().describe(`When a delay ends: ISO time with timezone (e.g. 2026-10-27T09:00:00+00:00), or "hour", "tomorrow" or "monday" (8am ${appClock.label}). Leave out to pause until resumed.`),
       note: z.string().optional().describe(`${names.owner}'s words asking for it. ${cutAt(PAUSE_NOTE_MAX)}`),
+      fixed_by: z.string().optional().describe(fixedByField('With until')),
       review_at: z.string().optional().describe(`With no until: when the hold comes back to ${names.owner} to decide, from the reason they gave (e.g. the date of the meeting they named), ISO time with timezone. Left out: a week from now, 8am ${appClock.label}.`),
     },
-  }, wrap('task_pause', (a) => tasks.pause(a.ref, { until: a.until || null, note: a.note || '', via: 'assistant', reviewAt: a.until ? null : a.review_at || null })));
+  }, wrap('task_pause', (a) => tasks.pause(a.ref, { until: a.until || null, note: a.note || '', via: 'assistant', fixedBy: a.fixed_by || '', reviewAt: a.until ? null : a.review_at || null })));
 
   server.registerTool('task_resume', {
     description: `Resume a paused or delayed task now because ${names.owner} asked: its work carries on from where it stopped. Its scheduled checks are turned back on. While all work is on hold (work_hold) this task is let through, so call it only for a task ${names.owner} named, never to bring work back in bulk (turning the hold off does that).`,
@@ -646,7 +648,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
 
   if (repeats) {
     server.registerTool('task_repeat', {
-      description: `Work of a task that is done again and again (every morning, every Monday, every 3 hours), or once at a later time, because its owner asked. TechTeamUp keeps the timetable and starts a turn on the task each time, with the task's own access and approvals; anything that needs a person's yes still asks for it each time. Only what the task's owner asked for. It starts on time beside a question they haven't answered and beside helpers on other work; when something does hold it up, the list says since when (due) and by what (held_up_by). ref alone lists what the task has. New: what, every, and when. Change: id with what is different. End it: id and stop true. In a run it works on that run's own task: for repeating work about something else, start a task for it. Then tell them in plain words when it will next run.`,
+      description: `Work of a task that is done again and again (every morning, every Monday, every 3 hours), or once at a later time, because its owner asked. TechTeamUp keeps the timetable and starts a turn on the task each time, with the task's own access and approvals; anything that needs a person's yes still asks for it each time. Only what the task's owner asked for. It starts on time beside a question they haven't answered and beside helpers on other work; when something does hold it up, the list says since when (due) and by what (held_up_by). ref alone lists what the task has. New: what, every, and when. For once: ${DATE_RULE} Say it in fixed_by. Change: id with what is different. End it: id and stop true. In a run it works on that run's own task: for repeating work about something else, start a task for it. Then tell them in plain words when it will next run.`,
       inputSchema: {
         ref: z.string().describe('The task'),
         what: z.string().optional().describe('What to do each time, in full, so it makes sense without the conversation (no length limit). Steps that are already written down, or that change often, are better kept in the task\'s brief or a file, with this naming where: every run then follows them as they stand'),
@@ -656,6 +658,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
         day: z.number().int().optional().describe('With month: the day of the month, 1 to 31 (a shorter month uses its last day)'),
         hours: z.number().int().optional().describe('With hour: every how many hours, 1 to 24'),
         date: z.string().optional().describe('With once: YYYY-MM-DD'),
+        fixed_by: z.string().optional().describe(fixedByField('With once')),
         id: z.number().int().optional().describe('One the task already has, to change or stop it'),
         stop: z.boolean().optional().describe('With id: true ends it'),
       },
@@ -663,7 +666,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
       const { ref, id, stop, ...what } = a;
-      const list = () => ({ ref, repeats: repeats.forTask(t.id).map((r) => ({ id: r.id, what: r.what, when: r.when, status: r.status, ...(r.why ? { why: r.why } : {}), ...(r.next_words ? { next: r.next_words } : {}), ...(r.due ? { due: r.due_words, ...(r.held ? { held_up_by: r.held } : {}) } : {}), ...(r.skipped ? { missed: r.skipped } : {}), ...(r.last_words ? { last: r.last_words } : {}) })) });
+      const list = () => ({ ref, repeats: repeats.forTask(t.id).map((r) => ({ id: r.id, what: r.what, when: r.when, status: r.status, ...(r.fixed_by ? { fixed_by: r.fixed_by } : {}), ...(r.why ? { why: r.why } : {}), ...(r.next_words ? { next: r.next_words } : {}), ...(r.due ? { due: r.due_words, ...(r.held ? { held_up_by: r.held } : {}) } : {}), ...(r.skipped ? { missed: r.skipped } : {}), ...(r.last_words ? { last: r.last_words } : {}) })) });
       if (id == null && what.what == null && what.every == null) return list();
       noToolRunOnTest(ref);
       const scope = extra?.scope;
@@ -676,8 +679,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       // A turn nobody is behind can end one, never start or change one: that takes its person's words.
       if (unattended(db, t.id)) throw limit('This turn was started by the timetable, so it can stop a repeating job but not set up or change one: say what you suggest in the result, and the person can ask for it. Nothing was done.');
       const who = scope ? scope.userId : ownerIdOf(db, t);
-      if (id == null) repeats.add(t, who, what);
-      else repeats.edit(t, who, id, what);
+      if (id == null) repeats.add(t, who, what, { agent: true });
+      else repeats.edit(t, who, id, what, { agent: true });
       return list();
     }));
   }

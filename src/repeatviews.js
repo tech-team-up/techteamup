@@ -1,6 +1,7 @@
 // The jobs that repeat on a task (repeats.js), at the top of its page: when each runs next, and for the
 // person whose access it uses, Run now, Change, Stop and Start again.
 import { appClock } from './clock.js';
+import { whyLine } from './whydate.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16m0 4v-4h-4"/></svg>';
@@ -27,15 +28,16 @@ function editor(ref, r, id) {
 
 // mine: this person's own task (the job runs with their access). mayStop: they answer for the task.
 // blocked: why this person can't start it again, or ''.
+// noRefs: puts a task's title where its ref is written.
 // id: set where one shows more than once on a page (the Routines page's tabs).
-export function repeatRows(task, list, { mine = false, mayStop = false, blocked = '', id = '' } = {}) {
+export function repeatRows(task, list, { mine = false, mayStop = false, blocked = '', id = '', noRefs = (s) => s } = {}) {
   return list.map((r) => {
     const on = r.status === 'on';
     const act = (name, words, cls = 'secondary') => `<form class="rep-act" method="post" action="/t/${esc(task.ref)}/repeat/${r.id}/${name}"><button class="btn ${cls}">${words}</button></form>`;
     const next = !on ? (/^stopped /.test(r.why) ? `S${r.why.slice(1)}` : r.why ? `Stopped: ${r.why}` : 'Stopped') : r.due ? `Due ${r.due_words}. ${r.held ? `Held up by ${r.held}, and starts as soon as it can` : 'Starting'}` : `${r.skipped && r.rule.every === 'once' ? 'Trying again' : 'Next'} ${r.next_words}${r.skipped ? `. ${r.skipped}` : ''}`;
     const acts = [on && mine ? act('now', 'Run now') : '', mine ? editor(task.ref, r, id) : '', on && mayStop ? act('stop', 'Stop', 'link') : '', !on && mine && !blocked ? act('start', 'Start again') : ''].join('');
     const meta = [r.who ? `Runs with ${r.who}'s access` : '', r.last_words ? `Last ran ${r.last_words}` : ''].filter(Boolean).join('. ');
-    return `<details class="repeat${on ? '' : ' off'}" id="repeat-${id}${r.id}"><summary>${ICON}<span class="rep-when-w"><b>${esc(r.when)}</b> <span class="rep-next">${esc(next)}</span></span>${CHEVRON}</summary>
+    return `<details class="repeat${on ? '' : ' off'}" id="repeat-${id}${r.id}"><summary>${ICON}<span class="rep-when-w"><b>${esc(r.when)}</b> <span class="rep-next">${esc(next)}</span>${on && r.fixed_by ? `<span class="rep-next">${esc(noRefs(whyLine(r.fixed_by)))}</span>` : ''}</span>${CHEVRON}</summary>
       <div class="rep-body"><p class="rep-what">${esc(r.what)}</p>${meta ? `<p class="know-meta">${esc(meta)}</p>` : ''}${acts ? `<div class="rep-acts">${acts}</div>` : ''}</div></details>`;
   }).join('');
 }

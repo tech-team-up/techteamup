@@ -455,6 +455,7 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 .row.is-queued { background: var(--sunken); }
 .row.is-queued .row-title { color: var(--ink-2); font-weight: 500; }
 .row-line.queued { color: var(--muted); }
+.row-line.up-why { color: var(--muted); -webkit-line-clamp: 3; }
 .rows.line-rows { border: 1.5px dashed var(--muted); }
 .line-h { margin-top: 22px; }
 .line-pos { flex: none; display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px; border: 2px dashed var(--ink-2); border-radius: 999px; color: var(--ink-2); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }

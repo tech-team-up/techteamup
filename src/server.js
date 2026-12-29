@@ -1123,7 +1123,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // Whose held messages (Send later) a page shows: the person looking.
   const holder = () => (viewer() ? { id: viewerId(), account: accountOwnerId(db) } : null);
   // Jobs that repeat on the tasks this person sees, at their next run.
-  const upcomingRepeats = (active) => (repeats?.upcoming() || []).map((r) => ({ r, t: getTaskById(db, r.task_id) })).filter(({ t }) => t && !t.deleted_at && !t.test && canSee(db, viewer(), t) && active.every((g) => t.tags?.some((x) => x.id === g.id))).map(({ r, t }) => ({ task: { ...t, parked: { next: r.next, line: `${r.when}: ${r.what}` } }, name: t.title, next: r.next, repeat: r.id }));
+  const upcomingRepeats = (active) => (repeats?.upcoming() || []).map((r) => ({ r, t: getTaskById(db, r.task_id) })).filter(({ t }) => t && !t.deleted_at && !t.test && canSee(db, viewer(), t) && active.every((g) => t.tags?.some((x) => x.id === g.id))).map(({ r, t }) => ({ task: { ...t, parked: { next: r.next, line: `${r.when}: ${r.what}`, why: r.fixed_by } }, name: t.title, next: r.next, repeat: r.id }));
   // The period on Runs and limits (Today / 7 days), remembered so live refreshes keep it.
   const periodOf = (p) => (p === '7d' ? '7d' : 'today');
   const periodFrom = (req) => periodOf(String(req.query.period || cookieOf(req, cookieName(PERIOD_COOKIE)) || ''));
@@ -1451,7 +1451,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       const brand = order.get(slug) || { i: 1e9, key: '', name: 'No workspace', slug: '' };
       let g = groups.find((x) => x.brand.slug === brand.slug);
       if (!g) groups.push((g = { brand, types: [] }));
-      (g.jobs ||= []).push({ task: t, on: r.status === 'on', html: (id) => repeatRows(t, [r], { ...repeatRights(t), id }) });
+      (g.jobs ||= []).push({ task: t, on: r.status === 'on', html: (id) => repeatRows(t, [r], { ...repeatRights(t), id, noRefs: v.noRefs }) });
     }
     groups.sort((a, b) => a.brand.i - b.brand.i);
     page(res, { title: 'Routines', page: 'wide', active: 'routines', place: placeSlug(active), chips: true, filter: { active, base: '/routines' }, wide: v.routinesPage({ head: placeHeadOf(active, 'routines'), groups, tags: tagsFor(), active, status: String(req.query.status || '') }) });
@@ -2474,7 +2474,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // Jobs that repeat on a task (repeats.js). They act with its owner's access, so only its owner starts,
   // runs or changes one; whoever may answer for the task can stop one.
   const repeatRights = (task) => ({ mine: !viewer() || ownerIdOf(db, task) === viewerId(), mayStop: !viewer() || isAdmin(viewer()) || ownerIdOf(db, task) === viewerId(), blocked: repeatBlock(db, task, viewer() ? viewerId() : null)?.why || '' });
-  const repeatsHtml = (task) => (repeats?.on ? repeatRows(task, repeats.forTask(task.id), repeatRights(task)) : '');
+  const repeatsHtml = (task) => (repeats?.on ? repeatRows(task, repeats.forTask(task.id), { ...repeatRights(task), noRefs: v.noRefs }) : '');
   // (What to do has no length limit, so its form takes as much as an agent's call does.)
   app.post('/t/:ref/repeat/:id/:act', express.urlencoded({ extended: false, limit: '2mb' }), express.json({ limit: '2mb' }), (req, res, next) => {
     const { ref, id, act } = req.params;
