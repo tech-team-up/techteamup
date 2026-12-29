@@ -56,15 +56,15 @@ export function outageOf(message) {
 // a few seconds) are no error at all; a longer one is logged once when it passes graceMs, once more
 // if it passes longMs, and its end once as a plain log line. The error log groups these by outageOf.
 // graceMs may be a function of when the outage began (a restart known beforehand gets longer).
-// An error that is part of an outage already logged is marked, so whoever catches it adds no second entry
-// (isOutageReported). isUnreachable alone can't say that: one kind of call timing out while the agent
-// answers the rest looks the same and never becomes an outage here, so it is the caller's to report.
-export const isOutageReported = (e) => !!e?.outageReported;
+// An error carries the outage it is part of (e.outage: one object per outage, its `reported` turning true
+// once it is logged), so whoever catches it adds no second entry (isOutageReported). isUnreachable alone
+// can't say that: one kind of call timing out while the agent answers the rest looks the same and never becomes an outage here, so it is the caller's to report.
+export const isOutageReported = (e) => !!e?.outage?.reported;
 export function createOutage({ name = 'The agent', log = console, graceMs = 60_000, longMs = LONG_OUTAGE_MS, now = Date.now } = {}) {
   let since = null;
   let lastOk = 0;
   let last = null;
-  let reported = false;
+  let current = null;
   let reportedLong = false;
   const secs = () => Math.round((now() - since) / 1000);
   const grace = () => (typeof graceMs === 'function' ? graceMs(since) : graceMs);
@@ -73,24 +73,25 @@ export function createOutage({ name = 'The agent', log = console, graceMs = 60_0
       const from = Math.max(startedAt, lastOk);
       since = since == null ? from : Math.min(since, from);
       last = err;
+      current ??= { reported: false };
       const long = now() - since >= longMs;
-      if (long ? !reportedLong : !reported && now() - since >= grace()) {
-        reported = true;
+      if (long ? !reportedLong : !current.reported && now() - since >= grace()) {
+        current.reported = true;
         reportedLong = long;
         log.error(`${name} ${long ? 'still unreachable after' : 'unreachable for'} ${secs()}s (last error: ${err?.message || err})`);
       }
-      if (reported && err && typeof err === 'object') err.outageReported = true;
+      if (err && typeof err === 'object') err.outage = current;
     },
     up() {
       lastOk = now();
       if (since == null) return;
-      if (reported) log.log(`${name} reachable again after ${secs()}s`);
+      if (current?.reported) log.log(`${name} reachable again after ${secs()}s`);
       since = null;
       last = null;
-      reported = false;
+      current = null;
       reportedLong = false;
     },
-    state: () => ({ down: since != null, since, reported, last: last?.message || null }),
+    state: () => ({ down: since != null, since, reported: !!current?.reported, last: last?.message || null }),
   };
 }
 
