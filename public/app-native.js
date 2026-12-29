@@ -29,6 +29,37 @@
   }
   function isHome() { var p = location.pathname; return p === '/' || FIRST.test(p); }
 
+  // How many steps back the screen before this one is, 0 when there is none to go to. The web view's own list of this
+  // server's pages says so (an older web view has no list: back goes to the task list, as it always did). Passed over:
+  // the shell's 'No connection' page, and a second load of the page on screen. A sign-in or signed-out page ends the
+  // search, since what is behind it belongs to an earlier sign-in.
+  function stepsBack() {
+    var nav = window.navigation;
+    var at = nav && nav.currentEntry && nav.entries ? nav.currentEntry.index : -1;
+    if (at < 1) return 0;
+    var all = nav.entries();
+    for (var i = at - 1; i >= 0; i--) {
+      var u;
+      try { u = new URL(all[i].url); } catch { return 0; }
+      if (u.origin !== location.origin || FIRST.test(u.pathname)) return 0;
+      if (u.pathname === '/offline.html') continue;
+      if (u.pathname + u.search === location.pathname + location.search && !all[i].sameDocument) continue;
+      return at - i;
+    }
+    return 0;
+  }
+  function shown(sel) { return Array.prototype.some.call(document.querySelectorAll(sel), function (el) { return el.getClientRects().length; }); }
+  // The bridge goes back one step itself (canGoBackInApp). More than one, past a page nobody should land on, is done here,
+  // and only where the bridge would: nothing open over the page and no back arrow of its own.
+  function onBack() {
+    if (foldCard()) return true;
+    if (isHome() || shown('dialog[open], [aria-modal="true"], a.back')) return false;
+    var n = stepsBack();
+    if (n < 2) return false;
+    history.go(-n);
+    return true;
+  }
+
   // Open a path the way a tap on a link in the page would: the page's own handlers (a task opening beside
   // the list, a page opening inside a running call) get it first, otherwise it loads.
   function open(path, opts) {
@@ -51,7 +82,8 @@
     backSelector: 'a.back',
     home: '/',
     isHome: isHome,
-    onBack: foldCard,
+    onBack: onBack,
+    canGoBackInApp: function () { return stepsBack() === 1; },
     // the 'new version of the app' bar waits while a task card is folded out or a call is on
     updates: { blockSelector: '[data-task-root].drawer-open, .callbar, .call-frame' },
     onResume: function () { paint(); syncTray(); },
