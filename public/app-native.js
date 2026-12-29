@@ -6,6 +6,7 @@
  * - Back, notification taps and links: the shared bridge, told how TechTeamUp moves between screens.
  * - Notifications: the device token goes to POST /api/native/push-token; "Turn on notifications" asks the
  *   phone instead of the browser; notifications for things handled elsewhere leave the tray.
+ * - Android's share menu: what was shared to the app opens on the Share page, as the home screen version does.
  * - The status bar and the strip behind the clock take the colour of the top of the page, in both themes.
  * - The sign-in page names the server; Change beside it, and "Change server" in the Account menu, open the app's server chooser.
  */
@@ -86,7 +87,7 @@
     canGoBackInApp: function () { return stepsBack() === 1; },
     // the 'new version of the app' bar waits while a task card is folded out or a call is on
     updates: { blockSelector: '[data-task-root].drawer-open, .callbar, .call-frame' },
-    onResume: function () { paint(); syncTray(); },
+    onResume: function () { paint(); syncTray(); takeShare(); },
   });
 
   /* ---------- the strip behind the clock and the status bar ---------- */
@@ -188,6 +189,44 @@
       .then(function () { syncing = false; });
   }
 
+  /* ---------- Android's share menu ---------- */
+  // The app keeps what another app shared (its words, and its own copies of the files) until a signed-in page takes it,
+  // so a share made signed out, or before a server is chosen, waits. It is then kept the way the home screen version keeps
+  // one (shareout.js), the app's copies go, and the Share page opens on it.
+  var here = (document.currentScript && document.currentScript.src) || '';
+  var taking = false;
+  function shareStore() {
+    if (window.TTUShare) return Promise.resolve(window.TTUShare);
+    return new Promise(function (ok, no) {
+      var s = document.createElement('script');
+      s.src = here.replace(/app-native\.js/, 'shareout.js');
+      s.onload = function () { ok(window.TTUShare); };
+      s.onerror = function () { no(new Error('shareout.js did not load')); };
+      document.head.appendChild(s);
+    });
+  }
+  function takeShare() {
+    var S = P.ShellShare;
+    if (!S || taking || window.top !== window || FIRST.test(location.pathname)) return;
+    taking = true;
+    S.pending().then(function (r) {
+      if (!r || !r.id) return null;
+      return shareStore().then(function (T) {
+        return Promise.all((r.files || []).map(function (f) {
+          return fetch(window.Capacitor.convertFileSrc(f.path)).then(function (x) { return x.ok ? x.blob() : null; }).then(function (b) {
+            if (!b || b.size !== f.size) throw new Error('a shared file could not be read');
+            return { name: f.name, type: f.type, size: f.size, blob: new File([b], f.name, { type: f.type }) };
+          });
+        })).then(function (files) {
+          // A file's own name given as the share's title is not words to send.
+          var title = files.some(function (f) { return f.name === String(r.title || '').trim(); }) ? '' : r.title;
+          var rec = { id: T.newId(), at: Date.now(), text: T.words(title, r.text, ''), files: files };
+          return T.put(rec).then(function () { return S.done({ id: r.id }); }).then(function () { open('/share?k=' + encodeURIComponent(rec.id)); });
+        });
+      });
+    }).catch(function (e) { console.error('[app-native] share', e); }).then(function () { taking = false; });
+  }
+
   /* ---------- Change server ---------- */
   function changeServer() {
     var els = document.querySelectorAll('[data-change-server]');
@@ -207,6 +246,7 @@
     paint();
     pushButtons();
     syncTray();
+    takeShare();
     changeServer();
     // Pages change in place (a task opening, a dialog, the theme): repaint after each change settles.
     new MutationObserver(paintSoon).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'open', 'hidden', 'style'] });
