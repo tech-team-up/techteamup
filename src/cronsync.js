@@ -16,9 +16,10 @@ const OLD_TAIL = 5;
 
 // What the app keeps of each scheduled job of the agent, read again at every sync.
 // job_state (scheduled, paused, completed), job_repeat_times (1 = a one-off on a cron line) and
-// job_timezone (the clock its schedule keeps) are read by the process maps (processes.js).
-const JOB_COLS = ['job_name', 'schedule', 'enabled', 'last_run_at', 'last_status', 'last_error', 'next_run_at', 'job_state', 'job_repeat_times', 'job_timezone', 'job_paused_reason'];
-const jobFields = (j) => [j.name ?? null, j.schedule_display || j.schedule?.display || null, j.enabled ? 1 : 0, j.last_run_at ?? null, j.last_status ?? null, j.last_error ?? null, j.next_run_at ?? null, j.state ?? null, Number.isInteger(j.repeat?.times) ? j.repeat.times : null, j.timezone || null, j.paused_reason || null];
+// job_timezone (the clock its schedule keeps) are read by the process maps (processes.js). job_model is
+// the model the job itself is set to, if any (strong.js).
+const JOB_COLS = ['job_name', 'schedule', 'enabled', 'last_run_at', 'last_status', 'last_error', 'next_run_at', 'job_state', 'job_repeat_times', 'job_timezone', 'job_paused_reason', 'job_model'];
+const jobFields = (j) => [j.name ?? null, j.schedule_display || j.schedule?.display || null, j.enabled ? 1 : 0, j.last_run_at ?? null, j.last_status ?? null, j.last_error ?? null, j.next_run_at ?? null, j.state ?? null, Number.isInteger(j.repeat?.times) ? j.repeat.times : null, j.timezone || null, j.paused_reason || null, j.model || null];
 function updateJob(db, j) {
   db.prepare(`UPDATE task_types SET ${JOB_COLS.map((c) => `${c} = ?`).join(', ')} WHERE cron_job_id = ?`).run(...jobFields(j), j.id);
 }

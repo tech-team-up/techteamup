@@ -490,6 +490,13 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   db.exec('CREATE TABLE IF NOT EXISTS rule_lines (hash TEXT PRIMARY KEY, text TEXT NOT NULL) WITHOUT ROWID');
   // How important the task is when run slots are limited: high, normal or low (slots.js).
   addColumn('tasks', 'priority', "TEXT NOT NULL DEFAULT 'normal'");
+  // Work for the stronger model (strong.js): strong = its turns run on it; strong_go = marked during a
+  // turn, so the next one starts as that ends; strong_miss = the model that answered the last turn
+  // instead, when the stronger one was not available. On a run: it was asked to run on it.
+  addColumn('tasks', 'strong', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('tasks', 'strong_go', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('tasks', 'strong_miss', "TEXT NOT NULL DEFAULT ''");
+  addColumn('task_runs', 'strong', 'INTEGER NOT NULL DEFAULT 0');
   // With an action: the wider approval the assistant offers for repeat asks of it (grants.js):
   // 'task' or 'today', shown as one more button; empty = the usual one-off approval.
   addColumn('tasks', 'grant_offer', "TEXT NOT NULL DEFAULT ''");

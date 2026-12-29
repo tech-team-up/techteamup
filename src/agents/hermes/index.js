@@ -5,9 +5,11 @@
 //   encrypted in the database). AGENT_URL, AGENT_KEY in the env file (or HERMES_API_URL and
 //   HERMES_API_KEY, the names earlier installs used) are read once into it at start-up.
 // Also in the env file:
+//   STRONG_MODEL, STRONG_PROVIDER  the model for work that matters most (src/strong.js; unset = none)
 //   LABEL_MODEL, LABEL_PROVIDER  the model that words steps (default claude-sonnet-5-6, anthropic)
 //   LABEL_SSH_KEY (+ LABEL_SSH_HOST or FILES_SSH_HOST)  optional: word steps through a lean
 //                         one-shot command on the agent's host instead of a full agent turn (./labels.js)
+import { readStrong } from '../../strong.js';
 import os from 'node:os';
 import { createHermes } from './client.js';
 import { copyAddresses, createCopies } from './copies.js';
@@ -96,7 +98,7 @@ export function createHermesAgent({ env = process.env, fetchImpl, log, labelComp
   const labels = labelComplete !== undefined
     ? labelComplete
     : s.labelHost ? sshLabelComplete({ host: s.labelHost, key: s.labelKey, model: s.labelModel, provider: s.labelProvider }) : null;
-  const make = (url, key) => createHermes({ url, key, labelModel: s.labelModel, labelProvider: s.labelProvider, labelComplete: labels, ...(fetchImpl ? { fetchImpl } : {}), ...(log ? { log } : {}), ...timing });
+  const make = (url, key) => createHermes({ url, key, labelModel: s.labelModel, labelProvider: s.labelProvider, labelComplete: labels, strongModel: readStrong(env), ...(fetchImpl ? { fetchImpl } : {}), ...(log ? { log } : {}), ...timing });
   const c = createCopies({ url: s.url, key: s.key, copies: settings?.copies, make, db, ...(log ? { log } : {}) });
   return {
     id: 'hermes',
