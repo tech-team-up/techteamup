@@ -228,3 +228,32 @@ test("a background review refused by an outage already reported adds no error of
   assert.equal(await tasks.review('SC-1'), 'busy');
   assert.match(errors[1], /^review SC-1: .* -> 400/);
 });
+
+test("a background review refused in an outage's first minute waits for the outage's own entry; a start that keeps failing alone is reported", { timeout: 8000 }, async (t) => {
+  const errors = [];
+  const log = { log() {}, error: (m) => errors.push(m) };
+  const db = openDb(':memory:');
+  importSeed(db, seed);
+  let down = false;
+  let no = null;
+  const api = fakeApi({ down: () => down, as: '502', reject: () => no });
+  const adapter = createHermes({ url: 'http://hermes.test', key: 'k', fetchImpl: api.fetchImpl, log, outageGraceMs: 60_000, ...FAST });
+  const tasks = createTaskService({ db, adapter, log, pollMs: 5 });
+  t.after(() => tasks.stop());
+  await tasks.create({ brand: 'SC', title: 'Review me', brief: 'b', start: false });
+  await until(() => !db.prepare("SELECT session_pending FROM tasks WHERE ref = 'SC-1'").get().session_pending, 4000);
+  // Waiting past its give-up date: a review is due.
+  db.prepare("UPDATE tasks SET status = 'waiting', waiting_on = 'Acme', check_at = ?, give_up_at = ? WHERE ref = 'SC-1'").run(Date.now() - 120_000, Date.now() - 60_000);
+  // 14 Dec 2026: refused 28 s into an outage that got its own entry at 64 s.
+  down = true;
+  assert.equal(await tasks.review('SC-1'), 'busy');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(await tasks.review('SC-1'), 'busy', 'the same outage, asked again');
+  assert.deepEqual(errors, []);
+  // Everything else answers (the outage is over, never reported) and the start is refused again.
+  adapter.outage.up();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(await tasks.review('SC-1'), 'busy');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^review SC-1: .* -> 502/);
+});

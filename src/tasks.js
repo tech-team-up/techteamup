@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { HOLD_VIA, endHold, holdExempt, holdInstructions, holdUntil, migrateUsageHold, saveHold, workHold } from './workhold.js';
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleepFor } from 'node:timers/promises';
-import { APP_AUTHOR, isOutageReported, isSessionGone, isUnreachable } from './agents/shared.js';
+import { APP_AUTHOR, isSessionGone, isUnreachable } from './agents/shared.js';
 import { addTags, brandTag, cleanTagName, defaultBrand, findBrand, findTag, genericName, getMeta, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, setMeta, STATUS_LABELS, taskOptions } from './db.js';
 import { isSnoozed, snoozeEnd, SNOOZABLE } from './snooze.js';
 import { HOLD_KEEP, HOLD_OPTIONS, asksToPause, holdAsked, holdCheckAt, isPaused, parseUntil, pauseLabel, pauseNote, ukWhen } from './pause.js';
@@ -1830,6 +1830,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     return all.length ? `\n\nWorkers on ${task.ref} as the app reads them now (${appClock.label} times):\n${all.join('\n')}` : '';
   }
 
+  // The agent outage that last refused a review (e.outage), until a review starts.
+  let refusedIn = null;
   // Eligibility is checked again inside the task lock: an owner message or a worker's results
   // take priority. Starting a review never flips Waiting/Needs you to Working or clears a question.
   function review(ref) {
@@ -1861,11 +1863,18 @@ Keep the existing status while checking; do not flip it to Working merely becaus
 
 If the answer/question is unchanged, preserve it and any open multi-question set; update summary/check_at only, with notify=false. Do not ask ${names.owner} the same question again, send reminders, or add a cron for this review. New transitions to Needs you or Done alert normally. Never send an email or make a purchase solely because a review woke you. If permission or access is missing, say precisely what is needed. Finish necessary authorised follow-through if the blocking condition is gone. Your final reply is the short evidence-based review conclusion and is kept in this task's own conversation; don't also post it with task_note.${workerLines(fresh)}`;
       try {
-        return await startRun(fresh, 'review', text);
+        const started = await startRun(fresh, 'review', text);
+        refusedIn = null;
+        return started;
       } catch (e) {
         if (e.paused) return null;
         if (e.status === 429) return 'busy';
-        if (!isOutageReported(e)) log.error(`review ${ref}: ${e.message}`);
+        // An outage has its own entry once it passes its grace, and a shorter one is no error. A start
+        // refused again in a later outage, the one before having ended unreported, is one that keeps
+        // failing while the agent answers the rest: nobody else reports that.
+        const again = refusedIn && !refusedIn.reported && refusedIn !== e.outage;
+        if (!e.outage || (again && !e.outage.reported)) log.error(`review ${ref}: ${e.message}`);
+        refusedIn = e.outage || null;
         return 'busy'; // infrastructure failure: don't spam or rewrite every task as an owner question
       }
     }) : Promise.resolve(null);
