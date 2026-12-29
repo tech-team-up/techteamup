@@ -21,7 +21,7 @@ import { names, refsToTitles } from './names.js';
 import { hideInStep } from './stepsecrets.js';
 import { queuedParts, readableResult, readResult, runInput, steerText, FAULT_CARRY_ON } from './timeline.js';
 
-import { attentionOf, cronJobState, isCutOff, MISSED, missedOneShot, span, workerLine } from './workers.js';
+import { attentionOf, cronJobState, DELIVERY_GRACE_MS, isCutOff, MISSED, missedOneShot, span, workerLine } from './workers.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, NOT_PROCESSED, PART_RAN, runFailure } from './ratelimit.js';
 import { createSlots, isRoutineKey, priorityOf as taskPriority, PRIORITIES, PRIORITY_LABELS } from './slots.js';
 import { nameList, recordedTag } from './lookup.js';
@@ -788,8 +788,31 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // them as things the owner said (they would fill the owner's memory with "the owner stated...").
   const appWritten = (kind) => !['start', 'message'].includes(kind);
 
+  // The workers that ended with no turn told of it: since the last turn started (it may never have looked),
+  // or since the task began. A helper's results reach the session as a message of their own, so a helper
+  // counts only once they are overdue; one the agent ended itself (manual) it knows about.
+  const endedUntold = (taskId, since, at = now()) =>
+    db.prepare(`SELECT * FROM workers WHERE task_id = ? AND status IN ('finished', 'failed') AND manual = 0 AND ended_at >= ? AND ended_at > ?
+      AND (kind != 'hermes_subagent' OR ended_at < ?) ORDER BY n`).all(taskId, since, at - 24 * 3600_000, at - DELIVERY_GRACE_MS);
+  const endedAs = (task, w) => `${task.ref}/${w.n} "${w.title}" ${isCutOff(w) ? 'was cut off' : w.status === 'failed' ? 'failed' : 'finished'}`;
+  const endedLine = (task, w) => `${endedAs(task, w)}${w.note ? ` (${String(w.note).replace(/\s+/g, ' ').slice(0, 200)})` : ''}`;
+  // What a turn is told of them, whatever started it, beside its own words: a message or a routine's note
+  // takes the place of a wake waiting in line, and any turn that runs counts as having dealt with every
+  // ending before it (workers.js pending), so without this nobody ever hears of them. Endings the turn's
+  // own words already name are left out.
+  function endedNote(task, kind, input) {
+    if (kind === 'pause') return '';
+    const last = db.prepare("SELECT MAX(created_at) AS at FROM task_runs WHERE task_id = ? AND kind != 'pause'").get(task.id)?.at || 0;
+    const words = typeof input === 'string' ? input : '';
+    const list = endedUntold(task.id, last).filter((w) => !words.includes(endedAs(task, w)));
+    if (!list.length) return '';
+    const one = list.length === 1;
+    const it = one ? 'it' : 'them';
+    return `Work you started on ${task.ref} has ended since your last turn began: ${list.map((w) => `${endedLine(task, w)} at ${ukWhen(w.ended_at)}`).join('; ')}. This needs doing, not only knowing: no other turn will be started for ${it}. Unless you have already dealt with ${it}, read what ${one ? 'it' : 'they'} produced in this turn, as well as doing what the message above asks, and carry on with the task from there. Never say ${one ? 'it is' : 'they are'} still going.`;
+  }
+
   // The app's own turn for a task while it waits for Hermes: the owner's message (it goes instead,
-  // and the session holds whatever the turn was for) or a pause ends that wait.
+  // with what helpers left in the session and the endings in its note, endedNote) or a pause ends that wait.
   const waitingTurns = new Map();
   const waitingTurnKind = new Map();
   // What waits in the queue gives way too (startQueued looks at the queue again): notes waiting for a slot
@@ -960,7 +983,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         // The model is part of the request: a start sent again under the same key names the same one.
         const strong = again ? !!again.strong : onStrongModel(db, getTaskById(db, task.id));
         ranStrong = strong;
-        const note = again ? again.note || '' : noteText([forWhom, extra, strong && nowTask.strong_miss ? missedNote(nowTask.strong_miss) : '', turn.note]);
+        const note = again ? again.note || '' : noteText([forWhom, extra, strong && nowTask.strong_miss ? missedNote(nowTask.strong_miss) : '', endedNote(nowTask, kind, words), turn.note]);
         const writer = again ? again.author ?? null : (member && !appWritten(kind) && author !== APP_AUTHOR && memoryPlace(db, member.id, task.id)) || author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
         if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(strong ? { strong } : {}), ...(runKey ? {} : { instructions, note }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
         noteWriter(sessionId, writer);
@@ -1772,12 +1795,16 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       // Helpers or other workers still going: the task really is Working, and it gets a turn when they end.
       if (status === 'completed' && task.status === 'working') {
         const going = await workerGoing(taskId);
+        const began = db.prepare('SELECT created_at FROM task_runs WHERE run_id = ?').get(runId)?.created_at;
+        const missed = began ? endedUntold(taskId, began) : [];
         // A repeating job's run that left no word of what it did: its next run would carry the task, and
         // nobody would hear of this one.
         if (kind === 'repeat' && !going && scheduledContinuation(taskId) && saidNothing(runId, task)) {
           await startRun(task, 'nudge', `[TechTeamUp] Your run of a repeating job on ${task.ref} ended without a word on the task about what it found or did. Send the task for review with that now (task_update), or, if other work on it is still to finish, put it in the summary. Don't do the job again.`, { follows: true });
         } else if (kind !== 'nudge' && !going && !scheduledContinuation(taskId)) {
           await startRun(task, 'nudge', `[TechTeamUp] Your last turn on ${task.ref} ended with the task still marked Working and nothing running. Set the correct status now with task_update (needs_you with needs, also for a finished stage that needs ${names.owner}'s go-ahead for the next; waiting; or review with next_step "nothing", result and purpose once the whole request is finished), or carry on if there is more to do.`, { follows: true });
+        } else if (kind !== 'nudge' && !going && missed.length) {
+          await startRun(task, 'nudge', `[TechTeamUp] Your last turn on ${task.ref} ended with the task still marked Working, and work you had going ended during it: ${missed.map((w) => endedLine(task, w)).join('; ')}. The job booked ahead doesn't cover that. If that turn already dealt with it, change nothing and end this one. If not, read what it produced now, carry on with the task from there, then set the right status with task_update.`, { follows: true });
         } else if (going && kind !== 'estimate') {
           // Work still going (helpers, workers) but no word from the agent on how long: ask it once.
           await askEstimate(task);
@@ -1926,7 +1953,14 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       try {
         if (await startQueued(task)) return true; // the owner's waiting message goes first; the results are in the session for it
         if (isHidden(task)) return false; // startRun gives it no turn: not a wake-up, so real tasks keep their share of them
-        await startRun(task, info.kind === 'results' || info.kind === 'early' ? 'results' : 'worker', resumeText(task, info));
+        const runId = await startRun(task, info.kind === 'results' || info.kind === 'early' ? 'results' : 'worker', resumeText(task, info));
+        // The owner's message or a routine's note took its place in the line. Endings go with that turn
+        // (endedNote); a look, a check's first run or a held review is raised again once it has ended.
+        if (!runId) {
+          for (const w of info.kind === 'attention' ? info.attention : []) db.prepare('UPDATE workers SET alerted = ?, alerted_at = ? WHERE id = ?').run(w.alerted ?? null, w.alerted_at ?? null, w.id);
+          for (const w of info.kind === 'checked' ? info.held : []) db.prepare('UPDATE workers SET first_run_at = NULL WHERE id = ?').run(w.id);
+          return false;
+        }
         if (info.kind === 'review_held') db.prepare('UPDATE workers SET review_held_at = NULL WHERE task_id = ?').run(taskId);
         return true;
       } catch (e) {
@@ -1974,7 +2008,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const n = delivered.length;
       return `[TechTeamUp] Results from background helpers you started on ${task.ref} came back (${n === 1 ? 'the delegation results message' : `${n} delegation results messages`} just above). ${next}${still}${live}`;
     }
-    const list = ended.map((w) => `${task.ref}/${w.n} "${w.title}" ${isCutOff(w) ? 'was cut off' : w.status === 'failed' ? 'failed' : 'finished'}${w.note ? ` (${String(w.note).replace(/\s+/g, ' ').slice(0, 200)})` : ''}`).join('; ');
+    const list = ended.map((w) => endedLine(task, w)).join('; ');
     return `[TechTeamUp] ${ended.length === 1 ? 'A worker' : 'Workers'} on ${task.ref} ended${runningNow.length ? '' : ' and nothing else is running for it'}: ${list}. ${next}${still}${live}`;
   }
 
