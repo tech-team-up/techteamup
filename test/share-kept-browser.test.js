@@ -77,7 +77,8 @@ async function rig(t) {
   };
   const kept = (p) => p.evaluate(() => new Promise((r) => { const q = indexedDB.open('ttu-share'); q.onsuccess = () => { const g = q.result.transaction('shares').objectStore('shares').count(); g.onsuccess = () => r(g.result); }; }));
   const got = (to) => ctx.adapter.runs.some((r) => r.sessionId === ctx.db.prepare('SELECT session_id FROM tasks WHERE ref = ?').get(to).session_id && JSON.stringify(r.input).includes('gate code is 4471'));
-  return { ...ctx, base, ref, other, said, open, kept, got };
+  const signInEnds = () => c.clearCookies();
+  return { ...ctx, base, ref, other, said, open, kept, got, signInEnds };
 }
 
 test('with no Background Sync it goes when the app is next open, and the page never says it can be closed', { timeout: 120_000 }, async (t) => {
@@ -135,6 +136,8 @@ test('two people on one phone: a kept share waits for its own sender, and nothin
   const x = await rig(t);
   await addPerson(x.db, { email: 'sam@example.test', name: 'Sam', role: 'admin', password: PW });
   const sam = x.db.prepare("SELECT id FROM users WHERE email = 'sam@example.test'").get().id;
+  // The owner's sign-in ran out before the share could go: ended before any page opens, or that page would send it as theirs.
+  await x.signInEnds();
   const p = await x.open('/login');
   const signIn = async (email) => {
     await p.goto(`${x.base}/login`);
@@ -144,7 +147,6 @@ test('two people on one phone: a kept share waits for its own sender, and nothin
     await p.waitForURL(`${x.base}/`);
   };
   const cached = () => p.evaluate(() => caches.open('ttu-pages-v1').then((c) => c.match('/share')).then((r) => (r ? r.text() : '')).then((h) => /data-me="([^"]*)"/.exec(h)?.[1] || ''));
-  await p.context().clearCookies(); // the owner's sign-in ran out before the share could go
   await signIn('sam@example.test');
   await until(async () => (await cached()) === String(sam), 10_000, "the kept Share page is Sam's");
   await p.goto(`${x.base}/`);
