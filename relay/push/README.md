@@ -25,7 +25,7 @@ All requests are `POST` with a JSON body; answers are JSON.
 | Call | Body | Answer |
 | --- | --- | --- |
 | `/v1/register` | `{"app": "com.techteamup.app", "platform": "android" or "ios", "token": "<device token>"}` | `200 {"pushKey"}`. The same token always gets the same pushKey. |
-| `/v1/send` | `{"pushKey", "title", "body", "url", "tag", "badge"?, "data"?}` | `202 {"ok": true}` sent; `410 {"error": "gone", "reason"}` the device is gone, delete it; `429` over a limit (`Retry-After`); `400` a bad request or a pushKey this relay didn't issue; `502`/`503` Firebase or Apple couldn't be reached or refused, try again later. |
+| `/v1/send` | `{"pushKey", "title", "body", "url", "tag", "badge"?, "data"?, "actions"?, "action_token"?}` | `202 {"ok": true}` sent; `410 {"error": "gone", "reason"}` the device is gone, delete it; `429` over a limit (`Retry-After`); `400` a bad request or a pushKey this relay didn't issue; `502`/`503` Firebase or Apple couldn't be reached or refused, try again later. |
 | `/v1/unregister` | `{"pushKey"}` | `200 {"ok": true}` (nothing is stored, so this only checks the pushKey). |
 | `GET /healthz` | | `200 {"ok": true, "fcm", "apns", "apps"}` |
 
@@ -36,6 +36,10 @@ All requests are `POST` with a JSON body; answers are JSON.
   tag is shortened).
 - `badge`: the number on the app icon (iPhone; a count on Android launchers that show one).
 - `data`: up to ten extra text values for the app.
+- `actions` and `action_token` (Android, always together): up to three buttons, `[{"id": "snooze", "title":
+  "Snooze until tomorrow"}]`, and a random token your server made for this one alert (32 to 64 characters
+  of `A-Z a-z 0-9 - _`). Send them only to an app whose user agent says `AppShellPush/3` or later: an
+  older one shows nothing. iPhones get the alert without buttons.
 
 ### What the phone receives
 
@@ -45,6 +49,11 @@ the phone is offline, and data `{url, tag, ...data}`.
 
 iPhone (APNs, topic = the app id): `aps.alert {title, body}`, `sound: default`, `thread-id` and the
 collapse id set to `tag`, `badge`, plus `url`, `tag` and `data` beside `aps`.
+
+With `actions`, Android gets a data-only message (`shell`, `title`, `body`, `url`, `tag`, `badge`,
+`actions`, `action_token`) and the app draws the notification. A pressed button posts the token to the
+server the app is signed in to, with the app's own sign-in. The token has to be worthless without that
+sign-in, since the relay and Google both carry it.
 
 ## Running your own
 
