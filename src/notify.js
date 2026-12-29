@@ -677,10 +677,12 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
     async testAlert(userId) {
       const id = idOf(userId);
       const prefs = readPrefs(db, id);
-      const out = { push: 0, telegram: null, email: null };
+      const out = { push: 0, tried: 0, telegram: null, email: null };
       if (pushOn()) {
         const body = JSON.stringify({ title: 'Test alert', body: 'Your alerts from TechTeamUp reach this device.', url: '/settings', tag: `msg-test-${Date.now().toString(36)}`, actions: [], open: openTagsNow() });
         const mine = deviceOf(id);
+        // How many it should reach, so the page can say when one was missed.
+        out.tried = [...(enabled ? db.prepare('SELECT * FROM push_subs').all() : []), ...(nativeOn() ? nativeDevices(db) : [])].filter(mine).length;
         out.push = await pushBody(body, JSON.parse(body).tag, mine);
       }
       const chat = chatOf(id, prefs);

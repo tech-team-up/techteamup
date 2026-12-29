@@ -15,6 +15,9 @@
  *   home: '/',                                     // path (or function) of the app's first screen: back from a top screen
  *   isHome: () => boolean,                         //   goes there, and back from it puts the app away like any Android app
  *   onBack: () => false,                           // optional: return true when the app handled the back press itself
+ *   onPush: (state) => {},                         // what became of this phone's registration, at every start and after
+ *                                                  // enablePush(): { ok: true, answer: <the server's JSON> } or
+ *                                                  // { ok: false, at: 'phone' | 'server' | 'network', error }
  *   onResume: () => {},                            // app came back to the foreground (after a system-browser sign-in)
  *   updates: { canPrompt, hasUnsent },             // the 'new version in the store' prompt (on by default; false = off):
  *                                                  // canPrompt() false while the app is busy, hasUnsent() true while work waits to send
@@ -161,12 +164,24 @@
 
   /* ---------- notifications ---------- */
   var pushToken = null;
+  function pushState(s) { try { if (cfg.onPush) cfg.onPush(s); } catch (e) { console.error('[native-bridge] onPush', e); } }
+  function pushFailed(e) {
+    console.error('[native-bridge] push registration', e);
+    pushState({ ok: false, at: 'phone', error: String((e && (e.error || e.message)) || e || '').slice(0, 200) });
+  }
   function sendToken(kind, token) {
     if (!cfg.pushRegisterUrl || !token) return Promise.resolve();
     return headers().then(function (h) {
       return fetch(abs(cfg.pushRegisterUrl), { method: 'POST', credentials: 'include', headers: h,
         body: JSON.stringify({ platform: platform(), token: token, kind: kind, app: cfg.app || '' }) });
-    }).catch(function (e) { console.error('[native-bridge] push token', e); });
+    }).then(function (r) {
+      if (!cfg.onPush || kind !== 'alert') return null;
+      if (!r.ok) { pushState({ ok: false, at: 'server', error: String(r.status) }); return null; }
+      return r.json().catch(function () { return null; }).then(function (j) { pushState({ ok: true, answer: j }); });
+    }).catch(function (e) {
+      console.error('[native-bridge] push token', e);
+      if (kind === 'alert') pushState({ ok: false, at: 'network', error: String((e && e.message) || e).slice(0, 200) });
+    });
   }
   function enablePush() {
     if (!native || !P.PushNotifications) return Promise.resolve('unsupported');
@@ -174,7 +189,7 @@
       return s.receive === 'prompt' || s.receive === 'prompt-with-rationale' ? P.PushNotifications.requestPermissions() : s;
     }).then(function (s) {
       if (s.receive !== 'granted') return s.receive;
-      return P.PushNotifications.register().then(function () { return 'granted'; });
+      return P.PushNotifications.register().catch(pushFailed).then(function () { return 'granted'; });
     });
   }
   function installPush() {
@@ -185,13 +200,13 @@
       report(P.PushNotifications.createChannel({ id: 'alerts', name: cfg.channelName || 'Notifications', description: cfg.channelDescription || '', importance: 4, visibility: 1, vibration: true }));
     }
     listen(P.PushNotifications, 'registration', function (t) { pushToken = t.value; sendToken('alert', t.value); });
-    listen(P.PushNotifications, 'registrationError', function (e) { console.error('[native-bridge] push registration', e); });
+    listen(P.PushNotifications, 'registrationError', pushFailed);
     listen(P.PushNotifications, 'pushNotificationActionPerformed', function (a) {
       var d = (a && a.notification && a.notification.data) || {};
       if (d.url) navigate(d.url);
     });
     // Already granted earlier: register silently on every start so a changed token reaches the server.
-    P.PushNotifications.checkPermissions().then(function (s) { if (s.receive === 'granted') P.PushNotifications.register(); });
+    P.PushNotifications.checkPermissions().then(function (s) { if (s.receive === 'granted') return P.PushNotifications.register().catch(pushFailed); }).catch(function (e) { console.error('[native-bridge] push permission', e); });
   }
 
   /* ---------- native event listeners that survive the page start ---------- */

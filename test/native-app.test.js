@@ -231,3 +231,38 @@ test('PUSH_RELAY_URL=off: nothing goes to any relay', async () => {
   await n.alert(TASK);
   assert.equal(calls.length, 0);
 });
+
+test('a phone the relay has not taken is never shown as on, and the test alert says it was missed', async (t) => {
+  let up = false;
+  const fetchImpl = async (url) => {
+    if (!up) throw new Error('relay down');
+    return new URL(url).pathname === '/v1/register' ? { status: 200, json: async () => ({ pushKey: 'k1' }) } : { status: 202, json: async () => ({ ok: true }) };
+  };
+  const relay = createRelay({ url: 'https://relay.example.test', fetchImpl, log: quiet });
+  const ctx = setup();
+  t.after(() => ctx.tasks.stop());
+  await setOwner(ctx.db, 'owner@example.test', PW);
+  const auth = createAuth({ db: ctx.db, log: quiet, delayMs: 1 });
+  const notifier = createNotifier({ db: ctx.db, tasks: ctx.tasks, log: quiet, relay });
+  const server = await new Promise((r) => { const s = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, auth, notifier, mcpToken: 'mcp-test', urgentToken: 'u', log: quiet, relay }).listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const form = (path, body, cookie) => fetch(base + path, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: base, 'User-Agent': APP_UA, ...(cookie ? { Cookie: cookie } : {}) }, body: new URLSearchParams(body) });
+  const cookie = (await form('/login', { email: 'owner@example.test', password: PW, next: '/' })).headers.get('set-cookie').split(';')[0];
+  const hand = async () => (await fetch(`${base}/api/native/push-token`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, 'User-Agent': APP_UA, Cookie: cookie }, body: JSON.stringify({ platform: 'ios', token: 'b'.repeat(64), kind: 'alert', app: 'techteamup' }) })).json();
+  const settings = async () => (await fetch(`${base}/settings`, { headers: { 'User-Agent': APP_UA, Cookie: cookie } })).text();
+  const testAlert = async () => decodeURIComponent((await form('/settings/test-alert', { start: '08:00', end: '18:00', days: '1' }, cookie)).headers.get('location'));
+
+  assert.match(await testAlert(), /no device has app notifications on/);
+  assert.deepEqual(await hand(), { ok: true, push: false, reason: 'relay' });
+  let page = await settings();
+  assert.match(page, /App notifications are not on for any of your devices yet\. They are not working yet for <b>iOS app<\/b>/);
+  assert.match(await testAlert(), /Test alert did not reach 1 device \(the server's log says why\)/);
+
+  up = true;
+  assert.deepEqual(await hand(), { ok: true, push: true });
+  page = await settings();
+  assert.match(page, /App notifications are on for <b>iOS app<\/b>\./);
+  assert.doesNotMatch(page, /not working yet/);
+  assert.match(await testAlert(), /Test alert sent to 1 device/);
+});
