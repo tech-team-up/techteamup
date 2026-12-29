@@ -93,10 +93,39 @@ async function otherSite(url) {
 // The copy the library draws has no scrolling, so everything is moved in it to where it is on screen: the contents of a
 // scrolled part shift by its scroll, and what stays put while the page scrolls (a bottom menu, a header that is fixed
 // or sticky, a banner) is placed where the person sees it. The marks are read by placeInCopy and removed by undo().
-// wholePage: the picture is the whole page, not the window, so the page itself isn't shifted.
-let marks = new Map();
+// wholePage: the picture is of the page, not the window, so the page itself isn't shifted: true for all of it, or the
+// part drawn ({ top, height } from the top of the page), so the rest can be left out.
+let marks = new Map(), left = { hidden: new Set(), empty: new Set() };
+// What the copy needs, in page order. Each part copied is restyled one by one, so on a page of hundreds of rows copying
+// them all held it still for half a minute, though only the window (or the part asked for) is drawn. A part wholly outside it is copied
+// as an empty box of its own size, so nothing on screen moves. Parts the browser isn't drawing at all (display: none,
+// the inside of a closed <details>) take no space and are left out; a hidden <source> or <track> still feeds the media around it.
+const BOX = /^(block|flow-root|flex|grid|list-item)$/;
+function onScreen(part) {
+  const x = part ? -scrollX : 0, top = part ? part.top - scrollY : 0, bottom = top + (part ? part.height : innerHeight);
+  const root = document.body, near = 80, seen = new Set([root]), all = [root], hidden = new Set(), empty = new Set();
+  for (const n of root.querySelectorAll('*')) {
+    const r = n.getBoundingClientRect(); // a little past each edge, for shadows
+    if (r.bottom < top - near || r.top > bottom + near || r.right < x - near || r.left > x + innerWidth + near || !n.getClientRects().length) continue;
+    for (let p = n; p && !seen.has(p); p = p.parentElement) seen.add(p);
+  }
+  const walk = (parent, whole) => {
+    const by = getComputedStyle(parent).alignItems, shut = parent.tagName === 'DETAILS' && !parent.open && parent.querySelector(':scope > summary');
+    for (const n of parent.children) {
+      const s = getComputedStyle(n), show = seen.has(n);
+      if ((s.display === 'none' && n instanceof HTMLElement && !/^(SOURCE|TRACK|STYLE)$/.test(n.tagName)) || (shut && n !== shut)) { hidden.add(n); continue; }
+      all.push(n);
+      // emptied only where that can't move what is beside it: words in a line and parts lined up by their text are copied
+      // whole, and a box split between two text columns is looked into
+      const box = !/baseline/.test(by + s.alignSelf) && (BOX.test(s.display) || (s.display === 'table-cell' && !seen.has(parent))), pieces = n.getClientRects().length;
+      if (box && !show && !whole && pieces === 1) empty.add(n); else walk(n, whole || (!show && !/^(contents|table)/.test(s.display) && !(box && pieces > 1)));
+    }
+  };
+  walk(root, false);
+  return { all, hidden, empty };
+}
 function markPlaces(wholePage = false) {
-  const root = document.body, all = [root, ...root.querySelectorAll('*')], moves = new Map(), lifts = new Map(), scrolled = [], panes = [], stuck = [], held = [], fixed = [];
+  const root = document.body, only = wholePage === true ? null : onScreen(wholePage || null), all = only ? only.all : [root, ...root.querySelectorAll('*')], empty = only ? only.empty : new Set(), moves = new Map(), lifts = new Map(), scrolled = [], panes = [], stuck = [], held = [], fixed = [];
   const styles = new Map(), css = (n) => styles.get(n) || styles.set(n, getComputedStyle(n)).get(n);
   const move = (n, dx, dy) => { const m = moves.get(n) || [0, 0]; moves.set(n, [m[0] + dx, m[1] + dy]); };
   // a parent that makes its own frame: what is fixed inside it goes by that parent, not by the window
@@ -109,6 +138,7 @@ function markPlaces(wholePage = false) {
     // a pane whose scrollbar takes no room (phones) would get a desktop one in the copy
     if (n !== root && (n.scrollHeight > n.clientHeight || n.scrollWidth > n.clientWidth) && /auto|scroll/.test(css(n).overflow) && n.offsetWidth - n.clientWidth - n.clientLeft * 2 < 2) panes.push(n);
     if (!x && !y) continue;
+    if (empty.has(n)) continue;
     scrolled.push(n);
     for (const c of n.children) if (css(c).position !== 'fixed' || frames(n)) move(c, -x, -y);
   }
@@ -152,36 +182,51 @@ function markPlaces(wholePage = false) {
   }
   for (const [n, z] of beside) lifts.set(n, z + top);
   // the library fixes every block's height, so a last child's bottom margin no longer passes through its parent and
-  // everything below would move up: the parent carries it instead
-  const gaps = new Map(), flows = (n) => /^(block|flex|grid|table|list-item)$/.test(css(n).display) && !/absolute|fixed/.test(css(n).position) && css(n).float === 'none';
-  for (const n of all.slice(1).reverse()) {
-    const s = css(n); if (!/^(block|list-item)$/.test(s.display) || !flows(n) || parseFloat(s.paddingBottom) || parseFloat(s.borderBottomWidth)) continue;
-    let last = n.lastElementChild; while (last && (css(last).display === 'none' || /absolute|fixed/.test(css(last).position))) last = last.previousElementSibling;
-    if (!last || !flows(last)) continue;
-    const gap = gaps.get(last) ?? (parseFloat(css(last).marginBottom) || 0), own = parseFloat(s.marginBottom) || 0;
-    if (gap > 0 && gap > own && Math.abs(last.getBoundingClientRect().bottom - n.getBoundingClientRect().bottom) < 0.6) gaps.set(n, own < 0 ? own + gap : gap);
-  }
+  // everything below would move up: the parent carries it instead. An empty box carries its first child's top one too.
+  const flows = (n) => /^(block|flex|grid|table|list-item)$/.test(css(n).display) && !/absolute|fixed/.test(css(n).position) && css(n).float === 'none';
+  const passed = { Top: new Map(), Bottom: new Map() };
+  const margin = (n, side) => {
+    if (passed[side].has(n)) return passed[side].get(n);
+    const s = css(n), own = parseFloat(s[`margin${side}`]) || 0, next = side === 'Top' ? 'nextElementSibling' : 'previousElementSibling';
+    let out = own;
+    if (/^(block|list-item)$/.test(s.display) && flows(n) && !parseFloat(s[`padding${side}`]) && !parseFloat(s[`border${side}Width`])) {
+      let end = side === 'Top' ? n.firstElementChild : n.lastElementChild; while (end && (css(end).display === 'none' || /absolute|fixed/.test(css(end).position))) end = end[next];
+      if (end && flows(end) && Math.abs(end.getBoundingClientRect()[side.toLowerCase()] - n.getBoundingClientRect()[side.toLowerCase()]) < 0.6) {
+        const gap = margin(end, side);
+        if (gap > 0 && gap > own) out = own < 0 ? own + gap : gap;
+      }
+    }
+    passed[side].set(n, out);
+    return out;
+  };
   const mark = (n, k, v) => { const m = marks.get(n) || {}; m[`data-shot-${k}`] = String(v); marks.set(n, m); };
-  const mine = marks = new Map();
+  const mine = marks = new Map(), gone = left = { hidden: only ? only.hidden : new Set(), empty };
   for (const n of [...scrolled, ...panes]) mark(n, 'scroll', '');
   for (const n of stuck) mark(n, 'stuck', '');
   for (const [n, p] of pins) mark(n, 'pin', p.join());
   for (const [n, z] of lifts) mark(n, 'lift', z);
-  for (const [n, gap] of gaps) mark(n, 'gap', gap);
+  for (const n of all.slice(1)) { const m = margin(n, 'Bottom'); if (m !== (parseFloat(css(n).marginBottom) || 0)) mark(n, 'gap', m); }
+  // the hint in an empty field would take the colour of typed words: the copy sets that on the field itself
+  for (const n of all) if (/^(INPUT|TEXTAREA)$/.test(n.tagName) && n.placeholder && !n.value && !empty.has(n)) { const h = getComputedStyle(n, '::placeholder'); mark(n, 'hint', h.opacity < 1 ? `color-mix(in srgb, ${h.color} ${h.opacity * 100}%, transparent)` : h.color); }
+  for (const n of empty) mark(n, 'box', [css(n).width, css(n).height, `${margin(n, 'Top')}px`].join());
   for (const [n, m] of moves) if (m[0] || m[1]) {
     const was = css(n).translate, [tx, ty = '0px'] = was && was !== 'none' ? was.split(' ') : ['0px'];
     mark(n, 'move', /^[-\d.]+(px|%)$/.test(tx) && /^[-\d.]+(px|%)$/.test(ty) ? `calc(${tx} + ${m[0]}px) calc(${ty} + ${m[1]}px)` : `${m[0]}px ${m[1]}px`);
   }
   for (const n of marks.keys()) keepMarks(n);
-  return () => { for (const [n, m] of mine) for (const k in m) n.removeAttribute(k); if (marks === mine) marks = new Map(); };
+  return () => { for (const [n, m] of mine) for (const k in m) n.removeAttribute(k); if (marks === mine) marks = new Map(); if (left === gone) left = { hidden: new Set(), empty: new Set() }; };
 }
-// the marks are put on again just before a part is copied: a page that refreshes itself meanwhile takes them off
-function keepMarks(n) { const m = marks.get(n); if (m) for (const k in m) if (n.getAttribute(k) !== m[k]) n.setAttribute(k, m[k]); return true; }
+// Asked of every part just before it is copied: false leaves it out. The marks are put on again here, because a page
+// that refreshes itself meanwhile takes them off.
+function keepMarks(n) { if (left.hidden.has(n) || (n.parentNode && left.empty.has(n.parentNode.host || n.parentNode))) return false; const m = marks.get(n); if (m) for (const k in m) if (n.getAttribute(k) !== m[k]) n.setAttribute(k, m[k]); return true; }
 function placeInCopy(n) {
   if (!n.getAttribute || !n.style) return;
   const set = (o) => { for (const k in o) n.style.setProperty(k, o[k], 'important'); };
   if (n.hasAttribute('data-shot-scroll')) set({ overflow: 'hidden' });
   if (n.hasAttribute('data-shot-stuck')) set({ position: 'relative', inset: 'auto' });
+  const hint = n.getAttribute('data-shot-hint'); if (hint) set({ '-webkit-text-fill-color': hint });
+  const box = n.getAttribute('data-shot-box');
+  if (box) { const [w, h, top] = box.split(','); set({ width: w, height: h, 'min-width': w, 'min-height': h, flex: 'none', 'break-inside': 'avoid', 'margin-top': top }); }
   const pin = n.getAttribute('data-shot-pin'), lift = n.getAttribute('data-shot-lift'), move = n.getAttribute('data-shot-move'), gap = n.getAttribute('data-shot-gap');
   if (pin) { const [x, y, w, h] = pin.split(','); set({ inset: 'auto', left: `${x}px`, top: `${y}px`, width: w, height: h }); }
   if (lift) { set({ 'z-index': lift }); if (/^(static)?$/.test(n.style.position)) set({ position: 'relative' }); }
@@ -193,17 +238,7 @@ function placeInCopy(n) {
 async function capture() {
   const { domToJpeg } = await import(cfg.lib);
   const w = innerWidth, h = innerHeight, scale = Math.min(1, 1400 / w) * Math.min(2, devicePixelRatio || 1);
-  const all = [document.body, ...document.body.querySelectorAll('*')];
-  // Parts the browser isn't drawing at all (the other tabs' lists, closed menus) take no space, so leaving them out
-  // can't change the picture. Copying them anyway could hold the page still for most of a minute on a phone: the
-  // library restyles every element it copies and re-reads its pictures, though it keeps only the visible part.
-  // Only page elements: a hidden <source> or <track> still feeds the media around it.
-  const unseen = new Set();
-  for (const n of all) {
-    if (n === document.body || !(n instanceof HTMLElement) || /^(SOURCE|TRACK|STYLE)$/.test(n.tagName)) continue;
-    if (getComputedStyle(n).display === 'none') unseen.add(n);
-  }
-  const opts = { width: w, height: h, scale, backgroundColor: pageBackground(), filter: (n) => keepMarks(n) && !unseen.has(n) && !(n.hasAttribute && n.hasAttribute(EX)), onCloneEachNode: placeInCopy, style: { margin: getComputedStyle(document.body).margin }, fetchFn: otherSite, timeout: 15000 };
+  const opts = { width: w, height: h, scale, backgroundColor: pageBackground(), filter: (n) => keepMarks(n) && !(n.hasAttribute && n.hasAttribute(EX)), onCloneEachNode: placeInCopy, style: { margin: getComputedStyle(document.body).margin }, fetchFn: otherSite, timeout: 15000 };
   const undo = markPlaces();
   try {
     let url = await domToJpeg(document.body, { ...opts, quality: 0.82 });
