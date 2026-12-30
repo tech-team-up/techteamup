@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { selfEnded } from '../contract.js';
 import { readCapped } from '../../outbound.js';
 import { APP_AUTHOR, RETRY_MAX_MS, UNREACHABLE_STATUS, abortableSleep, causeOf, createOutage, createRunGate, isSessionGone, isUnreachable } from '../shared.js';
 
@@ -43,6 +44,24 @@ export function fullHistory(messages) {
 // the request or the account, and a full disk needs somebody: waiting puts neither right.
 const OWN_FAULT = /^⚠️ (?:Something went wrong and I couldn't finish this reply\.\s+Use \/retry\b|(?:No reply: )?the turn was stopped because session storage was busy\b|Session storage was temporarily unavailable\b(?!.*check available disk space))/;
 const withFault = (r, status) => (status === 'failed' && [r.error, r.last_error, r.output].some((t) => OWN_FAULT.test(String(t || '').trim())) ? { ...r, agentFault: true } : r);
+
+// A turn Hermes ended itself comes back cancelled, just like one somebody stopped. Its exit reason tells
+// them apart: it names the part of Hermes that ended it (agent/interrupt_control.py interrupt_issuer),
+// as in interrupted_by_system(session_turn_lease_lost), and names nothing for a person's stop.
+const BY_ITSELF = /^interrupted_(?:by_system|during_api_call)\(([^)]+)\)/;
+const withSelfEnded = (r, status) => {
+  const by = status === 'cancelled' && BY_ITSELF.exec(String(r.turn_exit_reason || r.error || ''));
+  return by ? { ...r, error: selfEnded(by[1].replace(/_/g, ' ')) } : null;
+};
+// How a run ended, for its status and for the event that closes its stream.
+const endOf = (r) => {
+  const self = withSelfEnded(r, r?.status);
+  return self ? { ...self, status: 'interrupted' } : withFault(r, r?.status);
+};
+const endEvent = (ev) => {
+  const self = withSelfEnded(ev, ev.event === 'run.cancelled' ? 'cancelled' : '');
+  return self ? { ...self, event: 'run.interrupted' } : withFault(ev, ev.event === 'run.failed' ? 'failed' : '');
+};
 
 // A chat completion Hermes answered without the model: the run failed (finish_reason "error",
 // its reason in `hermes.error`), or the provider refused before any model call (rate-limited or
@@ -323,7 +342,7 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
     },
     async getRun(runId) {
       const r = await call('GET', `/v1/runs/${encodeURIComponent(runId)}`);
-      return withFault(r, r?.status);
+      return endOf(r);
     },
     // A run Hermes lost when it restarted mid-turn reads 'unknown'. That is not an ending: the
     // session's later turns wait behind it until someone says it will not finish, which this does.
@@ -354,7 +373,7 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
           if (!line.startsWith('data:')) continue;
           try {
             const ev = JSON.parse(line.slice(5).trim());
-            onEvent(withFault(ev, ev.event === 'run.failed' ? 'failed' : ''));
+            onEvent(endEvent(ev));
           } catch {
             // ignore malformed lines
           }

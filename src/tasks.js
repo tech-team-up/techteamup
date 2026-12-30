@@ -85,6 +85,8 @@ export const RESTART_CARRY_MAX = 5;
 // with these words, before any notice is in the session.
 const SHUTDOWN_REASON = 'Gateway shutdown interrupted the run.';
 const BY_RESTART = new Set([RESTART_REASON, LOST_REASON, SHUTDOWN_REASON, 'the turn was cut off when Hermes restarted', 'the turn was lost when Hermes restarted before it finished']);
+// The turn didn't fail and nobody stopped it: a restart took it, or the agent ended it itself.
+const wasCut = (error) => BY_RESTART.has(error) || isSelfEnded(error);
 // The agent answers but its own software is broken, so every turn fails in seconds until it is put right
 // or restarts. Waited out like an outage: tried again after each of these. The spells recorded lasted
 // from under a minute to 1 min 53 s (Dec 2026), and a routine stop of the agent up to 562 s
@@ -99,6 +101,7 @@ import { createEstimates, estimateLimitRule } from './estimates.js';
 import { NOTE_RULE, createRunRules, noteText, plainWords, withNote } from './runrules.js';
 import { progressOf, minutes as spanOf } from '../public/progress.js';
 import { noTask } from './unknownref.js';
+import { isSelfEnded } from './agents/contract.js';
 import { missedNote, onStrongModel, strongCarryOn, strongModel, strongRule } from './strong.js';
 import { markSet, personSet } from './personset.js';
 
@@ -1078,6 +1081,8 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     const finish = (status, error, pending = null, agentFault = false) => {
       if (state.done) return;
       state.done = true;
+      // Stopped on purpose here, and the agent ended it itself in the same moment: still a stop.
+      if (stopped.has(runId) && status === 'interrupted' && isSelfEnded(error)) status = 'cancelled';
       endRunKeyOf(runId); // a member run's key ends with it
       release();
       clearInterval(state.timer);
@@ -1087,12 +1092,12 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       db.prepare('UPDATE task_runs SET status = ?, error = ?, ended_at = ?, agent_fault = ? WHERE run_id = ?').run(status, error || null, now(), fault ? 1 : 0, runId);
       // Claude refused the turn with a rate limit: hold starts; a completed turn ends a hold.
       const limited = status === 'failed' && isRateLimited(error);
-      // A turn a Hermes restart cut off held a slot: it stays the task's until its carry-on has asked
+      // A turn that was cut off (wasCut) held a slot: it stays the task's until its carry-on has asked
       //, so the task is never overtaken by the line it had already left.
-      const keptSlot = slots && status === 'interrupted' && BY_RESTART.has(error) && !isReview(kind) ? slots.keep(taskId) : null;
-      // Run now has done its job once a turn of the task really ends; a turn cut by a Hermes
-      // restart, refused by a rate limit or broken by the agent's own fault goes again and keeps it.
-      if (!limited && !fault && !(status === 'interrupted' && BY_RESTART.has(error)) && !isReview(kind)) db.prepare('UPDATE tasks SET run_now_at = NULL WHERE id = ?').run(taskId);
+      const keptSlot = slots && status === 'interrupted' && wasCut(error) && !isReview(kind) ? slots.keep(taskId) : null;
+      // Run now has done its job once a turn of the task really ends; a turn that was cut off,
+      // refused by a rate limit or broken by the agent's own fault goes again and keeps it.
+      if (!limited && !fault && !(status === 'interrupted' && wasCut(error)) && !isReview(kind)) db.prepare('UPDATE tasks SET run_now_at = NULL WHERE id = ?').run(taskId);
       if (limited) limitedTurn();
       else if (status === 'completed') claude.clear();
       // No AI account (aiready.js): not a fault in the run, and not one to try again; the task
@@ -1570,16 +1575,28 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
     return true;
   }
 
-  // How many of the task's latest turns in a row were carry-ons that a Hermes restart cut off or lost
+  // How many of the task's latest turns in a row were carry-ons that were cut off (wasCut)
   // (0 when the latest turn was not one).
   function restartCarries(taskId) {
     const rows = db.prepare('SELECT kind, status, error FROM task_runs WHERE task_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(taskId, RESTART_CARRY_MAX + 1);
     let n = 0;
     for (const r of rows) {
-      if (r.kind !== 'continue' || r.status !== 'interrupted' || !BY_RESTART.has(r.error)) break;
+      if (r.kind !== 'continue' || r.status !== 'interrupted' || !wasCut(r.error)) break;
       n++;
     }
     return n;
+  }
+
+  // What somebody gave the turn the agent just ended itself (through any carry-ons cut off since), put with
+  // the carry-on when the conversation never got it, so nothing said is lost.
+  async function withCutWords(task, error, input) {
+    if (!isSelfEnded(error)) return input;
+    for (const r of db.prepare('SELECT kind, status, error, input, created_at FROM task_runs WHERE task_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100').all(task.id)) {
+      if (r.status !== 'interrupted' || !wasCut(r.error)) break;
+      if (r.kind === 'continue') continue;
+      return ['start', 'message', 'repeat'].includes(r.kind) ? withLostWords(task, { words: r.input, at: r.created_at }, input) : input;
+    }
+    return input;
   }
 
   // --- The agent's own software broken (agentFault) ---
@@ -1593,7 +1610,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (r.agent_fault) {
         spell.n++;
         spell.since = r.ended_at;
-      } else if (!(r.kind === 'continue' && r.status === 'interrupted' && BY_RESTART.has(r.error))) break;
+      } else if (!(r.kind === 'continue' && r.status === 'interrupted' && wasCut(r.error))) break;
       if (r.kind === 'continue') continue;
       if (['start', 'message', 'repeat'].includes(r.kind)) spell.first = { words: r.input, at: r.created_at };
       break;
@@ -1747,7 +1764,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
           if (!(await waitOutFault(task))) stoppedBy();
           return;
         }
-        if ((status === 'failed' || status === 'interrupted') && (kind !== 'continue' || (restartCarries(task.id) || Infinity) <= RESTART_CARRY_MAX)) await startRun(task, 'continue', `[TechTeamUp] The previous run ended with ${error || `the run was ${status}`}; answer ${names.owner}'s last message.`);
+        if ((status === 'failed' || status === 'interrupted') && (kind !== 'continue' || (restartCarries(task.id) || Infinity) <= RESTART_CARRY_MAX)) await startRun(task, 'continue', await withCutWords(task, error, `[TechTeamUp] The previous run ended with ${error || `the run was ${status}`}; answer ${names.owner}'s last message.`));
         return;
       }
       // The owner's voice note is being typed up: its words start the next turn.
@@ -1769,14 +1786,14 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
           }
           return;
         }
-        // A restart (cut off or lost) is not the turn failing again, so such a carry-on goes again too,
-        // unless restarts keep taking every carry-on in a row.
+        // Being cut off is not the turn failing again, so such a carry-on goes again too, unless every
+        // carry-on in a row is cut off.
         const restarts = kind === 'continue' ? restartCarries(task.id) : 0;
         if (kind !== 'continue' || (restarts && restarts <= RESTART_CARRY_MAX)) {
-          await startRun(task, 'continue', `[TechTeamUp] The previous run ended with ${why}; continue the task.`, { restartCut: status === 'interrupted' && BY_RESTART.has(error) && !isReview(kind), follows: true });
+          await startRun(task, 'continue', await withCutWords(task, error, `[TechTeamUp] The previous run ended with ${why}; continue the task.`), { restartCut: status === 'interrupted' && wasCut(error) && !isReview(kind), follows: true });
         } else if (restarts) {
           stoppedBy();
-          update(task.ref, { status: 'needs_you', needs: `${agentName(task)} restarted during ${restarts} carry-on turns in a row, so ${agentName(task)} stopped carrying on by itself. Carry on, or close it?`, system: true });
+          update(task.ref, { status: 'needs_you', needs: `${restarts} carry-on turns in a row were cut off before they finished, so ${agentName(task)} stopped carrying on by itself. Carry on, or close it?`, system: true });
         } else {
           stoppedBy();
           update(task.ref, { status: 'needs_you', needs: `${agentName(task)}'s run failed: ${why}`, system: true });

@@ -14,6 +14,7 @@ import { limitedRunRules } from './agentscope.js';
 import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunNote, memberRunRules, teamRunNote, teamRunRules } from './runscope.js';
 import { NOTE_RULE, noteText, withNote } from './runrules.js';
 import { listStrategies, strategyBlock, strategyRule } from './strategy.js';
+import { isSelfEnded } from './agents/contract.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, runFailure } from './ratelimit.js';
 import { isNoAiAccount } from './aiready.js';
 import { strongIntake } from './strong.js';
@@ -335,7 +336,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
         }
         // A Hermes restart ends the going turn as 'interrupted' or, when the
         // shutdown is forced, as a plain 'cancelled' with no error. Only the owner's cancel (which
-        // returns above) or the app stopping ends an ask, so either is a turn lost to the restart:
+        // returns above) or the app stopping ends an ask, so either is a turn that was cut off:
         // a task it already filed is kept, otherwise it is asked again in the same session.
         if (r.status === 'cancelled' || r.status === 'interrupted') {
           const filed = await filedBefore(ask);
@@ -343,7 +344,9 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
           if (!filed) {
             ask.cut = (ask.cut || 0) + 1;
             if (ask.cut > CUT_MAX) throw new Error(`run ${r.status} ${ask.cut - 1} times in a row`);
-            log.log(`ask ${ask.id}: run ${ask.run_id} was ${r.status} by a Hermes restart; asking again`);
+            const why = runFailure(r) || `the run was ${r.status}`;
+            // A restart is on record already; the agent ending a turn itself is for whoever looks after it.
+            log[isSelfEnded(r.error) ? 'error' : 'log'](`ask ${ask.id}: ${why}; asking again`);
             await startAsk(ask, att, `ask-${ask.id}-cut${ask.cut}-${Date.now()}`);
             continue;
           }
