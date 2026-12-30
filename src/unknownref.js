@@ -6,6 +6,9 @@
 // update must never land on a task that was guessed.
 import { notTest } from './testview.js';
 
+// Said where a tool takes a ref, so a number from another system is searched for in the first place.
+export const REF_RULE = 'Its ref in this app, e.g. SC-14. A number from another system (a ticket, an order) is not a ref: task_list with that number as query finds a task about it.';
+
 // rule: more words for this caller's refusal; status: the HTTP status where a page's route throws it.
 export function noTask(ref, { rule = '', status } = {}) {
   const e = new Error(`No task ${ref}.${rule && ` ${rule}`}`);
@@ -51,7 +54,8 @@ const said = ({ ref, title }) => {
 
 // The refusal as the caller gets it: e itself, naming the tasks it may read whose title holds the
 // number. Any other error, and a number in no such title, is left as it is (a task the caller may not
-// read is never hinted at). e.logged: the words for the error log, which groups by them, so no titles.
+// read is never hinted at). e.named: a task was named. e.logged: the words for the error log, which groups
+// by them, so no titles.
 export function nameByNumber(db, e, sees) {
   if (!e?.unknownRef) return e;
   const { ref, rule } = e.unknownRef;
@@ -62,6 +66,7 @@ export function nameByNumber(db, e, sees) {
   const list = more ? `${names.join(', ')} and others` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
   const use = more ? 'use the ref of the one you mean, or task_list with it as the query for them all' : names.length > 1 ? 'use the ref of the one you mean' : 'use that ref if it is the task you mean';
   e.stack = String(e.stack); // as it reads now: left alone, it is written on first use, from the message below
+  e.named = true;
   e.logged = `No task ${ref}. The answer named the task with it in the title.`;
   e.message = `No task ${ref}. It is in the title${names.length > 1 ? 's' : ''} of ${list}: ${use}.${rule && ` ${rule}`}`;
   return e;
