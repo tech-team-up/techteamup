@@ -4699,7 +4699,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return { requested_at: new Date(requested).toISOString(), tasks: rows };
   }
 
-  // Routine runs a Hermes restart cut off part-way: each gets one carry-on turn in its own
+  // Routine runs cut off part-way (RESTART_CUT: a restart, or the agent ending one itself): each gets one carry-on turn in its own
   // run task, forked from the run's session so it sees what it already did, instead of sitting as
   // Failed until the routine's next scheduled run. Marked first, so it is never started twice.
   async function carryOnCutRuns(nowMs = now()) {
@@ -4710,9 +4710,9 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       if (!claimed) continue;
       const name = db.prepare('SELECT name FROM task_types WHERE id = ?').get(t.task_type_id)?.name || t.title;
       const why = String(t.result || t.summary || '').replace(/\s+/g, ' ').slice(0, 300);
-      db.prepare("UPDATE tasks SET status = 'working', summary = ?, updated_at = ? WHERE id = ?").run('Carrying on: a restart of the agent cut this run off before it finished', nowMs, t.id);
+      db.prepare("UPDATE tasks SET status = 'working', summary = ?, updated_at = ? WHERE id = ?").run('Carrying on: this run was cut off before it finished', nowMs, t.id);
       try {
-        await startRun(getTaskById(db, t.id), 'continue', `[TechTeamUp] This run of the routine "${name}" was cut off by a restart of the agent before it finished (${why}). This session holds everything it did up to the cut. Carry on from where it stopped: re-check its last half-done step against the live system, never redo or resend finished work (no second email, listing or post), finish the rest of what this run was meant to do, and write the routine's usual report as your final message. Then send this task for review with task_update (result = what this run did in total), or needs_you if ${names.owner} must act.`);
+        await startRun(getTaskById(db, t.id), 'continue', `[TechTeamUp] This run of the routine "${name}" was cut off before it finished (${why}). This session holds everything it did up to the cut. Carry on from where it stopped: re-check its last half-done step against the live system, never redo or resend finished work (no second email, listing or post), finish the rest of what this run was meant to do, and write the routine's usual report as your final message. Then send this task for review with task_update (result = what this run did in total), or needs_you if ${names.owner} must act.`);
         n++;
       } catch (e) {
         if (stopping.signal.aborted || e.paused) continue;
