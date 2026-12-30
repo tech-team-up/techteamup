@@ -24,7 +24,7 @@ import { useCachedReads } from './cachedreads.js';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { FEEDBACK_SCHEMA } from './feedback.js';
+import { dropOldAfter, FEEDBACK_SCHEMA } from './feedback.js';
 import { GRANTS_SCHEMA, activeGrants } from './grants.js';
 import { ERRORS_SCHEMA } from './errors.js';
 import { QUESTIONS_SCHEMA } from './questions.js';
@@ -360,6 +360,7 @@ export function openDb(file) {
   db.pragma('temp_store = MEMORY');
   db.exec(SCHEMA);
   db.exec(FEEDBACK_SCHEMA);
+  dropOldAfter(db);
   db.exec(GRANTS_SCHEMA);
   db.exec(ERRORS_SCHEMA);
   db.exec(QUESTIONS_SCHEMA);

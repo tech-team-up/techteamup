@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getTask } from '../src/db.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { getTask, openDb } from '../src/db.js';
 import { classifyAnswer, afterAnswer, afterEntries, listFeedback } from '../src/feedback.js';
 import { parseTranscript } from '../src/timeline.js';
 import { createHermes } from '../src/agents/hermes/client.js';
@@ -294,4 +297,42 @@ test('any other failed read is tried again', async (t) => {
   const [a] = await list({ messages: async () => { throw new Error('timed out'); } });
   assert.equal(a.after_error, 'timed out');
   assert.equal((await list())[0].after.length, 15);
+});
+
+const said = (content, timestamp, commands = []) => ({ role: 'assistant', content, timestamp, ...(commands.length ? { tool_calls: JSON.stringify(commands.map((command, i) => ({ id: `t${timestamp}-${i}`, function: { name: 'terminal', arguments: JSON.stringify({ command }) } }))) } : {}) });
+
+test('passwords and keys in what followed an answer are hidden, as on the task page, and never kept', async (t) => {
+  const { db, list } = await manyAnswered(t, 1);
+  const at = T0 / 1000 + 61;
+  const messages = async () => [
+    { role: 'user', content: 'ok', timestamp: at - 1 },
+    said('Signing in with Teapot-91x', at, ['mysql --password=Teapot-91x shop']),
+    { role: 'user', content: 'the new password is Kettle-47z', timestamp: at + 1 },
+    ...Array.from({ length: 15 }, (_, i) => said(`step ${i}, then Kettle-47z`, at + 2 + i)),
+  ];
+  const [a] = await list({ messages });
+  assert.match(a.after[0].did, /^terminal: mysql --password=\[hidden\] shop/);
+  assert.match(a.after[2].text, /^step 0, then \[hidden\]$/, 'nor where it turns up again');
+  assert.doesNotMatch(JSON.stringify(a.after), /Teapot|Kettle/);
+  const kept = db.prepare('SELECT steps FROM decision_after').all();
+  assert.equal(kept.length, 1);
+  assert.doesNotMatch(kept[0].steps, /Teapot|Kettle/);
+});
+
+test('steps kept before passwords were hidden are wiped from the file at start', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-after-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'a.db');
+  let db = openDb(file);
+  const brand = db.prepare('SELECT id FROM brands LIMIT 1').get()?.id ?? db.prepare("INSERT INTO brands (key, name) VALUES ('ZZ', 'Z')").run().lastInsertRowid;
+  const task = db.prepare("INSERT INTO tasks (brand_id, ref, title, status, created_at, updated_at) VALUES (?, 'ZZ-1', 'T', 'done', 1, 1)").run(brand).lastInsertRowid;
+  const q = db.prepare("INSERT INTO decisions (task_id, asked_at, answered_at, outcome) VALUES (?, 1, 2, 'answered')").run(task).lastInsertRowid;
+  db.prepare("INSERT INTO decision_after (decision_id, answered_at, version, mark, steps) VALUES (?, 2, 1, '', ?)").run(q, JSON.stringify([{ did: 'mysql --password=Teapot-91x' }]));
+  db.close();
+  assert.ok(fs.readFileSync(file).includes('Teapot-91x'), 'it was in the file');
+  db = openDb(file);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM decision_after').get().n, 0);
+  await db.backup(path.join(dir, 'b.db'));
+  db.close();
+  assert.ok(!fs.readFileSync(path.join(dir, 'b.db')).includes('Teapot-91x'));
 });
