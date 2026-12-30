@@ -933,6 +933,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       if (jobOfInput(input)) {
         const no = repeats ? repeats.stopsStart(input) : 'repeating jobs are switched off';
         if (no) throw Object.assign(new Error(`Not started: ${no}`), { paused: true, repeat: true });
+        input = repeats.asNow(input);
       }
       // Approved to Done while it waited: only the owner's own message still goes.
       if (kind !== 'message' && kind !== 'pause' && getTaskById(db, task.id)?.status === 'done') {

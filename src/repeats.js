@@ -12,6 +12,7 @@
 // Off unless REPEATING_JOBS=on.
 import { getTaskById } from './db.js';
 import { isAdmin, mayUseAgent, ownerIdOf, person, visibleWorkspaces, workerOf } from './people.js';
+import { appClock } from './clock.js';
 import { isPaused, ukWhen } from './pause.js';
 import { ukParts, ukToMs } from './snooze.js';
 import { noteChange, startsIn, team, teamsOn } from './teams.js';
@@ -41,6 +42,7 @@ export function setupRepeats(db) {
     why TEXT NOT NULL DEFAULT '',
     next_at INTEGER,
     due_at INTEGER,
+    last_due INTEGER, -- when the start last handed over was due, so one that is lost is still due then
     sent_at INTEGER,
     last_at INTEGER,
     skipped TEXT NOT NULL DEFAULT '',
@@ -54,9 +56,15 @@ export function setupRepeats(db) {
   CREATE INDEX IF NOT EXISTS repeats_user ON repeats(user_id);`);
   const has = new Set(db.prepare('PRAGMA table_info(repeats)').all().map((c) => c.name));
   for (const c of ['held', 'fixed_by']) if (!has.has(c)) db.exec(`ALTER TABLE repeats ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
+  if (!has.has('last_due')) db.exec('ALTER TABLE repeats ADD COLUMN last_due INTEGER; UPDATE repeats SET last_due = sent_at');
 }
 
 // --- When ------------------------------------------------------------------------------------------
+// A one-off set for a time that has gone: what came of it, the time now, and what to do instead.
+function passed(at, nowMs, none = 'Nothing was booked', instead = 'Give a later time.') {
+  const p = ukParts(nowMs);
+  return Object.assign(bad(`${none}: ${ukWhen(at, nowMs)} has passed, and it is now ${pad(p.hour)}:${pad(p.minute)} (${appClock.label} time). ${instead}`), { answer: true });
+}
 const pad = (n) => String(n).padStart(2, '0');
 // A checked rule from what an agent or a form gave: { every, n, days, day, time, on }.
 export function ruleOf({ every, hours, days, day, time, date } = {}, nowMs = Date.now()) {
@@ -83,7 +91,7 @@ export function ruleOf({ every, hours, days, day, time, date } = {}, nowMs = Dat
     const at = d && ukToMs(+d[1], +d[2], +d[3], +m[1], +m[2]);
     const p = d && ukParts(at);
     if (!d || p.month !== +d[2] || p.day !== +d[3]) throw bad('Give the date as YYYY-MM-DD.');
-    if (at <= nowMs) throw bad('That time has passed.');
+    if (at <= nowMs) throw passed(at, nowMs);
     r.date = d[0];
   }
   return r;
@@ -206,11 +214,12 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
     const block = repeatBlock(db, task, userId);
     if (block) throw bad(`It can't repeat here: ${block.why}.`, 403);
     const text = words(what);
-    const r = ruleOf(when, now());
+    const r = ruleOf(when, 0);
     const json = JSON.stringify(r);
     // Asked for twice (each turn reads the whole conversation again): there is still one of it.
     const same = db.prepare("SELECT * FROM repeats WHERE task_id = ? AND status = 'on' AND rule = ? AND what = ?").get(task.id, json, text);
     if (same) return view(same);
+    if (nextAfter(r, now()) == null) throw passed(dateOf(r), now(), 'Nothing was booked', 'Give a later time. If the work is to be done now, do it now and book nothing.');
     const why = agent && r.every === 'once' ? whatFixes(fixed_by || reason, dateOf(r), { nowMs: now(), none: 'Nothing was booked', field: 'what' }) : '';
     const id = db.prepare('INSERT INTO repeats (task_id, user_id, what, rule, next_at, fixed_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(task.id, userId ?? null, text, json, nextAfter(r, now()), why, now()).lastInsertRowid;
     log.log?.(`repeating job ${id} on ${task.ref}: ${ruleWords(r)}`);
@@ -230,14 +239,21 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
     // Only a new date, or only a new time: the rest of when stays as it was.
     const was = rule(r);
     if (when.every == null && Object.values(when).some((v) => v != null && v !== '')) when = { every: was.every, hours: was.n, days: was.days, day: was.day, time: was.time, date: was.date, ...when };
-    const next = when.every == null ? was : ruleOf(when, now());
+    const next = when.every == null ? was : ruleOf(when, 0);
+    // The form, and many an agent, sends when along with new words. The same when again moves nothing: a run
+    // that is due stays due, and it doesn't matter that its time has gone.
     const moved = JSON.stringify(next) !== r.rule;
+    if (moved && nextAfter(next, now()) == null) {
+      throw passed(dateOf(next), now(), 'Nothing was changed', agent
+        ? "Give a later time. To change only the words, send id and what, with no date or time. If you are doing the work now, stop the job (id and stop true), so it doesn't run as well."
+        : `Pick a later time. To change only the words, put the date and time back as they were.${r.status === 'on' ? " If it's being done now, press Stop." : ''}`);
+    }
     // A new date needs its own reason; one that stays keeps the reason it has.
     const said = fixed_by || reason;
     let why = moved ? '' : r.fixed_by;
-    if (next.every === 'once' && agent && (said || when.every != null)) why = whatFixes(said || why, dateOf(next), { nowMs: now(), none: 'Nothing was changed', field: 'what' });
+    if (next.every === 'once' && agent && (said || moved)) why = whatFixes(said, dateOf(next), { nowMs: now(), none: 'Nothing was changed', field: 'what' }) || why;
     else if (next.every === 'once' && moved) why = `${label(userId) || names.owner} set this date`.replace(/^the /, 'The ');
-    set(r.id, { what: what == null ? r.what : words(what), rule: JSON.stringify(next), fixed_by: why, ...(when.every == null ? {} : { next_at: nextAfter(next, now()), due_at: null, held: '' }) });
+    set(r.id, { what: what == null ? r.what : words(what), rule: JSON.stringify(next), fixed_by: why, ...(moved ? { next_at: nextAfter(next, now()), due_at: null, last_due: null, held: '' } : {}) });
     changed(r);
     return view(row(r.id));
   }
@@ -276,11 +292,7 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
   const after = (t) => (t.status === 'needs_you'
     ? `The task has a question ${label(ownerIdOf(db, t)) || 'its owner'} hasn't answered ("${t.needs}"), and it stays open exactly as it is: don't act on it or on any answer to it you expect, and leave out whatever depends on it. When this run is done, put what it found or did in the summary (task_update with ref and summary only) and in your reply. If this run needs a decision too, put the card up again with the open question and yours together.`
     : `When this run is done, send ${t.ref} for review with what this run found or did (notify false when there is nothing worth telling anyone), unless other work on the task is still to finish: then leave its status and put it in the summary.`);
-  const inputOf = (r, t) => `[TechTeamUp] Repeating job ${r.id} (${ruleWords(rule(r))}).${late(r)} ${label(r.user_id) || 'The task\'s owner'} set this up earlier and TechTeamUp has started it now; nobody has just written, so it is not a yes to anything and answers no question. Do it afresh with today's information, whatever the last run found:
-
-${r.what}
-
-It is already on the timetable: don't set it up again. ${after(t)}${rule(r).every === 'once' ? '' : ' It runs again by itself, also once the task is approved.'}`;
+  const inputOf = (r, t) => `[TechTeamUp] Repeating job ${r.id} (${ruleWords(rule(r))}).${late(r)} ${label(r.user_id) || 'The task\'s owner'} set this up earlier and TechTeamUp has started it now; nobody has just written, so it is not a yes to anything and answers no question. Do it afresh with today's information, ${OPENS}${r.what}${CLOSES} don't set it up again. ${after(t)}${rule(r).every === 'once' ? '' : ' It runs again by itself, also once the task is approved.'}`;
 
   // Asked by the task service in the moment before a turn starts, after any wait in line.
   function stopsStart(input) {
@@ -290,11 +302,18 @@ It is already on the timetable: don't set it up again. ${after(t)}${rule(r).ever
     if (!on || !r || r.status === 'stopped') return 'it has been stopped';
     return repeatBlock(db, getTaskById(db, r.task_id), r.user_id)?.why || null;
   }
+  // Its turn may have waited in line since it was handed over: it does what the job says now.
+  const [OPENS, CLOSES] = ['whatever the last run found:\n\n', '\n\nIt is already on the timetable:'];
+  function asNow(input) {
+    const r = row(jobOfInput(input));
+    const [from, to] = [input.indexOf(OPENS), input.lastIndexOf(CLOSES)];
+    return r && from > 0 && to > from ? input.slice(0, from) + OPENS + r.what + input.slice(to) : input;
+  }
   // A turn of one that never reached the model (no AI account): it is due again.
   function again(input) {
     const id = jobOfInput(input);
     const r = id && row(id);
-    if (r && r.status !== 'stopped') set(id, { due_at: now(), status: 'on' });
+    if (r && r.status !== 'stopped') set(id, { due_at: r.last_due ?? now(), status: 'on' });
     return !!id;
   }
   // Its turn was refused, so trying again at once can't help: it says so on the task, and goes again at its
@@ -337,7 +356,9 @@ It is already on the timetable: don't set it up again. ${after(t)}${rule(r).ever
     }
     const t = getTaskById(db, r.task_id);
     if (/"kind":"repeat"/.test(t?.turn_pending || '')) return; // start-up is starting it again
-    set(r.id, { sent_at: null, due_at: r.due_at ?? r.sent_at });
+    // Still due when it was, not when that start was lost. (Moved since: only its new time counts.)
+    set(r.id, { sent_at: null, due_at: r.last_due ?? r.due_at });
+    changed(r);
   }
   // Helpers its own last run started: a job never starts on top of itself. Other work's helpers don't hold it.
   const ownHelpers = (r) => db.prepare("SELECT created_at FROM workers WHERE task_id = ? AND kind != 'cron_job' AND status = 'running'").all(r.task_id)
@@ -383,8 +404,9 @@ It is already on the timetable: don't set it up again. ${after(t)}${rule(r).ever
     }
     going.add(t.id);
     const due = r.due_at;
+    // The key is each start's own: the agent would answer one used again with the run that was lost.
     tasks
-      .startRepeat(t, inputOf(r, t), `repeat-${r.id}-${due}`, () => set(r.id, { due_at: null, sent_at: Date.now() }))
+      .startRepeat(t, inputOf(r, t), `repeat-${r.id}-${due}-${at}`, () => set(r.id, { due_at: null, last_due: due, sent_at: Date.now() }))
       .catch((e) => log.error(`repeating job ${r.id} on ${t.ref}: ${e.message}`))
       .finally(() => {
         going.delete(t.id);
@@ -413,7 +435,7 @@ It is already on the timetable: don't set it up again. ${after(t)}${rule(r).ever
     }
   }
 
-  if (on) tasks.repeatsBy({ stopsStart, again, failed, isDue, carries });
+  if (on) tasks.repeatsBy({ stopsStart, asNow, again, failed, isDue, carries });
   let timer = null;
   return {
     on, add, edit, stop, start, runNow, tick, forTask, stopsStart,
