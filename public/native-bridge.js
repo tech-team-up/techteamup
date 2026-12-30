@@ -214,21 +214,39 @@
   // reaches the app's main thread asynchronously, so on a page opened from a notification or link (a navigation that
   // races the launch page) it can land AFTER this page registered its listeners and silently wipe them: Android back
   // then fell through to the WebView's own go-back, notification taps and app links went unheard. listen() keeps
-  // each listener and attaches it again once the page has settled (load, +1 s, +3 s, page show, app resume), first
-  // removing its previous registration, so there is always exactly one.
+  // each listener and attaches it again once the page has settled (load, +1 s, +3 s, page show, app resume).
+  // The new registration goes on before the old one comes off, and the old one only after a round trip to the phone.
+  // Capacitor drops whatever is still on its way to a listener the moment the page removes it, so taking the old one off
+  // first lost the link or notification tap that had just opened the app: it stopped at its start screen. While both are
+  // on, one event arrives twice, the old registration's copy first, and the second copy is skipped.
   var subs = [];
+  function roundTrip() {
+    if (!P.App || !P.App.getInfo) return Promise.resolve();
+    return new Promise(function (done) { setTimeout(done, 2000); P.App.getInfo().then(done, done); });
+  }
   function attach(rec) {
+    var old, seen = null, on = {};
     rec.q = (rec.q || Promise.resolve())
-      .then(function () { var h = rec.h; rec.h = null; return h && h.remove ? h.remove() : null; })
-      .catch(function () {})
-      .then(function () { return rec.plugin.addListener(rec.event, rec.fn); })
-      .then(function (h) { rec.h = h; })
-      .catch(function (e) { console.error('[native-bridge] listener ' + rec.event, e); });
+      .then(function () {
+        old = rec.h; rec.h = null;
+        seen = rec.seen = old ? [] : null;           // events the old registration handles while both are on
+        rec.now = on;
+        return rec.plugin.addListener(rec.event, function (e) {
+          var key = JSON.stringify(e === undefined ? null : e);
+          if (rec.now !== on) { if (rec.seen) rec.seen.push(key); }
+          else if (seen) { var i = seen.indexOf(key); if (i >= 0) { seen.splice(i, 1); return; } }
+          rec.fn(e);
+        });
+      })
+      .then(function (h) { rec.h = h; return old ? roundTrip() : null; })
+      .then(function () { return old && old.remove ? old.remove() : null; })
+      .catch(function (e) { console.error('[native-bridge] listener ' + rec.event, e); })
+      .then(function () { seen = rec.seen = null; });
     return rec.q;
   }
   function listen(plugin, event, fn) {
     if (!plugin || !plugin.addListener) return null;
-    var rec = { plugin: plugin, event: event, fn: fn, h: null, q: null };
+    var rec = { plugin: plugin, event: event, fn: fn, h: null, q: null, now: null, seen: null };
     subs.push(rec);
     attach(rec);
     return rec;
