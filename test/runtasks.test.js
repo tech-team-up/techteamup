@@ -1,7 +1,7 @@
 // Routine runs as tasks, routine chats, and a task's routine on its row.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setup, quiet } from './helpers.js';
+import { setup, quiet, until } from './helpers.js';
 import { routineHref } from '../src/links.js';
 import { createApp } from '../src/server.js';
 import { getTask, listTasks } from '../src/db.js';
@@ -284,6 +284,27 @@ test('a run opens as a task with its steps; replying carries the run on in a for
   // From now on it is the owner's task: the scheduler's record no longer changes it, and reviews apply.
   syncRunTasks(db, { nowSec: NOW });
   assert.equal(getTask(db, ref).status, 'working');
+});
+
+test("a routine's note that needs something done carries a finished run on in a copy of its own conversation", async (t) => {
+  const ctx = await fixture(t);
+  const { db, routineId, run, outcome, adapter } = ctx;
+  run('local-b', { started: NOW - 900, ended: NOW - 850, state: 'failed' });
+  outcome({ at: NOW - 850, kind: 'failed', error: 'RuntimeError: agent reported failure', session: 'local-b' });
+  syncRunTasks(db, { nowSec: NOW });
+  const ref = routineRunTasks(db, routineId)[0].ref;
+  const forks = [];
+  adapter.forkSession = async (src, { id }) => {
+    forks.push([src, id]);
+    return id;
+  };
+  const before = adapter.runs.length;
+  await ctx.tasks.note(ref, 'It was cut off part-way: finish the rest.', { source: 'Error review', act: true });
+  await until(() => adapter.runs.length > before);
+  const { session_id: sid } = getTask(db, ref);
+  assert.deepEqual(forks, [['local-b', sid]]);
+  assert.equal(adapter.runs.at(-1).sessionId, sid);
+  assert.match(adapter.runs.at(-1).input, /finish the rest/);
 });
 
 test("another agent's run opens as a task with what it reported; replying starts a fresh session", async (t) => {
