@@ -5,7 +5,7 @@ import { addPerson, createAuth, setOwner } from '../src/auth.js';
 import { ensureTag, getTask, getTaskById } from '../src/db.js';
 import { createLater } from '../src/later.js';
 import { mainAgent, removePerson } from '../src/people.js';
-import { createRepeats, nextAfter, ruleOf, ruleWords } from '../src/repeats.js';
+import { createRepeats, nextAfter, ruleOf, ruleWords, setupRepeats } from '../src/repeats.js';
 import { runKey } from '../src/runscope.js';
 import * as T from '../src/teams.js';
 import { appNudge } from '../src/timeline.js';
@@ -455,7 +455,7 @@ test('an app restart starts a due job once, checked again; once means once', asy
   await c.end(x.id);
   const n = c.adapter.runs.length;
   // Handed over just before the app went down: nothing started, nothing written down.
-  c.db.prepare('UPDATE repeats SET sent_at = ? WHERE task_id = ?').run(Date.now(), x.id);
+  c.db.prepare('UPDATE repeats SET sent_at = ?, last_due = ? WHERE task_id = ?').run(Date.now(), c.clock.at, x.id);
   await c.pass(1000);
   await c.pass(1000);
   assert.equal(c.adapter.runs.length, n + 1);
@@ -557,4 +557,143 @@ test('the Routines page lists each repeating job once, with its task, its next r
   on = panel(page, 'off');
   assert.ok(on.includes(`/repeat/${x.job}/start"`));
   assert.ok((await c.as('fin', '/routines')).status >= 300, 'staff have no Routines page, as before');
+});
+
+// A one-off and a job every day, both due and held up by a turn their person started: the moment a change to
+// their words used to be refused (the one-off) or to drop today's run (the other).
+async function dueAndHeld(c) {
+  const x = await c.task('fin');
+  const { date, time } = ukAt(c.clock.at + HOUR);
+  const same = { once: { every: 'once', date, time }, day: { every: 'day', time } };
+  const id = {};
+  for (const k of ['once', 'day']) id[k] = (await c.call('task_repeat', { run: c.key(), ref: x.ref, what: `Film (${k})`, ...same[k] })).repeats.at(-1).id;
+  await c.end(x.id);
+  await c.tasks.message(x.ref, 'Do not film today', { user: { id: c.who.fin } });
+  await until(() => /Do not film/.test(c.last().input));
+  await c.pass(HOUR + 45_000);
+  const when = (k) => (({ next_at, due_at, held, status, rule }) => ({ next_at, due_at, held, status, rule }))(c.one(id[k]));
+  for (const k of ['once', 'day']) assert.deepEqual([!!when(k).due_at, when(k).held], [true, 'another turn of the task']);
+  return { ...x, same, jobs: id, when };
+}
+const ukAt = (ms) => ({ date: new Date(ms).toLocaleDateString('en-CA', { timeZone: 'Europe/London' }), time: new Date(ms).toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' }) });
+// What the page's form sends: every field, whatever was changed.
+const formOf = (rule, what) => ({ what, every: rule.every, hours: '1', day: '1', date: rule.date || '', time: rule.time || '08:00', days: [] });
+
+for (const [by, change] of [
+  ['an agent', (c, x, k, what) => c.call('task_repeat', { run: c.key(), ref: x.ref, id: x.jobs[k], what, ...x.same[k] })],
+  ['the page\'s form', (c, x, k, what) => c.as('fin', `/t/${x.ref}/repeat/${x.jobs[k]}/edit`, formOf(x.same[k], what))],
+]) {
+  test(`new words from ${by} for a job that is due are saved, and its run stays due`, async (t) => {
+    const c = await start(t);
+    const x = await dueAndHeld(c);
+    for (const k of ['once', 'day']) {
+      const was = x.when(k);
+      const r = await change(c, x, k, `Film, but not the tower (${k})`);
+      assert.ok(r.repeats || r.status === 200, JSON.stringify(r));
+      assert.equal(c.one(x.jobs[k]).what, `Film, but not the tower (${k})`);
+      assert.deepEqual(x.when(k), was, 'its timetable is as it was');
+    }
+    const n = c.adapter.runs.length;
+    for (let i = 0; i < 2; i++) {
+      await c.end(x.id);
+      await c.pass(1000);
+    }
+    const ran = c.adapter.runs.slice(n).map((r) => /Film[^\n]*/.exec(r.input)[0]).sort();
+    assert.deepEqual(ran, ['Film, but not the tower (day)', 'Film, but not the tower (once)']);
+  });
+}
+
+test('a one-off moved to a time that has gone, or booked for one, is refused in words that say what to do', async (t) => {
+  const c = await start(t);
+  const x = await dueAndHeld(c);
+  const was = c.one(x.jobs.once);
+  const gone = ukAt(c.clock.at - 20 * MIN);
+  const clock = ukAt(c.clock.at).time;
+  const agent = await c.call('task_repeat', { run: c.key(), ref: x.ref, id: x.jobs.once, what: 'New words', every: 'once', ...gone });
+  assert.match(agent.refused, new RegExp(`^Nothing was changed: .*${gone.time} has passed, and it is now ${clock} \\(UK time\\)\\. Give a later time\\. To change only the words, send id and what, with no date or time\\. If you are doing the work now, stop the job`));
+  assert.ok(!agent.fault, 'an answer, not a fault');
+  const page = await c.as('fin', `/t/${x.ref}/repeat/${x.jobs.once}/edit`, { ...formOf(x.same.once, 'New words'), ...gone });
+  assert.equal(page.status, 400);
+  assert.match(JSON.parse(page.text).error, /^Nothing was changed: .* has passed, and it is now \d\d:\d\d \(UK time\)\. Pick a later time\. To change only the words, put the date and time back as they were\. If it's being done now, press Stop\.$/);
+  assert.deepEqual(c.one(x.jobs.once), was);
+  const fresh = await c.call('task_repeat', { run: c.key(), ref: x.ref, what: 'Something else', every: 'once', ...gone });
+  assert.match(fresh.refused, /^Nothing was booked: .* has passed.*Give a later time\. If the work is to be done now, do it now and book nothing\.$/);
+  // Asked for again word for word while it is due: it is there already.
+  const again = await c.call('task_repeat', { run: c.key(), ref: x.ref, what: 'Film (once)', ...x.same.once });
+  assert.equal(again.repeats?.length, 2, JSON.stringify(again));
+  // Really moved: the run that was due goes, and only the new time is left.
+  const later = ukAt(c.clock.at + 2 * HOUR);
+  assert.equal((await c.call('task_repeat', { run: c.key(), ref: x.ref, id: x.jobs.once, every: 'once', ...later })).repeats?.length, 2);
+  assert.deepEqual([c.one(x.jobs.once).due_at, c.one(x.jobs.once).held], [null, '']);
+  assert.ok(c.one(x.jobs.once).next_at > c.clock.at);
+});
+
+test('new words leave the timetable alone on a job every hour, one stopped, one being started and one trying again', async (t) => {
+  const c = await start(t);
+  const save = async (x, id, what) => {
+    const { what: _, ...was } = c.one(id);
+    const r = await c.as('fin', `/t/${x.ref}/repeat/${id}/edit`, formOf(JSON.parse(was.rule), what));
+    assert.equal(r.status, 200, r.text);
+    const { what: now, ...is } = c.one(id);
+    assert.equal(now, what);
+    assert.deepEqual(is, was);
+  };
+  const hourly = await c.daily();
+  c.db.prepare('UPDATE tasks SET ai_wait = 1 WHERE id = ?').run(hourly.id);
+  await c.pass(HOUR);
+  assert.ok(c.one(hourly.job).due_at);
+  await save(hourly, hourly.job, 'Due, every hour');
+  const x = await dueAndHeld(c);
+  await c.as('fin', `/t/${x.ref}/repeat/${x.jobs.once}/stop`, {});
+  await save(x, x.jobs.once, 'Stopped, and its time has gone');
+  c.db.prepare('UPDATE repeats SET due_at = NULL, held = \'\', last_due = ?, sent_at = ? WHERE id = ?').run(c.clock.at - MIN, Date.now(), x.jobs.day);
+  await save(x, x.jobs.day, 'Handed over, waiting in line');
+  c.db.prepare("UPDATE repeats SET status = 'on', why = '', next_at = ?, skipped = 'Couldn''t start' WHERE id = ?").run(c.clock.at + 30 * MIN, x.jobs.once);
+  await save(x, x.jobs.once, 'Trying again in half an hour');
+});
+
+test('a turn that waited in line does what its job says when it starts', async (t) => {
+  const c = await start(t);
+  const x = await c.daily();
+  await c.pass(HOUR);
+  const { input } = c.last();
+  await c.end(x.id);
+  const old = input.slice(input.indexOf('[TechTeamUp] Repeating job'));
+  await c.as('fin', `/t/${x.ref}/repeat/${x.job}/edit`, formOf({ every: 'hour' }, 'Quokka report, $& and all'));
+  await c.tasks.startRun(getTask(c.db, x.ref), 'repeat', old.slice(0, old.indexOf(' It runs again by itself')));
+  assert.match(c.last().input, /whatever the last run found:\n\nQuokka report, \$& and all\n\nIt is already on the timetable: don't set it up again/);
+});
+
+test('a start that is lost leaves the job due when it was, and the next start is a new one to the agent', async (t) => {
+  const c = await start(t);
+  const x = await c.daily();
+  const due = c.one(x.job).next_at;
+  const keys = [];
+  let let_go;
+  const start0 = c.adapter.startRun;
+  c.adapter.startRun = (o) => {
+    if (/Repeating/.test(o.input)) keys.push(o.idempotencyKey);
+    return /Repeating/.test(o.input) && !let_go ? new Promise((r, no) => { let_go = r; o.signal.addEventListener('abort', () => no(o.signal.reason)); }) : start0(o);
+  };
+  await c.pass(HOUR);
+  await until(() => let_go);
+  await c.tasks.message(x.ref, 'Quick question', { user: { id: c.who.fin } });
+  await until(() => /Quick question/.test(c.last().input));
+  await until(() => c.one(x.job).sent_at == null);
+  assert.equal(c.one(x.job).due_at, due);
+  await c.pass(30 * MIN);
+  await c.end(x.id);
+  await c.pass(1000);
+  assert.match(c.last().input, new RegExp(`Late: it was due [^.]*${ukAt(due).time} and was held up by another turn of the task`));
+  assert.equal(new Set(keys).size, 2);
+});
+
+test('an install from before this gains the column, and a job being started then is still due', async (t) => {
+  const c = await start(t);
+  const x = await c.daily();
+  c.db.exec('ALTER TABLE repeats DROP COLUMN last_due');
+  c.db.prepare('UPDATE repeats SET sent_at = 5 WHERE id = ?').run(x.job);
+  setupRepeats(c.db);
+  setupRepeats(c.db);
+  assert.equal(c.one(x.job).last_due, 5);
 });

@@ -105,6 +105,9 @@ test('a job booked before this is left alone: it runs, and its words can be chan
   const old = c.repeats.add(getTask(c.db, ref), null, once(5 * DAY));
   assert.equal(old.fixed_by, '');
   assert.equal((await c.call('task_repeat', { ref, id: old.id, what: 'Said better' })).repeats[0].what, 'Said better');
+  // Its date said again as it stands is no new date, so it needs no reason.
+  const { date, time } = old.rule;
+  assert.equal((await c.call('task_repeat', { ref, id: old.id, what: 'Said better still', every: 'once', date, time })).repeats?.[0].what, 'Said better still');
   assert.doesNotMatch(await c.page(`/t/${ref}`), /Why then/);
 });
 
