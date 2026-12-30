@@ -1458,17 +1458,14 @@ export function laterHtml(items = []) {
 // Getting started (firststeps.js). The starters fill the Ask box; nothing is sent until they press Send.
 const STARTERS = ['Read the file I’ve attached and give me the main points in five lines', 'Find three UK suppliers of ... and put their prices in a spreadsheet', 'Draft a friendly reply to this customer: ...'];
 const STEP_WORDS = {
-  ask: ['Ask for something', () => `Type a job in the box below, as you’d say it to a colleague. Or start with one of these.<span class="fs-try">${STARTERS.map((t) => `<button type="button" class="btn secondary" data-ask-fill="${esc(t)}">${esc(t)}</button>`).join('')}</span>`],
-  file: ['Send a file with it', () => 'Use the paperclip by the box. It can read PDFs, Word, Excel and photos, and hand a finished file back.'],
-  approve: ['Check what comes back', () => 'Open the task when it says it’s ready. Approve it, or say what to change in your own words.'],
+  ask: ['Ask for something', () => `Type a job in the box below, as you’d say it to a colleague. If it needs a file, add it with the paperclip. Or start with one of these.<span class="fs-try">${STARTERS.map((t) => `<button type="button" class="btn secondary" data-ask-fill="${esc(t)}">${esc(t)}</button>`).join('')}</span>`],
+  approve: ['Check what comes back', (s) => `Open the task when it says it’s ready. Approve it, or say what to change in your own words.${s.repeats ? ' If you’d like it done again and again, say so there, like “do this every Monday at 9”.' : ''}`],
   code: ['Set up your phone code', () => 'You need it before you can say yes to things like orders and messages. It takes a minute. <a href="/second-step?next=/">Set it up</a>'],
-  repeat: ['Have it done every week', () => 'Once a job comes back right, say so on its task, like “do this every Monday at 9”.'],
 };
 export function firstStepsCard(steps) {
   if (!steps) return '';
   const next = steps.find((s) => !s.done);
-  const left = steps.filter((s) => !s.done).length;
-  return `<section class="first-steps" aria-label="Getting started"><div class="fs-top"><h2>Getting started</h2><span>${left === 1 ? 'One' : left} to go</span><form method="post" action="/first-steps/hide"><button class="btn link">Hide</button></form></div><ol>${steps.map((s) => `<li class="${s.done ? 'is-done' : s === next ? 'is-next' : ''}"><span class="fs-tick" aria-hidden="true">${s.done ? I.check : ''}</span><div><b>${STEP_WORDS[s.key][0]}${s.done ? '<span class="sr-only"> (done)</span>' : ''}</b>${s === next ? `<p>${STEP_WORDS[s.key][1]()}</p>` : ''}</div></li>`).join('')}</ol></section>`;
+  return `<section class="first-steps" aria-label="Getting started"><div class="fs-top"><h2>Getting started</h2><form method="post" action="/first-steps/hide"><button class="btn link">Hide</button></form></div><ol>${steps.map((s) => `<li class="${s.done ? 'is-done' : s === next ? 'is-next' : ''}"><span class="fs-tick" aria-hidden="true">${s.done ? I.check : ''}</span><div><b>${STEP_WORDS[s.key][0]}${s.done ? '<span class="sr-only"> (done)</span>' : ''}</b>${s === next ? `<p>${STEP_WORDS[s.key][1](s)}</p>` : ''}</div></li>`).join('')}</ol></section>`;
 }
 
 export function askBox() {

@@ -243,7 +243,7 @@ Admin settings > Connections > Your own systems (`src/clientsystems.js`) is ther
 
 ### Getting started
 
-A new person sees a short list above their tasks (`src/firststeps.js`): ask for something, send a file with it, check what comes back, the phone code if they may approve something set up here, and a repeating job where those are on. Each is ticked from what they have done, only the next one is open, and it goes when all are done, when they hide it, or once they have finished 25 tasks. Tests: `test/first-steps.test.js`.
+A new person sees a short list above their tasks (`src/firststeps.js`): ask for something, check what comes back, and the phone code if they may approve something set up here. Files and repeating jobs are optional, so they are mentioned inside a step and never asked for, and nothing counts what is left. Each is ticked from what they have done, only the next one is open, and it goes when all are done, when they hide it, or once they have finished 25 tasks. Tests: `test/first-steps.test.js`.
 
 ### No AI account yet
 
