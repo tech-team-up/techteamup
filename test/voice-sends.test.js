@@ -10,6 +10,7 @@ import { createVoiceSends } from '../src/voicesend.js';
 import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
 import { cardKey } from '../src/cards.js';
+import { recordAnswer } from '../src/feedback.js';
 import { dueReason, goingOn } from '../src/stale.js';
 import { quiet, setup, until } from './helpers.js';
 
@@ -263,6 +264,27 @@ test('a voice note answering a question reaches the turn that asked it, as a typ
   await svc.answer('Twelve.');
   await until(() => steers.length === 1, 5000);
   assert.match(steers[0], /"Twelve\."/);
+});
+
+test('the record of a spoken answer keeps its words, typed up before or after it went', async (t) => {
+  const svc = await slowService(t);
+  const w = await world(t, { svcUrl: svc.url });
+  w.tasks.update('SC-1', { status: 'needs_you', needs: 'Which price?', options: ['£10', '£12'] });
+  const up = await w.upload();
+  await w.send({ text: 'Not either.', files: [up.id], receipt: 'afafafaf-1', card: await card(w) });
+  const kept = () => w.db.prepare('SELECT outcome, answer, reply FROM decisions ORDER BY id DESC').get();
+  assert.equal(kept().reply, 'Not either.');
+  await svc.answer('Eleven pounds.');
+  await until(() => w.adapter.runs.length === 1, 5000);
+  assert.deepEqual(kept(), { outcome: 'replied', answer: null, reply: 'Not either.\n\nEleven pounds.' });
+  // Words that follow later land on the answer they belong to, and a spoken yes is never a tapped one.
+  w.tasks.update('SC-1', { status: 'needs_you', needs: 'Send it?', context: 'To Jordan', action: 'Send the email' });
+  const id = w.db.prepare('SELECT id FROM decisions ORDER BY id DESC').get().id;
+  recordAnswer(w.db, task1(w).id, '');
+  await w.tasks.voiceFollow(task1(w).id, '- note', { said: 'Yes.', answers: true }); // held by the release before
+  assert.equal(kept().reply, '');
+  await w.tasks.voiceFollow(task1(w).id, '- note', { said: 'Yes.', answers: id });
+  assert.deepEqual(kept(), { outcome: 'replied', answer: null, reply: 'Yes.' });
 });
 
 test('a voice note about a card that has changed since leaves the new card up', async (t) => {

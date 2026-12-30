@@ -125,6 +125,14 @@ export function recordAnswer(db, taskId, text, { via = null, at = Date.now() } =
   return { id: open.id, ...c };
 }
 
+// The words of a voice note that answered it, once they are typed up: without them a spoken answer is kept
+// as a blank one. Which answer it was is not judged again from them, so nothing said counts as a tap.
+export function addSpoken(db, id, words) {
+  const said = String(words || '').trim();
+  if (!Number.isInteger(id) || !said) return; // a message held by the release before kept true here
+  db.prepare("UPDATE decisions SET reply = CASE WHEN COALESCE(reply, '') = '' THEN ? ELSE reply || char(10) || char(10) || ? END WHERE id = ? AND outcome IN ('replied', 'answered')").run(said, said, id);
+}
+
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const clip = (s, n) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s || '');
 
