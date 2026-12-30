@@ -753,6 +753,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   }
   const tookOver = new Set(); // task ids whose conversation was just made on another agent
   function ensureSession(task) {
+    // A routine run has no conversation of its own until something is said on it (a person, a note, its
+    // carry-on): it gets one here, whichever that was, and forkRun fills it with what the run did.
+    if (task.run_key) db.prepare('UPDATE tasks SET session_id = ?, session_pending = 1 WHERE id = ? AND session_id IS NULL').run(taskSessionId(), task.id);
     const t = getTaskById(db, task.id);
     // Handed to another agent: the same conversation is made on that agent, and it holds it from now.
     const agent = t ? agentIdOf(t) : null;
@@ -3770,11 +3773,6 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     // card changed, is refused and nothing is delivered (never "Go ahead: <old action>"). Answers to
     // a question of a set are checked against their question (q) instead.
     if (tap && (q == null || q === '') && ((card != null && card !== up) || !tapAnswers(task).some((a) => sameAnswer(a, text)))) throw Object.assign(new Error(CARD_CHANGED), { status: 409, stale: true });
-    // A routine run's task has no session of its own until the owner writes in it (forkRun).
-    if (task.run_key && !task.session_id) {
-      db.prepare('UPDATE tasks SET session_id = ?, session_pending = 1 WHERE id = ? AND session_id IS NULL').run(taskSessionId(), task.id);
-      task = getTask(db, ref);
-    }
     const body = String(text || '').trim();
     if (!body && !files) throw new Error('text is required.');
     if (aside && ['needs_you', 'review'].includes(task.status) && !isChat(task)) {
@@ -4710,7 +4708,6 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       if (isPaused(t) || activeRun(t.id)) continue;
       const claimed = db.prepare('UPDATE tasks SET run_carried_at = ? WHERE id = ? AND run_carried_at IS NULL').run(nowMs, t.id).changes;
       if (!claimed) continue;
-      if (!t.session_id) db.prepare('UPDATE tasks SET session_id = ?, session_pending = 1 WHERE id = ? AND session_id IS NULL').run(taskSessionId(), t.id);
       const name = db.prepare('SELECT name FROM task_types WHERE id = ?').get(t.task_type_id)?.name || t.title;
       const why = String(t.result || t.summary || '').replace(/\s+/g, ' ').slice(0, 300);
       db.prepare("UPDATE tasks SET status = 'working', summary = ?, updated_at = ? WHERE id = ?").run('Carrying on: a restart of the agent cut this run off before it finished', nowMs, t.id);
