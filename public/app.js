@@ -492,12 +492,25 @@ document.addEventListener('submit', (e) => {
   d.showModal();
 }, true);
 
+// Why a form in place wasn't saved, under its buttons. The page's own (data-own), so a live update leaves it
+// there: while a turn is running one comes every second or so, and the reason was gone before it was read.
+const unsaid = (form) => form.querySelector('.warn[data-own]')?.remove();
+function sayWhy(form, why) {
+  unsaid(form);
+  form.insertAdjacentHTML('beforeend', '<p class="warn" role="alert" data-own></p>');
+  form.lastElementChild.textContent = why;
+  form.lastElementChild.scrollIntoView({ block: 'nearest' });
+}
+// Opened again later, a form starts without the last reason.
+document.addEventListener('toggle', (e) => e.target.matches?.('.rep-edit[open]') && unsaid(e.target), true);
+
 // Done: Mark all as read, without leaving the page.
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.done-read');
   if (!form) return;
   e.preventDefault();
   const btn = form.querySelector('button');
+  unsaid(form);
   btn.disabled = true;
   try {
     const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ tags: form.elements.tags.value }) });
@@ -505,7 +518,7 @@ document.addEventListener('submit', async (e) => {
     refreshInbox();
   } catch {
     btn.disabled = false;
-    if (!form.querySelector('.warn')) form.insertAdjacentHTML('beforeend', '<p class="warn">Not saved. Try again.</p>');
+    sayWhy(form, 'Not saved. Try again.');
   }
 });
 
@@ -680,6 +693,7 @@ document.addEventListener('submit', async (e) => {
   if (!form) return;
   e.preventDefault();
   const root = ownRoot(form);
+  unsaid(form);
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   form.classList.add('acting');
   try {
@@ -691,7 +705,7 @@ document.addEventListener('submit', async (e) => {
   } catch {
     form.classList.remove('acting');
     form.querySelectorAll('button').forEach((b) => (b.disabled = false));
-    if (!form.querySelector('.warn')) form.insertAdjacentHTML('beforeend', '<p class="warn">Not saved. Try again.</p>');
+    sayWhy(form, 'Not saved. Try again.');
   }
 });
 
@@ -712,6 +726,7 @@ document.addEventListener('submit', async (e) => {
   if (!form) return;
   e.preventDefault();
   const root = ownRoot(form);
+  unsaid(form);
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   try {
     const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: '{}' });
@@ -720,7 +735,7 @@ document.addEventListener('submit', async (e) => {
     if (root?.__acted) root.__acted();
   } catch {
     form.querySelectorAll('button').forEach((b) => (b.disabled = false));
-    if (!form.querySelector('.warn')) form.insertAdjacentHTML('beforeend', '<p class="warn">Not stopped. Try again.</p>');
+    sayWhy(form, 'Not stopped. Try again.');
   }
 });
 
@@ -733,7 +748,7 @@ document.addEventListener('submit', async (e) => {
   const f = new FormData(form);
   const body = { ...Object.fromEntries(f), days: f.getAll('days') };
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
-  form.querySelector('.warn')?.remove();
+  unsaid(form);
   try {
     const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Not saved. Try again.');
@@ -743,8 +758,7 @@ document.addEventListener('submit', async (e) => {
     refreshInbox();
     refreshRoutinePage();
   } catch (err) {
-    form.insertAdjacentHTML('beforeend', '<p class="warn" role="alert"></p>');
-    form.lastElementChild.textContent = err instanceof TypeError ? 'No connection. Try again.' : err.message;
+    sayWhy(form, err instanceof TypeError ? 'No connection. Try again.' : err.message);
   } finally {
     form.querySelectorAll('button').forEach((b) => (b.disabled = false));
   }
@@ -761,7 +775,7 @@ document.addEventListener('submit', async (e) => {
   const at = form.querySelector('input[name=at]')?.value;
   if (at) body.at = at;
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
-  form.querySelector('.warn')?.remove();
+  unsaid(form);
   try {
     const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Not saved. Try again.');
@@ -770,7 +784,7 @@ document.addEventListener('submit', async (e) => {
     refreshInbox();
   } catch (err) {
     form.querySelectorAll('button').forEach((b) => (b.disabled = false));
-    form.insertAdjacentHTML('beforeend', `<p class="warn">${String(err.message || 'Not saved. Try again.').replace(/[<&>]/g, '')}</p>`);
+    sayWhy(form, err instanceof TypeError ? 'No connection. Try again.' : err.message || 'Not saved. Try again.');
   }
 });
 
@@ -783,7 +797,7 @@ document.addEventListener('submit', async (e) => {
   if (!b?.name) return;
   const root = ownRoot(form);
   form.querySelectorAll('button').forEach((x) => (x.disabled = true));
-  form.querySelector('.warn')?.remove();
+  unsaid(form);
   try {
     const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ [b.name]: b.value }) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Not saved. Try again.');
@@ -793,7 +807,7 @@ document.addEventListener('submit', async (e) => {
     if (typeof refreshWide === 'function') refreshWide();
   } catch (err) {
     form.querySelectorAll('button').forEach((x) => (x.disabled = false));
-    form.insertAdjacentHTML('beforeend', `<p class="warn">${String(err.message || 'Not saved. Try again.').replace(/[<&>]/g, '')}</p>`);
+    sayWhy(form, err instanceof TypeError ? 'No connection. Try again.' : err.message || 'Not saved. Try again.');
   }
 });
 
