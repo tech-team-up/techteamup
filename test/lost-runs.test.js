@@ -272,7 +272,7 @@ test('a carry-on that keeps getting lost in restarts stops after a run of them a
   await until(() => db.prepare('SELECT status FROM tasks WHERE ref = ?').get(task.ref).status === 'needs_you');
   await tick(60);
   assert.equal(adapter.runs.length, RESTART_CARRY_MAX + 2, 'no further carry-on once the cap is reached');
-  assert.match(db.prepare('SELECT needs FROM tasks WHERE ref = ?').get(task.ref).needs, /restart/i);
+  assert.match(db.prepare('SELECT needs FROM tasks WHERE ref = ?').get(task.ref).needs, /cut off/);
 });
 
 test('a project chat whose carry-on was lost in a restart answers again', async (t) => {
