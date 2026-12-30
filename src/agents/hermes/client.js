@@ -61,10 +61,31 @@ export function modelFailure(d) {
 // asked again each pass about sessions Hermes had pruned), 140-620 whole re-reads of sessions already
 // read in the last hour per 10 minutes, against 3-48 when healthy. Hermes builds each answer on its
 // own thread, so the flood slowed page opens, the Ask box and routine starts for everyone. Two windows
-// in a row over the line log one error (the error log and its review pick it up), naming the
-// sessions asked for most, so the next caller doing this is found from the log, not from the slowness.
+// in a row over the line log one error (the error log and its review pick it up), naming what asked
+// (readerOf) and the sessions asked for most, so the next caller doing this is found from the log, not
+// from the slowness. The error's own stack is only whoever read next once the window was over.
 export const REREAD_ALERT = 100;
 export const REREAD_WINDOW_MS = 10 * 60_000;
+
+// What asked for a history: the nearest three functions in the call stack outside the agent adapters,
+// e.g. "readTranscript (src/server.js) < warmWaiting (src/server.js)".
+const APP_ROOT = new URL('../../../', import.meta.url).href;
+export function readerOf() {
+  const was = Error.stackTraceLimit;
+  Error.stackTraceLimit = 40;
+  const { stack } = new Error();
+  Error.stackTraceLimit = was;
+  const frames = [];
+  for (const line of stack.split('\n').slice(1)) {
+    const at = line.indexOf(APP_ROOT);
+    const file = at < 0 ? '' : line.slice(at + APP_ROOT.length).replace(/[:)].*$/, '');
+    if (!file || /^(src\/agents|node_modules)\//.test(file)) continue;
+    const name = line.match(/at (?:async )?(?:Object\.)?(.+?) \(/)?.[1] || '(unnamed)';
+    frames.push(`${name} (${file})`);
+    if (frames.length === 3) break;
+  }
+  return frames.join(' < ') || 'unknown';
+}
 
 // Thin client for the Hermes API server (the assistant).
 // retryBaseMs: first wait before retrying a start after a server error (doubles; 5 retries,
@@ -87,14 +108,17 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
   const page = (sessionId, offset) => call('GET', `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false&order=oldest&limit=${PAGE}&offset=${offset}&include_compacted=true`);
   // Whole reads of a session already read whole within the hour (see REREAD_ALERT).
   const wholeAt = new Map();
-  const reread = { start: now(), count: 0, gone: 0, by: new Map(), over: 0 };
+  const reread = { start: now(), count: 0, gone: 0, by: new Map(), readers: new Map(), over: 0 };
+  const most = (counts, n) => [...counts].sort((a, b) => b[1] - a[1]).slice(0, n);
+  const listed = (counts) => counts.map(([what, n]) => `${what} x${n}`).join(', ');
   function noteWholeRead(sessionId) {
     const t = now();
     if (t - reread.start >= rereadWindowMs) {
       if (reread.count >= rereadAlert) {
         if (++reread.over >= 2) {
-          const top = [...reread.by].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) => `${id} x${n}`).join(', ');
-          log.error(`Hermes history re-read flood: ${reread.count} whole re-reads of sessions already read in the last hour within ${Math.round(rereadWindowMs / 60_000)} min (${reread.gone} of them sessions Hermes no longer has); something is asking again for history that has not changed. Most asked: ${top}`);
+          // A caller with under a tenth of them is not what makes the flood.
+          const readers = most(reread.readers, 3).filter(([, n]) => n >= reread.count / 10);
+          log.error(`Hermes history re-read flood: ${reread.count} whole re-reads of sessions already read in the last hour within ${Math.round(rereadWindowMs / 60_000)} min (${reread.gone} of them sessions Hermes no longer has); something is asking again for history that has not changed. Asked by: ${listed(readers) || 'many callers, none with a tenth of them'}. Most asked: ${listed(most(reread.by, 5))}`);
           reread.over = 0;
         }
       } else reread.over = 0;
@@ -102,6 +126,7 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
       reread.count = 0;
       reread.gone = 0;
       reread.by.clear();
+      reread.readers.clear();
       for (const [id, at] of wholeAt) if (t - at > 3_600_000) wholeAt.delete(id);
     }
     const before = wholeAt.get(sessionId);
@@ -109,6 +134,8 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
     if (before != null && t - before <= 3_600_000) {
       reread.count++;
       reread.by.set(sessionId, (reread.by.get(sessionId) || 0) + 1);
+      const reader = readerOf();
+      reread.readers.set(reader, (reread.readers.get(reader) || 0) + 1);
       return true;
     }
     return false;

@@ -47,3 +47,20 @@ test("normal traffic is never logged: a history read once after a restart, held 
   await h.messages("s-last");
   assert.deepEqual(errors, []);
 });
+
+// 30 Dec 2026: the flood was logged with the stack of whoever read next, which was not what caused it.
+test("the flood names what asked for the most re-reads, not whoever read last", async () => {
+  const { h, errors, advance } = client();
+  async function readsEverything(n) { for (let i = 0; i < n; i++) await h.messages(`gone-${i % 20}`).catch(() => null); }
+  async function readsAFew() { for (let i = 0; i < 8; i++) await h.messages("gone-1").catch(() => null); }
+  async function bystander() { await h.messages("gone-3").catch(() => null); }
+  for (let w = 0; w < 2; w++) {
+    await readsEverything(REREAD_ALERT + 30);
+    await readsAFew();
+    advance(WINDOW);
+  }
+  await bystander();
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /Asked by: readsEverything \(test\/hermes-reread-alert\.test\.js\)[^,;]* x\d{3}\. Most asked: /);
+  assert.doesNotMatch(errors[0], /bystander|readsAFew/, "only what made a fair share of them");
+});

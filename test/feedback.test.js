@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { getTask } from '../src/db.js';
 import { classifyAnswer, afterAnswer, afterEntries, listFeedback } from '../src/feedback.js';
 import { parseTranscript } from '../src/timeline.js';
-import { setup } from './helpers.js';
+import { createHermes } from '../src/agents/hermes/client.js';
+import { quiet, setup } from './helpers.js';
 
 test('classifyAnswer: action questions', () => {
   const q = { action: 'Send the email' };
@@ -200,4 +201,97 @@ test('what followed an answer is the same from the light parse as from the full 
   const full = afterEntries(parseTranscript(msgs), 10000);
   assert.ok(full.length >= 5);
   assert.deepEqual(afterAnswer(msgs, 10000), full);
+});
+
+// 30 Dec 2026: 37 calls at limit 500 re-read every task's whole history each time, only to show what
+// followed answers given weeks before. The client holds 150 histories, so more tasks than that meant
+// a whole read of every one on every call.
+const T0 = 1_790_000_000_000;
+const HOUR = 3_600_000;
+async function manyAnswered(t, n, { steps = 20, now = T0 + 48 * HOUR } = {}) {
+  const { db, tasks } = setup();
+  t.after(() => tasks.stop());
+  const brand = db.prepare("SELECT id FROM brands WHERE key = 'SC'").get();
+  const task = db.prepare("INSERT INTO tasks (brand_id, ref, title, status, session_id, created_at, updated_at) VALUES (?, ?, 'T', 'done', ?, ?, ?)");
+  const q = db.prepare("INSERT INTO decisions (task_id, asked_at, needs, options, answered_at, outcome, kind, answer) VALUES (?, ?, 'Q', '[]', ?, 'answered', 'neutral', 'ok')");
+  for (let i = 0; i < n; i++) q.run(task.run(brand.id, `SC-${9000 + i}`, `s${i}`, T0, T0).lastInsertRowid, T0 + i, T0 + 60_000);
+  const api = { steps, whole: 0, gone: new Set(), clock: now };
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    const id = u.pathname.split('/')[3];
+    const offset = Number(u.searchParams.get('offset'));
+    if (!offset) api.whole++;
+    if (api.gone.has(id)) return Response.json({ error: { code: 'session_not_found' } }, { status: 404 });
+    const rows = [{ id: 1, role: 'user', content: 'ok', timestamp: T0 / 1000 + 60 }];
+    for (let k = 0; k < api.steps; k++) rows.push({ id: 2 + k, role: 'assistant', content: `step ${k}`, timestamp: T0 / 1000 + 61 + k });
+    return Response.json({ data: rows.slice(offset) });
+  };
+  const hermes = createHermes({ url: 'http://hermes.test', key: 'k', fetchImpl, log: quiet });
+  const list = (opts = {}) => listFeedback(db, { limit: 500, messages: (sid) => hermes.messages(sid), now: () => api.clock, ...opts });
+  return { db, api, list };
+}
+
+test('a caller that does not want what followed reads no history at all', async (t) => {
+  const { api, list } = await manyAnswered(t, 5);
+  const lean = await list({ after: false });
+  assert.equal(api.whole, 0);
+  assert.equal(lean.length, 5);
+  assert.ok(lean.every((f) => !('after' in f) && !('after_error' in f)));
+  const full = await list();
+  assert.deepEqual(full.map((f) => { const g = { ...f }; delete g.after; return g; }), lean, 'everything else is the same');
+  assert.ok(full.every((f) => f.after.length === 15));
+});
+
+test('asked again, what followed more answers than the client holds is not read again', async (t) => {
+  const { api, list } = await manyAnswered(t, 200);
+  const first = await list();
+  assert.equal(api.whole, 200);
+  assert.deepEqual(await list(), first, 'the same answer');
+  assert.equal(api.whole, 200, 'no history read whole a second time');
+});
+
+test('a quiet task with few steps is kept until something happens in it', async (t) => {
+  const { db, api, list } = await manyAnswered(t, 1, { steps: 3 });
+  assert.equal((await list())[0].after.length, 3);
+  await list();
+  assert.equal(api.whole, 1);
+  // Wakes up again: a turn runs and says more. While it runs and for an hour after, it is read as it is.
+  const id = db.prepare('SELECT task_id FROM decisions').get().task_id;
+  db.prepare("INSERT INTO task_runs (run_id, task_id, kind, status, created_at) VALUES ('r1', ?, 'message', 'running', ?)").run(id, api.clock);
+  api.steps = 5;
+  assert.equal((await list())[0].after.length, 5);
+  api.steps = 6;
+  db.prepare("UPDATE task_runs SET status = 'completed', ended_at = ? WHERE run_id = 'r1'").run(api.clock);
+  assert.equal((await list())[0].after.length, 6);
+  api.steps = 7; // stored a moment after the turn ended
+  assert.equal((await list())[0].after.length, 7);
+});
+
+test('fifteen steps are kept whatever the task does next, but not for a different answer', async (t) => {
+  const { db, api, list } = await manyAnswered(t, 1);
+  await list();
+  db.prepare('UPDATE tasks SET updated_at = ?').run(api.clock);
+  db.prepare("INSERT INTO task_runs (run_id, task_id, kind, status, created_at) SELECT 'r1', task_id, 'message', 'running', ? FROM decisions").run(api.clock);
+  const kept = db.prepare('SELECT * FROM decision_after').all();
+  await list();
+  assert.deepEqual(db.prepare('SELECT * FROM decision_after').all(), kept);
+  // Undo puts the question back; the answer given then is another one, followed by other steps.
+  db.prepare('UPDATE decisions SET answered_at = ?').run(T0 + 75_000);
+  assert.equal((await list())[0].after[0].text, 'step 12');
+});
+
+test('a history the assistant no longer has is asked for once', async (t) => {
+  const { api, list } = await manyAnswered(t, 1);
+  api.gone.add('s0');
+  const [a] = await list();
+  assert.match(a.after_error, /session_not_found/);
+  assert.deepEqual(await list(), [a]);
+  assert.equal(api.whole, 1);
+});
+
+test('any other failed read is tried again', async (t) => {
+  const { list } = await manyAnswered(t, 1);
+  const [a] = await list({ messages: async () => { throw new Error('timed out'); } });
+  assert.equal(a.after_error, 'timed out');
+  assert.equal((await list())[0].after.length, 15);
 });
