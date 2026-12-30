@@ -39,7 +39,7 @@ test('a routine run a restart cut off carries on once, in its own run task, fork
   const r = adapter.runs.at(-1);
   const task = runTask(db, 'local-gsk-cut');
   assert.equal(r.sessionId, task.session_id, 'the run task has its own session');
-  assert.match(r.input, /cut off by a restart of the agent/);
+  assert.match(r.input, /was cut off before it finished/);
   assert.match(r.input, /never redo or resend finished work/);
   assert.equal(task.status, 'working');
   assert.ok(task.run_carried_at, 'marked carried');
@@ -48,6 +48,17 @@ test('a routine run a restart cut off carries on once, in its own run task, fork
   assert.equal(cutRunTasks(db).length, 0);
   assert.equal(await tasks.carryOnCutRuns(), 0);
   assert.equal(adapter.runs.length, before + 1);
+});
+
+test('a routine run the agent ended itself carries on too, and nothing says a restart did it', async (t) => {
+  const { db, adapter, tasks, run, outcome } = fixture(t);
+  run('local-self-ended');
+  outcome('local-self-ended', { error: 'RuntimeError: interrupted_by_system(session_turn_lease_lost)' });
+  syncRunTasks(db);
+  assert.equal(await tasks.carryOnCutRuns(), 1);
+  await until(() => adapter.runs.length === 1);
+  assert.equal(runTask(db, 'local-self-ended').summary, 'Carrying on: this run was cut off before it finished');
+  assert.doesNotMatch(adapter.runs[0].input, /restart/);
 });
 
 test('ordinary failures, old runs, other agents and runs a newer run already followed are left alone', async (t) => {

@@ -495,11 +495,11 @@ A test task is a throwaway an automated check files and drives, hidden from the 
 ### A note only starts a turn when one is needed
 
 A routine's note (`task_note`) starts a turn only when one is needed. A note that always started its own turn would fill the run slots: routines logging daily progress on tasks already Done, and a task's own turn noting itself, which would then come back to it as a fresh turn. So:
-- On a **Done** or **Ready for review** task the note is kept on the task's page ("Note from ...", `notes.kept_at`) and starts no turn, so routine progress never wakes or reopens finished work. `act: true` sends it to the session anyway, for a finding that needs work (a customer asking for more).
+- On a **Done** or **Ready for review** task the note is kept on the task's page ("Note from ...", `notes.kept_at`) and starts no turn, so routine progress never wakes or reopens finished work. `act: true` sends it to the session anyway, for a finding that needs work (a customer asking for more). A routine run's task has no conversation of its own until its first turn, so that turn makes one, whether a note, a person's reply or the carry-on of a run that was cut off started it (`ensureSession` in src/tasks.js). It is a copy of the run's own conversation (`forkRun`), or a new one where that can't be copied (the task was handed to another agent, or the agent has no `fork`).
 - While the task's turn is going, the note goes **into that turn** (the Send now path: written down first, and if the turn ends before reading it, it goes in the next turn), never as an extra turn afterwards.
 - A note held while the task was paused or had questions open is kept instead of delivered if the task is Done or Ready for review by the time it is free.
 - The tool tells the assistant never to note the task it is working in: what the owner needs goes in its summary or result.
-Tests: test/notes-kept.test.js, test/notes.test.js.
+Tests: test/notes-kept.test.js, test/notes.test.js, test/runtasks.test.js.
 
 ### Nothing goes into Waiting that needs the owner or us
 
