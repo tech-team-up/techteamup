@@ -504,6 +504,13 @@ function sayWhy(form, why) {
 // Opened again later, a form starts without the last reason.
 document.addEventListener('toggle', (e) => e.target.matches?.('.rep-edit[open]') && unsaid(e.target), true);
 
+// Why a tap on an answer or an approval didn't go. An open task keeps it by its buttons until something is
+// answered (__refused, task.js). A card in the list is drawn again at once, so there it is said in the lines
+// at the foot of the screen, which no redraw touches, until the next press.
+let unsayWhy = null;
+const notSent = (root, why) => (root?.__refused ? root.__refused(why) : (unsayWhy = say({ text: why, ms: 10_000 }, { bad: true })));
+document.addEventListener('submit', () => (unsayWhy?.(), (unsayWhy = null)), true);
+
 // Done: Mark all as read, without leaving the page.
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.done-read');
@@ -558,9 +565,7 @@ document.addEventListener('submit', async (e) => {
       form.classList.remove('acting');
       if (r.status === 409) {
         const d = await r.json().catch(() => ({}));
-        const why = d.error || 'That question was already answered.';
-        if (root?.__refused) root.__refused(why);
-        else if (form.isConnected) form.insertAdjacentHTML('afterend', `<p class="warn">${esc(why)}</p>`);
+        notSent(root, d.error || 'That question was already answered.');
         refreshInbox();
         return;
       }
@@ -573,7 +578,7 @@ document.addEventListener('submit', async (e) => {
     } catch {
       form.classList.remove('acting');
       form.querySelectorAll('button').forEach((b) => (b.disabled = false));
-      if (form.isConnected) form.insertAdjacentHTML('afterend', '<p class="warn">Not sent. Try again.</p>');
+      notSent(root, 'Not sent. Try again.');
     }
     return;
   }
@@ -584,7 +589,6 @@ document.addEventListener('submit', async (e) => {
   }
   form.querySelectorAll('button').forEach((b) => (b.disabled = true));
   form.classList.add('acting');
-  const card = form.closest('.card');
   // The same tap again (its answer never came back) carries the same id, so the server takes it once.
   const tapped = `${form.elements.card?.value}|${text}`;
   if (form.__tapped !== tapped) Object.assign(form, { __tapped: tapped, __receipt: sendId() });
@@ -594,7 +598,7 @@ document.addEventListener('submit', async (e) => {
     if (r.status === 409) {
       // The card changed on the server before the tap arrived: nothing was sent.
       const d = await r.json().catch(() => ({}));
-      (form.closest('.card-act') || card)?.insertAdjacentHTML('beforeend', `<p class="warn">${esc(d.error || 'That card changed, so nothing was sent.')}</p>`);
+      notSent(null, d.error || 'That card changed, so nothing was sent.');
       refreshInbox();
       return;
     }
@@ -606,7 +610,7 @@ document.addEventListener('submit', async (e) => {
   } catch {
     form.classList.remove('acting');
     form.querySelectorAll('button').forEach((b) => (b.disabled = false));
-    (form.closest('.card-act') || card)?.insertAdjacentHTML('beforeend', '<p class="warn">Not sent. Try again.</p>');
+    notSent(null, 'Not sent. Try again.');
   }
 });
 
@@ -667,9 +671,7 @@ document.addEventListener('submit', async (e) => {
     if (r.status === 409) {
       // The result changed after this page showed it: nothing was approved, and the one now up shows.
       const d = await r.json().catch(() => ({}));
-      const why = d.error || 'That changed, so nothing was approved.';
-      if (root?.__refused) root.__refused(why);
-      else form.insertAdjacentHTML('afterend', `<p class="warn" role="alert">${esc(why)}</p>`);
+      notSent(root, d.error || 'That changed, so nothing was approved.');
       refreshInbox();
       return;
     }
@@ -683,7 +685,7 @@ document.addEventListener('submit', async (e) => {
     form.classList.remove('acting');
     btns.forEach((b) => b.removeAttribute('aria-disabled'));
     form.querySelectorAll('button').forEach((b) => (b.disabled = false));
-    if (form.isConnected && !form.parentElement.querySelector('.warn')) form.insertAdjacentHTML('afterend', '<p class="warn">Not saved. Try again.</p>');
+    notSent(root, 'Not saved. Try again.');
   }
 });
 

@@ -193,6 +193,7 @@ function drawLine(l) {
 }
 // said: words, or what the server answered { text, name, ref, undo, ms }. ref = the task it opens (href = another
 // page), ms = how long its Undo stands.
+// Gives back a way to take the line off early.
 export function say(said, { bad = false, keep = false } = {}) {
   const d = typeof said === 'string' ? { text: said } : said;
   // Words with nothing to press give way to the next line.
@@ -209,6 +210,7 @@ export function say(said, { bad = false, keep = false } = {}) {
   settle();
   // A box can come back just after (a card folding away when it is approved): clear of that one too.
   for (const ms of [250, 800, 2000]) setTimeout(settle, ms);
+  return () => lines.includes(l) && drop(l);
 }
 // Undo on one line takes back that line's change and says so in its own place.
 async function takeBack(l, e) {
