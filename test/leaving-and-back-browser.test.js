@@ -129,3 +129,36 @@ test('a year typed as 27 becomes 2027 in every date box, and Change on a repeati
   await at.press('Enter');
   assert.equal(await at.inputValue(), '2099-02-06T09:00');
 });
+
+test('why a form in place was not saved stays under its button through live updates, and goes with the next try', { timeout: 120000 }, async (t) => {
+  const x = await rig(t);
+  const ref = await x.make('Sales figures');
+  x.repeats.add(getTask(x.db, ref), null, { what: 'List the sales', every: 'once', date: '2099-01-05', time: '08:00' });
+  await x.go(`/t/${ref}`);
+  // An update of the task, as each step of a running turn sends, drawn by the page.
+  const update = async () => {
+    const drawn = x.page.waitForResponse(/\/partial/);
+    x.tasks.hub.emit(`task:${getTask(x.db, ref).id}`, { type: 'task' });
+    await drawn;
+    await x.page.waitForTimeout(400);
+  };
+  await x.page.locator('details.repeat > summary').click();
+  await x.page.locator('details.rep-edit > summary').click();
+  const form = x.page.locator('.rep-form');
+  await form.locator('input[name=date]').fill('2020-01-05');
+  await form.locator('button.primary').click();
+  const why = form.locator('.warn');
+  await why.waitFor();
+  await update();
+  await update();
+  assert.match(await why.innerText(), /^Nothing was changed: .* has passed, and it is now/);
+  const cut = await why.evaluate((e) => {
+    const [r, s] = [e.getBoundingClientRect(), e.closest('.task-scroll')?.getBoundingClientRect()];
+    return [r.top >= 0, r.bottom <= innerHeight, document.elementFromPoint(r.left + 20, r.bottom - 8) === e, !!s];
+  });
+  assert.deepEqual(cut.slice(0, 3), [true, true, true], 'all of it is on screen');
+  await form.locator('input[name=date]').fill('2099-02-05');
+  await form.locator('button.primary').click();
+  await why.waitFor({ state: 'detached' });
+  assert.match(x.db.prepare('SELECT rule FROM repeats').get().rule, /2099-02-05/);
+});
