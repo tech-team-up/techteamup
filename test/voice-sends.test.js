@@ -9,6 +9,8 @@ import { createTranscriber } from '../src/transcribe.js';
 import { createVoiceSends } from '../src/voicesend.js';
 import { createApp } from '../src/server.js';
 import { getTask } from '../src/db.js';
+import { cardKey } from '../src/cards.js';
+import { dueReason, goingOn } from '../src/stale.js';
 import { quiet, setup, until } from './helpers.js';
 
 // A message with a voice note is written down the moment it arrives and the page answered
@@ -191,4 +193,111 @@ test('the words still being typed up when the wait runs out follow on their own'
   await until(() => ctx.adapter.runs.length === 2 || ctx.db.prepare('SELECT COUNT(*) n FROM queued').get().n > 0, 3000);
   const all = ctx.adapter.runs.map((r) => (typeof r.input === 'string' ? r.input : r.input[0].content[0].text)).join('\n') + ctx.db.prepare('SELECT text FROM queued').all().map((q) => q.text).join('\n');
   assert.match(all, /A voice note the owner sent was still being typed up when it came to you\. It is:\n- voice-note-1\.webm[^\n]*\n {2}Voice note, typed up [^\n]*"The late words\."/);
+});
+
+// The task goes back to Working as the note is sent, not a minute later when its words are ready: the
+// card would otherwise go on asking for an answer already given.
+const REVIEW = { status: 'review', summary: 's', result: 'It is live.', purpose: 'Prices up to date.', next_step: 'nothing' };
+const task1 = (w) => getTask(w.db, 'SC-1');
+const card = async (w) => (await (await fetch(`${w.base}/t/SC-1`)).text()).match(/data-card="([^"]*)"/)?.[1];
+
+for (const [from, put] of [
+  ['Ready for your review', (w) => w.tasks.update('SC-1', REVIEW)],
+  ['Needs you', (w) => w.tasks.update('SC-1', { status: 'needs_you', needs: 'Which price?', options: ['£10', '£12'] })],
+  ['Waiting', (w) => w.tasks.update('SC-1', { status: 'waiting', summary: 's', waiting_on: 'Jordan at Acme', check_at: new Date(Date.now() + 3600_000).toISOString(), give_up_at: new Date(Date.now() + 86400_000).toISOString(), owner_action: 'nothing', our_action: 'nothing' })],
+  ['Done', (w) => w.tasks.update('SC-1', REVIEW) && w.tasks.approve('SC-1')],
+]) {
+  test(`a voice note sent on a task that is ${from} puts it back to Working at once, before it is typed up`, async (t) => {
+    const svc = await slowService(t);
+    const w = await world(t, { svcUrl: svc.url });
+    await put(w);
+    assert.notEqual(task1(w).status, 'working');
+    const up = await w.upload();
+    await w.send({ text: '', files: [up.id], receipt: 'ffffffff-1', card: (await card(w)) ?? '' });
+    assert.equal(w.adapter.runs.length, 0, 'its words are not ready');
+    assert.equal(task1(w).status, 'working');
+    assert.equal(task1(w).needs, '');
+    assert.equal(w.tasks.currentStep(task1(w).id), 'Typing up the voice note');
+    assert.equal(w.db.prepare('SELECT COUNT(*) n FROM decisions WHERE outcome IS NULL').get().n, 0, 'nothing is still being asked');
+    // It isn't idle meanwhile: nothing reviews it or files it as parked on a schedule.
+    assert.equal(dueReason(w.db, { ...task1(w), review_requested_at: Date.now() }), null);
+    assert.deepEqual(goingOn(w.db, task1(w).id), ['a voice note being typed up']);
+    await svc.answer('Twelve pounds.');
+    await until(() => w.adapter.runs.length === 1, 5000);
+    assert.match(inputs(w.adapter)[0], /"Twelve pounds\."/);
+    assert.doesNotMatch(inputs(w.adapter)[0], /card stays open/, 'said to the task, not beside a card');
+    assert.equal(task1(w).status, 'working');
+    if (from === 'Waiting') assert.match(w.db.prepare('SELECT status_before s FROM task_runs').get().s, /Jordan at Acme/, 'a reply that changes nothing still puts the wait back');
+  });
+}
+
+test('a voice note sent while the turn that asked is still going: no nudge when that turn ends first, and the words go next', async (t) => {
+  const svc = await slowService(t);
+  const w = await world(t, { svcUrl: svc.url });
+  await w.tasks.message('SC-1', 'Start');
+  await until(() => w.adapter.runs.length === 1, 3000);
+  w.tasks.update('SC-1', REVIEW);
+  const up = await w.upload();
+  await w.send({ text: '', files: [up.id], receipt: 'abababab-1', card: await card(w) });
+  assert.equal(task1(w).status, 'working');
+  w.adapter.status[w.adapter.runs[0].id] = { status: 'completed' };
+  await until(() => !w.tasks.activeRun(task1(w).id), 5000);
+  await new Promise((ok) => setTimeout(ok, 150));
+  assert.equal(w.adapter.runs.length, 1, 'not told to sort its status out: the words are coming');
+  await svc.answer('One more thing.');
+  await until(() => w.adapter.runs.length === 2, 5000);
+  assert.match(inputs(w.adapter)[1], /"One more thing\."/);
+});
+
+test('a voice note answering a question reaches the turn that asked it, as a typed answer does', async (t) => {
+  const svc = await slowService(t);
+  const w = await world(t, { svcUrl: svc.url });
+  const steers = [];
+  w.adapter.steerRun = async (runId, text) => steers.push(text);
+  await w.tasks.message('SC-1', 'Start');
+  await until(() => w.adapter.runs.length === 1, 3000);
+  w.tasks.update('SC-1', { status: 'needs_you', needs: 'Which price?' });
+  const up = await w.upload();
+  await w.send({ text: '', files: [up.id], receipt: 'acacacac-1', card: await card(w) });
+  assert.equal(task1(w).status, 'working');
+  await svc.answer('Twelve.');
+  await until(() => steers.length === 1, 5000);
+  assert.match(steers[0], /"Twelve\."/);
+});
+
+test('a voice note about a card that has changed since leaves the new card up', async (t) => {
+  const svc = await slowService(t);
+  const w = await world(t, { svcUrl: svc.url });
+  w.tasks.update('SC-1', { status: 'needs_you', needs: 'First question?' });
+  const old = await card(w);
+  w.tasks.update('SC-1', { status: 'needs_you', needs: 'Second question?' });
+  const up = await w.upload();
+  await w.send({ text: '', files: [up.id], receipt: 'adadadad-1', card: old });
+  assert.equal(task1(w).status, 'needs_you');
+  await svc.answer('Late words.');
+  await until(() => w.adapter.runs.length === 1, 5000);
+  assert.equal(task1(w).needs, 'Second question?');
+});
+
+test('a voice note that cannot be sent gives the card back, and Try again takes it off again', async (t) => {
+  const ctx = setup();
+  t.after(() => ctx.tasks.stop());
+  await ctx.tasks.create({ brand: 'SC', project: 'Content', title: 'Prices', brief: 'b', start: false });
+  ctx.tasks.update('SC-1', { status: 'needs_you', needs: 'Send it?', context: 'To Jordan', action: 'Send the email' });
+  const before = getTask(ctx.db, 'SC-1');
+  let broken = true;
+  const files = { row: () => ({ id: 'n1', transcript_status: 'done' }), attachments: async () => { if (broken) throw new Error('disk trouble'); return { text: '[Attached files]\n- n1', images: [] }; }, lineFor: () => '' };
+  const vs = createVoiceSends({ db: ctx.db, tasks: ctx.tasks, files, log: quiet, retryMs: 1 });
+  t.after(() => vs.stop());
+  vs.hold({ id: 'aeaeaeae-1', taskId: before.id, ids: ['n1'], card: cardKey(before) });
+  assert.equal(getTask(ctx.db, 'SC-1').status, 'working');
+  await vs.idle();
+  assert.equal(vs.row('aeaeaeae-1').status, 'failed');
+  assert.equal(cardKey(getTask(ctx.db, 'SC-1')), cardKey(before), 'the same card again');
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM decisions WHERE outcome IS NULL').get().n, 1);
+  broken = false;
+  vs.retry('aeaeaeae-1');
+  assert.equal(getTask(ctx.db, 'SC-1').status, 'working');
+  await vs.idle();
+  await until(() => ctx.adapter.runs.length === 1, 3000);
 });

@@ -1,6 +1,7 @@
 import { isHidden } from './testview.js';
 import { appClock, zoned } from './clock.js';
 import { jobsAhead, lastOneOff } from './repeats.js';
+import { wordsOnWay } from './voicesend.js';
 // One in-app review mechanism, formerly the quiet-Working stale check.
 // Eligibility uses an independent review clock: touching a summary or running a watcher is
 // not evidence that work remains. Never interrupt a live task turn or an owner's queued message.
@@ -137,6 +138,7 @@ export function goingOn(db, taskId) {
   const going = [];
   if (db.prepare("SELECT 1 FROM task_runs WHERE task_id = ? AND status = 'running'").get(taskId)) going.push('a run');
   if (db.prepare('SELECT 1 FROM queued WHERE task_id = ?').get(taskId)) going.push('a queued message');
+  if (wordsOnWay(db, taskId)) going.push('a voice note being typed up');
   if (db.prepare('SELECT 1 FROM tasks WHERE id = ? AND slot_wait_since IS NOT NULL').get(taskId)) going.push('a turn waiting for a free run slot');
   const w = db.prepare("SELECT COUNT(*) n FROM workers WHERE task_id = ? AND status = 'running'").get(taskId).n;
   if (w) going.push(`${w} worker${w === 1 ? '' : 's'}`);
@@ -162,7 +164,7 @@ export function dueReason(db, task, { now = Date.now() } = {}) {
   // Paused or delayed by the owner: nothing reviews it until it carries on (a delay ending resumes it).
   if (Number(task.paused_at || 0) > 0) return null;
   if (db.prepare("SELECT 1 FROM task_runs WHERE task_id = ? AND status = 'running'").get(task.id)) return null;
-  if (db.prepare('SELECT 1 FROM queued WHERE task_id = ?').get(task.id)) return null;
+  if (db.prepare('SELECT 1 FROM queued WHERE task_id = ?').get(task.id) || wordsOnWay(db, task.id)) return null;
   // A turn waiting in line for a run slot is work going on, not a stalled task.
   if (task.slot_wait_since) return null;
   const reviewed = lastReview(db, task.id)?.created_at || 0;

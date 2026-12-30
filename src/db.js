@@ -35,6 +35,7 @@ import { KEYS_SCHEMA } from './keyasks.js';
 import { GATED_SCHEMA } from './gated.js';
 import { SECOND_STEP_SCHEMA } from './secondstep.js';
 import { TOKEN_SCHEMA } from './tokens.js';
+import { setupVoiceSends } from './voicesend.js';
 import { folderRefs, noteKeys, otherKeys } from './refs.js';
 
 // review = the assistant thinks it is finished and the owner checks it: Approve makes it Done,
@@ -367,6 +368,7 @@ export function openDb(file) {
   db.exec(SECOND_STEP_SCHEMA); // the second sign-in step (secondstep.js)
   db.exec(KEYS_SCHEMA); // keys the agent asked for: names only, never values (keyasks.js)
   db.exec(TOKEN_SCHEMA); // token usage per model call (tokens.js)
+  setupVoiceSends(db); // messages waiting for a voice note to be typed up (voicesend.js)
   // Columns added after the first release.
   const addColumn = (table, name, def) => {
     if (!hasColumn(db, table, name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);

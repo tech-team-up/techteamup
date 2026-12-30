@@ -6,6 +6,8 @@
 // the wait for them runs out: then the words follow on their own). It survives restarts: start-up
 // finishes every one still held. A task's messages keep their order: one sent after a held one
 // waits behind it. Each goes with a receipt, so a retry or a restart never sends it twice.
+// The task goes back to Working as the message is written down, as it does for a typed one, not when
+// the words are ready: its card would otherwise still ask for an answer already given.
 import { getTaskById } from './db.js';
 
 const TRIES = 5;
@@ -27,11 +29,16 @@ export function setupVoiceSends(db) {
   CREATE INDEX IF NOT EXISTS voice_sends_task ON voice_sends(task_id, status, created_at);`);
   // The card that was up when it was sent (cards.js), so words that take a while never answer a later one.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('voice_sends') WHERE name = 'card'").get()) db.exec('ALTER TABLE voice_sends ADD COLUMN card TEXT');
+  // How the task stood when it went back to Working for these words (tasks.wordsComing), as JSON.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('voice_sends') WHERE name = 'was'").get()) db.exec('ALTER TABLE voice_sends ADD COLUMN was TEXT');
 }
+
+// Is a message to this task written down here and still to reach it? Then the task isn't idle: its words
+// start the next turn, so nothing nudges, reviews or parks it meanwhile.
+export const wordsOnWay = (db, taskId) => !!db.prepare("SELECT 1 FROM voice_sends WHERE task_id = ? AND status = 'holding'").get(taskId);
 
 export function createVoiceSends({ db, tasks, files, baseUrl = '', onChange = () => {}, log = console, retryMs = 3000, now = Date.now }) {
   const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl; // live: the setup can change it
-  setupVoiceSends(db);
   const row = (id) => db.prepare('SELECT * FROM voice_sends WHERE id = ?').get(String(id)) || null;
   const list = (s) => {
     try {
@@ -51,9 +58,24 @@ export function createVoiceSends({ db, tasks, files, baseUrl = '', onChange = ()
 
   function hold({ id, taskId, text = '', ids = [], device = null, card = null }) {
     db.prepare('INSERT OR IGNORE INTO voice_sends (id, task_id, text, files, device, created_at, card) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, taskId, String(text || ''), JSON.stringify(ids), device, now(), card);
+    reopen(id);
     onChange(taskId);
     kick(taskId);
     return row(id);
+  }
+
+  // The task goes back to Working for these words; how it stood is kept until they have reached it.
+  function reopen(id) {
+    const r = row(id);
+    if (r?.status !== 'holding' || r.was) return;
+    const was = tasks.wordsComing(r.task_id, { text: r.text, card: r.card });
+    if (was) db.prepare('UPDATE voice_sends SET was = ? WHERE id = ?').run(JSON.stringify(was), r.id);
+  }
+
+  // One that can't be sent: the task stands as it did, so its card is there to answer again.
+  function failed(r, tries, why) {
+    db.prepare("UPDATE voice_sends SET status = 'failed', tries = ?, error = ?, was = NULL WHERE id = ?").run(tries, why, r.id);
+    if (r.was && !wordsOnWay(db, r.task_id)) tasks.wordsLost(r.task_id, JSON.parse(r.was));
   }
 
   function kick(taskId) {
@@ -91,7 +113,7 @@ export function createVoiceSends({ db, tasks, files, baseUrl = '', onChange = ()
     const still = pending(ids);
     try {
       const att = ids.length ? await files.attachments(ids, baseOf(), { wait: false }) : null;
-      await tasks.message(task.ref, r.text, { files: att, device: r.device, receipt: r.id, card: r.card });
+      await tasks.message(task.ref, r.text, { files: att, device: r.device, receipt: r.id, card: r.card, answers: !!r.was && JSON.parse(r.was).status === 'needs_you' });
       db.prepare("UPDATE voice_sends SET status = 'sent', sent_at = ?, error = NULL, follow = ? WHERE id = ?").run(now(), JSON.stringify(still), r.id);
       log.log?.(`voice send ${task.ref}: delivered${still.length ? ' (a note still being typed up: its words follow)' : ''}`);
       onChange(r.task_id);
@@ -103,7 +125,7 @@ export function createVoiceSends({ db, tasks, files, baseUrl = '', onChange = ()
       const tries = r.tries + 1;
       log.error(`voice send ${task.ref} (try ${tries}): ${e.message}`);
       if (tries >= TRIES || e.status === 404) {
-        db.prepare("UPDATE voice_sends SET status = 'failed', tries = ?, error = ? WHERE id = ?").run(tries, e.message, r.id);
+        failed(r, tries, e.message);
         onChange(r.task_id);
         return true;
       }
@@ -143,6 +165,7 @@ export function createVoiceSends({ db, tasks, files, baseUrl = '', onChange = ()
     if (!r) throw Object.assign(new Error('Not found.'), { status: 404 });
     if (r.status !== 'failed') return r;
     db.prepare("UPDATE voice_sends SET status = 'holding', tries = 0, error = NULL WHERE id = ?").run(r.id);
+    reopen(r.id);
     onChange(r.task_id);
     kick(r.task_id);
     return row(id);
