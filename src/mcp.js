@@ -741,12 +741,13 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
 
   if (tasks.feedback) {
     server.registerTool('feedback_list', {
-      description: `How ${names.owner} answered your Needs you questions, oldest first: the question (needs, context), what was offered (an action or options), and the outcome. accepted (positive) = tapped the action or an option (answer says which); replied (mildly negative) = wrote back instead of using the buttons (reply holds the text); took_over (neutral) = "I'll do it"; answered (neutral) = a question with no buttons, answered in words; superseded (unknown) = the task moved on without an answer. after = the next things said and done in the task after the answer, so you can see what followed. Use it to learn how to ask better; then mark them reviewed.`,
+      description: `How ${names.owner} answered your Needs you questions, oldest first: the question (needs, context), what was offered (an action or options), and the outcome. accepted (positive) = tapped the action or an option (answer says which); replied (mildly negative) = wrote back instead of using the buttons (reply holds the text); took_over (neutral) = "I'll do it"; answered (neutral) = a question with no buttons, answered in words; superseded (unknown) = the task moved on without an answer. after = the next things said and done in the task after the answer, so you can see what followed (after false leaves it out). Use it to learn how to ask better; then mark them reviewed.`,
       inputSchema: {
         since: z.string().optional().describe('Only questions asked from this date/time on, e.g. "2026-10-21"'),
         unreviewed_only: z.boolean().optional().default(false).describe('Only answers not yet marked reviewed'),
         include_open: z.boolean().optional().default(false).describe('Also questions still waiting for an answer'),
         limit: z.number().int().optional().default(100),
+        after: z.boolean().optional().default(true).describe('false = leave out what followed each answer. It is read from the tasks\' histories, so send false whenever you only need the question, what was offered and the answer'),
       },
     }, wrap('feedback_list', (a) => tasks.feedback.list(a)));
 

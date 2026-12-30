@@ -3,6 +3,7 @@
 // Classified in code from the message that answered it, never by a model.
 import { parseTranscript } from './timeline.js';
 import { parseGrantTap } from './grants.js';
+import { isSessionGone } from './agents/shared.js';
 
 export const FEEDBACK_SCHEMA = `
 CREATE TABLE IF NOT EXISTS decisions (
@@ -26,6 +27,15 @@ CREATE TABLE IF NOT EXISTS decisions (
 CREATE INDEX IF NOT EXISTS decisions_task ON decisions(task_id, asked_at);
 CREATE INDEX IF NOT EXISTS decisions_review ON decisions(reviewed_at, asked_at);
 CREATE INDEX IF NOT EXISTS decisions_ended ON decisions(COALESCE(answered_at, asked_at)) WHERE outcome IS NOT NULL;
+-- What followed an answer, once it has settled (listFeedback), so no history is read for it again.
+CREATE TABLE IF NOT EXISTS decision_after (
+  decision_id INTEGER PRIMARY KEY REFERENCES decisions(id) ON DELETE CASCADE,
+  answered_at INTEGER NOT NULL,
+  version INTEGER NOT NULL,
+  mark TEXT NOT NULL,
+  steps TEXT,
+  error TEXT
+);
 `;
 
 // What each outcome says about the question.
@@ -119,7 +129,8 @@ const clip = (s, n) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s || '')
 
 // What happened in the task after the answer: the next few things said and done, from a session's
 // parsed entries (parse it once, however many answers it holds).
-export function afterEntries(entries, fromMs, limit = 15) {
+const AFTER_STEPS = 15;
+export function afterEntries(entries, fromMs, limit = AFTER_STEPS) {
   const out = [];
   let skippedAnswer = false;
   for (const e of entries) {
@@ -136,13 +147,47 @@ export function afterEntries(entries, fromMs, limit = 15) {
   return out;
 }
 
-export const afterAnswer = (messages, fromMs, limit = 15) => afterEntries(parseTranscript(messages, { lite: true }), fromMs, limit);
+export const afterAnswer = (messages, fromMs, limit = AFTER_STEPS) => afterEntries(parseTranscript(messages, { lite: true }), fromMs, limit);
 
 // Let pages and live streams in between sessions: one long review must not hold the server.
 const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
 
-// Answered questions for the reviewer, oldest first, with what followed each answer.
-export async function listFeedback(db, { since, unreviewed_only = false, include_open = false, limit = 100, messages } = {}) {
+// What followed an answer is read from the task's whole history, so it is kept once it can't change:
+// with all its steps there, for good; with fewer, until the task does something again. Nothing is kept
+// within an hour of the last thing that happened, while a turn may still be writing. A history the
+// agent no longer has is kept as that. AFTER_VERSION goes up when afterEntries shows a step differently.
+const AFTER_VERSION = 1;
+const SETTLED_MS = 3_600_000;
+function keptAfter(db, now) {
+  const get = db.prepare('SELECT * FROM decision_after WHERE decision_id = ?');
+  const put = db.prepare('INSERT OR REPLACE INTO decision_after (decision_id, answered_at, version, mark, steps, error) VALUES (?, ?, ?, ?, ?, ?)');
+  const runs = db.prepare("SELECT MAX(COALESCE(ended_at, created_at)) AS last, MAX(status = 'running') AS going FROM task_runs WHERE task_id = ?");
+  const standing = (r) => {
+    const { last, going } = runs.get(r.task_id);
+    return { mark: `${r.session_id} ${last || 0} ${r.task_updated}`, last: Math.max(last || 0, r.task_updated), going };
+  };
+  return {
+    get(r) {
+      const k = get.get(r.id);
+      if (!k || k.answered_at !== r.answered_at || k.version !== AFTER_VERSION) return null;
+      if (k.mark && k.mark !== standing(r).mark) return null;
+      return k.error ? { error: k.error } : { steps: JSON.parse(k.steps) };
+    },
+    // before: how the task stood when its history was asked for.
+    standing,
+    put(r, before, { steps = null, error = null }) {
+      const full = steps?.length >= AFTER_STEPS;
+      const last = Math.max(steps?.length ? Date.parse(steps.at(-1).at) : 0, full ? 0 : before.last);
+      if ((!full && before.going) || now() - last < SETTLED_MS) return;
+      // The question can have been deleted while its history was read.
+      if (db.prepare('SELECT 1 FROM decisions WHERE id = ?').get(r.id)) put.run(r.id, r.answered_at, AFTER_VERSION, full ? '' : before.mark, steps && JSON.stringify(steps), error);
+    },
+  };
+}
+
+// Answered questions for the reviewer, oldest first. after: with what followed each answer (false:
+// no history is read).
+export async function listFeedback(db, { since, unreviewed_only = false, include_open = false, limit = 100, after: withAfter = true, messages, now = Date.now } = {}) {
   const where = [];
   const args = [];
   if (since != null && since !== '') {
@@ -154,27 +199,40 @@ export async function listFeedback(db, { since, unreviewed_only = false, include
   if (unreviewed_only) where.push('d.reviewed_at IS NULL');
   if (!include_open) where.push('d.outcome IS NOT NULL');
   const rows = db
-    .prepare(`SELECT d.*, t.ref, t.title, t.session_id, t.status AS task_status,
+    .prepare(`SELECT d.*, t.ref, t.title, t.session_id, t.status AS task_status, t.updated_at AS task_updated,
       (SELECT json_group_array(tg.name) FROM task_tags x JOIN tags tg ON tg.id = x.tag_id WHERE x.task_id = t.id) AS tags_json
       FROM decisions d JOIN tasks t ON t.id = d.task_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY d.asked_at LIMIT ?`)
     .all(...args, Math.min(Math.max(1, limit | 0 || 100), 500));
-  const cache = new Map();
+  const kept = keptAfter(db, now);
+  const followed = new Map(); // decision id -> { steps } or { error }
+  const toRead = new Map(); // session -> its answers not kept
+  for (const r of rows) {
+    if (!withAfter || !messages || !r.answered_at || !r.session_id) continue;
+    const k = kept.get(r);
+    if (k) followed.set(r.id, k);
+    else toRead.set(r.session_id, [...(toRead.get(r.session_id) || []), r]);
+  }
+  for (const [sid, asked] of toRead) {
+    const before = asked.map((r) => kept.standing(r));
+    try {
+      const entries = parseTranscript(await messages(sid), { lite: true });
+      asked.forEach((r, i) => {
+        const got = { steps: afterEntries(entries, r.answered_at) };
+        followed.set(r.id, got);
+        kept.put(r, before[i], got);
+      });
+    } catch (e) {
+      asked.forEach((r, i) => {
+        followed.set(r.id, { error: e.message });
+        if (isSessionGone(e)) kept.put(r, before[i], { error: e.message });
+      });
+    }
+    await nextTurn();
+  }
   const out = [];
   for (const r of rows) {
     const options = parseOptions(r.options);
-    let after = null;
-    let afterError;
-    if (r.answered_at && r.session_id && messages) {
-      try {
-        if (!cache.has(r.session_id)) {
-          cache.set(r.session_id, parseTranscript(await messages(r.session_id), { lite: true }));
-          await nextTurn();
-        }
-        after = afterEntries(cache.get(r.session_id), r.answered_at);
-      } catch (e) {
-        afterError = e.message;
-      }
-    }
+    const { steps: after, error: afterError } = followed.get(r.id) || {};
     out.push({
       id: r.id,
       task: { ref: r.ref, title: r.title, tags: JSON.parse(r.tags_json || '[]'), status_now: r.task_status },
