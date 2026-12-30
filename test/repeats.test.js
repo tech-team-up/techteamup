@@ -631,12 +631,10 @@ test('a one-off moved to a time that has gone, or booked for one, is refused in 
 test('new words leave the timetable alone on a job every hour, one stopped, one being started and one trying again', async (t) => {
   const c = await start(t);
   const save = async (x, id, what) => {
-    const { what: _, ...was } = c.one(id);
+    const was = c.one(id);
     const r = await c.as('fin', `/t/${x.ref}/repeat/${id}/edit`, formOf(JSON.parse(was.rule), what));
     assert.equal(r.status, 200, r.text);
-    const { what: now, ...is } = c.one(id);
-    assert.equal(now, what);
-    assert.deepEqual(is, was);
+    assert.deepEqual(c.one(id), { ...was, what });
   };
   const hourly = await c.daily();
   c.db.prepare('UPDATE tasks SET ai_wait = 1 WHERE id = ?').run(hourly.id);
