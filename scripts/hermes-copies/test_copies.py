@@ -198,7 +198,7 @@ class Kit(unittest.TestCase):
         self.assertEqual((two / ".env").stat().st_mode & 0o777, 0o600)
         self.assertIn(f"HERMES_COPIES={self.first}:{two}", (self.first / ".env").read_text())
         cfg = (two / "config.yaml").read_text()
-        for line in ("provider: first_copy_schedules", "- mine", "- shared_history", "dispatch_in_gateway: false"):
+        for line in ("provider: first_copy_schedules", "- mine", "- shared_history", "dispatch_in_gateway: false", "misfire_grace_minutes: 0"):
             self.assertIn(line, cfg)
         self.assertNotIn("first_copy_schedules", (self.first / "config.yaml").read_text())
         self.assertIn("in use", self.run_kit("add", "--port", "19652", "--hermes", "/x/hermes").stderr)

@@ -193,6 +193,7 @@ def config_for(home: Path, known=()) -> str:
             d = d[k]
         d[last] = value
     put("cron.provider", "first_copy_schedules")
+    put("cron.misfire_grace_minutes", 0)     # or Hermes starts any job over 10 minutes late here, outside the first copy's limit
     put("gateway.multiplex_profiles", False)
     put("kanban.dispatch_in_gateway", False)  # one dispatcher
     put("curator.enabled", False)             # one tidier of the shared skills
