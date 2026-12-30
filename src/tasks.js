@@ -27,7 +27,7 @@ import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, NOT_PROCESSED, PART_
 import { createSlots, isRoutineKey, priorityOf as taskPriority, PRIORITIES, PRIORITY_LABELS } from './slots.js';
 import { nameList, recordedTag } from './lookup.js';
 import { forStaff, strategiesFor, strategyBlock, strategyRule, unknownBrand } from './strategy.js';
-import { listFeedback, markReviewed, openDecision, recordAnswer, recordAsked, recordSettled, recordSuperseded } from './feedback.js';
+import { addSpoken, listFeedback, markReviewed, openDecision, recordAnswer, recordAsked, recordSettled, recordSuperseded } from './feedback.js';
 import { VOICE_PENDING } from './files.js';
 import { routineHref } from './links.js';
 import { areaPath, CUT_RUN, getProcess, processChatRef, processHref, processIdOfChat, routineGap } from './processes.js';
@@ -2641,8 +2641,9 @@ If the answer/question is unchanged, preserve it and any open multi-question set
 
   // A voice note whose message went before Whisper had typed it up (the wait for it ran
   // out): its words follow as a message of their own.
-  async function voiceFollow(taskId, line) {
+  async function voiceFollow(taskId, line, { said = '', answers = null } = {}) {
     const task = getTaskById(db, taskId);
+    addSpoken(db, answers, said);
     if (!task || !line) return null;
     const words = line.includes(VOICE_PENDING) ? null : line;
     if (!words) return null;
@@ -3701,8 +3702,9 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // for that card, and words written before the card now up reach the session without touching it.
   // qs: the questions q is one of.
   // answers: it answered a card that made way for it already (wordsComing), so a going turn gets it now.
+  // { id }: the record of that answer, which its voice note's words go on.
   // waited, answeredAt: a yes that waited its few seconds for Undo, and when it was tapped (what the record says).
-  async function message(ref, text, { via, files = null, q = null, qs = null, card = null, device = null, receipt = null, now: pushNow = false, request = false, byHand = true, tap = false, user = null, bystander = false, aside = false, waited = false, answeredAt = null, answers = false } = {}) {
+  async function message(ref, text, { via, files = null, q = null, qs = null, card = null, device = null, receipt = null, now: pushNow = false, request = false, byHand = true, tap = false, user = null, bystander = false, aside = false, waited = false, answeredAt = null, answers = null } = {}) {
     let task = getTask(db, ref);
     if (!task) throw noTask(ref);
     if (task.deleted_at) throw Object.assign(new Error('That task was deleted.'), { status: 410 });
@@ -3890,7 +3892,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     // Any message from the owner puts the assistant back to work: a Needs you, Ready for review,
     // Waiting or Done task reopens as Working, and the message goes to its own session with the full
     // history ("Not done: ..." on a task in review is just such a message).
-    if (task.status === 'needs_you') recordAnswer(db, task.id, body, { via, ...(answeredAt ? { at: answeredAt } : {}) });
+    const answered = task.status === 'needs_you' ? recordAnswer(db, task.id, body, { via, ...(answeredAt ? { at: answeredAt } : {}) }) : answers;
+    addSpoken(db, answered?.id, files?.said);
     // Only the owner in the app gives a standing approval: a relayed message (a chat via task_message,
     // an urgent answer) never does, so no other session or caller can approve on the owner's behalf.
     const tap = !via && task.status === 'needs_you' && task.action && task.grant_offer ? parseGrantTap(body, task.action) : null;
@@ -3936,11 +3939,10 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const up = cardKey(task);
     if (card != null && up && card !== up) return null;
     if (heldYes?.pending(`t${task.id}`)) return null;
-    let asked = false;
+    let asked = null;
     if (task.status === 'needs_you') {
       if (openSet(db, task.id) || (task.action && parseGrantTap(text, task.action)) || (closesByCard(task) && /^close it\.?$/i.test(text.trim()))) return null;
-      asked = !!openDecision(db, task.id);
-      recordAnswer(db, task.id, text);
+      asked = recordAnswer(db, task.id, text)?.id ?? null;
     }
     if (workHold(db)) db.prepare('UPDATE tasks SET owner_resumed_at = ? WHERE id = ?').run(now(), task.id);
     if (task.snoozed_until) db.prepare('UPDATE tasks SET snoozed_until = NULL WHERE id = ?').run(task.id);

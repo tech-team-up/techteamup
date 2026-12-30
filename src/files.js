@@ -792,7 +792,9 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
       const buf = await sharp(f.cached).rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer().catch(() => null);
       if (buf) images.push(`data:image/jpeg;base64,${buf.toString('base64')}`);
     }
-    return { text, images };
+    // The words of the voice notes among them, for the record of what an answer said.
+    const said = rows.filter((f) => f.kind === 'audio' && f.transcript).map((f) => f.transcript).join('\n\n');
+    return { text, images, said };
   }
 
   // What the assistant is told about an audio file's words (voice notes).

@@ -78,6 +78,12 @@ export function createVoiceSends({ db, tasks, files, baseUrl = '', onChange = ()
     if (r.was && !wordsOnWay(db, r.task_id)) tasks.wordsLost(r.task_id, JSON.parse(r.was));
   }
 
+  // The question it answered, when it answered one: { id } of the record of that answer.
+  const answered = (r) => {
+    const was = r.was ? JSON.parse(r.was) : null;
+    return was?.status === 'needs_you' ? { id: was.asked } : null;
+  };
+
   function kick(taskId) {
     if (stopped) return Promise.resolve();
     const going = chains.get(taskId);
@@ -113,7 +119,7 @@ export function createVoiceSends({ db, tasks, files, baseUrl = '', onChange = ()
     const still = pending(ids);
     try {
       const att = ids.length ? await files.attachments(ids, baseOf(), { wait: false }) : null;
-      await tasks.message(task.ref, r.text, { files: att, device: r.device, receipt: r.id, card: r.card, answers: !!r.was && JSON.parse(r.was).status === 'needs_you' });
+      await tasks.message(task.ref, r.text, { files: att, device: r.device, receipt: r.id, card: r.card, answers: answered(r) });
       db.prepare("UPDATE voice_sends SET status = 'sent', sent_at = ?, error = NULL, follow = ? WHERE id = ?").run(now(), JSON.stringify(still), r.id);
       log.log?.(`voice send ${task.ref}: delivered${still.length ? ' (a note still being typed up: its words follow)' : ''}`);
       onChange(r.task_id);
@@ -145,7 +151,7 @@ export function createVoiceSends({ db, tasks, files, baseUrl = '', onChange = ()
       // Taken off the list first: a stop in between can only lose a repeat of words the thread shows.
       if (!db.prepare('UPDATE voice_sends SET follow = ? WHERE id = ? AND follow = ?').run(JSON.stringify(left), r.id, r.follow).changes) continue;
       const task = getTaskById(db, r.task_id);
-      if (task) await tasks.voiceFollow(task.id, line);
+      if (task) await tasks.voiceFollow(task.id, line, { said: files.row(fileId)?.transcript, answers: answered(r)?.id });
       n++;
     }
     return n;

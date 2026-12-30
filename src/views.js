@@ -1120,7 +1120,7 @@ function cardEnd(d) {
   if (d.via === 'standing approval') return `Approved by a standing approval: ${d.answer || d.action}`;
   if (d.outcome === 'accepted') return d.action ? `Approved: ${d.answer || d.action}` : `Answer: ${d.answer}`;
   if (d.outcome === 'took_over') return 'Taken over: "I\'ll do it"';
-  if (d.outcome === 'replied') return `Reply: ${oneLine(d.reply)}`;
+  if (d.outcome === 'replied') return d.reply ? `Reply: ${oneLine(d.reply)}` : 'Answered in the conversation';
   if (d.outcome === 'answered') return d.reply ? `Answer: ${oneLine(d.reply)}` : 'Answered in the conversation';
   if (d.via === 'settled' || d.ended_status === 'settled') return `Settled: ${oneLine(d.reply)}`;
   return `Not answered: the task ${movedOn(d.ended_status)}`;
