@@ -185,8 +185,8 @@ test('Inbox has one tab per status with counts; only the chosen tab shows, and t
   tasks.update('SC-5', { status: 'done', result: 'ok' });
   tasks.update('SC-6', { status: 'done', result: 'ok' });
   tasks.update('HC-1', { status: 'done', result: 'ok' });
-  db.prepare("UPDATE tasks SET updated_at = ? WHERE ref = 'SC-5'").run(Date.now() - 3 * 86400000);
-  db.prepare("UPDATE tasks SET updated_at = ? WHERE ref = 'SC-6'").run(Date.now() - 30 * 86400000);
+  db.prepare("UPDATE tasks SET done_at = ? WHERE ref = 'SC-5'").run(Date.now() - 3 * 86400000);
+  db.prepare("UPDATE tasks SET done_at = ? WHERE ref = 'SC-6'").run(Date.now() - 30 * 86400000);
   const panel = (html, s) => html.match(new RegExp(`<section class="tabpanel"[^>]*data-panel="${s}"[^>]*>([\\s\\S]*?)</section>`));
   const tabOf = (html, s) => html.match(new RegExp(`<a class="tab tab-${s}[^"]*"[^>]*aria-selected="(true|false)"[^>]*>.*?<span class="tab-n">(\\d+)</span>`));
 

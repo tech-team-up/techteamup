@@ -16,7 +16,7 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { brandTag, brandTags, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setDefaultBrand, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { brandTag, brandTags, byListed, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setDefaultBrand, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { answerSender, createHeldYes } from './heldyes.js';
@@ -1091,12 +1091,12 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const tags = slugsOf(active);
     // Needs you and Ready for review are what waits on the person looking: the tasks they own.
     const me = viewer();
-    const groups = Object.fromEntries([...v.TABS, 'review'].map((s) => [s, listTasks(db, { tags, status: s, ...(s !== 'done' ? { snoozed: false } : {}), ...(me && (s === 'needs_you' || s === 'review') ? { mine: me } : {}) })]));
+    const groups = Object.fromEntries([...v.TABS, 'review'].map((s) => [s, listTasks(db, { tags, status: s, listed: true, ...(s !== 'done' ? { snoozed: false } : {}), ...(me && (s === 'needs_you' || s === 'review') ? { mine: me } : {}) })]));
     // Paused, delayed or snoozed by the owner: their own section on the Waiting tab, never mixed in with
     // the real waits (a task held by the owner is not waiting on anyone).
-    groups.held = listTasks(db, { tags, snoozed: true });
+    groups.held = listTasks(db, { tags, snoozed: true }).sort(byListed);
     // Waiting on someone else's answer or review: on the person's Waiting tab, not lost.
-    const theirs = me ? ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, snoozed: false, mine: { ...me, not: true } })) : [];
+    const theirs = me ? ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, listed: true, snoozed: false, mine: { ...me, not: true } })) : [];
     if (theirs.length) groups.waiting = [...theirs, ...(groups.waiting || [])];
     const counts = countsForMe(db, tags);
     const placeOf = linePlaces();
@@ -1563,14 +1563,14 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const lineIds = (tasks.slots?.queue() || []).filter((w) => !w.routine).map((w) => w.taskId);
     // A routine's runs show once under Finished, the newest, so a daily one doesn't fill the list: picked
     // from a few columns, and only the ones shown are read in full.
-    const heads = db.prepare(`SELECT t.id, t.status, t.task_type_id, t.updated_at FROM tasks t WHERE t.id IN (SELECT value FROM json_each(?)) AND ${notTest()}`).all(JSON.stringify(projectTaskIds(db, row.id, { lineIds, done: 25 })));
+    const heads = db.prepare(`SELECT t.id, t.status, t.task_type_id, t.updated_at, t.done_at FROM tasks t WHERE t.id IN (SELECT value FROM json_each(?)) AND ${notTest()}`).all(JSON.stringify(projectTaskIds(db, row.id, { lineIds, done: 25 })));
     const seenRoutine = new Set();
-    const newest = new Set(heads.filter((t) => t.status === 'done').sort((a, b) => b.updated_at - a.updated_at)
+    const newest = new Set(heads.filter((t) => t.status === 'done').sort(byListed)
       .filter((t) => !t.task_type_id || (!seenRoutine.has(t.task_type_id) && seenRoutine.add(t.task_type_id))).slice(0, 5).map((t) => t.id));
     const all = getTasksByIds(db, heads.filter((t) => t.status !== 'done' || newest.has(t.id) || lineIds.includes(t.id)).map((t) => t.id));
     const rank = { needs_you: 0, review: 1, working: 2, waiting: 3 };
-    const open = all.filter((t) => t.status in rank).sort((a, b) => rank[a.status] - rank[b.status] || b.updated_at - a.updated_at);
-    const done = all.filter((t) => newest.has(t.id)).sort((a, b) => b.updated_at - a.updated_at);
+    const open = all.filter((t) => t.status in rank).sort((a, b) => rank[a.status] - rank[b.status] || byListed(a, b));
+    const done = all.filter((t) => newest.has(t.id)).sort(byListed);
     const routines = typesWithLast('WHERE ypj.project_id = ? AND tt.enabled = 1 AND COALESCE(tt.last_status, \'\') != \'removed\'', row.id)
       .sort((a, b) => (Date.parse(a.next_run_at || '') || Infinity) - (Date.parse(b.next_run_at || '') || Infinity));
     const placeOf = linePlaces();
@@ -2452,7 +2452,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // (questions, then work ready for review), plus where the given task now stands.
   app.get('/queue', (req, res) => {
     const tags = slugsOf(activeTags(req.query.tags));
-    const refs = ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, snoozed: false, ...(viewer() ? { mine: viewer() } : {}) }).map((t) => t.ref));
+    const refs = ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, listed: true, snoozed: false, ...(viewer() ? { mine: viewer() } : {}) }).map((t) => t.ref));
     const asked = req.query.cur ? getTask(db, String(req.query.cur)) : null;
     const cur = asked && canSee(db, viewer(), asked) ? asked : null;
     res.json({ refs, status: cur?.status || null, snoozed: isSnoozed(cur) || isPaused(cur) });
@@ -3203,7 +3203,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const runs = routineRunTasks(db, type.id).map((r) => ({ ...r, thumbs: r.files_json ? runThumbs(r) : [] }));
     const skips = type.cron_job_id ? routineSkips(db, type.cron_job_id, nowSec - RUN_TASK_DAYS * 86400) : [];
     const week = type.cron_job_id ? routineOutcomes(db, type.cron_job_id, 7, nowSec, type.id) : null;
-    const others = listTasks(db, { typeId: type.id, runs: false, limit: 200 });
+    const others = listTasks(db, { typeId: type.id, runs: false, limit: 200 }).sort(byListed);
     return { type, runs, skips, week, tasks: others, usage: routineUsage(db, type.id, '7d') };
   }
   async function routinePage(req, res, { chatOpen }) {

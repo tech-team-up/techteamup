@@ -9,7 +9,7 @@ import { inApp } from './nativeapp.js';
 import { AFFILIATE_NOTE, RECOMMENDED } from './recommended.js';
 import { MAX_LIMIT } from './slots.js';
 import { grantLabel, grantValue, SCOPES } from './grants.js';
-import { KIND_LABELS, STATUS_LABELS } from './db.js';
+import { KIND_LABELS, listedAt, STATUS_LABELS } from './db.js';
 import { isSnoozed, snoozeLabel, ukParts } from './snooze.js';
 import { delayChoices, holdAsked, isPaused, pauseLabel, pauseNote, ukWhen } from './pause.js';
 import { whyLine } from './whydate.js';
@@ -914,7 +914,7 @@ export const prioBadge = (t) => (!t || t.status === 'done' || t.status === 'chat
 // prog: how far a Working task is and when it should be done, in the slot the tags had.
 // prog (a Working task's time left) leads the line, so every row's time starts at the same place and
 // the Working list, soonest finish first, reads straight down.
-const meta = (t, q = '', prog = '') => `<span class="row-meta">${prog}${wsMarks(t.tags, { hide: hideOf(q) })}${prioBadge(t)}<span class="meta-t">${segs(when(t.updated_at), workersNote(t).replace(/^ · /, ''), t.used_cost >= 0.005 && `<span class="used" title="Used so far, at API prices">${money(t.used_cost)}</span>`)}</span>${routineMark(t)}</span>`;
+const meta = (t, q = '', prog = '') => `<span class="row-meta">${prog}${wsMarks(t.tags, { hide: hideOf(q) })}${prioBadge(t)}<span class="meta-t">${segs(when(listedAt(t)), workersNote(t).replace(/^ · /, ''), t.used_cost >= 0.005 && `<span class="used" title="Used so far, at API prices">${money(t.used_cost)}</span>`)}</span>${routineMark(t)}</span>`;
 
 // List row: used for Working / Waiting / Done, routines and search.
 // A task waiting in line for a run slot: where it stands, the next to run first.
@@ -1213,7 +1213,7 @@ const cardFiles = (t) => decisionFiles(t, fileResolverOf(t.id), { cls: 'on-card'
 // the top right, and the worker line has a full-width row of its own below them, so on a phone
 // nothing is squeezed, cut short or runs into anything. "+1" stays with the last tag.
 const cardTop = (t, q, { workers = false } = {}) =>
-  `<span class="card-top"><span class="card-lead">${wsMarks(t.tags, { hide: hideOf(q) })}${prioBadge(t)}${routineMark(t)}</span><span class="card-time">${when(t.updated_at)}</span>${workers && t.workers_running ? `<span class="card-brand">${workersNote(t).replace(/^ · /, '')}</span>` : ''}</span>`;
+  `<span class="card-top"><span class="card-lead">${wsMarks(t.tags, { hide: hideOf(q) })}${prioBadge(t)}${routineMark(t)}</span><span class="card-time">${when(listedAt(t))}</span>${workers && t.workers_running ? `<span class="card-brand">${workersNote(t).replace(/^ · /, '')}</span>` : ''}</span>`;
 
 // Inbox card for work ready for review: one link over the card, Approve / Not done in the strip below.
 // The full detail (what it was for, the result) is on the task page, not in the list.
