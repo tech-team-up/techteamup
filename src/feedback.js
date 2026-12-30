@@ -4,6 +4,7 @@
 import { parseTranscript } from './timeline.js';
 import { parseGrantTap } from './grants.js';
 import { isSessionGone } from './agents/shared.js';
+import { hideInStep } from './stepsecrets.js';
 
 export const FEEDBACK_SCHEMA = `
 CREATE TABLE IF NOT EXISTS decisions (
@@ -128,10 +129,14 @@ const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const clip = (s, n) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s || '');
 
 // What happened in the task after the answer: the next few things said and done, from a session's
-// parsed entries (parse it once, however many answers it holds).
+// parsed entries (parse it once, however many answers it holds). Passwords and keys are taken out as they
+// are on the task page (stepsecrets.js): these steps are kept in the database, so they reach its backups too.
 const AFTER_STEPS = 15;
 export function afterEntries(entries, fromMs, limit = AFTER_STEPS) {
   const out = [];
+  const known = new Set();
+  // A little more than is shown, so one cut off at the end is still known for what it is.
+  const seen = (s, n) => clip(hideInStep(String(s || '').slice(0, n + 400), known), n);
   let skippedAnswer = false;
   for (const e of entries) {
     if (e.ts == null || e.ts < fromMs - 2000) continue;
@@ -139,11 +144,13 @@ export function afterEntries(entries, fromMs, limit = AFTER_STEPS) {
       skippedAnswer = true; // the answer itself is already in the row
       continue;
     }
-    if (e.kind === 'owner') out.push({ at: iso(e.ts), who: 'owner', text: clip(e.text, 1500), ...(e.via ? { via: e.via } : {}) });
-    else if (e.kind === 'assistant') out.push({ at: iso(e.ts), who: 'assistant', text: clip(e.text, 800) });
-    else if (e.kind === 'call') out.push({ at: iso(e.ts), who: 'assistant', did: clip(`${e.tool}${e.preview ? `: ${e.preview}` : ''}`, 200), ...(e.note ? { said: clip(e.note, 300) } : {}) });
+    if (e.kind === 'owner') out.push({ at: iso(e.ts), who: 'owner', text: seen(e.text, 1500), ...(e.via ? { via: e.via } : {}) });
+    else if (e.kind === 'assistant') out.push({ at: iso(e.ts), who: 'assistant', text: seen(e.text, 800) });
+    else if (e.kind === 'call') out.push({ at: iso(e.ts), who: 'assistant', did: seen(`${e.tool}${e.preview ? `: ${e.preview}` : ''}`, 200), ...(e.note ? { said: seen(e.note, 300) } : {}) });
     if (out.length >= limit) break;
   }
+  // One recognised only later on goes from the earlier steps too.
+  if (known.size) for (const s of out) for (const k of ['text', 'did', 'said']) if (s[k]) s[k] = hideInStep(s[k], known);
   return out;
 }
 
@@ -156,8 +163,16 @@ const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
 // with all its steps there, for good; with fewer, until the task does something again. Nothing is kept
 // within an hour of the last thing that happened, while a turn may still be writing. A history the
 // agent no longer has is kept as that. AFTER_VERSION goes up when afterEntries shows a step differently.
-const AFTER_VERSION = 1;
+const AFTER_VERSION = 2; // 2: passwords and keys hidden
 const SETTLED_MS = 3_600_000;
+// Steps kept by an older version are never shown again. They go at start, wiped rather than only let go, so
+// what they said is not left in the file for a backup to copy.
+export function dropOldAfter(db) {
+  db.pragma('secure_delete = ON');
+  db.prepare('DELETE FROM decision_after WHERE version <> ?').run(AFTER_VERSION);
+  db.pragma('secure_delete = OFF');
+}
+
 function keptAfter(db, now) {
   const get = db.prepare('SELECT * FROM decision_after WHERE decision_id = ?');
   const put = db.prepare('INSERT OR REPLACE INTO decision_after (decision_id, answered_at, version, mark, steps, error) VALUES (?, ?, ?, ?, ?, ?)');
