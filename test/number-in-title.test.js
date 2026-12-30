@@ -32,20 +32,24 @@ async function rig(t) {
     server.closeAllConnections();
     server.close();
   });
-  const call = async (name, args, key = KEY) => {
+  const rpc = async (method, params, key = KEY) => {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/mcp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     });
-    const { result: r } = await res.json();
+    return (await res.json()).result;
+  };
+  const tools = async () => (await rpc('tools/list', {})).tools;
+  const call = async (name, args, key = KEY) => {
+    const r = await rpc('tools/call', { name, arguments: args }, key);
     const text = r.content[0].text;
     const refused = r.isError ? text : JSON.parse(text).refused;
     return { refused, text };
   };
   const add = async (brand, title, more = {}) => (await tasks.create({ brand, title, brief: 'b', start: false, ...more })).ref;
   const ws = (key) => db.prepare('SELECT id FROM brands WHERE key = ?').get(key).id;
-  return { ...ctx, call, add, ws };
+  return { ...ctx, call, tools, add, ws };
 }
 
 test('a number that is in one task\'s title: refused, naming that task', async (t) => {
@@ -135,12 +139,26 @@ test('nobody is told of a task they may not read: a limited agent, a member\'s r
   await plain({}, KEY, 'no run key');
 });
 
-test('the error log keeps one entry for the refusal, whatever the title, apart from the plain one', async (t) => {
+test('the error log: a look-up answered with the task is no error; one that named none is, and so is a write', async (t) => {
   const c = await rig(t);
   await c.add('SC', 'Shop feedback TKT-37: longer lead time');
   await c.add('HC', 'Say "hello" to TKT-38');
-  for (const ref of ['TKT-37', 'TKT-38', 'TKT-99', 'TKT-98']) await c.call('task_get', { ref });
-  const rows = c.db.prepare('SELECT * FROM error_groups ORDER BY id').all();
-  assert.deepEqual(rows.map((r) => r.count), [2, 2]);
-  assert.doesNotMatch(JSON.stringify([rows, c.db.prepare('SELECT * FROM error_events').all()]), /lead time|hello/);
+  const rows = () => c.db.prepare('SELECT * FROM error_groups ORDER BY id').all();
+  for (const ref of ['TKT-37', 'TKT-38']) assert.match((await c.call('task_get', { ref })).refused, /It is in the title of/);
+  assert.deepEqual(rows(), [], 'answered');
+  for (const ref of ['TKT-99', 'TKT-98']) await c.call('task_get', { ref });
+  assert.deepEqual(rows().map((r) => [r.count, /task_get/.test(r.message)]), [[2, true]], 'named none');
+  // One entry for the refused writes, whatever the title.
+  for (const ref of ['TKT-37', 'TKT-38']) await c.call('task_note', { ref, text: 'x', source: 'y' });
+  assert.deepEqual(rows().map((r) => [r.count, r.message.split(':')[0]]), [[2, 'task_get'], [2, 'task_note']]);
+  assert.doesNotMatch(JSON.stringify([rows(), c.db.prepare('SELECT * FROM error_events').all()]), /lead time|hello/);
+});
+
+test('every tool that takes a ref says a number from another system is not one, and the search it names finds the task', async (t) => {
+  const c = await rig(t);
+  const ref = await c.add('SC', 'Shop feedback TKT-8: longer lead time');
+  const takes = (await c.tools()).filter((x) => x.inputSchema.properties.ref);
+  for (const name of ['task_get', 'task_update', 'task_note', 'task_message', 'task_pause', 'task_resume', 'worker_attach', 'worker_update']) assert.ok(takes.some((x) => x.name === name), name);
+  for (const x of takes) assert.match(x.inputSchema.properties.ref.description || '', /number from another system \(a ticket, an order\) is not a ref: task_list with that number as query/, x.name);
+  assert.deepEqual(JSON.parse((await c.call('task_list', { query: 'TKT-8' })).text).map((x) => x.ref), [ref]);
 });
