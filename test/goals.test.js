@@ -41,7 +41,7 @@ test('goals top down, scorecard, strategy parts; work linked to goals; shown and
   let r = await callTool(base, 'strategy_set', { brand: 'HC', vision: 'The name local cafes trust for coffee.', values: '- Wholesale only, never sell retail.', strategy: '- Win through SEO and AI answers.', owner_words: 'Use this structure', via: 'task SYS-1' });
   assert.equal(r.isError, false);
   assert.equal(r.data.strategy.text, '- Old note kept.');
-  r = await callTool(base, 'strategy_set', { brand: 'HC', vision: 'Trusted name.' });
+  r = await callTool(base, 'strategy_set', { brand: 'HC', vision: 'Trusted name.', lines_going: 1 });
   assert.equal(r.data.strategy.values, '- Wholesale only, never sell retail.');
   assert.equal(r.data.strategy.vision, 'Trusted name.');
   assert.equal((await callTool(base, 'strategy_set', { brand: 'HC' })).isError, true); // nothing given

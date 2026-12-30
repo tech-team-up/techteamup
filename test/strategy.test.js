@@ -47,9 +47,39 @@ test('one strategy per brand and one for the whole group, each change kept with 
   assert.equal(getStrategy(db, GROUP).brand, 'Whole group');
   assert.deepEqual(listStrategies(db).map((s) => s.brand), ['Whole group', 'Sample Co']);
   // Empty text clears it, and the clearing is in the history too.
-  setStrategy(db, { brand: 'group', text: '' });
+  setStrategy(db, { brand: 'group', text: '', lines_going: 1 });
   assert.equal(getStrategy(db, GROUP), null);
   assert.equal(strategyHistory(db, GROUP)[0].text, '');
+});
+
+test('a call that would lose standing lines names them and saves nothing until it says how many go', () => {
+  const { db, tasks } = setup();
+  tasks.stop();
+  const id = setStrategy(db, { brand: 'SC', text: DIRS, values: '- Kind first.\n- Never late.' }).strategy.brand_id;
+  const whole = () => JSON.stringify([getStrategy(db, id).text, getStrategy(db, id).values, strategyHistory(db, id, 50).length]);
+  const before = whole();
+  // Trying the tool, or a file name left where its text should be.
+  for (const bad of ['test', 'x', 'placeholder', '<<FILE>>', '@/tmp/new.txt', '/home/me/new.txt', '...', '{{text}}']) {
+    assert.throws(() => setStrategy(db, { brand: 'SC', text: bad, lines_going: 3 }), /looks like a placeholder.*Nothing was saved/, bad);
+    assert.throws(() => setRule(db, { brand: 'SC', step: 'Bookings > Confirm', text: bad }), /looks like a placeholder.*Nothing was saved/, bad);
+  }
+  // Merged from an old copy: the line that would go is named, with the number that lets it go.
+  const merged = `${DIRS.split('\n').slice(0, 2).join('\n')}\n- A new point.`;
+  assert.throws(() => setStrategy(db, { brand: 'SC', text: merged }), /Nothing was saved.*1 line .*trustworthy, industry specific.*lines_going: 1/s);
+  assert.throws(() => setStrategy(db, { brand: 'SC', text: '' }), /3 lines.*lines_going: 3/s);
+  assert.throws(() => setStrategy(db, { brand: 'SC', text: merged, lines_going: 2 }), /Nothing was saved/);
+  assert.throws(() => setStrategy(db, { brand: 'SC', values: '- Kind first.\n- Never ever late.' }), /values: - Never late\./);
+  assert.equal(whole(), before);
+  // Adding, moving and re-spacing lines loses nothing, so nothing is asked.
+  setStrategy(db, { brand: 'SC', text: `- A new point.\n\n${DIRS.split('\n').reverse().join('\n')}` });
+  // Meant: the number the refusal gave.
+  setStrategy(db, { brand: 'SC', text: merged, lines_going: 1 });
+  assert.equal(getStrategy(db, id).text, merged);
+  // Every rule at once is guarded the same way, and one real short rule still saves.
+  setRule(db, { brand: 'SC', step: 'Bookings > Confirm', text: 'Always ring back' });
+  setRule(db, { brand: 'SC', step: 'Bookings > Confirm', text: 'Test the kiln first' });
+  assert.throws(() => setStrategy(db, { brand: 'SC', rules: 'Bookings > Confirm\n- Always ring back' }), /rules: Bookings > Confirm \| Test the kiln first/);
+  assert.equal(getStrategy(db, id).rule_list.length, 2);
 });
 
 test('refusals name the rule, the figure and what to do', () => {

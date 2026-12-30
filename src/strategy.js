@@ -137,6 +137,7 @@ function renumber(db, brandId, rows) {
 function checkRule(step, text) {
   if (!text) throw new Error(`A rule needs its text (the ruling, word for word, ${RULE.most}). Nothing was saved.`);
   RULE.check(text);
+  realText(text, 'rule');
   if (!step) throw new Error(`A rule needs its step: the heading (${STEP.most}) naming the process step it governs (e.g. "Link building > Send free link asks and follow-ups"). Nothing was saved.`);
   STEP.check(step);
 }
@@ -255,7 +256,31 @@ export function strategyHistory(db, brandId, limit = 5) {
 // values, vision and strategy are its parts: each given part replaces that part, a part
 // left out stays as it is. text is the older free text (standing notes); left out, it stays.
 const clean = (v) => String(v ?? '').replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-export function setStrategy(db, { brand, text, values, vision, strategy, rules, owner_words = '', via = '' } = {}) {
+// A part is replaced whole, so a call made to try the tool, or text merged from an old copy, would lose
+// the owner's lines without a word. The lines that would go are named and nothing is saved until the
+// call says how many go; that number is only in the refusal, so it can't be sent without reading it.
+const PLACEHOLDER = /^(?:[-*\u2022]\s*)?(?:x{1,3}|tests?|testing|probe|placeholder|todo|tbd|text|string|\.{3}|<<.*>>|\{\{.*\}\}|\$\w+|@?[~.]?\/\S+|@\S+\.\w+)[.!]*$/i;
+const realText = (v, name) => {
+  if (PLACEHOLDER.test(String(v ?? '').trim())) throw new Error(`"${String(v).trim().slice(0, 60)}" looks like a placeholder, not the ${name} itself, and this tool saves what it is given at once. Send the words themselves. Nothing was saved.`);
+};
+const linesOf = (v) => String(v || '').split('\n').map(oneLine).filter(Boolean);
+function linesGoing(before, after) {
+  const left = new Map();
+  for (const l of linesOf(after)) left.set(l, (left.get(l) || 0) + 1);
+  return linesOf(before).filter((l) => {
+    const n = left.get(l) || 0;
+    if (n) left.set(l, n - 1);
+    return !n;
+  });
+}
+function checkGoing(name, parts, said) {
+  const going = parts.flatMap(([part, before, after]) => linesGoing(before, after).map((l) => `${part}: ${l}`));
+  if (!going.length || Number(said) === going.length) return;
+  const some = going.slice(0, 12).map((l) => `- ${l.length > 220 ? `${l.slice(0, 220)}...` : l}`).join('\n');
+  throw new Error(`Nothing was saved. This would take ${going.length} line${going.length === 1 ? '' : 's'} out of ${name}'s strategy, or reword ${going.length === 1 ? 'it' : 'them'}:\n${some}${going.length > 12 ? `\n(and ${going.length - 12} more)` : ''}\nIf that wasn't meant, read strategy_get again and add your change to what is there now. If the owner wants every one of these gone or reworded, send the same call with lines_going: ${going.length}.`);
+}
+
+export function setStrategy(db, { brand, text, values, vision, strategy, rules, owner_words = '', via = '', lines_going } = {}) {
   const scope = strategyScope(db, brand, { write: true });
   const have = db.prepare('SELECT * FROM strategies WHERE brand_id = ?').get(scope.brand_id);
   if ([text, values, vision, strategy, rules].every((x) => x === undefined)) throw new Error('Give at least one of values, vision, strategy, rules or text. Nothing was saved.');
@@ -267,6 +292,14 @@ export function setStrategy(db, { brand, text, values, vision, strategy, rules, 
   const ruleList = rules === undefined ? null : parseRules(rules);
   if (ruleList) for (const r of ruleList) checkRule(r.step, r.text);
   NOTES.check(t);
+  for (const [k, x] of Object.entries({ text, values, vision, strategy, rules })) if (x !== undefined) realText(x, k);
+  checkGoing(scope.name, [
+    ['text', have?.text, t],
+    ['values', have?.values_text, vt],
+    ['vision', have?.vision, vi],
+    ['strategy', have?.choices, ch],
+    ...(ruleList ? [['rules', rulesOf(db, scope.brand_id).map((r) => `${r.step} | ${r.text}`).join('\n'), ruleList.map((r) => `${r.step} | ${r.text}`).join('\n')]] : []),
+  ], lines_going);
   const at = now();
   const v = String(via || '').trim().slice(0, VIA_MAX);
   let any = false;
