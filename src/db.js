@@ -461,8 +461,7 @@ export function openDb(file) {
     db.exec('ALTER TABLE tasks ADD COLUMN done_at INTEGER');
     db.exec("UPDATE tasks SET done_at = updated_at WHERE status = 'done'");
   }
-  db.exec(`CREATE INDEX IF NOT EXISTS tasks_done_at ON tasks(done_at) WHERE status = 'done';
-DROP TRIGGER IF EXISTS tasks_done_at_update;
+  db.exec(`DROP TRIGGER IF EXISTS tasks_done_at_update;
 CREATE TRIGGER tasks_done_at_update AFTER UPDATE OF status ON tasks WHEN NEW.status = 'done' AND OLD.status != 'done'
 BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) WHERE id = NEW.id; END;
 DROP TRIGGER IF EXISTS tasks_done_at_insert;
@@ -715,12 +714,14 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // list read and priced every task with the tag (18 MB from disk for Systems) and a done list read
   // every done row to see whether it was a routine run.
   // test and deleted_at sit there too: lists leave those tasks out without reading their rows.
-  for (const name of ['tasks_list', 'tasks_by_status', 'tasks_unread_done']) {
+  for (const name of ['tasks_list', 'tasks_by_status', 'tasks_unread_done', 'tasks_done_at']) {
     const cols = db.prepare(`PRAGMA index_info(${name})`).all().map((c) => c.name);
     if (cols.length && !cols.includes('deleted_at')) db.exec(`DROP INDEX ${name}`);
   }
   // Finished work that is not a routine's run, by when it finished (chatcards.js newestBack).
   db.exec("CREATE INDEX IF NOT EXISTS tasks_done_own ON tasks(done_at, test, deleted_at) WHERE status = 'done' AND run_key IS NULL");
+  // The Done list, newest finished first, carrying what a list tests as the others do.
+  db.exec("CREATE INDEX IF NOT EXISTS tasks_done_at ON tasks(done_at, status, run_key, task_type_id, test, deleted_at) WHERE status = 'done'");
   db.exec(`CREATE INDEX IF NOT EXISTS tasks_list ON tasks(updated_at, status, run_key, task_type_id, test, deleted_at);
     CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks(status, updated_at, run_key, task_type_id, test, deleted_at);
     CREATE INDEX IF NOT EXISTS tasks_unread_done ON tasks(updated_at, seen_at, test, deleted_at) WHERE status = 'done' AND updated_at > COALESCE(seen_at, 0);`);
@@ -1455,14 +1456,22 @@ export function projectTaskIds(db, projectId, { lineIds = [], done = 5 } = {}) {
     const sql =
       size <= PROJECT_SMALL
         ? `SELECT t.id FROM task_projects tp INDEXED BY task_projects_project CROSS JOIN tasks t ON t.id = tp.task_id
-            WHERE tp.project_id = ? AND t.status = 'done' ORDER BY t.updated_at DESC, t.id LIMIT ?`
-        : `SELECT t.id FROM tasks t INDEXED BY tasks_by_status WHERE t.status = 'done'
-            AND EXISTS (SELECT 1 FROM task_projects tp WHERE tp.task_id = t.id AND tp.project_id = ?) ORDER BY t.updated_at DESC, t.id LIMIT ?`;
+            WHERE tp.project_id = ? AND t.status = 'done' ORDER BY t.done_at DESC, t.id LIMIT ?`
+        : `SELECT t.id FROM tasks t INDEXED BY tasks_done_at WHERE t.status = 'done'
+            AND EXISTS (SELECT 1 FROM task_projects tp WHERE tp.task_id = t.id AND tp.project_id = ?) ORDER BY t.done_at DESC, t.id LIMIT ?`;
     for (const r of db.prepare(sql).all(projectId, done)) ids.add(r.id);
   }
   // In the order the project holds them (by id), as the page has always had them before sorting.
   return [...ids].sort((a, b) => a - b);
 }
+
+// When a task came to the list it shows in: when it was put to the owner (a question, or work for review;
+// a snooze ending puts it to them again), since when it has waited, or when it was finished. updated_at
+// moves with every note, check and summary, so sorting and dating a list by it sends an old task to the top
+// with a time of a few minutes ago. A Working task has no such moment: its last change is what counts there.
+const LISTED_COLUMN = { needs_you: 'needs_at', review: 'needs_at', waiting: 'waiting_since', done: 'done_at' };
+export const listedAt = (t) => t[LISTED_COLUMN[t.status]] || t.updated_at || 0;
+export const byListed = (a, b) => listedAt(b) - listedAt(a) || b.id - a.id;
 
 // tags: every one must be on the task (names, slugs or brand keys). brand is the old filter
 // and means the same as a tag; project = the task's project (name or slug).
@@ -1481,8 +1490,9 @@ export function listTasks(db, opts = {}) {
 
 // Just the ids of the tasks listTasks would list, newest first, from the indexes: for a caller that
 // only asks which tasks they are.
+// listed: newest in that status's list first (listedAt), as the pages show it; else by last change.
 // project: by slug or name; projectId: that one project, for a name several workspaces use ("Other").
-export function taskIds(db, { tags = [], brand, project, projectId, status, query, typeId, snoozed, runs, ids, scope = scopeFor(db, viewer()), mine = null, limit = 200 } = {}) {
+export function taskIds(db, { tags = [], brand, project, projectId, status, query, typeId, snoozed, runs, ids, scope = scopeFor(db, viewer()), mine = null, listed = false, limit = 200 } = {}) {
   const where = [];
   const args = [];
   // scope: only what a member may see (people.js scopeFor); mine: only a person's own tasks.
@@ -1521,9 +1531,13 @@ export function taskIds(db, { tags = [], brand, project, projectId, status, quer
   }
   // Test tasks only in a test view (the assistant's task_list is one).
   where.push(notTest());
-  if (status) {
+  const st = status && (status === 'chat' ? 'chat' : normaliseStatus(status));
+  const col = listed && !Array.isArray(ids) ? LISTED_COLUMN[st] : null;
+  // Written out for Done: an index of only the finished tasks is used only when the query says so itself.
+  if (col === 'done_at') where.push("t.status = 'done'");
+  else if (st) {
     where.push('t.status = ?');
-    args.push(status === 'chat' ? 'chat' : normaliseStatus(status));
+    args.push(st);
   } else where.push("t.status != 'chat'"); // chats are not tasks
   if (typeId) {
     where.push('t.task_type_id = ?');
@@ -1545,9 +1559,9 @@ export function taskIds(db, { tags = [], brand, project, projectId, status, quer
   // status, routine run and type from the index and its tags, project and search from theirs, and
   // stops at the limit. Only the tasks kept are then read in full with their counts, cost and
   // questions: worked out in the sort, they were worked out for every task that matched.
-  const by = Array.isArray(ids) ? '' : status ? 'INDEXED BY tasks_by_status' : 'INDEXED BY tasks_list';
+  const by = Array.isArray(ids) ? '' : col === 'done_at' ? 'INDEXED BY tasks_done_at' : status ? 'INDEXED BY tasks_by_status' : 'INDEXED BY tasks_list';
   return db
-    .prepare(`SELECT t.id FROM tasks t ${by} WHERE ${where.join(' AND ')} ORDER BY t.updated_at DESC LIMIT ?`)
+    .prepare(`SELECT t.id FROM tasks t ${by} WHERE ${where.join(' AND ')} ORDER BY ${col === 'done_at' ? 't.done_at DESC' : col ? `COALESCE(t.${col}, t.updated_at) DESC, t.id DESC` : 't.updated_at DESC'} LIMIT ?`)
     .all(...args, limit)
     .map((r) => r.id);
 }

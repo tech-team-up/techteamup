@@ -10,7 +10,7 @@
 // (the Group's would be the whole inbox again). Routine runs show only while they need the owner (a
 // run that failed asks them), never as finished lines, so a chat stays quiet about routine work.
 import { names } from './names.js';
-import { listTasks } from './db.js';
+import { listedAt, listTasks } from './db.js';
 import { notTest } from './testview.js';
 import { workspaceById, workspaceIdOfChat, workspaces } from './dashboard.js';
 import { processIdOfChat } from './processes.js';
@@ -61,7 +61,7 @@ export function chatCards(db, scope, { me = null } = {}) {
   const mine = me ? { mine: me } : {};
   const open = ['needs_you', 'review']
     .flatMap((status) => listTasks(db, { ...where, status, snoozed: false, ...mine, limit: 50 }))
-    .sort((a, b) => (a.status === b.status ? openedAt(a) - openedAt(b) : a.status === 'needs_you' ? -1 : 1));
+    .sort((a, b) => (a.status === b.status ? listedAt(a) - listedAt(b) : a.status === 'needs_you' ? -1 : 1));
   const s = scopeSql(db, scope);
   const ended = db
     .prepare(`SELECT d.id, d.task_id, d.asked_at, d.needs, d.context, d.action, d.options, d.outcome, d.answer, d.reply, d.via, d.answered_at, d.ended_status, t.ref, t.title
@@ -78,9 +78,6 @@ export function chatCards(db, scope, { me = null } = {}) {
     .reverse();
   return { open, ended, done };
 }
-
-// When a card went up (needs_at: when it was put to the owner, a question or work for review).
-const openedAt = (t) => t.needs_at || t.updated_at || 0;
 
 // When something last came back in each project and each workspace: a card raised, work sent for review
 // or finished. One read answers every chat's dot in the Chats list. (Asking chat by chat went through

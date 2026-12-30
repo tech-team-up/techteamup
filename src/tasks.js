@@ -3206,7 +3206,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       db.prepare("UPDATE tasks SET status = 'needs_you', needs = ?, options = '[]', context = '', action = '', summary = ?, needs_at = ?, updated_at = ? WHERE id = ?").run(words, words, t, t, task.id);
     } else if (status === 'review') {
       if (!words) throw new Error('Say what was done.');
-      db.prepare("UPDATE tasks SET status = 'review', needs = '', options = '[]', context = '', action = '', result = ?, summary = ?, review_requested_at = NULL, updated_at = ? WHERE id = ?").run(words, words.slice(0, 300), t, task.id);
+      db.prepare("UPDATE tasks SET status = 'review', needs = '', options = '[]', context = '', action = '', result = ?, summary = ?, review_requested_at = NULL, needs_at = ?, updated_at = ? WHERE id = ?").run(words, words.slice(0, 300), t, t, task.id);
     } else if (status === 'working') {
       db.prepare("UPDATE tasks SET status = 'working', needs = '', options = '[]', context = '', action = '', summary = COALESCE(NULLIF(?, ''), summary), updated_at = ? WHERE id = ?").run(words, t, task.id);
     } else throw new Error('A person moves a task to working, needs_you or review.');
