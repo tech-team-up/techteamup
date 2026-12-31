@@ -368,6 +368,16 @@ test('a system’s login is never taken as a key for the assistant to hold', asy
   assert.equal(await createSystems({}).notAKey('LINNWORKS_TOKEN'), null);
 });
 
+test('a command that doesn’t say what it offers is never shown 1Password, which needs a browser’s gate as well', async (t) => {
+  const { login } = await start(t, command());
+  const me = await login('owner');
+  await me.step();
+  const page = await (await me.get('/admin/connections')).text();
+  assert.match(page, /Connect Linnworks/);
+  assert.doesNotMatch(page, /1Password/);
+  assert.equal((await me.post('/admin/systems/onepassword/set', { browser: 'main', token: `ops_${'x'.repeat(120)}` })).status, 404);
+});
+
 test('1Password is set for one browser, never shared or listed as the assistant’s, and says who gets what it signs in to', async (t) => {
   const cmd = command({ offered: ['linnworks', 'onepassword'] });
   const { db, login } = await start(t, cmd, { two: true });

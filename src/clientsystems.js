@@ -159,7 +159,7 @@ export function createSystems({ command = '', agents = [], timeoutMs = TIMEOUT_M
     const on = {};
     got.forEach((r, i) => (r.connected || []).forEach((s) => Object.hasOwn(SYSTEMS, s) && (on[s] ??= []).push(keys[i])));
     const names = Object.keys(SYSTEMS);
-    const offered = got.every((r) => Array.isArray(r.offered)) ? names.filter((s) => got.some((r) => r.offered.includes(s))) : names;
+    const offered = got.every((r) => Array.isArray(r.offered)) ? names.filter((s) => got.some((r) => r.offered.includes(s))) : names.filter((s) => !SYSTEMS[s].fills); // a command has to name one that needs a browser's gate as well
     // named: the install said which are on for this company, rather than leaving all four open to it.
     return { on, named: got.every((r) => Array.isArray(r.offered)), offered: names.filter((s) => offered.includes(s) || on[s]) };
   };
