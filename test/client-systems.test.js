@@ -81,7 +81,7 @@ async function start(t, cmd = command(), { workspaces = false, two = false } = {
     ids = { sales, own, a2: a2.id, kate, ann };
   }
   const told = [];
-  const app = createApp({ db, tasks, adapter, notifier: { tell: async (task, line, to) => told.push({ task, line, to }) }, systems: createSystems({ command: cmd.command, agents: ['a2'] }), auth: createAuth({ db, log: quiet, delayMs: 1 }), gateBox: createSecretBox(Buffer.alloc(32, 3)), log: quiet });
+  const app = createApp({ db, tasks, adapter, notifier: { tell: async (task, line, to) => told.push({ task, line, to }) }, systems: createSystems({ command: cmd.command, agents: ['a2'] }), operatorLogins: ['owner@example.test'], auth: createAuth({ db, log: quiet, delayMs: 1 }), gateBox: createSecretBox(Buffer.alloc(32, 3)), log: quiet });
   const server = await new Promise((r) => {
     const s = app.listen(0, '127.0.0.1', () => r(s));
   });
@@ -387,7 +387,13 @@ test('1Password is set for one browser, never shared or listed as the assistant�
   await me.step();
   const token = `ops_${'x'.repeat(120)}`;
   let page = await (await me.get('/admin/systems/onepassword')).text();
-  assert.match(page, /id="b-a2"[^]*?Kate[^]*?work for any of them can read what’s there\. Leave out logins for finance, HR/, 'staff share that browser, and it says so');
+  const card = page.slice(page.indexOf('id="b-a2"')).split('</section>')[0];
+  const seen = card.slice(0, card.indexOf('<details')); // said without opening anything
+  assert.match(seen, /Kate[^<]* share this browser\. Once it’s signed in to a website, work for any of them can read what’s there/);
+  assert.match(seen, /can sign it in and use every login in the vault\. So can anyone you let approve “Sending on a website” later\./);
+  assert.doesNotMatch(seen, /Kate[^<]*can sign it in/, 'she approves nothing, so she can’t');
+  assert.match(seen, /separate vault, holding only logins that everyone named here may use\. Leave out banking, payroll and HR/);
+  assert.match(seen, /is the support login of the people who look after this server for you/);
   assert.ok(!/id="b-main"[^]*?Kate/.test(page.slice(page.indexOf('id="b-main"')).split('</section>')[0]), 'the owners’ own browser doesn’t name her');
   assert.match(await (await me.post('/admin/systems/onepassword/set', { token })).text(), /Choose whose browser/);
   assert.match(await (await me.post('/admin/systems/onepassword/set', { browser: 'a2', token: '' })).text(), /Fill in Service account token/);

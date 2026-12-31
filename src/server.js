@@ -356,7 +356,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ systems = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ operatorLogins = [], systems = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -4091,7 +4091,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const what = `Sign the browser in to ${a.site}`;
     const worker = workerOf(db, task);
     const who = worker.type === 'agent' ? worker.name : names.assistant;
-    tasks.update(task.ref, { status: 'needs_you', needs: what, context: `${a.why}\n\nPress Sign in on this task. You type the login yourself in ${who}'s browser, and it can't see it.`, system: true });
+    tasks.update(task.ref, { status: 'needs_you', needs: what, context: `${a.why}\n\nPress Sign in on this task. You sign in yourself in ${who}'s browser, and it can't see the password.`, system: true });
     const can = listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => p.id);
     const told = notifier?.tell?.({ ...task, title: `Sign in for ${who}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
     told?.catch?.((e) => log.error(`sign-in alert: ${e.message}`));
@@ -4748,6 +4748,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       },
       isOwnerNow: (id) => ownersHere().some((p) => p.id === id),
       agentName: (k) => sysAgent(k)?.name,
+      signers: () => listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => ({ name: p.label || p.email.split('@')[0], runs: operatorLogins.includes(p.email.toLowerCase()) })),
       // Where a guard holds the choice, a new system can be given to workspaces at once, not after its first use.
       listed: (k, name) => {
         const a = sysAgent(k);
@@ -5416,7 +5417,7 @@ async function main() {
   const gateShip = approvalsFile === 'off' ? null : recordFile(db, approvalsFile);
   const browserGate = browserGates(env);
   const systems = createSystems({ command: env.CONNECT_COMMAND || '', agents: commandAgents(env.AGENT_COMMANDS_FOR) });
-  const app = createApp({ systems, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   if (background) heldYes.start();
   // Any line of the record the copy missed last time.
   gateShip?.().catch((e) => console.error(`approvals log: not copied at start: ${e.message}`));

@@ -109,20 +109,27 @@ export function connectPage({ svc, s, known, on, said, uses, choices, chosen, bo
 const fieldTyped = (s, body) => s.steps.some((x) => (x.f || []).some((f) => f.f in body));
 
 // Saved logins for signing browsers in: one browser at a time, with everyone who gets to use what it's signed in to.
-export function fillsPage({ svc, s, known, browsers, body, error }) {
+// What somebody must know before saved logins go to a browser that others share. Any screen that connects one shows
+// this, above its button and never folded away. signers: who may sign a browser in ({ name, runs }: runs = the people
+// who look after this server).
+export function fillsNotes({ people, signers }) {
+  const all = whoNames(people);
+  const runs = signers.filter((p) => p.runs);
+  return `<ul class="cx-notes"><li>${people.length > 1 ? `${esc(all)} share this browser. Once it’s signed in to a website, work for any of them can read what’s there.` : `Only work for ${esc(all)} uses this browser now. Anyone who joins later can have it read what it’s signed in to.`}</li>
+  <li>${esc(whoNames(signers))} can sign it in and use every login in the vault. So can anyone you let approve “Sending on a website” later.${runs.length ? ` ${esc(words(runs.map((p) => p.name)))} ${runs.length > 1 ? 'are the support logins' : 'is the support login'} of the people who look after this server for you.` : ''}</li>
+  <li>Use a separate vault, holding only logins that everyone named here may use. Leave out banking, payroll and HR, TechTeamUp, and the mailbox of anyone who approves things here.</li></ul>`;
+}
+export function fillsPage({ svc, s, known, browsers, signers, body, error }) {
   const url = `/admin/systems/${svc}`;
   const head = `<div class="cx-top"><a class="cx-back" href="/admin/connections">← All connections</a><h2 class="headline">${icon(svc)}${esc(s.name)}</h2><p>${esc(s.looks)}</p></div>${alertBox(error)}`;
   if (!known) return `<div class="cx-page">${head}</div>`;
   if (!browsers.length) return `<div class="cx-page">${head}<p>There’s no workspace to use it in yet. Add one in <a href="/admin/teams">Workspaces</a>.</p></div>`;
-  const uses = (b) => whoList({ owners: false, places: b.places, people: b.people });
-  const share = (b) => (b.people.length > 1 ? 'They share this assistant’s browser. Once it’s signed in to a website, work for any of them can read what’s there. Leave out logins for finance, HR or anything else not all of them may see.' : 'Anyone who joins later can use what it’s signed in to as well.');
-  const always = 'Anyone allowed to sign it in can use every login in the vault. Leave out banks, TechTeamUp, and the mailbox of anyone who approves things here.';
   const one = (b) => {
     const pick = `<input type="hidden" name="browser" value="${esc(b.value)}">`;
     const mine = body?.browser === b.value;
-    return `<section class="set-card cx-form" id="b-${esc(b.value)}"><h3 class="sec-h">${browsers.length > 1 ? `${esc(b.label)}` : 'The assistant’s browser'}${b.on ? ON : ''}</h3>${b.on && b.said ? `<p>${esc(shortly(b.said))}</p>` : ''}${uses(b)}<p>${esc(share(b))}</p>
+    return `<section class="set-card cx-form" id="b-${esc(b.value)}"><h3 class="sec-h">${browsers.length > 1 ? `${esc(b.label)}` : 'The assistant’s browser'}${b.on ? ON : ''}</h3>${b.on && b.said ? `<p>${esc(shortly(b.said))}</p>` : ''}${fillsNotes({ people: b.people, signers })}
     ${b.on ? `<form method="post" action="${url}/check">${pick}<button class="btn secondary" data-wait="Testing…">Test it now</button></form>` : ''}
-    <details class="svc-edit"${mine && error ? ' open' : !b.on && browsers.length === 1 ? ' open' : ''}><summary>${b.on ? 'Change the token' : 'Set it up'}</summary><form method="post" action="${url}/set" class="cx-form" autocomplete="off">${pick}${steps(`${svc}-${b.value}`, s, {})}<p class="sys-warn">${esc(always)}</p><div class="set-acts"><button class="btn primary" data-wait="Testing it with ${esc(s.name)}…">Test and connect</button><span class="set-note">It’s kept only if it works.</span></div></form></details>
+    <details class="svc-edit"${mine && error ? ' open' : !b.on && browsers.length === 1 ? ' open' : ''}><summary>${b.on ? 'Change the token' : 'Set it up'}</summary><form method="post" action="${url}/set" class="cx-form" autocomplete="off">${pick}${steps(`${svc}-${b.value}`, s, {})}<div class="set-acts"><button class="btn primary" data-wait="Testing it with ${esc(s.name)}…">Test and connect</button><span class="set-note">It’s kept only if it works.</span></div></form></details>
     ${b.on ? `<details class="svc-off"><summary class="btn link danger">Disconnect</summary><form method="post" action="${url}/remove">${pick}<span class="set-note">The button goes and the token is deleted from this server. Websites already signed in stay signed in.</span><button class="btn secondary danger">Disconnect ${esc(s.name)}</button></form></details>` : ''}</section>`;
   };
   return `<div class="cx-page">${head}${[...browsers].sort((x, y) => y.on - x.on).map(one).join('')}</div>`;

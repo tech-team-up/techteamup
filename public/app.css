@@ -3679,3 +3679,4 @@ a.mi-said:focus-visible::after { outline: 2px solid var(--primary-ink); outline-
 .look-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .look-prev .look-link { color: var(--link); font-weight: 600; text-decoration: var(--link-line, none); text-underline-offset: 2px; }
 .look-prev .btn { pointer-events: none; }
+.cx-notes { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
