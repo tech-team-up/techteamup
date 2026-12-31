@@ -293,6 +293,8 @@ test('a colleague who holds the login adds it, once, and only for whom the owner
   await me.step();
   const ask = { place: `w${ids.sales}`, person: ids.kate };
   assert.match(await text(me.post('/admin/systems/linnworks/ask', ask)), /Tick the box/, 'its risk is the ownerâ€™s to agree to');
+  const form = await text(me.get('/admin/systems/linnworks'));
+  assert.match(form.slice(form.indexOf('Somebody else has this login')).split('</details>')[0], /name="agree"/, 'the box is beside the button that needs it');
   assert.equal((await me.post('/admin/systems/linnworks/ask', { ...ask, agree: '1' })).status, 303);
   assert.deepEqual([told[0].task.url, told[0].to], ['/connect/1', [ids.kate]]);
   assert.match(list(await text(me.get('/admin/connections'))), /Waiting for Kate/);
@@ -409,6 +411,13 @@ test('1Password is set for one browser, never shared or listed as the assistantâ
   for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE '%VIRTUAL%'").all()) assert.ok(!JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all()).includes(token), `in ${name}`);
   page = await (await me.get('/admin/connections')).text();
   assert.match(page.slice(page.indexOf('id="s-onepassword"')).split('</li>')[0], /Kate/, 'the list names everyone who gets it');
+  // The switch for signing in by itself, for that browser alone.
+  assert.match(await (await me.get('/admin/systems/onepassword')).text(), /It signs in by itself when work needs a website/);
+  assert.equal((await me.post('/admin/systems/onepassword/itself', { browser: 'a2', on: '' })).status, 303);
+  assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'browser_no_self_sign_in:a2'").get().value, '1');
+  assert.match(await (await me.get('/admin/systems/onepassword')).text(), /It waits f/);
+  assert.equal((await me.post('/admin/systems/onepassword/itself', { browser: 'a2', on: '1' })).status, 303);
+  assert.equal((await me.post('/admin/systems/linnworks/itself', { browser: 'a2', on: '' })).status, 404);
   // The second browser has a token of its own, and taking one away leaves the other.
   await me.post('/admin/systems/onepassword/set', { browser: 'main', token: `${token}y` });
   await me.post('/admin/systems/onepassword/remove', { browser: 'main' });

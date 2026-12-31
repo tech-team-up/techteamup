@@ -24,6 +24,15 @@ updates:
     groups:
       whatsapp:
         update-types: [minor, patch]
+    ignore:
+      # Baileys (7.4.0, the newest, included) uses pino 9 itself, and our logger is handed to it. Version 10
+      # would install a second copy beside it and gain nothing. Take this out once Baileys asks for 10.
+      - dependency-name: pino
+        versions: [">=10"]
+      # Baileys 7.3.1 supports better-sqlite3 up to 12; 13 is allowed from 7.4.0. Take this out in the pull
+      # request that moves Baileys there, and bring better-sqlite3 13 in with it.
+      - dependency-name: better-sqlite3
+        versions: [">=13"]
   - package-ecosystem: pip
     directory: /voice
     schedule:
