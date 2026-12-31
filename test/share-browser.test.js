@@ -203,6 +203,7 @@ test('share menu to a task, offline and kept until sent, to a new ask, and witho
   await page.waitForURL(/\/share\?k=/);
   await page.waitForSelector('.share-opt[data-ref="SC-2"]');
   await page.click('.share-opt[data-ref="SC-2"]');
+  await page.evaluate(() => delete document.documentElement.dataset.theme); // follow the scheme set here
   await page.emulateMedia({ colorScheme: 'dark' });
   await shot(page, '8-dark-412');
   await page.setViewportSize({ width: 360, height: 740 });

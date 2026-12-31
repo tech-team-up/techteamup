@@ -28,7 +28,7 @@ test('a member gets no Admin settings; signed out with nothing to show there is 
   assert.equal(menus(layout({ title: 'x', page: 'home', nav: { ...nav, signedIn: false, errors: false } })).length, 0);
 });
 
-test('My settings has Appearance: match my device (the default), light or dark', () => {
+test('My settings has Appearance: dark (the default), light or match my device', () => {
   const prefs = { quiet: { on: false, days: [], start: '08:00', end: '18:00', summary: false }, alerts: {}, telegram: { when: 'backup', chat: '' }, email: { when: 'backup' }, follow: 'status' };
   const html = settingsPage({ me: { name: 'Sam', email: 't@example.com', role: 'admin' }, prefs });
   const sec = html.match(/<section class="set-card" aria-labelledby="set-look-h">[\s\S]*?<\/section>/);
@@ -36,7 +36,7 @@ test('My settings has Appearance: match my device (the default), light or dark',
   assert.match(sec[0], />Appearance</);
   const radios = sec[0].match(/<input type="radio" name="theme"[^>]*>/g);
   assert.deepEqual(radios.map((r) => r.match(/value="(\w+)"/)[1]), THEMES.map(([k]) => k));
-  assert.match(radios[0], /value="system"[^>]*checked/, 'device mode is the default');
+  assert.match(radios[0], /value="dark"[^>]*checked/, 'dark is the default');
   assert.match(sec[0], /Match my device/);
   // It sits straight after You, before Alerts.
   assert.ok(html.indexOf('set-look-h') > html.indexOf('set-me-h') && html.indexOf('set-look-h') < html.indexOf('set-alerts-h'));

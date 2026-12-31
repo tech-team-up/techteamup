@@ -119,6 +119,7 @@ test('its task was deleted meanwhile: the app says so until it is opened, and it
   if (process.env.SHOTS_DIR) {
     for (const [w, scheme] of [[390, 'light'], [390, 'dark'], [1440, 'light'], [1440, 'dark']]) {
       await p.setViewportSize({ width: w, height: 844 });
+      await p.evaluate(() => delete document.documentElement.dataset.theme); // follow the scheme set here
       await p.emulateMedia({ colorScheme: scheme });
       await p.screenshot({ path: path.join(process.env.SHOTS_DIR, `left-${w}-${scheme}.png`) });
     }

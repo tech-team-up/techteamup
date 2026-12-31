@@ -2689,7 +2689,7 @@ html.pal-open { overflow: hidden; }
 a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .setup-steps .on .setup-s { border-color: var(--primary); color: var(--ink); box-shadow: inset 0 0 0 1px var(--primary); }
 .setup-n { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--sunken); color: var(--ink-2); font-size: 13px; font-weight: 700; }
-.setup-steps .done .setup-n { background: var(--brand-green); color: #fff; }
+.setup-steps .done .setup-n { background: var(--green-ink); color: var(--bg); }
 .setup-steps .on .setup-n { background: var(--primary); color: var(--on-primary); }
 .setup-body { display: flex; flex-direction: column; gap: 16px; }
 .setup-h { margin: 0; font-size: 19px; font-weight: 700; color: var(--ink); }

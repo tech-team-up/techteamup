@@ -29,6 +29,7 @@ test('an armed answer shows "On it: ..." at once; an unarmed one says who it wen
     for (const width of [360, 412]) {
       const armed = await raise({ ref: task.ref, kind: 'confirm', question: 'OK to ring you now for the call test?', options: ['Ring me', 'Not now'], doing: { 'Ring me': 'Ringing you now' } });
       const page = await browser.newPage({ viewport: { width, height: 780 }, colorScheme: scheme });
+      await page.addInitScript(() => localStorage.setItem('theme', 'system')); // follows the scheme set here
       await page.goto(`${base}/?u=${armed.id}`);
       // Timed in the page, from the tap to the toast on screen, as the owner sees it: timing from
       // here also counted Playwright's own click checks, which a loaded host stretched.

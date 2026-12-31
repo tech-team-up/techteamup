@@ -7,7 +7,7 @@ import { names } from './names.js';
 import { appClock, zoned } from './clock.js';
 
 const shell = (title, body) => `<!doctype html>
-<html lang="en"><head>
+<html lang="en" data-theme="dark"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 ${themeBoot()}
 <meta name="color-scheme" content="light dark">
