@@ -20,7 +20,8 @@ out = {k: g._on_pre_tool_call(tool_name=t, args={}, session_id=sid) is None for 
   ('fin', 'mcp__xero__bills', 'fin'), ('helper', 'mcp__xero__bills', 'deep'), ('ops', 'mcp__xero__bills', 'ops'), ('unknown', 'mcp__other__x', 'fin'), ('connector', 'connectors__gmail__send', 'fin'),
   ('own', 'mcp__techteamup__task_get', 'ops'), ('web', 'web_extract', 'ops'), ('web fin', 'web_extract', 'fin'), ('history', 'session_search', 'fin'), ('notes', 'memory', 'fin'), ('skills', 'skill_manage', 'fin'), ('plain', 'read_file', 'ops')]}
 store.tool_server_names['mcp__web_browser__browser_click'] = 'web-browser'
-may, g._may = g._may, lambda s, n: None
+may = g._ask
+g._ask = lambda b: {'ok': True}
 use = lambda sid: g._on_pre_tool_call(tool_name='mcp__web_browser__browser_click', args={}, session_id=sid) is None
 turns = [use('fin'), use('deep'), use('ops'), use('fin')]; g._browser['at'] -= 91
 out['one at a time'] = turns == [True, True, False, True] and use('ops') and not use('fin')
@@ -32,7 +33,20 @@ turns = [copy(homes[1], 'fin'), copy(homes[0], 'ops'), copy(homes[1], 'deep'), c
 f = os.path.join(homes[0], 'state', 'ttu-browser-turn.json'); d = json.load(open(f)); d['at'] -= 91; json.dump(d, open(f, 'w'))
 out['one at a time across copies'] = turns == [True, False, True, True] and copy(homes[0], 'ops') and not copy(homes[1], 'fin')
 for k in ('HERMES_COPIES', 'HERMES_HOME'): del os.environ[k]
-g._may = may
+import re
+def ask(b):
+    if b.get('url') == 'https://no.example/': return {'ok': False, 'why': 'not here'}
+    return {'ok': True, 'browser': {'fin': 'p1', 'ops': 'p2'}.get(b['session'], '../x'), 'pass': 'signed for ' + b['session']}
+g._ask = ask; step = lambda sid, **a: g._on_pre_tool_call(tool_name='mcp__web_browser__browser_click', args=a, session_id=sid)
+one, two, forged = step('fin'), step('ops'), step('deep', ttu_browser='p2.1.x')
+out['a pass each, no waiting'] = one == {'action': 'modify', 'args': {'ttu_browser': 'signed for fin'}} and two['args']['ttu_browser'] == 'signed for ops'
+out['what the assistant wrote goes'] = forged['args'] == {'ttu_browser': 'signed for fin'}
+out['refused steps'] = step('fin', url='https://no.example/') == {'action': 'block', 'message': 'not here'} and step('else')['action'] == 'block'
+g._ask = lambda b: {'ok': True}
+out['one browser, forged pass emptied'] = step('fin') is None and step('fin', ttu_browser='p2.1.x')['args'] == {'ttu_browser': ''}
+def dead(b): raise OSError()
+g._ask = dead; out['no answer, no step'] = step('fin')['action'] == 'block'
+g._ask = may
 out['browser on'] = g._on_pre_tool_call(tool_name='browser_exec', args={}, session_id='fin') is None
 cfg.load_config_readonly = lambda: {'mcp_servers': {'techteamup': {'url': url}}, 'agent': {'disabled_toolsets': ['browser']}}
 out['browser off'] = g._on_pre_tool_call(tool_name='browser_exec', args={}, session_id='fin') is None
@@ -60,9 +74,9 @@ test('the Hermes team guard: only a clear yes from TechTeamUp lets an account be
   });
   t.after(() => s.close());
   const url = `http://127.0.0.1:${s.address().port}/mcp`;
-  assert.deepEqual(await run(url), { fin: true, helper: true, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': true, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'one at a time across copies': true, 'browser on': true, 'browser off': false });
+  assert.deepEqual(await run(url), { fin: true, helper: true, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': true, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'one at a time across copies': true, 'a pass each, no waiting': true, 'what the assistant wrote goes': true, 'refused steps': true, 'one browser, forged pass emptied': true, 'no answer, no step': true, 'browser on': true, 'browser off': false });
   assert.deepEqual(asked[0], ['/api/agent/may', 'Bearer key']);
-  const shut = { fin: false, helper: false, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': false, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'one at a time across copies': true, 'browser on': false, 'browser off': false };
+  const shut = { fin: false, helper: false, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': false, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'one at a time across copies': true, 'a pass each, no waiting': true, 'what the assistant wrote goes': true, 'refused steps': true, 'one browser, forged pass emptied': true, 'no answer, no step': true, 'browser on': false, 'browser off': false };
   for (const odd of ['', 'not json', '{"ok":"yes"}', '{"ok":1}', '[]']) {
     answer = () => odd;
     assert.deepEqual(await run(url), shut, `answer ${odd}`);
