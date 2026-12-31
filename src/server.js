@@ -558,7 +558,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     for (const c of cards.openAll().filter((x) => x.svc === svc && (only == null || x.id === only) && (browser == null || x.place[0] === browser))) {
       const t = getTaskById(db, c.taskId);
       cards.finish(c.id, {
-        connected: `${who} finished the card and ${name} is connected.${SYSTEMS[svc].fills ? ' It fills in saved logins when a person signs your browser in to a website, so it isn’t a tool of yours. Carry on.' : ''}`,
+        connected: `${who} finished the card and ${name} is connected.${SYSTEMS[svc].fills ? ' It isn’t a tool of yours: connection_request and browser_sign_in use it to sign your browser in to a website, unless an owner has switched that off, and it fills in logins while a person signs it in. Carry on.' : ''}`,
         given: `${who} saved who can use ${name}.`,
         disconnected: `${who} disconnected ${name}.${SYSTEMS[svc].fills ? '' : ' You can’t look things up in it any more.'}`,
         cancelled: `${who} pressed Not now on the ${name} card, so nothing was changed. Don’t ask for it again unless they bring it up. If the work can go on without it, carry on.`,
@@ -769,7 +769,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const approves = Object.keys(GATED_KINDS).some((k) => gate.mayKind(u, k)) && gate.systems().length > 0;
     return firstSteps(db, u.id, { needsCode: approves ? !second.has(u.id) : null, repeatsOn: !!repeats?.on });
   };
-  const nav = (req = null) => ({ me: viewerId(), side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member() && !viewer()?.runsSettings, help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), setup: member() || !auth ? null : setupNav(), staffOverview: hasStaffOverview(db, viewer()), first: firstOf() });
+  const nav = (req = null) => ({ me: viewerId(), side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member() && !viewer()?.runsSettings, help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), runsSettings: !!viewer()?.runsSettings, setup: member() || !auth ? null : setupNav(), staffOverview: hasStaffOverview(db, viewer()), first: firstOf() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -2339,7 +2339,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
     task.signIns = signIns.openOn(task.id).map((a) => {
-      if (!a.allow) return a;
+      if (!a.allow) return { ...a, can: !viewer() || gate.mayKind(viewer(), 'web'), who: orWords(mayDrive().map((p) => p.label)) };
       const place = placeOfWork(a.allow);
       return { ...a, mine: !!viewer() && gateOwner(viewer()), place: place.name, people: words(place.people.map((p) => p.name)), open: words(sites.on(a.agent).map((x) => x.name)), owners: words(listPeople(db).filter(gateOwner).map((p) => p.label)) };
     });
@@ -4308,13 +4308,16 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const someone = (id) => person(db, id)?.label || 'Someone';
   // Asked: the task says it needs a person, and whoever may approve it is told on their devices.
   // The assistant asked for its browser to be signed in: the people who may do it are told.
+  const mayDrive = () => listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web'));
   signIns.asked = (task, a) => {
     const what = `Sign in to ${a.name}`;
     const worker = workerOf(db, task);
     const who = worker.type === 'agent' ? worker.name : names.assistant;
-    tasks.update(task.ref, { status: 'needs_you', needs: what, context: '', system: true });
-    const can = listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => p.id);
-    const told = notifier?.tell?.({ ...task, title: `Sign in for ${who}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
+    const may = mayDrive();
+    const can = may.map((p) => p.id);
+    const mine = can.includes(task.owner_id ?? accountOwnerId(db));
+    tasks.update(task.ref, { status: 'needs_you', needs: mine ? what : `${orWords(may.map((p) => p.label))} needs to sign in to ${a.name}`.slice(0, 290), context: '', system: true });
+    const told = notifier?.tell?.({ ...task, title: `Sign in for ${who}`, url: `/assistant-browser?ask=${a.id}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
     told?.catch?.((e) => log.error(`sign-in alert: ${e.message}`));
   };
   gate.asked = (task, r) => {
@@ -5014,10 +5017,10 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       siteLine(row, 'site disconnected', req.user.id);
       res.redirect(303, `/admin/connections?ok=${encodeURIComponent(`${row.name} is disconnected.`)}`);
     } catch (e) {
-      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(e.message)}`);
+      res.redirect(303, `/admin/connections?error=${encodeURIComponent(e.message)}`);
     }
   });
-  app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 700), open: String(req.query.open || '') }));
+  app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 700), error: String(req.query.error || '').slice(0, 300), open: String(req.query.open || '') }));
   whatsappRoutes(app, {
     db, whatsapp, viewer,
     taskFor: (ref) => {

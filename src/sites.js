@@ -54,9 +54,10 @@ export function createSites({ db, call, now = Date.now }) {
   async function remove(id) {
     const r = db.prepare('SELECT * FROM connected_sites WHERE id = ?').get(Number(id));
     if (!r) throw bad('That isn’t connected.', 404);
-    db.prepare('DELETE FROM connected_sites WHERE id = ?').run(r.id);
-    await tell(r.browser);
+    // Off the list only once the browser has signed out: if it can't, the site still shows and can be tried again.
     await call(r.browser)('POST', '/forget-site', { site: r.site });
+    await call(r.browser)('POST', '/connected-sites', { sites: on(r.browser).map((x) => x.site).filter((x) => x !== r.site) });
+    db.prepare('DELETE FROM connected_sites WHERE id = ?').run(r.id);
     return r;
   }
   const find = (browser, what) => {

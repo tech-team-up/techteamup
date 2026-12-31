@@ -549,6 +549,8 @@ export function createConnections({ db, box, services = SERVICES, log = console,
       defOf(key);
       const n = db.prepare('DELETE FROM connections WHERE key = ?').run(key).changes;
       cache.delete(key);
+      // Its old env lines, if they are still there, don't bring it back at the next start.
+      db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(`connection_off:${key}`, '1');
       if (n) {
         log.log(`connection ${key} disconnected${by ? ` by person ${by}` : ''}`);
         changed(key);
@@ -595,6 +597,10 @@ export function createConnections({ db, box, services = SERVICES, log = console,
           if (name) input[field] = env[name];
         }
         if (!def.fields.filter((f) => f.required && applies(def, f, input)).every((f) => input[f.name])) continue;
+        if (db.prepare('SELECT 1 FROM meta WHERE key = ?').get(`connection_off:${def.key}`)) {
+          log.log(`connection ${def.key}: its env lines are ignored, because it was disconnected in Admin settings. Connect it there`);
+          continue;
+        }
         try {
           store(def.key, shape(def, input, null), { how: 'env' });
           moved.push(def.key);

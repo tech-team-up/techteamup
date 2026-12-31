@@ -95,19 +95,20 @@ const siteOf = (u) => {
 export const goBtn = (label, url) => `<span class="st-go"><a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a><small>${esc(siteOf(url))}</small></span>`;
 const stepsOf = (svc, s, { body = null, certificate = null }) => s.steps.map((x) => `<p>${esc(x.t)}</p>${x.go ? goBtn(...x.go) : ''}${x.copy ? copyList(x.copy) : ''}${x.cert ? (certificate ? copyBox(certificate.certificate, `Certificate, works until ${certificate.ends}`) : '<p class="set-msg set-err">The certificate couldn’t be made just now. Open this page again in a few minutes.</p>') : ''}${(x.f || []).map((f) => field(svc, f, body)).join('')}`);
 const steps = (svc, s, given) => `<p class="cx-need">${esc(s.who)} does this part.</p><ol class="cx-steps">${stepsOf(svc, s, given).map((x) => `<li><div>${x}</div></li>`).join('')}</ol>`;
-const agreeBox = (s, body) => (s.agree ? `<label class="set-check"><input type="checkbox" name="agree" value="1" required${body?.agree === '1' ? ' checked' : ''}><span>${esc(s.agree)}</span></label>` : '');
+const agreeBox = (s, body) => (s.agree ? `<label class="set-check"><input type="checkbox" name="agree" value="1" required${[].concat(body?.agree || []).includes('1') ? ' checked' : ''}><span>${esc(s.agree)}</span></label>` : '');
 const warn = (s) => (s.warn ? `<p class="sys-warn">${esc(s.warn)}</p>` : '');
 const alertBox = (error) => (error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : '');
 // The app's own copy box (views.js), given here at start-up, since that file reads this one.
 let copyBox = (t) => `<pre>${esc(t)}</pre>`;
 export const useCopyBox = (fn) => (copyBox = fn);
 
-const askPart = ({ people, url, pick = null, open = false }) => (people.length ? `<details class="cx-ask"${open ? ' open' : ''}><summary>Somebody else has this login</summary><div class="cx-askin"><label class="set-field">Who has it?<select name="person"><option value="">Choose</option>${people.map((p) => `<option value="${p.id}"${String(pick) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label><button class="btn secondary" formaction="${url}/ask" formnovalidate>Ask them to add it</button></div></details>` : '');
+// s: what has to be agreed to is ticked here as well, since the box on the last step may not be in sight.
+const askPart = ({ people, url, pick = null, open = false, s = {} }) => (people.length ? `<details class="cx-ask"${open ? ' open' : ''}><summary>Somebody else has this login</summary><div class="cx-askin"><label class="set-field">Who has it?<select name="person"><option value="">Choose</option>${people.map((p) => `<option value="${p.id}"${String(pick) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>${s.agree ? `${warn(s)}<label class="set-check"><input type="checkbox" name="agree" value="1"><span>${esc(s.agree)}</span></label>` : ''}<button class="btn secondary" formaction="${url}/ask" formnovalidate>Ask them to add it</button></div></details>` : '');
 // Getting the login and giving it over, for an owner. login: it's connected, and this is a new login for it.
 function connectForm({ svc, s, login = false, choices, chosen, people, body = null, certificate = null, pick = null, at = 0, card = null, error = '' }) {
   const url = `/admin/systems/${svc}`;
   const one = choices.length === 1;
-  const ask = askPart({ people, url, pick: body?.person || pick, open: !!(body?.person || pick) });
+  const ask = askPart({ people, url, pick: body?.person || pick, open: !!(body?.person || pick), s });
   const vendor = stepsOf(svc, s, { body, certificate });
   vendor[0] = `<p class="cx-need">${esc(s.who)} does this part.</p>${vendor[0]}${login || one ? ask : ''}`;
   const list = login || one ? vendor : [`${whoFields(choices, chosen)}${ask}`, ...vendor];
