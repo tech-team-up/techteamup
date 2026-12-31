@@ -18,6 +18,7 @@ import { createUrgent } from '../src/urgent.js';
 import { createWorkers } from '../src/workers.js';
 import * as T from '../src/teams.js';
 import { LIMITS } from '../src/tasks.js';
+import { createWhatsApp } from '../src/whatsapp.js';
 import { quiet, setup } from './helpers.js';
 
 // What an agent's call can be refused for, or have cut, by length or count is said in that field's own
@@ -68,6 +69,7 @@ const EXAMPLES = {
   team_skill_list: (x) => [{ run: x.run }],
   team_skill_get: (x) => [{ run: x.run, name: 'Price upload' }],
   team_skill_save: (x) => [{ run: x.run, name: 'Stock count', about: 'At month end', body: 'Count it', files: x.files.slice(0, 1) }],
+  whatsapp_read: () => [{ words: 'cups', chat: 'Trade', since: '2027-01-01', before: '2027-01-31', limit: 5 }],
   key_request: (x) => [{ ref: x.ref, name: 'DEMO_TOKEN', label: 'Demo token', why: 'To read the stock', steps: [{ text: 'Open Settings', link: 'https://demo.example/settings' }] }],
   keys_list: () => [{}],
   action_request: (x) => [{ ref: x.ref, system: 'Books', action: 'pay', details: { invoice: 'INV-1', amount: 5 } }],
@@ -108,7 +110,7 @@ async function install(t, { staff = false } = {}) {
   const urgent = createUrgent({ db, tasks, log: quiet });
   const errors = createErrorLog({ db, log: quiet });
   const box = createSecretBox(Buffer.alloc(32, 9));
-  const app = createApp({ db, tasks, adapter, files, ...(staff ? { auth: createAuth({ db, log: quiet, bearer: MCP, delayMs: 1 }) } : {}), mcpToken: MCP, gateBox: box, browserGate: { url: 'http://127.0.0.1:9', key: 'k' }, keyAsks, workers, repeats, urgent, errors, log: quiet });
+  const app = createApp({ db, tasks, adapter, files, ...(staff ? { auth: createAuth({ db, log: quiet, bearer: MCP, delayMs: 1 }) } : {}), mcpToken: MCP, gateBox: box, browserGate: { url: 'http://127.0.0.1:9', key: 'k' }, whatsapp: createWhatsApp({ db, url: 'http://reader', key: 'k' }), keyAsks, workers, repeats, urgent, errors, log: quiet });
   createGate({ db, box, person: () => 'Owner', isOwner: () => true, secondStep: () => true }).saveSystem({ id: 1, role: 'admin' }, 's', { name: 'Books', baseUrl: 'http://127.0.0.1:9', headers: {}, actions: { pay: { kind: 'payment', label: 'Pay', method: 'POST', path: '/pay', amount: 'amount', fields: { invoice: 'text', amount: 'number' } } } });
   const server = await new Promise((r) => {
     const s = app.listen(0, '127.0.0.1', () => r(s));

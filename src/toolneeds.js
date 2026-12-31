@@ -19,7 +19,7 @@ const noConnect = (connect) => ({
   instead: 'For a system that gives out a key, use key_request with the steps for getting it. For one that is only a website, use browser_sign_in where you have it.',
   hide: true,
 });
-export function toolNeeds({ keyAsks = null, gate = null, signIns = null, hasBrowser = () => false, connect = null, repeats = null, workers = null }) {
+export function toolNeeds({ keyAsks = null, gate = null, signIns = null, whatsapp = null, hasBrowser = () => false, connect = null, repeats = null, workers = null }) {
   const key = {
     why: (agent) => keyAsks?.missing(agent) || 'TechTeamUp can\'t hand keys to you on this install.',
     instead: 'Look for the key in the password vault you already use, if you have one. If it isn\'t there, set the task Needs you, asking for it to be saved in that vault, or for an admin to put it in your own settings on the server under the name you will read it from. Never ask anyone to put a key, token or password in a chat, task, note, card or email.',
@@ -40,6 +40,13 @@ export function toolNeeds({ keyAsks = null, gate = null, signIns = null, hasBrow
       why: () => 'You have no browser here that a person can sign in to for you.',
       instead: 'Use a login from the password vault you already use, if you have one, or set the task Needs you saying which site you need to read and why. Never ask anyone for a password.',
       nothing: 'Nothing was asked for.',
+      hide: true,
+    },
+    whatsapp_read: {
+      on: () => !!whatsapp?.on,
+      why: () => 'WhatsApp is not set up on this install.',
+      instead: 'Ask the person to paste the message or attach a screenshot to the task.',
+      nothing: 'Nothing was looked up.',
       hide: true,
     },
     connections: { ...noConnect(connect), nothing: 'Nothing was looked up.' },

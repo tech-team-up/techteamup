@@ -21,7 +21,7 @@ import { quiet, setup } from './helpers.js';
 const PW = 'correct horse battery staple';
 const MCP = 'mcp-key-for-tests';
 // Every tool that depends on set-up. One that starts to depend on it goes in src/toolneeds.js and here.
-const DEPENDS = ['action_request', 'browser_sign_in', 'key_request', 'keys_list', 'task_repeat', 'worker_attach'];
+const DEPENDS = ['action_request', 'browser_sign_in', 'key_request', 'keys_list', 'task_repeat', 'whatsapp_read', 'worker_attach'];
 // Those still worth calling without it: the call goes ahead, and the description says what is missing.
 const STILL_WORKS = ['worker_attach'];
 
@@ -42,7 +42,7 @@ async function install(t, { full = false, deliver = full, deliverTo = [] } = {})
   t.after(() => workers.stop?.());
   const repeats = createRepeats({ db: ctx.db, tasks: ctx.tasks, on: full, log: quiet });
   const auth = createAuth({ db: ctx.db, log: quiet, delayMs: 1, bearer: MCP, agentBearer: (k) => agentOfKey(ctx.db, k) });
-  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, auth, mcpToken: MCP, gateBox: box, keyAsks, workers, repeats, errors: errorLog, log: quiet, ...(full ? { browserGate: { url: 'http://127.0.0.1:9', key: 'k' } } : {}) });
+  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, auth, mcpToken: MCP, gateBox: box, keyAsks, workers, repeats, errors: errorLog, log: quiet, ...(full ? { whatsapp: { on: true, read: async () => ({ messages: [] }) }, browserGate: { url: 'http://127.0.0.1:9', key: 'k' } } : {}) });
   const server = await listen(http.createServer(app));
   t.after(() => (server.closeAllConnections(), server.close()));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -63,6 +63,7 @@ const argsFor = (ref) => ({
   key_request: { ref, name: 'DEMO_TOKEN', label: 'Demo' },
   keys_list: {},
   task_repeat: { ref },
+  whatsapp_read: {},
   worker_attach: { ref, kind: 'process', id: '4242', title: 'Long export' },
 });
 

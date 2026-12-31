@@ -2772,7 +2772,7 @@ const errorRow = (g, withPill = true) =>
 
 // My settings (quiet hours and everything a person decides for themselves): name,
 // which alerts reach them and how, quiet hours, and how closely they follow tasks they watch.
-export function settingsPage({ me = null, prefs, quietNow = false, saved = false, tested = '', error = '', telegramOn = false, emailOn = false, kinds = {}, whens = {}, follows = {}, devices = [], unreached = [], admin = false, stepOpen = false }) {
+export function settingsPage({ me = null, prefs, quietNow = false, saved = false, tested = '', error = '', telegramOn = false, emailOn = false, kinds = {}, whens = {}, follows = {}, devices = [], unreached = [], admin = false, stepOpen = false, whatsapp = false }) {
   const quiet = prefs.quiet;
   const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
     .map((d, i) => `<label class="set-day"><input type="checkbox" name="days" value="${i + 1}"${quiet.days.includes(i + 1) ? ' checked' : ''}><span>${d}</span></label>`)
@@ -2829,6 +2829,7 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
     </section>
     <div class="set-acts"><button class="btn primary">Save</button>${status}</div>
   </form>
+  ${whatsapp ? '<section class="set-card" aria-labelledby="set-wa-h"><h2 class="sec-h" id="set-wa-h">WhatsApp</h2><p class="set-note">Let the assistant look things up in chats and groups you choose. It never sends.</p><div><a class="btn secondary" href="/settings/whatsapp">WhatsApp</a></div></section>' : ''}
   ${me ? '<section class="set-card set-account" aria-labelledby="set-account-h"><h2 class="sec-h" id="set-account-h">Your account</h2><div><a class="btn danger" href="/settings/delete-account">Delete my account</a></div></section>' : ''}</div>`;
 }
 
