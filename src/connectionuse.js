@@ -60,6 +60,21 @@ export function whoUses(db, name, on) {
   return { owners, places: places.sort((x, y) => x.ownersOnly - y.ownersOnly), people: [...seen.values()].sort((x, y) => x.id - y.id) };
 }
 
+// Each assistant's own browser: the workspaces whose work uses it, and everyone who gets to use what it is signed in to.
+// Nothing holds that to some of them, because a browser is signed in for all of its assistant's work.
+export function browsersFor(db, keys) {
+  const people = listPeople(db);
+  return keys.map((k) => ({ k, a: agentOf(db, k) })).filter((x) => x.a).map(({ k, a }) => {
+    if (!teamsOn(db)) return { value: k, label: a.name, places: [], people: people.filter((p) => mayUseAgent(db, p, a.id)).map(named) };
+    const places = placesOf(db, a, people);
+    return { value: k, label: words(places.map((w) => w.name)), places, people: [...new Map(places.flatMap((w) => w.people).map((p) => [p.id, p])).values()] };
+  }).filter((b) => b.label);
+}
+export const whoFills = (db, on) => {
+  const mine = browsersFor(db, on);
+  return { owners: false, places: mine.flatMap((b) => b.places), people: [...new Map(mine.flatMap((b) => b.people).map((p) => [p.id, p])).values()] };
+};
+
 // What an owner can pick from. keys: the assistants that can have the connection.
 // Each choice: { value, label, people, off: why it can't be picked }. An assistant with no guard can't tell its
 // workspaces apart, so they are one choice.

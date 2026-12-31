@@ -381,6 +381,7 @@ test('a lost phone and a saved password together still can’t set the step up a
 async function withGate(t) {
   const asked = [];
   let free = [];
+  let filled = [];
   const gate = await listen(http.createServer((q, s) => {
     let b = '';
     q.on('data', (d) => (b += d));
@@ -393,13 +394,13 @@ async function withGate(t) {
         free = body.sites;
       }
       if (q.url === '/free-sites') return say(200, { sites: free });
-      if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK' } : { person_driving: false });
+      if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK', filled: filled.splice(0) } : { person_driving: false, filled: filled.splice(0) });
       return say(200, { site_answered: 303 });
     });
   }));
   t.after(() => { gate.closeAllConnections(); gate.close(); });
   const x = await rig(t, { browserGate: { url: at(gate), key: 'SEND-KEY' } });
-  return { ...x, asked };
+  return { ...x, asked, fills: (f) => (filled = f) };
 }
 test('what the browser tried to send: asked, shown in full, sent once', async (t) => {
   const x = await withGate(t);
@@ -443,6 +444,25 @@ test('signing the browser in: only someone who may approve, with their second st
   assert.equal((await go(her)).status, 303, 'then it is free for the next');
   const log = x.set.history().map((l) => JSON.parse(l.what)).filter((l) => l.event.startsWith('sign-in'));
   assert.deepEqual(log.map((l) => [l.event, l.by]), [['sign-in started', 1], ['sign-in finished', 1], ['sign-in started', x.priya]]);
+});
+test('a login filled in from the company’s password manager goes in the record by name, with who was signing in', async (t) => {
+  const x = await withGate(t);
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  await me.form('/assistant-browser', { url: 'shop.example/login' });
+  x.fills([{ login: 'Shop <b>', site: 'shop.example', what: ['username', 'password', 'secret'] }, { login: 'Shop <b>', site: 'shop.example', what: ['code'], value: 'hunter2' }]);
+  assert.equal((await me.form('/assistant-browser/done', {})).status, 303);
+  // One that ran out of time is told at the next sign-in, and put down to whoever drove then.
+  const her = await x.login('priya@example.test');
+  await x.setUpStep(her);
+  x.set.setApprover(x.owner, 'set-up', x.priya, 'web', null);
+  x.fills([{ login: 'Late', site: 'late.example', what: ['password'] }]);
+  await her.form('/assistant-browser', { url: 'shop.example/login' });
+  const log = x.set.history().map((l) => JSON.parse(l.what)).filter((l) => l.event === 'login filled in');
+  assert.deepEqual(log.map((l) => [l.login, l.site, l.why, l.by]), [['Shop <b>', 'shop.example', 'username, password', 1], ['Shop <b>', 'shop.example', 'sign-in code', 1], ['Late', 'late.example', 'password', 1]]);
+  assert.ok(!JSON.stringify(log).includes('hunter2'), 'only what it is meant to hold');
+  const page = await (await me.get('/admin/approvals')).text();
+  assert.match(page, /Filled in a saved login<\/b> <span>Shop &lt;b&gt; · shop\.example · username, password · by /);
 });
 test('sites it can use freely: an owner’s to set, with the risk said, never banks or payment companies', async (t) => {
   const x = await withGate(t);

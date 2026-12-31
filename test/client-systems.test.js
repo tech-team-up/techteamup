@@ -367,3 +367,39 @@ test('a system’s login is never taken as a key for the assistant to hold', asy
   assert.equal(await createSystems({ command: command().command, agents: ['a2'] }).notAKey('SLACK_POST_TOKEN'), null, 'an install that offers all four by default is left alone');
   assert.equal(await createSystems({}).notAKey('LINNWORKS_TOKEN'), null);
 });
+
+test('1Password is set for one browser, never shared or listed as the assistant’s, and says who gets what it signs in to', async (t) => {
+  const cmd = command({ offered: ['linnworks', 'onepassword'] });
+  const { db, login } = await start(t, cmd, { two: true });
+  const me = await login('owner');
+  await me.step();
+  const token = `ops_${'x'.repeat(120)}`;
+  let page = await (await me.get('/admin/systems/onepassword')).text();
+  assert.match(page, /id="b-a2"[^]*?Kate[^]*?work for any of them can read what’s there\. Leave out logins for finance, HR/, 'staff share that browser, and it says so');
+  assert.ok(!/id="b-main"[^]*?Kate/.test(page.slice(page.indexOf('id="b-main"')).split('</section>')[0]), 'the owners’ own browser doesn’t name her');
+  assert.match(await (await me.post('/admin/systems/onepassword/set', { token })).text(), /Choose whose browser/);
+  assert.match(await (await me.post('/admin/systems/onepassword/set', { browser: 'a2', token: '' })).text(), /Fill in Service account token/);
+  assert.equal(cmd.calls().filter((x) => x.a.includes('set')).length, 0);
+  // Ticking workspaces, as the other systems do, gives it to nobody.
+  assert.equal((await me.post('/admin/systems/onepassword/use', { place: ['w1', 'w2'] })).status, 404);
+  assert.equal((await me.post('/admin/systems/onepassword/ask', { person: '2' })).status, 404);
+  assert.equal((await me.post('/admin/systems/onepassword/set', { browser: 'a2', token })).status, 303);
+  const c = cmd.calls().filter((x) => x.a.includes('set') || x.a.includes('share'));
+  assert.deepEqual(c.map((x) => x.a), [['--agent', 'a2', 'set', 'onepassword']], 'one assistant, by set alone');
+  assert.deepEqual(JSON.parse(c[0].given), { token });
+  assert.ok(!listConnections(db, 1).concat(listConnections(db, 2)).some((x) => x.name === 'onepassword'), 'not one of an assistant’s own');
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE '%VIRTUAL%'").all()) assert.ok(!JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all()).includes(token), `in ${name}`);
+  page = await (await me.get('/admin/connections')).text();
+  assert.match(page.slice(page.indexOf('id="s-onepassword"')).split('</li>')[0], /Kate/, 'the list names everyone who gets it');
+  // The second browser has a token of its own, and taking one away leaves the other.
+  await me.post('/admin/systems/onepassword/set', { browser: 'main', token: `${token}y` });
+  await me.post('/admin/systems/onepassword/remove', { browser: 'main' });
+  page = await (await me.get('/admin/systems/onepassword')).text();
+  assert.match(page.slice(page.indexOf('id="b-a2"')).split('</section>')[0], /Disconnect 1Password/);
+  assert.doesNotMatch(page.slice(page.indexOf('id="b-main"')).split('</section>')[0], /Disconnect 1Password/);
+  assert.match(await (await me.get('/admin/approvals')).text(), /Saved logins disconnected<\/b> <span>1Password · for /);
+  // Nor can it be handed to an assistant as a key.
+  assert.match(await (await me.post('/admin/keys', { name: 'OP_SERVICE_ACCOUNT_TOKEN', label: 'x', value: token })).text(), /1Password is connected in Admin settings/);
+  const kate = await login('kate');
+  assert.ok([302, 303, 403].includes((await kate.get('/admin/systems/onepassword')).status));
+});
