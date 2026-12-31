@@ -399,7 +399,7 @@ export function createOpenCode({ url, key, user = 'opencode', fetchImpl = fetch,
       };
       for (let attempt = 0; ; attempt++) {
         try {
-          return await gate.run(priority, post, { signal, urgent, onWait: () => { if (!told) { told = true; onWait?.(); } } });
+          return await gate.run(priority, post, { signal, urgent, onWait: (why) => { if (!told) { told = true; onWait?.(why); } } });
         } catch (e) {
           if (e.gone || e.busy || e.name === 'AbortError' || signal?.aborted) throw e;
           const retryable = e.status >= 500 || e.name === 'TimeoutError' || !e.status;

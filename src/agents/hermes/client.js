@@ -311,7 +311,7 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
       };
       for (let attempt = 0; ; attempt++) {
         try {
-          const d = await gate.run(priority, post, { signal, urgent, onWait: () => { if (!told) { told = true; onWait?.(); } } });
+          const d = await gate.run(priority, post, { signal, urgent, onWait: (why) => { if (!told) { told = true; onWait?.(why); } } });
           return d.run_id;
         } catch (e) {
           if (e.busy || e.name === 'AbortError' || signal?.aborted) throw e;
