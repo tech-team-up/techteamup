@@ -1060,19 +1060,23 @@ document.addEventListener('visibilitychange', () => !document.hidden && refreshR
 // The "Now:" line moves with the assistant's steps; keep it current while anything is live.
 setInterval(() => document.querySelector('[data-live-list] .is-live') && refreshLive(), 15000);
 
-// Theme: matches the device unless Light or Dark is picked in My settings > Appearance,
+// Theme: dark unless Light or Match my device is picked in My settings > Appearance,
 // remembered on this device (the page applies it before first paint, views.js themeBoot).
-function applyTheme(t) {
-  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-  else delete document.documentElement.dataset.theme;
-  document.querySelectorAll('input[data-theme-set]').forEach((r) => (r.checked = r.value === (t || 'system')));
+const lightDevice = matchMedia('(prefers-color-scheme: light)');
+function applyTheme(saved) {
+  const t = saved === 'light' || saved === 'system' ? saved : 'dark';
+  if (t === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  document.querySelectorAll('input[data-theme-set]').forEach((r) => (r.checked = r.value === t));
+  // The phone's own bar round the page.
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t === 'light' || (t === 'system' && lightDevice.matches) ? '#ffffff' : '#0e0f10');
 }
-applyTheme(localStorage.getItem('theme') || 'system');
+applyTheme(localStorage.getItem('theme'));
+lightDevice.addEventListener('change', () => applyTheme(localStorage.getItem('theme')));
 document.addEventListener('change', (e) => {
   const r = e.target.closest?.('input[data-theme-set]');
   if (!r || !r.checked) return;
-  if (r.value === 'light' || r.value === 'dark') localStorage.setItem('theme', r.value);
-  else localStorage.removeItem('theme');
+  localStorage.setItem('theme', r.value);
   applyTheme(r.value);
 });
 document.addEventListener('click', (e) => {

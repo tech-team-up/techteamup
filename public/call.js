@@ -228,8 +228,8 @@ function keepCallOnThisPage() {
   // A theme picked in the frame: the bar follows it.
   window.addEventListener('storage', (e) => {
     if (e.key !== 'theme') return;
-    if (e.newValue === 'light' || e.newValue === 'dark') document.documentElement.dataset.theme = e.newValue;
-    else delete document.documentElement.dataset.theme;
+    if (e.newValue === 'system') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = e.newValue === 'light' ? 'light' : 'dark';
   });
 }
 

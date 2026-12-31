@@ -772,7 +772,7 @@ const helpButton = (h) => `<button type="button" class="help-btn" data-help-open
 const helpTab = (nav) => (nav.help?.private && !nav.feedback ? `<button type="button" class="help-tab" data-help-open aria-haspopup="dialog" aria-label="Help and feedback">${I.help}<span>Help &amp; feedback</span>${helpDot(nav.help)}</button>` : '');
 const brandMark = () => '<img class="mark" src="/static/brand/ttu-icon.svg" alt="" width="30" height="30">';
 // The account menu: My settings, Admin settings, Errors, the phone's Hold all work, Log out.
-// Nothing about looks: the app follows the device's light or dark mode unless a choice is saved
+// Nothing about looks: the app is dark unless another choice is saved
 // in My settings > Appearance (THEMES below, applied before first paint by themeBoot).
 // role: an admin also gets Admin settings; a member has no account-wide settings.
 // help: Help & feedback as the first item (phones; the sidebar has its own button above Account).
@@ -787,12 +787,13 @@ const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help
   const label = signedIn ? 'Account' : 'Menu';
   return `<details class="account-menu${on ? ' on' : ''}"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span>${helpDot(help)}</summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
 };
-// Light or dark, kept on each device (localStorage 'theme'); 'system' = match the device.
-export const THEMES = [['system', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']];
+// Light or dark, kept on each device (localStorage 'theme'); 'system' = match the device. Dark until someone chooses:
+// every page is sent with data-theme="dark", which themeBoot changes or takes off.
+export const THEMES = [['dark', 'Dark'], ['light', 'Light'], ['system', 'Match my device']];
 
 // Sets the saved theme before first paint, so the page never flashes the wrong one. The page's one
 // inline script: it carries this response's nonce (csp.js), the only way an inline script runs.
-export const themeBoot = () => `<script${nonceAttr()}>try{var t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;if(localStorage.getItem('side')==='hidden')document.documentElement.dataset.side='hidden';var r=document.documentElement.style,sw=+localStorage.getItem('sideW'),lw=+localStorage.getItem('listW');if(sw)r.setProperty('--side-w',Math.min(360,Math.max(200,sw))+'px');if(lw)r.setProperty('--list-w',Math.max(320,Math.min(lw,innerWidth-(sw||248)-480))+'px');var ch=+localStorage.getItem('copyH');if(ch)r.setProperty('--copy-h',Math.min(4000,Math.max(60,ch))+'px')}catch(e){}</script>`;
+export const themeBoot = () => `<script${nonceAttr()}>try{var t=localStorage.getItem('theme');if(t==='light')document.documentElement.dataset.theme=t;else if(t==='system')delete document.documentElement.dataset.theme;if(localStorage.getItem('side')==='hidden')document.documentElement.dataset.side='hidden';var r=document.documentElement.style,sw=+localStorage.getItem('sideW'),lw=+localStorage.getItem('listW');if(sw)r.setProperty('--side-w',Math.min(360,Math.max(200,sw))+'px');if(lw)r.setProperty('--list-w',Math.max(320,Math.min(lw,innerWidth-(sw||248)-480))+'px');var ch=+localStorage.getItem('copyH');if(ch)r.setProperty('--copy-h',Math.min(4000,Math.max(60,ch))+'px')}catch(e){}</script>`;
 
 // Page frame. Desktop: sidebar | list | open task (or sidebar | wide page).
 // Phone: top bar (+ brand chips on list pages), then one column.
@@ -838,13 +839,12 @@ export function layout({ title, page, nav, list = '', detail = '', wide = '', ch
     ? `<main class="col-wide">${setupHtml}${wide}</main>${dock}`
     : `${dock}<section class="col-list">${setupHtml}${page === 'home' && active === 'inbox' ? firstStepsCard(nav.first) : ''}${page === 'home' ? '<div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications</button><button type="button" class="push-close" aria-label="Close, turn on later in My settings" title="Close">×</button></div>' : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines', 'chats'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;
   return `<!doctype html>
-<html lang="en" data-assistant="${esc(names.assistant)}"${nav.role === 'member' ? ' data-member' : ''}${nav.me != null ? ` data-me="${esc(nav.me)}"` : ''} data-tz="${esc(appClock.zone)}" data-tz-label="${esc(appClock.label)}" data-build="${esc(buildId)}"${tab ? ` data-tab-needs="${tab.needs}" data-tab-left="${tab.left ?? ''}"` : ''}><head>
+<html lang="en" data-theme="dark" data-assistant="${esc(names.assistant)}"${nav.role === 'member' ? ' data-member' : ''}${nav.me != null ? ` data-me="${esc(nav.me)}"` : ''} data-tz="${esc(appClock.zone)}" data-tz-label="${esc(appClock.label)}" data-build="${esc(buildId)}"${tab ? ` data-tab-needs="${tab.needs}" data-tab-left="${tab.left ?? ''}"` : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 ${themeBoot()}
 ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
 <script src="${asset('keyboard.js')}"></script>
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0e0f10" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#0e0f10">
 <meta name="color-scheme" content="light dark">
 <title>${tab ? esc(tabPrefix(tab.needs, tab.left)) : ''}${esc(title)} · TechTeamUp</title>
 <link rel="manifest" href="/manifest.webmanifest">
@@ -2571,7 +2571,7 @@ export const plainHttpWarning = (plain) => (plain ? '<p class="warn" role="alert
 
 export function loginPage({ error = '', next = '/', email = '', noOwner = false, plain = false, mailOn = false }) {
   return `<!doctype html>
-<html lang="en"><head>
+<html lang="en" data-theme="dark"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 ${themeBoot()}
 <meta name="color-scheme" content="light dark">
@@ -2603,7 +2603,7 @@ ${themeBoot()}
 // email has a login. Without Email: says who can help.
 function doorPage(title, inner, plain = false) {
   return `<!doctype html>
-<html lang="en"><head>
+<html lang="en" data-theme="dark"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 ${themeBoot()}
 <meta name="color-scheme" content="light dark">
@@ -2739,7 +2739,7 @@ export function peoplePage({ markOf = () => '', teams = null, people, agents, br
 
 // A page the app failed on, on its own with no menu (server.js, the last handler).
 export const brokenPage = () => `<!doctype html>
-<html lang="en"><head>
+<html lang="en" data-theme="dark"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 ${themeBoot()}
 <meta name="color-scheme" content="light dark">
@@ -2797,7 +2797,7 @@ export function settingsPage({ me = null, prefs, quietNow = false, saved = false
       <p class="set-note">Signed in as ${esc(me.email)}${me.role === 'admin' ? ' (admin)' : ''}.</p>
     </section>` : ''}
     <section class="set-card" aria-labelledby="set-look-h"><h2 class="sec-h" id="set-look-h">Appearance</h2>
-      <fieldset class="set-group"><legend>Light or dark</legend><div class="set-radios">${THEMES.map(([k, l]) => `<label class="set-check"><input type="radio" name="theme" value="${k}" data-theme-set="${k}"${k === 'system' ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>
+      <fieldset class="set-group"><legend>Light or dark</legend><div class="set-radios">${THEMES.map(([k, l]) => `<label class="set-check"><input type="radio" name="theme" value="${k}" data-theme-set="${k}"${k === 'dark' ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>
       <p class="set-note">Changes straight away, just on this device. Everything else here needs Save.</p>
     </section>
     <section class="set-card" aria-labelledby="set-alerts-h"><h2 class="sec-h" id="set-alerts-h">Alerts</h2>

@@ -67,11 +67,11 @@ test('main pages load with no script policy violations; the theme boot still run
   await b.page.fill('input[name=password]', PW);
   await Promise.all([b.page.waitForURL(`${s.base}/`), b.page.click('form.login-form button')]);
   // The saved theme is applied before first paint by the inline script.
-  await b.page.evaluate(() => localStorage.setItem('theme', 'dark'));
+  await b.page.evaluate(() => localStorage.setItem('theme', 'light'));
   for (const p of ['/', `/t/${task.ref}`, '/admin/people', '/admin/agents', '/admin/general', '/admin/connections', '/settings', '/setup']) {
     const r = await b.visit(s.base + p);
     assert.ok(r.status() < 400, `${p} answered ${r.status()}`);
-    assert.equal(await b.page.evaluate(() => document.documentElement.dataset.theme), 'dark', `${p}: the theme boot ran`);
+    assert.equal(await b.page.evaluate(() => document.documentElement.dataset.theme), 'light', `${p}: the theme boot ran`);
   }
   assert.deepEqual(b.problems, []);
   // The policy is in force (and this check would see a violation): an inline script without the

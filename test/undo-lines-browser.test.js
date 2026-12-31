@@ -201,6 +201,7 @@ test('on a computer the line opens its task beside the list, by keyboard too, an
     c.fillRect(0, 0, 1, 1);
     return c.getImageData(0, 0, 1, 1).data[0];
   });
+  await x.page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
   assert.ok((await shade()) > 240);
   await x.page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
   assert.ok((await shade()) < 60);
