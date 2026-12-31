@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
 import { addPerson, setOwner } from '../src/auth.js';
-import { companyPeople, companySignedIn, createPersonBrowsers, personOfHeld, personOfKey, setCompanyPeople, signPass } from '../src/personbrowsers.js';
+import { companyPeople, companySignedIn, createPersonBrowsers, personOfHeld, personOfKey, setCompanyPeople, signedInTo, signPass, sitesOf } from '../src/personbrowsers.js';
 import { setMeta } from '../src/db.js';
 import { plantRunKey } from '../src/runscope.js';
 import * as T from '../src/teams.js';
@@ -101,6 +101,27 @@ test('a company login is used where there is one, by the people an owner chose',
     assert.equal(b.step(x.sid, u).browser, `p${scott}`, u);
   setMeta(db, 'company_browser_people', '{broken');
   assert.deepEqual(companyPeople(db), [], 'a list that can’t be read lets nobody in');
+  end();
+});
+
+test('a new person never gets what was left by somebody with the same number', async (t) => {
+  const { db, steve, scott, task, b } = await company(t);
+  signedInTo(db, `p${steve}`, 'https://shop.example.com/');
+  setCompanyPeople(db, [scott, steve]);
+  const did = [];
+  const make = async (k) => did.push(`make ${k}`);
+  await b.ready(`p${steve}`, make, null);
+  const k = b.leaves(steve);
+  assert.deepEqual(companyPeople(db), [scott]);
+  assert.deepEqual(sitesOf(db, k), []);
+  await b.gone(k, async () => { throw new Error('busy'); }).catch(() => {});
+  const x = await task(steve, true);
+  const end = plantRunKey({ userId: steve, taskId: x.id });
+  assert.equal(b.step(x.sid).ok, false, 'not opened while the old one is still there');
+  await assert.rejects(b.ready(k, make, null), /somebody else/);
+  await b.ready(k, make, async (y) => did.push(`wipe ${y}`));
+  assert.deepEqual(did, [`make ${k}`, `wipe ${k}`, `make ${k}`]);
+  assert.equal(b.step(x.sid).ok, true);
   end();
 });
 

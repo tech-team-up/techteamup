@@ -48,12 +48,12 @@ import { cardTitle, createConnectCards } from './connectcards.js';
 import { viewerSession } from './viewer.js';
 import { asksOpen, createSystems, saidOf, setupSystems, SYSTEMS, systemsRoutes } from './clientsystems.js';
 import { choicesFor, chosenNow, keepUse, otherConnections, planFor, whoFills, whoUses } from './connectionuse.js';
-import { askCards, connectionsList, myConnections, ownerCards, useCopyBox, usePage } from './connectionviews.js';
+import { askCards, connectionsList, myConnections, ownerCards, useCopyBox, usePage, ownFills } from './connectionviews.js';
 import { createWhatsApp, whatsappRoutes, startsTurn } from './whatsapp.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
-import { companySignedIn, createPersonBrowsers, keyOfPerson, personOfHeld, personOfKey } from './personbrowsers.js';
+import { companyPeople, companySites, signedInTo, sitesOf, setCompanyPeople, createPersonBrowsers, keyOfPerson, personOfHeld, personOfKey } from './personbrowsers.js';
 import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
@@ -374,6 +374,11 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const signIns = createSignInAsks({ db });
   const peopleGate = [].concat(browserGate || []).find((g) => g.people);
   const personBrowsers = peopleGate ? createPersonBrowsers({ db, sendKey: peopleGate.key }) : null;
+  // Somebody has left: their own browser goes, with every site they signed in to and their vault's token.
+  const browserGoes = (id) => {
+    if (personBrowsers) personBrowsers.gone(personBrowsers.leaves(id), systems?.dropBrowser).catch((e) => log.error(`browser p${id} is still there, and goes before anybody has it again: ${e.message}`));
+  };
+  for (const k of personBrowsers?.waitingToGo() || []) personBrowsers.gone(k, systems?.dropBrowser).catch((e) => log.error(`browser ${k} is still there: ${e.message}`));
   // Who may sign an assistant's browser in, for what somebody is told before its saved logins are connected.
   const signInPeople = () => listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => ({ name: p.label || p.email.split('@')[0], runs: operatorLogins.includes(p.email.toLowerCase()) }));
   const orWords = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} or ${l.at(-1)}` : l[0] || 'An owner');
@@ -750,7 +755,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
-    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/done)?$/], ['POST', /^\/second-step$/],
+    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/(done|saved))?$/], ['POST', /^\/second-step$/],
     ['GET', /^\/connections$/], ['GET', /^\/connect\/\d+$/], ['POST', /^\/connect\/\d+$/], ['POST', /^\/connect\/card\/\d+\/(step|cancel)$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
@@ -895,7 +900,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     // Who is looking, for every list, count and badge in this request (viewer.js).
     // Somebody's own browser takes up to a minute to make, so it is made while they look round, not when they need it.
     if (personBrowsers) app.use((req, res, next) => {
-      if (req.user?.id && req.method === 'GET' && String(req.headers.accept || '').includes('text/html')) personBrowsers.ready(keyOfPerson(req.user.id), systems?.makeBrowser).catch((e) => log.error(`browser for ${keyOfPerson(req.user.id)}: ${e.message}`));
+      if (req.user?.id && req.method === 'GET' && String(req.headers.accept || '').includes('text/html')) personBrowsers.ready(keyOfPerson(req.user.id), systems?.makeBrowser, systems?.dropBrowser).catch((e) => log.error(`browser for ${keyOfPerson(req.user.id)}: ${e.message}`));
       next();
     });
     app.use((req, res, next) => withViewer(req.user || null, next, req.user ? auth?.session?.(req)?.token_hash : null));
@@ -1063,7 +1068,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (b.browser === true && ['web-browser', 'web-held'].includes(b.name) && personBrowsers && isMainAgent(agent)) {
       const s = personBrowsers.step(b.session, typeof b.url === 'string' ? b.url : null);
       if (!s.ok) return res.json(s);
-      personBrowsers.ready(s.browser, systems?.makeBrowser).catch((e) => log.error(`browser for ${s.browser}: ${e.message}`));
+      personBrowsers.ready(s.browser, systems?.makeBrowser, systems?.dropBrowser).catch((e) => log.error(`browser for ${s.browser}: ${e.message}`));
       return res.json({ ok: true, browser: s.browser, pass: s.pass });
     }
     const r = mayUse(db, agent, b.session, String(b.name));
@@ -3287,6 +3292,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     forgetPerson(db, relay, me.id);
     deleteOwnAccount(db, me.id);
     whatsapp?.tidy().catch((e) => log.error(`whatsapp: ${e.message}`));
+    browserGoes(me.id);
     log.log(`person ${me.id} deleted their own account`);
     auth.logout(req, res);
     res.redirect(303, '/account-deleted');
@@ -4129,6 +4135,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       forgetPerson(db, relay, Number(req.params.id)); // their phone app's alerts stop too
       removePerson(db, Number(req.params.id));
       whatsapp?.tidy().catch((e) => log.error(`whatsapp: ${e.message}`));
+      browserGoes(Number(req.params.id));
       tasks.changed?.();
       res.redirect(303, '/admin/people');
     } catch (e) {
@@ -4289,9 +4296,13 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       // Somebody's own: named by them alone, and there from the first time they need it.
       browsers.own = (k) => {
         const id = personOfKey(k);
-        return id != null && person(db, id) ? { call: async (...a) => (await personBrowsers.ready(k, systems?.makeBrowser), callFor(k)(...a)), name: () => null, person: id } : null;
+        return id != null && person(db, id) ? { call: async (...a) => (await personBrowsers.ready(k, systems?.makeBrowser, systems?.dropBrowser), callFor(k)(...a)), name: () => null, person: id } : null;
       };
-      browsers.company = (url) => companySignedIn(db, url);
+      browsers.signed = (k, url) => signedInTo(db, k, url);
+      browsers.sitesOf = (k) => sitesOf(db, k);
+      browsers.companyOn = () => companySites(db);
+      browsers.companyWho = () => companyPeople(db);
+      browsers.setCompany = (ids) => setCompanyPeople(db, ids);
     }
     browsers.set(agent, { call, name: () => (agent === 'main' ? mainAgent(db)?.name : listAgents(db).find((a) => a.key === agent)?.name) || null });
     gate.builtIn({ name: agent === 'main' ? 'Browser' : `Browser ${agent}`, as: 'Browser', agent, baseUrl: g.url, headers: { authorization: `Bearer ${g.key}` }, actions: { send: { kind: 'web', label: 'Send this on a website', method: 'POST', path: '/send', fields: { site: 'text', sends: 'text', address: 'text', id: 'text' } } } });
@@ -4315,6 +4326,14 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     taskOf: (id) => getTaskById(db, id),
     canSee: (u, task) => canSee(db, u, task),
     nameOf: someone,
+    ownSaved: personBrowsers && systems ? {
+      card: async (k, error) => {
+        const l = await systems.run(k, 'list');
+        if (!(l.offered || []).includes('onepassword')) return '';
+        return ownFills({ s: SYSTEMS.onepassword, on: (l.connected || []).includes('onepassword'), error, open: !!error });
+      },
+      set: (k, token) => systems.run(k, token ? 'set' : 'remove', 'onepassword', token ? { token } : null),
+    } : null,
     loginOf: (r) => (personBrowsers && r.kind === 'web' ? (personOfHeld(r.details?.id) != null ? `${someone(personOfHeld(r.details.id))}’s own` : 'The company’s') : null),
     assistant: (task) => (task && workerOf(db, task).type === 'agent' ? workerOf(db, task).name : names.assistant),
     when: (ms) => localeString(ms, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),

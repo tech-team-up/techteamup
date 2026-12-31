@@ -11,6 +11,17 @@ export const COMPANY = 'main';
 export const keyOfPerson = (id) => `p${id}`;
 export const personOfKey = (k) => (/^p[1-9]\d{0,8}$/.test(String(k)) ? Number(String(k).slice(1)) : null);
 const LASTS = 60; // seconds: one step, asked for again before the next
+// Browsers of people who have gone. A person's number can be given to somebody new, so one listed here is wiped before
+// anybody has it again, however the first try went.
+const GOING = 'browsers_going';
+const going = (db) => {
+  try {
+    const l = JSON.parse(getMeta(db, GOING) || '[]');
+    return Array.isArray(l) ? l : [];
+  } catch {
+    return [];
+  }
+};
 const siteOf = (url) => {
   try {
     const u = new URL(String(url));
@@ -47,17 +58,21 @@ export function othersRead(db, work, who) {
 
 // The sites the company's own browser was signed in to by a person, so work on one of them uses that login.
 const SITES = 'company_browser_sites';
-export const companySites = (db) => {
+const sitesAt = (k) => (k === COMPANY ? SITES : `browser_sites:${k}`);
+export const companySites = (db) => sitesOf(db, COMPANY);
+// The same for anybody's: what their page lists. A site may have signed it out since.
+export const sitesOf = (db, k) => {
   try {
-    const l = JSON.parse(getMeta(db, SITES) || '[]');
+    const l = JSON.parse(getMeta(db, sitesAt(k)) || '[]');
     return Array.isArray(l) ? l.filter((s) => typeof s === 'string') : [];
   } catch {
     return [];
   }
 };
-export function companySignedIn(db, url) {
+export const companySignedIn = (db, url) => signedInTo(db, COMPANY, url);
+export function signedInTo(db, k, url) {
   const host = siteOf(url)?.replace(/^www\./, '');
-  if (host) setMeta(db, SITES, JSON.stringify([...new Set([...companySites(db), host])].slice(-200)));
+  if (host) setMeta(db, sitesAt(k), JSON.stringify([...new Set([...sitesOf(db, k), host])].slice(-200)));
 }
 // Who may use the company's logins: an owner's choice of people, or everyone who has the browser (null).
 const PEOPLE = 'company_browser_people';
@@ -95,17 +110,36 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
       return who != null && (theirs == null ? mayCompany(who) : theirs === who);
     },
     // Made by itself the first time it is needed. make(key) is the server's own command.
-    async ready(browser, make) {
+    async ready(browser, make, drop = null) {
       if (browser === COMPANY || !make) return;
+      if (going(db).includes(browser)) await this.gone(browser, drop);
       if (!made.has(browser)) made.set(browser, make(browser).catch((e) => (made.delete(browser), Promise.reject(e))));
       await made.get(browser);
     },
+    // Somebody has left: nothing of theirs is kept, and nothing passes to the next person with their number.
+    leaves(id) {
+      const k = keyOfPerson(id);
+      setMeta(db, GOING, JSON.stringify([...new Set([...going(db), k])]));
+      setMeta(db, sitesAt(k), '[]');
+      const who = companyPeople(db);
+      if (who) setCompanyPeople(db, who.filter((x) => x !== Number(id)));
+      made.delete(k);
+      return k;
+    },
+    async gone(k, drop) {
+      if (!drop) throw new Error('This browser was somebody else’s and can’t be wiped here.');
+      await drop(k);
+      setMeta(db, GOING, JSON.stringify(going(db).filter((x) => x !== k)));
+      made.delete(k);
+    },
+    waitingToGo: () => going(db),
     // One step: { ok, pass, browser, person } or why not. url is given when the step opens an address.
     step(sessionId, url = null) {
       const work = workAt(db, sessionId);
       const who = work && personOfWork(work, now());
       if (who == null) return no('TechTeamUp can’t tell whose work this is, so no browser was opened. Nothing was done.');
       const own = keyOfPerson(who);
+      if (going(db).includes(own)) return no('This person’s browser is still being made. Nothing was done. Try again in a minute.');
       const was = at.get(sessionId);
       // A turn for somebody else in the same conversation never carries on in the last person's browser.
       let browser = was && was.who === who ? was.browser : own;
