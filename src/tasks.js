@@ -1,7 +1,7 @@
 import { countMax, NOT_APPLIED, SEND_AGAIN, textMax } from './limits.js';
 import { noteWriter } from './teamuse.js';
 import { CARD_CHANGED, cardKey } from './cards.js';
-import { dueReason, isReview, lastReview } from './stale.js';
+import { dueReason, isReview, lastReview, unfinishedReview } from './stale.js';
 import { isHidden } from './testview.js';
 import { deleteForGood } from './purge.js';
 import crypto from 'node:crypto';
@@ -87,6 +87,11 @@ const SHUTDOWN_REASON = 'Gateway shutdown interrupted the run.';
 const BY_RESTART = new Set([RESTART_REASON, LOST_REASON, SHUTDOWN_REASON, 'the turn was cut off when Hermes restarted', 'the turn was lost when Hermes restarted before it finished']);
 // The turn didn't fail and nobody stopped it: a restart took it, or the agent ended it itself.
 const wasCut = (error) => BY_RESTART.has(error) || isSelfEnded(error);
+// How a review that did not finish ended, for the turn that makes up for it.
+const reviewEnding = ({ status, error }) => {
+  const why = BY_RESTART.has(error) ? 'the agent restarted' : String(error || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  return `${status === 'interrupted' ? 'was cut off' : 'failed'} before it finished${why ? ` (${why})` : ''}`;
+};
 // The agent answers but its own software is broken, so every turn fails in seconds until it is put right
 // or restarts. Waited out like an outage: tried again after each of these. The spells recorded lasted
 // from under a minute to 1 min 53 s (Dec 2026), and a routine stop of the agent up to 562 s
@@ -806,16 +811,19 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // What a turn is told of them, whatever started it, beside its own words: a message or a routine's note
   // takes the place of a wake waiting in line, and any turn that runs counts as having dealt with every
   // ending before it (workers.js pending), so without this nobody ever hears of them. Endings the turn's
-  // own words already name are left out.
+  // own words already name are left out. A turn that was cut off or failed may have dealt with none of them,
+  // so they are counted from the last turn that did end properly.
   function endedNote(task, kind, input) {
     if (kind === 'pause') return '';
-    const last = db.prepare("SELECT MAX(created_at) AS at FROM task_runs WHERE task_id = ? AND kind != 'pause'").get(task.id)?.at || 0;
+    const turns = db.prepare("SELECT status, created_at FROM task_runs WHERE task_id = ? AND kind != 'pause' ORDER BY created_at DESC, rowid DESC LIMIT 20").all(task.id);
+    const whole = turns.findIndex((r) => !['failed', 'interrupted'].includes(r.status));
+    const last = (whole < 0 ? turns.at(-1) : turns[whole])?.created_at || 0;
     const words = typeof input === 'string' ? input : '';
     const list = endedUntold(task.id, last).filter((w) => !words.includes(endedAs(task, w)));
     if (!list.length) return '';
     const one = list.length === 1;
     const it = one ? 'it' : 'them';
-    return `Work you started on ${task.ref} has ended since your last turn began: ${list.map((w) => `${endedLine(task, w)} at ${ukWhen(w.ended_at)}`).join('; ')}. This needs doing, not only knowing: no other turn will be started for ${it}. Unless you have already dealt with ${it}, read what ${one ? 'it' : 'they'} produced in this turn, as well as doing what the message above asks, and carry on with the task from there. Never say ${one ? 'it is' : 'they are'} still going.`;
+    return `Work you started on ${task.ref} has ended since your last ${whole ? 'finished ' : ''}turn began: ${list.map((w) => `${endedLine(task, w)} at ${ukWhen(w.ended_at)}`).join('; ')}. This needs doing, not only knowing: no other turn will be started for ${it}. Unless you have already dealt with ${it}, read what ${one ? 'it' : 'they'} produced in this turn, as well as doing what the message above asks, and carry on with the task from there. Never say ${one ? 'it is' : 'they are'} still going.`;
   }
 
   // The app's own turn for a task while it waits for Hermes: the owner's message (it goes instead,
@@ -1775,8 +1783,20 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       // The give-up review ended (or failed) and the task is still Waiting past its give-up date: it
       // comes to the owner, whatever that turn did.
       if (isReview(kind) && task.status === 'waiting' && task.give_up_at && task.give_up_at <= now()) return void giveUpCard(task);
-      // Review failures are not an owner decision. Keep the question/status and retry later.
-      if (isReview(kind) && status !== 'completed') return;
+      // Review failures are not an owner decision. Keep the question/status; the review doesn't count as
+      // one, so it comes round again (stale.js reviewAgainAt). A Working task it leaves with nothing going
+      // gets its turn now, in line like the app's other work: the review may have been part-way through
+      // the job itself, and nothing else would wake the task. With a worker still going, its ending does;
+      // with a job booked ahead, that does, unless work ended during the review. A rate limit and a fault
+      // of the agent's own are waited out by the next review.
+      if (isReview(kind) && status !== 'completed') {
+        if (status === 'cancelled' || limited || fault || task.status !== 'working' || wordsOnWay(db, task.id)) return;
+        if (await workerGoing(taskId)) return;
+        const began = db.prepare('SELECT created_at FROM task_runs WHERE run_id = ?').get(runId)?.created_at;
+        if (scheduledContinuation(taskId) && !(began && endedUntold(taskId, began).length)) return;
+        await startRun(task, 'continue', `[TechTeamUp] Your status review of ${task.ref} ${reviewEnding({ status, error })}, and nothing else is running for it. Some of its steps may already have run, so check what was done before doing anything again. Then carry on with the task from there and set the right status with task_update.`, { follows: true });
+        return;
+      }
       // The owner's message on a Waiting task: the reply left it Working with nothing running, so it
       // goes back to Waiting as it was.
       if (kind === 'message' && status === 'completed' && task.status === 'working' && runId && (await restoreWaiting(task, runId))) return;
@@ -2070,7 +2090,9 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
       const giveUp = due.code === 'give_up'
         ? `\n\nThe wait's give-up date has passed. Re-read the live systems first: if ${fresh.waiting_on || 'the outside party'} has delivered or replied, act on it. If the outside party has since given a new date, set give_up_at to it with give_up_reason quoting them. Otherwise it is ${names.owner}'s decision now: status needs_you with needs = one line on what happened, context = who it waited on, since when, every chase and what the live check found, options = ["Chase another way", "Drop it", "Wait until a new date"] (or better ones from the facts) and say which you recommend and why in context. Never just move the dates on. If this turn ends with the task still Waiting past its give-up date, the app puts it to ${names.owner} itself.`
         : '';
-      const text = `[TechTeamUp] Reviewing this task because ${due.why}.${giveUp}
+      const cut = unfinishedReview(db, fresh.id);
+      const cutLine = cut ? `\n\nThe last review of this task ${reviewEnding(cut)}. Check what it had already done before doing anything again.` : '';
+      const text = `[TechTeamUp] Reviewing this task because ${due.why}.${giveUp}${cutLine}
 
 This is an open-task status review, not a new instruction from ${names.owner}. Read task_get and the original acceptance criteria, then re-read the owning LIVE systems, not just the summary or old conversation: code/commits/deploys and related tasks for shipped work; full mailbox threads both directions for replies or sent drafts; vendor sites for completed owner actions; scheduled-job configuration, latest output and actual worker/session state for promised checks. Find whether the work shipped elsewhere, a wait date passed, a watcher vanished, or an answer arrived elsewhere. Never infer completion from age.
 
