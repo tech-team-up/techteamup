@@ -9,7 +9,7 @@
 // input, or `<command...> remove NAME`. For an added agent named in AGENT_COMMANDS_FOR the words
 // `--agent <its key>` come first (agentcommand.js), so each agent's keys go to that agent alone. Exit 0 means the agent has it. Each install supplies its own
 // (techteamup.com/docs/security/#agent-keys); with none set up the feature says so and asks for nothing.
-import { textMax } from './limits.js';
+import { countMax, textMax } from './limits.js';
 import { spawn } from './spawner.js';
 import { agentArgs } from './agentcommand.js';
 
@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS agent_keys_held (
 // Keys were once the main agent's only (agent_key_names): moved over once, under it.
 function migrateKeys(db) {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('key_asks') WHERE name = 'agent'").get()) db.exec("ALTER TABLE key_asks ADD COLUMN agent TEXT NOT NULL DEFAULT 'main'");
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('key_asks') WHERE name = 'steps'").get()) db.exec("ALTER TABLE key_asks ADD COLUMN steps TEXT NOT NULL DEFAULT '[]'");
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_key_names'").get()) return;
   if (db.prepare("SELECT 1 FROM meta WHERE key = 'agent_keys_moved'").get()) return;
   db.transaction(() => {
@@ -65,6 +66,31 @@ const NOT_ASKED = { none: 'Nothing was asked', fail: bad };
 export const KEY_NAME = textMax('name', NAME_MAX, { rest: 'it is the name of the setting you read the key from', ...NOT_ASKED });
 export const KEY_LABEL = textMax('label', LABEL_MAX, { rest: 'it is one short line, and what the key is for goes in why', ...NOT_ASKED });
 export const KEY_WHY = textMax('why', 300, { rest: 'it is one line, and more about it goes in the task', ...NOT_ASKED });
+
+// Where to get the key, a step at a time: what to do, and the page it's done on.
+export const KEY_STEPS = countMax('steps', 8, { of: 'steps', rest: 'put what is done on one page in one step', ...NOT_ASKED });
+export const KEY_LINK = textMax('link', 500, { rest: 'give the plain address, without the tracking after it', ...NOT_ASKED });
+export const KEY_STEP = textMax('steps', 240, { rest: 'each step is one thing to do, in the words on the page', ...NOT_ASKED });
+export function readSteps(steps) {
+  const list = [].concat(steps || []);
+  KEY_STEPS.check(list);
+  return list.map((x) => {
+    const text = oneLine(x?.text);
+    if (!text) throw bad(`Each step needs text (${KEY_STEP.most}). Nothing was asked.`);
+    KEY_STEP.check(text);
+    if (!x.link) return { text };
+    KEY_LINK.check(x.link);
+    let u;
+    try {
+      u = new URL(x.link);
+    } catch {
+      throw bad(`“${String(x.link).slice(0, 80)}” isn't a web address. Nothing was asked.`);
+    }
+    // A name before an @, or one made of look-alike letters, could show the person a site it isn't.
+    if (u.protocol !== 'https:' || u.username || u.password || !u.hostname.includes('.') || /(^|\.)xn--/.test(u.hostname)) throw bad('A step’s link is an ordinary https:// address. Nothing was asked.');
+    return { text, link: u.href };
+  });
+}
 
 export function nameProblem(name) {
   const n = String(name ?? '').trim();
@@ -150,7 +176,7 @@ export function createKeyAsks({ db, deliver = null, agents = [], log = console, 
   return {
     configured, missing,
     // The agent asks for a key on a task. The same key still open on the same task is returned again.
-    ask({ taskId = null, name, label, why = '', agent = 'main' }) {
+    ask({ taskId = null, name, label, why = '', steps = [], agent = 'main' }) {
       if (!configured(agent)) throw notReady(agent);
       const n = String(name ?? '').trim();
       KEY_NAME.check(n);
@@ -162,8 +188,12 @@ export function createKeyAsks({ db, deliver = null, agents = [], log = console, 
       const w = oneLine(why);
       KEY_WHY.check(w);
       const open = db.prepare("SELECT * FROM key_asks WHERE status = 'open' AND name = ? AND task_id IS ? AND agent = ?").get(n, taskId, agent);
-      if (open) return open;
-      const id = db.prepare('INSERT INTO key_asks (task_id, name, label, why, created_at, agent) VALUES (?, ?, ?, ?, ?, ?)').run(taskId, n, l, w, now(), agent).lastInsertRowid;
+      const how = JSON.stringify(readSteps(steps));
+      if (open) {
+        if (how !== '[]' && how !== open.steps) db.prepare('UPDATE key_asks SET steps = ? WHERE id = ?').run(how, open.id);
+        return row(open.id);
+      }
+      const id = db.prepare('INSERT INTO key_asks (task_id, name, label, why, steps, created_at, agent) VALUES (?, ?, ?, ?, ?, ?, ?)').run(taskId, n, l, w, how, now(), agent).lastInsertRowid;
       return row(id);
     },
     get: row,

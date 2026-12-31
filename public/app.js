@@ -3,6 +3,7 @@ import { initTask } from './task.js';
 import { initCall } from './call.js';
 import { initComposer } from './compose.js';
 import { holdRows, morph, morphOuter } from './morph.js';
+import './connect.js';
 import { clickToggles, keyToggles, syncContext } from './context.js';
 import { initUsage } from './usage.js';
 import { initFloats, place } from './float.js';

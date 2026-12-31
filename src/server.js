@@ -44,9 +44,11 @@ import { createGate, KINDS as GATED_KINDS, recordFile } from './gated.js';
 import { createSignInAsks } from './signinasks.js';
 import { firstSteps, hideFirstSteps, setupFirstSteps } from './firststeps.js';
 import { createSkillFiles } from './skillfiles.js';
+import { cardTitle, createConnectCards } from './connectcards.js';
+import { viewerSession } from './viewer.js';
 import { asksOpen, createSystems, saidOf, setupSystems, SYSTEMS, systemsRoutes } from './clientsystems.js';
 import { choicesFor, chosenNow, keepUse, otherConnections, planFor, whoFills, whoUses } from './connectionuse.js';
-import { askCards, connectionsList, myConnections, useCopyBox, usePage } from './connectionviews.js';
+import { askCards, connectionsList, myConnections, ownerCards, useCopyBox, usePage } from './connectionviews.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
@@ -368,6 +370,136 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
   // With teams on, someone who only runs the settings is not an owner: they approve nothing and set none of this.
   const gateOwner = (u) => isAdmin(u) && (!teamsOn(db) || companyOwner(db, u.id));
   const signIns = createSignInAsks({ db });
+  // Who may sign an assistant's browser in, for what somebody is told before its saved logins are connected.
+  const signInPeople = () => listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => ({ name: p.label || p.email.split('@')[0], runs: operatorLogins.includes(p.email.toLowerCase()) }));
+  const orWords = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} or ${l.at(-1)}` : l[0] || 'An owner');
+  // Systems connected from a task (connectcards.js). An owner past their second step is who can press the button.
+  const cards = systems?.on && auth ? createConnectCards({ db, systems, owners: () => listPeople(db).filter((p) => gateOwner(p)), signers: () => signInPeople() }) : null;
+  const cardWaits = (id) => !!cards?.openOn(id).length;
+  // Back to work once nothing else on the task waits for a person.
+  const freeTask = (id) => {
+    const t = getTaskById(db, id);
+    if (t?.status === 'needs_you' && !gate.waiting(id).length && !signIns.openOn(id).length && !cardWaits(id) && !skillFiles?.openOn(id).length) tasks.update(t.ref, { status: 'working', system: true });
+  };
+  // The task says whose turn it is: the owners', or the colleague's an owner asked for the login.
+  const cardNeed = (c, to = null) => {
+    const name = SYSTEMS[c.svc].name;
+    const t = getTaskById(db, c.taskId);
+    const own = cards.owners();
+    const theirs = c.by && !own.some((p) => p.id === c.by);
+    const needs = to ? (to === t.owner_id ? `Add the ${name} login` : `${person(db, to)?.label} has been asked to add the ${name} login`) : theirs ? `${orWords(own.map((p) => p.label))} needs to turn on ${name}` : cardTitle(c);
+    tasks.update(t.ref, { status: 'needs_you', needs, system: true });
+    tasks.hub?.emit('any', { type: 'task', ref: t.ref });
+  };
+  const cardsNeed = (svc, to = null) => cards.openAll().filter((c) => c.svc === svc).forEach((c) => cardNeed(c, to));
+  const cardAsked = (task, c) => {
+    const asker = c.by && !cards.owners().some((p) => p.id === c.by);
+    cardNeed(c);
+    const told = cards.owners().filter((p) => p.id !== c.by && (asker || p.id !== (task.owner_id ?? accountOwnerId(db)))).map((p) => p.id);
+    if (asker) notifier?.tell?.({ ref: `connect-card-${c.id}`, title: cardTitle(c), url: `/admin/systems/${c.svc}?card=${c.id}` }, `${person(db, c.by)?.label} asked for this. You choose who can use it.`, told, 'needs')?.catch?.((e) => log.error(`connection alert: ${e.message}`));
+  };
+  const cardTools = cards && {
+    async list(scope, check) {
+      const uid = scope?.userId ?? null;
+      const said = await cards.list({ userId: uid, at: scope ? scope.taskId ?? scope.place ?? null : null, taskId: scope?.taskId ?? null });
+      if (!check) return said;
+      const it = said.connections.find((c) => c.system === String(check).toLowerCase());
+      if (it?.status !== 'connected' || !it.who_has_the_login) throw Object.assign(new Error('That isn’t connected here. Nothing was tested.'), { status: 400 });
+      const has = await systems.all();
+      const works = await systems.run(has.on[it.system][0], 'check', it.system).then((x) => ({ works: true, said: x.message }), (e) => ({ works: false, said: e.message }));
+      return { ...said, check: { system: it.name, ...works } };
+    },
+    async request(task, { system, kind, who }, scope) {
+      const svc = String(system || '').trim().toLowerCase();
+      if (!Object.hasOwn(SYSTEMS, svc)) throw Object.assign(new Error(`${system} isn’t one that connects this way. connections lists those that do, and says how to reach any other. Nothing was asked.`), { status: 400 });
+      const by = scope?.userId ?? task.owner_id ?? null;
+      const c = await cards.ask({ task, svc, kind, who, by });
+      cardAsked(task, c);
+      return { ...cards.forAgent(c, !by || cards.owners().some((p) => p.id === by)), next: 'The card is on the task and the task shows it needs a person. Send only a summary with task_update (no status, needs, context, options or action). In your reply say in a line or two what the card will take them through and that you’re here if they get stuck, then end your turn.' };
+    },
+  };
+  // Each connection is tested through the day. One its system refuses three hours running gets a task with the card for
+  // a new login on it, once, so nobody finds out from a look-up that failed. No answer at all isn't a refusal.
+  const defaultBrand = () => db.prepare('SELECT id FROM brands WHERE archived_at IS NULL ORDER BY id').get();
+  const refusals = new Map();
+  const tested = new Map();
+  const watchConnections = async (now = Date.now()) => {
+    const has = await systems.all().catch(() => null);
+    for (const [svc, on] of Object.entries(has?.on || {})) {
+      const n = refusals.get(svc) || 0;
+      if (!n && now - (tested.get(svc) || 0) < 6 * 3600_000) continue;
+      const r = await systems.run(on[0], 'check', svc).then(() => 'ok', (e) => (e.status === 502 ? 'silent' : 'refused'));
+      if (r === 'silent') continue;
+      tested.set(svc, now);
+      const told = `connection_refused:${svc}`;
+      if (r === 'ok') {
+        refusals.delete(svc);
+        if (getMeta(db, told)) setMeta(db, told, '');
+        continue;
+      }
+      refusals.set(svc, n + 1);
+      if (n + 1 < 3 || getMeta(db, told)) continue;
+      setMeta(db, told, String(now));
+      const first = choicesFor(db, on).find((c) => c.value[0] === 'w');
+      const name = SYSTEMS[svc].name;
+      const title = `${name} has stopped letting the assistant in`;
+      const t = getTask(db, (await tasks.create({ brand: brandTag(db, first ? Number(first.value.slice(1)) : defaultBrand().id).name, title, brief: `${name} turned down the login three times in a row, an hour apart. The card on this task takes them through a new one.`, start: false, owner: String(accountOwnerId(db)) })).ref);
+      cardAsked(t, await cards.ask({ task: t, svc, kind: 'login', by: accountOwnerId(db) }));
+    }
+  };
+  if (cards && !db.memory) setInterval(() => watchConnections().catch((e) => log.error(`connection check: ${e.message}`)), 3600_000).unref?.();
+  // Something came of a connection: every card about it goes, and the assistant hears on each task it was asked on, once
+  // it has it. Its server restarts it with the change only when nobody's work is running, which can take minutes, and
+  // told sooner it would look for a tool it doesn't have yet.
+  let telling = null;
+  const tellCard = (c, t) => {
+    if (!cards.told(c.id) || !t) return;
+    Promise.resolve(tasks.note(t.ref, c.said, { source: 'Connections', act: true })).catch((e) => log.error(`connection note: ${e.message}`));
+    tasks.hub?.emit('any', { type: 'task', ref: t.ref });
+  };
+  const tellCards = async () => {
+    const wait = cards.untold();
+    if (!wait.length) return;
+    const has = await systems.all().catch(() => null);
+    if (!has) return;
+    for (const c of wait) {
+      const t = getTaskById(db, c.taskId);
+      const agent = t && workerOf(db, t).type === 'agent' ? workerOf(db, t).id : null;
+      const key = agent == null || agent === mainAgent(db)?.id ? 'main' : listAgents(db).find((a) => a.id === agent)?.key;
+      if (!has.settling.includes(key)) tellCard(c, t);
+    }
+  };
+  const tellSoon = () => {
+    if (telling || !cards.untold().length) return;
+    telling = setTimeout(async () => {
+      await tellCards().catch((e) => log.error(`connection note: ${e.message}`));
+      telling = null;
+      tellSoon();
+    }, 4000);
+    telling.unref?.();
+  };
+  if (cards) tellSoon();
+  const cardsSettled = (svc, what, by, only = null, browser = null) => {
+    const name = SYSTEMS[svc].name;
+    const who = by ? person(db, by)?.label || 'Someone' : names.owner;
+    let ref = null;
+    for (const c of cards.openAll().filter((x) => x.svc === svc && (only == null || x.id === only) && (browser == null || x.place[0] === browser))) {
+      const t = getTaskById(db, c.taskId);
+      cards.finish(c.id, {
+        connected: `${who} finished the card and ${name} is connected.${SYSTEMS[svc].fills ? ' It fills in saved logins when a person signs your browser in to a website, so it isn’t a tool of yours. Carry on.' : ''}`,
+        given: `${who} saved who can use ${name}.`,
+        disconnected: `${who} disconnected ${name}.${SYSTEMS[svc].fills ? '' : ' You can’t look things up in it any more.'}`,
+        cancelled: `${who} pressed Not now on the ${name} card, so nothing was changed. Don’t ask for it again unless they bring it up. If the work can go on without it, carry on.`,
+      }[what]);
+      if (!t) continue;
+      ref = t.ref;
+      freeTask(t.id);
+      if (what === 'cancelled') tellCard(cards.get(c.id), t);
+      tasks.hub?.emit('any', { type: 'task', ref: t.ref });
+    }
+    tellCards().catch((e) => log.error(`connection note: ${e.message}`)).finally(tellSoon);
+    return ref;
+  };
   const skillFiles = files?.dir ? createSkillFiles({ db, dir: files.dir, files }) : null;
   const gate = createGate({ db, box: gBox, isOwner: gateOwner, person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, log });
   const mainAccounts = aiAccounts || createAiAccounts({ command: null, log });
@@ -615,7 +747,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
     ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/done)?$/], ['POST', /^\/second-step$/],
-    ['GET', /^\/connections$/], ['GET', /^\/connect\/\d+$/], ['POST', /^\/connect\/\d+$/],
+    ['GET', /^\/connections$/], ['GET', /^\/connect\/\d+$/], ['POST', /^\/connect\/\d+$/], ['POST', /^\/connect\/card\/\d+\/(step|cancel)$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
@@ -755,7 +887,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
       next();
     });
     // Who is looking, for every list, count and badge in this request (viewer.js).
-    app.use((req, res, next) => withViewer(req.user || null, next));
+    app.use((req, res, next) => withViewer(req.user || null, next, req.user ? auth?.session?.(req)?.token_hash : null));
     // A member who may use one agent of several: the app names that agent for them (the Ask box goes to it).
     app.use((req, res, next) => {
       if (req.user?.role !== 'member' || !severalAgents(db)) return next();
@@ -893,7 +1025,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, notAKey: systems?.notAKey, gate, signIns, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, notAKey: systems?.notAKey, connect: cards && cardTools, gate, signIns, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
   // The agent whose key a call carries, or null.
   const agentCalling = (req) => {
     const key = (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
@@ -1127,11 +1259,12 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
     counts.working = Math.max(0, (counts.working || 0) - parked.length);
     // A member's inbox: their tasks only, none of the account's routines or runs.
     const both = { urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), optionsOf: taskOptions, nowOf: rowNow, placeOf, lineTasks: lineTasks(active), parked };
-    const connect = active.length || !systems?.on || !me ? [] : asksOpen(db, me.id).map((a) => ({ ...a, name: SYSTEMS[a.svc]?.name, by: person(db, a.by_user)?.label || 'An owner' }));
-    if (member()) return { ...both, asks: askCards(connect), askCount: connect.length, tabsShown: v.TABS, lineRoutines: [], routines: 0, upcoming: [] };
+    const connect = active.length || !systems?.on || !me ? [] : asksOpen(db, me.id).filter((a) => !cards?.openAll().some((c) => c.svc === a.svc && getTaskById(db, c.taskId)?.owner_id === me.id)).map((a) => ({ ...a, name: SYSTEMS[a.svc]?.name, by: person(db, a.by_user)?.label || 'An owner' }));
+    const forOwner = active.length || !cards || !me || !gateOwner(me) ? [] : cards.openAll().filter((c) => c.by && c.by !== me.id && !cards.owners().some((p) => p.id === c.by)).map((c) => ({ ...c, title: cardTitle(c), asker: person(db, c.by)?.label || 'Someone' }));
+    if (member()) return { ...both, asks: askCards(connect) + ownerCards(forOwner), askCount: connect.length + forOwner.length, tabsShown: v.TABS, lineRoutines: [], routines: 0, upcoming: [] };
     // The routines with the tags chosen, read once for everything here that asks.
     const rows = active.length ? routineRows(active) : null;
-    return { ...both, asks: active.length ? '' : askCards(connect) + whoCards(db, viewer()), askCount: active.length ? 0 : connect.length + needsAsking(db, viewer()).length, lineRoutines: lineRoutines(active, rows), routines: rows?.length || 0, upcoming: [...upcomingRoutines(rows), ...upcomingRepeats(active)], placed: !!placeOfFilter(active) };
+    return { ...both, asks: active.length ? '' : askCards(connect) + ownerCards(forOwner) + whoCards(db, viewer()), askCount: active.length ? 0 : connect.length + forOwner.length + needsAsking(db, viewer()).length, lineRoutines: lineRoutines(active, rows), routines: rows?.length || 0, upcoming: [...upcomingRoutines(rows), ...upcomingRepeats(active)], placed: !!placeOfFilter(active) };
   }
   // Whose held messages (Send later) a page shows: the person looking.
   const holder = () => (viewer() ? { id: viewerId(), account: accountOwnerId(db) } : null);
@@ -2132,9 +2265,17 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
     task.signIns = signIns.openOn(task.id);
+    if (cards) {
+      const me = viewer();
+      const looks = { user: me, passed: !!me && !!viewerSession() && second.passed(me.id, viewerSession()), hasStep: !!me && second.has(me.id) };
+      task.connect = cards.openOn(task.id).map((c) => cards.shown(c, looks));
+      task.connected = cards.untold(task.id);
+      for (const c of task.connect) if (c.s.prepare && ['owner', 'colleague'].includes(c.as)) c.certificate = await systems.run(c.on[0] || 'main', 'prepare', c.svc).catch(() => null);
+    }
     task.skillDrafts = skillFiles?.toCheck(viewer(), task.id) || [];
     task.repeats_html = repeatsHtml(task);
-    task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
+    task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label, why: k.why, steps: JSON.parse(k.steps || '[]') }));
+    for (const html of v.stepCards(task)) kept.push({ ts: Date.now() + 1000, html });
     const view = { task, reading, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, calm, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
     // Its conversation is drawn here, in slices, so every page that shows it puts the rest round it at once.
     await turn();
@@ -3722,7 +3863,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
       return skillPage(req, res, skillFiles.draft(d.id), e.message, e.status);
     }
     const t = getTaskById(db, d.task_id);
-    if (t?.status === 'needs_you' && !gate.waiting(t.id).length && !signIns.openOn(t.id).length && !skillFiles.openOn(t.id).length) tasks.update(t.ref, { status: 'working', system: true });
+    if (t) freeTask(t.id);
     Promise.resolve(tasks.note(t.ref, `${someone(req.user.id)} ${req.body.answer === 'yes' ? `checked the skill "${d.name}" and its files, and saved it.` : `looked at the skill "${d.name}" and said not to save it. Don't offer it again unless they ask.`}`, { source: 'Skills', act: true })).catch((e) => log.error(`skill note: ${e.message}`));
     res.redirect(303, `/t/${t.ref}`);
   });
@@ -4122,7 +4263,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
     signIns,
     signedIn: (task, a, who) => {
       if (!task) return;
-      if (!gate.waiting(task.id).length && getTaskById(db, task.id)?.status === 'needs_you') tasks.update(task.ref, { status: 'working', system: true });
+      freeTask(task.id);
       Promise.resolve(tasks.note(task.ref, `${who} finished in your browser at ${a.site}. Open it there and check you are signed in, then carry on. If you aren't, say so plainly and don't ask again straight away.`, { source: 'Browser sign-in', act: true })).catch((e) => log.error(`sign-in note: ${e.message}`));
       tasks.hub?.emit('any', { type: 'task', ref: task.ref });
     },
@@ -4140,7 +4281,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
     when: (ms) => localeString(ms, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
     tell: (task, r, who) => {
       if (!task) return;
-      if (!gate.waiting(task.id).length && getTaskById(db, task.id)?.status === 'needs_you') tasks.update(task.ref, { status: 'working', system: true });
+      freeTask(task.id);
       const care = r.status === 'unknown' ? 'It may have gone through, so never ask for it again until a person has checked the system.' : r.status === 'done' ? 'It is done, so never ask for it again.' : 'It was not done.';
       Promise.resolve(tasks.note(task.ref, `${who} answered request ${r.id} (${r.label}). Result: ${r.status}. ${r.outcome || ''} ${care}`.trim(), { source: 'Approvals', act: true })).catch((e) => log.error(`approval note: ${e.message}`));
       tasks.hub?.emit('any', { type: 'task', ref: task.ref });
@@ -4160,7 +4301,8 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
   };
   // The agent a key asked for goes to: the one that asked, and no other.
   const keyOwner = (k) => (k?.agent && k.agent !== 'main' ? listAgents(db).find((a) => a.key === k.agent)?.name : mainAgent(db)?.name) || names.assistant;
-  const keyPage = (res, opts, status = 200) => res.status(status).set('Cache-Control', 'no-store').type('html').send(v.layout({ nav: nav(), title: 'Give your agent a key', page: 'wide', wide: v.keyAskPage({ configured: keyAsks.configured(opts.k?.agent || 'main'), agentName: keyOwner(opts.k), ...opts }) }));
+  const keyPage = (res, { k = null, ...opts }, status = 200) => keyShown(res, { ...opts, k: k && { ...k, steps: JSON.parse(k.steps || '[]') } }, status);
+  const keyShown = (res, opts, status) => res.status(status).set('Cache-Control', 'no-store').type('html').send(v.layout({ nav: nav(), title: 'Give your agent a key', page: 'wide', wide: v.keyAskPage({ configured: keyAsks.configured(opts.k?.agent || 'main'), agentName: keyOwner(opts.k), ...opts }) }));
   app.get('/keys/:id', (req, res) => {
     const { k, task } = keyAskFor(req);
     if (!k) return refuse(req, res, 'No such key request.', 404);
@@ -4176,8 +4318,10 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
       await keyAsks.give(k.id, value, { by: req.user?.id ?? null });
       if (task) tasks.note(task.ref, `${k.name} (${k.label}) was added to ${keyOwner(k)}'s settings by ${req.user ? person(db, req.user.id)?.label || 'a person' : names.owner} through the secure key page. The value was not shown to anyone and is not stored in TechTeamUp; ${keyOwner(k)} restarts to load it, so carry on with the work that needed it.`, { source: 'Key for the agent' });
       tasks.hub?.emit('any', { type: 'task', ref: task?.ref });
+      if (req.accepts(['html', 'json']) === 'json') return res.json({ ok: true, html: `<section class="cc done"><header><h2>Saved</h2></header><p>${keyOwner(k)} has it and is carrying on.</p></section>` });
       keyPage(res, { k: keyAsks.get(k.id), task, done: true });
     } catch (e) {
+      if (req.accepts(['html', 'json']) === 'json') return res.status(e.status || 400).json({ error: e.message });
       keyPage(res, { k: keyAsks.get(k.id), task, error: e.message }, e.status === 410 ? 410 : 400);
     }
   });
@@ -4207,7 +4351,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
     if (req.body) req.body.value = undefined;
     try {
       const sys = await systems?.notAKey?.(name);
-      if (sys) throw Object.assign(new Error(`${sys} is connected in Admin settings, Connections, so the assistant never holds its login. This key wasn’t saved.`), { status: 400 });
+      if (sys) throw Object.assign(new Error(`Ask the assistant to connect ${sys} instead. It’s then kept where the assistant never holds the login. This key wasn’t saved.`), { status: 400 });
       const closed = await keyAsks.set({ name, label: req.body?.label, value, by: req.user?.id ?? null, agent: keyWord(who) });
       for (const c of closed) {
         const ref = c.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(c.task_id)?.ref : null;
@@ -4748,7 +4892,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
       },
       isOwnerNow: (id) => ownersHere().some((p) => p.id === id),
       agentName: (k) => sysAgent(k)?.name,
-      signers: () => listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => ({ name: p.label || p.email.split('@')[0], runs: operatorLogins.includes(p.email.toLowerCase()) })),
+      signers: signInPeople,
       // Where a guard holds the choice, a new system can be given to workspaces at once, not after its first use.
       listed: (k, name) => {
         const a = sysAgent(k);
@@ -4756,6 +4900,22 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
       },
       tell: (id, title, line, url) => notifier?.tell?.({ ref: `connect-${url}`, title, url }, line, [id], 'needs')?.catch?.((e) => log.error(`connection notice: ${e.message}`)),
       show: (res, body) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', body) }),
+      cards, settled: cardsSettled, asked: cardsNeed,
+      seesTask: (req, id) => {
+        const t = getTaskById(db, id);
+        return !!t && !!req.user && canSee(db, req.user, t);
+      },
+      startCard: async (svc, kind, user) => {
+        const was = cards.openAll().find((c) => c.svc === svc && c.kind === kind && c.by === user.id && canSee(db, user, getTaskById(db, c.taskId)));
+        if (was) return getTaskById(db, was.taskId).ref;
+        const first = choicesFor(db, systems.agents).find((c) => c.value[0] === 'w');
+        const brand = first ? Number(first.value.slice(1)) : defaultBrand()?.id;
+        const title = cardTitle({ svc, kind });
+        const r = await tasks.create({ brand: brandTag(db, brand).name, title, brief: `${title}, with the card on this task. The person pressed it in Admin settings.`, request: title, start: false, by: user, owner: String(user.id) });
+        const t = getTask(db, r.ref);
+        cardAsked(t, await cards.ask({ task: t, svc, kind, by: user.id }));
+        return r.ref;
+      },
       showOwn: (res, title, body) => page(res, { title, page: 'wide', wide: body }),
     });
   }
@@ -4845,6 +5005,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
     res.status(500).type('text').send('Something went wrong. Reload to try again.');
   });
 
+  app.watchConnections = cards ? watchConnections : null;
   return app;
 }
 

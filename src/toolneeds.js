@@ -13,7 +13,13 @@
 //   nothing     what did not happen, for the refusal
 //   hide        true = left out of the list where it isn't set up
 //   partly      true = the rest of the tool works, so calls go ahead
-export function toolNeeds({ keyAsks = null, gate = null, signIns = null, hasBrowser = () => false, repeats = null, workers = null }) {
+const noConnect = (connect) => ({
+  on: () => !!connect,
+  why: () => 'This install has no systems of its own to connect (CONNECT_COMMAND).',
+  instead: 'For a system that gives out a key, use key_request with the steps for getting it. For one that is only a website, use browser_sign_in where you have it.',
+  hide: true,
+});
+export function toolNeeds({ keyAsks = null, gate = null, signIns = null, hasBrowser = () => false, connect = null, repeats = null, workers = null }) {
   const key = {
     why: (agent) => keyAsks?.missing(agent) || 'TechTeamUp can\'t hand keys to you on this install.',
     instead: 'Look for the key in the password vault you already use, if you have one. If it isn\'t there, set the task Needs you, asking for it to be saved in that vault, or for an admin to put it in your own settings on the server under the name you will read it from. Never ask anyone to put a key, token or password in a chat, task, note, card or email.',
@@ -36,6 +42,8 @@ export function toolNeeds({ keyAsks = null, gate = null, signIns = null, hasBrow
       nothing: 'Nothing was asked for.',
       hide: true,
     },
+    connections: { ...noConnect(connect), nothing: 'Nothing was looked up.' },
+    connection_request: { ...noConnect(connect), nothing: 'Nothing was asked for.' },
     task_repeat: {
       on: () => !!repeats?.on,
       why: () => 'TechTeamUp\'s own repeating jobs are switched off on this install (REPEATING_JOBS).',

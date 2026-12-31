@@ -6,7 +6,7 @@ import { DATE_RULE, fixedByField } from './whydate.js';
 import { withTests } from './testview.js';
 import { WORKSPACE_ICONS, WORKSPACE_COLOURS } from './workspaces.js';
 import { FROM_MAX, MAX_WAIT_S, URGENT_OPTION, URGENT_QUESTION } from './urgent.js';
-import { KEY_LABEL, KEY_NAME, KEY_WHY } from './keyasks.js';
+import { KEY_LABEL, KEY_NAME, KEY_LINK, KEY_STEP, KEY_STEPS, KEY_WHY } from './keyasks.js';
 import { SIGN_IN_URL, SIGN_IN_WHY } from './signinasks.js';
 import { EXPECTED_MAX_MINUTES, WORKER_TITLE_MAX } from './workers.js';
 import { NOTE_MAX } from './errors.js';
@@ -222,7 +222,7 @@ const typeTags = (db, typeId) => parseTags(db.prepare(`SELECT ${TYPE_TAGS_SQL} A
 // Tools a member's run never uses: they act on the whole account (an admin's in the app).
 export const ACCOUNT_TOOLS = new Set(['estimates_report', 'tag_set', 'work_hold', 'task_review_open', 'feedback_list', 'feedback_mark_reviewed', 'errors_list', 'errors_mark', 'task_type_set', 'projects_list', 'project_set', 'project_date', 'strategy_get', 'strategy_set', 'rule_set', 'goal_set', 'scorecard_set', 'processes_list', 'process_set', 'process_area_set', 'process_link', 'process_run']);
 // Tools on one task (ref): only one the member can see.
-const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'key_request', 'action_request', 'browser_sign_in', 'task_repeat']);
+const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'key_request', 'action_request', 'browser_sign_in', 'connection_request', 'task_repeat']);
 // A tool's ref: which task it is, in the tool's own words, then what is no ref (unknownref.js).
 const taskRef = (what = 'The task') => z.string().describe(`${what}. ${REF_RULE}`);
 const RUN_ARG = z.string().optional().describe('The run key, when this run\'s rules give one: pass it on every call of that run.');
@@ -309,7 +309,7 @@ const holdOnly = (r) => {
 // tools for everybody for a while after a few (Hermes pauses a server after three).
 const said = (e) => ({ content: [{ type: 'text', text: JSON.stringify({ refused: e.message }, null, 2) }] });
 
-function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null, listing = false }) {
+function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, connect = null, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null, listing = false }) {
   const tagging = taggingRule(db);
   const about = { info: { name: 'techteamup', version: '1.0.0' }, instructions: filingRule(tagging) };
   const server = new McpServer(about.info, { instructions: about.instructions });
@@ -327,7 +327,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     return id == null ? 'main' : agentById(db, id)?.key || 'removed';
   };
   // Tools that need something set up on this install (toolneeds.js).
-  const needs = toolNeeds({ keyAsks, gate, signIns, hasBrowser, repeats, workers });
+  const needs = toolNeeds({ keyAsks, gate, signIns, hasBrowser, connect, repeats, workers });
   // Which tasks a call may read, by who is behind it: a person's run (scope), a limited agent (agent),
   // or the account key with nobody behind it once staff share the app (common). Otherwise all of them.
   const reads = ({ scope, agent, common } = {}) => {
@@ -836,19 +836,20 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
   // Keys go to the agent that asks (keyAgent above): an added agent's own settings, else the main agent's.
   if (keyAsks) {
     server.registerTool('key_request', {
-      description: `Ask for a key, token or password your work needs (an app or API token, an API key, a service password), so it is added to your own settings (environment) under name. A person types it on a secure page of its own: it goes straight into your settings, you are restarted to load it, and it is never shown to you, never stored in TechTeamUp and never passes through a task, note, card, chat or email. Never ask anyone to paste a key, token or password in chat, a message, a note or an email: always use this. After asking, set the task Needs you (needs = which key to add and where they find it; the task page shows an "Add it securely" button) and end your turn: once it is added the task gets a note and a new turn, and you read it from your environment as name (your terminal and tools get it only where your own setup passes it through). Returns {id, name, status, page}; status "open" until given. A one-time sign-in code sent to a phone is urgent_ask instead, and a website login is your own password vault's job. keys_list shows the names you already have.`,
+      description: `Ask for a key, token or password your work needs (an app or API token, an API key, a service password), so it is added to your own settings (environment) under name. A person types it in a secure box of its own on the task: it goes straight into your settings, you are restarted to load it, and it is never shown to you, never stored in TechTeamUp and never passes through a task, note, card, chat or email. Never ask anyone to paste a key, token or password in chat, a message, a note or an email: always use this. After asking, set the task Needs you (needs = which key to add and where they find it; the task shows them the steps and the box) and end your turn: once it is added the task gets a note and a new turn, and you read it from your environment as name (your terminal and tools get it only where your own setup passes it through). Returns {id, name, status, page}; status "open" until given. A one-time sign-in code sent to a phone is urgent_ask instead, and a website login is your own password vault's job. keys_list shows the names you already have.`,
       inputSchema: {
         ref: taskRef('The task the key is for'),
         name: z.string().describe('The setting you read it from, capitals, digits and _, e.g. WEATHER_API_KEY, ' + KEY_NAME.says),
         label: z.string().describe('One short line the person sees: what it is and where they find it, e.g. "Your weather service key (its site > Account > API keys)". ' + KEY_LABEL.says),
         why: z.string().optional().describe(`One line on what it is for, shown on the page, ${KEY_WHY.says}`),
+        steps: z.array(z.object({ text: z.string().describe(`One thing to do, in the words on that page, ${KEY_STEP.says}`), link: z.string().optional().describe(`The https:// address of the page it is done on, from the system's own site or guide, ${KEY_LINK.says}`) })).optional().describe(`How to get the key, first to last, ${KEY_STEPS.says}. Always give them unless the person has said they have the key ready: look them up in the system's own current guide first, and never write them from memory. They are shown one at a time with a link to each page, and the last one is the box for the key.`),
       },
     }, wrap('key_request', async (a, extra) => {
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
       const sys = await notAKey?.(a.name);
-      if (sys) throw Object.assign(new Error(`${sys} is never given to you as a key. A company owner connects it in Admin settings, Connections, and you then have it as a tool. If it isn't there, set the task Needs you, asking an owner to connect ${sys} there or choose who can use it.`), { status: 400 });
-      return keyAsks.pub(keyAsks.ask({ taskId: t.id, name: a.name, label: a.label, why: a.why, agent: keyAgent(extra) }), t.ref);
+      if (sys) throw Object.assign(new Error(`${sys} is never given to you as a key. Use connection_request: it puts the steps on this task, and once it is connected you have it as a tool.`), { status: 400 });
+      return keyAsks.pub(keyAsks.ask({ taskId: t.id, name: a.name, label: a.label, why: a.why, steps: a.steps, agent: keyAgent(extra) }), t.ref);
     }));
     server.registerTool('keys_list', {
       description: 'The keys already in your settings (names, what each is, when it was saved: never the values), and the key requests still waiting for someone. configured false means this install cannot hand keys to you yet.',
@@ -897,6 +898,28 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       const r = signIns.ask({ taskId: t.id, agent: keyAgent(extra), url: a.url, why: a.why });
       signIns.asked?.(t, r);
       return { site: r.site, next: 'The task shows them a Sign in button. Send only a summary with task_update (no status, needs, context, options or action), say in your reply which site and why, then end your turn.' };
+    }));
+  }
+  if (connect) {
+    const SYS = z.string().describe('The system, as connections names it (e.g. xero)');
+    server.registerTool('connections', {
+      description: 'The systems you can look things up in, which are connected, who can use each, and any card still open with the step the person is on. Look here when somebody asks what you can reach, wants a system connected or changed, says a look-up isn\'t working or that they are stuck, or when work needs a system you have no tool for. check tests one now.',
+      inputSchema: { check: SYS.optional() },
+    }, wrap('connections', (a, extra) => connect.list(extra?.scope, a.check)));
+    server.registerTool('connection_request', {
+      description: `Set up or look after a connection from this task. It puts a card on the task that takes the person through it one step at a time, with a link to each page and a box where each thing goes. You start it as soon as somebody wants a system connected, or work needs one that isn't: don't explain the steps yourself first, and never send anybody to settings. A company owner presses the button. When somebody else asks, the owners are told for you. What is typed on the card never reaches you, and never ask for a login, key or token in the chat. If they send a picture with one in it, don't repeat it, and ask them to make a new one there.
+do: connect (default); who = change who can use it; login = give it a new login, when look-ups are refused or it has run out; disconnect.
+Then end your turn. When they say they are stuck, call connections for the step they are on and help with that one thing in a line or two, from the system's own current guide if you aren't sure. A picture of their screen helps. You get a turn when it is done and you have it as a tool: make one small real look-up straight away, tell them it works with what you saw, then carry on with what they wanted. If you don't have it as a tool in that task, it wasn't given to this workspace: say so in a line.`,
+      inputSchema: {
+        ref: taskRef('The task it is for'),
+        system: SYS,
+        do: z.enum(['connect', 'who', 'login', 'disconnect']).optional().default('connect'),
+        workspaces: z.array(z.string()).optional().describe('Who for, as workspace names, when they said. Left out, this task\'s own workspace is ticked. An owner can change it on the card'),
+      },
+    }, wrap('connection_request', async (a, extra) => {
+      const t = getTask(db, a.ref);
+      if (!t) throw noTask(a.ref);
+      return connect.request(t, { system: a.system, kind: a.do, who: a.workspaces }, extra?.scope);
     }));
   }
   if (urgent) {
@@ -1308,7 +1331,7 @@ export function legacyCall(db, msg) {
 
 // Stateless Streamable-HTTP MCP endpoint: one server + transport per request.
 // agentOfKey: an added agent's own key -> its id (agentkeys.js); its calls are then that agent's (caller).
-export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, skillFiles = null, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
+export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, connect = null, skillFiles = null, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
   log = logger;
   errorLog = errors;
   return async (req, res) => {
@@ -1333,7 +1356,7 @@ export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, 
     if (!bearerScope) res.on('finish', () => res.statusCode < 400 && noteHeard(db, caller ?? mainAgent(db)?.id));
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
     const listing = [].concat(req.body).some((m) => m?.method === 'tools/list');
-    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, notAKey, gate, signIns, newWorkspace, hasBrowser, skillFiles, repeats, errors, adapter, bearerScope, caller, listing });
+    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, notAKey, gate, signIns, newWorkspace, hasBrowser, connect, skillFiles, repeats, errors, adapter, bearerScope, caller, listing });
     const limited = limitedCaller(db, { caller, scope: bearerScope });
     const server = limited ? withProjectScope(agentWorkspaces(db, limited), make, { brands: true }) : make();
     if (isModern(req.headers, req.body)) {
