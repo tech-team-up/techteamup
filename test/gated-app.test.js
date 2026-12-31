@@ -616,7 +616,7 @@ test('the assistant asks on the task for its browser to be signed in; whoever ma
   await x.setUpStep(me);
   const name = mainAgent(x.db).name;
   assert.match(getTask(x.db, x.task.ref).context, new RegExp(`in ${name}'s browser`));
-  assert.match(await (await me.get(at)).text(), new RegExp(`Only carry on if login\\.shop\\.example is where you normally sign in\\. You type the password yourself and ${name} can’t see it`));
+  assert.match(await (await me.get(at)).text(), new RegExp(`Only carry on if login\\.shop\\.example is where you normally sign in\\. ${name} can’t see the password`));
   // Someone who may not is told so, and the assistant's own key gets nowhere.
   const her = await x.login('priya@example.test');
   await x.setUpStep(her);
