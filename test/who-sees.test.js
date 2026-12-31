@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, setOwner } from '../src/auth.js';
 import { ensureTag, findTag, getTask, needsCounts } from '../src/db.js';
-import { addAgent, agentById, agentWorkspaces, mainAgent, mayUseAgent, person, saveAgentAccess, saveWorkspaceRule, teamAgent, walledFrom, workerOf, workspaceRule } from '../src/people.js';
+import { addAgent, agentById, agentWorkspaces, mainAgent, mayUseAgent, person, saveAgentAbout, saveAgentAccess, saveWorkspaceRule, teamAgent, walledFrom, workerOf, workspaceRule } from '../src/people.js';
+import { createNotifier } from '../src/notify.js';
 import { ensureProject } from '../src/projects.js';
 import { bindRunKey, issueRunKey } from '../src/runscope.js';
 import * as T from '../src/teams.js';
+import { askAboutNew, lastWorkspace, madeWorkspace } from '../src/whosees.js';
 import { quiet, setup } from './helpers.js';
 
 const PW = 'correct horse battery staple';
@@ -70,7 +72,10 @@ test('a workspace the assistant makes is the owners\' alone, its name too, until
   // The owner has the card, counted like anything else that needs them.
   const home = (await owner('/')).text;
   assert.match(home, /Who should see HR and pay\?/);
-  assert.match(home, /put 1 task in it/);
+  assert.match(home, new RegExp(`${mainAgent(c.db).name} made this workspace and put 1 task in it`));
+  saveAgentAbout(c.db, mainAgent(c.db).id, { name: 'Penny & Co' });
+  assert.match((await owner('/')).text, /Penny &amp; Co made this workspace/);
+  assert.equal(madeWorkspace(c.db, id), 'Penny & Co');
   assert.doesNotMatch(home, /Nothing needs you/);
   assert.match(home, /id="tab-needs_you"[\s\S]*?<span class="tab-n">1<\/span>/);
   assert.equal(needsCounts(c.db, { id: 1 }).total, 1);
@@ -165,10 +170,24 @@ test('moving a project names who will see it, before and after', async (t) => {
 test('an install whose table is from the first release keeps its questions', async (t) => {
   const c = await start(t);
   const { id } = await c.made();
-  c.db.exec('ALTER TABLE team_asks DROP COLUMN made_by');
+  c.db.exec('ALTER TABLE team_asks DROP COLUMN made_by; ALTER TABLE team_asks DROP COLUMN made_agent');
   T.setupTeams(c.db);
   T.setupTeams(c.db);
   assert.deepEqual(T.needsAsking(c.db).map((w) => [w.id, w.made_by]), [[id, null]]);
+  assert.equal(madeWorkspace(c.db, id), 'Your assistant', 'who made it was not kept');
+});
+
+test('with several assistants, the one that made a workspace is named', async (t) => {
+  const c = await start(t);
+  const a = addAgent(c.db, { name: 'Staff assistant', kind: 'hermes' });
+  const since = lastWorkspace(c.db);
+  const id = ensureTag(c.db, 'Returns', 'brand').brand_id;
+  assert.equal(askAboutNew(c.db, since, a.id).length, 1);
+  const sent = [];
+  const n = createNotifier({ db: c.db, telegram: { send: async () => false }, env: {}, log: quiet });
+  n.tell = async (task, line) => sent.push(line);
+  await n.whoSees({ id, name: 'Returns' }, `/workspaces/${id}/who`);
+  assert.match(sent[0], /^Staff assistant made this workspace\./);
 });
 
 // A managed client's shape: the main assistant is the owner's own, and staff's work goes to another.

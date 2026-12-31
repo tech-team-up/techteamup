@@ -16,10 +16,11 @@ const tasksIn = (db, id) => db.prepare("SELECT COUNT(*) AS n FROM tags g JOIN ta
 export const whoHref = (id) => `/workspaces/${id}/who`;
 
 // The workspaces made since a point, by whatever just ran: put to the owners. Returns the ones that ask.
+// agent: the id of the assistant that ran, so the card and the notification name it.
 export const lastWorkspace = (db) => db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM brands').get().id;
-export function askAboutNew(db, since) {
+export function askAboutNew(db, since, agent = null) {
   if (!T.teamsOn(db)) return [];
-  return db.prepare('SELECT id, name FROM brands WHERE id > ? ORDER BY id').all(since).filter((b) => T.askWhoSees(db, b.id));
+  return db.prepare('SELECT id, name FROM brands WHERE id > ? ORDER BY id').all(since).filter((b) => T.askWhoSees(db, b.id, null, agent));
 }
 
 // The people who read a workspace, as words: "Helen, Priya and Dan".
@@ -28,11 +29,16 @@ export function whoSees(db, id) {
   return { n: names.length, words: names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] || 'nobody' };
 }
 
+// The assistant that made a workspace, by the name it has now ('Your assistant' where that wasn't kept or it has gone).
+export const madeWorkspace = (db, id) => {
+  const agent = T.needsAsking(db).find((w) => w.id === Number(id))?.made_agent;
+  return (agent && db.prepare('SELECT name FROM agents WHERE id = ?').get(agent)?.name) || 'Your assistant';
+};
 const says = (db, id) => {
   const by = T.needsAsking(db).find((w) => w.id === Number(id))?.made_by;
   if (by) return `${peopleOf(db).find((p) => p.id === by)?.name || 'An owner'} added this workspace. Only company owners can see it until one of them chooses who else can.`;
   const c = tasksIn(db, id);
-  return `Your assistant made this workspace${c ? ` and put ${c} ${c === 1 ? 'task' : 'tasks'} in it` : ''}. Only company owners can see the workspace until one of them chooses who else can.`;
+  return `${madeWorkspace(db, id)} made this workspace${c ? ` and put ${c} ${c === 1 ? 'task' : 'tasks'} in it` : ''}. Only company owners can see the workspace until one of them chooses who else can.`;
 };
 export const whoCards = (db, user) => T.needsAsking(db, user).map((w) => `<article class="card who-card"><a class="card-link" href="${whoHref(w.id)}"><span class="card-title">${workspaceIcon(w.key)}<span>Who should see ${esc(w.name)}?</span></span><span class="needs-box"><span>${esc(says(db, w.id))}</span></span></a><div class="card-act"><a class="btn primary" href="${whoHref(w.id)}">Choose who sees it</a></div></article>`).join('');
 

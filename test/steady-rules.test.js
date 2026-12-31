@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addPerson, setOwner } from '../src/auth.js';
-import { savePerson } from '../src/people.js';
+import { mainAgent, saveAgentAbout, savePerson } from '../src/people.js';
 import { createAsk } from '../src/ask.js';
 import { getTask, openDb, importSeed } from '../src/db.js';
 import { defineAgent } from '../src/agents/contract.js';
@@ -135,6 +135,28 @@ test('a chat keeps its instructions too, and a strategy set in it reaches its ne
   const two = await say(ctx, ref, 'And now?');
   assert.equal(two.instructions, one.instructions);
   assert.match(two.input, /Sell only lamps\./);
+});
+
+test('an agent is told the name it has here, and a rename reaches a task and a chat already going', async (t) => {
+  const ctx = setup();
+  t.after(() => ctx.tasks.stop());
+  const { db, tasks, adapter } = ctx;
+  const { id } = mainAgent(db);
+  saveAgentAbout(db, id, { name: 'Max' });
+  const { ref } = await tasks.create({ brand: 'SC', title: 'Lamps', brief: 'Do it' });
+  await until(() => adapter.runs.length === 1);
+  assert.match(adapter.runs[0].instructions, /^In TechTeamUp your name is Max\./m, 'with no rules of its own set');
+  await endTurn(ctx, ref);
+  const chat = (await tasks.ensureChat()).ref;
+  assert.match((await say(ctx, chat, 'Hello')).instructions, /^In TechTeamUp your name is Max\./m);
+  await endTurn(ctx, chat);
+  saveAgentAbout(db, id, { name: 'Penny' });
+  for (const r of [ref, chat]) {
+    const next = await say(ctx, r, 'What are you called?');
+    assert.match(next.input, /Now in the rules:\n(?:.*\n)*In TechTeamUp your name is Penny\./);
+    assert.match(next.input, /No longer in the rules[^\n]*\n(?:.*\n)*In TechTeamUp your name is Max\./);
+    await endTurn(ctx, r);
+  }
 });
 
 test('rules made for owners never go out on a turn read by staff', async (t) => {

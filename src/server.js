@@ -4041,9 +4041,11 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // The assistant asked for its browser to be signed in: the people who may do it are told.
   signIns.asked = (task, a) => {
     const what = `Sign the browser in to ${a.site}`;
-    tasks.update(task.ref, { status: 'needs_you', needs: what, context: `${a.why}\n\nPress Sign in on this task. You type the login yourself in the assistant's browser, and it can't see it.`, system: true });
+    const worker = workerOf(db, task);
+    const who = worker.type === 'agent' ? worker.name : names.assistant;
+    tasks.update(task.ref, { status: 'needs_you', needs: what, context: `${a.why}\n\nPress Sign in on this task. You type the login yourself in ${who}'s browser, and it can't see it.`, system: true });
     const can = listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => p.id);
-    const told = notifier?.tell?.({ ...task, title: 'Sign in for the assistant' }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
+    const told = notifier?.tell?.({ ...task, title: `Sign in for ${who}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
     told?.catch?.((e) => log.error(`sign-in alert: ${e.message}`));
   };
   gate.asked = (task, r) => {

@@ -108,7 +108,7 @@ Names live in the database, so a change shows at once without a restart:
 
 - **The owner's name** is the account owner's **Your name** in Account > My settings. The app, the alerts and the agent's rules call the owner by it ("the owner" until one is given).
 - **The agent's name** is its **Name** in Admin settings > Agents ("Assistant" until one is given). It is what the app shows ("Max is on it"), and in a process step it marks the step as the agent's (see Processes).
-- **Rules for every run**, also in Admin settings > Agents: text the install gives that agent with every task, chat and Ask run, after the app's own rules. Use it for house rules, tools only your install has, and anything the agent should always know.
+- **Rules for every run**, also in Admin settings > Agents: text the install gives that agent with every task, chat and Ask run, after the app's own rules. Use it for house rules, tools only your install has, and anything the agent should always know. The agent's name goes just before them (`installRules` in src/tasks.js), so it answers to the name people here gave it and not the one in its own set-up. A rename reaches a conversation already going in its next turn's note (src/runrules.js).
 - An older install that set `OWNER_NAME` and `ASSISTANT_NAME` in its env file has them read into the database once, on start, only while the name there is still blank or the default. After that the lines can be removed.
 
 **Time and language** (Admin settings > Time and language) holds one setting for the whole install:
@@ -223,7 +223,7 @@ The Agent's files connection (`files`): `local` (folders, one per line or colon-
 
 ### Who sees a new workspace
 
-With workspace access on, a workspace an assistant makes, or a person adds with the +, starts seen by company owners only, its name included (`askWhoSees` in src/teams.js, table `team_asks`). Owners get a card at the top of Needs you (`whoCards` in src/whosees.js), and a notification when an assistant made it; the card opens `/workspaces/<id>/who`, which asks who can see it and, with more than one agent, which works there. Saving that page (`answerWho`) or the workspace's own settings answers it. With only owners and one agent there is nothing to ask. Tests: `test/who-sees.test.js`.
+With workspace access on, a workspace an assistant makes, or a person adds with the +, starts seen by company owners only, its name included (`askWhoSees` in src/teams.js, table `team_asks`). Owners get a card at the top of Needs you (`whoCards` in src/whosees.js), and a notification when an assistant made it, both naming that assistant (`made_agent`); the card opens `/workspaces/<id>/who`, which asks who can see it and, with more than one agent, which works there. Saving that page (`answerWho`) or the workspace's own settings answers it. With only owners and one agent there is nothing to ask. Tests: `test/who-sees.test.js`.
 
 ### Team skills with files
 
