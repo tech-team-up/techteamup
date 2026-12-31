@@ -79,7 +79,7 @@ export const SYSTEMS = {
     steps: [
       { t: 'Sign in to 1Password on its website, where you normally do. Make a new vault for this browser alone. Copy in only the logins it may use, each with its website saved.' },
       { t: 'Open Developer, then Directory. Choose Other, then Create a Service Account.' },
-      { t: 'Let it read that one vault, and nothing else.' },
+      { t: 'Name it. Tick only that one vault and leave it on Read. Skip the environments page by pressing Create Account.' },
       { t: '1Password shows a token once. Copy it here.', f: [{ f: 'token', label: 'Service account token', secret: true, hint: 'It starts ops_.' }] },
     ],
   },
