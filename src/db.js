@@ -1224,7 +1224,9 @@ const READ_STALE_SQL_MS = 5 * 60_000;
 const GLOBAL_HOLD_SINCE = `(SELECT CASE WHEN json_valid(value) THEN json_extract(value, '$.since') END FROM meta WHERE key = 'work_hold')`;
 const GLOBAL_HELD_SQL = `(t.status NOT IN ('done', 'chat') AND ${GLOBAL_HOLD_SINCE} IS NOT NULL AND COALESCE(t.owner_resumed_at, 0) < ${GLOBAL_HOLD_SINCE})`;
 const TASK_SELECT = `
-SELECT t.*, CASE WHEN ${GLOBAL_HELD_SQL} THEN ${GLOBAL_HOLD_SINCE} END AS global_held_since, b.key AS brand_key, b.name AS brand_name, tt.name AS type_name, tt.link_code AS type_code, pj.name AS project_name, pj.slug AS project_slug, ${tagsJson('task_tags', 'task_id', 't.id', 't.brand_id')} AS tags_json,
+SELECT t.*, CASE WHEN ${GLOBAL_HELD_SQL} THEN ${GLOBAL_HOLD_SINCE} END AS global_held_since,
+  -- A step booked on it that has come due and is kept back by that hold (repeats.js).
+  CASE WHEN ${GLOBAL_HELD_SQL} THEN (SELECT MIN(r.due_at) FROM repeats r WHERE r.task_id = t.id AND r.status = 'on') END AS held_step_due, b.key AS brand_key, b.name AS brand_name, tt.name AS type_name, tt.link_code AS type_code, pj.name AS project_name, pj.slug AS project_slug, ${tagsJson('task_tags', 'task_id', 't.id', 't.brand_id')} AS tags_json,
   (SELECT COUNT(*) FROM workers w WHERE w.task_id = t.id AND w.status = 'running') AS workers_running,
   (SELECT COUNT(*) FROM workers w WHERE w.task_id = t.id AND w.status = 'running' AND w.kind != 'cron_job' AND w.attention IS NOT NULL
     AND w.read_at > CAST(strftime('%s', 'now') AS INTEGER) * 1000 - ${READ_STALE_SQL_MS}) AS workers_attention,

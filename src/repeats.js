@@ -18,6 +18,7 @@ import { ukParts, ukToMs } from './snooze.js';
 import { noteChange, startsIn, team, teamsOn } from './teams.js';
 import { names } from './names.js';
 import { reasonIn, whatFixes } from './whydate.js';
+import { pausedByHold } from './workhold.js';
 
 export const EVERY = ['hour', 'day', 'weekday', 'week', 'month', 'once'];
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
@@ -366,8 +367,8 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
   // What holds a due job up now, in words for the task page, the agent and the log; '' when it can.
   function heldBy(r, t, away) {
     if (away) return 'the task being put away';
-    if (isPaused(t)) return 'the pause on the task';
-    if (tasks.onHold()) return 'the hold on all work';
+    if (isPaused(t) && !pausedByHold(t)) return 'the pause on the task';
+    if (isPaused(t) || tasks.onHold(t.id)) return 'the hold on all work'; // not when its owner let this task through
     if (t.ai_wait) return 'having no AI account to work with';
     if (t.sorting || t.start_pending || t.turn_pending || tasks.activeRun(t.id) || going.has(t.id)) return 'another turn of the task';
     if (tasks.queuedFor(t.id).length) return 'a message on the task, which goes first';
@@ -388,10 +389,10 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
       r = row(r.id);
     }
     if (r.due_at == null || r.sent_at != null) return;
-    // Put away or on hold: this time is missed, and the timetable goes on. (A one-off waits.)
+    // Put away or paused by a person: this time is missed, and the timetable goes on. (A one-off waits.)
     const away = t.deleted_at || db.prepare('SELECT archived_at FROM brands WHERE id = ?').get(t.brand_id)?.archived_at;
     const held = heldBy(r, t, away);
-    if ((away || isPaused(t)) && r.next_at != null) {
+    if ((away || (isPaused(t) && !pausedByHold(t))) && r.next_at != null) {
       set(r.id, { due_at: null, held: '', skipped: `Missed ${ukWhen(r.due_at, at)}: the task was ${away ? 'put away' : 'paused'}` });
       return changed(r);
     }

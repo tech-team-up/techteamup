@@ -303,15 +303,15 @@ export function createReview({ db, tasks, log = console, everyMs = CHECK_MS, max
     busy = true;
     try {
       // Hold all work: no review starts and no give-up date comes to the owner while it is
-      // on; the sweep after it ends picks them all up.
-      if (tasks.onHold?.()) return [];
+      // on, except on a task they let through; the sweep after it ends picks up the rest.
+      const dueNow = () => findDue(db).filter((d) => !tasks.onHold?.(d.id));
       const going = db.prepare(`SELECT COUNT(*) n FROM task_runs INDEXED BY task_runs_running WHERE kind IN (${KINDS_SQL}) AND status = 'running'`).get().n;
       const retry = Number(db.prepare("SELECT value FROM meta WHERE key = 'review_retry_at'").get()?.value || 0);
       // Only a passed give-up date, or a first turn, goes ahead while reviews are held back for busy slots.
-      if (Date.now() < retry && !findDue(db).some((d) => d.code === 'give_up' || d.code === 'never_started')) return [];
+      if (Date.now() < retry && !dueNow().some((d) => d.code === 'give_up' || d.code === 'never_started')) return [];
       const slots = Math.max(0, maxReviews - going);
       const started = [];
-      const due = findDue(db);
+      const due = dueNow();
       // Work filed but never started: its first turn is a normal start that waits in the line,
       // so it needs no free slot and is not one of the reviews going at once. It goes every sweep, ahead
       // of the reviews: behind one that was turned away for busy slots it never got a turn.

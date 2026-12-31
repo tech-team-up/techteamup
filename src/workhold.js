@@ -15,7 +15,7 @@
 // Kept in meta as JSON: { since, until (ms or null), note, by, routines: [session ids let through] }.
 // Its own pauses carry via 'hold' in the pause note, so the owner's own pauses and delays are never
 // lifted by it.
-import { parseUntil, ukWhen } from './pause.js';
+import { isPaused, parseUntil, pauseNote, ukWhen } from './pause.js';
 import { appClock } from './clock.js';
 
 const KEY = 'work_hold';
@@ -64,6 +64,12 @@ export function migrateUsageHold(db) {
 
 // The owner let this task through during this hold (Resume, Run now, a message, an Ask).
 export const holdExempt = (task, hold) => !!hold && Number(task?.owner_resumed_at || 0) >= hold.since;
+
+// Whether a pause on a task is the hold's own, not one a person put there.
+export const pausedByHold = (task) => isPaused(task) && !!pauseNote(task).hold;
+
+// The step booked on a held task (repeats.js) that should have run by now, in words for its card; '' when there is none.
+export const heldStep = (task, nowMs = Date.now()) => (task?.held_step_due && (!isPaused(task) || pausedByHold(task)) ? `The step booked for ${ukWhen(task.held_step_due, nowMs)} hasn't run, because all work is on hold` : '');
 
 // When a hold may end: a quick choice or picker value as for a delay (pause.js parseUntil), more
 // than a minute ahead and within MAX_HOLD_MS. Empty = no end time.
