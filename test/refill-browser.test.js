@@ -44,7 +44,7 @@ test('a refused settings form keeps what was typed and says why beside its butto
   });
 
   // Email settings that don't work.
-  await page.goto(`${base}/admin/connections`);
+  await page.goto(`${base}/admin/connections?open=email`);
   await pageReady(page);
   const mail = 'form[action$="/connections/email"]';
   await page.locator(mail).evaluate((f) => (f.closest('details').open = true));

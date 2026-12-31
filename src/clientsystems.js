@@ -1,46 +1,77 @@
-// The company's own systems an assistant may look things up in (Linnworks, Xero, Outlook, Slack), connected by an
-// owner on Admin settings > Connections > Your own systems.
+// The company's own systems an assistant may look things up in (Linnworks, Xero, Outlook, Slack), connected on
+// Admin settings > Connections.
 //
 // The login is typed here and handed straight to the install's own command (CONNECT_COMMAND) on its standard input.
 // That command keeps it with a small program that can only look things up; it is never stored here, logged, shown
 // again or given to the assistant. What the app keeps is the record of who connected what, and when.
-// The command: `<command...> [--agent aN] list | check SVC | prepare SVC | set SVC | remove SVC`, one JSON line back
-// ({ ok, message, ... }). With no command set the page isn't there.
+// The command: `<command...> [--agent aN] list | check SVC | prepare SVC | set SVC | share SVC FROM | remove SVC`, one
+// JSON line back ({ ok, message, ... }). share gives this assistant the login FROM (another one's key) already has.
+// An owner picks workspaces (connectionuse.js) and never an assistant: each that works there is given the login. An
+// owner may also ask the colleague who holds a login to add it (/connect/<id>): the owner has said who can use it and
+// agreed to its risk, and the colleague can only type a login in, once.
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { spawn } from './spawner.js';
 import { agentArgs } from './agentcommand.js';
-import { esc } from './views.js';
+import { askPage, connectPage, donePage } from './connectionviews.js';
+import { choicesFor, chosenNow, keepUse, planFor, whoUses } from './connectionuse.js';
+import { listPeople, person } from './people.js';
 
 const list = (s) => [...new Set(String(s || '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
-// f: a field's name, its label, what helps to fill it in; many: several, with spaces, commas or lines between them.
+const SLACK_APP = { display_information: { name: 'TechTeamUp' }, features: { bot_user: { display_name: 'TechTeamUp', always_online: false } }, oauth_config: { scopes: { bot: ['channels:history', 'groups:history', 'channels:read', 'groups:read', 'files:read', 'users:read'] } }, settings: { org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false } };
+// steps: what to do in the system, in order, each with the button that opens it (go), what to copy into it (copy)
+// and the boxes for what it gives you (f). A box: its name, its label, what helps to fill it in; many: several, with
+// spaces, commas or lines between them. The steps are the vendor's own, checked against its guide on 31 Dec 2026.
 export const SYSTEMS = {
   linnworks: {
-    name: 'Linnworks', looks: 'Orders, stock, purchase orders, suppliers and sales.',
-    steps: ['Your Linnworks account owner signs in at developer.linnworks.com and makes an application of the type System Integration.', 'They open its Installation URL and install it. Leave the Postback URL empty.', 'Linnworks then shows an application ID, a secret and a token. Copy all three here.'],
-    fields: [{ f: 'application_id', label: 'Application ID' }, { f: 'application_secret', label: 'Application secret', secret: true }, { f: 'token', label: 'Token', secret: true }],
+    name: 'Linnworks', looks: 'Orders, stock, purchase orders, suppliers and sales.', who: 'The Linnworks account owner',
+    steps: [
+      { t: 'Sign in with the account owner’s email.', go: ['Open Linnworks', 'https://developer.linnworks.com'] },
+      { t: 'Make a new application. Call it TechTeamUp, choose System Integration as its type, and save it.' },
+      { t: 'Linnworks shows an application ID and secret. Copy both here.', f: [{ f: 'application_id', label: 'Application ID' }, { f: 'application_secret', label: 'Application secret', secret: true }] },
+      { t: 'Open the application’s App Modules tab and press Create New Version.' },
+      { t: 'Go back to the application’s General page. Open the Installation URL and install it. If it asks for a Postback URL, leave that empty.' },
+      { t: 'Linnworks shows a permanent token. Copy it here.', f: [{ f: 'token', label: 'Permanent token', secret: true }] },
+    ],
     warn: 'Linnworks has no read-only login, so this one could change anything in your Linnworks account. A separate program on your server keeps it and only looks things up. Your assistant never sees it. That limit is the program’s, not Linnworks’.',
     agree: 'I understand this login could change things in Linnworks if that program or this server were broken into.',
   },
   xero: {
-    name: 'Xero', looks: 'Invoices, bills, payments, contacts, profit and loss and the balance sheet.',
-    steps: ['The person who owns your Xero subscription signs in at developer.xero.com and makes a new app. They choose Just my organisation, then the Maker plan. Xero charges you for that plan.', 'They choose client credentials, and only permissions that end in .read.', 'They connect it to your company and copy the client ID and secret here.'],
-    fields: [{ f: 'client_id', label: 'Client ID' }, { f: 'client_secret', label: 'Client secret', secret: true }],
-    after: 'If Xero gives the login more than looking, it isn’t used.',
+    name: 'Xero', looks: 'Invoices, bills, payments, contacts, profit and loss and the balance sheet.', who: 'The person who owns your Xero subscription',
+    steps: [
+      { t: 'Sign in with the login that owns your company’s Xero.', go: ['Open Xero', 'https://developer.xero.com/app/manage'] },
+      { t: 'Make a new app. Choose Just my organisation, then Workflow automation, data syncs or AI tools.' },
+      { t: 'Pick the Maker plan and pay by card. Xero charges you for it every month.', go: ['See Xero’s price', 'https://developer.xero.com/single-org-app-pricing'] },
+      // What the look-up program asks for (its own list): one missing and Xero turns the login down, one more and we do.
+      { t: 'On the app’s Configuration page, choose these permissions and no others.', copy: ['accounting.contacts.read', 'accounting.invoices.read', 'accounting.payments.read', 'accounting.reports.profitandloss.read', 'accounting.reports.balancesheet.read', 'accounting.attachments.read', 'accounting.settings.read'] },
+      { t: 'Authorise the app for your company.' },
+      { t: 'Back on Configuration, copy the client ID here. Generate a client secret and copy that too.', f: [{ f: 'client_id', label: 'Client ID' }, { f: 'client_secret', label: 'Client secret', secret: true }] },
+    ],
   },
   outlook: {
-    name: 'Outlook', looks: 'Email in the mailboxes you name. It leaves out most sign-in codes and password emails, though it can’t know them all.',
-    steps: ['Get the certificate below.', 'Whoever looks after your Microsoft 365 makes an app registration in Entra, adds the certificate to it, and gives it no permissions there.', 'In Exchange they give it Application Mail.Read for the mailboxes you choose, and only those.', 'Fill in the details here. We also try one mailbox it shouldn’t reach, and connect only if Microsoft refuses.'],
-    fields: [{ f: 'tenant_id', label: 'Directory (tenant) ID' }, { f: 'client_id', label: 'Application (client) ID' }, { f: 'mailboxes', label: 'Mailboxes it reads', many: true, hint: 'One on each line.' }, { f: 'must_refuse', label: 'A mailbox it must not reach', hint: 'Any other mailbox in your company.' }, { f: 'hidden_senders', label: 'Senders to leave out', many: true, optional: true, hint: 'Addresses or whole domains it should never read from.' }],
+    name: 'Outlook', looks: 'Email in the mailboxes you name. It leaves out most sign-in codes and password emails, though it can’t know them all.', who: 'Whoever looks after your Microsoft 365',
+    steps: [
+      { t: 'Save this certificate as a file ending in .cer.', cert: true },
+      { t: 'Make an app registration. Add the certificate to it, and give it no permissions there.', go: ['Open Microsoft Entra', 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade'] },
+      { t: 'In Exchange, give it the role Application Mail.Read for the mailboxes you choose, and only those. It can take Microsoft two hours to act on it.', go: ['See Microsoft’s steps', 'https://learn.microsoft.com/exchange/permissions-exo/application-rbac'] },
+      { t: 'Copy these from the app registration.', f: [{ f: 'tenant_id', label: 'Directory (tenant) ID' }, { f: 'client_id', label: 'Application (client) ID' }] },
+      { t: 'Say which mailboxes it reads, and one it mustn’t. We try that one, and connect only if Microsoft refuses.', f: [{ f: 'mailboxes', label: 'Mailboxes it reads', many: true, hint: 'One on each line.' }, { f: 'must_refuse', label: 'A mailbox it must not reach', hint: 'Any other mailbox in your company.' }, { f: 'hidden_senders', label: 'Senders to leave out', many: true, optional: true, hint: 'Addresses or whole domains it should never read from.' }] },
+    ],
     prepare: true,
-    warn: 'Whoever reads a mailbox can catch its password emails. Don’t give a shared assistant the mailbox of anyone who approves things here.',
+    warn: 'Whoever reads a mailbox can catch its password emails. Don’t share the mailbox of anyone who approves things here.',
   },
   slack: {
-    name: 'Slack', looks: 'Messages and file names in the channels you choose.',
-    steps: ['An owner of your Slack workspace makes an app at api.slack.com/apps, in your own workspace.', 'Give its bot these scopes and no others: channels:history, groups:history, channels:read, groups:read, files:read, users:read.', 'Install it, then type /invite and its name in each channel it should read.', 'Copy its bot token here, with the ID of each channel (at the bottom of the channel’s details).'],
-    fields: [{ f: 'token', label: 'Bot token', secret: true, hint: 'It starts xoxb-.' }, { f: 'channels', label: 'Channel IDs', many: true, hint: 'One on each line. It reads no other channel, even if someone invites it.' }],
-    warn: 'Choose only channels that everyone using this assistant can already open.',
+    name: 'Slack', looks: 'Messages and file names in the channels you choose.', who: 'An owner of your Slack workspace',
+    steps: [
+      { t: 'Slack opens with the app filled in. Pick your workspace and press Create.', go: ['Make the app in Slack', `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(SLACK_APP))}`] },
+      { t: 'Press Install to Workspace. Then copy the Bot User OAuth Token from the OAuth & Permissions page.', f: [{ f: 'token', label: 'Bot token', secret: true, hint: 'It starts xoxb-.' }] },
+      { t: 'In each channel it should read, type this and send it.', copy: ['/invite @TechTeamUp'] },
+      { t: 'Copy each channel’s ID here. It’s at the bottom of the channel’s details.', f: [{ f: 'channels', label: 'Channel IDs', many: true, hint: 'One on each line. It reads no other channel, even if someone invites it.' }] },
+    ],
+    warn: 'Choose only channels that everyone who can use this connection can already open.',
   },
 };
+export const fieldsOf = (s) => s.steps.flatMap((x) => x.f || []);
 
 const TIMEOUT_MS = 180_000;
 // Its one line of answer is read, and nothing else it prints: that line never holds a login (the command's own rule).
@@ -84,23 +115,22 @@ function runCommand(argv, args, given, timeoutMs) {
   });
 }
 
+const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 export function createSystems({ command = '', agents = [], timeoutMs = TIMEOUT_MS }) {
   const argv = String(command || '').trim().split(/\s+/).filter(Boolean);
   const keys = ['main', ...agents];
-  const bad = (m, status = 400) => Object.assign(new Error(m), { status });
-  const run = async (agent, action, svc = null, given = null) => {
+  const run = async (agent, action, svc = null, given = null, from = null) => {
     if (!keys.includes(agent)) throw bad('No such assistant.', 404);
     if (svc != null && !Object.hasOwn(SYSTEMS, svc)) throw bad('No such system.', 404);
-    const r = await runCommand(argv, [...agentArgs(agent), action, ...(svc ? [svc] : [])], given, timeoutMs);
+    const r = await runCommand(argv, [...agentArgs(agent), action, ...(svc ? [svc] : []), ...(from ? [from] : [])], given, timeoutMs);
     if (!r) throw bad('The server didn’t answer. Try again in a few minutes.', 502);
     if (!r.ok) throw bad(String(r.message || 'That didn’t work.').slice(0, 400));
     return r;
   };
   // What was typed, as the command takes it. A box left empty is named, so nobody waits to be told.
   const read = (svc, body) => {
-    const s = SYSTEMS[svc];
     const out = {};
-    for (const x of s.fields) {
+    for (const x of fieldsOf(SYSTEMS[svc])) {
       const v = x.many ? list(body?.[x.f]) : String(body?.[x.f] || '').trim();
       if (!v.length) {
         if (x.optional) continue;
@@ -108,89 +138,262 @@ export function createSystems({ command = '', agents = [], timeoutMs = TIMEOUT_M
       }
       out[x.f] = v;
     }
-    if (s.agree && body?.agree !== '1') throw bad('Tick the box to say you understand what this login could do.');
     return out;
   };
-  return { on: argv.length > 0, agents: keys, run, read };
+  // What each assistant has: { on: { svc: [keys] }, offered: [svc] }.
+  const all = async () => {
+    const got = await Promise.all(keys.map((k) => run(k, 'list')));
+    const on = {};
+    got.forEach((r, i) => (r.connected || []).forEach((s) => Object.hasOwn(SYSTEMS, s) && (on[s] ??= []).push(keys[i])));
+    const names = Object.keys(SYSTEMS);
+    const offered = got.every((r) => Array.isArray(r.offered)) ? names.filter((s) => got.some((r) => r.offered.includes(s))) : names;
+    // named: the install said which are on for this company, rather than leaving all four open to it.
+    return { on, named: got.every((r) => Array.isArray(r.offered)), offered: names.filter((s) => offered.includes(s) || on[s]) };
+  };
+  // A key the assistant would hold itself, for a system it is only ever given through here: the name of that system, so
+  // whoever is about to hand it over (or ask for it) is sent to Connections instead.
+  const notAKey = async (name) => {
+    const svc = argv.length ? Object.keys(SYSTEMS).find((s) => String(name || '').trim().toLowerCase().startsWith(s)) : null;
+    if (!svc) return null;
+    const has = await all().catch(() => null);
+    return has?.named && has.offered.includes(svc) ? SYSTEMS[svc].name : null;
+  };
+  return { on: argv.length > 0, agents: keys, run, read, all, notAKey };
 }
 
-// known: the command said what is connected. Without that no card is drawn, as each would say Not connected.
-// held: who may use a connection is enforced for this agent (workspace access on, and its guard has reported).
-export function systemsPage({ held = false, known = true, agent, agents, connected, prepared, offered = null, certificate = null, error = '', ok = '' }) {
-  const hid = `<input type="hidden" name="agent" value="${esc(agent)}">`;
-  const card = ([k, s]) => {
-    const on = connected.includes(k);
-    const field = (x) => {
-      const id = `${k}-${x.f}`;
-      const box = x.many ? `<textarea id="${id}" name="${x.f}" rows="3" spellcheck="false" autocapitalize="off"></textarea>` : `<input id="${id}" name="${x.f}" type="${x.secret ? 'password' : 'text'}" autocomplete="off" spellcheck="false" autocapitalize="off">`;
-      return `<div class="set-field"><label for="${id}">${esc(x.label)}${x.optional ? ' (optional)' : ''}</label>${box}${x.hint ? `<span class="set-note">${esc(x.hint)}</span>` : ''}</div>`;
-    };
-    const cert = !s.prepare ? '' : certificate
-      ? `<div class="set-field"><label for="cert">Certificate to add in Microsoft. It works until ${esc(certificate.ends)}.</label><textarea id="cert" rows="6" readonly spellcheck="false">${esc(certificate.certificate)}</textarea><span class="set-note">Save it as a file ending in .cer. It isn’t a secret: its key never leaves your server.</span></div>`
-      : `<form method="post" action="/admin/systems/${k}/prepare">${hid}<button class="btn secondary">${prepared.includes(k) ? 'Show the certificate' : 'Get the certificate'}</button></form>`;
-    return `<section class="set-card svc" id="s-${k}"><div class="svc-head"><h2 class="sec-h">${esc(s.name)}</h2>${on ? '<span class="pill h-ok"><i></i>Connected</span>' : '<span class="pill h-none"><i></i>Not connected</span>'}</div>
-    <p class="svc-gives">${esc(s.looks)}</p>
-    ${on ? `<div class="svc-acts"><form method="post" action="/admin/systems/${k}/check">${hid}<button class="btn secondary">Test now</button></form><details class="svc-off"><summary class="btn link danger">Disconnect</summary><form method="post" action="/admin/systems/${k}/remove">${hid}<span class="set-note">The assistant stops using ${esc(s.name)} and the login is deleted from this server.</span><button class="btn secondary danger">Disconnect ${esc(s.name)}</button></form></details></div>` : ''}
-    <details class="svc-edit"${certificate && s.prepare ? ' open' : ''}><summary>${on ? 'Change the login' : 'Connect'}</summary>
-      <ol class="sys-steps">${s.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>${s.warn ? `<p class="sys-warn">${esc(s.warn)}</p>` : ''}${cert}
-      <form method="post" action="/admin/systems/${k}/set" class="svc-form" autocomplete="off">${hid}${s.fields.map(field).join('')}
-        ${s.agree ? `<label class="set-check"><input type="checkbox" name="agree" value="1"><span>${esc(s.agree)}</span></label>` : ''}
-        <div class="set-acts"><button class="btn primary">Test and connect</button><span class="set-note">It’s tested first, and kept only if it works.${s.after ? ` ${esc(s.after)}` : ''}</span></div></form></details></section>`;
-  };
-  const pick = agents.length > 1 ? `<nav class="sys-agents" aria-label="Assistant">${agents.map((a) => `<a class="btn ${a.key === agent ? 'primary' : 'secondary'}" href="/admin/systems?agent=${esc(a.key)}"${a.key === agent ? ' aria-current="page"' : ''}>${esc(a.name)}</a>`).join('')}</nav>` : '';
-  return `<div class="sys-top"><p class="set-note"><a href="/admin/connections">Back to Connections</a></p><h2 class="headline">Your own systems</h2>
-  <p>Let ${esc(agents.find((a) => a.key === agent)?.name || 'your assistant')} look things up in the systems you already use. It can’t change anything in them from here.</p>
-  <p>${held ? 'A new connection works only on company owners’ tasks that nobody else can read. Choose who else uses it in <a href="/admin/agents">Agents</a>.' : 'Everyone this assistant works for can use what you connect here. Choosing who takes workspace access and a guard in the agent. <a href="https://techteamup.com/docs/people-and-access/#team-accounts" target="_blank" rel="noopener">How to set that up</a>'}</p>${pick}</div>
-  ${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}${ok ? `<p class="set-msg set-ok" role="status">${esc(ok)}</p>` : ''}${!known ? '' : Object.entries(SYSTEMS).filter(([k]) => !offered || offered.includes(k) || connected.includes(k)).map(card).join('')}`;
+export function setupSystems(db) {
+  db.exec(`-- Which account each system is connected to, in the vendor's words (never a login).
+  CREATE TABLE IF NOT EXISTS system_accounts (svc TEXT PRIMARY KEY, said TEXT NOT NULL, by_user INTEGER, at INTEGER NOT NULL);
+  -- An owner asking a colleague to type a login in: who may use it was chosen, and any risk agreed to, by the owner.
+  CREATE TABLE IF NOT EXISTS system_asks (id INTEGER PRIMARY KEY, svc TEXT NOT NULL, choice TEXT NOT NULL, agreed INTEGER NOT NULL DEFAULT 0, to_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, by_user INTEGER NOT NULL, created_at INTEGER NOT NULL, closed_at INTEGER);`);
 }
+const OWNERS = { used_by: 'owners', teams: [] };
+// The assistant whose certificate is shown: the one connected, else the first.
+const certAgent = (on) => on[0] || 'main';
+export const saidOf = (db, svc) => db.prepare('SELECT said FROM system_accounts WHERE svc = ?').get(svc)?.said || '';
+export const asksOpen = (db, uid = null) => db.prepare('SELECT * FROM system_asks WHERE closed_at IS NULL AND (? IS NULL OR to_user = ?) ORDER BY id').all(uid, uid);
+const closeAsks = (db, where, ...a) => db.prepare(`UPDATE system_asks SET closed_at = ? WHERE closed_at IS NULL AND ${where}`).run(Date.now(), ...a);
 
 // owner(req): the signed-in device's session when this is a company owner on it, else null.
-export function systemsRoutes(app, { systems, owner, refuse, second, sameSite, record, nameOf, agentName, held, ownersOnly, listed, show }) {
+export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, second, sameSite, record, nameOf, agentName, listed, tell, show, showOwn }) {
+  setupSystems(db);
   const form = express.urlencoded({ extended: false, limit: '32kb' });
-  const agentOf = (req) => {
-    const k = String(req.body?.agent || req.query?.agent || 'main');
-    return systems.agents.includes(k) ? k : 'main';
-  };
-  const page = async (req, res, extra = {}, status = 200) => {
-    const agent = agentOf(req);
-    let had = null;
-    try {
-      had = await systems.run(agent, 'list');
-    } catch (e) {
-      extra = { error: e.message, ...extra };
-    }
-    show(res.status(status).set('Cache-Control', 'no-store'), systemsPage({ held: held(agent), agent, agents: systems.agents.map((key) => ({ key, name: agentName(key) || (key === 'main' ? 'Assistant' : key) })), connected: had?.connected || [], prepared: had?.prepared || [], offered: Array.isArray(had?.offered) ? had.offered : null, known: !!had, ...extra }));
-  };
+  const choiceOf = (b) => [].concat(b?.place ?? []).map(String);
+  // Each try starts a program on the server and asks the vendor, so a stuck page or a guesser can't keep at it.
+  const tries = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => `p${req.user?.id ?? 0}`, handler: (req, res) => refuse(req, res, 'That’s a lot of tries. Wait a minute, then go on.', 429) });
+  const doing = new Set(); // one change to a system at a time, so two can't leave half of each
+
   // An owner, on their own device, past their second step: what is typed here opens the company's systems.
-  const may = (req, res) => {
+  const may = (req, res, next) => {
     const session = owner(req);
     if (!session) return refuse(req, res, 'Only a company owner can open this.'), false;
-    if (!second.passed(req.user.id, session)) return res.redirect(303, `/second-step?next=${encodeURIComponent(`/admin/systems${agentOf(req) === 'main' ? '' : `?agent=${agentOf(req)}`}`)}`), false;
+    if (!second.passed(req.user.id, session)) return res.redirect(303, `/second-step?next=${encodeURIComponent(next)}`), false;
     return true;
   };
-  app.get('/admin/systems', (req, res) => (may(req, res) ? page(req, res) : null));
-  app.post('/admin/systems/:svc/:act', form, async (req, res) => {
-    if (!may(req, res)) return;
-    if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
-    const { svc, act } = req.params;
-    let asked = null;
+  const known = (svc) => Object.hasOwn(SYSTEMS, svc);
+  const agreedWords = (s) => (s.agree ? { agreed: `${s.warn} ${s.agree}` } : {});
+  const others = (req) => listPeople(db).filter((p) => p.id !== req.user.id).map((p) => ({ id: p.id, name: p.label }));
+
+  async function page(req, res, svc, { error = '', body = null, status = 200, certificate = null } = {}) {
+    let has = null;
     try {
-      if (!Object.hasOwn(SYSTEMS, svc) || !['set', 'check', 'remove', 'prepare'].includes(act)) throw Object.assign(new Error('Not found.'), { status: 404 });
-      const agent = agentOf(req);
-      const given = act === 'set' ? systems.read(svc, req.body) : null;
-      // Connected afresh, it starts with company owners, whoever had it before it was disconnected. Done before it works.
-      if (given && !(await systems.run(agent, 'list')).connected?.includes(svc)) ownersOnly(agent, svc, req.user.id);
-      const who = { system: SYSTEMS[svc].name, agent, agent_name: agentName(agent) || agent, by: req.user.id, name: nameOf(req.user.id) };
-      if (act === 'set' || act === 'remove') asked = { ...who, ...(act === 'set' && SYSTEMS[svc].agree ? { agreed: `${SYSTEMS[svc].warn} ${SYSTEMS[svc].agree}` } : {}) };
-      const r = await systems.run(agent, act, svc, given);
-      if (act === 'set') listed(agent, svc);
-      if (act === 'set') record({ event: 'look-ups connected', ...asked });
-      if (act === 'remove') record({ event: 'look-ups disconnected', ...asked });
-      await page(req, res, act === 'prepare' ? { certificate: r } : { ok: `${SYSTEMS[svc].name}: ${r.message || 'Done.'}${act === 'set' ? ' The assistant has it once it finishes what it’s doing.' : ''}` });
+      has = await systems.all();
+      if (!has.offered.includes(svc)) return refuse(req, res, `${SYSTEMS[svc].name} isn’t switched on for your company yet.`, 404);
+      if (SYSTEMS[svc].prepare) certificate ??= await systems.run(certAgent(has.on[svc] || []), 'prepare', svc);
     } catch (e) {
-      // No answer: the login may have been kept or deleted all the same, so the record says it isn't known.
-      if (asked && e.status === 502) record({ event: act === 'set' ? 'look-ups connection unclear' : 'look-ups disconnection unclear', ...asked });
-      await page(req, res, { error: e.status ? e.message : 'That didn’t work. Try again.' }, e.status || 500);
+      error ||= e.message;
+    }
+    const on = has?.on[svc] || [];
+    show(res.status(status).set('Cache-Control', 'no-store'), connectPage({ svc, s: SYSTEMS[svc], known: !!has, on: on.length > 0, said: saidOf(db, svc), uses: whoUses(db, svc, on), choices: choicesFor(db, systems.agents), chosen: body ? choiceOf(body) : chosenNow(db, svc, on), body, error, certificate, people: others(req), asked: asksOpen(db).filter((a) => a.svc === svc).map((a) => ({ id: a.id, name: nameOf(a.to_user) })) }));
+  }
+
+  // The login goes to each assistant in the plan, and is taken from any that isn't in it. Connected afresh, it is held
+  // to company owners until it works, whoever had it before; only then does the owner's choice count.
+  // Every assistant after the first is given the login by the server (share), so a certificate or a one-time token works too.
+  async function connect(svc, given, plan, { by, asker = null }) {
+    const s = SYSTEMS[svc];
+    const on = (await systems.all()).on[svc] || [];
+    const lines = (agent, event, more = {}) => record({ event, system: s.name, agent, agent_name: agentName(agent) || agent, by, name: nameOf(by), ...(asker ? { asked_by: nameOf(asker) } : {}), ...more });
+    const held = asker || by;
+    const first = s.prepare ? certAgent(on) : [...plan.keys()].find((k) => on.includes(k)) || [...plan.keys()][0];
+    const has = new Set(on);
+    const give = async (k, how) => {
+      if (!has.has(k)) keepUse(db, k, svc, OWNERS, held);
+      let r;
+      try {
+        r = await how();
+      } catch (e) {
+        // No answer: the login may have been kept all the same, so the record says it isn't known.
+        if (e.status === 502) lines(k, 'look-ups connection unclear', agreedWords(s));
+        throw e;
+      }
+      has.add(k);
+      listed(k, svc);
+      lines(k, 'look-ups connected', agreedWords(s));
+      return r;
+    };
+    const said = String((await give(first, () => systems.run(first, 'set', svc, given))).message || 'Connected.').slice(0, 300);
+    db.prepare('INSERT INTO system_accounts (svc, said, by_user, at) VALUES (?, ?, ?, ?) ON CONFLICT(svc) DO UPDATE SET said = excluded.said, by_user = excluded.by_user, at = excluded.at').run(svc, said, by, Date.now());
+    if (plan.has(first)) keepUse(db, first, svc, plan.get(first), held);
+    for (const [k, part] of plan) {
+      if (k === first) continue;
+      try {
+        await give(k, () => systems.run(k, 'share', svc, null, first).catch((e) => {
+          // A command of the install's own may not know share: it is given the login itself, where that can work.
+          if (e.status === 502 || s.prepare) throw e;
+          return systems.run(k, 'set', svc, given);
+        }));
+      } catch (e) {
+        throw bad(`${s.name} is connected, but not yet for everyone you chose. ${e.message}`, e.status);
+      }
+      keepUse(db, k, svc, part, held);
+    }
+    for (const k of has) if (!plan.has(k)) await drop(svc, k, lines);
+    closeAsks(db, 'svc = ?', svc);
+    return said;
+  }
+  async function drop(svc, k, lines) {
+    try {
+      const r = await systems.run(k, 'remove', svc);
+      lines(k, 'look-ups disconnected');
+      return r;
+    } catch (e) {
+      if (e.status === 502) lines(k, 'look-ups disconnection unclear');
+      throw e;
+    }
+  }
+  const once = async (svc, fn) => {
+    if (doing.has(svc)) throw bad(`${SYSTEMS[svc].name} is being changed just now. Try again in a minute.`, 409);
+    doing.add(svc);
+    try {
+      return await fn();
+    } finally {
+      doing.delete(svc);
+    }
+  };
+  const back = (res, svc, message) => res.redirect(303, `/admin/connections?ok=${encodeURIComponent(message)}#s-${svc}`);
+
+  app.get('/admin/systems', (req, res) => res.redirect(303, '/admin/connections'));
+  app.get('/admin/systems/:svc', tries, (req, res) => (!known(req.params.svc) ? refuse(req, res, 'Not found.', 404) : may(req, res, `/admin/systems/${req.params.svc}`) ? page(req, res, req.params.svc) : null));
+  app.post('/admin/systems/:svc/:act', tries, form, async (req, res) => {
+    const { svc, act } = req.params;
+    if (!known(svc) || !['set', 'use', 'check', 'remove', 'ask', 'unask'].includes(act)) return refuse(req, res, 'Not found.', 404);
+    if (!may(req, res, `/admin/systems/${svc}`)) return;
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
+    const s = SYSTEMS[svc];
+    const by = req.user.id;
+    const lines = (agent, event, more = {}) => record({ event, system: s.name, agent, agent_name: agentName(agent) || agent, by, name: nameOf(by), ...more });
+    try {
+      if (act === 'unask') {
+        closeAsks(db, 'svc = ?', svc);
+        return back(res, svc, 'You’ve taken the request back.');
+      }
+      if (s.agree && ['set', 'ask'].includes(act) && req.body?.agree !== '1') throw bad('Tick the box to say you understand what this login could do.');
+      if (act === 'set') {
+        const plan = planFor(db, systems.agents, choiceOf(req.body));
+        const given = systems.read(svc, req.body);
+        await once(svc, () => connect(svc, given, plan, { by }));
+        return back(res, svc, `${s.name} is connected.`);
+      }
+      if (act === 'ask') {
+        planFor(db, systems.agents, choiceOf(req.body));
+        const to = person(db, Number(req.body?.person));
+        if (!to || to.id === by) throw bad('Choose who has the login.');
+        closeAsks(db, 'svc = ?', svc);
+        const id = Number(db.prepare('INSERT INTO system_asks (svc, choice, agreed, to_user, by_user, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(svc, JSON.stringify(choiceOf(req.body)), s.agree ? 1 : 0, to.id, by, Date.now()).lastInsertRowid);
+        record({ event: 'look-ups asked for', system: s.name, by, name: nameOf(by), why: `from ${nameOf(to.id)}`, ...agreedWords(s) });
+        tell(to.id, `Connect ${s.name}`, `${nameOf(by)} asked you to add its login. The steps are on the page.`, `/connect/${id}`);
+        return back(res, svc, `${nameOf(to.id)} has been asked to add it.`);
+      }
+      const on = (await systems.all()).on[svc] || [];
+      if (!on.length) throw bad('That isn’t connected.');
+      if (act === 'check') {
+        let said = '';
+        for (const k of on) said = (await systems.run(k, 'check', svc)).message;
+        db.prepare('UPDATE system_accounts SET said = ? WHERE svc = ?').run(String(said || '').slice(0, 300), svc);
+        return back(res, svc, `${s.name} is working.`);
+      }
+      if (act === 'remove') {
+        let said = '';
+        await once(svc, async () => {
+          for (const k of on) said = (await drop(svc, k, lines)).message;
+        });
+        db.prepare('DELETE FROM system_accounts WHERE svc = ?').run(svc);
+        closeAsks(db, 'svc = ?', svc);
+        return back(res, svc, said || 'Disconnected.');
+      }
+      // Who can use it: the login it has goes to any assistant that now needs it, and leaves any that doesn't.
+      const plan = planFor(db, systems.agents, choiceOf(req.body));
+      await once(svc, async () => {
+        for (const [k, part] of plan) {
+          if (!on.includes(k)) {
+            keepUse(db, k, svc, OWNERS, by);
+            try {
+              await systems.run(k, 'share', svc, null, on[0]);
+            } catch (e) {
+              throw bad(`${s.name} couldn’t be given to everyone you chose (${e.message}) Type its login again under Change the login.`, e.status === 502 ? 502 : 400);
+            }
+            listed(k, svc);
+            lines(k, 'look-ups connected', agreedWords(s));
+          }
+          keepUse(db, k, svc, part, by);
+        }
+        for (const k of on) if (!plan.has(k)) await drop(svc, k, lines);
+      });
+      // A colleague still to type its login in does it for whoever has it now, not whoever had it when they were asked.
+      db.prepare('UPDATE system_asks SET choice = ? WHERE svc = ? AND closed_at IS NULL').run(JSON.stringify(choiceOf(req.body)), svc);
+      return back(res, svc, 'Saved.');
+    } catch (e) {
+      await page(req, res, svc, { error: e.status ? e.message : 'That didn’t work. Try again.', body: ['set', 'ask', 'use'].includes(act) ? req.body : null, status: e.status || 500 });
+    }
+  });
+
+  // The colleague's page. It takes a login in and shows nothing else of the company's, so it needs no second step.
+  const askFor = (req) => {
+    const a = db.prepare('SELECT * FROM system_asks WHERE id = ?').get(Number(req.params.id));
+    return a && req.user && a.to_user === req.user.id ? a : null;
+  };
+  const askShown = async (req, res, a, { error = '', status = 200 } = {}) => {
+    planFor(db, systems.agents, JSON.parse(a.choice)); // still there to choose, or the page says to ask again
+    let certificate = null;
+    if (SYSTEMS[a.svc].prepare) certificate = await systems.all().then((has) => systems.run(certAgent(has.on[a.svc] || []), 'prepare', a.svc)).catch(() => null);
+    showOwn(res.status(status).set('Cache-Control', 'no-store'), `Connect ${SYSTEMS[a.svc].name}`, askPage({ a, s: SYSTEMS[a.svc], svc: a.svc, by: nameOf(a.by_user), body: req.body || null, error, certificate }));
+  };
+  const askLive = (req, res) => {
+    const a = askFor(req);
+    if (!a) return refuse(req, res, 'Not found.', 404), null;
+    // The owner who asked has to be one still: what they chose is theirs to choose only while they are.
+    if (a.closed_at || !isOwnerNow(a.by_user)) return showOwn(res, 'Connections', donePage('This request has been dealt with. There’s nothing left for you to do.')), null;
+    return a;
+  };
+  app.get('/connect/:id', tries, async (req, res) => {
+    const a = askLive(req, res);
+    if (!a) return;
+    try {
+      await askShown(req, res, a);
+    } catch {
+      showOwn(res, 'Connections', donePage(`Who can use it has changed since ${nameOf(a.by_user)} asked. Ask them to send it again.`));
+    }
+  });
+  app.post('/connect/:id', tries, form, async (req, res) => {
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
+    const a = askLive(req, res);
+    if (!a) return;
+    const s = SYSTEMS[a.svc];
+    if (req.body?.no) {
+      closeAsks(db, 'id = ?', a.id);
+      tell(a.by_user, `${s.name} isn’t connected yet`, `${nameOf(req.user.id)} doesn’t have its login.`, `/admin/systems/${a.svc}`);
+      return showOwn(res, 'Connections', donePage(`Thanks. ${nameOf(a.by_user)} has been told.`));
+    }
+    try {
+      const plan = planFor(db, systems.agents, JSON.parse(a.choice));
+      if (s.agree && !a.agreed) throw bad('An owner has to agree to this one first.');
+      const given = systems.read(a.svc, req.body);
+      const said = await once(a.svc, () => connect(a.svc, given, plan, { by: req.user.id, asker: a.by_user }));
+      tell(a.by_user, `${s.name} is connected`, `${nameOf(req.user.id)} added it. ${said}`, '/admin/connections');
+      showOwn(res, 'Connections', donePage(`${s.name} is connected. ${nameOf(a.by_user)} has been told, so you’re finished.`));
+    } catch (e) {
+      await askShown(req, res, a, { error: e.status ? e.message : 'That didn’t work. Try again.', status: e.status || 500 }).catch(() => refuse(req, res, 'That didn’t work. Try again.', 500));
     }
   });
 }

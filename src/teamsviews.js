@@ -194,15 +194,6 @@ export function skillCheckPage({ d, files, seal, task, who = '', assistant, erro
     <h2 class="sec-h">When it’s used</h2><p>${markHidden(esc(d.about))}</p><h2 class="sec-h">Steps</h2><pre class="tm-steps">${markHidden(esc(d.body))}</pre>${files.length ? `<h2 class="sec-h">Files</h2><ul class="tm-skills tm-files">${files.map(one).join('')}</ul>` : ''}${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}${said || `<form method="post" action="/skill-check/${d.id}"><input type="hidden" name="seal" value="${esc(seal)}"><div class="set-acts"><button class="btn primary" name="answer" value="yes">Save the skill</button><button class="btn secondary" name="answer" value="no">Don’t save it</button></div></form>`}</section></div>`;
 }
 
-// Which teams use each of an agent's connected accounts, on its card in Admin settings > Agents.
-export function connectionsCard(db, me, agent, list) {
-  if (!me || !T.teamsOn(db) || T.allOwners(db) || !list.length) return '';
-  const own = T.isOwner(db, me.id);
-  const teams = T.allTeams(db);
-  const one = (c) => `<form method="post" action="/admin/agents/${agent.id}/connection-use" class="tm-conn"><fieldset class="tm-all"${own ? '' : ' disabled'}><input type="hidden" name="name" value="${esc(c.name)}"><b>${c.name === 'web' ? 'The web (searching and opening pages)' : esc(c.name)}</b><div class="tm-radios">${[['owners', 'Company owners only'], ['everyone', 'Every workspace'], ['teams', 'These workspaces']].map(([v, l]) => `<label class="tm-radio"><input type="radio" name="used_by" value="${v}"${c.used_by === v ? ' checked' : ''}><span><b>${l}</b></span></label>`).join('')}</div><div class="tm-checks tm-connt">${teams.map((t) => `<label><input type="checkbox" name="team" value="${t.brand_id}"${c.teams.includes(t.brand_id) ? ' checked' : ''}><span>${esc(t.name)}</span></label>`).join('')}</div><button class="btn secondary">Save</button></fieldset></form>`;
-  return `<section class="agent-access tm-conns"><h3 class="sec-h">Who uses its connected accounts</h3><p class="set-note">Each account works only on tasks in the workspaces you choose. A new one starts with company owners only, and the web with every workspace.</p>${list.map(one).join('')}</section>`;
-}
-
 function seePage(db, me, as, all, people, kids) {
   const who = people.find((p) => p.id === as) || people.find((p) => !T.isOwner(db, p.id)) || people[0];
   const reach = T.personReach(db, who.id, all);

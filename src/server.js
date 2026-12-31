@@ -25,8 +25,8 @@ import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
 import { runKey } from './runscope.js';
 import { askPlace, asksWho, needsAsking, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
-import { filed, forgotten, listConnections, mayLearn, mayUse, memoryFor, workOf, removeSkill, sawConnections, setConnection } from './teamuse.js';
-import { askTeam, askTeams, connectionsCard, lockedPage, personTeams, seesBit, skillCheckPage, teamsPage } from './teamsviews.js';
+import { filed, forgotten, listConnections, mayLearn, mayUse, memoryFor, workOf, removeSkill, sawConnections } from './teamuse.js';
+import { askTeam, askTeams, lockedPage, personTeams, seesBit, skillCheckPage, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
 import { createHelp, DEFAULT_RELAY, wantsPrivate } from './help.js';
 import { checkRuns, createWorkers } from './workers.js';
@@ -44,7 +44,9 @@ import { createGate, KINDS as GATED_KINDS, recordFile } from './gated.js';
 import { createSignInAsks } from './signinasks.js';
 import { firstSteps, hideFirstSteps, setupFirstSteps } from './firststeps.js';
 import { createSkillFiles } from './skillfiles.js';
-import { createSystems, systemsRoutes } from './clientsystems.js';
+import { asksOpen, createSystems, saidOf, setupSystems, SYSTEMS, systemsRoutes } from './clientsystems.js';
+import { choicesFor, chosenNow, keepUse, otherConnections, planFor, whoUses } from './connectionuse.js';
+import { askCards, connectionsList, myConnections, useCopyBox, usePage } from './connectionviews.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
@@ -105,7 +107,7 @@ import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
-import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, ownTakesTask, walledFrom } from './people.js';
+import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, ownTakesTask, teamAgent, walledFrom } from './people.js';
 import { captureConsole, createErrorLog, logPath } from './errors.js';
 import { operatorSocket } from './operator.js';
 import { agentsHeard } from './heard.js';
@@ -611,6 +613,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
     ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/done)?$/], ['POST', /^\/second-step$/],
+    ['GET', /^\/connections$/], ['GET', /^\/connect\/\d+$/], ['POST', /^\/connect\/\d+$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
@@ -881,7 +884,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, gate, signIns, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, notAKey: systems?.notAKey, gate, signIns, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
   // The agent whose key a call carries, or null.
   const agentCalling = (req) => {
     const key = (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
@@ -1115,10 +1118,11 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     counts.working = Math.max(0, (counts.working || 0) - parked.length);
     // A member's inbox: their tasks only, none of the account's routines or runs.
     const both = { urgent: openUrgent(db, Date.now(), viewerId()), groups, counts, unread: unreadDoneCount(db, tags), optionsOf: taskOptions, nowOf: rowNow, placeOf, lineTasks: lineTasks(active), parked };
-    if (member()) return { ...both, tabsShown: v.TABS, lineRoutines: [], routines: 0, upcoming: [] };
+    const connect = active.length || !systems?.on || !me ? [] : asksOpen(db, me.id).map((a) => ({ ...a, name: SYSTEMS[a.svc]?.name, by: person(db, a.by_user)?.label || 'An owner' }));
+    if (member()) return { ...both, asks: askCards(connect), askCount: connect.length, tabsShown: v.TABS, lineRoutines: [], routines: 0, upcoming: [] };
     // The routines with the tags chosen, read once for everything here that asks.
     const rows = active.length ? routineRows(active) : null;
-    return { ...both, asks: active.length ? '' : whoCards(db, viewer()), askCount: active.length ? 0 : needsAsking(db, viewer()).length, lineRoutines: lineRoutines(active, rows), routines: rows?.length || 0, upcoming: [...upcomingRoutines(rows), ...upcomingRepeats(active)], placed: !!placeOfFilter(active) };
+    return { ...both, asks: active.length ? '' : askCards(connect) + whoCards(db, viewer()), askCount: active.length ? 0 : connect.length + needsAsking(db, viewer()).length, lineRoutines: lineRoutines(active, rows), routines: rows?.length || 0, upcoming: [...upcomingRoutines(rows), ...upcomingRepeats(active)], placed: !!placeOfFilter(active) };
   }
   // Whose held messages (Send later) a page shows: the person looking.
   const holder = () => (viewer() ? { id: viewerId(), account: accountOwnerId(db) } : null);
@@ -3711,18 +3715,6 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     skillFiles?.removed(was.brand_id, was.name);
     return `/admin/teams?team=${was.brand_id}&removed=1#team`;
   }));
-  app.post('/admin/agents/:id/connection-use', teamForms, (req, res) => {
-    if (adminOnly(req, res)) return;
-    try {
-      const a = agentById(db, req.params.id);
-      if (!a) throw new Error('No such agent.');
-      if (!req.user) throw new Error('Sign in first.');
-      setConnection(db, a.id, String(req.body?.name || ''), { used_by: String(req.body?.used_by || ''), teams: list(req.body?.team) }, req.user.id);
-      res.redirect(303, `/admin/agents?ok=${encodeURIComponent('Saved.')}#agent-${a.id}`);
-    } catch (e) {
-      agentsPage(res.status(e.status || 400), { error: e.message });
-    }
-  });
   app.post('/admin/teams/:id/remove', teamForms, (req, res) => teamForm(req, res, () => {
     removeTeam(db, Number(req.params.id), req.user.id);
     return '/admin/teams?removed=1';
@@ -3962,7 +3954,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return out;
   };
   // typed: rules someone wrote on a card that had changed, kept to copy.
-  const agentsPage = (res, { error = '', ok = '', fresh = null, typed = '' } = {}) => page(res.set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', (typed ? `<section class="set-card"><h2 class="sec-h">What you typed</h2>${v.copyBox(typed, 'Your rules')}</section>` : '') + v.agentsPage({ markOf, uses: (a) => connectionsCard(db, viewer(), a, listConnections(db, a.id)), workspaces: db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all(), agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
+  const agentsPage = (res, { error = '', ok = '', fresh = null, typed = '' } = {}) => page(res.set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('agents', (typed ? `<section class="set-card"><h2 class="sec-h">What you typed</h2>${v.copyBox(typed, 'Your rules')}</section>` : '') + v.agentsPage({ markOf, workspaces: db.prepare('SELECT id, name FROM brands ORDER BY sort, id').all(), agents: agentsShown(), people: listPeople(db), conns: agentConns(), join: joinText(), keys: agentKeys ? { urgent: !!urgentKey() } : null, fresh, canAdd: !!agentsHub, kinds: kindsOffered(), selfJoin: kindsOffered().map((k) => k.id).filter(joinsItself) }), { error, ok }) });
   // An added agent's own join instruction, with its own key (shown the one time it is issued).
   const agentJoin = (key, kind) => joinInstruction({ baseUrl: names.baseUrl, token: key, joinHelp: joinHelpOf(kind) });
   // Add an agent: its name (and kind, when the app has adapters for more than one). It gets its own
@@ -4164,6 +4156,8 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     const value = typeof req.body?.value === 'string' ? req.body.value : '';
     if (req.body) req.body.value = undefined;
     try {
+      const sys = await systems?.notAKey?.(name);
+      if (sys) throw Object.assign(new Error(`${sys} is connected in Admin settings, Connections, so the assistant never holds its login. This key wasn’t saved.`), { status: 400 });
       const closed = await keyAsks.set({ name, label: req.body?.label, value, by: req.user?.id ?? null, agent: keyWord(who) });
       for (const c of closed) {
         const ref = c.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(c.task_id)?.ref : null;
@@ -4617,39 +4611,100 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     return ok;
   };
   // With this server's CPU, memory and GPU, and what fits it, on the cards of services run on it.
-  // Your own systems is offered only to someone its page lets in.
-  const connectionsPage = async (res, { error = '', ok = '' } = {}) => {
-    const cap = await hostCapability().catch(() => null);
-    page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list(), host: describeHost(cap), fit: fits(cap), addons, systems: !!systems?.on && !!res.req.user && gateOwner(res.req.user) }), { error, ok }) });
+  // First, what the assistant can use and who can use each: for a company owner to change, for anyone else their own.
+  const systemsNow = async () => {
+    if (!systems?.on) return { on: {}, offered: [] };
+    try {
+      return await systems.all();
+    } catch (e) {
+      return { on: {}, offered: [], error: e.message };
+    }
   };
+  const ownersHere = () => listPeople(db).filter(gateOwner);
+  const connectionLines = async (user) => {
+    const has = await systemsNow();
+    const others = teamsOn(db) ? otherConnections(db, Object.keys(SYSTEMS)) : [];
+    if (!user || gateOwner(user)) {
+      const asked = systems?.on ? asksOpen(db) : [];
+      return connectionsList({ error: has.error || '', systems: systems?.on && second && user ? has.offered.map((svc) => ({ svc, ...SYSTEMS[svc], on: has.on[svc]?.length > 0, said: saidOf(db, svc), uses: whoUses(db, svc, has.on[svc] || []), asked: person(db, asked.find((a) => a.svc === svc)?.to_user)?.label || '' })) : null, others: others.map((c) => ({ ...c, uses: whoUses(db, c.name, c.on), can: !!user && !allOwners(db) })) });
+    }
+    const all = [...has.offered.map((svc) => ({ key: svc, name: SYSTEMS[svc].name, looks: SYSTEMS[svc].looks, uses: whoUses(db, svc, has.on[svc] || []) })), ...others.map((c) => ({ key: c.name, name: c.title, looks: c.looks, uses: whoUses(db, c.name, c.on), quiet: !/^web/.test(c.name) }))]
+      .map((c) => ({ ...c, uses: { ...c.uses, places: c.uses.places.filter((w) => w.people.some((p) => p.id === user.id)) } }));
+    const mine = all.filter((c) => c.uses.people.some((p) => p.id === user.id)).map((c) => ({ ...c, uses: { ...c.uses, people: c.uses.places.length ? c.uses.places.flatMap((w) => w.people) : c.uses.people } }));
+    // An account only owners have, that no install page offers, isn't named to anyone else.
+    return myConnections({ mine, rest: all.filter((c) => !mine.some((m) => m.key === c.key) && !c.quiet), owners: ownersHere().map((p) => p.label), me: user.id, error: has.error || '' });
+  };
+  const connectionsPage = async (res, { error = '', ok = '', open = '' } = {}) => {
+    const user = res.req.user;
+    const cap = await hostCapability().catch(() => null);
+    const lines = !user || gateOwner(user) ? await connectionLines(user) : `<p><a href="/connections">See what you can use</a></p>`;
+    page(res.set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', v.connectionsPage({ list: connections.list(), host: describeHost(cap), fit: fits(cap), addons, systems: lines, open }), { error, ok }) });
+  };
+  app.get('/connections', async (req, res) => {
+    if (!req.user || gateOwner(req.user)) return res.redirect(303, '/admin/connections');
+    page(res.set('Cache-Control', 'no-store'), { title: 'Connections', page: 'wide', wide: await connectionLines(req.user) });
+  });
+  // Who can use one of the assistant's other connections. Chosen by workspace, for every assistant that has it.
+  const useOf = (req) => otherConnections(db, Object.keys(SYSTEMS)).find((c) => c.name === req.params.name);
+  const useShown = (res, c, chosen, error = '') => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', usePage({ c, choices: choicesFor(db, c.on), chosen, error })) });
+  const mayChoose = (req, res) => (adminOnly(req, res) ? false : !req.user || !gateOwner(req.user) ? (refuse(req, res, 'Only a company owner can open this.'), false) : true);
+  app.get('/admin/connections/use/:name', (req, res) => {
+    if (!mayChoose(req, res)) return;
+    const c = useOf(req);
+    return c ? useShown(res, c, chosenNow(db, c.name, c.on)) : refuse(req, res, 'Not found.', 404);
+  });
+  app.post('/admin/connections/use/:name', express.urlencoded({ extended: false }), (req, res) => {
+    if (!mayChoose(req, res)) return;
+    const c = useOf(req);
+    if (!c) return refuse(req, res, 'Not found.', 404);
+    const chosen = list(req.body?.place).map(String);
+    try {
+      const plan = planFor(db, c.on, chosen);
+      const every = choicesFor(db, c.on);
+      for (const n of c.names) {
+        for (const k of c.on) {
+          const a = k === 'main' ? mainAgent(db) : listAgents(db).find((x) => x.key === k);
+          const was = listConnections(db, a.id).find((x) => x.name === n);
+          const part = plan.get(k) || { used_by: 'owners', teams: [] };
+          // Everywhere it works, scheduled jobs included, and nothing was taken away: that stays as it was.
+          const mine = every.filter((x) => x.value[0] === 'w' && !x.ownersOnly && teamAgent(db, Number(x.value.slice(1)))?.id === a.id);
+          if (was?.used_by === 'everyone' && plan.has(k) && part.teams.length === mine.length) continue;
+          keepUse(db, k, n, part, req.user.id);
+        }
+      }
+      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(`Saved who can use ${c.title.replace(/^(The|Its) /, (x) => x.toLowerCase())}.`)}`);
+    } catch (e) {
+      if (!e.status) throw e;
+      useShown(res.status(e.status), c, chosen, e.message);
+    }
+  });
   // Telegram's test messages the admin's own chat; Email's, the admin's own address.
   const testCtx = () => ({ chat: readPrefs(db, meId()).telegram.chat, to: person(db, meId() ?? accountOwnerId(db))?.email || '' });
   const serviceKey = (k) => {
     if (!connections.SERVICES.some((x) => x.key === k)) throw Object.assign(new Error('No such connection.'), { status: 404 });
     return k;
   };
-  app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 300) }));
+  useCopyBox(v.copyBox);
+  if (systems?.on) setupSystems(db);
+  app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 700), open: String(req.query.open || '') }));
   if (systems?.on && second) {
     const sysAgent = (k) => (k === 'main' ? mainAgent(db) : listAgents(db).find((x) => x.key === k));
     systemsRoutes(app, {
-      systems, second, sameSite: (req) => sameSite(req), refuse, record: gate.record, nameOf: someone,
+      db, systems, second, sameSite: (req) => sameSite(req), refuse, record: gate.record, nameOf: someone,
       owner: (req) => {
         const s = auth?.session(req);
         return s && req.user && s.user_id === req.user.id && gateOwner(req.user) ? s.token_hash : null;
       },
+      isOwnerNow: (id) => ownersHere().some((p) => p.id === id),
       agentName: (k) => sysAgent(k)?.name,
-      held: (k) => teamsOn(db) && listConnections(db, sysAgent(k)?.id ?? 0).length > 0,
-      // Where a guard holds the choice, a new system is on the agent's card at once, not after its first use.
+      // Where a guard holds the choice, a new system can be given to workspaces at once, not after its first use.
       listed: (k, name) => {
         const a = sysAgent(k);
         if (a && listConnections(db, a.id).length) sawConnections(db, a.id, name);
       },
-      ownersOnly: (k, name, by) => {
-        const a = sysAgent(k);
-        const c = a && listConnections(db, a.id).find((x) => x.name === name);
-        if (c && c.used_by !== 'owners') setConnection(db, a.id, name, { used_by: 'owners' }, by);
-      },
+      tell: (id, title, line, url) => notifier?.tell?.({ ref: `connect-${url}`, title, url }, line, [id], 'needs')?.catch?.((e) => log.error(`connection notice: ${e.message}`)),
       show: (res, body) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', body) }),
+      showOwn: (res, title, body) => page(res, { title, page: 'wide', wide: body }),
     });
   }
   app.post('/admin/connections/:key', express.urlencoded({ extended: false }), async (req, res) => {
@@ -4657,10 +4712,10 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const k = serviceKey(req.params.key);
       const r = await connections.connect(k, req.body || {}, { by: meId(), ctx: testCtx() });
-      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(r.message)}#c-${k}`);
+      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(r.message)}&open=${k}#c-${k}`);
     } catch (e) {
       res.status(e.status || 400);
-      connectionsPage(res, { error: e.message });
+      connectionsPage(res, { error: e.message, open: req.params.key });
     }
   });
   app.post('/admin/connections/:key/test', async (req, res) => {
@@ -4668,10 +4723,10 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const r = await connections.test(serviceKey(req.params.key), testCtx());
       res.status(r.ok ? 200 : 400);
-      connectionsPage(res, r.ok ? { ok: r.message } : { error: r.message });
+      connectionsPage(res, { ...(r.ok ? { ok: r.message } : { error: r.message }), open: req.params.key });
     } catch (e) {
       res.status(e.status || 400);
-      connectionsPage(res, { error: e.message });
+      connectionsPage(res, { error: e.message, open: req.params.key });
     }
   });
   app.post('/admin/connections/:key/disconnect', (req, res) => {
@@ -4682,7 +4737,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       res.redirect(303, `/admin/connections?ok=${encodeURIComponent('Disconnected.')}#c-${k}`);
     } catch (e) {
       res.status(e.status || 400);
-      connectionsPage(res, { error: e.message });
+      connectionsPage(res, { error: e.message, open: req.params.key });
     }
   });
 

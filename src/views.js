@@ -782,7 +782,7 @@ const CHANGE_SERVER_MENU = '<button type="button" class="menu-link" data-change-
 // Which server this is, above the sign-in form (the app has no address bar to show it).
 const CHANGE_SERVER_LOGIN = '<p class="login-at" data-change-server hidden><span data-server-host></span><button type="button" class="link-btn" aria-label="Change server">Change</button></p>';
 const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false, on = false) => {
-  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback${helpDot(help)}</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
+  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback${helpDot(help)}</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : '<a href="/connections" class="menu-link">Connections</a>'}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
   if (!items) return '';
   const label = signedIn ? 'Account' : 'Menu';
   return `<details class="account-menu${on ? ' on' : ''}"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span>${helpDot(help)}</summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
@@ -2919,8 +2919,8 @@ export function agentKeysPage({ configured, keys = [], open = [], agent = { key:
   const asks = open.length ? `<section class="set-card"><h2 class="sec-h">Asked for</h2><ul class="key-list">${open.map((k) => `<li><span><b>${esc(k.name)}</b> · ${esc(k.label)}</span> <a class="btn secondary" href="/keys/${k.id}">Add it securely</a></li>`).join('')}</ul></section>` : '';
   return `${agentTabs(agents, agent.key, '/admin/keys')}${asks}<section class="set-card"><h2 class="sec-h">Keys ${esc(agent.name)} has</h2><p class="set-note">Only the names are shown. The keys themselves are in ${esc(agent.name)}'s own settings on your server and can't be read back here.</p>${rows}</section>
   <form method="post" action="/admin/keys" class="set-card" autocomplete="off"><h2 class="sec-h">Add or replace a key</h2><input type="hidden" name="agent" value="${esc(agent.key)}">${agents.length > 1 ? `<p class="set-note">This key goes to ${esc(agent.name)} alone. Anyone who may use ${esc(agent.name)} can ask it to use the key, so give each key to the agent whose people should have it.</p>` : ''}
-    <label class="set-field">Name<input name="name" required pattern="[A-Z][A-Z0-9_]{1,63}" maxlength="64" placeholder="LINNWORKS_TOKEN" spellcheck="false" autocomplete="off"><span class="set-note">The setting ${esc(agent.name)} reads it from: capital letters, digits and _.</span></label>
-    <label class="set-field">What it is<input name="label" maxlength="120" placeholder="Linnworks application token" autocomplete="off"></label>
+    <label class="set-field">Name<input name="name" required pattern="[A-Z][A-Z0-9_]{1,63}" maxlength="64" placeholder="WEATHER_API_KEY" spellcheck="false" autocomplete="off"><span class="set-note">The setting ${esc(agent.name)} reads it from: capital letters, digits and _.</span></label>
+    <label class="set-field">What it is<input name="label" maxlength="120" placeholder="Weather service key" autocomplete="off"></label>
     <label class="set-field">The key<input name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false"></label>
     <div class="set-acts"><button class="btn primary">Save it securely</button></div>
   </form>`;
@@ -3072,8 +3072,10 @@ export function recommendedBlock(r) {
   </details>`;
 }
 
-export function connectionCard(c, { action, people = null }) {
-  return `<section class="set-card svc" id="c-${esc(c.key)}"><div class="svc-head"><h2 class="sec-h">${esc(c.name)}</h2>${connPill(c)}</div>
+// fold: one line with its state until it is opened (the Connections page).
+export function connectionCard(c, { action, people = null, fold = false }) {
+  const head = `<h2 class="sec-h">${esc(c.name)}</h2>${connPill(c)}`;
+  return `${fold ? `<details class="set-card svc cx-app" id="c-${esc(c.key)}"${c.unreadable || (c.on && c.test_ok === false) || c.open ? ' open' : ''}><summary class="svc-head">${head}</summary><div class="cx-appin">` : `<section class="set-card svc" id="c-${esc(c.key)}"><div class="svc-head">${head}</div>`}
     <p class="svc-gives">${esc(c.gives)}${c.docs ? ` <a href="${esc(c.docs)}" target="_blank" rel="noopener">How to set it up</a>` : ''}</p>
     ${c.host ? `<p class="set-note svc-host">${esc(c.host)}</p>` : ''}
     ${recommendedBlock(RECOMMENDED[c.key])}
@@ -3084,20 +3086,21 @@ export function connectionCard(c, { action, people = null }) {
         <div class="set-acts"><button class="btn primary">${c.on ? 'Test and save' : 'Test and connect'}</button><span class="set-note">It is tested live first; nothing is saved unless it works.</span></div>
       </form></details>
     ${people || ''}
-  </section>`;
+  ${fold ? '</div></details>' : '</section>'}`;
 }
 
 // host: this server's CPU, memory and GPU in one line, and what fits it per feature (capability.js),
 // shown on the cards whose services run on your own server.
 // addons: readers of the agent's own machine set in the server's env file, listed so they are known.
-export function connectionsPage({ list, host = '', fit = {}, addons = [], systems = false }) {
-  const card = (c) => ({ ...c, host: fit[c.key] ? `${host} ${fit[c.key]}`.trim() : '' });
+// systems: what the assistant can use and who can use each (connectionviews.js), first.
+export function connectionsPage({ list, host = '', fit = {}, addons = [], systems = '', open = '' }) {
+  const card = (c) => ({ ...c, open: c.key === open, host: fit[c.key] ? `${host} ${fit[c.key]}`.trim() : '' });
   const extra = addons.length
     ? `<section class="set-card svc" id="c-addons"><div class="svc-head"><h2 class="sec-h">Add-ons on the agent's machine</h2></div>
     <p class="svc-gives">Extras for an agent running on its own server. Each reads one thing from that machine over SSH, with its own read-only key and a small program there. They are set in the server's env file, not here, and most installs leave them off. <a href="https://techteamup.com/docs/settings-and-connections/#add-ons" target="_blank" rel="noopener">How to set them up</a></p>
     <ul class="svc-addons">${addons.map((a) => `<li><span class="svc-addon"><b>${esc(a.name)}</b><span class="set-note">${esc(a.what)} <code>${esc(a.key)}</code></span></span>${a.on ? '<span class="pill h-ok"><i></i>On</span>' : '<span class="pill h-none"><i></i>Off</span>'}</li>`).join('')}</ul></section>`
     : '';
-  return `<p class="set-note admin-lead">Outside services the app's features use. Each feature shows in the app before it is set up and says what it needs. Keys are kept encrypted and never shown again.</p>${systems ? '<section class="set-card"><h2 class="sec-h">Your own systems</h2><p class="svc-gives">Let your assistant look things up in Linnworks, Xero, Outlook or Slack.</p><a class="btn primary" href="/admin/systems">Open</a></section>' : ''}${list.map((c) => connectionCard(card(c), { action: `/admin/connections/${encodeURIComponent(c.key)}` })).join('')}${extra}`;
+  return `<div class="cx-all">${systems}<h2 class="sec-h cx-h">What TechTeamUp runs on</h2><p class="set-note">Each of these works for everyone here once it’s on.</p><div class="cx-apps">${list.map((c) => connectionCard(card(c), { action: `/admin/connections/${encodeURIComponent(c.key)}`, fold: true })).join('')}${extra}</div></div>`;
 }
 
 // What an agent reaches (people.js saveAgentAccess), held by the server for everything its key does.
@@ -3122,7 +3125,7 @@ function agentAccess(a, workspaces, members, markOf) {
 // fresh: a key just replaced ({ kind: 'mcp' } shows the instruction open, { kind: 'urgent', key }).
 // kinds: the kinds of agent the app can work with ({ id, name }), for the main agent's switch and
 // Add an agent; selfJoin: the kind ids the app gives the workspace's tools itself (nothing to send).
-export function agentsPage({ markOf = () => '', uses = () => '', workspaces = [], agents, people, conns, join = '', keys = null, fresh = null, canAdd = false, kinds = [], selfJoin = [] }) {
+export function agentsPage({ markOf = () => '', workspaces = [], agents, people, conns, join = '', keys = null, fresh = null, canAdd = false, kinds = [], selfJoin = [] }) {
   const several = agents.length > 1;
   const mainA = agents.find((a) => a.main) || agents[0];
   const kindName = (k) => kinds.find((x) => x.id === k)?.name || k || '';
@@ -3155,7 +3158,7 @@ export function agentsPage({ markOf = () => '', uses = () => '', workspaces = []
     const switcher = a.main && kinds.length > 1 ? `<details class="svc-off agent-switch"><summary class="btn link">Use another kind of agent</summary><form method="post" action="/admin/agents/main/kind" class="agent-kind" data-confirm="Switch ${esc(a.name)} to another kind of agent? TechTeamUp restarts on it and this connection is cleared, so you connect the new one next. Open tasks carry on with the new agent from their notes."><label class="set-field">Which agent${kindSelect(a.kind)}</label><button class="btn secondary">Switch</button></form></details>` : '';
     const extra = state + controls + switcher;
     const members = people.filter((p) => p.role !== 'admin');
-    const access = (a.main ? '' : agentAccess(a, workspaces, members, markOf)) + uses(a);
+    const access = (a.main ? '' : agentAccess(a, workspaces, members, markOf));
     const who = `<form method="post" action="/admin/agents/${a.id}/people" class="agent-people">${markOf('agentPeople', a.id)}<fieldset class="set-group"><legend>Who may use ${esc(a.name)}</legend>
       <p class="set-note">Admins may use every agent.${a.main && a.private ? ` ${esc(a.name)} is private, so members can't be ticked here.` : members.length ? '' : ' There are no members yet: add people on the People tab.'}</p>
       ${members.length && !(a.main && a.private) ? `<div class="ppl-checks">${members.map((p) => `<label class="set-check"><input type="checkbox" name="person" value="${p.id}"${p.agents.includes(a.id) ? ' checked' : ''}><span>${esc(p.label)}${agentLimit(a)}</span></label>`).join('')}</div><div class="set-acts"><button class="btn secondary">Save</button></div>` : ''}
