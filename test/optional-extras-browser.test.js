@@ -70,7 +70,9 @@ test('optional extras on a phone: calls and voice notes are visible before set-u
   await page.waitForURL(/\/admin\/connections#c-voice$/);
 
   // The Connections page: speech-to-text offers its three choices, each with only its own fields.
+  assert.ok(await page.locator('#c-voice .svc-form').isVisible(), 'the link opened its card');
   const card = page.locator('#c-transcribe');
+  await card.locator('summary.svc-head').tap();
   await card.scrollIntoViewIfNeeded();
   assert.match(await card.innerText(), /This server: \d+ CPU threads/);
   const shown = () => card.locator('label.set-field:visible').evaluateAll((ls) => ls.map((l) => l.getAttribute('for')));

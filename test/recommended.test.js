@@ -13,7 +13,7 @@ import { quiet, setup } from './helpers.js';
 test('recommended services: shown on the cards that need a particular service, never on Telegram or the files card', () => {
   const c = createConnections({ db: setup().db, box: createSecretBox(crypto.randomBytes(32)), log: quiet });
   const html = connectionsPage({ list: c.list() });
-  const card = (k) => html.slice(html.indexOf(`id="c-${k}"`), html.indexOf('</section>', html.indexOf(`id="c-${k}"`)));
+  const card = (k) => html.slice(html.indexOf(`id="c-${k}"`), (html.indexOf('id="c-', html.indexOf(`id="c-${k}"`) + 1) + 1 || html.length + 1) - 1);
   assert.match(card('email'), /<summary>Recommended services<\/summary>[\s\S]*Any SMTP account works[\s\S]*href="https:\/\/dash\.emailit\.com\/\?ref=SAASPIC" target="_blank" rel="sponsored noopener">Emailit<\/a> <span class="svc-ours">our link<\/span>/);
   assert.match(card('transcribe'), /Your own Whisper costs nothing to run[\s\S]*Deepgram[\s\S]*Groq/);
   assert.match(card('voice'), /Claude[\s\S]*Deepgram[\s\S]*ElevenLabs/);

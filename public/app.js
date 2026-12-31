@@ -464,6 +464,16 @@ window.addEventListener('popstate', () => {
   else location.reload();
 });
 
+// A link to a folded card (Connections) opens it.
+const openLinked = () => {
+  const d = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+  if (!d || !d.matches('details.cx-app') || d.open) return;
+  d.open = true;
+  d.scrollIntoView({ block: 'start' });
+};
+window.addEventListener('hashchange', openLinked);
+openLinked();
+
 // A form that takes a while (a login tested with the system it's for) says so on its button, and can't be sent twice.
 document.addEventListener('submit', (e) => {
   const b = e.submitter;

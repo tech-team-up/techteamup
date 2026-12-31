@@ -4715,7 +4715,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       res.redirect(303, `/admin/connections?ok=${encodeURIComponent(r.message)}&open=${k}#c-${k}`);
     } catch (e) {
       res.status(e.status || 400);
-      connectionsPage(res, { error: e.message });
+      connectionsPage(res, { error: e.message, open: req.params.key });
     }
   });
   app.post('/admin/connections/:key/test', async (req, res) => {
@@ -4723,10 +4723,10 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     try {
       const r = await connections.test(serviceKey(req.params.key), testCtx());
       res.status(r.ok ? 200 : 400);
-      connectionsPage(res, r.ok ? { ok: r.message } : { error: r.message });
+      connectionsPage(res, { ...(r.ok ? { ok: r.message } : { error: r.message }), open: req.params.key });
     } catch (e) {
       res.status(e.status || 400);
-      connectionsPage(res, { error: e.message });
+      connectionsPage(res, { error: e.message, open: req.params.key });
     }
   });
   app.post('/admin/connections/:key/disconnect', (req, res) => {
@@ -4737,7 +4737,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       res.redirect(303, `/admin/connections?ok=${encodeURIComponent('Disconnected.')}#c-${k}`);
     } catch (e) {
       res.status(e.status || 400);
-      connectionsPage(res, { error: e.message });
+      connectionsPage(res, { error: e.message, open: req.params.key });
     }
   });
 

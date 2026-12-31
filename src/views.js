@@ -3075,7 +3075,7 @@ export function recommendedBlock(r) {
 // fold: one line with its state until it is opened (the Connections page).
 export function connectionCard(c, { action, people = null, fold = false }) {
   const head = `<h2 class="sec-h">${esc(c.name)}</h2>${connPill(c)}`;
-  return `${fold ? `<details class="set-card svc cx-app"${c.unreadable || (c.on && c.test_ok === false) || c.open ? ' open' : ''}><summary class="svc-head">${head}</summary><div class="cx-appin" id="c-${esc(c.key)}">` : `<section class="set-card svc" id="c-${esc(c.key)}"><div class="svc-head">${head}</div>`}
+  return `${fold ? `<details class="set-card svc cx-app" id="c-${esc(c.key)}"${c.unreadable || (c.on && c.test_ok === false) || c.open ? ' open' : ''}><summary class="svc-head">${head}</summary><div class="cx-appin">` : `<section class="set-card svc" id="c-${esc(c.key)}"><div class="svc-head">${head}</div>`}
     <p class="svc-gives">${esc(c.gives)}${c.docs ? ` <a href="${esc(c.docs)}" target="_blank" rel="noopener">How to set it up</a>` : ''}</p>
     ${c.host ? `<p class="set-note svc-host">${esc(c.host)}</p>` : ''}
     ${recommendedBlock(RECOMMENDED[c.key])}
