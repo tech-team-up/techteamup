@@ -316,6 +316,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
           for (const k of on) said = (await drop(svc, k, lines)).message;
         });
         db.prepare('DELETE FROM system_accounts WHERE svc = ?').run(svc);
+        closeAsks(db, 'svc = ?', svc);
         return back(res, svc, said || 'Disconnected.');
       }
       // Who can use it: the login it has goes to any assistant that now needs it, and leaves any that doesn't.
@@ -336,6 +337,8 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
         }
         for (const k of on) if (!plan.has(k)) await drop(svc, k, lines);
       });
+      // A colleague still to type its login in does it for whoever has it now, not whoever had it when they were asked.
+      db.prepare('UPDATE system_asks SET choice = ? WHERE svc = ? AND closed_at IS NULL').run(JSON.stringify(choiceOf(req.body)), svc);
       return back(res, svc, 'Saved.');
     } catch (e) {
       await page(req, res, svc, { error: e.status ? e.message : 'That didn’t work. Try again.', body: ['set', 'ask', 'use'].includes(act) ? req.body : null, status: e.status || 500 });

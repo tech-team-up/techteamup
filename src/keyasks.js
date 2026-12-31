@@ -49,7 +49,7 @@ function migrateKeys(db) {
   })();
 }
 
-// A key's name is the environment variable the agent reads it from, e.g. LINNWORKS_TOKEN.
+// A key's name is the environment variable the agent reads it from, e.g. WEATHER_API_KEY.
 export const NAME_MAX = 64;
 export const NAME_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
 // Names the agent's own running depends on: a key given under one of these would break or take over
@@ -68,7 +68,7 @@ export const KEY_WHY = textMax('why', 300, { rest: 'it is one line, and more abo
 
 export function nameProblem(name) {
   const n = String(name ?? '').trim();
-  if (!NAME_RE.test(n)) return `name is the setting the agent reads the key from: capital letters, digits and _, starting with a letter (${KEY_NAME.most}), e.g. LINNWORKS_TOKEN.`;
+  if (!NAME_RE.test(n)) return `name is the setting the agent reads the key from: capital letters, digits and _, starting with a letter (${KEY_NAME.most}), e.g. WEATHER_API_KEY.`;
   if (RESERVED_RE.test(n)) return `${n} is one of the agent's own settings and can't be given as a key: choose another name, e.g. ${n.replace(RESERVED_RE, 'MY_')}.`;
   return null;
 }
@@ -157,7 +157,7 @@ export function createKeyAsks({ db, deliver = null, agents = [], log = console, 
       const p = nameProblem(n);
       if (p) throw bad(p);
       const l = oneLine(label);
-      if (!l) throw bad(`label is required: one short line (${KEY_LABEL.most}) saying what the key is and where to find it, e.g. "Your Linnworks application token (Linnworks > Apps > My applications)".`);
+      if (!l) throw bad(`label is required: one short line (${KEY_LABEL.most}) saying what the key is and where to find it, e.g. "Your weather service key (its site > Account > API keys)".`);
       KEY_LABEL.check(l);
       const w = oneLine(why);
       KEY_WHY.check(w);

@@ -319,6 +319,23 @@ test('a colleague who holds the login adds it, once, and only for whom the owner
   assert.equal(calls(cmd).length, 2);
 });
 
+test('a request still open follows who the owner has given it to since', async (t) => {
+  const { db, login, ids } = await start(t, command(), { two: true });
+  const [me, kate] = [await login('owner'), await login('kate')];
+  await me.step();
+  const X = { client_id: 'a', client_secret: 'b' };
+  const both = [['place', `w${ids.sales}`], ['place', `w${ids.own}`]];
+  await me.post('/admin/systems/xero/set', [['client_id', 'a'], ['client_secret', 'b'], ...both]);
+  await me.post('/admin/systems/xero/ask', [...both, ['person', String(ids.kate)]]);
+  await me.post('/admin/systems/xero/use', { place: `w${ids.own}` });
+  assert.match(await text(kate.post('/connect/1', X)), /is connected/);
+  assert.deepEqual(whoUses(db, 'xero', ['main']).places.map((w) => w.id), [ids.own]);
+  assert.doesNotMatch(list(await text(me.get('/admin/connections'))), /id="s-xero"[\s\S]*?Sales team[\s\S]*?aria-label="Change Xero"/, 'Sales doesn’t get it back');
+  await me.post('/admin/systems/xero/ask', { place: `w${ids.own}`, person: ids.kate });
+  await me.post('/admin/systems/xero/remove');
+  assert.match(await text(kate.get('/connect/2')), /dealt with/, 'disconnecting ends it');
+});
+
 test('the assistant’s other connections are given out the same way', async (t) => {
   const { db, login, ids } = await start(t, command(), { two: true });
   const me = await login('owner');
