@@ -53,7 +53,7 @@ import { createWhatsApp, whatsappRoutes, startsTurn } from './whatsapp.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
-import { companySignedIn, createPersonBrowsers, keyOfPerson, personOfKey } from './personbrowsers.js';
+import { companySignedIn, createPersonBrowsers, keyOfPerson, personOfHeld, personOfKey } from './personbrowsers.js';
 import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
@@ -4261,6 +4261,11 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const told = notifier?.tell?.({ ...task, title: `Sign in for ${who}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
     told?.catch?.((e) => log.error(`sign-in alert: ${e.message}`));
   };
+  // What waits in a person's browser is asked for only in that person's work, and goes with their login.
+  gate.refuses = (task, a, agent) => {
+    if (!personBrowsers || agent !== 'main' || a.system !== 'Browser') return null;
+    return personBrowsers.mayAsk(db.prepare('SELECT session_id FROM tasks WHERE id = ?').get(task.id)?.session_id, a.details?.id) ? null : 'That isn’t waiting in the browser this work uses. Read web_held again and ask for what it lists. Nothing was asked.';
+  };
   gate.asked = (task, r) => {
     const what = `${r.label}${amountOf(r) ? ` · ${amountOf(r)}` : ''}`;
     tasks.update(task.ref, { status: 'needs_you', needs: `Check and approve: ${what}`.slice(0, 290), context: `Open "Check and approve" on this task to see exactly what would be done. Nothing happens until someone who can approve it taps yes there. A yes typed or said anywhere else doesn't count.`, system: true });
@@ -4310,6 +4315,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     taskOf: (id) => getTaskById(db, id),
     canSee: (u, task) => canSee(db, u, task),
     nameOf: someone,
+    loginOf: (r) => (personBrowsers && r.kind === 'web' ? (personOfHeld(r.details?.id) != null ? `${someone(personOfHeld(r.details.id))}’s own` : 'The company’s') : null),
     assistant: (task) => (task && workerOf(db, task).type === 'agent' ? workerOf(db, task).name : names.assistant),
     when: (ms) => localeString(ms, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
     tell: (task, r, who) => {

@@ -894,6 +894,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
       if (!a.system) return { can_ask: gate.canAsk(keyAgent(extra)), waiting: gate.waiting(t.id).map(asAsked) };
+      const no = gate.refuses?.(t, a, keyAgent(extra));
+      if (no) throw new Error(no);
       const r = gate.request({ taskId: t.id, system: a.system, action: a.action, details: a.details, agent: keyAgent(extra) });
       const done = await gate.tryPermit(r.id);
       if (done) return { ...asAsked(done), next: done.status === 'done' ? 'It went ahead without asking, as the owner chose for this, and is done. Never ask for it again. Say in your reply exactly what was done.' : 'It went ahead without asking, as the owner chose for this, but the system did not confirm it. Do not ask again: tell the person to check there.' };

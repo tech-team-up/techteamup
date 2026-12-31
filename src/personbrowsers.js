@@ -21,6 +21,9 @@ const siteOf = (url) => {
 };
 const within = (host, site) => host === site || host.endsWith(`.${site}`);
 
+// Whose browser something waiting for a yes is in, by the gate's own reference. null: the company's.
+export const personOfHeld = (id) => personOfKey(/^(p\d+)-/.exec(String(id))?.[1]);
+
 export function signPass(browser, sendKey, now = Date.now()) {
   const ends = Math.floor(now / 1000) + LASTS;
   return `${browser}.${ends}.${crypto.createHmac('sha256', sendKey).update(`browser.${browser}.${ends}`).digest('hex')}`;
@@ -83,6 +86,13 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
       if (who == null) return null;
       const host = siteOf(url);
       return host && companySites(db).some((s) => within(host, s)) && mayCompany(who) ? { browser: COMPANY, person: who } : { browser: keyOfPerson(who), person: who };
+    },
+    // Whether this work may ask for that to go: only what waits in the browser of the person it is for, or the company's.
+    mayAsk(sessionId, id) {
+      const work = workAt(db, sessionId);
+      const who = work && personOfWork(work, now());
+      const theirs = personOfHeld(id);
+      return who != null && (theirs == null ? mayCompany(who) : theirs === who);
     },
     // Made by itself the first time it is needed. make(key) is the server's own command.
     async ready(browser, make) {

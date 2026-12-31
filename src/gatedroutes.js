@@ -56,13 +56,13 @@ function otherRows(r, o, when) {
   return `${past}<h2 class="sec-h">Same supplier, customer or order</h2>${says ? `<p>${says}</p>` : ''}${o.list.some((q) => q.cost) ? '<p class="set-note">Any in another currency aren’t in the total.</p>' : ''}${o.unseen ? '<p class="set-note">There are others that only an owner can see.</p>' : ''}${rows ? `<details class="ga-more"${o.list.length < 6 ? ' open' : ''}><summary>${o.list.length === 1 ? 'The other one' : `All ${o.list.length} from the last 7 days`}</summary><ul class="ga-log">${rows}</ul></details>` : ''}`;
 }
 
-export function approvalPage({ r, others = null, read = true, now = Date.now(), task, assistant, why = null, needCode = false, needSetUp = false, error = '', who = '', when = String, held = '' }) {
+export function approvalPage({ r, login = null, others = null, read = true, now = Date.now(), task, assistant, why = null, needCode = false, needSetUp = false, error = '', who = '', when = String, held = '' }) {
   const val = (k, v) => (r.pence != null && k === r.amountField ? money(r.pence) : r.fields?.[k] === 'money' && !r.cost ? money(v * 100) : seen(v));
   // In the order its set-up lists them.
   const order = (k) => Object.keys(r.fields || {}).indexOf(k);
   const web = r.kind === 'web';
   const names = web ? { sends: 'What the page sends', address: 'Goes to', id: 'Reference' } : {};
-  const rows = Object.entries(r.details).sort((x, y) => order(x[0]) - order(y[0])).map(([k, v]) => `<div class="ga-row"><dt>${esc(names[k] || nice(k))}</dt><dd>${val(k, v)}</dd></div>`).join('');
+  const rows = (login ? `<div class="ga-row"><dt>Login used</dt><dd>${esc(login)}</dd></div>` : '') + Object.entries(r.details).sort((x, y) => order(x[0]) - order(y[0])).map(([k, v]) => `<div class="ga-row"><dt>${esc(names[k] || nice(k))}</dt><dd>${val(k, v)}</dd></div>`).join('');
   const again = r.doneBefore && r.status === 'waiting' ? `<p class="set-msg set-err" role="alert">The same thing already went ahead on ${esc(when(r.doneBefore))}. Check this isn’t a repeat.</p>` : '';
   const odd = Object.keys(r.details).filter((k) => hasHidden(r.details[k])).map((k) => names[k] || nice(k));
   const unseen = odd.length ? `<p class="set-msg set-err" role="alert">${esc(listed(odd))} ${odd.length > 1 ? 'have' : 'has'} characters that can’t normally be seen, shown here in square brackets. They would be sent too.</p>` : '';
@@ -160,7 +160,7 @@ export function settingsPage({ passed, on, browser = '', systems = [], people = 
   <section class="set-card"><h2 class="sec-h">Record</h2>${broken ? `<p class="set-msg set-err" role="alert">This record was changed after it was written, from line ${broken}. Compare it with the copy kept off this server.</p>` : '<p class="set-note">Each line is sealed to the one before it, so a change shows.</p>'}<ol class="ga-log">${lines || '<li>Nothing yet.</li>'}</ol></section>`;
 }
 
-export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedIn = () => {}, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, tell, sameSite, assistant, when, heldYes = null, waitsForUndo = () => false, yesSaid = null, userOf = null, heldLine = null }) {
+export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedIn = () => {}, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, loginOf = () => null, tell, sameSite, assistant, when, heldYes = null, waitsForUndo = () => false, yesSaid = null, userOf = null, heldLine = null }) {
   const about = (id) => `g${id}`;
   const heldOn = (id) => heldYes?.on(about(id)) || null;
   // A yes whose few seconds of Undo are over (heldyes.js): checked again in full, by whoever said it.
@@ -194,7 +194,7 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedI
     // The live record, as the page opens. After a tap it has just been read.
     const read = error ? status !== 502 : await gate.look(r.id);
     r = gate.view(r.id);
-    show(res, r.label, approvalPage({ r, read, others: gate.others(r.id, req.user), task: sees ? task : null, assistant: assistant(task), error, when, why: gate.whyNot(req.user, r.id), needSetUp: !second.has(req.user.id), needCode: !second.passed(req.user.id, device(req)), who: r.answeredBy ? nameOf(r.answeredBy) : '', held: ['pending', 'sending'].includes(heldOn(r.id)?.status) ? heldLine(heldOn(r.id)) : '' }), status);
+    show(res, r.label, approvalPage({ r, login: loginOf(r), read, others: gate.others(r.id, req.user), task: sees ? task : null, assistant: assistant(task), error, when, why: gate.whyNot(req.user, r.id), needSetUp: !second.has(req.user.id), needCode: !second.passed(req.user.id, device(req)), who: r.answeredBy ? nameOf(r.answeredBy) : '', held: ['pending', 'sending'].includes(heldOn(r.id)?.status) ? heldLine(heldOn(r.id)) : '' }), status);
   };
   app.get('/approvals', (req, res) => {
     if (!device(req)) return no(res);

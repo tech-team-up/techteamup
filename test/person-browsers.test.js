@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
 import { addPerson, setOwner } from '../src/auth.js';
-import { companyPeople, companySignedIn, createPersonBrowsers, personOfKey, setCompanyPeople, signPass } from '../src/personbrowsers.js';
+import { companyPeople, companySignedIn, createPersonBrowsers, personOfHeld, personOfKey, setCompanyPeople, signPass } from '../src/personbrowsers.js';
 import { setMeta } from '../src/db.js';
 import { plantRunKey } from '../src/runscope.js';
 import * as T from '../src/teams.js';
@@ -43,6 +43,21 @@ test('work opens the browser of whoever asked for it, on a pass the gate checks'
   assert.equal(signPass('p2', 'send', 1_800_000_000_000).split('.')[1], '1800000060');
   assert.equal(personOfKey('p2'), 2);
   for (const k of ['main', 'p0', 'p-1', 'p2x', 'a2', '', null]) assert.equal(personOfKey(k), null, String(k));
+});
+
+test('what waits in somebody’s browser is asked for in their work alone', async (t) => {
+  const { db, scott, steve, task, b } = await company(t);
+  const x = await task(scott, true);
+  const end = plantRunKey({ userId: scott, taskId: x.id });
+  assert.equal(b.mayAsk(x.sid, `p${scott}-0123456789abcdef`), true);
+  assert.equal(b.mayAsk(x.sid, `p${steve}-0123456789abcdef`), false);
+  assert.equal(b.mayAsk(x.sid, '0123456789abcdef'), true, 'the company’s');
+  setCompanyPeople(db, [steve]);
+  assert.equal(b.mayAsk(x.sid, '0123456789abcdef'), false);
+  end();
+  assert.equal(b.mayAsk(x.sid, `p${scott}-0123456789abcdef`), false, 'nobody’s run is going');
+  assert.equal(personOfHeld(`p${scott}-0a`), scott);
+  assert.equal(personOfHeld('0123456789abcdef'), null);
 });
 
 test('two people’s runs at once: neither’s browser, never a guess', async (t) => {
