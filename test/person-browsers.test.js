@@ -2,13 +2,20 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
 import { addPerson, setOwner } from '../src/auth.js';
-import { companyPeople, companySignedIn, createPersonBrowsers, personOfHeld, personOfKey, setCompanyPeople, personLeaves, signedInTo, signPass, sitesOf } from '../src/personbrowsers.js';
+import { companyPeople, createPersonBrowsers, personOfHeld, personOfKey, setCompanyPeople, personLeaves, signPass, sitesOf } from '../src/personbrowsers.js';
 import { setMeta } from '../src/db.js';
 import { bindRunKey, endRunKeyOf, nameRuns, noteRun, personOfRun, plantRunKey, runKey, scopeOfRun } from '../src/runscope.js';
 import * as T from '../src/teams.js';
+import { setupSites } from '../src/sites.js';
 import { setup } from './helpers.js';
 
 const PW = 'correct horse battery staple';
+// A site a browser is signed in to, as sites.js records it.
+const signedInTo = (db, k, url) => {
+  setupSites(db);
+  db.prepare('INSERT OR IGNORE INTO connected_sites (browser, site, name, url, at) VALUES (?, ?, ?, ?, 0)').run(k, new URL(url).hostname.replace(/^www\./, ''), 'x', url);
+};
+const companySignedIn = (db, url) => signedInTo(db, 'main', url);
 // Nick owns the company. Scott and Steve are staff in the same workspace.
 async function company(t) {
   const ctx = setup();

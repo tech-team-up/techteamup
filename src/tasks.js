@@ -5,7 +5,7 @@ import { dueReason, isReview, lastReview, unfinishedReview } from './stale.js';
 import { isHidden } from './testview.js';
 import { deleteForGood } from './purge.js';
 import crypto from 'node:crypto';
-import { HOLD_VIA, endHold, holdExempt, holdInstructions, holdUntil, migrateUsageHold, saveHold, workHold } from './workhold.js';
+import { HOLD_VIA, endHold, heldStep, holdExempt, holdInstructions, holdUntil, migrateUsageHold, saveHold, workHold } from './workhold.js';
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleepFor } from 'node:timers/promises';
 import { APP_AUTHOR, isSessionGone, isUnreachable } from './agents/shared.js';
@@ -632,6 +632,8 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
   // owner talking) and a routine run they let through themselves are never held.
   migrateUsageHold(db);
   const exempt = (id) => holdExempt(getTaskById(db, id), workHold(db));
+  // Whether all work is on hold; with a task's id, whether that holds this task.
+  const onHold = (id = null) => !!workHold(db) && !(id != null && exempt(id));
   // The agent working a task (for words naming it), and whether that agent is paused.
   const workingAgent = (t) => {
     const w = t ? workerOf(db, t) : null;
@@ -1905,12 +1907,11 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
   // Working tasks already sitting with work going and no estimate (no turn ending to catch them):
   // each is asked once, quietly, between turns. Owner turns and queued messages go first.
   async function estimateSweep() {
-    if (workHold(db)) return [];
     const asked = [];
     const rows = db.prepare("SELECT id, ref FROM tasks WHERE status = 'working' AND COALESCE(paused_at, 0) = 0 AND COALESCE(test, 0) = 0 AND deleted_at IS NULL AND ref NOT LIKE 'RUN-%'").all();
     for (const { id, ref } of rows) {
       const t = getTaskById(db, id);
-      if (!estimates.wantsEstimate(t) || activeRun(id) || t.start_pending || t.turn_pending) continue;
+      if (t.global_held_since || !estimates.wantsEstimate(t) || activeRun(id) || t.start_pending || t.turn_pending) continue;
       if (db.prepare('SELECT 1 FROM queued WHERE task_id = ?').get(id)) continue;
       if (!(await workerGoing(id))) continue;
       asked.push(ref);
@@ -4286,6 +4287,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       status: t.status,
       status_label: t.global_held_since && t.status === 'working' ? 'On hold' : STATUS_LABELS[t.status],
       on_hold: !!t.global_held_since,
+      ...(heldStep(t, now()) ? { held_step: heldStep(t, now()) } : {}),
       summary: t.summary,
       needs: t.needs,
       options: taskOptions(t),
@@ -4943,5 +4945,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return out.ref;
   }
 
-  return { updating, updateLine, startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, setStrong, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, wordsComing, wordsLost, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, faultLine, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { updating, updateLine, startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold, holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, setStrong, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, wordsComing, wordsLost, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, faultLine, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

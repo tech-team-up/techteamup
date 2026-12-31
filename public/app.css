@@ -467,7 +467,8 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 .row-title { font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .row-line { color: var(--ink-2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .row-line.now { color: var(--cyan-ink); }
-.row-line.needs { color: var(--amber-ink); }
+.row-line:is(.needs, .held-step) { color: var(--amber-ink); }
+.card .held-step { margin-bottom: 8px; }
 /* Waiting in line for a run slot: quieter than work going now, with its place as a number. */
 .row.is-queued { background: var(--sunken); }
 .row.is-queued .row-title { color: var(--ink-2); font-weight: 500; }
@@ -3666,6 +3667,7 @@ a.mi-said:focus-visible::after { outline: 2px solid var(--primary-ink); outline-
 .st.on:has(li.now .st-go):not(:has(li.now .set-field)) .st-next { background: transparent; color: var(--ink); border-color: var(--line-strong); }
 .st-go { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; } .st-go small { font-size: 14px; color: var(--muted); }
 @media (scripting: enabled) { .st:not(.on) .st-list > li:not(:first-child), .st:not(.on) .st-end { display: none; } }
+.cx-new { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; } .cx-new label { font-weight: 600; } .cx-new > div { display: flex; gap: 8px; max-width: 520px; } .cx-new input { flex: 1; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font: inherit; } @media (min-width: 761px) { .cx-off { max-width: 360px; } } .cx-off p { margin: 0 0 12px; } .cx-itself { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; } .cx-itself p { margin: 0; flex: 1 1 240px; }
 .cx-more { gap: 4px; align-items: flex-start; } .cx-more > details { width: 100%; } .cx-more form { margin: 0; } .cx-more .cx-form { margin-top: 8px; display: flex; flex-direction: column; } .cx-waiting p { margin: 0; } .cx-waiting .btn { align-self: flex-start; }
 .widepage > .cx + .cx { margin-top: 16px; } .cx > p { margin: 0; }
 @media (max-width: 699px) {

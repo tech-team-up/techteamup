@@ -43,24 +43,27 @@ const shortly = (said) => said.replace(/^Connected\. (?=\S)/, '');
 const ON = '<span class="pill h-ok"><i></i>Connected</span>';
 
 // The company's connections, for an owner. systems: null where the install has none to offer.
-export function connectionsList({ systems = null, others = [], error = '' }) {
-  if (!systems && !others.length) return '';
+// sites: websites the assistant's browser is signed in to. null where it has no browser.
+const siteRows = (sites, me = null) => sites.map((c) => row({ id: `site-${c.id}`, key: 'web', name: c.name, about: c.site, state: ON, who: whoList(c.uses, me), acts: me == null ? `<button type="button" class="btn secondary" popovertarget="off-${c.id}" aria-label="Disconnect ${esc(c.name)}">Disconnect</button><div class="tm-pop cx-off" id="off-${c.id}" popover><h2>Disconnect ${esc(c.name)}?</h2><p>The assistant’s browser will be signed out of ${esc(c.site)}.</p><form method="post" action="/admin/sites/remove"><input type="hidden" name="id" value="${c.id}"><div class="set-acts"><button class="btn secondary danger" data-wait="Disconnecting…">Disconnect</button><button type="button" class="btn secondary" popovertarget="off-${c.id}">Keep it</button></div></form></div>` : '' })).join('');
+const addSite = '<form method="post" action="/connections/new" class="cx-new"><label for="cx-new">Connect a website or app</label><div><input id="cx-new" name="name" required maxlength="80" placeholder="Its name, like Trello" autocomplete="off"><button class="btn primary">Connect</button></div></form>';
+export function connectionsList({ systems = null, others = [], sites = null, error = '' }) {
+  if (!systems && !others.length && !sites) return '';
   const sys = (systems || []).map((x) => row({
     id: `s-${x.svc}`, key: x.svc, name: x.name, off: !x.on, about: x.on && x.said ? shortly(x.said) : x.looks, state: x.on ? ON : '',
     who: x.on ? whoList(x.uses) : x.asked ? `<div class="cx-who">${PEOPLE}<span><b>Waiting for ${esc(x.asked)}</b><small>to add the login</small></span></div>` : '',
     acts: x.on || x.asked ? `<a class="btn secondary" href="/admin/systems/${x.svc}" aria-label="Change ${esc(x.name)}">Change</a>` : `<form method="post" action="/admin/systems/${x.svc}/start"><button class="btn primary" aria-label="Connect ${esc(x.name)}">Connect</button></form>`,
   })).join('');
   const rest = others.map((c) => row({ key: c.name, name: c.title, about: c.looks, who: whoList(c.uses), acts: c.can ? `<a class="btn secondary" href="/admin/connections/use/${encodeURIComponent(c.name)}" aria-label="Change who can use ${esc(c.title)}">Change</a>` : '' })).join('');
-  return `<h2 class="sec-h cx-h">What the assistant can use</h2><section class="set-card cx">${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}<ul class="cx-list">${sys}${rest}</ul></section>`;
+  return `<h2 class="sec-h cx-h">What the assistant can use</h2><section class="set-card cx">${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}${sites ? addSite : ''}<ul class="cx-list">${siteRows(sites || [])}${sys}${rest}</ul></section>`;
 }
 
 // The same list as one person who isn't an owner sees it: what works for them, and where. Anything else is said to
 // be off for them in the same words whether an owner has it or nobody has, so it tells them nothing about others.
-export function myConnections({ mine, rest, owners, me, error = '' }) {
+export function myConnections({ mine, rest, owners, me, sites = null, error = '' }) {
   return `<div class="widepage"><h1 class="headline">Connections</h1>${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ''}
-  ${mine.length ? `<section class="set-card cx"><h2 class="sec-h">You can use these</h2><ul class="cx-list">${mine.map((c) => row({ key: c.key, name: c.name, about: c.looks, who: whoList(c.uses, me) })).join('')}</ul></section>` : ''}
+  ${sites ? `<section class="set-card cx">${addSite}</section>` : ''}${mine.length || sites?.length ? `<section class="set-card cx"><h2 class="sec-h">You can use these</h2><ul class="cx-list">${siteRows(sites || [], me)}${mine.map((c) => row({ key: c.key, name: c.name, about: c.looks, who: whoList(c.uses, me) })).join('')}</ul></section>` : ''}
   ${rest.length ? `<section class="set-card cx"><h2 class="sec-h">Not set up for you</h2><ul class="cx-list">${rest.map((c) => row({ key: c.key, name: c.name, about: c.looks, off: true })).join('')}</ul><p>${esc(words(owners, 4))} can turn ${rest.length > 1 ? 'these' : 'it'} on for you.</p></section>` : ''}
-  ${mine.length || rest.length || error ? '' : '<p class="empty">Nothing is connected yet.</p>'}</div>`;
+  ${mine.length || rest.length || sites || error ? '' : '<p class="empty">Nothing is connected yet.</p>'}</div>`;
 }
 
 const whoNames = (people) => (people.length ? words(people.map((p) => p.name)) : 'Nobody is in it yet');
@@ -163,8 +166,9 @@ const fieldTyped = (s, body) => s.steps.some((x) => (x.f || []).some((f) => f.f 
 export function fillsNotes({ people, signers }) {
   const all = whoNames(people);
   const runs = signers.filter((p) => p.runs);
-  return `<ul class="cx-notes"><li>${people.length > 1 ? `${esc(all)} share this browser. Once it’s signed in to a website, work for any of them can read what’s there.` : `Only work for ${esc(all)} uses this browser now. Anyone who joins later can have it read what it’s signed in to.`}</li>
-  <li>${esc(whoNames(signers))} can sign it in and use every login in the vault. So can anyone you let approve “Sending on a website” later.${runs.length ? ` ${esc(words(runs.map((p) => p.name)))} ${runs.length > 1 ? 'are the support logins' : 'is the support login'} of the people who look after this server for you.` : ''}</li>
+  return `<ul class="cx-notes"><li>When work needs a website, the assistant signs its browser in by itself with a login from this vault. It never sees the password or the code. You can switch this off once it’s connected.</li>
+  <li>${people.length > 1 ? `${esc(all)} share this browser. Work for any of them can have it sign in with these logins and read what’s there.` : `Only work for ${esc(all)} uses this browser now. Anyone who joins later can have it sign in with these logins and read what’s there.`}</li>
+  <li>${esc(whoNames(signers))} can also sign it in by hand, and use every login in the vault. So can anyone you let approve “Sending on a website” later.${runs.length ? ` ${esc(words(runs.map((p) => p.name)))} ${runs.length > 1 ? 'are the support logins' : 'is the support login'} of the people who look after this server for you.` : ''}</li>
   <li>Use a separate vault, holding only logins that everyone named here may use. Leave out banking, payroll and HR, TechTeamUp, and the mailbox of anyone who approves things here.</li></ul>`;
 }
 // The same, for somebody's own browser: nobody else is in it, so there is nobody to name.
@@ -178,6 +182,7 @@ export function fillsPage({ svc, s, known, browsers, signers, body, error }) {
     const pick = `<input type="hidden" name="browser" value="${esc(b.value)}">`;
     const mine = body?.browser === b.value;
     return `<section class="set-card cx-form" id="b-${esc(b.value)}"><h3 class="sec-h">${browsers.length > 1 ? `${esc(b.label)}` : 'The assistant’s browser'}${b.on ? ON : ''}</h3>${b.on && b.said ? `<p>${esc(shortly(b.said))}</p>` : ''}${fillsNotes({ people: b.people, signers })}
+    ${b.on ? `<form method="post" action="${url}/itself" class="cx-itself">${pick}<input type="hidden" name="on" value="${b.itself ? '' : '1'}"><p>${b.itself ? 'It signs in by itself when work needs a website.' : 'It waits for a person to sign in each time.'}</p><button class="btn secondary">${b.itself ? 'Switch this off' : 'Let it sign in by itself'}</button></form>` : ''}
     ${b.on ? `<form method="post" action="${url}/check">${pick}<button class="btn secondary" data-wait="Testing…">Test it now</button></form>` : ''}
     <details class="svc-edit"${mine && error ? ' open' : !b.on && browsers.length === 1 ? ' open' : ''}><summary>${b.on ? 'Change the token' : 'Set it up'}</summary><form method="post" action="${url}/set" class="cx-form" autocomplete="off">${pick}${steps(`${svc}-${b.value}`, s, {})}<div class="set-acts"><button class="btn primary" data-wait="Testing it with ${esc(s.name)}…">Test and connect</button><span class="set-note">It’s kept only if it works.</span></div></form></details>
     ${b.on ? `<details class="svc-off"><summary class="btn link danger">Disconnect</summary><form method="post" action="${url}/remove">${pick}<span class="set-note">The button goes and the token is deleted from this server. Websites already signed in stay signed in.</span><button class="btn secondary danger">Disconnect ${esc(s.name)}</button></form></details>` : ''}</section>`;

@@ -169,7 +169,7 @@ test('staff aren’t told what owners have, and can’t reach a card on work the
   for (const act of ['login', 'disconnect', 'who']) assert.match((await tool(ids.kate, theirs, 'connection_request', { system: 'xero', do: act })).text, /Only a company owner/);
   assert.match((await tool(ids.kate, theirs, 'connection_request', { system: 'xero' })).d.asking, /^Connect Xero$/);
   for (const act of ['step', 'cancel']) assert.equal((await kate.post(`/connect/card/${open.d.id}/${act}`, '{}')).s, 404);
-  assert.match((await tool(ids.kate, theirs, 'connection_request', { system: 'sage' })).text, /isn’t one that connects this way/);
+  assert.match((await tool(ids.kate, theirs, 'connection_request', { system: 'sage' })).text, /can’t be connected this way here/);
 });
 
 test('Not now puts it away, and the list in settings starts it on a task', async (t) => {
@@ -243,7 +243,7 @@ test('1Password is for the browser that does this task’s work, so nobody is as
   const h = card((await nina.get(`/t/${ref}`)).t);
   assert.match(h, /name="browser" value="main"/);
   assert.doesNotMatch(h, /name="place"|Somebody else has this login/);
-  assert.equal(h.match(/can sign it in and use every login in the vault/g).length, 2, 'said before they start and above the button');
+  assert.equal(h.match(/use every login in the vault/g).length, 2, 'said before they start and above the button');
   assert.match((await nina.post('/admin/systems/onepassword/set', { browser: 'main', token: 'ops_the-token' })).d.html, /1Password is connected/);
   assert.deepEqual(cmd.on(), ['onepassword']);
   assert.match((await notes(ref))[0], /isn’t a tool of yours/);

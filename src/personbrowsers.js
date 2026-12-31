@@ -57,24 +57,15 @@ export function othersRead(db, work, who) {
   return at != null && readers(db, who, at).some((u) => u !== who);
 }
 
-// The sites the company's own browser was signed in to by a person, so work on one of them uses that login.
-const SITES = 'company_browser_sites';
-const sitesAt = (k) => (k === COMPANY ? SITES : `browser_sites:${k}`);
-export const companySites = (db) => sitesOf(db, COMPANY);
-// The same for anybody's: what their page lists. A site may have signed it out since.
+// The sites a browser is signed in to: the one list of them (sites.js), by the name each site goes by.
 export const sitesOf = (db, k) => {
   try {
-    const l = JSON.parse(getMeta(db, sitesAt(k)) || '[]');
-    return Array.isArray(l) ? l.filter((s) => typeof s === 'string') : [];
+    return db.prepare('SELECT site FROM connected_sites WHERE browser = ?').all(k).map((r) => r.site);
   } catch {
-    return [];
+    return []; // no such list on this install
   }
 };
-export const companySignedIn = (db, url) => signedInTo(db, COMPANY, url);
-export function signedInTo(db, k, url) {
-  const host = siteOf(url)?.replace(/^www\./, '');
-  if (host) setMeta(db, sitesAt(k), JSON.stringify([...new Set([...sitesOf(db, k), host])].slice(-200)));
-}
+export const companySites = (db) => sitesOf(db, COMPANY);
 // Who may use the company's logins: an owner's choice of people, or everyone who has the browser (null).
 const PEOPLE = 'company_browser_people';
 export function companyPeople(db) {
@@ -86,7 +77,6 @@ export function companyPeople(db) {
   }
 }
 export const setCompanyPeople = (db, ids) => setMeta(db, PEOPLE, JSON.stringify(ids == null ? null : [...new Set(ids.map(Number))]));
-export const forgetCompanySite = (db, site) => setMeta(db, SITES, JSON.stringify(companySites(db).filter((s) => s !== site)));
 
 const NOT_KNOWN = 'TechTeamUp can’t tell whose work this is, so no browser was opened. Nothing was done.';
 const SHARED = 'Other people can read this work, so nobody’s own logins are opened in it. Nothing was done. Read public pages with web_extract. If a login is needed, offer to do that part in a private task for the person who asked.';
@@ -96,7 +86,11 @@ export function personLeaves(db, id) {
   if (!getMeta(db, USED)) return null;
   const k = keyOfPerson(id);
   setMeta(db, GOING, JSON.stringify([...new Set([...going(db), k])]));
-  setMeta(db, sitesAt(k), '[]');
+  try {
+    db.prepare('DELETE FROM connected_sites WHERE browser = ?').run(k);
+  } catch {
+    // no such list on this install
+  }
   const who = companyPeople(db);
   if (who) setCompanyPeople(db, who.filter((x) => x !== Number(id)));
   return k;
