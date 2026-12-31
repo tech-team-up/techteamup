@@ -144,7 +144,7 @@ export function words(names, most = 6) {
 
 // --- The assistant's other connections (its MCP servers) ---------------------------------------------------
 // The names a managed install gives them, as a person would say them. Two parts of one thing are one line.
-const KNOWN = { web: ['The web', 'Searches the web and reads public pages.'], 'web-browser': ['Its own browser', 'Opens websites, and reads the ones you’ve signed it in to.'], 'web-held': ['Sending from its browser', 'Fills in and sends forms on websites, once somebody says yes.'] };
+const KNOWN = { web: ['The web', 'Searches the web and reads public pages.'], 'web-browser': ['The assistant’s browser', 'Opens websites, and reads the ones you’ve signed it in to.'], 'web-held': ['Sending from its browser', 'Fills in and sends forms on websites, once somebody says yes.'] };
 const PAIRS = { 'web-browser': 'web-held' };
 const plain = (n) => n.replace(/[-_.]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
 // except: the company's own systems, which have lines of their own.

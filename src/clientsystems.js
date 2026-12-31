@@ -75,7 +75,7 @@ export const SYSTEMS = {
   },
   onepassword: {
     name: '1Password', fills: true, key: /^op_/i, who: 'An owner or administrator of your 1Password',
-    looks: 'Fills in a saved username, password or code when someone signs the assistant’s browser in. The assistant never sees the password or code.',
+    looks: 'Lets the assistant sign in to websites with logins you’ve saved. It never sees the password or code.',
     steps: [
       { t: 'Sign in to 1Password on its website, where you normally do. Make a new vault for this browser alone. Copy in only the logins it may use, each with its website saved.' },
       { t: 'Open Developer, then Directory. Choose Other, then Create a Service Account.' },
@@ -188,7 +188,7 @@ export const asksOpen = (db, uid = null) => db.prepare('SELECT * FROM system_ask
 const closeAsks = (db, where, ...a) => db.prepare(`UPDATE system_asks SET closed_at = ? WHERE closed_at IS NULL AND ${where}`).run(Date.now(), ...a);
 
 // owner(req): the signed-in device's session when this is a company owner on it, else null.
-export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, second, sameSite, record, nameOf, agentName, listed, tell, show, showOwn, cards = null, startCard = null, settled = null, asked = null, seesTask = () => false, signers = () => [] }) {
+export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, second, sameSite, record, nameOf, agentName, listed, tell, show, showOwn, cards = null, startCard = null, settled = null, asked = null, seesTask = () => false, signers = () => [], sites = null }) {
   setupSystems(db);
   const form = express.urlencoded({ extended: false, limit: '32kb' });
   const choiceOf = (b) => [].concat(b?.place ?? []).map(String);
@@ -227,7 +227,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       error ||= e.message;
     }
     const on = has?.on[svc] || [];
-    if (SYSTEMS[svc].fills) return show(res.status(status).set('Cache-Control', 'no-store'), fillsPage({ svc, s: SYSTEMS[svc], known: !!has, signers: signers(), browsers: browsersFor(db, systems.agents).map((b) => ({ ...b, on: on.includes(b.value), said: saidOf(db, `${svc}:${b.value}`) })), body, error }));
+    if (SYSTEMS[svc].fills) return show(res.status(status).set('Cache-Control', 'no-store'), fillsPage({ svc, s: SYSTEMS[svc], known: !!has, signers: signers(), browsers: browsersFor(db, systems.agents).map((b) => ({ ...b, on: on.includes(b.value), said: saidOf(db, `${svc}:${b.value}`), itself: sites ? sites.signsItself(b.value) : false })), body, error }));
     show(res.status(status).set('Cache-Control', 'no-store'), connectPage({ svc, s: SYSTEMS[svc], known: !!has, on: on.length > 0, said: saidOf(db, svc), uses: whoUses(db, svc, on), choices: choicesFor(db, systems.agents), chosen: body ? choiceOf(body) : cardOf(req, svc)?.place.length ? cardOf(req, svc).place : chosenNow(db, svc, on), card: cardOf(req, svc), body, error, certificate, people: others(req), asked: asksOpen(db).filter((a) => a.svc === svc).map((a) => ({ id: a.id, name: nameOf(a.to_user) })) }));
   }
 
@@ -320,7 +320,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       else db.prepare('DELETE FROM system_accounts WHERE svc = ?').run(`${svc}:${b.value}`);
       lines(b.value, act === 'set' ? 'saved logins connected' : 'saved logins disconnected');
       settled?.(svc, act === 'set' ? 'connected' : 'disconnected', by, null, b.value);
-      return act === 'set' ? `${s.name} is connected. You’ll see its button when you sign the assistant’s browser in to a website.` : r.message || 'Disconnected.';
+      return act === 'set' ? `${s.name} is connected. The assistant signs in with it by itself when work needs a website.` : r.message || 'Disconnected.';
     });
   }
   const back = (res, svc, message) => {
@@ -371,6 +371,13 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
     const lines = (agent, event, more = {}) => record({ event, system: s.name, agent, agent_name: agentName(agent) || agent, by, name: nameOf(by), ...more });
     try {
       if (s.fills) {
+        if (act === 'itself' && sites) {
+          const b = browsersFor(db, systems.agents).find((x) => x.value === String(req.body?.browser));
+          if (!b) throw bad('Choose whose browser it’s for.');
+          sites.setSignsItself(b.value, req.body?.on === '1');
+          lines(b.value, 'signs itself in set', { why: req.body?.on === '1' ? 'on' : 'off' });
+          return back(res, svc, req.body?.on === '1' ? 'It signs in by itself now.' : 'It waits for a person to sign in now.');
+        }
         if (!['set', 'check', 'remove'].includes(act)) return refuse(req, res, 'Not found.', 404);
         return back(res, svc, await fillsAct(svc, act, req.body, lines, by));
       }

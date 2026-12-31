@@ -21,7 +21,7 @@ import { quiet, setup } from './helpers.js';
 const PW = 'correct horse battery staple';
 const MCP = 'mcp-key-for-tests';
 // Every tool that depends on set-up. One that starts to depend on it goes in src/toolneeds.js and here.
-const DEPENDS = ['action_request', 'browser_sign_in', 'key_request', 'keys_list', 'task_repeat', 'whatsapp_read', 'worker_attach'];
+const DEPENDS = ['action_request', 'browser_sign_in', 'connection_request', 'connections', 'key_request', 'keys_list', 'task_repeat', 'whatsapp_read', 'worker_attach'];
 // Those still worth calling without it: the call goes ahead, and the description says what is missing.
 const STILL_WORKS = ['worker_attach'];
 
@@ -60,6 +60,8 @@ async function install(t, { full = false, deliver = full, deliverTo = [] } = {})
 const argsFor = (ref) => ({
   action_request: { ref },
   browser_sign_in: { ref, url: 'https://shop.example/', why: 'To read the orders' },
+  connection_request: { ref, system: 'Shop', url: 'https://shop.example/' },
+  connections: {},
   key_request: { ref, name: 'DEMO_TOKEN', label: 'Demo' },
   keys_list: {},
   task_repeat: { ref },

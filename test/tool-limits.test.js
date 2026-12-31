@@ -73,6 +73,8 @@ const EXAMPLES = {
   key_request: (x) => [{ ref: x.ref, name: 'DEMO_TOKEN', label: 'Demo token', why: 'To read the stock', steps: [{ text: 'Open Settings', link: 'https://demo.example/settings' }] }],
   keys_list: () => [{}],
   action_request: (x) => [{ ref: x.ref, system: 'Books', action: 'pay', details: { invoice: 'INV-1', amount: 5 } }],
+  connection_request: (x) => [{ ref: x.ref, system: 'Trello', url: 'https://trello.com/login', why: 'To read the board', login: 'Trello', workspaces: [] }],
+  connections: () => [{}],
   browser_sign_in: (x) => [{ ref: x.ref, url: 'https://shop.example/', why: 'To read the orders' }],
   urgent_ask: (x) => [{ ref: x.ref, kind: 'code', question: 'Bank code sent to your phone', from: 'Inbox routine', wait_seconds: 0 }, { ref: x.ref, kind: 'confirm', question: 'Approve it', options: ['Done', 'Not now'], wait_seconds: 0 }],
   urgent_wait: () => [{ id: 1, wait_seconds: 0 }],
@@ -96,7 +98,7 @@ const EXAMPLES = {
 };
 // Fields that name something already there, or hold a date or a setting. They may be left out of the
 // examples: what is sent is looked up or read, so there is no length to say.
-const LOOKED_UP = new Set(['ref', 'ask', 'merge_into', 'task_ref', 'brand', 'task', 'owner', 'worker', 'task_type', 'goal', 'since', 'until', 'time', 'date', 'due_on', 'ends_on', 'as_of', 'days', 'check_at', 'review_at', 'waiting_since', 'part_of', 'sub_process', 'routine', 'process', 'team', 'function', 'progress', 'add_watchers', 'remove_watchers', 'watchers', 'recommended', 'baseline', 'target', 'current', 'icon', 'colour', 'left_for_owner', 'browser', 'remove_tags']);
+const LOOKED_UP = new Set(['ref', 'ask', 'merge_into', 'task_ref', 'brand', 'task', 'owner', 'worker', 'task_type', 'goal', 'since', 'until', 'time', 'date', 'due_on', 'ends_on', 'as_of', 'days', 'check_at', 'review_at', 'waiting_since', 'part_of', 'sub_process', 'routine', 'process', 'team', 'function', 'progress', 'add_watchers', 'remove_watchers', 'watchers', 'recommended', 'baseline', 'target', 'current', 'icon', 'colour', 'left_for_owner', 'browser', 'remove_tags', 'check']);
 
 // An install with everything a tool can need. staff: people in teams, where the skill tools are.
 async function install(t, { staff = false } = {}) {

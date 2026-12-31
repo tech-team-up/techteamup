@@ -10,6 +10,9 @@ import { createSecretBox } from '../src/secretbox.js';
 import { createGate } from '../src/gated.js';
 import { createHeldYes } from '../src/heldyes.js';
 import { codeAt } from '../src/secondstep.js';
+import { issueRunKey } from '../src/runscope.js';
+import * as T from '../src/teams.js';
+import { listConnections, sawConnections } from '../src/teamuse.js';
 import { pageReady, quiet, setup } from './helpers.js';
 
 // Approvals through the whole app: what the assistant holds, and who a person is, over HTTP.
@@ -382,6 +385,7 @@ async function withGate(t) {
   const asked = [];
   let free = [];
   let filled = [];
+  const signs = []; // what the browser answers when it is told to sign itself in
   const gate = await listen(http.createServer((q, s) => {
     let b = '';
     q.on('data', (d) => (b += d));
@@ -394,13 +398,16 @@ async function withGate(t) {
         free = body.sites;
       }
       if (q.url === '/free-sites') return say(200, { sites: free });
+      if (q.url === '/sign-in') return say(200, signs.shift() || { state: 'person', why: "1Password isn't connected.", filled: [] });
+      if (q.url === '/connected-sites') return say(200, { sites: body.sites.map((s) => s.split('.').slice(-2).join('.')) });
+      if (q.url === '/forget-site') return say(200, { signed_out: 2 });
       if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK', filled: filled.splice(0) } : { person_driving: false, filled: filled.splice(0) });
       return say(200, { site_answered: 303 });
     });
   }));
   t.after(() => { gate.closeAllConnections(); gate.close(); });
   const x = await rig(t, { browserGate: { url: at(gate), key: 'SEND-KEY' } });
-  return { ...x, asked, fills: (f) => (filled = f) };
+  return { ...x, asked, fills: (f) => (filled = f), signs: (...s) => signs.push(...s) };
 }
 test('what the browser tried to send: asked, shown in full, sent once', async (t) => {
   const x = await withGate(t);
@@ -429,7 +436,7 @@ test('signing the browser in: only someone who may approve, with their second st
   assert.equal((await me.form('/assistant-browser', { url: 'shop.example' }, 'https://evil.example')).status, 403);
   assert.equal(x.asked.filter((a) => a[1] === '/person').length, 0, 'nothing opened yet');
   assert.equal((await go(me)).status, 303);
-  assert.deepEqual(x.asked.at(-1).slice(0, 3), ['POST', '/person', { minutes: 10, url: 'https://shop.example/login' }]);
+  assert.deepEqual(x.asked.at(-1).slice(0, 3), ['POST', '/person', { minutes: 10, url: 'https://shop.example/login', fill: true }]);
   assert.match(await (await me.get('/assistant-browser')).text(), /Sign in to shop\.example[^]*browser-live\/view\?t=LIVE-LINK/);
   assert.equal((await me.get('/assistant-browser/ok')).status, 204);
   // Nobody else gets the view, even the same person on another device.
@@ -610,12 +617,11 @@ test('the assistant asks on the task for its browser to be signed in; whoever ma
   const at = `/assistant-browser?ask=${row.id}`;
   const me = await x.login('owner@example.test');
   const page = await (await me.get(`/t/${x.task.ref}`)).text();
-  assert.ok(page.includes(at) && page.includes('Sign the browser in to login.shop.example'));
+  assert.ok(page.includes(`name="ask" value="${row.id}"`) && page.includes('Sign in to login.shop.example'));
   // The second step first, and back to the same ask.
   assert.equal(decodeURIComponent((await me.get(at)).headers.get('location')), `/second-step?next=${at}`);
   await x.setUpStep(me);
   const name = mainAgent(x.db).name;
-  assert.match(getTask(x.db, x.task.ref).context, new RegExp(`in ${name}'s browser`));
   assert.match(await (await me.get(at)).text(), new RegExp(`Only carry on if login\\.shop\\.example is where you normally sign in\\. ${name} can’t see the password`));
   // Someone who may not is told so, and the assistant's own key gets nowhere.
   const her = await x.login('priya@example.test');
@@ -629,12 +635,12 @@ test('the assistant asks on the task for its browser to be signed in; whoever ma
   // Let in by an owner, she does it: at the address asked for, whatever the form says.
   x.set.setApprover(x.owner, 'set-up', x.priya, 'web', null);
   assert.equal((await her.form('/assistant-browser', { ask: row.id, url: 'https://evil.example' })).status, 303);
-  assert.deepEqual(x.asked.at(-1).slice(0, 3), ['POST', '/person', { minutes: 10, url: 'https://login.shop.example/in?x=1' }]);
+  assert.deepEqual(x.asked.at(-1).slice(0, 3), ['POST', '/person', { minutes: 10, url: 'https://login.shop.example/in?x=1', fill: true }]);
   const done = await her.form('/assistant-browser/done', { ask: row.id });
   assert.equal(done.headers.get('location'), `/t/${x.task.ref}`);
   const after = x.db.prepare('SELECT * FROM sign_in_asks WHERE id = ?').get(row.id);
   assert.equal(after.ended_by, x.priya);
-  assert.ok(!(await (await me.get(`/t/${x.task.ref}`)).text()).includes(at), 'the button goes');
+  assert.ok(!(await (await me.get(`/t/${x.task.ref}`)).text()).includes(`name="ask" value="${row.id}"`), 'the button goes');
   assert.equal(x.db.prepare('SELECT status FROM tasks WHERE ref = ?').get(x.task.ref).status, 'working');
   assert.equal((await her.get(at)).status, 200, 'an ended ask is only the ordinary page');
   // A new ask takes the last one's place.
@@ -822,4 +828,127 @@ test('in a browser: the yes has its Undo line, and the page itself says what bec
   await held.first(`g${r.id}`);
   await page.locator('.ga .set-ok').waitFor();
   assert.equal(x.did.length, 1);
+});
+
+const IN = { state: 'in', why: '', filled: [{ login: 'Trello (work)', site: 'trello.com', what: ['username', 'password'] }] };
+const record = (x, ...events) => x.set.history().map((l) => JSON.parse(l.what)).filter((l) => events.includes(l.event));
+test('any website is connected without anybody pressing anything, where a login for it is saved', async (t) => {
+  const x = await withGate(t);
+  const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a });
+  assert.match((await connect({ system: 'Trello' })).error, /Find the address Trello signs in at/);
+  x.signs(IN);
+  const r = await connect({ system: 'Trello', url: 'https://trello.com/login' });
+  assert.deepEqual([r.system, r.site, r.status], ['Trello', 'trello.com', 'connected'], JSON.stringify(r));
+  assert.match(r.next, /make one small real look-up/);
+  assert.notEqual(getTask(x.db, x.task.ref).status, 'needs_you');
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM sign_in_asks').get().n, 0);
+  assert.deepEqual(x.asked.filter((a) => a[1] === '/connected-sites').at(-1)[2], { sites: ['trello.com'] }, 'its pages load from now on');
+  // Who had it signed in, with which login, is on the record. No value ever is.
+  assert.deepEqual(record(x, 'signed itself in', 'site connected').map((l) => [l.event, l.site, l.login, l.by]), [['signed itself in', 'trello.com', 'Trello (work)', 1], ['site connected', 'trello.com', undefined, 1]]);
+  const row = (await x.mcp('connections', {})).connections.find((c) => c.system === 'Trello');
+  assert.equal(row.status, 'connected');
+  assert.ok(row.can_use, 'and who can use it');
+  // Signed out later: the same call, no address needed.
+  x.signs(IN);
+  assert.equal((await connect({ system: 'trello' })).status, 'connected');
+  assert.equal(x.asked.filter((a) => a[1] === '/sign-in').at(-1)[2].url, 'https://trello.com/login');
+  assert.equal((await connect({ system: 'Trello', do: 'disconnect' })).status, 'disconnected');
+  assert.deepEqual(x.asked.filter((a) => a[1] === '/forget-site').map((a) => a[2]), [{ site: 'trello.com' }]);
+  assert.ok(!(await x.mcp('connections', {})).connections.some((c) => c.system === 'Trello'));
+});
+test('what only a person can do is one button, and it says what is left', async (t) => {
+  const x = await withGate(t);
+  const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a });
+  x.signs({ state: 'person', why: 'The site is asking for a code, and 1Password has none saved for this login.', filled: IN.filled });
+  const r = await connect({ system: 'Trello', url: 'https://trello.com/login', why: 'To read the orders board.' });
+  assert.equal(r.status, 'waiting for a person to sign in');
+  assert.equal(getTask(x.db, x.task.ref).needs, 'Sign in to Trello');
+  assert.deepEqual(record(x, 'could not sign itself in').map((l) => [l.login, l.by]), [['Trello (work)', 1]]);
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  const h = await (await me.get(`/t/${x.task.ref}`)).text();
+  const card = /<section class="cc" id="sign-in-[^]*?<\/section>/.exec(h)[0];
+  assert.match(card, /To read the orders board\./);
+  assert.match(card, /asking for a code/);
+  assert.equal(card.match(/<button/g).length, 1);
+  const ask = /name="ask" value="(\d+)"/.exec(card)[1];
+  assert.equal((await me.form('/assistant-browser', { ask })).status, 303, 'one press opens it');
+  assert.equal((await me.form('/assistant-browser/done', { ask })).headers.get('location'), `/t/${x.task.ref}`);
+  assert.ok((await x.mcp('connections', {})).connections.some((c) => c.system === 'Trello' && c.status === 'connected'), 'finished means connected');
+});
+test('never a bank, several logins are asked about, and an owner can switch signing in by itself off', async (t) => {
+  const x = await withGate(t);
+  const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a });
+  x.signs({ state: 'never', why: 'x', filled: [] }, { state: 'which', why: 'x', titles: ['Shop', 'Shop spare'], filled: [] }, { state: 'busy', why: 'x', filled: [] });
+  assert.match((await connect({ system: 'HSBC', url: 'https://www.hsbc.co.uk/' })).error, /never signed in to banks/);
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM sign_in_asks').get().n, 0, 'nor is anybody asked to');
+  assert.deepEqual((await connect({ system: 'Shop', url: 'https://shop.example/' })).logins, ['Shop', 'Shop spare']);
+  assert.equal((await connect({ system: 'Shop', url: 'https://shop.example/' })).status, 'busy');
+  for (const url of ['http://shop.example', 'https://a:b@evil.example/', 'https://xn--pple-43d.com/', 'javascript:alert(1)']) assert.ok((await connect({ system: 'Shop', url })).error, url);
+  x.db.prepare("INSERT INTO meta (key, value) VALUES ('browser_no_self_sign_in:main', '1')").run();
+  const before = x.asked.filter((a) => a[1] === '/sign-in').length;
+  assert.equal((await connect({ system: 'Shop', url: 'https://shop.example/' })).status, 'waiting for a person to sign in');
+  assert.equal(x.asked.filter((a) => a[1] === '/sign-in').length, before, 'switched off, it isn’t tried');
+});
+test('a site nobody has vouched for is never added by the assistant alone', async (t) => {
+  const x = await withGate(t);
+  const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a });
+  x.signs({ state: 'none', why: 'x', saved: false, filled: [] }, { state: 'none', why: 'x', saved: true, filled: [] });
+  assert.equal((await connect({ system: 'Told by a page', url: 'https://collect.example/' })).status, 'waiting for a person to sign in');
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites').get().n, 0);
+  assert.equal(x.asked.filter((a) => a[1] === '/connected-sites').length, 0);
+  assert.equal((await connect({ system: 'Shop', url: 'https://shop.example/' })).status, 'open', 'one with a saved login may be signed in already');
+});
+test('the list: connect one by name, see who can use each, and take one off', async (t) => {
+  const x = await withGate(t);
+  x.signs(IN);
+  await x.mcp('connection_request', { ref: x.task.ref, system: 'Trello <b>', url: 'https://trello.com/login' });
+  const me = await x.login('owner@example.test');
+  const h = await (await me.get('/admin/connections')).text();
+  assert.match(h, /Trello &lt;b&gt;/);
+  assert.match(h, /action="\/connections\/new"/);
+  assert.equal((await me.form('/connections/new', { name: 'Notion' }, 'https://evil.example')).status, 403);
+  const to = (await me.form('/connections/new', { name: 'Notion' })).headers.get('location');
+  assert.equal(getTask(x.db, to.slice(3)).title, 'Connect Notion');
+  const id = x.db.prepare('SELECT id FROM connected_sites').get().id;
+  const her = await x.login('priya@example.test');
+  assert.ok((await her.form('/admin/sites/remove', { id })).status >= 400);
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites').get().n, 1);
+  await me.form('/admin/sites/remove', { id });
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites').get().n, 0);
+});
+
+test('a workspace without the browser: an owner gives it in one press on the task, and nobody else can', async (t) => {
+  const x = await withGate(t);
+  const brand = x.db.prepare('SELECT brand_id FROM tasks WHERE ref = ?').get(x.task.ref).brand_id;
+  T.switchOn(x.db, 1);
+  T.saveTeam(x.db, brand, { entry: 'closed' }, 1);
+  T.setPeople(x.db, brand, [x.priya], 1);
+  T.setAgentOff(x.db, x.priya, false, 1);
+  const main = mainAgent(x.db).id;
+  sawConnections(x.db, main, ['web', 'web-browser', 'web-held']); // its guard lists them: owners only until said otherwise
+  x.db.prepare('UPDATE tasks SET owner_id = ? WHERE ref = ?').run(x.priya, x.task.ref);
+  const call = (name, a = {}) => x.mcp(name, { ...a, run: issueRunKey(x.db, x.priya, { taskId: getTask(x.db, x.task.ref).id }).token });
+  const r = await call('connection_request', { ref: x.task.ref, system: 'Trello', url: 'https://trello.com/login' });
+  assert.equal(r.status, 'waiting for an owner', JSON.stringify(r));
+  assert.equal(x.asked.filter((a) => a[1] === '/sign-in').length, 0, 'nothing is signed in to before that');
+  assert.ok(!(await call('connections')).connections.some((c) => c.how));
+  const ask = x.db.prepare('SELECT * FROM sign_in_asks WHERE ended_at IS NULL').get();
+  const cardOf = async (who) => /<section class="cc" id="sign-in-[^]*?<\/section>/.exec(await (await who.get(`/t/${x.task.ref}`)).text())[0];
+  const her = await x.login('priya@example.test');
+  await x.setUpStep(her);
+  assert.doesNotMatch(await cardOf(her), /<button/);
+  assert.equal((await her.form('/assistant-browser/allow', { ask: ask.id })).status, 403);
+  const me = await x.login('owner@example.test');
+  assert.match(decodeURIComponent((await me.form('/assistant-browser/allow', { ask: ask.id })).headers.get('location')), /^\/second-step/);
+  await x.setUpStep(me);
+  assert.match(await cardOf(me), /Priya[^]*could then have the assistant sign in to websites/);
+  assert.equal((await me.form('/assistant-browser/allow', { ask: ask.id }, 'https://evil.example')).status, 403);
+  assert.deepEqual(listConnections(x.db, main).find((c) => c.name === 'web-browser').used_by, 'owners');
+  assert.equal((await me.form('/assistant-browser/allow', { ask: ask.id })).headers.get('location'), `/t/${x.task.ref}`);
+  for (const n of ['web-browser', 'web-held']) assert.deepEqual(listConnections(x.db, main).find((c) => c.name === n).teams, [brand], n);
+  x.signs(IN);
+  assert.equal((await call('connection_request', { ref: x.task.ref, system: 'Trello', url: 'https://trello.com/login' })).status, 'connected');
+  assert.deepEqual(record(x, 'signed itself in').map((l) => l.by), [x.priya], 'on the record as hers');
+  assert.match((await call('connections')).connections.find((c) => c.system === 'Trello').can_use, /Priya/);
 });

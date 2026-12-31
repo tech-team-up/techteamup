@@ -342,7 +342,7 @@ test('the assistant’s other connections are given out the same way', async (t)
   sawConnections(db, ids.a2, ['stock-sheet', 'web-browser', 'web-held']);
   const page = list(await text(me.get('/admin/connections')));
   assert.match(page, /Stock sheet/);
-  assert.equal((page.match(/Its own browser/g) || []).length > 0 && !/Sending from its browser/.test(page), true, 'two parts of one thing are one line');
+  assert.equal((page.match(/The assistant’s browser/g) || []).length > 0 && !/Sending from its browser/.test(page), true, 'two parts of one thing are one line');
   assert.equal((await me.post('/admin/connections/use/web-browser', { place: `w${ids.sales}` })).status, 303);
   const of = (n) => listConnections(db, ids.a2).find((c) => c.name === n);
   assert.deepEqual([of('web-browser').teams, of('web-held').teams], [[ids.sales], [ids.sales]]);
@@ -389,8 +389,8 @@ test('1Password is set for one browser, never shared or listed as the assistant�
   let page = await (await me.get('/admin/systems/onepassword')).text();
   const card = page.slice(page.indexOf('id="b-a2"')).split('</section>')[0];
   const seen = card.slice(0, card.indexOf('<details')); // said without opening anything
-  assert.match(seen, /Kate[^<]* share this browser\. Once it’s signed in to a website, work for any of them can read what’s there/);
-  assert.match(seen, /can sign it in and use every login in the vault\. So can anyone you let approve “Sending on a website” later\./);
+  assert.match(seen, /Kate[^<]* share this browser\. Work for any of them can have it sign in with these logins and read what’s there/);
+  assert.match(seen, /can also sign it in by hand, and use every login in the vault\. So can anyone you let approve “Sending on a website” later\./);
   assert.doesNotMatch(seen, /Kate[^<]*can sign it in/, 'she approves nothing, so she can’t');
   assert.match(seen, /separate vault, holding only logins that everyone named here may use\. Leave out banking, payroll and HR/);
   assert.match(seen, /is the support login of the people who look after this server for you/);

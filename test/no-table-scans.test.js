@@ -27,6 +27,7 @@ import { createSkillFiles } from '../src/skillfiles.js';
 import { setupSystems } from '../src/clientsystems.js';
 import { setupWhatsApp } from '../src/whatsapp.js';
 import { setupCards } from '../src/connectcards.js';
+import { setupSites } from '../src/sites.js';
 
 const SRC = new URL('../src/', import.meta.url);
 
@@ -82,6 +83,7 @@ test('every lookup by a value on a growing table uses an index (no full scans)',
     setupSystems(db);
     setupWhatsApp(db);
     setupCards(db);
+    setupSites(db);
     createSkillFiles({ db, dir, files: null });
     const statements = literalStatements();
     assert.ok(statements.length > 100, `found only ${statements.length} statements: the source reader is broken`);
