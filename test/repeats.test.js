@@ -10,6 +10,7 @@ import { runKey } from '../src/runscope.js';
 import * as T from '../src/teams.js';
 import { appNudge } from '../src/timeline.js';
 import * as U from '../src/teamuse.js';
+import { pauseForm } from '../src/views.js';
 import { quiet, setup, tick, until } from './helpers.js';
 
 const PW = 'correct horse battery staple';
@@ -407,6 +408,56 @@ test('a job on a paused task keeps a one-off, with the reason, until the pause e
   await c.pass(HOUR + MIN);
   assert.deepEqual([c.one(x.job).status, c.one(x.job).held], ['on', 'the pause on the task']);
   assert.ok(c.one(x.job).due_at);
+});
+
+// The line under a task's title saying it is paused or on hold.
+const strip = (c, ref) => pauseForm(getTask(c.db, ref));
+
+test('all work on hold: a one-off on a task its owner let through runs on time, and one that is held says so on its card', async (t) => {
+  const c = await start(t);
+  const through = await onceIn(c, { status: 'waiting', waiting_on: 'Acme', check_at: new Date(Date.now() + 864e5).toISOString(), give_up_at: new Date(Date.now() + 1728e5).toISOString(), owner_action: 'nothing', our_action: 'nothing' });
+  const held = await onceIn(c, { status: 'waiting', waiting_on: 'Acme', check_at: new Date(Date.now() + 864e5).toISOString(), give_up_at: new Date(Date.now() + 1728e5).toISOString(), owner_action: 'nothing', our_action: 'nothing' });
+  const asks = await onceIn(c, { status: 'needs_you', needs: 'Which one?', options: ['A', 'B'] });
+  c.tasks.holdOn({ letThrough: [through.ref] });
+  const says = /The step booked for [^<]*\d\d:\d\d hasn&#39;t run, because all work is on hold/;
+  const n = c.adapter.runs.length;
+  assert.doesNotMatch(strip(c, held.ref), says, 'not before its time');
+  await c.pass(HOUR + MIN);
+  await until(() => c.adapter.runs.length > n);
+  assert.equal(c.adapter.runs.length, n + 1, 'only the one let through');
+  assert.equal(c.one(through.job).status, 'done');
+  assert.deepEqual([c.one(held.job).status, c.one(held.job).held], ['on', 'the hold on all work']);
+  for (const x of [held, asks]) {
+    assert.match(strip(c, x.ref), says, 'on its page');
+    assert.match((await c.call('task_get', { ref: x.ref })).held_step, /The step booked for .* hasn't run, because all work is on hold/);
+  }
+  assert.equal((await c.as('fin', '/')).text.match(new RegExp(says, 'g')).length, 2, 'on both cards, in the list');
+  assert.equal((await c.call('task_get', { ref: through.ref })).held_step, undefined);
+  // Let through later, it goes then, told that it is late and why.
+  c.db.prepare('UPDATE tasks SET owner_resumed_at = ? WHERE id = ?').run(Date.now(), held.id);
+  assert.doesNotMatch(strip(c, held.ref), says);
+  await c.pass(5 * MIN);
+  await until(() => c.adapter.runs.length === n + 2);
+  assert.match(c.last().input, /was held up by the hold on all work/);
+});
+
+test('a task the hold stopped part way keeps its jobs for when the hold ends, and says one is due', async (t) => {
+  const c = await start(t);
+  const x = await c.daily();
+  await c.tasks.message(x.ref, 'A long piece of work', { user: { id: c.who.fin } });
+  await until(() => /A long piece/.test(c.last().input));
+  c.db.prepare('UPDATE tasks SET owner_resumed_at = NULL WHERE id = ?').run(x.id);
+  const going = c.last();
+  c.tasks.holdOn({});
+  c.adapter.status[going.id] = { status: 'cancelled' };
+  await until(() => !c.tasks.activeRun(x.id));
+  assert.ok(getTask(c.db, x.ref).paused_at, 'the hold paused it');
+  await c.pass(HOUR);
+  assert.deepEqual([c.one(x.job).held, c.one(x.job).skipped], ['the hold on all work', ''], 'kept, not missed');
+  assert.match(strip(c, x.ref), /The step booked for [^<]* hasn&#39;t run, because all work is on hold/);
+  // Paused by its owner instead, the pause is what holds it and nothing blames the switch.
+  c.db.prepare("UPDATE tasks SET paused_note = '{}' WHERE id = ?").run(x.id);
+  assert.doesNotMatch(strip(c, x.ref), /because all work is on hold/);
 });
 
 test('a start that is refused is said on the task and tried again, never in a tight loop and never over an open question', async (t) => {

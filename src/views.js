@@ -14,6 +14,7 @@ import { grantLabel, grantValue, SCOPES } from './grants.js';
 import { KIND_LABELS, listedAt, STATUS_LABELS } from './db.js';
 import { isSnoozed, snoozeLabel, ukParts } from './snooze.js';
 import { delayChoices, holdAsked, isPaused, pauseLabel, pauseNote, ukWhen } from './pause.js';
+import { heldStep } from './workhold.js';
 import { whyLine } from './whydate.js';
 import { cronRunState } from './cronsync.js';
 import { sameCall, shownCall, shownWords } from './stepsecrets.js';
@@ -960,9 +961,14 @@ export function doneExceptLine(t) {
 // What fixes the date a task is held to or a job is booked for, in one line under it (whydate.js).
 const whyRow = (reason) => (reason ? `<span class="row-line up-why">${esc(noRefs(whyLine(reason)))}</span>` : '');
 
+// A task held with all work, and the step booked on it that should have run by now.
+const stepRow = (t) => (heldStep(t) ? `<span class="row-line held-step">${esc(heldStep(t))}</span>` : '');
+
 export function taskRow(t, { pillShown = false, now = null, selected = '', q = '', place = null } = {}) {
   if (t.global_held_since) { now = null; place = null; }
-  const line = t.global_held_since && !isPaused(t)
+  const line = heldStep(t)
+    ? stepRow(t)
+    : t.global_held_since && !isPaused(t)
     ? '<span class="row-line snoozed paused">On hold · All work is on hold</span>'
     : place
     ? `<span class="row-line queued">${esc(lineText(place))}${t.summary ? ` · ${esc(plainText(t.summary))}` : ''}</span>`
@@ -1201,14 +1207,14 @@ const snoozeForm = (t) =>
 export function pauseForm(t, nowMs = Date.now()) {
   if (!t || t.status === 'done' || t.status === 'chat') return '';
   const action = `/t/${esc(t.ref)}/pause`;
-  if (t.global_held_since && !isPaused(t)) return `<form class="pause is-paused" method="post" action="${action}" data-ref="${esc(t.ref)}"><span class="pause-l">${I.clock}<span>On hold · All work is on hold</span></span><button class="btn primary" name="pause" value="off">Resume this task</button></form>`;
+  if (t.global_held_since && !isPaused(t)) return `<form class="pause is-paused" method="post" action="${action}" data-ref="${esc(t.ref)}"><span class="pause-l">${I.clock}<span>${esc(heldStep(t, nowMs) || 'On hold · All work is on hold')}</span></span><button class="btn primary" name="pause" value="off">Resume this task</button></form>`;
   // Its hold check has put the question (carry on, keep holding, drop it): that card is the control.
   if (holdAsked(t)) return '';
   if (isPaused(t)) {
     const n = pauseNote(t);
     const was = n.report || (n.step ? `Was: ${n.step}` : '');
     const stopping = !n.stopped_at && n.active ? '<span class="pause-sub">Stopping what was running…</span>' : '';
-    return `<form class="pause is-paused" method="post" action="${action}" data-ref="${esc(t.ref)}"><span class="pause-l">${I.clock}<span>${esc(pauseLabel(t, nowMs))}${t.paused_until ? '. It carries on by itself then.' : holdAsked(t) ? '.' : `. Nothing will start until you resume it${t.hold_check_at ? `; back to you ${ukWhen(t.hold_check_at, nowMs)}` : ''}.`}</span></span>${n.fixed_by ? `<span class="pause-sub">${esc(noRefs(whyLine(n.fixed_by)))}</span>` : ''}${stopping}${was ? `<span class="pause-was" title="${esc(plainText(was))}">${esc(plainText(was).replace(/\s+/g, ' '))}</span>` : ''}<button class="btn primary" name="pause" value="off">${t.paused_until ? 'Resume now' : 'Resume'}</button></form>`;
+    return `<form class="pause is-paused" method="post" action="${action}" data-ref="${esc(t.ref)}"><span class="pause-l">${I.clock}<span>${esc(pauseLabel(t, nowMs))}${t.paused_until ? '. It carries on by itself then.' : holdAsked(t) ? '.' : `. Nothing will start until you resume it${t.hold_check_at ? `; back to you ${ukWhen(t.hold_check_at, nowMs)}` : ''}.`}</span></span>${n.fixed_by ? `<span class="pause-sub">${esc(noRefs(whyLine(n.fixed_by)))}</span>` : ''}${heldStep(t, nowMs) ? `<span class="pause-sub">${esc(heldStep(t, nowMs))}.</span>` : ''}${stopping}${was ? `<span class="pause-was" title="${esc(plainText(was))}">${esc(plainText(was).replace(/\s+/g, ' '))}</span>` : ''}<button class="btn primary" name="pause" value="off">${t.paused_until ? 'Resume now' : 'Resume'}</button></form>`;
   }
   const choices = delayChoices(nowMs).map((c) => `<button class="btn link" name="until" value="${esc(c.key)}">${esc(c.label)}</button>`).join('');
   return `<form class="pause" method="post" action="${action}" data-ref="${esc(t.ref)}"><input type="hidden" name="pause" value="on"><button class="btn link" name="until" value="">${I.clock}<span>Pause</span></button><details class="delay"><summary class="btn link"><span>Delay</span>${I.chevron}</summary><div class="delay-opts">${choices}<label class="delay-at"><span>Until</span><input type="datetime-local" name="at" aria-label="Delay until (${esc(appClock.label)} time)"></label><button class="btn secondary" name="until" value="at">Delay</button></div></details></form>`;
@@ -1230,7 +1236,7 @@ export function reviewCard(t, selected = '', q = '') {
   <a class="card-link" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
   ${cardTop(t, q)}
   <span class="card-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>
-  ${thumbStrip(stripIds(t))}
+  ${stepRow(t)}${thumbStrip(stripIds(t))}
   <span class="review-box">${I.done}<span>${esc(plainText(t.summary || t.result || 'Ready for your review'))}</span></span>
   </a>
   <div class="card-act">${cardFiles(t)}${reviewForm(t)}${snoozeForm(t)}</div>
@@ -1260,7 +1266,7 @@ export function needsCard(t, options, selected = '', q = '') {
   <a class="card-link" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
   ${cardTop(t, q, { workers: true })}
   <span class="card-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>
-  ${thumbStrip(stripIds(t))}
+  ${stepRow(t)}${thumbStrip(stripIds(t))}
   <span class="needs-box">${I.alert}<span>${esc(qPrefix(t))}${esc(plainText(t.needs || t.summary || 'Needs your answer'))}</span></span>
   ${whatLines(t)}</a>
   <div class="card-act">${cardFiles(t)}${answerForm(t, options, { reply: true })}${snoozeForm(t)}</div>

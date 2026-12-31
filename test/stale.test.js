@@ -298,6 +298,21 @@ test('Working but never started: due after the grace period even with a summary;
 
 // A sweep that stops at the first review turned away for busy slots and holds the rest back 15
 // minutes leaves a task filed but never started behind them with no turn at all.
+test('all work on hold: a task its owner let through is still checked, the rest wait', async (t) => {
+  const { db, tasks } = await fixture(t, 'Let through');
+  await tasks.create({ brand: 'SC', title: 'Held', brief: 'b2', start: false });
+  for (const ref of ['SC-1', 'SC-2']) {
+    tasks.update(ref, { summary: 'Old summary' });
+    age(db, ref, STALE_MS + HOUR);
+  }
+  const calls = [];
+  const stub = { onHold: tasks.onHold, review: async (ref) => (calls.push(ref), 'started') };
+  const r = createReview({ db, tasks: stub, log: quiet });
+  tasks.holdOn({ letThrough: ['SC-1'] });
+  await r.sweep();
+  assert.deepEqual(calls, ['SC-1']);
+});
+
 test('a never-started task gets its first turn every sweep, even while reviews are held back for busy slots', async (t) => {
   const { db, tasks } = await fixture(t, 'Reviewed one');
   db.prepare("INSERT INTO task_runs(run_id,task_id,kind,status,created_at,ended_at) VALUES ('r0',?,'start','completed',?,?)").run(getTask(db, 'SC-1').id, Date.now() - 6 * HOUR, Date.now() - 6 * HOUR);
