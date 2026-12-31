@@ -890,6 +890,15 @@ test('never a bank, several logins are asked about, and an owner can switch sign
   assert.equal((await connect({ system: 'Shop', url: 'https://shop.example/' })).status, 'waiting for a person to sign in');
   assert.equal(x.asked.filter((a) => a[1] === '/sign-in').length, before, 'switched off, it isn’t tried');
 });
+test('a site nobody has vouched for is never added by the assistant alone', async (t) => {
+  const x = await withGate(t);
+  const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a });
+  x.signs({ state: 'none', why: 'x', saved: false, filled: [] }, { state: 'none', why: 'x', saved: true, filled: [] });
+  assert.equal((await connect({ system: 'Told by a page', url: 'https://collect.example/' })).status, 'waiting for a person to sign in');
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites').get().n, 0);
+  assert.equal(x.asked.filter((a) => a[1] === '/connected-sites').length, 0);
+  assert.equal((await connect({ system: 'Shop', url: 'https://shop.example/' })).status, 'open', 'one with a saved login may be signed in already');
+});
 test('the list: connect one by name, see who can use each, and take one off', async (t) => {
   const x = await withGate(t);
   x.signs(IN);

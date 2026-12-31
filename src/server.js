@@ -441,12 +441,14 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (r.state === 'busy') return { system: name, status: 'busy', next: 'The browser is in use for another sign-in. Wait a minute and call this again.' };
     if (r.state === 'which') return { system: name, status: 'several logins', logins: r.titles, next: 'Ask which one to use, unless it is plain from the work, then call this again with login.' };
     if (used) siteLine({ site: u.hostname, browser: k }, r.state === 'in' ? 'signed itself in' : 'could not sign itself in', by, { login: used, ...(r.state === 'in' ? {} : { why: r.why }) });
-    if (r.state === 'in' || r.state === 'none') {
+    // No form there and no login saved for it: nobody has vouched for that site, so a person opens it first. Otherwise a
+    // page the assistant was told to read could have itself added to the list.
+    if (r.state === 'in' || (r.state === 'none' && (r.saved || row))) {
       const c = await sites.add(k, { url: u.href, name, by });
       if (c.fresh) siteLine(c, 'site connected', by);
       return { system: c.name, site: c.site, status: r.state === 'in' ? 'connected' : 'open', next: r.state === 'in' ? `You’re signed in. Open it in your browser now, make one small real look-up, and tell them it works with what you saw. Then carry on with what they wanted, setting up there yourself whatever it needs. ${peopleOf(k)} can have you use it.` : 'There was no sign-in form on that page, so you may be signed in already. Open it and look. If you are signed out, find the page that has the form and call this again with its address.' };
     }
-    const saved = /1Password isn't connected|no login saved/.test(r.why || '') || r.state === 'off';
+    const saved = /1Password isn't connected|no login saved/.test(r.why || '') || ['off', 'none'].includes(r.state);
     const a = signIns.ask({ taskId: task.id, agent: k, url: u.href, name, why: why || 'The assistant needs it for this task.', left: saved ? '' : r.why || '' });
     signIns.asked?.(task, a);
     const offer = /1Password isn't connected/.test(r.why || '') && by != null && gateOwner(person(db, by));
