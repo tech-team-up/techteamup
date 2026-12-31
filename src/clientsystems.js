@@ -10,6 +10,7 @@
 // owner may also ask the colleague who holds a login to add it (/connect/<id>): the owner has said who can use it and
 // agreed to its risk, and the colleague can only type a login in, once.
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { spawn } from './spawner.js';
 import { agentArgs } from './agentcommand.js';
 import { askPage, connectPage, donePage } from './connectionviews.js';
@@ -178,6 +179,8 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
   setupSystems(db);
   const form = express.urlencoded({ extended: false, limit: '32kb' });
   const choiceOf = (b) => [].concat(b?.place ?? []).map(String);
+  // Each try starts a program on the server and asks the vendor, so a stuck page or a guesser can't keep at it.
+  const tries = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => `p${req.user?.id ?? 0}`, handler: (req, res) => refuse(req, res, 'That’s a lot of tries. Wait a minute, then go on.', 429) });
   const doing = new Set(); // one change to a system at a time, so two can't leave half of each
 
   // An owner, on their own device, past their second step: what is typed here opens the company's systems.
@@ -271,8 +274,8 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
   const back = (res, svc, message) => res.redirect(303, `/admin/connections?ok=${encodeURIComponent(message)}#s-${svc}`);
 
   app.get('/admin/systems', (req, res) => res.redirect(303, '/admin/connections'));
-  app.get('/admin/systems/:svc', (req, res) => (!known(req.params.svc) ? refuse(req, res, 'Not found.', 404) : may(req, res, `/admin/systems/${req.params.svc}`) ? page(req, res, req.params.svc) : null));
-  app.post('/admin/systems/:svc/:act', form, async (req, res) => {
+  app.get('/admin/systems/:svc', tries, (req, res) => (!known(req.params.svc) ? refuse(req, res, 'Not found.', 404) : may(req, res, `/admin/systems/${req.params.svc}`) ? page(req, res, req.params.svc) : null));
+  app.post('/admin/systems/:svc/:act', tries, form, async (req, res) => {
     const { svc, act } = req.params;
     if (!known(svc) || !['set', 'use', 'check', 'remove', 'ask', 'unask'].includes(act)) return refuse(req, res, 'Not found.', 404);
     if (!may(req, res, `/admin/systems/${svc}`)) return;
@@ -363,7 +366,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
     if (a.closed_at || !isOwnerNow(a.by_user)) return showOwn(res, 'Connections', donePage('This request has been dealt with. There’s nothing left for you to do.')), null;
     return a;
   };
-  app.get('/connect/:id', async (req, res) => {
+  app.get('/connect/:id', tries, async (req, res) => {
     const a = askLive(req, res);
     if (!a) return;
     try {
@@ -372,7 +375,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       showOwn(res, 'Connections', donePage(`Who can use it has changed since ${nameOf(a.by_user)} asked. Ask them to send it again.`));
     }
   });
-  app.post('/connect/:id', form, async (req, res) => {
+  app.post('/connect/:id', tries, form, async (req, res) => {
     if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
     const a = askLive(req, res);
     if (!a) return;
