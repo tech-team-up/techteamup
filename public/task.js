@@ -448,6 +448,7 @@ export function initTask(root) {
           if (d.error) root.removeAttribute('data-reading');
           err.hidden = !d.error;
           err.textContent = d.error || '';
+          err.classList.toggle('calm', !!d.calm); // an update going on is no fault
         });
         if (d.error && d.retry) retryLater();
         else retryWait = 5000;

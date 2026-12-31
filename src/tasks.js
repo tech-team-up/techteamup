@@ -430,6 +430,8 @@ export const cardStaysVia = (via) => `${String(via || 'Ask box').replace(/[[\]\n
 const SORTING_LINE = 'Finding where this belongs';
 // Nobody is finding anything while the assistant can't be reached, or on a new install where none is connected yet.
 const heldLine = () => `Waiting to reach ${names.assistant}, then it starts by itself`;
+// The same wait while an update is going on (UPDATING_FILE), when it is known to be short.
+const UPDATING_LINE = 'TechTeamUp is updating. This starts by itself in about a minute.';
 const keepsCard = (text) => /^\[Relayed from [^\]]*\((?:a note, not |the card stays open\))/.test(text);
 // Sources that are routines/jobs, not a chat the owner wrote in: their task_message is taken as a note.
 // Statuses where a note is kept on the task page instead of starting a turn.
@@ -538,7 +540,7 @@ export async function helpersActiveAt({ db, adapter, taskId, sid }) {
   return unread && !newest ? undefined : newest;
 }
 
-export function createTaskService({ db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null, faultWaits = FAULT_WAITS_MS, faultPollMs = 5000, estimateSweepOn = false, aiReady = null, aiReadyOf = null }) {
+export function createTaskService({ updating = () => false, db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null, faultWaits = FAULT_WAITS_MS, faultPollMs = 5000, estimateSweepOn = false, aiReady = null, aiReadyOf = null }) {
   const estimates = createEstimates(db, { now });
   // How the agent's recent estimates ran, for its run rules (cached in estimates.js).
   const runRules = createRunRules(db);
@@ -741,6 +743,14 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
   // the session exists; one make per task at a time. Hermes being unreachable is waited out (the
   // task is real and saved; a restart picks it up again: resume), anything else is the caller's error.
   const makingSession = new Map();
+  // Tasks whose turn is ready to go and can't get to the agent yet. While an update is going on, the task says so.
+  const agentAway = new Set();
+  function awayFor(taskId, on) {
+    if (agentAway.has(taskId) === on) return;
+    agentAway[on ? 'add' : 'delete'](taskId);
+    if (updating()) emit(taskId, { type: 'task' });
+  }
+  const updateLine = (taskId) => (agentAway.has(taskId) && updating() ? UPDATING_LINE : null);
   // A routine run's task carries on from the run itself: its session starts as a fork of
   // the run's (a finished run of this assistant's own; another agent's run, or one still going,
   // starts fresh). False when there is nothing to fork or Hermes refused it (a fresh session then).
@@ -781,11 +791,15 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
           break;
         } catch (e) {
           if (!isUnreachable(e) || stopping.signal.aborted) throw e;
+          awayFor(t.id, true);
           await sleepFor(wait, undefined, { signal: stopping.signal });
         }
       }
       db.prepare('UPDATE tasks SET session_pending = 0 WHERE id = ?').run(t.id);
-    })().finally(() => makingSession.delete(t.id));
+    })().finally(() => {
+      makingSession.delete(t.id);
+      awayFor(t.id, false);
+    });
     makingSession.set(t.id, p);
     return p;
   }
@@ -1005,7 +1019,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         const writer = again ? again.author ?? null : (member && !appWritten(kind) && author !== APP_AUTHOR && memoryPlace(db, member.id, task.id)) || author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
         if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(strong ? { strong } : {}), ...(runKey ? {} : { instructions, note }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
         noteWriter(sessionId, writer);
-        const id = await adapter.startRun({ ...(runKey ? { scope: runKey } : {}), ...(strong ? { strong } : {}), input: withNote(words, note), sessionId, instructions, priority: runNowOn() ? 'now' : linePriority(getTaskById(db, task.id) || task, kind, note), urgent: runNowOn, signal, onWait, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
+        const id = await adapter.startRun({ ...(runKey ? { scope: runKey } : {}), ...(strong ? { strong } : {}), input: withNote(words, note), sessionId, instructions, priority: runNowOn() ? 'now' : linePriority(getTaskById(db, task.id) || task, kind, note), urgent: runNowOn, signal, onWait: (why) => { if (why?.away) awayFor(task.id, true); onWait?.(); }, ...(onSend ? { onSend } : {}), ...(idem ? { idempotencyKey: idem } : {}), ...(writer ? { author: writer } : {}) });
         turn.told();
         return id;
       };
@@ -1045,6 +1059,7 @@ export function createTaskService({ db, adapter, telegram, notifier = null, base
         waitingTurns.delete(task.id);
         waitingTurnKind.delete(task.id);
       }
+      awayFor(task.id, false);
       if (counted) {
         const n = (starting.get(task.id) || 0) - 1;
         if (n > 0) starting.set(task.id, n);
@@ -4657,7 +4672,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       if (claudeWaits.has(taskId)) return CLAUDE_WAIT_LINE;
       if (faultHolds.has(taskId)) return faultLine(taskId);
       const askId = db.prepare('SELECT sorting FROM tasks WHERE id = ?').get(taskId)?.sorting;
-      if (askId) return db.prepare('SELECT note FROM asks WHERE id = ?').get(askId)?.note || (asksHeld.has(askId) ? heldLine() : SORTING_LINE);
+      if (askId) return db.prepare('SELECT note FROM asks WHERE id = ?').get(askId)?.note || (asksHeld.has(askId) ? (updating() ? UPDATING_LINE : heldLine()) : SORTING_LINE);
+      if (updateLine(taskId)) return UPDATING_LINE;
       const place = slots?.placeOf(taskId);
       return place ? slotLine(place) : null;
     }
@@ -4923,5 +4939,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return out.ref;
   }
 
-  return { startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, setStrong, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, wordsComing, wordsLost, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, faultLine, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { updating, updateLine, startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold: () => !!workHold(db), holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, setStrong, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, wordsComing, wordsLost, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, faultLine, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

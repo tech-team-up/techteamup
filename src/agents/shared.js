@@ -132,6 +132,7 @@ export function createRunGate({ baseMs = 2000, maxMs = 15_000, tickMs = 250, now
   let seq = 0;
   let busyUntil = 0;
   let delay = 0;
+  let away = false; // the last refusal was no answer at all, not a full agent
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const full = () => {
     delay = delay ? Math.min(maxMs, delay * 2) : baseMs;
@@ -150,10 +151,12 @@ export function createRunGate({ baseMs = 2000, maxMs = 15_000, tickMs = 250, now
     try {
       const r = await fn();
       free();
+      away = false;
       return { ok: true, r };
     } catch (e) {
       if (!refused(e, p)) throw e;
       full();
+      away = e.status !== 429;
       if (e.status === 429) e.busy = true;
       return { ok: false, e };
     }
@@ -185,7 +188,7 @@ export function createRunGate({ baseMs = 2000, maxMs = 15_000, tickMs = 250, now
     waiters.push(me);
     waiters.sort((x, y) => x.p - y.p || x.seq - y.seq);
     try {
-      onWait?.();
+      onWait?.({ away });
     } catch {
       // the caller's notice is best effort
     }

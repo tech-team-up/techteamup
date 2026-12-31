@@ -366,6 +366,8 @@ body:has(.conn:not([hidden])) [data-part=outbox]:has(li) { margin-bottom: 48px; 
 .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--muted); font-size: 14px; margin: 6px 0 16px; }
 .empty { color: var(--muted); }
 .warn { background: var(--coral-bg); color: var(--coral-ink); border-radius: var(--r-sm); padding: 10px 12px; font-size: 14px; }
+/* Something expected and short (an update going on), in the same place: said, not raised as a fault. */
+.warn.calm { background: var(--sunken); color: var(--ink-2); }
 .bar { width: 3px; height: 18px; border-radius: 2px; background: var(--brand-amber); }
 .dot { width: 8px; height: 8px; border-radius: 50%; }
 .dot.blue { background: var(--brand-cyan); }

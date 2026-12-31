@@ -417,7 +417,7 @@ export function createClaudeCode({ sdk, folder, token = '', mode = 'edits', mode
         const r = newRun({ input, sessionId, instructions, scope });
         r.launched = true;
         return r;
-      }, { signal, urgent, onWait: () => { if (!told) { told = true; onWait?.(); } } });
+      }, { signal, urgent, onWait: (why) => { if (!told) { told = true; onWait?.(why); } } });
       if (idempotencyKey) byKey.set(idempotencyKey, run.id);
       // One run at a time in a conversation: a start while one goes waits for it to end.
       const before = live.get(run.uuid);

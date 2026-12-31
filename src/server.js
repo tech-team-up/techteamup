@@ -1888,8 +1888,10 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
   // is expected and short: the page retries on its own and nothing is logged as an app error. A
   // session Hermes no longer has will not come back, so the page says so instead of retrying, and
   // as a known state it is not an app error either (it was recorded on every view).
-  function stepsFailure(e, what, { ref, where }) {
+  function stepsFailure(e, what, { ref, where, id = null }) {
     if (isUnreachable(e)) {
+      // An update is going on: expected, short, and said calmly. calm: not drawn as a fault.
+      if (tasks.updating?.()) return { error: (id && tasks.updateLine?.(id)) || 'TechTeamUp is updating. The steps show here again by themselves in about a minute.', retry: true, calm: true };
       return { error: `${names.assistant} is restarting, so the steps can't be read for a moment. They will show here on their own.`, retry: true };
     }
     if (isSessionGone(e)) return { error: `These steps are no longer in ${names.assistant}'s history (the conversation was deleted).`, retry: false };
@@ -2030,6 +2032,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     let labelling = false;
     let error = null;
     let retry = false;
+    let calm = false;
     let going = 0;
     let reading = false;
     // A routine run's task shows the run's own steps until the owner writes in it; from
@@ -2066,17 +2069,17 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
           try {
             ({ items, labelling } = await steps(task.run_session, await adapter.messages(task.run_session), { ...opts, cron: true }, `Scheduled job "${task.type_name || task.title}"`, true));
           } catch (e2) {
-            ({ error, retry } = stepsFailure(e2, 'Task', { ref: task.ref, where: 'task view' }));
+            ({ error, retry, calm } = stepsFailure(e2, 'Task', { ref: task.ref, id: task.id, where: 'task view' }));
           }
-        } else ({ error, retry } = stepsFailure(e, 'Task', { ref: task.ref, where: 'task view' }));
+        } else ({ error, retry, calm } = stepsFailure(e, 'Task', { ref: task.ref, id: task.id, where: 'task view' }));
       }
     }
-    return { running, items, labelling, error, retry, going, personOnly, reading };
+    return { running, items, labelling, error, retry, calm, going, personOnly, reading };
   }
 
   async function taskView(task, active = [], { patience = 0 } = {}) {
     const queued = tasks.queuedFor(task.id);
-    const { running, items, labelling, error, retry, going, personOnly, reading } = await taskItems(task, { strip: true, patience });
+    const { running, items, labelling, error, retry, calm, going, personOnly, reading } = await taskItems(task, { strip: true, patience });
     await turn();
     // How each owner message got here: sent into the going run, started a new run, or scheduled.
     labelSends(items, sendsFor(db, task.id));
@@ -2113,13 +2116,17 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     // The agent's own software is broken and the app is waiting it out: said where its broken turn ended.
     const fault = tasks.faultLine?.(task.id);
     if (fault) kept.push({ ts: Date.now(), html: v.sortingHtml(fault) });
+    // An update has the agent away for a moment: said where the answer will come. When the steps can't be
+    // read either, the line in their place already says it (stepsFailure).
+    const update = !task.sorting && !error && tasks.updateLine?.(task.id);
+    if (update) kept.push({ ts: Date.now(), html: v.sortingHtml(update) });
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
     task.signIns = signIns.openOn(task.id);
     task.skillDrafts = skillFiles?.toCheck(viewer(), task.id) || [];
     task.repeats_html = repeatsHtml(task);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label }));
-    const view = { task, reading, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
+    const view = { task, reading, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, calm, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
     // Its conversation is drawn here, in slices, so every page that shows it puts the rest round it at once.
     await turn();
     view.thread = await v.taskThread(view);
@@ -2167,7 +2174,7 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     tasks.markSeen(task.id);
     const view = await taskView(task);
     await turn();
-    res.json({ top: task.status === 'chat' ? chatTop(task) : v.taskTop(task, view), thread: view.thread, queue: v.queueHtml(view.queued, { running: view.running, resolve: view.resolve, held: view.held, mayChange: view.mayChange }), later: v.laterHtml(view.later), running: view.running, runId: view.runId, labelling: view.labelling, error: view.error, retry: view.retry });
+    res.json({ top: task.status === 'chat' ? chatTop(task) : v.taskTop(task, view), thread: view.thread, queue: v.queueHtml(view.queued, { running: view.running, resolve: view.resolve, held: view.held, mayChange: view.mayChange }), later: v.laterHtml(view.later), running: view.running, runId: view.runId, labelling: view.labelling, error: view.error, retry: view.retry, calm: view.calm });
   });
 
   // A step's folded detail, or one call's whole input or result, read when its box is opened on
@@ -5121,7 +5128,9 @@ async function main() {
   // The same for each added agent the install's command serves (AGENT_COMMANDS_FOR).
   const aiAgents = new Map(commandAgents(env.AGENT_COMMANDS_FOR).map((key) => [key, { ready: createAiReady({ db, agent: key, log: console }), accounts: createAiAccounts({ command: env.AI_ACCOUNTS_COMMAND || '', agent: key, log: console }) }]));
   const aiReadyOf = (agentId) => aiAgents.get(agentById(db, agentId)?.key)?.ready || null;
-  const tasks = createTaskService({ aiReady, aiReadyOf, db, adapter, telegram, notifier, baseUrl, onRunEnd, workersRunning, slotsOn: env.RUN_SLOTS !== 'off', estimateSweepOn: env.ESTIMATE_SWEEP !== 'off', usage: () => usage?.peek() || null, onRunEvent: (taskId, ev) => workers?.fromEvent(taskId, ev), images: async (ids) => (await files.attachments(ids, names.baseUrl))?.images || [], errors });
+  // UPDATING_FILE: there while whoever runs this server is updating it (src/tasks.js, updateLine).
+  const updating = () => !!env.UPDATING_FILE && fs.existsSync(env.UPDATING_FILE);
+  const tasks = createTaskService({ updating, aiReady, aiReadyOf, db, adapter, telegram, notifier, baseUrl, onRunEnd, workersRunning, slotsOn: env.RUN_SLOTS !== 'off', estimateSweepOn: env.ESTIMATE_SWEEP !== 'off', usage: () => usage?.peek() || null, onRunEvent: (taskId, ev) => workers?.fromEvent(taskId, ev), images: async (ids) => (await files.attachments(ids, names.baseUrl))?.images || [], errors });
   for (const [key, x] of aiAgents) {
     const id = () => listAgents(db).find((a) => a.key === key)?.id ?? -1;
     x.ready.onConnected(() => tasks.aiConnected(id()));

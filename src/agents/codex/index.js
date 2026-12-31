@@ -511,7 +511,7 @@ export function createCodexAgent({ env = process.env, settings = null, db = null
           throw e;
         }
       };
-      const runId = await gate.run(priority, post, { signal, urgent, onWait: () => { if (!told) { told = true; onWait?.(); } } });
+      const runId = await gate.run(priority, post, { signal, urgent, onWait: (why) => { if (!told) { told = true; onWait?.(why); } } });
       logOf(runId);
       store.putRun(idem, runId);
       return runId;

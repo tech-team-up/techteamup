@@ -453,7 +453,7 @@ export function createOpenClaw({ url, key, agentId = null, WebSocketImpl = globa
           throw e;
         }
       };
-      await gate.run(priority, post, { signal, urgent, onWait: () => { if (!told) { told = true; onWait?.(); } } });
+      await gate.run(priority, post, { signal, urgent, onWait: (why) => { if (!told) { told = true; onWait?.(why); } } });
       if (r.status === 'queued') r.status = 'running';
       return runId;
     },
