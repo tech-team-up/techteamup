@@ -128,9 +128,47 @@ export function lastMoved(db, taskId) {
       UNION ALL SELECT MAX(COALESCE(ended_at, created_at)) FROM task_runs WHERE task_id = @id)`).get({ id: taskId }).t || 0;
 }
 
-// The last review run on the task, with the status it left (null: never reviewed).
+// The task's newest reviews, back to the last one that counts as a check: { counted (its row, or null),
+// unfinished (the newer ones a restart cut or that failed, newest first) }. One of those checked nothing,
+// so no clock runs from it, unless the turn that carried it on (tasks.js nextAfterRun) finished. One
+// stopped on purpose is over, and counts.
+function reviewsOf(db, taskId) {
+  // One at a time: the newest nearly always counts.
+  const nth = db.prepare(`SELECT rowid AS n, status, error, created_at, ended_at, outcome FROM task_runs INDEXED BY task_runs_kind WHERE task_id = ? AND kind IN (${KINDS_SQL}) ORDER BY created_at DESC, rowid DESC LIMIT 1 OFFSET ?`);
+  const unfinished = [];
+  while (unfinished.length < 50) {
+    const r = nth.get(taskId, unfinished.length);
+    if (!r) break;
+    if (!['failed', 'interrupted'].includes(r.status) || carriedToEnd(db, taskId, r)) return { counted: r, unfinished };
+    unfinished.push(r);
+  }
+  return { counted: null, unfinished };
+}
+
+// Whether the carry-on that followed the review straight on finished (through any that were cut too).
+function carriedToEnd(db, taskId, review) {
+  const after = db.prepare('SELECT kind, status FROM task_runs WHERE task_id = @id AND (created_at > @at OR (created_at = @at AND rowid > @n)) ORDER BY created_at, rowid LIMIT 20').all({ id: taskId, at: review.created_at, n: review.n });
+  for (const r of after) {
+    if (r.kind !== 'continue') return false;
+    if (r.status === 'completed') return true;
+  }
+  return false;
+}
+
+// The last review that counts as a check, with the status it left (null: never reviewed).
 export function lastReview(db, taskId) {
-  return db.prepare(`SELECT created_at, ended_at, outcome FROM task_runs INDEXED BY task_runs_kind WHERE task_id = ? AND kind IN (${KINDS_SQL}) ORDER BY created_at DESC LIMIT 1`).get(taskId) || null;
+  const { counted: r } = reviewsOf(db, taskId);
+  return r && { created_at: r.created_at, ended_at: r.ended_at, outcome: r.outcome };
+}
+
+// The review the next one makes up for: the newest, when it was cut off or failed (null: it wasn't).
+export const unfinishedReview = (db, taskId) => reviewsOf(db, taskId).unfinished[0] || null;
+
+// When a review may try again after ones in a row that did not finish: a quarter of an hour after the
+// first, twice as long after each more, never longer than the normal four hours. 0: nothing to wait for.
+function reviewAgainAt(db, taskId) {
+  const { unfinished } = reviewsOf(db, taskId);
+  return unfinished.length ? (unfinished[0].ended_at || unfinished[0].created_at) + Math.min(STALE_MS, CHECK_MS * 2 ** (unfinished.length - 1)) : 0;
 }
 
 // What is still going on for the task, in plain words (empty: nothing).
@@ -151,6 +189,12 @@ const ukTime = (ms) => UK.format(new Date(ms)).replace(',', '');
 // Why the task is due a review now (null: it isn't). why is one plain clause with no refs, shown
 // on the timeline; at = when it became due (most overdue goes first).
 export function dueReason(db, task, { now = Date.now() } = {}) {
+  const due = reasonNow(db, task, now);
+  // A passed give-up date never waits: it is the owner's by then, whatever became of our own reviews.
+  return due && due.code !== 'give_up' && now < reviewAgainAt(db, task.id) ? null : due;
+}
+
+function reasonNow(db, task, now) {
   if (!task || task.status === 'done' || task.status === 'chat') return null;
   // A test task is hidden from the owner: nobody ever approves or answers it, so it would be due for
   // ever, and it does no work of its own (tasks.js startRun).
