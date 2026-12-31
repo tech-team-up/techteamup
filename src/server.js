@@ -53,7 +53,7 @@ import { createWhatsApp, whatsappRoutes, startsTurn } from './whatsapp.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
-import { companySignedIn, createPersonBrowsers, personOfKey } from './personbrowsers.js';
+import { companySignedIn, createPersonBrowsers, keyOfPerson, personOfKey } from './personbrowsers.js';
 import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
@@ -893,6 +893,11 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       next();
     });
     // Who is looking, for every list, count and badge in this request (viewer.js).
+    // Somebody's own browser takes up to a minute to make, so it is made while they look round, not when they need it.
+    if (personBrowsers) app.use((req, res, next) => {
+      if (req.user?.id && req.method === 'GET' && String(req.headers.accept || '').includes('text/html')) personBrowsers.ready(keyOfPerson(req.user.id), systems?.makeBrowser).catch((e) => log.error(`browser for ${keyOfPerson(req.user.id)}: ${e.message}`));
+      next();
+    });
     app.use((req, res, next) => withViewer(req.user || null, next, req.user ? auth?.session?.(req)?.token_hash : null));
     // A member who may use one agent of several: the app names that agent for them (the Ask box goes to it).
     app.use((req, res, next) => {
@@ -1053,14 +1058,15 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (b.memory) return res.json({ ok: true, memory: memoryFor(db, agent, b.session) });
     if (b.learn) return res.json(mayLearn(db, agent, b.session));
     if (b.name == null) return res.json({ ok: true });
-    const r = mayUse(db, agent, b.session, String(b.name));
-    // A browser for each person: whose this step is for, and the pass its gate opens that one on.
-    if (r.ok && b.browser === true && personBrowsers && isMainAgent(agent)) {
+    // A browser for each person: whose this step is for, and the pass its gate opens that one on. No owner switches it on
+    // for a workspace first: it opens the person's own sign-ins, or the company's for those an owner lets use them.
+    if (b.browser === true && ['web-browser', 'web-held'].includes(b.name) && personBrowsers && isMainAgent(agent)) {
       const s = personBrowsers.step(b.session, typeof b.url === 'string' ? b.url : null);
       if (!s.ok) return res.json(s);
       personBrowsers.ready(s.browser, systems?.makeBrowser).catch((e) => log.error(`browser for ${s.browser}: ${e.message}`));
       return res.json({ ok: true, browser: s.browser, pass: s.pass });
     }
+    const r = mayUse(db, agent, b.session, String(b.name));
     if (!r.ok) log.log?.(`connection ${String(b.name).slice(0, 64)} refused for a conversation of agent ${agent.id}`);
     res.json(r);
   });
@@ -4249,7 +4255,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const what = `Sign the browser in to ${a.site}`;
     const worker = workerOf(db, task);
     const who = worker.type === 'agent' ? worker.name : names.assistant;
-    tasks.update(task.ref, { status: 'needs_you', needs: what, context: `${a.why}\n\n${personOfKey(a.agent) != null ? `This is ${someone(personOfKey(a.agent))}'s to do, with their own login.` : 'Press Sign in on this task.'} You sign in yourself in ${who}'s browser, and it can't see the password.`, system: true });
+    tasks.update(task.ref, { status: 'needs_you', needs: what, context: `${a.why}\n\n${personOfKey(a.agent) != null ? `For ${someone(personOfKey(a.agent))}, with their own login. ${who} can't see the password.` : `Press Sign in on this task. You sign in yourself in ${who}'s browser, and it can't see the password.`}`, system: true });
     const theirs = personOfKey(a.agent);
     const can = theirs != null ? [theirs] : listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => p.id);
     const told = notifier?.tell?.({ ...task, title: `Sign in for ${who}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));

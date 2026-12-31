@@ -72,7 +72,7 @@ export const forgetCompanySite = (db, site) => setMeta(db, SITES, JSON.stringify
 // mayCompany(personId): whether this person may use the company's browser. What somebody's own logins show stays out of
 // work others read until pages are trimmed for every reader (/api/agent/cut).
 export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => companyPeople(db)?.includes(id) ?? true, now = Date.now }) {
-  const made = new Set(); // browsers known to be there, so making one is asked for once
+  const made = new Map(); // browser -> it being made, or made: asked for once
   const at = new Map(); // conversation -> the browser its last page was opened in
   const no = (why) => ({ ok: false, why });
   return {
@@ -86,9 +86,9 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
     },
     // Made by itself the first time it is needed. make(key) is the server's own command.
     async ready(browser, make) {
-      if (browser === COMPANY || made.has(browser) || !make) return;
-      await make(browser);
-      made.add(browser);
+      if (browser === COMPANY || !make) return;
+      if (!made.has(browser)) made.set(browser, make(browser).catch((e) => (made.delete(browser), Promise.reject(e))));
+      await made.get(browser);
     },
     // One step: { ok, pass, browser, person } or why not. url is given when the step opens an address.
     step(sessionId, url = null) {

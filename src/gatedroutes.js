@@ -108,12 +108,12 @@ export const signInRows = (list) => (list || []).map((a) => `<div class="grant-r
 const LOG_WORDS = { asked: 'Asked', approved: 'Approved', declined: 'Turned down', done: 'Done', failed: 'Refused by the system', unknown: 'Unclear', replaced: 'Taken back', 'went ahead under a permission': 'Went ahead under a written permission', 'record changed': 'Changed in the system while waiting', 'system set': 'System set up', 'system removed': 'System removed', 'approver set': 'Who can approve changed', 'sign-in started': 'Took over the assistant’s browser', 'sign-in finished': 'Gave the browser back', 'free sites set': 'Sites it can use without asking', 'asking switched off': 'Asking switched off', 'asking switched on': 'Asking switched back on', 'went ahead without asking': 'Went ahead without asking', 'permission given': 'Written permission added', 'permission ended': 'Written permission ended', 'login filled in': 'Filled in a saved login', 'saved logins connected': 'Saved logins connected', 'saved logins disconnected': 'Saved logins disconnected', 'saved logins connection unclear': 'Saved logins connection not confirmed', 'saved logins disconnection unclear': 'Saved logins disconnection not confirmed', 'look-ups asked for': 'Look-ups login asked for', 'look-ups connected': 'Look-ups connected', 'look-ups disconnected': 'Look-ups disconnected', 'look-ups connection unclear': 'Look-ups connection not confirmed', 'look-ups disconnection unclear': 'Look-ups disconnection not confirmed', 'second step cleared': 'Second sign-in step cleared', 'second step allowed': 'Second sign-in step allowed' };
 // An agent's own browser, where the server has one (BROWSER_GATE_URL). agent: whose (its key); name is said when
 // there is more than one.
-export function browserCard({ agent = 'main', name = '', sites, owner, error = '', ask = null, asker = '', task = null }) {
+export function browserCard({ agent = 'main', name = '', own = false, sites, owner, error = '', ask = null, asker = '', task = null }) {
   const whose = `<input type="hidden" name="agent" value="${esc(agent)}">${ask ? `<input type="hidden" name="ask" value="${ask.id}">` : ''}`;
   // Asked for on a task: the site is said plainly, because a page only looks like the site it claims to be.
-  if (ask) return `<section class="set-card"><h1 class="headline">Sign in to ${esc(ask.site)}</h1><p>${esc(asker)} needs this${task ? ` for <a href="/t/${esc(task.ref)}">${esc(task.title)}</a>` : ''}. ${esc(ask.why)}</p><p>Only carry on if ${esc(ask.site)} is where you normally sign in. ${esc(asker)} can’t see the password, but afterwards it can use that login to read.</p>${errLine(error)}<form method="post" action="/assistant-browser" class="ga-form">${whose}<input type="hidden" name="url" value="${esc(ask.url)}"><div class="set-acts"><button class="btn primary">Open ${esc(ask.site)}</button></div></form></section>`;
-  return `<section class="set-card" id="browser${agent === 'main' ? '' : `-${esc(agent)}`}"><h2 class="sec-h">${name ? `${esc(name)}’s browser` : 'The assistant’s browser'}</h2><p class="set-note">It can open and read most websites. Anything it would send, like a form or a payment, waits for a yes${owner ? ', except on sites you list below' : ''}.</p>${errLine(error)}
-    <form method="post" action="/assistant-browser" class="ga-form">${whose}<label class="set-field">Sign the browser in to a site<input name="url" required maxlength="500" inputmode="url" placeholder="https://"><span class="set-note">You sign in yourself. The assistant can’t see the password.</span></label><div class="set-acts"><button class="btn primary">Open the site</button></div></form>
+  if (ask) return `<section class="set-card"><h1 class="headline">Sign in to ${esc(ask.site)}</h1><p>${esc(asker)} needs this${task ? ` for <a href="/t/${esc(task.ref)}">${esc(task.title)}</a>` : ''}. ${esc(ask.why)}</p><p>Only carry on if ${esc(ask.site)} is where you normally sign in. ${esc(asker)} can’t see the password. Afterwards it stays signed in, for ${own ? 'your work only' : 'the work it does here'}.</p>${errLine(error)}<form method="post" action="/assistant-browser" class="ga-form">${whose}<input type="hidden" name="url" value="${esc(ask.url)}"><div class="set-acts"><button class="btn primary">Open ${esc(ask.site)}</button></div></form></section>`;
+  return `<section class="set-card" id="browser${agent === 'main' ? '' : `-${esc(agent)}`}"><h2 class="sec-h">${own ? 'Your sites' : name ? `${esc(name)}’s browser` : 'The assistant’s browser'}</h2><p class="set-note">${own ? 'Sign in here once and the assistant can use the site for your work, with your login. Nobody else’s work can use it.' : 'It can open and read most websites.'} Anything it would send, like a form or a payment, waits for a yes${owner ? ', except on sites you list below' : ''}.</p>${errLine(error)}
+    <form method="post" action="/assistant-browser" class="ga-form">${whose}<label class="set-field">${own ? 'Site to sign in to' : 'Sign the browser in to a site'}<input name="url" required maxlength="500" inputmode="url" placeholder="https://"><span class="set-note">You sign in yourself. The assistant can’t see the password.</span></label><div class="set-acts"><button class="btn primary">Open the site</button></div></form>
     ${owner ? `<details class="ga-more"><summary>Sites it can use without asking</summary><form method="post" action="/admin/approvals/free-sites" class="ga-form">${whose}<label class="set-field">One site per line<textarea name="sites" rows="4" maxlength="5000" spellcheck="false" placeholder="example.com">${esc((sites || []).join('\n'))}</textarea></label><p>On a site listed here it can change prices, place orders, send messages and delete things, and nobody checks first. A payment it can recognise still asks, but not every site makes that clear, so an order on a saved card could go through. A page or email with hidden instructions could also trick it. You’re responsible for what it does there. Banks and payment companies can’t be listed. Take a site off to have it ask again.</p><label class="ga-tick"><input type="checkbox" name="sure" value="1" required> I’m happy for it to do anything on these sites without asking</label><div class="set-acts"><button class="btn primary">Save</button></div></form></details>` : ''}</section>`;
 }
 export const signInPage = ({ agent = 'main', live, site = '', until, when }) => `<div class="widepage set-form"><section class="set-card"><h1 class="headline">Sign in${site ? ` to ${esc(site)}` : ' below'}</h1><p class="set-note">Tap a box in the page, then type in the bar under it. Check the address above the page before you type a password. The assistant can’t use its browser until you finish. This closes by itself at ${esc(when(until * 1000))}.</p><iframe class="ga-live" src="${esc(live)}" title="The assistant’s browser"></iframe><form method="post" action="/assistant-browser/done"><input type="hidden" name="agent" value="${esc(agent)}"><div class="set-acts"><button class="btn primary">I’ve finished</button></div></form></section></div>`;
@@ -266,7 +266,8 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedI
     return a?.open ? a : null;
   };
   const whose = (req) => {
-    const k = String(askOf(req)?.agent || req.body?.agent || req.query?.agent || 'main');
+    // With a browser each, theirs unless another is named. The web server's own question names none for the company's.
+    const k = String(askOf(req)?.agent || req.body?.agent || req.query?.agent || (browsers.own && req.user && !req.path.endsWith('/ok') ? `p${req.user.id}` : 'main'));
     return browserOf(k) ? k : null;
   };
   const browserOf = (k) => browsers.get(k) || browsers.own?.(k) || null;
@@ -296,11 +297,11 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedI
       gate.record({ event: 'login filled in', login: String(f?.login || '').slice(0, 80), site: String(f?.site || '').slice(0, 200), why: what, ...(was?.user ? { by: was.user, name: nameOf(was.user) } : {}), ...(k === 'main' ? {} : { agent: k }) });
     }
   };
-  const back = (k) => `/assistant-browser${k === 'main' ? '' : `?agent=${k}`}`;
+  const back = (k) => `/assistant-browser${k === 'main' && !browsers.own ? '' : `?agent=${k}`}`;
   const cardPage = (req, res, error = '', status = 200) => {
     const ask = askOf(req);
     const task = ask && taskOf(ask.taskId);
-    show(res, 'The assistant’s browser', `<div class="widepage set-form">${browserCard({ agent: whose(req), name: called(whose(req)), owner: false, error, ask, asker: ask ? assistant(task) : '', task: task && canSee(req.user, task) ? task : null })}</div>`, status);
+    show(res, 'The assistant’s browser', `<div class="widepage set-form">${browserCard({ agent: whose(req), name: called(whose(req)), own: browserOf(whose(req))?.person != null, owner: false, error, ask, asker: ask ? assistant(task) : '', task: task && canSee(req.user, task) ? task : null })}</div>`, status);
   };
   app.get('/assistant-browser', async (req, res) => {
     const no_ = mayDrive(req);
@@ -321,7 +322,8 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedI
     let url = ask ? ask.url : String(req.body?.url || '').trim();
     if (!/^[a-z]+:\/\//i.test(url)) url = `https://${url}`;
     try {
-      if (driver.until > Date.now() && !drives(req)) throw new Error('Someone else is using it just now.');
+      // Left open on another device of theirs: this one takes over, and the page there stops.
+      if (driver.until > Date.now() && !drives(req) && browserOf(k).person == null) throw new Error('Someone else is using it just now.');
       const u = new URL(url);
       const r = await browserOf(k).call('POST', '/person', { minutes: 10, url: u.href });
       filledIn(k, r, { user: driver.last }); // left from a sign-in that ran out of time
