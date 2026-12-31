@@ -181,7 +181,7 @@ export function mayUse(db, agent, sessionId, name) {
   if (w && !startsIn(db, w.uid).some((t) => t.brand_id === w.home)) return { ok: false, why: `${name} is for people in this workspace, and the person this work is for isn't in it. Nothing was done; don't look for another way to reach it.` };
   if (c?.used_by === 'teams' && w && db.prepare('SELECT 1 FROM agent_connection_teams WHERE agent_id = ? AND name = ? AND brand_id = ?').get(agent.id, name, w.home)) return { ok: true };
   if (w && ownersOnly(db, w.uid, w.at)) return { ok: true };
-  return { ok: false, why: `${name} isn't connected for this workspace. A company owner chooses who uses it in Admin settings, Connections. Nothing was done; don't look for another way to reach it.` };
+  return { ok: false, why: `${name} isn't connected for this workspace. A company owner chooses who uses it: ask for that on the task with connection_request where you have that tool, else say an owner can in Admin settings, Connections. Nothing was done; don't look for another way to reach it.` };
 }
 
 // --- The agent's own skills ------------------------------------------------------------------------

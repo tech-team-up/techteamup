@@ -1,5 +1,6 @@
 import { answeredWords } from './urgent.js';
 import { signInRows, skillRows, waitingRows } from './gatedroutes.js';
+import { cardDone, connectCard, goBtn, stepper } from './connectionviews.js';
 import { markHidden } from './hidden.js';
 import { cardKey, projectCard } from './cards.js';
 import { brandLogo, brandStyle } from './branding.js';
@@ -2890,12 +2891,20 @@ export function generalPage({ clock: c, zones, memberGb = '2', workspaces = [] }
 // Keys the agent asked for on this task (keyasks.js): each opens its own secure page. The value is
 // typed there, never in the message box.
 const gatedRow = (t) => (t.status === 'done' ? '' : waitingRows(t.gated) + signInRows(t.signIns) + skillRows(t.skillDrafts));
+const keySteps = (k, inline) => stepper({ list: [...k.steps.map((x) => `<p>${esc(x.text)}</p>${x.link ? goBtn('Open the page', x.link) : ''}`), `<div class="set-field"><label for="key-${k.id}">${esc(k.label)}</label><input id="key-${k.id}" name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false"><span class="set-note">It goes straight to ${esc(names.assistant)}’s own settings. It’s never shown in the chat.</span></div>`], action: `/keys/${k.id}`, id: `key-f-${k.id}`, inline, stuck: inline, end: '<div class="set-acts"><button class="btn primary" data-wait="Saving…">Save it</button></div>' });
 function keyAskRow(t) {
   const ks = t.status === 'done' ? [] : t.key_asks || [];
   if (!ks.length) return '';
-  return ks.map((k) => `<div class="grant-row key-ask"><span class="grant-text">${I.alert}<span><span class="gseg">${esc(names.assistant)} needs a key: ${esc(k.label)}</span></span></span><a class="btn primary" href="/keys/${k.id}">Add it securely</a></div>`).join('');
+  return ks.map((k) => k.steps?.length ? '' : `<div class="grant-row key-ask"><span class="grant-text">${I.alert}<span><span class="gseg">${esc(names.assistant)} needs a key: ${esc(k.label)}</span></span></span><a class="btn primary" href="/keys/${k.id}">Add it securely</a></div>`).join('');
+}
+// Cards with steps to do stand in the conversation, last, beside the message box: the assistant is there to ask.
+export function stepCards(t) {
+  if (t.status === 'done') return [];
+  const keys = (t.key_asks || []).filter((k) => k.steps?.length).map((k) => `<section class="cc" id="key-card-${k.id}"><header><h2>${esc(names.assistant)} needs a key</h2><form method="post" action="/keys/${k.id}/cancel"><button class="btn link">Not now</button></form></header>${k.why ? `<p>${esc(k.why)}</p>` : ''}${keySteps(k, true)}</section>`);
+  return [...(t.connected || []).map((c) => cardDone(c.svc, c.svcName, `${c.said.split('. ')[0].replace(/^(.*?) finished the card and /, '').replace(/\.$/, '')}. ${names.assistant} is picking up the change and then carries on here. It can take a few minutes if other work is going.`)), ...(t.connect || []).map((c) => connectCard(c, { ref: t.ref, certificate: c.certificate })), ...keys].map((h, i) => `<li class="step-card" id="step-card-${i}">${h}</li>`);
 }
 
+const stepsList = (k) => (k.steps?.length ? `<ol class="cx-steps">${k.steps.map((x) => `<li><div><p>${esc(x.text)}</p>${x.link ? goBtn('Open the page', x.link) : ''}</div></li>`).join('')}</ol>` : '');
 // The page a person gives the agent a key on (GET/POST /keys/:id).
 export function keyAskPage({ k, task = null, configured = true, done = false, error = '', agentName = names.assistant }) {
   const back = task ? `<p class="set-note"><a href="/t/${esc(task.ref)}">Back to ${esc(task.title)}</a></p>` : '<p class="set-note"><a href="/admin/keys">Back to Agent keys</a></p>';
@@ -2906,7 +2915,7 @@ export function keyAskPage({ k, task = null, configured = true, done = false, er
   const msg = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : '';
   return `<div class="widepage set-form"><form method="post" action="/keys/${k.id}" class="set-card" autocomplete="off">${head}${msg}
     <p>${esc(k.label)}</p>${k.why ? `<p class="set-note">Why it's needed: ${esc(k.why)}</p>` : ''}
-    <label class="set-field">The key<input name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false" autofocus></label>
+    ${stepsList(k)}<label class="set-field">The key<input name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false"${k.steps?.length ? '' : ' autofocus'}></label>
     <p class="set-note">It goes straight into ${esc(agentName)}'s own settings on your server as ${esc(k.name)}. It never appears in a task, a chat or an email, it isn't stored in TechTeamUp, and nobody can read it back here. To change it later, an admin replaces it in Admin settings &gt; Agent keys.</p>
     <div class="set-acts"><button class="btn primary">Send it securely</button></div>
   </form>${task ? `<form method="post" action="/keys/${k.id}/cancel" class="set-acts"><button class="btn link">Not now: cancel this request</button></form>` : ''}${back}</div>`;

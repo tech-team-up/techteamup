@@ -16,7 +16,7 @@ import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { spawn } from './spawner.js';
 import { agentArgs } from './agentcommand.js';
-import { askPage, connectPage, donePage, fillsPage } from './connectionviews.js';
+import { askPage, cardDone, connectPage, donePage, fillsPage } from './connectionviews.js';
 import { browsersFor, choicesFor, chosenNow, keepUse, planFor, whoUses } from './connectionuse.js';
 import { listPeople, person } from './people.js';
 
@@ -161,7 +161,7 @@ export function createSystems({ command = '', agents = [], timeoutMs = TIMEOUT_M
     const names = Object.keys(SYSTEMS);
     const offered = got.every((r) => Array.isArray(r.offered)) ? names.filter((s) => got.some((r) => r.offered.includes(s))) : names.filter((s) => !SYSTEMS[s].fills); // a command has to name one that needs a browser's gate as well
     // named: the install said which are on for this company, rather than leaving all four open to it.
-    return { on, named: got.every((r) => Array.isArray(r.offered)), offered: names.filter((s) => offered.includes(s) || on[s]) };
+    return { on, settling: keys.filter((k, i) => got[i].settling), named: got.every((r) => Array.isArray(r.offered)), offered: names.filter((s) => offered.includes(s) || on[s]) };
   };
   // A key the assistant would hold itself, for a system it is only ever given through here: the name of that system, so
   // whoever is about to hand it over (or ask for it) is sent to Connections instead.
@@ -188,7 +188,7 @@ export const asksOpen = (db, uid = null) => db.prepare('SELECT * FROM system_ask
 const closeAsks = (db, where, ...a) => db.prepare(`UPDATE system_asks SET closed_at = ? WHERE closed_at IS NULL AND ${where}`).run(Date.now(), ...a);
 
 // owner(req): the signed-in device's session when this is a company owner on it, else null.
-export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, second, sameSite, record, nameOf, agentName, listed, tell, show, showOwn, signers = () => [] }) {
+export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, second, sameSite, record, nameOf, agentName, listed, tell, show, showOwn, cards = null, startCard = null, settled = null, asked = null, seesTask = () => false, signers = () => [] }) {
   setupSystems(db);
   const form = express.urlencoded({ extended: false, limit: '32kb' });
   const choiceOf = (b) => [].concat(b?.place ?? []).map(String);
@@ -200,10 +200,20 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
   const may = (req, res, next) => {
     const session = owner(req);
     if (!session) return refuse(req, res, 'Only a company owner can open this.'), false;
+    if (!second.passed(req.user.id, session) && json(req)) return res.status(403).json({ go: `/second-step?next=${encodeURIComponent(next)}` }), false;
     if (!second.passed(req.user.id, session)) return res.redirect(303, `/second-step?next=${encodeURIComponent(next)}`), false;
     return true;
   };
   const known = (svc) => Object.hasOwn(SYSTEMS, svc);
+  // A card on a task sends in the background and shows the answer where it is.
+  const json = (req) => req.accepts(['html', 'json']) === 'json';
+  // A card somebody who isn't an owner asked for, as the owner's own page for it needs it.
+  const cardOf = (req, svc) => {
+    const c = cards && req.query?.card ? cards.get(req.query.card) : null;
+    if (!c?.open || c.svc !== svc) return null;
+    const p = c.by && !isOwnerNow(c.by) ? person(db, c.by) : null;
+    return { ...c, asker: p ? { id: p.id, name: p.label } : null };
+  };
   const agreedWords = (s) => (s.agree ? { agreed: `${s.warn} ${s.agree}` } : {});
   const others = (req) => listPeople(db).filter((p) => p.id !== req.user.id).map((p) => ({ id: p.id, name: p.label }));
 
@@ -218,7 +228,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
     }
     const on = has?.on[svc] || [];
     if (SYSTEMS[svc].fills) return show(res.status(status).set('Cache-Control', 'no-store'), fillsPage({ svc, s: SYSTEMS[svc], known: !!has, signers: signers(), browsers: browsersFor(db, systems.agents).map((b) => ({ ...b, on: on.includes(b.value), said: saidOf(db, `${svc}:${b.value}`) })), body, error }));
-    show(res.status(status).set('Cache-Control', 'no-store'), connectPage({ svc, s: SYSTEMS[svc], known: !!has, on: on.length > 0, said: saidOf(db, svc), uses: whoUses(db, svc, on), choices: choicesFor(db, systems.agents), chosen: body ? choiceOf(body) : chosenNow(db, svc, on), body, error, certificate, people: others(req), asked: asksOpen(db).filter((a) => a.svc === svc).map((a) => ({ id: a.id, name: nameOf(a.to_user) })) }));
+    show(res.status(status).set('Cache-Control', 'no-store'), connectPage({ svc, s: SYSTEMS[svc], known: !!has, on: on.length > 0, said: saidOf(db, svc), uses: whoUses(db, svc, on), choices: choicesFor(db, systems.agents), chosen: body ? choiceOf(body) : cardOf(req, svc)?.place.length ? cardOf(req, svc).place : chosenNow(db, svc, on), card: cardOf(req, svc), body, error, certificate, people: others(req), asked: asksOpen(db).filter((a) => a.svc === svc).map((a) => ({ id: a.id, name: nameOf(a.to_user) })) }));
   }
 
   // The login goes to each assistant in the plan, and is taken from any that isn't in it. Connected afresh, it is held
@@ -286,7 +296,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
     }
   };
   // One browser's saved logins, by itself: another assistant's are never touched, and its token is never passed on.
-  async function fillsAct(svc, act, body, lines) {
+  async function fillsAct(svc, act, body, lines, by) {
     const s = SYSTEMS[svc];
     const all = browsersFor(db, systems.agents);
     const b = all.length === 1 && body?.browser == null ? all[0] : all.find((x) => x.value === body?.browser);
@@ -309,10 +319,45 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       if (act === 'set') said(r.message);
       else db.prepare('DELETE FROM system_accounts WHERE svc = ?').run(`${svc}:${b.value}`);
       lines(b.value, act === 'set' ? 'saved logins connected' : 'saved logins disconnected');
+      settled?.(svc, act === 'set' ? 'connected' : 'disconnected', by, null, b.value);
       return act === 'set' ? `${s.name} is connected. You’ll see its button when you sign the assistant’s browser in to a website.` : r.message || 'Disconnected.';
     });
   }
-  const back = (res, svc, message) => res.redirect(303, `/admin/connections?ok=${encodeURIComponent(message)}#s-${svc}`);
+  const back = (res, svc, message) => {
+    if (json(res.req)) return res.json({ ok: true, message, html: cardDone(svc, SYSTEMS[svc].name, message) });
+    res.redirect(303, `/admin/connections?ok=${encodeURIComponent(message)}#s-${svc}`);
+  };
+
+  // From the list: a task with the card on it, so the assistant is there to ask.
+  app.post('/admin/systems/:svc/start', form, async (req, res) => {
+    const { svc } = req.params;
+    if (!known(svc)) return refuse(req, res, 'Not found.', 404);
+    if (!owner(req)) return refuse(req, res, 'Only a company owner can open this.');
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
+    try {
+      res.redirect(303, `/t/${await startCard(svc, req.body?.kind === 'login' ? 'login' : 'connect', req.user)}`);
+    } catch (e) {
+      refuse(req, res, e.status ? e.message : 'That didn’t work. Try again.', e.status || 500);
+    }
+  });
+  // Which step they're on, and putting a card away. Whoever can open its task may do either.
+  const cardHere = (req) => {
+    const c = cards?.get(req.params.id);
+    return c?.open && seesTask(req, c.taskId) ? c : null;
+  };
+  app.post('/connect/card/:id/step', express.json({ limit: '1kb' }), (req, res) => {
+    const c = cardHere(req);
+    if (!c || !sameSite(req)) return res.status(404).json({ error: 'Not found.' });
+    cards.step(c.id, req.body?.step);
+    res.json({ ok: true });
+  });
+  app.post('/connect/card/:id/cancel', form, (req, res) => {
+    const c = cardHere(req);
+    if (!c) return refuse(req, res, 'Not found.', 404);
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
+    const said = settled(c.svc, 'cancelled', req.user?.id ?? null, c.id);
+    res.redirect(303, said ? `/t/${said}` : '/');
+  });
 
   app.get('/admin/systems', (req, res) => res.redirect(303, '/admin/connections'));
   app.get('/admin/systems/:svc', tries, (req, res) => (!known(req.params.svc) ? refuse(req, res, 'Not found.', 404) : may(req, res, `/admin/systems/${req.params.svc}`) ? page(req, res, req.params.svc) : null));
@@ -327,10 +372,11 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
     try {
       if (s.fills) {
         if (!['set', 'check', 'remove'].includes(act)) return refuse(req, res, 'Not found.', 404);
-        return back(res, svc, await fillsAct(svc, act, req.body, lines));
+        return back(res, svc, await fillsAct(svc, act, req.body, lines, by));
       }
       if (act === 'unask') {
         closeAsks(db, 'svc = ?', svc);
+        asked?.(svc);
         return back(res, svc, 'You’ve taken the request back.');
       }
       if (s.agree && ['set', 'ask'].includes(act) && req.body?.agree !== '1') throw bad('Tick the box to say you understand what this login could do.');
@@ -338,6 +384,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
         const plan = planFor(db, systems.agents, choiceOf(req.body));
         const given = systems.read(svc, req.body);
         await once(svc, () => connect(svc, given, plan, { by }));
+        settled?.(svc, 'connected', by);
         return back(res, svc, `${s.name} is connected.`);
       }
       if (act === 'ask') {
@@ -348,6 +395,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
         const id = Number(db.prepare('INSERT INTO system_asks (svc, choice, agreed, to_user, by_user, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(svc, JSON.stringify(choiceOf(req.body)), s.agree ? 1 : 0, to.id, by, Date.now()).lastInsertRowid);
         record({ event: 'look-ups asked for', system: s.name, by, name: nameOf(by), why: `from ${nameOf(to.id)}`, ...agreedWords(s) });
         tell(to.id, `Connect ${s.name}`, `${nameOf(by)} asked you to add its login. The steps are on the page.`, `/connect/${id}`);
+        asked?.(svc, to.id);
         return back(res, svc, `${nameOf(to.id)} has been asked to add it.`);
       }
       const on = (await systems.all()).on[svc] || [];
@@ -365,6 +413,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
         });
         db.prepare('DELETE FROM system_accounts WHERE svc = ?').run(svc);
         closeAsks(db, 'svc = ?', svc);
+        settled?.(svc, 'disconnected', by);
         return back(res, svc, said || 'Disconnected.');
       }
       // Who can use it: the login it has goes to any assistant that now needs it, and leaves any that doesn't.
@@ -387,8 +436,10 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       });
       // A colleague still to type its login in does it for whoever has it now, not whoever had it when they were asked.
       db.prepare('UPDATE system_asks SET choice = ? WHERE svc = ? AND closed_at IS NULL').run(JSON.stringify(choiceOf(req.body)), svc);
+      settled?.(svc, 'given', by);
       return back(res, svc, 'Saved.');
     } catch (e) {
+      if (json(req)) return res.status(e.status || 500).json({ error: e.status ? e.message : 'That didn’t work. Try again.' });
       await page(req, res, svc, { error: e.status ? e.message : 'That didn’t work. Try again.', body: ['set', 'ask', 'use'].includes(act) ? req.body : null, status: e.status || 500 });
     }
   });
@@ -427,7 +478,9 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
     const s = SYSTEMS[a.svc];
     if (req.body?.no) {
       closeAsks(db, 'id = ?', a.id);
+      asked?.(a.svc);
       tell(a.by_user, `${s.name} isn’t connected yet`, `${nameOf(req.user.id)} doesn’t have its login.`, `/admin/systems/${a.svc}`);
+      if (json(req)) return res.json({ ok: true, html: cardDone(a.svc, s.name, `Thanks. ${nameOf(a.by_user)} has been told.`) });
       return showOwn(res, 'Connections', donePage(`Thanks. ${nameOf(a.by_user)} has been told.`));
     }
     try {
@@ -436,8 +489,11 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       const given = systems.read(a.svc, req.body);
       const said = await once(a.svc, () => connect(a.svc, given, plan, { by: req.user.id, asker: a.by_user }));
       tell(a.by_user, `${s.name} is connected`, `${nameOf(req.user.id)} added it. ${said}`, '/admin/connections');
+      settled?.(a.svc, 'connected', req.user.id);
+      if (json(req)) return res.json({ ok: true, html: cardDone(a.svc, s.name, `${s.name} is connected. ${nameOf(a.by_user)} has been told.`) });
       showOwn(res, 'Connections', donePage(`${s.name} is connected. ${nameOf(a.by_user)} has been told, so you’re finished.`));
     } catch (e) {
+      if (json(req)) return res.status(e.status || 500).json({ error: e.status ? e.message : 'That didn’t work. Try again.' });
       await askShown(req, res, a, { error: e.status ? e.message : 'That didn’t work. Try again.', status: e.status || 500 }).catch(() => refuse(req, res, 'That didn’t work. Try again.', 500));
     }
   });

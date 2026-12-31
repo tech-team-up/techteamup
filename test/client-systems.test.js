@@ -417,7 +417,7 @@ test('1Password is set for one browser, never shared or listed as the assistantâ
   assert.doesNotMatch(page.slice(page.indexOf('id="b-main"')).split('</section>')[0], /Disconnect 1Password/);
   assert.match(await (await me.get('/admin/approvals')).text(), /Saved logins disconnected<\/b> <span>1Password Â· for /);
   // Nor can it be handed to an assistant as a key.
-  assert.match(await (await me.post('/admin/keys', { name: 'OP_SERVICE_ACCOUNT_TOKEN', label: 'x', value: token })).text(), /1Password is connected in Admin settings/);
+  assert.match(await (await me.post('/admin/keys', { name: 'OP_SERVICE_ACCOUNT_TOKEN', label: 'x', value: token })).text(), /Ask the assistant to connect 1Password instead/);
   const kate = await login('kate');
   assert.ok([302, 303, 403].includes((await kate.get('/admin/systems/onepassword')).status));
 });
