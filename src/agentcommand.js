@@ -17,7 +17,8 @@ export function browserGates(env) {
   for (const k of Object.keys(env).sort()) {
     const m = /^BROWSER_GATE_URL(?:_(A[1-9]\d{0,8}))?$/.exec(k);
     const key = m && env[m[1] ? `BROWSER_GATE_KEY_${m[1]}` : 'BROWSER_GATE_KEY'];
-    if (key && env[k]) out.push({ agent: m[1] ? m[1].toLowerCase() : 'main', url: env[k].replace(/\/$/, ''), key });
+    // BROWSER_PEOPLE=1: the main agent's gate has a browser for each person behind it (personbrowsers.js).
+    if (key && env[k]) out.push({ ...(!m[1] && env.BROWSER_PEOPLE === '1' ? { people: true } : {}), agent: m[1] ? m[1].toLowerCase() : 'main', url: env[k].replace(/\/$/, ''), key });
   }
   return out;
 }

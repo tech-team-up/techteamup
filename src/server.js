@@ -53,6 +53,7 @@ import { createWhatsApp, whatsappRoutes, startsTurn } from './whatsapp.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
+import { companySignedIn, createPersonBrowsers, personOfKey } from './personbrowsers.js';
 import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
@@ -371,6 +372,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   // With teams on, someone who only runs the settings is not an owner: they approve nothing and set none of this.
   const gateOwner = (u) => isAdmin(u) && (!teamsOn(db) || companyOwner(db, u.id));
   const signIns = createSignInAsks({ db });
+  const peopleGate = [].concat(browserGate || []).find((g) => g.people);
+  const personBrowsers = peopleGate ? createPersonBrowsers({ db, sendKey: peopleGate.key }) : null;
   // Who may sign an assistant's browser in, for what somebody is told before its saved logins are connected.
   const signInPeople = () => listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => ({ name: p.label || p.email.split('@')[0], runs: operatorLogins.includes(p.email.toLowerCase()) }));
   const orWords = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} or ${l.at(-1)}` : l[0] || 'An owner');
@@ -1051,6 +1054,13 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (b.learn) return res.json(mayLearn(db, agent, b.session));
     if (b.name == null) return res.json({ ok: true });
     const r = mayUse(db, agent, b.session, String(b.name));
+    // A browser for each person: whose this step is for, and the pass its gate opens that one on.
+    if (r.ok && b.browser === true && personBrowsers && isMainAgent(agent)) {
+      const s = personBrowsers.step(b.session, typeof b.url === 'string' ? b.url : null);
+      if (!s.ok) return res.json(s);
+      personBrowsers.ready(s.browser, systems?.makeBrowser).catch((e) => log.error(`browser for ${s.browser}: ${e.message}`));
+      return res.json({ ok: true, browser: s.browser, pass: s.pass });
+    }
     if (!r.ok) log.log?.(`connection ${String(b.name).slice(0, 64)} refused for a conversation of agent ${agent.id}`);
     res.json(r);
   });
@@ -4233,12 +4243,15 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const someone = (id) => person(db, id)?.label || 'Someone';
   // Asked: the task says it needs a person, and whoever may approve it is told on their devices.
   // The assistant asked for its browser to be signed in: the people who may do it are told.
+  // With a browser each, the sign-in is for whoever this work is for, in theirs.
+  signIns.whose = (task, url, agent) => (personBrowsers && agent === 'main' ? personBrowsers.signsIn(db.prepare('SELECT session_id FROM tasks WHERE id = ?').get(task.id)?.session_id, url)?.browser : null) || null;
   signIns.asked = (task, a) => {
     const what = `Sign the browser in to ${a.site}`;
     const worker = workerOf(db, task);
     const who = worker.type === 'agent' ? worker.name : names.assistant;
-    tasks.update(task.ref, { status: 'needs_you', needs: what, context: `${a.why}\n\nPress Sign in on this task. You sign in yourself in ${who}'s browser, and it can't see the password.`, system: true });
-    const can = listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => p.id);
+    tasks.update(task.ref, { status: 'needs_you', needs: what, context: `${a.why}\n\n${personOfKey(a.agent) != null ? `This is ${someone(personOfKey(a.agent))}'s to do, with their own login.` : 'Press Sign in on this task.'} You sign in yourself in ${who}'s browser, and it can't see the password.`, system: true });
+    const theirs = personOfKey(a.agent);
+    const can = theirs != null ? [theirs] : listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web')).map((p) => p.id);
     const told = notifier?.tell?.({ ...task, title: `Sign in for ${who}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
     told?.catch?.((e) => log.error(`sign-in alert: ${e.message}`));
   };
@@ -4254,12 +4267,21 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const browsers = new Map();
   for (const g of [].concat(browserGate || [])) {
     const agent = g.agent || 'main';
-    const call = async (method, path, body) => {
-      const r = await fetch(g.url + path, { method, signal: AbortSignal.timeout(40_000), headers: { authorization: `Bearer ${g.key}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const callFor = (to) => async (method, path, body) => {
+      const r = await fetch(g.url + path, { method, signal: AbortSignal.timeout(40_000), headers: { authorization: `Bearer ${g.key}`, 'content-type': 'application/json', ...(to ? { 'x-ttu-browser': to } : {}) }, body: body ? JSON.stringify(body) : undefined });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw Object.assign(new Error(r.status === 422 && j.error ? `${j.error}.` : 'The browser didn’t answer. Try again in a minute.'), { status: 400 });
       return j;
     };
+    const call = callFor(null);
+    if (g.people) {
+      // Somebody's own: named by them alone, and there from the first time they need it.
+      browsers.own = (k) => {
+        const id = personOfKey(k);
+        return id != null && person(db, id) ? { call: async (...a) => (await personBrowsers.ready(k, systems?.makeBrowser), callFor(k)(...a)), name: () => null, person: id } : null;
+      };
+      browsers.company = (url) => companySignedIn(db, url);
+    }
     browsers.set(agent, { call, name: () => (agent === 'main' ? mainAgent(db)?.name : listAgents(db).find((a) => a.key === agent)?.name) || null });
     gate.builtIn({ name: agent === 'main' ? 'Browser' : `Browser ${agent}`, as: 'Browser', agent, baseUrl: g.url, headers: { authorization: `Bearer ${g.key}` }, actions: { send: { kind: 'web', label: 'Send this on a website', method: 'POST', path: '/send', fields: { site: 'text', sends: 'text', address: 'text', id: 'text' } } } });
   }

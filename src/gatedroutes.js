@@ -267,17 +267,26 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedI
   };
   const whose = (req) => {
     const k = String(askOf(req)?.agent || req.body?.agent || req.query?.agent || 'main');
-    return browsers.has(k) ? k : null;
+    return browserOf(k) ? k : null;
   };
-  const called = (k) => (browsers.size > 1 ? browsers.get(k)?.name() || '' : '');
+  const browserOf = (k) => browsers.get(k) || browsers.own?.(k) || null;
+  const called = (k) => (browsers.size > 1 ? browserOf(k)?.name() || '' : '');
   const mayDrive = (req) => {
     if (!whose(req) || !device(req)) return 404;
+    // Somebody's own browser is theirs alone, an owner included, and needs no right to approve: what it sends once they
+    // have gone still waits for one. The second step is asked for where they have set one up.
+    const theirs = browserOf(whose(req)).person;
+    if (theirs != null) return theirs !== req.user.id ? 404 : !second.has(req.user.id) || second.passed(req.user.id, device(req)) ? 0 : 401;
     if (!gate.mayKind(req.user, 'web')) return 403;
     return second.passed(req.user.id, device(req)) ? 0 : 401;
   };
-  const drivers = new Map([...browsers.keys()].map((k) => [k, { user: null, session: null, until: 0 }]));
+  const drivers = new Map();
+  const driverOf = (k) => {
+    if (!drivers.has(k)) drivers.set(k, { user: null, session: null, until: 0 });
+    return drivers.get(k);
+  };
   const drives = (req) => {
-    const d = drivers.get(whose(req));
+    const d = whose(req) && driverOf(whose(req));
     return !!d && d.until > Date.now() && d.session === device(req) && d.user === req.user?.id;
   };
   // The browser's gate says which saved logins were filled in since it was last asked, by name: whoever drove it then.
@@ -298,7 +307,7 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedI
     if (no_ === 401) return res.redirect(303, `/second-step?next=${encodeURIComponent(askOf(req) ? `/assistant-browser?ask=${askOf(req).id}` : back(whose(req)))}`);
     if (no_ === 403 && askOf(req)) return show(res, 'The assistant’s browser', '<div class="widepage set-form"><section class="set-card"><h1 class="headline">Someone else needs to do this</h1><p>You can’t sign the browser in. An owner can, or can let you in Admin settings, Approvals, under Sending on a website.</p></section></div>', 403);
     if (no_) return no(res, no_);
-    const driver = drivers.get(whose(req));
+    const driver = driverOf(whose(req));
     if (drives(req) && driver.live) return show(res, 'Sign in', signInPage({ agent: whose(req), live: driver.live, site: driver.site, until: driver.until / 1000, when }));
     cardPage(req, res);
   });
@@ -307,14 +316,14 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedI
     if (no_) return no(res, no_);
     if (!sameSite(req)) return no(res, 403);
     const k = whose(req);
-    const driver = drivers.get(k);
+    const driver = driverOf(k);
     const ask = askOf(req);
     let url = ask ? ask.url : String(req.body?.url || '').trim();
     if (!/^[a-z]+:\/\//i.test(url)) url = `https://${url}`;
     try {
       if (driver.until > Date.now() && !drives(req)) throw new Error('Someone else is using it just now.');
       const u = new URL(url);
-      const r = await browsers.get(k).call('POST', '/person', { minutes: 10, url: u.href });
+      const r = await browserOf(k).call('POST', '/person', { minutes: 10, url: u.href });
       filledIn(k, r, { user: driver.last }); // left from a sign-in that ran out of time
       Object.assign(driver, { user: req.user.id, last: req.user.id, session: device(req), until: r.until * 1000, live: r.live, site: u.host, ask: ask?.id || null });
       gate.record({ event: 'sign-in started', site: u.host, by: req.user.id, name: nameOf(req.user.id), ...(k === 'main' ? {} : { agent: k }) });
@@ -328,9 +337,10 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signedI
     if (!sameSite(req) || !drives(req)) return no(res, 403);
     const k = whose(req);
     try {
-      filledIn(k, await browsers.get(k).call('POST', '/person', { minutes: 0 }), drivers.get(k));
-      const { ask, site } = drivers.get(k);
-      Object.assign(drivers.get(k), { user: null, session: null, until: 0, live: '', ask: null });
+      filledIn(k, await browserOf(k).call('POST', '/person', { minutes: 0 }), driverOf(k));
+      const { ask, site } = driverOf(k);
+      if (k === 'main' && site) browsers.company?.(`https://${site}`);
+      Object.assign(driverOf(k), { user: null, session: null, until: 0, live: '', ask: null });
       gate.record({ event: 'sign-in finished', by: req.user.id, name: nameOf(req.user.id), ...(k === 'main' ? {} : { agent: k }) });
       const a = ask && signIns?.get(ask);
       if (a?.open && signIns.end(a.id, req.user.id)) {

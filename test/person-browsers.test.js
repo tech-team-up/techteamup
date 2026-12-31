@@ -1,73 +1,100 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { createPersonBrowsers, signPass } from '../src/personbrowsers.js';
-import { personOfWork, plantRunKey } from '../src/runscope.js';
+import { addPerson, setOwner } from '../src/auth.js';
+import { companyPeople, companySignedIn, createPersonBrowsers, personOfKey, setCompanyPeople, signPass } from '../src/personbrowsers.js';
+import { setMeta } from '../src/db.js';
+import { plantRunKey } from '../src/runscope.js';
+import * as T from '../src/teams.js';
+import { setup } from './helpers.js';
 
-const NICK = 1;
-const SCOTT = 2;
-function set() {
-  const db = new DatabaseSync(':memory:');
-  db.exec("CREATE TABLE tasks (id INTEGER, session_id TEXT); CREATE TABLE asks (id INTEGER, session_id TEXT, started INTEGER); INSERT INTO tasks VALUES (71,'s-task'),(72,'s-quiet'); INSERT INTO asks VALUES (81,'s-ask',1);");
-  const may = new Set([NICK, SCOTT]);
-  const shared = new Set();
-  return { may, shared, b: createPersonBrowsers({ db, sendKey: 'send', companySites: () => ['supplier.example'], mayCompany: (id) => may.has(id), othersRead: (w) => shared.has(w.taskId) }) };
+const PW = 'correct horse battery staple';
+// Nick owns the company. Scott and Steve are staff in the same workspace.
+async function company(t) {
+  const ctx = setup();
+  t.after(() => ctx.tasks.stop());
+  const { db, tasks } = ctx;
+  await setOwner(db, 'nick@example.test', PW);
+  const add = async (name) => Number(await addPerson(db, { email: `${name}@example.test`, name, role: 'member', password: PW }));
+  const [scott, steve] = [await add('scott'), await add('steve')];
+  const a = db.prepare('SELECT id, name FROM brands ORDER BY sort, id LIMIT 1').get();
+  T.switchOn(db, 1);
+  T.setPeople(db, a.id, [scott, steve], 1);
+  const task = async (lead, mine) => {
+    const { ref } = await tasks.create({ brand: a.name, title: 'Work', brief: 'b', start: false, owner: String(lead) });
+    const { id } = db.prepare('SELECT id FROM tasks WHERE ref = ?').get(ref);
+    db.prepare('UPDATE tasks SET session_id = ? WHERE id = ?').run(`s-${id}`, id);
+    if (mine) T.setPrivate(db, id, true, lead);
+    return { id, sid: `s-${id}` };
+  };
+  return { db, scott, steve, task, b: createPersonBrowsers({ db, sendKey: 'send' }) };
 }
 
-test('work opens the browser of whoever asked for it, not of the task’s owner', () => {
-  const { b } = set();
-  const end = plantRunKey({ userId: SCOTT, taskId: 71 });
-  const r = b.step('s-task', 'https://shop.example/orders');
-  assert.equal(r.browser, 'p2');
-  assert.match(r.pass, /^p2\.\d{10}\.[0-9a-f]{64}$/);
+test('work opens the browser of whoever asked for it, on a pass the gate checks', async (t) => {
+  const { scott, task, b } = await company(t);
+  const x = await task(scott, true);
+  const end = plantRunKey({ userId: scott, taskId: x.id });
+  const r = b.step(x.sid, 'https://shop.example.com/orders');
+  assert.equal(r.browser, `p${scott}`);
+  const [, ends, sig] = r.pass.split('.');
+  assert.equal(sig, crypto.createHmac('sha256', 'send').update(`browser.p${scott}.${ends}`).digest('hex'));
   end();
-  const next = plantRunKey({ userId: NICK, taskId: 71 });
-  assert.equal(b.step('s-task').browser, 'p1', 'the next person’s turn doesn’t carry on in Scott’s page');
-  next();
+  assert.equal(b.step(x.sid).ok, false, 'nobody’s run is going');
+  assert.equal(signPass('p2', 'send', 1_800_000_000_000).split('.')[1], '1800000060');
+  assert.equal(personOfKey('p2'), 2);
+  for (const k of ['main', 'p0', 'p-1', 'p2x', 'a2', '', null]) assert.equal(personOfKey(k), null, String(k));
 });
 
-test('nobody known, or two people at once, opens nothing', () => {
-  const { b } = set();
-  assert.equal(b.step('s-quiet').ok, false);
-  assert.equal(b.step('no-such').ok, false);
-  const a = plantRunKey({ userId: SCOTT, taskId: 72 });
-  const c = plantRunKey({ userId: NICK, taskId: 72 });
-  assert.equal(b.step('s-quiet').ok, false);
-  a();
-  assert.equal(b.step('s-quiet').browser, 'p1');
-  c();
-  assert.equal(personOfWork({ taskId: 72 }), null);
+test('two people’s runs at once: neither’s browser, never a guess', async (t) => {
+  const { scott, steve, task, b } = await company(t);
+  const x = await task(scott, true);
+  const [one, two] = [plantRunKey({ userId: scott, taskId: x.id }), plantRunKey({ userId: steve, taskId: x.id })];
+  assert.equal(b.step(x.sid).ok, false);
+  two();
+  assert.equal(b.step(x.sid).browser, `p${scott}`);
+  one();
 });
 
-test('a company login is used where there is one, only by people who may', () => {
-  const { b, may } = set();
-  const end = plantRunKey({ userId: SCOTT, askId: 81 });
-  assert.equal(b.step('s-ask', 'https://portal.supplier.example/x').browser, 'main');
-  assert.equal(b.step('s-ask').browser, 'main', 'a click stays on that page');
-  may.delete(SCOTT);
-  assert.equal(b.step('s-ask').browser, 'p2', 'taken away while he is on it');
-  assert.equal(b.step('s-ask', 'https://portal.supplier.example/x').browser, 'p2');
-  may.add(SCOTT);
-  for (const u of ['https://supplier.example.evil.test/', 'https://notsupplier.example/', 'https://supplier.example@evil.test/', 'javascript:supplier.example', 'supplier.example', ''])
-    assert.equal(b.step('s-ask', u).browser, 'p2', u);
-  end();
-});
-
-test('a person’s own logins stay out of work others read', () => {
-  const { b, shared } = set();
-  const end = plantRunKey({ userId: SCOTT, taskId: 71 });
-  assert.equal(b.step('s-task').browser, 'p2');
-  shared.add(71);
-  const r = b.step('s-task');
+test('what somebody’s own login shows stays out of work others read', async (t) => {
+  const { db, scott, task, b } = await company(t);
+  const x = await task(scott, true);
+  const end = plantRunKey({ userId: scott, taskId: x.id });
+  assert.equal(b.step(x.sid).browser, `p${scott}`);
+  T.setPrivate(db, x.id, false, scott);
+  const r = b.step(x.sid);
   assert.equal(r.ok, false, 'shared while he is on the page');
   assert.equal(r.pass, undefined);
-  assert.equal(b.step('s-task', 'https://supplier.example/').browser, 'main', 'the company login still works there');
+  companySignedIn(db, 'https://www.supplier.com/login');
+  assert.equal(b.step(x.sid, 'https://portal.supplier.com/x').browser, 'main', 'a company login still works there');
   end();
 });
 
-test('the pass is what the gate checks', () => {
-  const p = signPass('p2', 'send', 1_800_000_000_000);
-  const sig = crypto.createHmac('sha256', 'send').update('browser.p2.1800000060').digest('hex');
-  assert.equal(p, `p2.1800000060.${sig}`);
+test('a company login is used where there is one, by the people an owner chose', async (t) => {
+  const { db, scott, steve, task, b } = await company(t);
+  const x = await task(scott, true);
+  const end = plantRunKey({ userId: scott, taskId: x.id });
+  companySignedIn(db, 'https://supplier.com/');
+  assert.equal(b.step(x.sid, 'https://supplier.com/x').browser, 'main');
+  assert.equal(b.step(x.sid).browser, 'main', 'a click stays on that page');
+  assert.equal(b.signsIn(x.sid, 'https://supplier.com/').browser, 'main');
+  assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, `p${scott}`);
+  setCompanyPeople(db, [steve]);
+  assert.equal(b.step(x.sid).browser, `p${scott}`, 'taken away while he is on it');
+  assert.equal(b.step(x.sid, 'https://supplier.com/x').browser, `p${scott}`);
+  setCompanyPeople(db, null);
+  for (const u of ['https://supplier.com.evil.test/', 'https://notsupplier.com/', 'https://supplier.com@evil.test/', 'javascript:supplier.com', 'supplier.com', ''])
+    assert.equal(b.step(x.sid, u).browser, `p${scott}`, u);
+  setMeta(db, 'company_browser_people', '{broken');
+  assert.deepEqual(companyPeople(db), [], 'a list that can’t be read lets nobody in');
+  end();
+});
+
+test('a browser is made once, the first time it is needed', async (t) => {
+  const { b } = await company(t);
+  const made = [];
+  await b.ready('main', async (k) => made.push(k));
+  await b.ready('p2', async () => { throw new Error('busy'); }).catch(() => {});
+  await b.ready('p2', async (k) => made.push(k));
+  await b.ready('p2', async (k) => made.push(k));
+  assert.deepEqual(made, ['p2']);
 });

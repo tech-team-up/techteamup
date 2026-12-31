@@ -3,10 +3,13 @@
 // assistant's say and never the owner of the task when somebody else wrote. The gate in front of the browsers opens one
 // only on a pass signed here (template: lib/browser/webgate.py), so nothing the assistant writes can choose.
 import crypto from 'node:crypto';
+import { getMeta, setMeta } from './db.js';
 import { personOfWork } from './runscope.js';
+import { readers } from './teams.js';
 
 export const COMPANY = 'main';
 export const keyOfPerson = (id) => `p${id}`;
+export const personOfKey = (k) => (/^p[1-9]\d{0,8}$/.test(String(k)) ? Number(String(k).slice(1)) : null);
 const LASTS = 60; // seconds: one step, asked for again before the next
 const siteOf = (url) => {
   try {
@@ -29,17 +32,64 @@ function workAt(db, sessionId) {
   if (!sid) return null;
   const t = db.prepare('SELECT id FROM tasks WHERE session_id = ? LIMIT 1').get(sid);
   if (t) return { taskId: t.id };
-  const a = db.prepare('SELECT id FROM asks WHERE session_id = ? ORDER BY started DESC LIMIT 1').get(sid);
-  return a ? { askId: a.id } : null;
+  const a = db.prepare('SELECT id, team_id, own FROM asks WHERE session_id = ? ORDER BY started DESC LIMIT 1').get(sid);
+  return a ? { askId: a.id, place: a.team_id == null ? null : { team: a.team_id, own: !!a.own } } : null;
 }
 
-// othersRead(work, personId): whether anyone but this person can read the work. What their own logins show stays out of
-// it until pages are trimmed for every reader (/api/agent/cut).
-// companySites(): sites the company's browser is signed in to. mayCompany(personId): whether this person may use it.
-export function createPersonBrowsers({ db, sendKey, companySites, mayCompany, othersRead, now = Date.now }) {
+// Anyone but this person who can read the work. A question with no place yet is its asker's alone.
+export function othersRead(db, work, who) {
+  const at = work.taskId ?? work.place;
+  return at != null && readers(db, who, at).some((u) => u !== who);
+}
+
+// The sites the company's own browser was signed in to by a person, so work on one of them uses that login.
+const SITES = 'company_browser_sites';
+export const companySites = (db) => {
+  try {
+    const l = JSON.parse(getMeta(db, SITES) || '[]');
+    return Array.isArray(l) ? l.filter((s) => typeof s === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+export function companySignedIn(db, url) {
+  const host = siteOf(url)?.replace(/^www\./, '');
+  if (host) setMeta(db, SITES, JSON.stringify([...new Set([...companySites(db), host])].slice(-200)));
+}
+// Who may use the company's logins: an owner's choice of people, or everyone who has the browser (null).
+const PEOPLE = 'company_browser_people';
+export function companyPeople(db) {
+  try {
+    const l = JSON.parse(getMeta(db, PEOPLE) || 'null');
+    return Array.isArray(l) ? l.map(Number) : null;
+  } catch {
+    return []; // unreadable: nobody, never everybody
+  }
+}
+export const setCompanyPeople = (db, ids) => setMeta(db, PEOPLE, JSON.stringify(ids == null ? null : [...new Set(ids.map(Number))]));
+export const forgetCompanySite = (db, site) => setMeta(db, SITES, JSON.stringify(companySites(db).filter((s) => s !== site)));
+
+// mayCompany(personId): whether this person may use the company's browser. What somebody's own logins show stays out of
+// work others read until pages are trimmed for every reader (/api/agent/cut).
+export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => companyPeople(db)?.includes(id) ?? true, now = Date.now }) {
+  const made = new Set(); // browsers known to be there, so making one is asked for once
   const at = new Map(); // conversation -> the browser its last page was opened in
   const no = (why) => ({ ok: false, why });
   return {
+    // Whose browser a sign-in asked for on this work is: the company's where that is the one in use, else the person's own.
+    signsIn(sessionId, url) {
+      const work = workAt(db, sessionId);
+      const who = work && personOfWork(work, now());
+      if (who == null) return null;
+      const host = siteOf(url);
+      return host && companySites(db).some((s) => within(host, s)) && mayCompany(who) ? { browser: COMPANY, person: who } : { browser: keyOfPerson(who), person: who };
+    },
+    // Made by itself the first time it is needed. make(key) is the server's own command.
+    async ready(browser, make) {
+      if (browser === COMPANY || made.has(browser) || !make) return;
+      await make(browser);
+      made.add(browser);
+    },
     // One step: { ok, pass, browser, person } or why not. url is given when the step opens an address.
     step(sessionId, url = null) {
       const work = workAt(db, sessionId);
@@ -51,9 +101,9 @@ export function createPersonBrowsers({ db, sendKey, companySites, mayCompany, ot
       let browser = was && was.who === who ? was.browser : own;
       if (url != null) {
         const host = siteOf(url);
-        browser = host && companySites().some((s) => within(host, s)) && mayCompany(who) ? COMPANY : own;
+        browser = host && companySites(db).some((s) => within(host, s)) && mayCompany(who) ? COMPANY : own;
       } else if (browser === COMPANY && !mayCompany(who)) browser = own;
-      if (browser === own && othersRead(work, who)) return no('Other people can read this work, so nobody’s own logins are opened in it. Nothing was done. Read public pages with web_extract. If a login is needed, offer to do that part in a private task for the person who asked.');
+      if (browser === own && othersRead(db, work, who)) return no('Other people can read this work, so nobody’s own logins are opened in it. Nothing was done. Read public pages with web_extract. If a login is needed, offer to do that part in a private task for the person who asked.');
       if (at.size > 2000) at.delete(at.keys().next().value);
       at.delete(sessionId);
       at.set(sessionId, { who, browser });
