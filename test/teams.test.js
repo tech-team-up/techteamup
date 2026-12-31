@@ -111,6 +111,39 @@ test('memory: shared work is the team\'s, private work the person\'s, and a run 
   assert.match(teamRunNote(db, 'KEY', { id: one, label: 'one' }, x.id), /Only one reads this/);
 });
 
+test('memory: a second company owner leaves the first one\'s assistant with what it knows about them', async (t) => {
+  const { db, a, b, add, task } = await company(t);
+  const staff = await add('staff');
+  T.switchOn(db, 1);
+  T.setSharing(db, false, 1);
+  T.setPeople(db, a.id, [staff], 1);
+  T.saveTeam(db, b.id, { entry: 'hidden' }, 1);
+  const [mine, shared] = [await task(b), await task(a)];
+  const places = (uid) => [T.memoryPlace(db, uid, mine.id), T.memoryPlace(db, uid, { team: b.id, own: false }), T.memoryPlace(db, uid, shared.id)?.id];
+  const before = places(1);
+  assert.deepEqual(before, [null, null, `team-${a.id}`]);
+  const second = await add('second', 'admin');
+  T.setStanding(db, second, 'owner', 1);
+  assert.ok(T.personSees(db, second, mine.id));
+  assert.deepEqual(places(1), before, 'the first owner\'s stays where it was');
+  assert.deepEqual(places(second), before, 'the second one\'s is their own, never the first one\'s');
+  // Somebody else let in: it is the workspace\'s again, so nothing of the owner\'s own comes back in it.
+  T.setPeople(db, b.id, [staff], 1);
+  assert.equal(T.memoryPlace(db, 1, mine.id).id, `team-${b.id}`);
+  T.setPeople(db, b.id, [], 1);
+  // A private task another owner follows keeps to itself.
+  T.setPrivate(db, mine.id, true, 1);
+  db.prepare('INSERT INTO task_watchers (task_id, user_id, created_at) VALUES (?, ?, 1)').run(mine.id, second);
+  assert.equal(T.memoryPlace(db, 1, mine.id).id, `task-${mine.id}`);
+  T.setPrivate(db, mine.id, false, 1);
+  // With sharing on the owners share the place, and each still has their own in it.
+  T.setSharing(db, true, 1);
+  const s = T.memoryScopes(db, 1, mine.id);
+  assert.equal(s.keep, T.scopeOf(b.id));
+  assert.ok(s.read.includes(T.ownScope(1)) && !s.read.includes(T.ownScope(second)));
+  assert.ok(!T.memoryScopes(db, 1, shared.id).read.includes(T.ownScope(1)), 'never in work staff read');
+});
+
 test('leaving a team ends what they watched in it; what they lead stays theirs', async (t) => {
   const { db, a, add, task } = await company(t);
   const [one, two] = [await add('one'), await add('two')];
