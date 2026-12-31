@@ -77,7 +77,7 @@ export const SYSTEMS = {
     name: '1Password', fills: true, key: /^op_/i, who: 'An owner or administrator of your 1Password',
     looks: 'Fills in a saved username, password or code when someone signs the assistant’s browser in. The assistant never sees them.',
     steps: [
-      { t: 'Make a new vault for this browser alone. Copy in only the logins it may use, each with its website saved.', go: ['Open 1Password', 'https://my.1password.eu'] },
+      { t: 'Sign in to 1Password on its website, where you normally do. Make a new vault for this browser alone. Copy in only the logins it may use, each with its website saved.' },
       { t: 'Open Developer, then Directory. Choose Other, then Create a Service Account.' },
       { t: 'Let it read that one vault, and nothing else.' },
       { t: '1Password shows a token once. Copy it here.', f: [{ f: 'token', label: 'Service account token', secret: true, hint: 'It starts ops_.' }] },
