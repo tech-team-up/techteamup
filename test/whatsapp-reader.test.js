@@ -566,3 +566,19 @@ test('the library itself leaves nothing about an unticked chat', { skip: !fs.exi
   assert.match(await run(state.keys), /message-secret-447700900001/, 'as the library does it');
   assert.doesNotMatch(await run(forgetful(state.keys, dir)), /447700900001/);
 });
+
+test('check: words as they are now, deleted for everyone, and nothing from a chat nobody ticked', async (t) => {
+  const { call, emit } = await setup(t);
+  await call('POST', '/person-1/link');
+  await emit('connection.update', { connection: 'open' });
+  await emit('chats.upsert', [{ id: ORDERS, name: 'Trade' }, { id: FAMILY, name: 'Family' }]);
+  await call('PUT', '/person-1/chats', { chats: [{ id: ORDERS }] });
+  for (const id of ['a', 'b', 'c']) await emit('messages.upsert', { messages: [msg(ORDERS, id, `words ${id}`, { participant: BOSS })] });
+  await emit('messages.upsert', { messages: [msg(FAMILY, 'f', 'private', { participant: BOSS }), change('a', BOSS, 14, 'changed')] });
+  await emit('messages.upsert', { messages: [msg(ORDERS, 'z', '', { participant: BOSS, message: { protocolMessage: { type: 0, key: { id: 'b' } } } })] });
+  await emit('messages.delete', { keys: [{ remoteJid: ORDERS, id: 'c', participant: BOSS }] }); // only on their own phone
+  const check = async (chat, ids) => (await call('POST', '/person-1/check', { chat, ids })).body;
+  const got = await check(ORDERS, ['a', 'b', 'c', 'never']);
+  assert.deepEqual(got.map((m) => [m.id, m.text, !!m.deleted]), [['a', 'changed', false], ['b', undefined, true]]);
+  assert.deepEqual(await check(FAMILY, ['f']), []);
+});

@@ -57,6 +57,7 @@ export function createReader({ dir, key, baileys, logger, ...opts }) {
         return say(200, l.chats());
       }
       if (go === 'POST find') return say(200, l.find(await body(req)));
+      if (go === 'POST check') return say(200, l.check(await body(req)));
       return say(404, { error: 'No such call.' });
     } catch (e) {
       if (!e.status) logger.error({ err: e.message }, 'whatsapp reader');

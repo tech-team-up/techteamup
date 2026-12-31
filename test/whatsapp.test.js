@@ -31,7 +31,9 @@ function reader() {
     if (method === 'PUT') return a.chats = a.chats.map((c) => ({ ...c, reads: given.chats.some((x) => x.id === c.id), workspace: given.chats.find((x) => x.id === c.id)?.workspace ?? null })), say([]);
     if (what === 'chats') return say(a.chats);
     if (what === 'reading') return say(a.chats.filter((c) => c.reads));
-    return say(a.chats.filter((c) => c.reads && given.chats.includes(c.id)).map((c, i) => ({ id: c.mid || `m${i}`, edited: c.edited || null, chat: c.id, chat_name: c.name, at: 1_800_000_000_000 + i, mine: false, name: 'Sam', who: '447700900001@s.whatsapp.net', text: c.says })));
+    const held = (c, i = 0) => c.mid || `m${i}`;
+    if (what === 'check') return say(a.chats.filter((c) => c.reads && c.id === given.chat).flatMap((c) => [...(c.gone ? [{ id: c.gone, deleted: true }] : []), ...(given.ids.includes(held(c)) && c.gone !== held(c) ? [{ id: held(c), text: c.says, edited: c.edited || 0 }] : [])]).filter((m) => given.ids.includes(m.id)));
+    return say(a.chats.filter((c) => c.reads && given.chats.includes(c.id) && (c.gone || '') !== held(c) && c.says.includes(given.words)).map((c, i) => ({ id: c.mid || `m${i}`, edited: c.edited || null, chat: c.id, chat_name: c.name, at: 1_800_000_000_000 + i, mine: false, name: 'Sam', who: '447700900001@s.whatsapp.net', text: c.says })));
   };
   const link = (db, account, uid, chats) => {
     db.prepare('INSERT INTO whatsapp_links (account, user_id, agreed, at) VALUES (?, ?, ?, 1)').run(account, uid, 'yes');
@@ -445,4 +447,41 @@ test('a turn is promised only where saving starts one, and linked with nothing t
   assert.doesNotMatch(await call(key, 'whatsapp_read'), /not_linked/);
   c.r.accounts[`person-${c.kate}`].chats[0].reads = false;
   assert.match(await call(key, 'whatsapp_read'), /Kate has linked WhatsApp but hasn't ticked any chats.*Tick the WhatsApp chats/s);
+});
+
+test('a group two people linked: renamed, deleted, edited or reconnecting, the answer holds together', async (t) => {
+  const c = await company(t);
+  const id = await c.task('Orders desk', c.kate);
+  const read = (a = {}) => c.whatsapp.read(a, { scope: runKey(issueRunKey(c.db, c.kate, { taskId: id }).token), owner: c.kate });
+  const G = '1@g.us';
+  c.r.link(c.db, 'person-1', 1, [[G, 'Trade 2027', c.A, 'new pay 130']]);
+  c.r.link(c.db, `person-${c.kate}`, c.kate, [[G, 'Trade', c.A, 'OLD order 50']]);
+  const [mine, hers] = [c.r.accounts['person-1'], c.r.accounts[`person-${c.kate}`]];
+  Object.assign(hers, { state: 'off', linked: false });
+  hers.chats[0].mid = 'old';
+  // Renamed since her link stopped: either name finds both, under the newer name.
+  for (const chat of ['Trade 2027', 'Trade', '']) {
+    const got = await read({ chat });
+    assert.deepEqual(got.messages.map((m) => [m.chat, m.text, !!m.old_copy]).sort(), [['Trade 2027', 'OLD order 50', true], ['Trade 2027', 'new pay 130', false]], chat);
+    assert.deepEqual(got.chats.map((x) => x.name), ['Trade 2027']);
+  }
+  // The better link is only reconnecting: still marked.
+  mine.state = 'starting';
+  assert.deepEqual((await read()).messages.map((m) => !!m.old_copy).sort(), [false, true]);
+  mine.state = 'on';
+  // Deleted for everyone on the link that works.
+  mine.chats[0].gone = 'old';
+  assert.deepEqual((await read()).messages.map((m) => m.text), ['new pay 130']);
+  // A full page with one taken out still says there may be more.
+  assert.match((await read({ limit: 1 })).older, /ask again with before/);
+  delete mine.chats[0].gone;
+  // The same message, edited where the link works: the old words are not found, the new ones are.
+  Object.assign(hers.chats[0], { mid: undefined, says: 'new pay 100' });
+  mine.chats[0].edited = 1_800_000_060_000;
+  assert.deepEqual((await read({ words: '100' })).messages, []);
+  assert.deepEqual((await read({ words: '130' })).messages.map((m) => [m.text, !!m.old_copy]), [['new pay 130', false]]);
+  // Both work and one missed the edit: the same.
+  Object.assign(hers, { state: 'on', linked: true });
+  assert.deepEqual((await read({ words: '100' })).messages, []);
+  assert.deepEqual((await read()).messages.map((m) => m.text), ['new pay 130']);
 });

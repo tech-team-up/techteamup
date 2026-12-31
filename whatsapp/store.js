@@ -83,6 +83,16 @@ export function openStore(dir) {
       db.prepare(`INSERT INTO ${reads(id) ? 'main' : 'mem'}.chats (id, name, grp, seen) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = CASE WHEN excluded.name != '' AND (name = '' OR NOT ?) THEN excluded.name ELSE name END, seen = MAX(seen, excluded.seen)`).run(id, String(name || '').slice(0, 200), id.endsWith('@g.us') ? 1 : 0, at, weak ? 1 : 0);
     },
     reads,
+    // What this link knows of these messages, for a group that another link reads too: its words as they are now, or
+    // that it was deleted for everyone. One somebody removed only from their own phone (any, and nobody named) is not.
+    check({ chat, ids }) {
+      if (!reads(chat)) return [];
+      const list = JSON.stringify((ids || []).slice(0, 2000).map(String));
+      const held = db.prepare('SELECT id, text, edited FROM messages WHERE chat = ? AND id IN (SELECT value FROM json_each(?))').all(chat, list);
+      const has = new Set(held.map((m) => m.id));
+      const gone = db.prepare("SELECT DISTINCT id FROM main.dropped WHERE chat = ? AND NOT (any = 1 AND who = '') AND id IN (SELECT value FROM json_each(?))").all(chat, list);
+      return [...held, ...gone.filter((m) => !has.has(m.id)).map((m) => ({ id: m.id, deleted: true }))];
+    },
     // What opens a later edit of a ticked chat's message (link.js). false: not ticked, so it isn't kept here.
     secret(chat, id, value, at = 0) {
       if (value == null) return gone(db.prepare('DELETE FROM secrets WHERE id = ?').run(id));

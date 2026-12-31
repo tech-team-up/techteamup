@@ -262,6 +262,7 @@ export function createLink({ dir, baileys, logger, library = logger, retryMs = 5
       applyLate();
     },
     find: (o) => store.find(o),
+    check: (o) => store.check(o),
     sweep: () => store.sweep(),
     // Tells WhatsApp the link is over, then removes the keys and everything that was read.
     async remove() {
