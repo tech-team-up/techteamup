@@ -9,12 +9,15 @@
 // An owner picks workspaces (connectionuse.js) and never an assistant: each that works there is given the login. An
 // owner may also ask the colleague who holds a login to add it (/connect/<id>): the owner has said who can use it and
 // agreed to its risk, and the colleague can only type a login in, once.
+// 1Password is the odd one out (`fills`): no assistant gets it. It fills in saved logins while a person signs one
+// assistant's browser in, so it is set up for one browser at a time, is never shared, and its page names everyone who
+// gets to use what that browser is signed in to.
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { spawn } from './spawner.js';
 import { agentArgs } from './agentcommand.js';
-import { askPage, connectPage, donePage } from './connectionviews.js';
-import { choicesFor, chosenNow, keepUse, planFor, whoUses } from './connectionuse.js';
+import { askPage, connectPage, donePage, fillsPage } from './connectionviews.js';
+import { browsersFor, choicesFor, chosenNow, keepUse, planFor, whoUses } from './connectionuse.js';
 import { listPeople, person } from './people.js';
 
 const list = (s) => [...new Set(String(s || '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
@@ -69,6 +72,16 @@ export const SYSTEMS = {
       { t: 'Copy each channel’s ID here. It’s at the bottom of the channel’s details.', f: [{ f: 'channels', label: 'Channel IDs', many: true, hint: 'One on each line. It reads no other channel, even if someone invites it.' }] },
     ],
     warn: 'Choose only channels that everyone who can use this connection can already open.',
+  },
+  onepassword: {
+    name: '1Password', fills: true, key: /^op_/i, who: 'An owner or administrator of your 1Password',
+    looks: 'Fills in a saved username, password or code when someone signs the assistant’s browser in. The assistant never sees them.',
+    steps: [
+      { t: 'Sign in to 1Password on its website, where you normally do. Make a new vault for this browser alone. Copy in only the logins it may use, each with its website saved.' },
+      { t: 'Open Developer, then Directory. Choose Other, then Create a Service Account.' },
+      { t: 'Name it. Tick only that one vault and leave it on Read. Skip the environments page by pressing Create Account.' },
+      { t: '1Password shows a token once. Copy it here.', f: [{ f: 'token', label: 'Service account token', secret: true, hint: 'It starts ops_.' }] },
+    ],
   },
 };
 export const fieldsOf = (s) => s.steps.flatMap((x) => x.f || []);
@@ -146,14 +159,14 @@ export function createSystems({ command = '', agents = [], timeoutMs = TIMEOUT_M
     const on = {};
     got.forEach((r, i) => (r.connected || []).forEach((s) => Object.hasOwn(SYSTEMS, s) && (on[s] ??= []).push(keys[i])));
     const names = Object.keys(SYSTEMS);
-    const offered = got.every((r) => Array.isArray(r.offered)) ? names.filter((s) => got.some((r) => r.offered.includes(s))) : names;
+    const offered = got.every((r) => Array.isArray(r.offered)) ? names.filter((s) => got.some((r) => r.offered.includes(s))) : names.filter((s) => !SYSTEMS[s].fills); // a command has to name one that needs a browser's gate as well
     // named: the install said which are on for this company, rather than leaving all four open to it.
     return { on, named: got.every((r) => Array.isArray(r.offered)), offered: names.filter((s) => offered.includes(s) || on[s]) };
   };
   // A key the assistant would hold itself, for a system it is only ever given through here: the name of that system, so
   // whoever is about to hand it over (or ask for it) is sent to Connections instead.
   const notAKey = async (name) => {
-    const svc = argv.length ? Object.keys(SYSTEMS).find((s) => String(name || '').trim().toLowerCase().startsWith(s)) : null;
+    const svc = argv.length ? Object.keys(SYSTEMS).find((s) => String(name || '').trim().toLowerCase().startsWith(s) || SYSTEMS[s].key?.test(String(name || '').trim())) : null;
     if (!svc) return null;
     const has = await all().catch(() => null);
     return has?.named && has.offered.includes(svc) ? SYSTEMS[svc].name : null;
@@ -204,6 +217,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       error ||= e.message;
     }
     const on = has?.on[svc] || [];
+    if (SYSTEMS[svc].fills) return show(res.status(status).set('Cache-Control', 'no-store'), fillsPage({ svc, s: SYSTEMS[svc], known: !!has, browsers: browsersFor(db, systems.agents).map((b) => ({ ...b, on: on.includes(b.value), said: saidOf(db, `${svc}:${b.value}`) })), body, error }));
     show(res.status(status).set('Cache-Control', 'no-store'), connectPage({ svc, s: SYSTEMS[svc], known: !!has, on: on.length > 0, said: saidOf(db, svc), uses: whoUses(db, svc, on), choices: choicesFor(db, systems.agents), chosen: body ? choiceOf(body) : chosenNow(db, svc, on), body, error, certificate, people: others(req), asked: asksOpen(db).filter((a) => a.svc === svc).map((a) => ({ id: a.id, name: nameOf(a.to_user) })) }));
   }
 
@@ -271,6 +285,33 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       doing.delete(svc);
     }
   };
+  // One browser's saved logins, by itself: another assistant's are never touched, and its token is never passed on.
+  async function fillsAct(svc, act, body, lines) {
+    const s = SYSTEMS[svc];
+    const all = browsersFor(db, systems.agents);
+    const b = all.length === 1 && body?.browser == null ? all[0] : all.find((x) => x.value === body?.browser);
+    if (!b) throw bad('Choose whose browser it’s for.');
+    const said = (m) => db.prepare('INSERT INTO system_accounts (svc, said, by_user, at) VALUES (?, ?, NULL, ?) ON CONFLICT(svc) DO UPDATE SET said = excluded.said, at = excluded.at').run(`${svc}:${b.value}`, String(m || '').slice(0, 300), Date.now());
+    if (act === 'check') {
+      said((await systems.run(b.value, 'check', svc)).message);
+      return `${s.name} is working.`;
+    }
+    if (act === 'set' && !(await systems.all()).offered.includes(svc)) throw bad(`${s.name} isn’t switched on for your company yet.`);
+    const given = act === 'set' ? systems.read(svc, body) : null;
+    return once(svc, async () => {
+      let r;
+      try {
+        r = await systems.run(b.value, act, svc, given);
+      } catch (e) {
+        if (e.status === 502) lines(b.value, act === 'set' ? 'saved logins connection unclear' : 'saved logins disconnection unclear');
+        throw e;
+      }
+      if (act === 'set') said(r.message);
+      else db.prepare('DELETE FROM system_accounts WHERE svc = ?').run(`${svc}:${b.value}`);
+      lines(b.value, act === 'set' ? 'saved logins connected' : 'saved logins disconnected');
+      return act === 'set' ? `${s.name} is connected. You’ll see its button when you sign the assistant’s browser in to a website.` : r.message || 'Disconnected.';
+    });
+  }
   const back = (res, svc, message) => res.redirect(303, `/admin/connections?ok=${encodeURIComponent(message)}#s-${svc}`);
 
   app.get('/admin/systems', (req, res) => res.redirect(303, '/admin/connections'));
@@ -284,6 +325,10 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
     const by = req.user.id;
     const lines = (agent, event, more = {}) => record({ event, system: s.name, agent, agent_name: agentName(agent) || agent, by, name: nameOf(by), ...more });
     try {
+      if (s.fills) {
+        if (!['set', 'check', 'remove'].includes(act)) return refuse(req, res, 'Not found.', 404);
+        return back(res, svc, await fillsAct(svc, act, req.body, lines));
+      }
       if (act === 'unask') {
         closeAsks(db, 'svc = ?', svc);
         return back(res, svc, 'You’ve taken the request back.');

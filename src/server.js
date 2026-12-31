@@ -45,7 +45,7 @@ import { createSignInAsks } from './signinasks.js';
 import { firstSteps, hideFirstSteps, setupFirstSteps } from './firststeps.js';
 import { createSkillFiles } from './skillfiles.js';
 import { asksOpen, createSystems, saidOf, setupSystems, SYSTEMS, systemsRoutes } from './clientsystems.js';
-import { choicesFor, chosenNow, keepUse, otherConnections, planFor, whoUses } from './connectionuse.js';
+import { choicesFor, chosenNow, keepUse, otherConnections, planFor, whoFills, whoUses } from './connectionuse.js';
 import { askCards, connectionsList, myConnections, useCopyBox, usePage } from './connectionviews.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
@@ -4671,14 +4671,15 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     }
   };
   const ownersHere = () => listPeople(db).filter(gateOwner);
+  const usesOf = (svc, has) => (SYSTEMS[svc].fills ? whoFills : (d, on) => whoUses(d, svc, on))(db, has.on[svc] || []);
   const connectionLines = async (user) => {
     const has = await systemsNow();
     const others = teamsOn(db) ? otherConnections(db, Object.keys(SYSTEMS)) : [];
     if (!user || gateOwner(user)) {
       const asked = systems?.on ? asksOpen(db) : [];
-      return connectionsList({ error: has.error || '', systems: systems?.on && second && user ? has.offered.map((svc) => ({ svc, ...SYSTEMS[svc], on: has.on[svc]?.length > 0, said: saidOf(db, svc), uses: whoUses(db, svc, has.on[svc] || []), asked: person(db, asked.find((a) => a.svc === svc)?.to_user)?.label || '' })) : null, others: others.map((c) => ({ ...c, uses: whoUses(db, c.name, c.on), can: !!user && !allOwners(db) })) });
+      return connectionsList({ error: has.error || '', systems: systems?.on && second && user ? has.offered.map((svc) => ({ svc, ...SYSTEMS[svc], on: has.on[svc]?.length > 0, said: saidOf(db, svc), uses: usesOf(svc, has), asked: person(db, asked.find((a) => a.svc === svc)?.to_user)?.label || '' })) : null, others: others.map((c) => ({ ...c, uses: whoUses(db, c.name, c.on), can: !!user && !allOwners(db) })) });
     }
-    const all = [...has.offered.map((svc) => ({ key: svc, name: SYSTEMS[svc].name, looks: SYSTEMS[svc].looks, uses: whoUses(db, svc, has.on[svc] || []) })), ...others.map((c) => ({ key: c.name, name: c.title, looks: c.looks, uses: whoUses(db, c.name, c.on), quiet: !/^web/.test(c.name) }))]
+    const all = [...has.offered.map((svc) => ({ key: svc, name: SYSTEMS[svc].name, looks: SYSTEMS[svc].looks, uses: usesOf(svc, has) })), ...others.map((c) => ({ key: c.name, name: c.title, looks: c.looks, uses: whoUses(db, c.name, c.on), quiet: !/^web/.test(c.name) }))]
       .map((c) => ({ ...c, uses: { ...c.uses, places: c.uses.places.filter((w) => w.people.some((p) => p.id === user.id)) } }));
     const mine = all.filter((c) => c.uses.people.some((p) => p.id === user.id)).map((c) => ({ ...c, uses: { ...c.uses, people: c.uses.places.length ? c.uses.places.flatMap((w) => w.people) : c.uses.people } }));
     // An account only owners have, that no install page offers, isn't named to anyone else.

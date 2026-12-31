@@ -9,6 +9,7 @@ const ICONS = {
   xero: svg('<path d="M6 3.5h12v17l-2.4-1.6-2.4 1.6-2.4-1.6-2.4 1.6L6 20.5z"/><path d="M9 8.5h6M9 12.5h6"/>'),
   outlook: svg('<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>'),
   slack: svg('<path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 19.5l1.4-4.6A7.5 7.5 0 1 1 20 11.5Z"/>'),
+  onepassword: svg('<circle cx="8" cy="15.5" r="4"/><path d="m11 12.5 8.5-8.5M16 7.5l2.5 2.5"/>'),
   web: svg('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5.2 5 11.8 0 17M12 3.5c-5 5.2-5 11.8 0 17"/>'),
   browser: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17"/>'),
   other: svg('<path d="M9 7V3.5M15 7V3.5M7 7h10v4a5 5 0 0 1-10 0zM12 16v4.5"/>'),
@@ -106,6 +107,26 @@ export function connectPage({ svc, s, known, on, said, uses, choices, chosen, bo
   <details class="svc-off"><summary class="btn link danger">Disconnect</summary><form method="post" action="${url}/remove"><span class="set-note">${esc(words(uses.people.map((p) => p.name)))} can’t use ${esc(s.name)} any more, and its login is deleted from this server.</span><button class="btn secondary danger">Disconnect ${esc(s.name)}</button></form></details></section></div>`;
 }
 const fieldTyped = (s, body) => s.steps.some((x) => (x.f || []).some((f) => f.f in body));
+
+// Saved logins for signing browsers in: one browser at a time, with everyone who gets to use what it's signed in to.
+export function fillsPage({ svc, s, known, browsers, body, error }) {
+  const url = `/admin/systems/${svc}`;
+  const head = `<div class="cx-top"><a class="cx-back" href="/admin/connections">← All connections</a><h2 class="headline">${icon(svc)}${esc(s.name)}</h2><p>${esc(s.looks)}</p></div>${alertBox(error)}`;
+  if (!known) return `<div class="cx-page">${head}</div>`;
+  if (!browsers.length) return `<div class="cx-page">${head}<p>There’s no workspace to use it in yet. Add one in <a href="/admin/teams">Workspaces</a>.</p></div>`;
+  const uses = (b) => whoList({ owners: false, places: b.places, people: b.people });
+  const share = (b) => (b.people.length > 1 ? 'They share this assistant’s browser. Once it’s signed in to a website, work for any of them can read what’s there. Leave out logins for finance, HR or anything else not all of them may see.' : 'Anyone who joins later can use what it’s signed in to as well.');
+  const always = 'Anyone allowed to sign it in can use every login in the vault. Leave out banks, TechTeamUp, and the mailbox of anyone who approves things here.';
+  const one = (b) => {
+    const pick = `<input type="hidden" name="browser" value="${esc(b.value)}">`;
+    const mine = body?.browser === b.value;
+    return `<section class="set-card cx-form" id="b-${esc(b.value)}"><h3 class="sec-h">${browsers.length > 1 ? `${esc(b.label)}` : 'The assistant’s browser'}${b.on ? ON : ''}</h3>${b.on && b.said ? `<p>${esc(shortly(b.said))}</p>` : ''}${uses(b)}<p>${esc(share(b))}</p>
+    ${b.on ? `<form method="post" action="${url}/check">${pick}<button class="btn secondary" data-wait="Testing…">Test it now</button></form>` : ''}
+    <details class="svc-edit"${mine && error ? ' open' : !b.on && browsers.length === 1 ? ' open' : ''}><summary>${b.on ? 'Change the token' : 'Set it up'}</summary><form method="post" action="${url}/set" class="cx-form" autocomplete="off">${pick}${steps(`${svc}-${b.value}`, s, {})}<p class="sys-warn">${esc(always)}</p><div class="set-acts"><button class="btn primary" data-wait="Testing it with ${esc(s.name)}…">Test and connect</button><span class="set-note">It’s kept only if it works.</span></div></form></details>
+    ${b.on ? `<details class="svc-off"><summary class="btn link danger">Disconnect</summary><form method="post" action="${url}/remove">${pick}<span class="set-note">The button goes and the token is deleted from this server. Websites already signed in stay signed in.</span><button class="btn secondary danger">Disconnect ${esc(s.name)}</button></form></details>` : ''}</section>`;
+  };
+  return `<div class="cx-page">${head}${[...browsers].sort((x, y) => y.on - x.on).map(one).join('')}</div>`;
+}
 
 // Who can use one of the assistant's other connections.
 export const usePage = ({ c, choices, chosen, error = '' }) => `<div class="cx-page"><div class="cx-top"><a class="cx-back" href="/admin/connections">← All connections</a><h2 class="headline">${icon(c.name)}${esc(c.title)}</h2><p>${esc(c.looks)}</p></div>${alertBox(error)}<form method="post" action="/admin/connections/use/${encodeURIComponent(c.name)}" class="set-card cx-form">${whoFields(choices, chosen)}<div class="set-acts"><button class="btn primary">Save</button></div></form></div>`;
