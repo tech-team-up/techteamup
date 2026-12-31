@@ -1,4 +1,5 @@
-/* Help & feedback: the button above Account (in the Account menu on phones) opens this panel.
+/* Help & feedback: the button above Account (in the Account menu on phones), and the tab on the right
+   edge where the people who run the server answer, open this panel.
    What someone types or says goes to the TechTeamUp team on GitHub: their agent writes it up, the
    app takes out anything private and the project's relay posts it (src/help.js). The panel follows
    the report until it is posted and shows the link; it keeps their earlier reports below.

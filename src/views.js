@@ -767,6 +767,9 @@ export const holdParts = (h, nowMs = Date.now()) => ({ side: holdSwitch(h, nowMs
 // Help & feedback (public/help.js opens the panel): just above Account in the sidebar.
 const helpDot = (h) => (h?.unread ? '<i class="help-dot" aria-label="New answer"></i>' : '');
 const helpButton = (h) => `<button type="button" class="help-btn" data-help-open aria-label="Help and feedback" title="Tell the TechTeamUp team about a problem, an idea or a question">${I.help}<span class="help-label">Help &amp; feedback</span>${helpDot(h)}</button>`;
+// Where the people who run the server answer (HELP_PRIVATE), it is also a tab on the right edge of every page, at
+// every size: on a phone the only other way in is inside the Account menu. Never beside the Feedback tab, which has that place.
+const helpTab = (nav) => (nav.help?.private && !nav.feedback ? `<button type="button" class="help-tab" data-help-open aria-haspopup="dialog" aria-label="Help and feedback">${I.help}<span>Help &amp; feedback</span>${helpDot(nav.help)}</button>` : '');
 const brandMark = () => '<img class="mark" src="/static/brand/ttu-icon.svg" alt="" width="30" height="30">';
 // The account menu: My settings, Admin settings, Errors, the phone's Hold all work, Log out.
 // Nothing about looks: the app follows the device's light or dark mode unless a choice is saved
@@ -873,7 +876,7 @@ ${nav.signedIn ? holdDialog(nav.hold) : ''}
 ${callsOn() ? '' : callOffDialog(nav.role)}${callPickDialog(nav)}
 <p class="conn" hidden>Reconnecting…</p>
 <script type="module" src="${asset('app.js')}"></script>${viewer()?.teams || page === 'wide' ? `<script type="module" src="${asset('teams.js')}"></script>` : ''}
-${nav.help ? `<script type="module" src="${asset('help.js')}" data-voice="${nav.help.voice ? 1 : 0}"${nav.help.private ? ' data-private="1"' : ''}></script>` : ''}
+${helpTab(nav)}${nav.help ? `<script type="module" src="${asset('help.js')}" data-voice="${nav.help.voice ? 1 : 0}"${nav.help.private ? ' data-private="1"' : ''}></script>` : ''}
 ${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="${names.several ? "It goes straight in as a task, with the page you're on." : `It goes straight to ${esc(names.assistant)} as a task, with the page you're on.`}" data-accent="var(--primary, #06748a)"></script>` : ''}
 </body></html>`;
 }

@@ -1179,12 +1179,12 @@ details.flib-part[open] > summary h2::before { transform: rotate(45deg); }
 /* Phones: the arrows sit at the bottom corners, clear of the picture (a swipe works too). */
 @media (hover: none) { .v-prev, .v-next { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); margin-top: 0; transform: none; } }
 body.viewing { overflow: hidden; }
-body.viewing .fbt-tab { display: none !important; }
+body.viewing :is(.fbt-tab, .help-tab) { display: none !important; }
 /* Touch screens: while a text box has focus the keyboard is up and the page is short, so the Feedback
    tab (140px off the bottom) would float over the conversation next to what is being typed. It hides
    until the box loses focus. */
 @media (pointer: coarse) {
-  body:has(:is(textarea, input:not([type='checkbox'], [type='radio'], [type='button'], [type='submit'], [type='range'], [type='file']), [contenteditable='true']):focus) .fbt-tab { display: none !important; }
+  body:has(:is(textarea, input:not([type='checkbox'], [type='radio'], [type='button'], [type='submit'], [type='range'], [type='file']), [contenteditable='true']):focus) :is(.fbt-tab, .help-tab) { display: none !important; }
 }
 
 /* A file named in a message: a chip where the words name it */
@@ -2740,6 +2740,17 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .help-btn { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .help-btn:hover { background: var(--line-2); color: var(--ink-2); }
 .help-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+/* The same button as a tab on the right edge, where the people who run the server answer (helpTab, src/views.js).
+   A computer gives it its own strip, so it never lies over the page or a scrollbar. */
+.help-tab { position: fixed; z-index: 50; right: env(safe-area-inset-right, 0px); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; width: 30px; padding: 12px 0; border: 0; border-radius: 8px 0 0 8px; background: var(--primary); color: var(--on-primary); font: 600 13px/1 var(--font); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2); cursor: pointer; }
+.help-tab:hover { background: var(--primary-hover); }
+.help-tab:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.help-tab span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+.help-tab svg { width: 17px; height: 17px; }
+.help-tab .help-dot { position: absolute; top: -5px; left: -5px; width: 13px; height: 13px; margin: 0; background: var(--brand-coral); box-shadow: 0 0 0 2px var(--bg); }
+@media (min-width: 768px) { body:has(> .help-tab) { padding-right: 30px; } }
+@media (max-width: 767px) { .help-tab { top: auto; bottom: calc(140px + env(safe-area-inset-bottom)); transform: none; width: 26px; padding: 11px 0; font-size: 12px; } .help-tab svg { display: none; } }
+@media print { .help-tab { display: none; } }
 :root[data-side='hidden'] .side .help-label { display: none; }
 :root[data-side='hidden'] .side-foot .help-btn { justify-content: center; width: 44px; padding: 0; }
 .menu .menu-help { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; font: inherit; color: var(--ink); white-space: nowrap; }
@@ -3349,7 +3360,7 @@ a.mi-said:focus-visible::after { outline: 2px solid var(--primary); outline-offs
 .mi-toast.bad, .mi-toast.bad:has(a.mi-said:hover) { background: var(--coral-bg); color: var(--coral-ink); }
 .mi-toast.bad.named .mi-said > span { color: inherit; }
 /* On a phone the Feedback tab at the edge lay over the end of the lines, beside Undo: it steps aside while they show. */
-@media (max-width: 699px) { body:has(> .mi-toasts) .fbt-tab { display: none !important; } }
+@media (max-width: 699px) { body:has(> .mi-toasts) :is(.fbt-tab, .help-tab) { display: none !important; } }
 .mi-add { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px; }
 .mi-add input { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font: inherit; }
 .mi-add select { max-width: 40%; min-height: 40px; }
