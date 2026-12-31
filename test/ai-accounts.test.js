@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -184,4 +185,47 @@ test('without a command set up the page says so and does nothing', async (t) => 
   const admin = c.as(await c.login('owner@example.test'));
   assert.match(await (await admin.get('/admin/ai-accounts')).text(), /AI_ACCOUNTS_COMMAND/);
   assert.equal((await admin.form('/admin/ai-accounts/connect', { provider: 'anthropic' })).status, 409);
+});
+
+// The real command for Hermes, driving a `hermes` that asks and answers as the real one does: the code is typed at a
+// prompt with echo off, so what Hermes says next stands on the prompt's own line.
+function realCommand(t, args, input, how) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-ai-real-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'hermes');
+  fs.writeFileSync(bin, `#!/usr/bin/env python3
+import sys
+kind = sys.argv[sys.argv.index("--type") + 1]
+if kind == "oauth":
+    print("\\n  ${CLAUDE}\\n")
+    code = input("Authorization code: ")
+    if ${JSON.stringify(how)} == "refused":
+        print("Token exchange failed: HTTP 400")
+        sys.exit("Anthropic OAuth login did not return credentials.")
+else:
+    import getpass
+    getpass.getpass("Paste your API key: ")
+print("${how === 'reworded' ? 'Saved the account' : 'Added anthropic OAuth credential #2: \\"anthropic-oauth-2\\"'}")
+`, { mode: 0o755 });
+  const r = spawnSync('python3', [path.join(import.meta.dirname, '../scripts/hermes-ai-accounts.py'), ...args], { input: `${input}\n`, env: { ...process.env, HERMES_BIN: bin }, encoding: 'utf8', timeout: 60_000 });
+  return { code: r.status, said: r.stdout.trim().split('\n').map((l) => JSON.parse(l)).at(-1) };
+}
+
+test('a sign-in Hermes saved is never reported as failed', (t) => {
+  assert.deepEqual(realCommand(t, ['connect', 'anthropic'], CODE, 'saved'), { code: 0, said: { event: 'done', label: 'anthropic-oauth-2', same_account: false } });
+  assert.deepEqual(realCommand(t, ['connect', 'anthropic'], CODE, 'reworded'), { code: 0, said: { event: 'done', label: '', same_account: false } });
+  assert.deepEqual(realCommand(t, ['key', 'anthropic'], `sk-ant-${'a'.repeat(30)}`, 'reworded'), { code: 0, said: { event: 'done' } });
+  const no = realCommand(t, ['connect', 'anthropic'], CODE, 'refused');
+  assert.equal(no.code, 1);
+  assert.match(no.said.why, /didn't accept that code/);
+});
+
+test('a sign-in nobody finished says it ran out of time', async () => {
+  const lines = [];
+  const ai = createAiAccounts({ command: fakeCommand().argv, log: { log: (x) => lines.push(x) }, timeouts: { signIn: 400 } });
+  const s = await ai.start('anthropic');
+  for (let i = 0; i < 50 && ai.get(s.id).state === 'waiting'; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(ai.get(s.id).state, 'failed');
+  assert.equal(ai.get(s.id).why, 'The sign-in ran out of time. Start again.');
+  assert.ok(lines.includes('AI accounts: Claude sign-in ran out of time'), lines.join(', '));
 });
