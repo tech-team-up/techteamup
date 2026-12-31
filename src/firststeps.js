@@ -1,5 +1,7 @@
-// Getting started: the few things that show a new person how work gets done here, above their tasks until each is
-// done or they hide it. A step is ticked from what they have really done, never by reading or pressing a tick.
+// Getting started: the few things a new person needs to get work done here, above their tasks until each is done or
+// they hide it. A step is ticked from what they have really done, never by reading or pressing a tick.
+// Only what everyone needs is a step, and nothing counts what is left: people read a repeated ask for something
+// optional as a thing they must do first. Files and repeating jobs are mentioned inside a step instead.
 import { getMeta, setMeta } from './db.js';
 import { accountOwnerId } from './people.js';
 
@@ -24,10 +26,8 @@ export function firstSteps(db, uid, { needsCode = null, repeatsOn = false } = {}
   if (finished >= KNOWS_IT) return null;
   const steps = [
     { key: 'ask', done: n("SELECT COUNT(*) AS n FROM (SELECT 1 FROM asks WHERE user_id = ? LIMIT 1)") > 0 },
-    { key: 'file', done: n("SELECT COUNT(*) AS n FROM (SELECT 1 FROM files WHERE uploaded_by = ? AND task_id IS NOT NULL LIMIT 1)") > 0 },
-    { key: 'approve', done: finished > 0 },
+    { key: 'approve', done: finished > 0, repeats: repeatsOn },
     ...(needsCode == null ? [] : [{ key: 'code', done: !needsCode }]),
-    ...(repeatsOn ? [{ key: 'repeat', done: n('SELECT COUNT(*) AS n FROM (SELECT 1 FROM repeats WHERE user_id = ? LIMIT 1)') > 0 }] : []),
   ];
   return steps.every((s) => s.done) ? null : steps;
 }
