@@ -296,6 +296,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       said((await systems.run(b.value, 'check', svc)).message);
       return `${s.name} is working.`;
     }
+    if (act === 'set' && !(await systems.all()).offered.includes(svc)) throw bad(`${s.name} isn’t switched on for your company yet.`);
     const given = act === 'set' ? systems.read(svc, body) : null;
     return once(svc, async () => {
       let r;
