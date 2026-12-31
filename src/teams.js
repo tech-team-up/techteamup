@@ -259,10 +259,15 @@ export function readersNote(db, uid, at) {
   if (!others.length) return `Only ${nameOf(db, uid)} reads this (private, in ${place?.name}).`;
   return `This is read by everyone here: ${[nameOf(db, uid), ...others].slice(0, 25).join(', ')}${others.length > 24 ? ` and ${others.length - 24} more` : ''} (${place?.name}). Write only what all of them may know.`;
 }
+// Shared work that company owners alone read. A private task somebody follows is never that: it keeps its own memory.
+const ownersWork = (db, uid, at) => !(!isPlace(at) && isPrivate(db, at)) && ownersOnly(db, uid, at);
 // Whose memory a turn is filed under and recalls: a private task its person's, shared work its team's, so
 // what someone said in private never comes back in a task others read. null: the person's, as ever.
 export function memoryPlace(db, uid, at) {
   if (at == null || !teamsOn(db) || allOwners(db) || readers(db, uid, at).every((u) => u === uid)) return null;
+  // Work only company owners read stays its own owner's: a second owner joining must not leave the first one's
+  // assistant without what it knows about them. (With sharing on, memoryScopes does this and owners share a place.)
+  if (!sharesByDefault(db) && ownersWork(db, uid, at)) return null;
   if (!isPlace(at) && isPrivate(db, at)) return { id: `task-${at}`, name: 'A private task', is_bot: false };
   const t = team(db, isPlace(at) ? at.team : taskRow(db, at)?.brand_id);
   return t ? { id: `team-${t.brand_id}`, name: t.name, is_bot: false } : null;
@@ -279,7 +284,8 @@ export function memoryScopes(db, uid, at) {
   if (home == null) return null;
   // Something private is recalled only in work nobody else reads; a private task others follow keeps its own.
   const keep = alone ? ownScope(uid) : !isPlace(at) && isPrivate(db, at) ? `task-${at}` : scopeOf(home);
-  return { keep, read: [...new Set([...[...runTeams(db, uid, at)].map(scopeOf), keep])] };
+  // An owner's own is recalled in owners' work too, as their private tasks are read there (runSees).
+  return { keep, read: [...new Set([...[...runTeams(db, uid, at)].map(scopeOf), keep, ...(ownersWork(db, uid, at) ? [ownScope(uid)] : [])])] };
 }
 
 // The teams a run may read and name: its task's place, narrowed to what every reader of the task reads.
