@@ -8,7 +8,7 @@ import { createApp } from '../src/server.js';
 import { addPerson, createAuth, setOwner } from '../src/auth.js';
 import { ensureTag } from '../src/db.js';
 import { createFiles } from '../src/files.js';
-import { bindRunKey, issueRunKey } from '../src/runscope.js';
+import { bindRunKey, issueLessonKey, issueRunKey } from '../src/runscope.js';
 import * as T from '../src/teams.js';
 import { quiet, setup } from './helpers.js';
 
@@ -230,4 +230,17 @@ test('someone from outside the company sees no button and can\'t save one', asyn
   assert.equal((await finn.post(`/skill-check/${open()}`, { answer: 'yes', seal })).status, 404);
   assert.deepEqual(await call('team_skill_list', { run: mine.run }), []);
   assert.equal((await kate.get(`/skill-check/${open()}`)).status, 200, 'a colleague still can');
+});
+
+test('a review after the turn is over never changes a skill with files', async (t) => {
+  const { db, task, put, call, skill, login, open, sealOf } = await start(t);
+  const mine = await task('Finance', 'kate');
+  const kate = await login('kate');
+  await call('team_skill_save', { run: mine.run, ...skill, files: [(await put(mine, 'check.py', 'one')).id] });
+  await kate.post(`/skill-check/${open()}`, { answer: 'yes', seal: await sealOf(kate, open()) });
+  const uid = db.prepare("SELECT id FROM users WHERE email = 'kate@example.test'").get().id;
+  const run = issueLessonKey(db, { uid, at: mine.id }, null);
+  await call('team_skill_get', { run, name: skill.name });
+  assert.match((await call('team_skill_save', { run, ...skill, body: 'Two' })).refused, /has files/);
+  assert.equal(open(), undefined, 'and nobody is asked to check anything');
 });

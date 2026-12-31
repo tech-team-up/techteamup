@@ -23,9 +23,9 @@ import { answerSender, createHeldYes } from './heldyes.js';
 import { createRepeats, repeatBlock, taskIdsWithJobs } from './repeats.js';
 import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
-import { runKey } from './runscope.js';
+import { issueLessonKey, runKey } from './runscope.js';
 import { askPlace, asksWho, needsAsking, isOwner as companyOwner, mayOpenPrivate, openPrivate, ownersOnly, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
-import { filed, forgotten, listConnections, setConnection, mayLearn, mayUse, memoryFor, workOf, removeSkill, sawConnections } from './teamuse.js';
+import { filed, forgotten, listConnections, setConnection, mayLearn, mayReview, mayUse, memoryFor, workOf, removeSkill, sawConnections } from './teamuse.js';
 import { askTeam, askTeams, lockedPage, personTeams, seesBit, skillCheckPage, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
 import { createHelp, DEFAULT_RELAY, wantsPrivate } from './help.js';
@@ -1120,6 +1120,10 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (Array.isArray(b.filed)) filed(db, agent, b.filed);
     if (b.memory) return res.json({ ok: true, memory: memoryFor(db, agent, b.session) });
     if (b.learn) return res.json(mayLearn(db, agent, b.session));
+    if (b.review) {
+      const r = mayReview(db, agent, b.session);
+      return res.json({ ok: r.ok, ...(r.work ? { run: issueLessonKey(db, r.work, agent.id) } : {}) });
+    }
     if (b.name == null) return res.json({ ok: true });
     const r = mayUse(db, agent, b.session, String(b.name));
     if (!r.ok) log.log?.(`connection ${String(b.name).slice(0, 64)} refused for a conversation of agent ${agent.id}`);

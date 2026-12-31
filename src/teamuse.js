@@ -73,6 +73,7 @@ export function getSkill(db, who, { name, team: t = null }) {
   const home = who.at == null ? null : typeof who.at === 'object' ? Number(who.at.team) : db.prepare('SELECT brand_id FROM tasks WHERE id = ?').get(who.at)?.brand_id;
   const s = all.find((x) => x.brand_id === home) || all[0];
   if (!s) throw bad(`No workspace skill called "${line(name)}" here.`, 404);
+  who.lessons?.set(s.id, s.updated_at);
   return pub(s, true);
 }
 // Where a run may save: its task's own team, and only when everyone who will read the skill can read the
@@ -108,13 +109,20 @@ export function skillPlace(db, who, { name, about, body, team: named = null }, c
 }
 export function saveSkill(db, who, given) {
   const { id, name: n, about: a, body: text } = skillPlace(db, who, given);
+  // A save replaces the whole skill. A review after the turn has nobody watching, so it must have read this version.
+  if (who.lessons) {
+    const now = db.prepare('SELECT id, updated_at FROM team_skills WHERE brand_id = ? AND name = ?').get(id, n);
+    if (now && who.lessons.get(now.id) !== now.updated_at) throw bad(`There is a skill called "${n}" already. Read it with team_skill_get, then save all of it again with your change in it.`, 409);
+  }
   const ref = typeof who.at === 'number' ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(who.at)?.ref || '' : '';
   return db.transaction(() => {
     const old = db.prepare('SELECT * FROM team_skills WHERE brand_id = ? AND name = ?').get(id, n);
     if (old) keepPast(db, old);
     db.prepare(`INSERT INTO team_skills (brand_id, name, about, body, from_ref, updated_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(brand_id, name) DO UPDATE SET about = excluded.about, body = excluded.body, from_ref = excluded.from_ref, updated_at = excluded.updated_at`).run(id, n, a, text, ref, Date.now());
-    return { ...pub(db.prepare(`${COLS} WHERE s.brand_id = ? AND s.name = ?`).get(id, n)), saved: old ? 'changed' : 'new' };
+    const s = db.prepare(`${COLS} WHERE s.brand_id = ? AND s.name = ?`).get(id, n);
+    who.lessons?.set(s.id, s.updated_at);
+    return { ...pub(s), saved: old ? 'changed' : 'new' };
   })();
 }
 // An owner takes one away on the team's page.
@@ -203,6 +211,16 @@ export function mayLearn(db, agent, sessionId) {
   if (home == null) return { ok: false, why: "This work is private, or read by fewer people than its workspace, so nothing is learned from it. Don't save it anywhere else." };
   if (learnsItself(db, agent, home)) return { ok: true };
   return { ok: false, why: `This workspace is closed and shares its assistant, which shows its skills to everyone it works for. ${here}` };
+}
+
+// Whether an agent may look back over this conversation once its turn is over, to save what it learned: asked
+// before that costs anything. work: a closed workspace's, whose skills are kept here, so the review needs a key.
+export function mayReview(db, agent, sessionId) {
+  if (mayLearn(db, agent, sessionId).ok) return { ok: true, work: null };
+  const w = workOf(db, agent, sessionId);
+  const home = w && teachesTeam(db, w.uid, w.at);
+  const its = agentWorkspaces(db, agent);
+  return home == null || (its && !its.has(home)) ? { ok: false } : { ok: true, work: w };
 }
 
 // --- Memory ----------------------------------------------------------------------------------------

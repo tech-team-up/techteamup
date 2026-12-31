@@ -34,7 +34,7 @@ import { GOAL_AIMS, GOAL_STATUSES, GOAL_ARG, GOAL_TEXT, goalInView, goalLabel, g
 import { appClock } from './clock.js';
 import { noteHeard } from './heard.js';
 import { agentById, agentCanSee, agentReads, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mainAgent, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
-import { runKey } from './runscope.js';
+import { lessonKey, runKey } from './runscope.js';
 import { getSkill, listSkills, saveSkill, SKILL_ABOUT, SKILL_BODY, SKILL_NAME } from './teamuse.js';
 import { allOwners, commonSees, commonTeams, isOwner as companyOwner, isPrivate, ownersOnly, runSees, runStarts, runTeams, runWrites, teamsOn, sharesByDefault } from './teams.js';
 import { brandInView, projectInView, withProjectScope } from './projectscope.js';
@@ -349,7 +349,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       if (typeof rest.ref === 'string' && getTask(db, rest.ref)?.sorting) return fail(new Error(`${rest.ref} was just typed in the Ask box and is still being filed: it gets its own ref in a moment. Nothing was done.`));
       let scope = bearerScope;
       if (run != null && run !== '') {
-        const s = runKey(run);
+        const s = runKey(run) || lessonKey(run, name);
         if (!s || (bearerScope && s !== bearerScope)) {
           log.log(`mcp ${name} refused: run key ended or unknown`);
           return fail(new Error('This run key has ended or is not known, so nothing was done. It works only while its own run goes; a new run is given a new one.'));
@@ -797,7 +797,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
 
   if (teamsOn(db)) {
     // How a team does its work (teamuse.js). Read with the run's reach, saved to its task's own team.
-    const as = (extra) => ({ uid: extra?.scope?.userId ?? null, at: extra?.scope ? runAt(extra.scope) : null, agent: extra?.agent || null });
+    const as = (extra) => ({ uid: extra?.scope?.userId ?? null, at: extra?.scope ? runAt(extra.scope) : null, agent: extra?.agent || null, lessons: extra?.scope?.lessons || null });
     // A no is an answer here too, never an error (see said above).
     const asked = (fn) => async (a, extra) => {
       try {

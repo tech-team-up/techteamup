@@ -65,6 +65,7 @@ export function createSkillFiles({ db, dir, files, now = Date.now }) {
     // Its files: those of a version still waiting to be checked (else words sent alone would pass it by), or the saved ones.
     const has = old.length ? old.flatMap((o) => ofDraft(o.id)) : ofSkill(place.id, place.name);
     if (!ids.length && !has.length) return saveSkill(db, who, a);
+    if (who.lessons) throw bad('This skill has files, so a person checks each change to it. It isn\'t changed after the turn is over.', 409);
     if (typeof who.at !== 'number') throw bad('A skill with files is saved from a task, so the person can check it there.');
     SKILL_FILES.check(ids);
     const rows = ids.map((id) => files.row(id));

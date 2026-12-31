@@ -16,4 +16,20 @@ Where you can, make the folder root's, so the agent can't change it. It uses the
 
 Use it with these Hermes settings, which close what TechTeamUp can't see: `agent.disabled_toolsets: [session_search, cronjob, kanban, browser, computer_use]`, `terminal.backend: docker`, `terminal.container_persistent: false` and `terminal.docker_network: false`. Leave the `memory` tool group on, since switching it off also stops recall from a memory plugin. The guard refuses the shared notes itself. Work that repeats is set up in TechTeamUp instead (`task_repeat`, with `REPEATING_JOBS=on` in the app's settings), where each run is a turn of its task.
 
+After a long turn Hermes looks back over it to save what it learned as a skill, on the same AI account. In a workspace whose skills TechTeamUp keeps, let that review use them, and switch off its reminder about shared notes, which the guard refuses:
+
+```yaml
+memory:
+  nudge_interval: 0
+auxiliary:
+  background_review:
+    extra_tools:
+      - mcp__techteamup__team_skill_list
+      - mcp__techteamup__team_skill_get
+      - mcp__techteamup__team_skill_save
+      - tool_describe
+```
+
+`tool_describe` lets it read how those tools are called, which Hermes leaves out of a long tool list. TechTeamUp gives each review a key that opens that workspace's skills and nothing else, for 30 minutes. The guard leaves the review out, before it uses any AI, when it could save nothing: private work, no answer from TechTeamUp, a skill saved in the last few steps, or these settings missing. Hermes' own line on a finished review says `result=none` for a skill saved this way, so the guard writes a line of its own.
+
 An MCP server called `web-browser` is taken in turns: one conversation at a time, free again after 90 seconds unused.
