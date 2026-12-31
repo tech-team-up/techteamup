@@ -33,8 +33,10 @@ function workAt(db, sessionId) {
   return a ? { askId: a.id } : null;
 }
 
+// othersRead(work, personId): whether anyone but this person can read the work. What their own logins show stays out of
+// it until pages are trimmed for every reader (/api/agent/cut).
 // companySites(): sites the company's browser is signed in to. mayCompany(personId): whether this person may use it.
-export function createPersonBrowsers({ db, sendKey, companySites, mayCompany, now = Date.now }) {
+export function createPersonBrowsers({ db, sendKey, companySites, mayCompany, othersRead, now = Date.now }) {
   const at = new Map(); // conversation -> the browser its last page was opened in
   const no = (why) => ({ ok: false, why });
   return {
@@ -51,6 +53,7 @@ export function createPersonBrowsers({ db, sendKey, companySites, mayCompany, no
         const host = siteOf(url);
         browser = host && companySites().some((s) => within(host, s)) && mayCompany(who) ? COMPANY : own;
       } else if (browser === COMPANY && !mayCompany(who)) browser = own;
+      if (browser === own && othersRead(work, who)) return no('Other people can read this work, so nobody’s own logins are opened in it. Nothing was done. Read public pages with web_extract. If a login is needed, offer to do that part in a private task for the person who asked.');
       if (at.size > 2000) at.delete(at.keys().next().value);
       at.delete(sessionId);
       at.set(sessionId, { who, browser });

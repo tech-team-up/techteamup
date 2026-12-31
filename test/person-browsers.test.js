@@ -11,7 +11,8 @@ function set() {
   const db = new DatabaseSync(':memory:');
   db.exec("CREATE TABLE tasks (id INTEGER, session_id TEXT); CREATE TABLE asks (id INTEGER, session_id TEXT, started INTEGER); INSERT INTO tasks VALUES (71,'s-task'),(72,'s-quiet'); INSERT INTO asks VALUES (81,'s-ask',1);");
   const may = new Set([NICK, SCOTT]);
-  return { may, b: createPersonBrowsers({ db, sendKey: 'send', companySites: () => ['supplier.example'], mayCompany: (id) => may.has(id) }) };
+  const shared = new Set();
+  return { may, shared, b: createPersonBrowsers({ db, sendKey: 'send', companySites: () => ['supplier.example'], mayCompany: (id) => may.has(id), othersRead: (w) => shared.has(w.taskId) }) };
 }
 
 test('work opens the browser of whoever asked for it, not of the task’s owner', () => {
@@ -50,6 +51,18 @@ test('a company login is used where there is one, only by people who may', () =>
   may.add(SCOTT);
   for (const u of ['https://supplier.example.evil.test/', 'https://notsupplier.example/', 'https://supplier.example@evil.test/', 'javascript:supplier.example', 'supplier.example', ''])
     assert.equal(b.step('s-ask', u).browser, 'p2', u);
+  end();
+});
+
+test('a person’s own logins stay out of work others read', () => {
+  const { b, shared } = set();
+  const end = plantRunKey({ userId: SCOTT, taskId: 71 });
+  assert.equal(b.step('s-task').browser, 'p2');
+  shared.add(71);
+  const r = b.step('s-task');
+  assert.equal(r.ok, false, 'shared while he is on the page');
+  assert.equal(r.pass, undefined);
+  assert.equal(b.step('s-task', 'https://supplier.example/').browser, 'main', 'the company login still works there');
   end();
 });
 
