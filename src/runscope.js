@@ -81,6 +81,21 @@ export function scopeOfRun(runId) {
   return (h && keys.get(h)) || null;
 }
 
+// Whose words the work going on in a task or question is for now. Null when nobody's is known, and when two people's
+// runs are going at once, as a caller can't say which of them it is.
+export function personOfWork({ taskId = null, askId = null }, now = Date.now()) {
+  const who = new Set();
+  for (const k of keys.values()) if (k.expires > now && ((taskId != null && k.taskId === taskId) || (askId != null && k.askId === askId))) who.add(k.userId);
+  return who.size === 1 ? [...who][0] : null;
+}
+
+// For tests: a run going for somebody. Returns what ends it.
+export function plantRunKey({ userId, taskId = null, askId = null }) {
+  const h = crypto.randomUUID();
+  keys.set(h, { userId, taskId, askId, runId: null, expires: Date.now() + DAY });
+  return () => keys.delete(h);
+}
+
 function sweep(now) {
   for (const [h, k] of keys) {
     if (k.expires > now) continue;
