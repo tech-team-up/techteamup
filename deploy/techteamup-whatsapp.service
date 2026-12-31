@@ -1,0 +1,19 @@
+[Unit]
+Description=TechTeamUp WhatsApp reader (reads the chats people choose, never sends)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/projects/techteamup/whatsapp
+# Its own settings: the key it shares with the app, and nothing else of the app's.
+EnvironmentFile=%h/.config/techteamup/whatsapp.env
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+MemoryMax=1G
+# What it holds only in memory never reaches the disk by way of swap.
+MemorySwapMax=0
+
+[Install]
+WantedBy=default.target

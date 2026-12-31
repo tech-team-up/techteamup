@@ -3608,6 +3608,23 @@ a.mi-said:focus-visible::after { outline: 2px solid var(--primary-ink); outline-
 /* The page shown when the app itself failed (views.js brokenPage). */
 .broken-acts { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 320px; margin: 6px auto 0; }
 
+/* My settings > WhatsApp: the chats to choose from. */
+.wa-page { display: flex; flex-direction: column; gap: 16px; }
+.wa-page .set-card > p, .wa-page > p { margin: 0; }
+.wa-form { display: flex; flex-direction: column; gap: 14px; }
+.wa-find, .wa-chat select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; min-height: 44px; padding: 8px 12px; }
+.wa-chat select { max-width: 100%; text-overflow: ellipsis; }
+.wa-find { width: 100%; }
+.wa-chats { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow-y: auto; border: 1px solid var(--line-2); border-radius: var(--r); }
+.wa-chat { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; min-height: 64px; border-top: 1px solid var(--line-2); }
+.wa-chat:first-child { border-top: 0; }
+.wa-chat[hidden] { display: none; }
+.wa-chat .set-check { flex: 1; min-width: 0; }
+.wa-chat small, .wa-for span { color: var(--muted); font-size: 13px; }
+.wa-for { display: flex; align-items: center; gap: 8px; }
+.wa-chat:not(:has(input[type="checkbox"]:checked)) .wa-for { display: none; }
+@media (max-width: 560px) { .wa-chat { flex-wrap: wrap; } .wa-chat .set-check { flex-basis: 100%; } .wa-for { width: 100%; padding-left: 30px; flex-direction: column; align-items: stretch; gap: 4px; } }
+@media (pointer: coarse) { .wa-chats { max-height: none; overflow: visible; } }
 /* Connections: a line each, saying who can use it (connectionviews.js). */
 .ppl-wrap:has(.cx-all), .ppl-wrap:has(.cx-page) { max-width: none; columns: auto; display: block; }
 .cx-all { display: flex; flex-direction: column; gap: 10px; } .cx-h { margin: 18px 0 0; } .cx-all > .cx-h:first-child { margin-top: 0; } .cx-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); gap: 10px 16px; align-items: start; }
@@ -3688,4 +3705,5 @@ a.mi-said:focus-visible::after { outline: 2px solid var(--primary-ink); outline-
 .look-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .look-prev .look-link { color: var(--link); font-weight: 600; text-decoration: var(--link-line, none); text-underline-offset: 2px; }
 .look-prev .btn { pointer-events: none; }
+.wa-page .ga-qr { width: 270px; max-width: 100%; }
 .cx-notes { margin: 0; padding-left: 20px; display: grid; gap: 8px; }

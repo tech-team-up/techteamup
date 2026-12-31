@@ -25,6 +25,7 @@ import { createSignInAsks } from '../src/signinasks.js';
 import { setupFirstSteps } from '../src/firststeps.js';
 import { createSkillFiles } from '../src/skillfiles.js';
 import { setupSystems } from '../src/clientsystems.js';
+import { setupWhatsApp } from '../src/whatsapp.js';
 import { setupCards } from '../src/connectcards.js';
 
 const SRC = new URL('../src/', import.meta.url);
@@ -79,6 +80,7 @@ test('every lookup by a value on a growing table uses an index (no full scans)',
     createSignInAsks({ db });
     setupFirstSteps(db);
     setupSystems(db);
+    setupWhatsApp(db);
     setupCards(db);
     createSkillFiles({ db, dir, files: null });
     const statements = literalStatements();

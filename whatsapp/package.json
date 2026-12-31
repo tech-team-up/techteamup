@@ -1,0 +1,11 @@
+{
+  "name": "techteamup-whatsapp-reader",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Reads the WhatsApp chats people choose, so the assistant has the context. It never sends.",
+  "license": "MIT",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=24" },
+  "dependencies": { "@whiskeysockets/baileys": "7.3.1", "better-sqlite3": "^12.11.1", "pino": "^9.0.0" }
+}

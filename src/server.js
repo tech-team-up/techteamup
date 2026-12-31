@@ -49,6 +49,7 @@ import { viewerSession } from './viewer.js';
 import { asksOpen, createSystems, saidOf, setupSystems, SYSTEMS, systemsRoutes } from './clientsystems.js';
 import { choicesFor, chosenNow, keepUse, otherConnections, planFor, whoFills, whoUses } from './connectionuse.js';
 import { askCards, connectionsList, myConnections, ownerCards, useCopyBox, usePage } from './connectionviews.js';
+import { createWhatsApp, whatsappRoutes, startsTurn } from './whatsapp.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
@@ -358,7 +359,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ operatorLogins = [], systems = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ operatorLogins = [], systems = null, whatsapp = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -755,6 +756,8 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
     ['GET', /^\/api\/help(\/\d+)?$/], ['POST', /^\/api\/help(\/\d+\/retry|\/seen)?$/],
     // My settings: every person's own.
     ['GET', /^\/settings$/], ['POST', /^\/settings(\/test-alert)?$/], ['GET', /^\/settings\/delete-account$/], ['POST', /^\/settings\/delete-account$/],
+    // Their own WhatsApp (whatsapp.js).
+    ['GET', /^\/settings\/whatsapp(\/\w+\/state)?$/], ['POST', /^\/settings\/whatsapp\/\w+\/(link|chats|remove)$/],
     // The phone app hands over its device token for notifications (nativeapp.js).
     ['POST', /^\/api\/native\/push-token$/],
     // Send later: each person's own (checked in the routes, and again when it goes).
@@ -1025,7 +1028,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, notAKey: systems?.notAKey, connect: cards && cardTools, gate, signIns, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, notAKey: systems?.notAKey, connect: cards && cardTools, gate, signIns, whatsapp, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
   // The agent whose key a call carries, or null.
   const agentCalling = (req) => {
     const key = (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
@@ -3267,6 +3270,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
     if (!ok) return deletePage(res.status(400), { error: "That password isn't right." });
     forgetPerson(db, relay, me.id);
     deleteOwnAccount(db, me.id);
+    whatsapp?.tidy().catch((e) => log.error(`whatsapp: ${e.message}`));
     log.log(`person ${me.id} deleted their own account`);
     auth.logout(req, res);
     res.redirect(303, '/account-deleted');
@@ -3590,7 +3594,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
     // A phone the push relay hasn't taken yet gets no alerts, so it is never listed as on.
     const phones = relay?.on ? nativeDevices(db).filter(mine) : [];
     const devices = [...db.prepare('SELECT device, user_id FROM push_subs').all().filter(mine), ...phones.filter((d) => d.push_key)];
-    return v.settingsPage({ unreached: phones.filter((d) => !d.push_key), me, prefs, quietNow: isQuiet(prefs.quiet), telegramOn: !!connections.config('telegram'), emailOn: !!connections.config('email'), kinds: ALERT_KINDS, whens: TELEGRAM_WHEN, follows: FOLLOW, devices, admin: !viewer() || isAdmin(viewer()), stepOpen: !!viewer() && second.unfinished(viewer().id), ...opts });
+    return v.settingsPage({ whatsapp: !!whatsapp?.on, unreached: phones.filter((d) => !d.push_key), me, prefs, quietNow: isQuiet(prefs.quiet), telegramOn: !!connections.config('telegram'), emailOn: !!connections.config('email'), kinds: ALERT_KINDS, whens: TELEGRAM_WHEN, follows: FOLLOW, devices, admin: !viewer() || isAdmin(viewer()), stepOpen: !!viewer() && second.unfinished(viewer().id), ...opts });
   };
   const settingsFrom = (b = {}) => ({
     quiet: { on: b.on === '1', days: [].concat(b.days ?? []).map(Number), start: String(b.start || ''), end: String(b.end || ''), summary: b.summary === '1' },
@@ -4108,6 +4112,7 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
       recordPerson(db, Number(req.params.id), 'was removed, and the tasks they led passed to the account owner', req.user?.id);
       forgetPerson(db, relay, Number(req.params.id)); // their phone app's alerts stop too
       removePerson(db, Number(req.params.id));
+      whatsapp?.tidy().catch((e) => log.error(`whatsapp: ${e.message}`));
       tasks.changed?.();
       res.redirect(303, '/admin/people');
     } catch (e) {
@@ -4882,6 +4887,14 @@ export function createApp({ operatorLogins = [], systems = null, browserGate = n
   useCopyBox(v.copyBox);
   if (systems?.on) setupSystems(db);
   app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 700), open: String(req.query.open || '') }));
+  whatsappRoutes(app, {
+    db, whatsapp, viewer,
+    taskFor: (ref) => {
+      const t = ref ? getTask(db, String(ref)) : null;
+      return startsTurn(db, t, viewer()) ? t : null; // saving there starts the assistant
+    },
+    chose: (t, who, n) => Promise.resolve(tasks.note(t.ref, `${who?.label || names.owner} linked their WhatsApp and chose ${n} chat${n === 1 ? '' : 's'} for you to read. Look something up with whatsapp_read, tell them it works with what you saw, then carry on. Ask nobody else to link theirs for this.`, { source: 'WhatsApp', act: true })).catch((e) => log.error(`whatsapp note: ${e.message}`)),
+    sameSite: (req) => sameSite(req), refuse, missing, log, asset: v.asset, show: (res, wide) => page(res, { title: 'WhatsApp', page: 'wide', active: 'settings', wide }) });
   if (systems?.on && second) {
     const sysAgent = (k) => (k === 'main' ? mainAgent(db) : listAgents(db).find((x) => x.key === k));
     systemsRoutes(app, {
@@ -5578,7 +5591,12 @@ async function main() {
   const gateShip = approvalsFile === 'off' ? null : recordFile(db, approvalsFile);
   const browserGate = browserGates(env);
   const systems = createSystems({ command: env.CONNECT_COMMAND || '', agents: commandAgents(env.AGENT_COMMANDS_FOR) });
-  const app = createApp({ operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const whatsapp = createWhatsApp({ db, url: env.WHATSAPP_READER_URL || '', key: env.WHATSAPP_READER_KEY || '' });
+  if (background && whatsapp.on) {
+    whatsapp.tidy();
+    setInterval(() => whatsapp.tidy(), 60 * 60_000).unref();
+  }
+  const app = createApp({ operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   if (background) heldYes.start();
   // Any line of the record the copy missed last time.
   gateShip?.().catch((e) => console.error(`approvals log: not copied at start: ${e.message}`));
