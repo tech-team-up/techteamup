@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, setOwner } from '../src/auth.js';
-import { createAiAccounts } from '../src/aiaccounts.js';
+import { AI_PROVIDERS, createAiAccounts } from '../src/aiaccounts.js';
+import { agentKeysPage, aiAccountsPage } from '../src/views.js';
 import { quiet, setup } from './helpers.js';
 
 // Memory on Admin settings > AI accounts (src/aiaccounts.js memory*): an install whose command also
@@ -39,6 +40,7 @@ else if (cmd === 'memory' && sub === 'finish') {
   else { say({ event: 'failed', why: "OpenAI didn't accept that sign-in. Start again." }); process.exit(1); }
 }
 else if (cmd === 'memory' && sub === 'remove') { rec({ cmd, sub }); const s = st(); const back = s.accounts.anthropic.some((a) => a.kind === 'api_key') ? 'anthropic' : 'none'; s.memory = { state: back, account: '' }; save(s); say({ event: 'done', state: back }); }
+else if (cmd === 'remove') { rec({ cmd, sub }); const s = st(); const id = process.argv[4]; s.accounts[sub] = s.accounts[sub].filter((a) => a.id !== id); if (s.memory.keys) { s.memory.keys = s.memory.keys.filter((k) => k.id !== id); s.memory.changing = true; } if (s.memory.state === 'anthropic' && !(s.memory.keys || s.accounts.anthropic.filter((a) => a.kind === 'api_key')).length) s.memory.state = 'none'; save(s); say({ event: 'done' }); }
 else { say({ event: 'failed', why: 'Unknown command.' }); process.exit(2); }
 `);
   return { argv: [process.execPath, script], got: () => (fs.existsSync(got) ? fs.readFileSync(got, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []) };
@@ -80,7 +82,7 @@ test('ChatGPT connected: Connect ChatGPT for memory, paste the address back, mem
   const c = await install(t, fakeCommand({ accounts: CHATGPT }));
   const admin = c.as(await c.login('owner@example.test'));
   let mem = memorySection(await (await admin.get('/admin/ai-accounts')).text());
-  assert.match(mem, /Not connected, recall off/);
+  assert.match(mem, /<i><\/i>Off</);
   assert.match(mem, /Connect ChatGPT for memory/);
   const r = await admin.form('/admin/ai-accounts/memory/connect');
   assert.equal(r.status, 303);
@@ -107,7 +109,7 @@ test('ChatGPT connected: Connect ChatGPT for memory, paste the address back, mem
   assert.equal(gone.status, 303);
   const after = await (await admin.get(gone.headers.get('location'))).text();
   assert.match(after, /Memory is disconnected/);
-  assert.match(memorySection(after), /Not connected, recall off/);
+  assert.match(memorySection(after), /<i><\/i>Off</);
 });
 
 test('only Claude connected: memory can still be connected to ChatGPT, or use an Anthropic API key', async (t) => {
@@ -124,6 +126,7 @@ test('an Anthropic API key powering memory reads as Using Anthropic API key', as
   const mem = memorySection(await (await admin.get('/admin/ai-accounts')).text());
   assert.match(mem, /Using Anthropic API key/);
   assert.match(mem, /Memory runs on your Anthropic API key/);
+  assert.match(mem, /Connect ChatGPT for memory/, 'the way to keep memory on is there while the key still is');
 });
 
 test('a refused sign-in says why and the next try starts afresh', async (t) => {
@@ -168,4 +171,82 @@ else { console.log(JSON.stringify({ event: 'failed', why: 'Unknown command.' }))
   const page = await (await admin.get('/admin/ai-accounts')).text();
   assert.match(page, /ChatGPT/);
   assert.doesNotMatch(page, /id="memory"/);
+});
+
+// 31 December 2026: an owner signed his agent in with Claude and took its API key out. Memory ran on that key, for every
+// agent, so it went off with no warning, and he read the page as having deleted it.
+const KEY = { id: 'ee33ff', label: 'API key', kind: 'api_key' };
+const SUB = { id: 'aa11bb', label: 'anthropic-oauth-1', kind: 'sign_in' };
+const confirms = (page) => [...page.matchAll(/action="\/admin\/ai-accounts\/remove[^"]*"[^>]*data-confirm="([^"]*)"/g)].map((m) => m[1].replace(/&#39;/g, "'"));
+
+for (const keys of [undefined, [{ agent: 'main', id: 'ee33ff' }]]) {
+  test(`taking out the only key memory runs on: said before, and after that nothing was deleted (${keys ? 'keys listed' : 'a command without a key list'})`, async (t) => {
+    const c = await install(t, fakeCommand({ accounts: { anthropic: [SUB, KEY] }, memory: { state: 'anthropic', account: '', ...(keys && { keys }) } }));
+    const admin = c.as(await c.login('owner@example.test'));
+    const page = await (await admin.get('/admin/ai-accounts')).text();
+    const [sub, key] = confirms(page);
+    assert.doesNotMatch(sub, /emory/, "the Claude sign-in doesn't run memory");
+    assert.match(key, /^Disconnect this API key and switch memory off\? .*Nothing saved is deleted, but it can't be recalled.*press Cancel, then Connect ChatGPT for memory\.$/);
+    assert.match(page, /memory runs on this key/);
+    const r = await admin.form('/admin/ai-accounts/remove', { provider: 'anthropic', id: 'ee33ff' });
+    assert.equal(r.status, 303);
+    assert.match(r.headers.get('location'), /#memory$/);
+    const after = await (await admin.get(r.headers.get('location'))).text();
+    assert.match(after, /Memory ran on that key, so it is now off\. Nothing saved was deleted/);
+    assert.match(memorySection(after), /Memory is off\. Nothing has been deleted, and everything saved so far is kept/);
+    assert.match(memorySection(after), /Connect ChatGPT for memory/);
+  });
+}
+
+test('another key is left: memory moves to it, and the page says so before and after', async (t) => {
+  const c = await install(t, fakeCommand({ accounts: { anthropic: [KEY, { id: 'dd44aa', label: 'Second', kind: 'api_key' }] }, memory: { state: 'anthropic', account: '', keys: [{ agent: 'main', id: 'ee33ff' }, { agent: 'main', id: 'dd44aa' }] } }));
+  const admin = c.as(await c.login('owner@example.test'));
+  const [first, second] = confirms(await (await admin.get('/admin/ai-accounts')).text());
+  assert.match(first, /^Disconnect this API key\? .*moves by itself to the other Anthropic API key here, and nothing saved is lost\.$/);
+  assert.doesNotMatch(second, /emory/, "memory doesn't run on that one");
+  const r = await admin.form('/admin/ai-accounts/remove', { provider: 'anthropic', id: 'ee33ff' });
+  const after = await (await admin.get(r.headers.get('location'))).text();
+  assert.match(after, /Memory ran on that key and is moving to the other Anthropic API key here/);
+  assert.match(memorySection(after), /Memory is moving to your Anthropic API key/);
+  assert.match(memorySection(after), /Moving over/);
+});
+
+test('disconnecting something memory does not run on says nothing about memory', async (t) => {
+  const c = await install(t, fakeCommand({ accounts: { anthropic: [KEY] }, memory: { state: 'chatgpt', account: 'a@example.test', keys: [{ agent: 'main', id: 'ee33ff' }] } }));
+  const admin = c.as(await c.login('owner@example.test'));
+  const page = await (await admin.get('/admin/ai-accounts')).text();
+  assert.deepEqual(confirms(page).filter((x) => /emory/.test(x)), []);
+  assert.match(memorySection(page), /memory moves to your Anthropic API key/, 'signing memory out falls back to the key');
+  const r = await admin.form('/admin/ai-accounts/remove', { provider: 'anthropic', id: 'ee33ff' });
+  assert.equal(r.headers.get('location'), '/admin/ai-accounts?ok=Disconnected.');
+});
+
+test('several agents, one memory: whose key it is, where it moves, and where to connect it', () => {
+  const agents = [{ key: 'main', name: 'Ada' }, { key: 'a2', name: 'Work' }];
+  const keys = [{ agent: 'main', id: 'ee33ff' }, { agent: 'a2', id: 'ab7fe1' }];
+  const view = (agent, rows, memory) => aiAccountsPage({ agent, agents, configured: true, accounts: { anthropic: rows }, providers: AI_PROVIDERS, memory });
+  const both = { state: 'anthropic', account: '', keys };
+  assert.match(confirms(view('main', [KEY], both))[0], /moves by itself to Work's Anthropic API key, and nothing saved is lost/);
+  assert.match(memorySection(view('main', [KEY], both)), /Memory runs on Ada's Anthropic API key/);
+  assert.doesNotMatch(confirms(view('a2', [{ ...KEY, id: 'ab7fe1' }], both))[0], /emory/);
+  const last = view('a2', [{ ...KEY, id: 'ab7fe1' }], { ...both, keys: keys.slice(1) });
+  assert.match(confirms(last)[0], /switch memory off\?.*Connect ChatGPT for memory on Ada's page\.$/);
+  assert.match(memorySection(last), /Memory runs on Work's Anthropic API key.*href="\/admin\/ai-accounts#memory">Ada's page/s);
+  assert.doesNotMatch(memorySection(last), /<form/, "it is connected on the main agent's page only");
+  assert.match(memorySection(view('main', [], { state: 'none', account: '', keys: [] })), /No agent here can recall it/);
+});
+
+test('the same warning where the key was typed on Agent keys', () => {
+  const page = (keys) => agentKeysPage({ configured: true, keys: [{ name: 'ANTHROPIC_API_KEY', set_at: Date.now() }, { name: 'WEATHER_API_KEY', set_at: Date.now() }], agent: { key: 'main', name: 'Ada' }, agents: [{ key: 'main', name: 'Ada' }], memory: { state: 'anthropic', keys } });
+  const asks = (html) => [...html.matchAll(/data-confirm="([^"]*)"/g)].map((m) => m[1]);
+  const [claude, weather] = asks(page([{ agent: 'main', id: '' }]));
+  assert.match(claude, /Memory runs on this key too.*Nothing saved is deleted.*Connect ChatGPT for memory in AI accounts\./);
+  assert.doesNotMatch(weather, /emory/);
+  assert.doesNotMatch(asks(page([{ agent: 'main', id: 'ee33ff' }, { agent: 'main', id: '' }]))[0], /emory/, 'memory runs on another key');
+});
+
+test('a key list from the command is read strictly', async (t) => {
+  const c = await install(t, fakeCommand({ memory: { state: 'anthropic', account: '', changing: 'yes', keys: [{ agent: '<b>', id: 'x' }, { agent: 'a2', id: '../x' }, { agent: 'a2' }, null] } }));
+  const m = await createAiAccounts({ command: c.command.argv, log: quiet }).memoryStatus();
+  assert.deepEqual([m.keys, m.changing], [[{ agent: 'a2', id: '' }], false]);
 });

@@ -54,7 +54,7 @@ import { createWhatsApp, whatsappRoutes, startsTurn } from './whatsapp.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
-import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
+import { AI_PROVIDERS, createAiAccounts, memoryWithout } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
 import * as sv from './setupviews.js';
@@ -4429,8 +4429,18 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const keyAgents = () => listAgents(db).filter((a) => keyAsks.configured(isMainAgent(a) ? 'main' : a.key));
   const keysOf = (k) => (k && k !== 'main' ? keyAgents().find((a) => a.key === k) : null) || mainAgent(db);
   const keyWord = (a) => (isMainAgent(a) ? 'main' : a.key);
-  const keysPage = (res, msg = {}, status = 200, who = keysOf(null)) => page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('keys', v.agentKeysPage({ configured: keyAsks.configured(), agent: { key: keyWord(who), name: who.name }, agents: keyAgents().map((a) => ({ key: keyWord(a), name: a.name })), keys: keyAsks.names(keyWord(who)).map((n) => ({ ...n, by: n.set_by ? person(db, n.set_by)?.label || '' : '' })), open: keyAsks.openAll(keyWord(who)).map((k) => ({ ...k, ref: k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null })) }), msg) });
-  app.get('/admin/keys', (req, res) => adminOnly(req, res) || keysPage(res, { ok: String(req.query.ok || '').slice(0, 200) }, 200, keysOf(String(req.query.agent || ''))));
+  // What memory runs on, asked only where the page or a removal needs it. One memory for every agent: the main one's command knows.
+  const memoryNow = () => mainAccounts.memoryStatus?.().catch(() => null) ?? null;
+  const keysPage = async (res, msg = {}, status = 200, who = keysOf(null)) => {
+    const memory = keyAsks.names(keyWord(who)).some((n) => n.name === 'ANTHROPIC_API_KEY') ? await memoryNow() : null;
+    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('keys', v.agentKeysPage({ configured: keyAsks.configured(), memory, agent: { key: keyWord(who), name: who.name }, agents: keyAgents().map((a) => ({ key: keyWord(a), name: a.name })), keys: keyAsks.names(keyWord(who)).map((n) => ({ ...n, by: n.set_by ? person(db, n.set_by)?.label || '' : '' })), open: keyAsks.openAll(keyWord(who)).map((k) => ({ ...k, ref: k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null })) }), msg) });
+  };
+  // What a removal did to memory, for the line at the top of the page.
+  const memorySaid = (memory, agent, id) => {
+    const m = memoryWithout(memory, agent, id);
+    return m ? ` ${v.memoryAfter(m, { agent, nameOf: (k) => (k === 'main' ? mainAgent(db)?.name : aiAdded().find((x) => x.key === k)?.agent.name) || names.assistant })}` : '';
+  };
+  app.get('/admin/keys', (req, res) => adminOnly(req, res) || keysPage(res, { ok: String(req.query.ok || '').slice(0, 400) }, 200, keysOf(String(req.query.agent || ''))));
   app.post('/admin/keys', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
@@ -4459,8 +4469,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const who = keysOf(String(req.body?.agent || ''));
     if (String(req.body?.agent || 'main') !== keyWord(who)) return refuse(req, res, 'No such agent.', 404);
     try {
+      const memory = name === 'ANTHROPIC_API_KEY' ? await memoryNow() : null;
       await keyAsks.remove(name, keyWord(who));
-      res.redirect(303, `/admin/keys?agent=${keyWord(who)}&ok=${encodeURIComponent(`${name} is removed from ${who.name}'s settings.`)}`);
+      res.redirect(303, `/admin/keys?agent=${keyWord(who)}&ok=${encodeURIComponent(`${name} is removed from ${who.name}'s settings.${memorySaid(memory, keyWord(who), '')}`)}`);
     } catch (e) {
       keysPage(res, { error: e.message }, e.status || 400, who);
     }
@@ -4486,7 +4497,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     let memory = null;
     if (aiAccounts.configured()) {
       // Memory is asked at the same time; a command without it answers nothing and the page shows nothing.
-      const mem = aiAccounts.memoryStatus?.().catch(() => null);
+      const mem = memoryNow();
       try {
         accounts = await aiAccounts.status();
         // A connect (or a disconnect) shows here first: work waiting for an account starts at once.
@@ -4495,6 +4506,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
         error = e.message;
       }
       memory = (await mem) || null;
+      // A command that doesn't list the keys memory can run on: the main agent's own.
+      if (memory && !memory.keys) memory.keys = key === 'main' ? (accounts?.anthropic || []).filter((a) => a.kind === 'api_key').map((a) => ({ agent: 'main', id: a.id })) : [];
     }
     const signIn = signInId ? aiAccounts.get(signInId) : null;
     page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, memory, providers: AI_PROVIDERS, agent: key, agents: [{ key: 'main', name: mainAgent(db)?.name }, ...aiAdded().map((x) => ({ key: x.key, name: x.agent.name }))] }), msg) });
@@ -4510,7 +4523,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (adminOnly(req, res)) return;
     const id = String(req.query.signin || '').slice(0, 64);
     const s = id ? res.locals.ai.accounts.get(id) : null;
-    await aiPage(res, s ? aiDone(s) : { ok: String(req.query.ok || '').slice(0, 300), error: String(req.query.error || '').slice(0, 300) }, s ? id : '');
+    await aiPage(res, s ? aiDone(s) : { ok: String(req.query.ok || '').slice(0, 400), error: String(req.query.error || '').slice(0, 300) }, s ? id : '');
   });
   app.get('/admin/ai-accounts/signin/:id', (req, res) => {
     if (adminOnly(req, res)) return;
@@ -4560,7 +4573,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     }
   });
   // Memory's own ChatGPT sign-in (aiaccounts.js, memory*): start, the address pasted back, cancel, disconnect.
-  const memoryOk = (m) => (m.state === 'chatgpt' ? `Memory is connected to ChatGPT${m.account ? ` (${m.account})` : ''}. ${names.assistant} recalls what it has learned from now on.` : m.state === 'anthropic' ? 'Memory is disconnected from ChatGPT and uses your Anthropic API key.' : `Memory is disconnected. ${names.assistant} keeps what it has saved but can't recall it until memory is connected again.`);
+  const memoryOk = (m) => (m.state === 'chatgpt' ? `Memory is connected to ChatGPT${m.account ? ` (${m.account})` : ''}. ${names.assistant} keeps everything it saved before.` : m.state === 'anthropic' ? 'Memory is disconnected from ChatGPT and uses your Anthropic API key.' : `Memory is disconnected. ${names.assistant} keeps what it has saved but can't recall it until memory is connected again.`);
   app.post('/admin/ai-accounts/memory/connect', async (req, res) => {
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
@@ -4602,9 +4615,15 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   app.post('/admin/ai-accounts/remove', express.urlencoded({ extended: false }), async (req, res) => {
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    const { key, accounts } = res.locals.ai;
+    const provider = String(req.body?.provider || '');
+    const id = String(req.body?.id || '');
     try {
-      await res.locals.ai.accounts.remove(String(req.body?.provider || ''), String(req.body?.id || ''));
-      res.redirect(303, aiTo(res, 'ok=Disconnected.'));
+      const memory = provider === 'anthropic' ? await memoryNow() : null;
+      if (memory && !memory.keys && key === 'main') memory.keys = (await accounts.status()).anthropic.filter((a) => a.kind === 'api_key').map((a) => ({ agent: 'main', id: a.id }));
+      await accounts.remove(provider, id);
+      const said = memorySaid(memory, key, id);
+      res.redirect(303, aiTo(res, `ok=${encodeURIComponent(`Disconnected.${said}`)}`, said ? '#memory' : ''));
     } catch (e) {
       await aiFailed(res, e);
     }
