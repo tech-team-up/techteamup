@@ -11,7 +11,7 @@ const preview = (name, cls, tones) => `<div class="look-prev ${cls}" data-look="
       <span class="look-mine"><b>You</b>Can you send the quote today?</span>
       <span class="look-row"><span class="btn primary">Send</span><span class="look-link">Open the quote</span></span>
       <span class="look-row"><span class="pill s-needs_you"><i></i>Needs you</span><span class="pill s-working"><i></i>Working</span></span></div>`;
-const colour = (name, label, note, value, shown) => `<label class="set-field">${label}<span class="look-col"><input type="color" value="${esc(value || shown)}" data-look-pick="${name}" aria-label="${label}, pick"><input type="text" name="${name}" value="${esc(value || '')}" placeholder="${name === 'main' ? '#1D4ED8' : 'Same as the main colour'}" maxlength="24" autocomplete="off" autocapitalize="off" spellcheck="false" data-look-code></span><span class="set-note">${note}</span></label>`;
+const colour = (name, label, note, value, shown) => `<label class="set-field">${label}<span class="look-col"><input type="color" value="${esc(value || shown)}" data-look-pick="${name}" aria-label="${label}, pick"><input type="text" name="${name}" value="${esc(value || '')}" placeholder="${name === 'main' ? '#06748A' : 'Same as the main colour'}" maxlength="24" autocomplete="off" autocapitalize="off" spellcheck="false" data-look-code></span><span class="set-note">${note}</span></label>`;
 
 export function brandPage({ main, second, logo }) {
   const tones = brandTones({ main, second });
@@ -26,7 +26,7 @@ export function brandPage({ main, second, logo }) {
   </section>
   <form method="post" action="/admin/look/colours" class="set-card" id="colours">
     <h2 class="sec-h">Colours</h2>
-    <div class="look-cols">${colour('main', 'Main colour', 'Buttons and links.', main, '#06748a')}${colour('second', 'Second colour (optional)', 'Highlights and your own messages.', second, main || '#07b2d0')}</div>
+    <div class="look-cols">${colour('main', 'Main colour', 'Buttons and links.', main, '#06748a')}${colour('second', 'Second colour (optional)', 'Highlights and your own messages.', second, main || '#06748a')}</div>
     <div class="look-prevs">${preview('light mode', 'in-light', tones.light)}${preview('dark mode', 'in-dark', tones.dark)}</div>
     <p class="set-note">Words that would be hard to read in your colour show in a lighter or darker shade of it.</p>
     <div class="set-acts"><button class="btn primary">Save colours</button>${main || second ? '<button class="btn secondary" name="reset" value="1">Use TechTeamUp\'s colours</button>' : ''}</div>

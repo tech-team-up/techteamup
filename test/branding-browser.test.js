@@ -50,7 +50,10 @@ test('a logo and colours, picked and saved', { timeout: 120000 }, async (t) => {
     const save = '#colours .set-acts .btn.primary';
     await go('/admin/look');
 
+    const swatches = () => page.$$eval('[data-look-pick]', (l) => l.map((x) => x.value));
+    assert.deepEqual(await swatches(), ['#06748a', '#06748a'], 'nothing picked: each swatch is the colour its hint names');
     await page.fill('[name=main]', 'c8102e');
+    assert.deepEqual(await swatches(), ['#c8102e', '#c8102e']);
     assert.equal(await fill('.in-light .btn.primary'), RED, 'the preview before saving');
     assert.equal(await page.inputValue('[data-look-pick=main]'), '#c8102e');
     assert.notEqual(await fill(save), RED, 'the app itself waits for Save');

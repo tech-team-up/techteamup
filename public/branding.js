@@ -9,8 +9,9 @@ const NAMES = ['main', 'second'];
 
 function draw() {
   const [main, second] = NAMES.map((n) => readColour(code(n).value));
-  if (main) pick('main').value = main;
-  pick('second').value = second || main || pick('second').value;
+  // A blank box shows what is used instead, as its hint says.
+  pick('main').value = main || '#06748a';
+  pick('second').value = second || main || '#06748a';
   const tones = brandTones({ main, second });
   for (const box of form.querySelectorAll('[data-look]')) {
     box.removeAttribute('style');
