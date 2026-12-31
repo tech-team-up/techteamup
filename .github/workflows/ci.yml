@@ -27,5 +27,8 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: The WhatsApp reader's own packages, so its tests run on the versions it installs
+        working-directory: whatsapp
+        run: npm ci --omit=dev --no-audit --no-fund
       - run: npm run lint
       - run: npm test
