@@ -448,10 +448,11 @@ test('its person\'s own message goes first, and the job still runs after it', as
 test('an app restart starts a due job once, checked again; once means once', async (t) => {
   const c = await start(t);
   const x = await c.task('fin');
-  const d = new Date(c.clock.at + 26 * 60 * MIN).toISOString().slice(0, 10);
-  const r = await c.call('task_repeat', { run: c.key(), ref: x.ref, what: 'Ring the bank', every: 'once', date: d, time: '12:00' });
+  // A day ahead by the clock: a fixed hour on a later date passes the 36-hour rule when the tests run late in the evening.
+  const d = ukAt(c.clock.at + 24 * HOUR);
+  const r = await c.call('task_repeat', { run: c.key(), ref: x.ref, what: 'Ring the bank', every: 'once', ...d });
   assert.equal(r.repeats.length, 1, JSON.stringify(r));
-  assert.equal((await c.call('task_repeat', { run: c.key(), ref: x.ref, what: 'Ring the bank', every: 'once', date: d, time: '12:00' })).repeats.length, 1, 'asked twice, there once');
+  assert.equal((await c.call('task_repeat', { run: c.key(), ref: x.ref, what: 'Ring the bank', every: 'once', ...d })).repeats.length, 1, 'asked twice, there once');
   await c.end(x.id);
   const n = c.adapter.runs.length;
   // Handed over just before the app went down: nothing started, nothing written down.
