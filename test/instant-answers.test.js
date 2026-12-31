@@ -143,10 +143,11 @@ test('the run prompt says never to hold a tool call open waiting on the owner, a
   const text = runInstructions({ ref: 'SC-9', title: 'x', brand: 'SC', tags: [] }, 'https://app.test');
   assert.match(text, /Never hold a tool call open waiting on them \(no sleep or poll loops, no long foreground waits on urgent requests or replies\): end your turn\./);
   assert.match(text, /into your turn if one is still going/);
-  assert.doesNotMatch(text, /Rules from this install/);
+  assert.doesNotMatch(text, /Rules from this install|your name is/);
   const rules = 'Arm instant actions with our runner: urgent-runner --on "Ring me=<command>".';
   const own = runInstructions({ ref: 'SC-9', title: 'x', brand: 'SC', tags: [], people: { worker: { agent: { name: 'Max', rules } } } }, 'https://app.test');
   assert.ok(own.includes(`Rules from this install for Max:\n${rules}`));
+  assert.match(own, /^In TechTeamUp your name is Max\./m);
   const chat = runInstructions({ ref: 'CHAT-0', title: 'Group chat', status: 'chat', brand: 'SYS', tags: [], people: { worker: { agent: { name: 'Max', rules } } } }, 'https://app.test');
   assert.ok(chat.endsWith(`Rules from this install for Max:\n${rules}`));
 });

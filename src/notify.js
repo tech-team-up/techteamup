@@ -13,6 +13,7 @@ import { accountOwnerId, canSee, ownerIdOf, person, watchersOf } from './people.
 import { nativeDevices, sendToDevice } from './nativeapp.js';
 import { withButtons } from './alertactions.js';
 import { ownerIds, teamsOn } from './teams.js';
+import { madeWorkspace } from './whosees.js';
 
 // The one notification that tells someone what was held during their quiet hours (one per person:
 // the account owner's is tagged quiet-summary, anyone else's quiet-summary-<id>).
@@ -534,7 +535,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
     },
     // An assistant made a workspace: the owners are asked who should see it (whosees.js).
     whoSees(w, url) {
-      return this.tell({ ref: `workspace-${w.id}`, title: `Who should see ${w.name}?`, url }, 'Your assistant made this workspace. Only company owners can see it until one of them chooses who else can.', ownerIds(db), 'needs');
+      return this.tell({ ref: `workspace-${w.id}`, title: `Who should see ${w.name}?`, url }, `${madeWorkspace(db, w.id)} made this workspace. Only company owners can see it until one of them chooses who else can.`, ownerIds(db), 'needs');
     },
     // A company owner opened someone's private task: its lead is told by whom and why, and so are the
     // other owners, without its title (they can't read it).

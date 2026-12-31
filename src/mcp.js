@@ -425,7 +425,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       icon: z.string().optional().describe(`Brands only: the icon its workspace shows in the app, one of ${Object.keys(WORKSPACE_ICONS).join(', ')} ("" = its key letters).`),
       colour: z.string().optional().describe(`Brands only: its workspace colour, one of ${Object.keys(WORKSPACE_COLOURS).join(', ')} or a hex like #2563eb ("" = one worked out from its key).`),
     },
-  }, wrap('tag_set', (a) => {
+  }, wrap('tag_set', (a, extra) => {
     if (a.kind === 'ref') throw new Error(`Clients, events and sites are projects now, not tags: use project_set(name="${a.name}", brand=...).`);
     const g = findTag(db, a.name);
     if (g) {
@@ -437,7 +437,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
     }
     const since = lastWorkspace(db);
     const r = tagSet(db, a);
-    const asks = askAboutNew(db, since);
+    const asks = askAboutNew(db, since, db.prepare('SELECT id FROM agents WHERE key = ?').get(keyAgent(extra))?.id ?? null);
     for (const w of asks) newWorkspace?.(w);
     tasks.broadcast?.('tags');
     return asks.length ? { ...r, who_sees_it: `Only company owners, until one of them answers the card the app has just put in their Needs you ("Who should see ${asks[0].name}?"), which also asks which assistant works on it. Don't ask them again yourself; work can be filed in it meanwhile.` } : r;

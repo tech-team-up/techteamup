@@ -4,6 +4,7 @@ import http from 'node:http';
 import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, makeLink, setOwner } from '../src/auth.js';
+import { getTask } from '../src/db.js';
 import { mainAgent, savePerson } from '../src/people.js';
 import { createSecretBox } from '../src/secretbox.js';
 import { createGate } from '../src/gated.js';
@@ -593,7 +594,9 @@ test('the assistant asks on the task for its browser to be signed in; whoever ma
   // The second step first, and back to the same ask.
   assert.equal(decodeURIComponent((await me.get(at)).headers.get('location')), `/second-step?next=${at}`);
   await x.setUpStep(me);
-  assert.match(await (await me.get(at)).text(), /Only carry on if login\.shop\.example is where you normally sign in/);
+  const name = mainAgent(x.db).name;
+  assert.match(getTask(x.db, x.task.ref).context, new RegExp(`in ${name}'s browser`));
+  assert.match(await (await me.get(at)).text(), new RegExp(`Only carry on if login\\.shop\\.example is where you normally sign in\\. You type the password yourself and ${name} can’t see it`));
   // Someone who may not is told so, and the assistant's own key gets nowhere.
   const her = await x.login('priya@example.test');
   await x.setUpStep(her);

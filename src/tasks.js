@@ -302,10 +302,12 @@ export function peopleLine(task) {
 }
 
 // The rules this install gives the agent working the task (Admin settings > Agents), after the app's own.
+// Its name comes first: the agent's own set-up names the software it runs on, so it would give that
+// when somebody asks. A rename reaches conversations already going in the next turn's note.
 export function installRules(task) {
   const a = task?.people?.worker?.agent;
   const r = String(a?.rules || '').trim();
-  return r ? `Rules from this install for ${a.name}:\n${r}` : '';
+  return [a?.name ? `In TechTeamUp your name is ${a.name}. People here know you by it, so give it when you say who you are or are asked your name, whatever name your own set-up or earlier messages use.` : '', r ? `Rules from this install for ${a.name}:\n${r}` : ''].filter(Boolean).join('\n');
 }
 
 // The run rules worded for the agent doing the run: caps is its adapter's capabilities (null = all,
