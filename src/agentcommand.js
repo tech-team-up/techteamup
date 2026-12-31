@@ -4,9 +4,11 @@
 // command gets `--agent a2` before its other words, and must act on that agent only.
 export const AGENT_KEY = /^a[1-9]\d{0,8}$/;
 export const commandAgents = (s) => [...new Set(String(s ?? '').split(/[\s,]+/).filter((x) => AGENT_KEY.test(x)))];
+// A person's own browser (personbrowsers.js) takes 1Password too, as p and their number.
+export const PERSON_KEY = /^p[1-9]\d{0,2}$/;
 export const agentArgs = (agent) => {
   if (agent == null || agent === 'main') return [];
-  if (!AGENT_KEY.test(agent)) throw new Error('No such agent.');
+  if (!AGENT_KEY.test(agent) && !PERSON_KEY.test(agent)) throw new Error('No such agent.');
   return ['--agent', agent];
 };
 
