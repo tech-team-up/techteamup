@@ -2,7 +2,8 @@
 // First the owner's login, on a page of its own (nobody is signed in yet), then three short
 // steps inside the app, each one skippable and open again later from Admin settings: connect the
 // agent, choose where alerts go, and join the agent to the workspace with one pasted instruction.
-import { asset, connectionCard, copyBox, esc, plainHttpWarning, themeBoot } from './views.js';
+import { brandStyle } from './branding.js';
+import { asset, connectionCard, copyBox, doorLogo, esc, plainHttpWarning, themeBoot } from './views.js';
 import { names } from './names.js';
 import { appClock, zoned } from './clock.js';
 
@@ -15,11 +16,10 @@ ${themeBoot()}
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/brand/ttu-icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
-<link rel="stylesheet" href="${asset('app.css')}">
+<link rel="stylesheet" href="${asset('app.css')}">${brandStyle()}
 </head><body class="p-login p-setup">
 <main class="login setup-first">
-  <img class="login-logo only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="200">
-  <img class="login-logo only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="200">
+  ${doorLogo()}
   ${body}
 </main>
 </body></html>`;

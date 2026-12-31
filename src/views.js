@@ -2,6 +2,7 @@ import { answeredWords } from './urgent.js';
 import { signInRows, skillRows, waitingRows } from './gatedroutes.js';
 import { markHidden } from './hidden.js';
 import { cardKey, projectCard } from './cards.js';
+import { brandLogo, brandStyle } from './branding.js';
 import { addButton, addTaskRow, moreButton, sideWorkspace } from './manageviews.js';
 import { cookieName } from './cookies.js';
 import { workspaceIcon, workspaceColour } from './workspaces.js';
@@ -770,7 +771,10 @@ const helpButton = (h) => `<button type="button" class="help-btn" data-help-open
 // Where the people who run the server answer (HELP_PRIVATE), it is also a tab on the right edge of every page, at
 // every size: on a phone the only other way in is inside the Account menu. Never beside the Feedback tab, which has that place.
 const helpTab = (nav) => (nav.help?.private && !nav.feedback ? `<button type="button" class="help-tab" data-help-open aria-haspopup="dialog" aria-label="Help and feedback">${I.help}<span>Help &amp; feedback</span>${helpDot(nav.help)}</button>` : '');
-const brandMark = () => '<img class="mark" src="/static/brand/ttu-icon.svg" alt="" width="30" height="30">';
+// At the top of every page and on the pages before signing in: the install's own logo when it has one
+// (branding.js), else TechTeamUp's.
+const barLogo = () => brandLogo() || '<img class="mark" src="/static/brand/ttu-icon.svg" alt="" width="30" height="30"><span class="word">TechTeamUp</span>';
+export const doorLogo = () => brandLogo({ alt: 'Company logo', height: 72 }) || '<img class="login-logo only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="200">\n  <img class="login-logo only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="200">';
 // The account menu: My settings, Admin settings, Errors, the phone's Hold all work, Log out.
 // Nothing about looks: the app is dark unless another choice is saved
 // in My settings > Appearance (THEMES below, applied before first paint by themeBoot).
@@ -832,7 +836,7 @@ export function layout({ title, page, nav, list = '', detail = '', wide = '', ch
   const tab = nav.signedIn ? { needs: nav.counts?.total || 0, left: usageLeft(nav.usage) } : null;
   // Urgent requests on pages where the inbox column isn't on screen; filled live by the page.
   const dock = nav.urgent != null ? `<div class="urgent-dock" data-urgent-dock>${nav.urgent}</div>` : '';
-  const empty = `<div class="pane-empty"><img class="only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="220"><img class="only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="220"><p>Pick a task to open it here.</p></div>`;
+  const empty = `<div class="pane-empty">${brandLogo({ alt: 'Company logo', height: 72 }) || '<img class="only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="220"><img class="only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="220">'}<p>Pick a task to open it here.</p></div>`;
   // The quick setup's reminder sits at the top of the content column, not as a row of the page grid.
   const setupHtml = nav.setup ? setupStrip(nav.setup, active) : '';
   const body = wide
@@ -852,12 +856,12 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
 <link rel="icon" href="/static/brand/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="${asset('app.css')}">
+<link rel="stylesheet" href="${asset('app.css')}">${brandStyle()}
 </head><body class="p-${esc(page)}${own ? ' p-own' : ''}">
 <div class="app${wide ? ' is-wide' : ''}">
   <aside class="side" data-open-cookie="${esc(cookieName('ttu_open'))}">
     <i class="brand-bars" aria-hidden="true"></i>
-    <div class="side-top"><a class="logo" href="/" aria-label="TechTeamUp, to your tasks">${brandMark()}<span class="word">TechTeamUp</span></a><a href="/search" class="side-toggle side-find" data-search aria-label="Search" title="Search (Ctrl K)">${I.search}</a><button type="button" class="side-toggle" data-side-toggle aria-label="Hide the sidebar" title="Hide the sidebar">${I.panel}</button></div>
+    <div class="side-top"><a class="logo" href="/" aria-label="TechTeamUp, to your tasks">${barLogo()}</a><a href="/search" class="side-toggle side-find" data-search aria-label="Search" title="Search (Ctrl K)">${I.search}</a><button type="button" class="side-toggle" data-side-toggle aria-label="Hide the sidebar" title="Hide the sidebar">${I.panel}</button></div>
     <nav class="side-nav main-nav">
       ${mainAreas(nav, q).map((a) => `<a href="${a.href}" class="nav-item${active === a.key && !place ? ' on' : ''}"${active === a.key && !place ? ' aria-current="page"' : ''}>${a.icon}<span class="nav-label">${a.label}</span>${a.extra}</a>`).join('\n      ')}
       ${nav.role === 'member' ? '' : allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc((nav.calls || [])[0]?.name || names.assistant)}</span>`)}
@@ -867,7 +871,7 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
   </aside>
   <div class="col-resize" data-resize="side" role="separator" aria-orientation="vertical" aria-label="Sidebar width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>
   ${wide ? '' : `<div class="col-resize" data-resize="${own ? 'place' : 'list'}" role="separator" aria-orientation="vertical" aria-label="${own ? 'Page' : 'Task list'} width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>`}
-  <header class="top"><a class="logo" href="/" aria-label="TechTeamUp, to your tasks">${brandMark()}<span class="word">TechTeamUp</span></a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${mainAreas(nav, q).length < 2 ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
+  <header class="top"><a class="logo" href="/" aria-label="TechTeamUp, to your tasks">${barLogo()}</a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${mainAreas(nav, q).length < 2 ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
   ${nav.signedIn ? holdStrip(nav.hold) : ''}
   ${chipsHtml}
   ${body}
@@ -877,7 +881,7 @@ ${callsOn() ? '' : callOffDialog(nav.role)}${callPickDialog(nav)}
 <p class="conn" hidden>Reconnecting…</p>
 <script type="module" src="${asset('app.js')}"></script>${viewer()?.teams || page === 'wide' ? `<script type="module" src="${asset('teams.js')}"></script>` : ''}
 ${helpTab(nav)}${nav.help ? `<script type="module" src="${asset('help.js')}" data-voice="${nav.help.voice ? 1 : 0}"${nav.help.private ? ' data-private="1"' : ''}></script>` : ''}
-${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="${names.several ? "It goes straight in as a task, with the page you're on." : `It goes straight to ${esc(names.assistant)} as a task, with the page you're on.`}" data-accent="var(--primary, #06748a)"></script>` : ''}
+${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="${names.several ? "It goes straight in as a task, with the page you're on." : `It goes straight to ${esc(names.assistant)} as a task, with the page you're on.`}" data-accent="var(--tab-accent, var(--primary, #06748a))"></script>` : ''}
 </body></html>`;
 }
 
@@ -2579,11 +2583,10 @@ ${themeBoot()}
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/brand/ttu-icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
-<link rel="stylesheet" href="${asset('app.css')}">
+<link rel="stylesheet" href="${asset('app.css')}">${brandStyle()}
 </head><body class="p-login">
 <main class="login">
-  <img class="login-logo only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="200">
-  <img class="login-logo only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="200">
+  ${doorLogo()}
   ${inApp() ? CHANGE_SERVER_LOGIN : ''}
   ${plainHttpWarning(plain)}
   ${noOwner ? '<p class="warn">No admin login yet. Open the setup link the install printed (its one-time code is also in the file setup-code beside the database).</p>' : ''}
@@ -2611,11 +2614,10 @@ ${themeBoot()}
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/brand/ttu-icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
-<link rel="stylesheet" href="${asset('app.css')}">
+<link rel="stylesheet" href="${asset('app.css')}">${brandStyle()}
 </head><body class="p-login">
 <main class="login">
-  <img class="login-logo only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="200">
-  <img class="login-logo only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="200">
+  ${doorLogo()}
   ${plainHttpWarning(plain)}
   ${inner}
 </main>
@@ -2745,11 +2747,10 @@ ${themeBoot()}
 <meta name="color-scheme" content="light dark">
 <title>Something went wrong · TechTeamUp</title>
 <link rel="icon" href="/static/brand/ttu-icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="${asset('app.css')}">
+<link rel="stylesheet" href="${asset('app.css')}">${brandStyle()}
 </head><body class="p-login">
 <main class="login">
-  <img class="login-logo only-light" src="/static/brand/ttu-logo-reversed.svg" alt="TechTeamUp" width="200">
-  <img class="login-logo only-dark" src="/static/brand/ttu-logo-dark.svg" alt="TechTeamUp" width="200">
+  ${doorLogo()}
   <h1 class="login-h">Something went wrong</h1>
   <p class="login-alt">The fault is ours, not something you did.</p>
   <div class="broken-acts"><a class="btn primary" href="">Try again</a><a class="btn secondary" href="/">Go to your tasks</a></div>
@@ -2854,6 +2855,7 @@ export const ADMIN_TABS = [
   ['approvals', 'Approvals', '/admin/approvals'],
   ['ai-accounts', 'AI accounts', '/admin/ai-accounts'],
   ['general', 'Time and language', '/admin/general'],
+  ['look', 'Logo and colours', '/admin/look'],
   ['estimates', 'Estimates', '/admin/estimates'],
 ];
 

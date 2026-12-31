@@ -123,6 +123,17 @@ A new install starts on its host's time zone. An older install with work in it a
 
 **What assistants are told is this install's own.** `taggingRule` (src/mcp.js) builds the filing rule from the live workspaces and types of work, and names the workspace above for work that fits none, unless the call can't see it. The tools and their `brand` parameter keep that name for agents with an older tool list; their descriptions say it means a workspace. Tests: test/default-workspace.test.js (a new install, a freelancer, a charity, an older install, and that no source file looks for a workspace by name).
 
+### The install's own logo and colours
+
+**Admin settings > Logo and colours** (`/admin/look`, `src/brandviews.js`, `public/branding.js`) takes one logo and one or two colours for the whole install. `src/branding.js` keeps them in the database (meta `brand` and `brand_logo`), so a backup carries them and a change shows on the next page. With nothing set, `brandStyle()` and `brandLogo()` return nothing and every page is as it was.
+
+- **Colours.** `public/brandcolours.js` works out every shade the pages need from the main colour (buttons, links) and the second (highlights, the person's own messages; the main one when blank), in light and in dark. The settings page's preview runs the same code. A colour is used as picked where it can be read, and otherwise moved lighter or darker until it reaches 4.5:1 (3:1 for lines and rings) on every surface in `BEHIND` and on its own tints. A link too close to the words round it is underlined (`--link-line`). `brandStyle()` puts the result after `app.css` in every page's head, so a new page shell needs it too.
+- **Which names a brand sets.** `--primary` is a fill with `--on-primary` on it; words, lines and ticks in that colour are `--primary-ink`. `--accent`, `--accent-ink`, `--accent-bg` and `--accent-line` are for highlights that are not a state. Amber, cyan, green and coral say what state something is in and are never the brand's: a new style for "working" uses `--cyan-*`, a new highlight uses `--accent-*`.
+- **The logo.** `readLogo` takes an SVG, PNG, JPG or WebP up to 5 MB, cuts the empty space round it and keeps a PNG at most 720 by 288. An SVG is drawn once on the server, so nothing in the file runs in a browser. It works out whether the logo would be lost on the light or the dark sidebar (`lostOn`: only parts that touch the logo's outside count) and gives it a colour to stand on there (`--logo-bg`). `/logo/<fingerprint>.png` is open without signing in, for the sign-in page. A wide logo is left out of the folded sidebar, where it would be too small to read.
+- **Emails** (`mailBrand`) carry the logo inside the email and use the light shades. The browser tab, the installed app's icon and notifications stay TechTeamUp's.
+
+Tests: test/branding.test.js (every surface against colours from the whole range), test/branding-browser.test.js.
+
 ## Run from a checkout
 
 For working on the code (the install script and the image are the way to run it otherwise):
