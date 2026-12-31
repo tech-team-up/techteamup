@@ -9,7 +9,7 @@
 import { AsyncResource } from 'node:async_hooks';
 
 // Reads that draw nothing, or stay open: they go straight through.
-const NO_DRAW = /^\/(static|fonts|api|mcp|events|healthz|files|push|sw\.js|favicon\.ico|manifest\.webmanifest)(\/|$)|\/live$/;
+const NO_DRAW = /^\/(static|logo|fonts|api|mcp|events|healthz|files|push|sw\.js|favicon\.ico|manifest\.webmanifest)(\/|$)|\/live$/;
 export const drawsPage = (method, path) => method === 'GET' && !NO_DRAW.test(path);
 
 // watch: the freeze watch (stall.js), told that a request waiting here is doing nothing, and which

@@ -116,6 +116,8 @@ import { pageTurns } from './turns.js';
 import Database from 'better-sqlite3';
 import inspector from 'node:inspector';
 import { isSelfAgent, selfAgent, setSelfAgent } from './self.js';
+import { appBrand, loadBrand, LOGO_MAX, logoPng, removeLogo, saveColours, saveLogo } from './branding.js';
+import { brandPage } from './brandviews.js';
 import { appClock, loadClock, localeString, saveClock, zoneList } from './clock.js';
 import { agentOfKey, createAgentKeys, issueAgentKey } from './agentkeys.js';
 import { plainHttpFromOutside } from './plainhttp.js';
@@ -840,6 +842,13 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
     staticFiles(req, res, next);
   });
   app.use('/static', express.static(path.join(ROOT, 'public'), { maxAge: 0 }));
+  // The install's own logo (branding.js), on every page and before signing in.
+  loadBrand(db);
+  app.get('/logo/:file', (req, res, next) => {
+    const png = logoPng(String(req.params.file).replace(/\.png$/, ''));
+    if (!png) return next();
+    res.set({ 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' }).type('png').send(png);
+  });
   app.use('/fonts/geist', express.static(path.join(ROOT, 'node_modules', '@fontsource-variable', 'geist', 'files'), { maxAge: '30d', immutable: true }));
   app.use('/fonts/geist-mono', express.static(path.join(ROOT, 'node_modules', '@fontsource-variable', 'geist-mono', 'files'), { maxAge: '30d', immutable: true }));
   // Installable app: opens straight to the inbox.
@@ -3824,6 +3833,38 @@ export function createApp({ systems = null, browserGate = null, gateBox = null, 
       res.status(e.status || 400);
       generalPage(res, { error: e.message });
     }
+  });
+  // The install's own logo and colours (branding.js).
+  const lookPage = (res, { error = '', ok = '' } = {}) => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('look', brandPage(appBrand()), { error, ok }) });
+  app.get('/admin/look', (req, res) => adminOnly(req, res) || lookPage(res, { ok: req.query.saved ? 'Saved.' : '' }));
+  app.post('/admin/look/colours', express.urlencoded({ extended: false }), (req, res) => {
+    if (adminOnly(req, res)) return;
+    try {
+      saveColours(db, req.body?.reset ? {} : req.body || {});
+      res.redirect(303, '/admin/look?saved=1');
+    } catch (e) {
+      res.status(e.status || 400);
+      lookPage(res, { error: e.message });
+    }
+  });
+  const logoBody = express.raw({ type: () => true, limit: LOGO_MAX });
+  app.put('/admin/look/logo', (req, res) => {
+    if (adminOnly(req, res)) return;
+    logoBody(req, res, async (tooBig) => {
+      try {
+        if (tooBig) throw Object.assign(new Error(tooBig.status === 413 ? 'That file is over 5 MB. Use a smaller one.' : "The logo didn't arrive whole. Try again."), { status: tooBig.status || 400 });
+        await saveLogo(db, await loadSharp(), req.body);
+        res.json({ ok: true });
+      } catch (e) {
+        if (!e.status) log.error(`logo not saved: ${e.message}`);
+        res.status(e.status || 500).json({ error: e.status ? e.message : "The logo didn't save. Try again." });
+      }
+    });
+  });
+  app.post('/admin/look/logo/remove', (req, res) => {
+    if (adminOnly(req, res)) return;
+    removeLogo(db);
+    res.redirect(303, '/admin/look?saved=1');
   });
   // Where approvals are used, whoever makes, promotes or re-passwords a login could make themselves an
   // approver, so it takes the second sign-in step on this device: a password alone never gets there.
