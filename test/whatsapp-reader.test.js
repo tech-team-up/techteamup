@@ -580,9 +580,28 @@ test('check: words as they are now, deleted for everyone, and nothing from a cha
   const check = async (chat, ids) => (await call('POST', '/person-1/check', { chat, ids })).body;
   const got = await check(ORDERS, ['a', 'b', 'c', 'never']);
   assert.deepEqual(got.map((m) => [m.id, m.text, !!m.deleted, m.by]), [['a', 'changed', false, BOSS], ['b', undefined, true, BOSS]]);
-  // Their own messages carry their own number, so another link's copy of one matches.
+  // Their own messages carry their own number, so another link's copy of one matches, and still do once the link ends.
   fs.writeFileSync(path.join(dir, 'person-1', 'auth', 'creds.json'), JSON.stringify({ me: { id: '447700900099:12@s.whatsapp.net' } }));
   await emit('messages.upsert', { messages: [{ ...msg(ORDERS, 'm', 'mine'), key: { id: 'm', remoteJid: ORDERS, fromMe: true } }] });
-  assert.deepEqual((await check(ORDERS, ['m'])).map((m) => [m.mine, m.by]), [[true, '447700900099@s.whatsapp.net']]);
+  await emit('connection.update', { connection: 'open' });
+  const own = async () => (await check(ORDERS, ['m'])).map((m) => [m.mine, m.by]);
+  assert.deepEqual(await own(), [[true, '447700900099@s.whatsapp.net']]);
+  await emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 401 } } } });
+  assert.equal(fs.existsSync(path.join(dir, 'person-1', 'auth')), false);
+  assert.deepEqual(await own(), [[true, '447700900099@s.whatsapp.net']]);
+  await call('POST', '/person-1/link');
+  assert.deepEqual(await own(), [], 'a new link starts with nothing');
   assert.deepEqual(await check(FAMILY, ['f']), []);
+});
+
+test('history that names the writer beside the key is still theirs to delete', async (t) => {
+  const { call, emit } = await setup(t);
+  await call('POST', '/person-1/link');
+  await emit('connection.update', { connection: 'open' });
+  await emit('chats.upsert', [{ id: ORDERS, name: 'Trade' }]);
+  await call('PUT', '/person-1/chats', { chats: [{ id: ORDERS }] });
+  await emit('messaging-history.set', { messages: [{ ...msg(ORDERS, 'h', 'from history'), participant: BOSS }] });
+  assert.equal((await call('POST', '/person-1/check', { chat: ORDERS, ids: ['h'] })).body[0].by, BOSS);
+  await emit('messages.upsert', { messages: [msg(ORDERS, 'z', '', { participant: BOSS, message: { protocolMessage: { type: 0, key: { id: 'h' } } } })] });
+  assert.deepEqual((await call('POST', '/person-1/find', { chats: [ORDERS] })).body, []);
 });

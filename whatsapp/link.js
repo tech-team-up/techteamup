@@ -91,14 +91,15 @@ export function createLink({ dir, baileys, logger, library = logger, retryMs = 5
   };
   // Who wrote each one, so the app can tell the same message on two links from another given the same id. The writer's
   // program picks the id, so an id alone proves nothing.
-  const signed = (rows) => {
-    let me = '';
+  const signed = (rows) => rows.map((m) => ({ ...m, by: m.mine ? store.self() : m.who.endsWith('@g.us') ? '' : m.who })); // '' = not known
+  // The person's own number, kept with their messages: those are still theirs once the link and its keys have gone.
+  const remember = () => {
     try {
-      me = store.one(JSON.parse(fs.readFileSync(path.join(auth, 'creds.json'), 'utf8')).me.id.replace(/:\d+(?=@)/, ''));
+      const { id } = JSON.parse(fs.readFileSync(path.join(auth, 'creds.json'), 'utf8')).me;
+      store.self(id.replace(/:\d+(?=@)/, ''));
     } catch {
-      me = ''; // the link has ended: its own messages then match nobody else's copy
+      return; // not linked yet
     }
-    return rows.map((m) => ({ ...m, by: m.mine ? me : m.who.endsWith('@g.us') ? '' : m.who })); // '' = not known
   };
   const isAdmin = (m) => m.by.some((x) => admins.get(m.chat)?.has(x) || admins.get(m.chat)?.has(store.one(x)));
   const take = (raw) => {
@@ -228,6 +229,7 @@ export function createLink({ dir, baileys, logger, library = logger, retryMs = 5
       if (u.connection === 'open') {
         qr = null;
         state = 'on';
+        remember();
         await groups().catch((e) => {
           logger.warn({ err: e.message }, 'whatsapp groups');
           setTimeout(safely(() => (mine === turn ? groups() : undefined)), 60_000).unref?.();
@@ -239,6 +241,7 @@ export function createLink({ dir, baileys, logger, library = logger, retryMs = 5
         const R = baileys.DisconnectReason;
         if (code === R.loggedOut || code === R.forbidden) {
           // Unlinked on the phone, or stopped by WhatsApp: the keys are dead. What was read stays until the person removes it.
+          remember();
           fs.rmSync(auth, { recursive: true, force: true });
           drop();
           state = 'off';

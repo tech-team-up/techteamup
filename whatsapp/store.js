@@ -21,6 +21,7 @@ export function openStore(dir) {
     CREATE TABLE IF NOT EXISTS ${at}.same (lid TEXT PRIMARY KEY, id TEXT NOT NULL);`);
   db.exec(`CREATE TABLE IF NOT EXISTS messages (chat TEXT NOT NULL REFERENCES chats(id), id TEXT NOT NULL, at INTEGER NOT NULL, mine INTEGER NOT NULL, who TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, ends INTEGER, edited INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat, id));
     CREATE INDEX IF NOT EXISTS messages_at ON messages (chat, at);
+    CREATE TABLE IF NOT EXISTS self (one INTEGER PRIMARY KEY CHECK (one = 1), id TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS secrets (id TEXT PRIMARY KEY, chat TEXT NOT NULL, value TEXT NOT NULL, at INTEGER NOT NULL);
     DELETE FROM main.same WHERE id NOT IN (SELECT id FROM main.chats WHERE reads = 1);
     DELETE FROM main.dropped WHERE chat NOT IN (SELECT id FROM main.chats WHERE reads = 1);
@@ -83,6 +84,11 @@ export function openStore(dir) {
       db.prepare(`INSERT INTO ${reads(id) ? 'main' : 'mem'}.chats (id, name, grp, seen) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = CASE WHEN excluded.name != '' AND (name = '' OR NOT ?) THEN excluded.name ELSE name END, seen = MAX(seen, excluded.seen)`).run(id, String(name || '').slice(0, 200), id.endsWith('@g.us') ? 1 : 0, at, weak ? 1 : 0);
     },
     reads,
+    // The linked person's own number.
+    self(id) {
+      if (id) db.prepare('INSERT OR REPLACE INTO self (one, id) VALUES (1, ?)').run(id);
+      return db.prepare('SELECT id FROM self').get()?.id || '';
+    },
     // What this link knows of these messages, for a group that another link reads too: its words as they are now, and
     // who deleted one. The app decides whether they had the say (keep above has the rule). One somebody removed only
     // from their own phone (any, and nobody named) says nothing about the message.
@@ -104,7 +110,7 @@ export function openStore(dir) {
     recall: (id) => db.prepare('SELECT value FROM secrets WHERE id = ?').get(id)?.value,
     // Everything forgotten: a new link starts with nothing chosen.
     clear() {
-      db.exec('DELETE FROM messages; DELETE FROM secrets');
+      db.exec('DELETE FROM messages; DELETE FROM secrets; DELETE FROM self');
       for (const at of ['main', 'mem']) db.exec(`DELETE FROM ${at}.chats; DELETE FROM ${at}.same; DELETE FROM ${at}.dropped`);
       wipe();
     },

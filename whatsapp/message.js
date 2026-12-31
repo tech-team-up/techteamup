@@ -18,7 +18,7 @@ export function readMessage(raw) {
   for (let next = inner(m); next; next = inner(m)) m = next;
   if (ONCE.some((k) => m[k]) || Object.values(m).some((x) => x?.viewOnce)) return null;
   const mine = !!raw.key.fromMe;
-  const who = raw.key.participant || (mine ? '' : chat);
+  const who = raw.key.participant || raw.participant || (mine ? '' : chat);
   const p = m.protocolMessage;
   if (p?.key?.id && Number(p.type) === 0) return { kind: 'deleted', chat, id: p.key.id, mine, who };
   if (p?.editedMessage) {
