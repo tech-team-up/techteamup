@@ -3626,5 +3626,5 @@ a.mi-said:focus-visible::after { outline: 2px solid var(--primary); outline-offs
 .cx-more { gap: 4px; align-items: flex-start; } .cx-more > details { width: 100%; } .cx-more form { margin: 0; } .cx-more .cx-form { margin-top: 8px; display: flex; flex-direction: column; } .cx-waiting p { margin: 0; } .cx-waiting .btn { align-self: flex-start; }
 .widepage > .cx + .cx { margin-top: 16px; } .cx > p { margin: 0; }
 @media (max-width: 699px) {
-  .cx-row { grid-template-columns: 40px minmax(0, 1fr) auto; align-items: start; } .cx-row > .cx-who { grid-column: 2 / -1; grid-row: 2; } .cx-acts { grid-column: 3; grid-row: 1; } .cx-acts .btn { min-width: 0; }
+  .cx-row { grid-template-columns: 40px minmax(0, 1fr) auto; } .cx-row > .cx-ic { align-self: start; } .cx-what { display: contents; } .cx-row > .cx-what p, .cx-row > .cx-who { grid-column: 2 / -1; } .cx-row > .set-msg { grid-column: 2 / -1; order: 9; } .cx-acts { grid-column: 3; grid-row: 1; } .cx-row > .cx-ic, .cx-what h3 { grid-row: 1; } .cx-acts .btn { min-width: 0; }
 }

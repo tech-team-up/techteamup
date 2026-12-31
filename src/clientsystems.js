@@ -188,7 +188,6 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
     return true;
   };
   const known = (svc) => Object.hasOwn(SYSTEMS, svc);
-  const sayDone = (svc, message) => `${SYSTEMS[svc].name}: ${message}`;
   const agreedWords = (s) => (s.agree ? { agreed: `${s.warn} ${s.agree}` } : {});
   const others = (req) => listPeople(db).filter((p) => p.id !== req.user.id).map((p) => ({ id: p.id, name: p.label }));
 
@@ -269,7 +268,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       doing.delete(svc);
     }
   };
-  const back = (res, svc, message) => res.redirect(303, `/admin/connections?ok=${encodeURIComponent(sayDone(svc, message))}#s-${svc}`);
+  const back = (res, svc, message) => res.redirect(303, `/admin/connections?ok=${encodeURIComponent(message)}#s-${svc}`);
 
   app.get('/admin/systems', (req, res) => res.redirect(303, '/admin/connections'));
   app.get('/admin/systems/:svc', (req, res) => (!known(req.params.svc) ? refuse(req, res, 'Not found.', 404) : may(req, res, `/admin/systems/${req.params.svc}`) ? page(req, res, req.params.svc) : null));
@@ -290,8 +289,8 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       if (act === 'set') {
         const plan = planFor(db, systems.agents, choiceOf(req.body));
         const given = systems.read(svc, req.body);
-        const said = await once(svc, () => connect(svc, given, plan, { by }));
-        return back(res, svc, said);
+        await once(svc, () => connect(svc, given, plan, { by }));
+        return back(res, svc, `${s.name} is connected.`);
       }
       if (act === 'ask') {
         planFor(db, systems.agents, choiceOf(req.body));
@@ -309,7 +308,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
         let said = '';
         for (const k of on) said = (await systems.run(k, 'check', svc)).message;
         db.prepare('UPDATE system_accounts SET said = ? WHERE svc = ?').run(String(said || '').slice(0, 300), svc);
-        return back(res, svc, said || 'It’s working.');
+        return back(res, svc, `${s.name} is working.`);
       }
       if (act === 'remove') {
         let said = '';

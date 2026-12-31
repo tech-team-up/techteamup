@@ -126,7 +126,7 @@ test('an owner past their second step connects a system, and the login is kept n
   assert.match(await text(me.get('/admin/systems/linnworks')), /Linnworks has no read-only login/);
   const r = await me.post('/admin/systems/linnworks/set', { ...LW, place: 'a1' });
   assert.equal(r.status, 303);
-  assert.match(decodeURIComponent(r.headers.get('location')), /Linnworks: Connected to Harbour Ltd\./);
+  assert.match(decodeURIComponent(r.headers.get('location')), /Linnworks is connected\./);
   const page = await text(me.get('/admin/connections'));
   assert.match(list(page), /Linnworks<span class="pill h-ok">/);
   assert.match(list(page), /Connected to Harbour Ltd/, 'which account, on its line');
