@@ -464,6 +464,19 @@ window.addEventListener('popstate', () => {
   else location.reload();
 });
 
+// A form that takes a while (a login tested with the system it's for) says so on its button, and can't be sent twice.
+document.addEventListener('submit', (e) => {
+  const b = e.submitter;
+  if (!b?.dataset.wait || e.defaultPrevented) return;
+  const was = b.textContent;
+  setTimeout(() => {
+    b.textContent = b.dataset.wait;
+    b.closest('.cx-page')?.querySelectorAll('button').forEach((x) => (x.disabled = true));
+  });
+  // Back in the history shows this page again as it was left.
+  window.addEventListener('pageshow', (p) => p.persisted && ((b.textContent = was), document.querySelectorAll('.cx-page button').forEach((x) => (x.disabled = false))), { once: true });
+});
+
 // A form that changes something hard to undo (a new agent key, removing a person) asks first, in the app's
 // own box: the question, what follows from it, and the safe answer under the cursor.
 document.addEventListener('submit', (e) => {

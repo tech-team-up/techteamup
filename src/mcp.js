@@ -309,7 +309,7 @@ const holdOnly = (r) => {
 // tools for everybody for a while after a few (Hermes pauses a server after three).
 const said = (e) => ({ content: [{ type: 'text', text: JSON.stringify({ refused: e.message }, null, 2) }] });
 
-function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null, listing = false }) {
+function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null, listing = false }) {
   const tagging = taggingRule(db);
   const about = { info: { name: 'techteamup', version: '1.0.0' }, instructions: filingRule(tagging) };
   const server = new McpServer(about.info, { instructions: about.instructions });
@@ -839,13 +839,15 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, gate =
       description: `Ask for a key, token or password your work needs (an app or API token, an API key, a service password), so it is added to your own settings (environment) under name. A person types it on a secure page of its own: it goes straight into your settings, you are restarted to load it, and it is never shown to you, never stored in TechTeamUp and never passes through a task, note, card, chat or email. Never ask anyone to paste a key, token or password in chat, a message, a note or an email: always use this. After asking, set the task Needs you (needs = which key to add and where they find it; the task page shows an "Add it securely" button) and end your turn: once it is added the task gets a note and a new turn, and you read it from your environment as name (your terminal and tools get it only where your own setup passes it through). Returns {id, name, status, page}; status "open" until given. A one-time sign-in code sent to a phone is urgent_ask instead, and a website login is your own password vault's job. keys_list shows the names you already have.`,
       inputSchema: {
         ref: taskRef('The task the key is for'),
-        name: z.string().describe('The setting you read it from, capitals, digits and _, e.g. LINNWORKS_TOKEN or XERO_CLIENT_SECRET, ' + KEY_NAME.says),
-        label: z.string().describe('One short line the person sees: what it is and where they find it, e.g. "Your Linnworks application token (Linnworks > Apps > My applications)". ' + KEY_LABEL.says),
+        name: z.string().describe('The setting you read it from, capitals, digits and _, e.g. WEATHER_API_KEY, ' + KEY_NAME.says),
+        label: z.string().describe('One short line the person sees: what it is and where they find it, e.g. "Your weather service key (its site > Account > API keys)". ' + KEY_LABEL.says),
         why: z.string().optional().describe(`One line on what it is for, shown on the page, ${KEY_WHY.says}`),
       },
-    }, wrap('key_request', (a, extra) => {
+    }, wrap('key_request', async (a, extra) => {
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
+      const sys = await notAKey?.(a.name);
+      if (sys) throw Object.assign(new Error(`${sys} is never given to you as a key. A company owner connects it in Admin settings, Connections, and you then have it as a tool. If it isn't there, set the task Needs you, asking an owner to connect ${sys} there or choose who can use it.`), { status: 400 });
       return keyAsks.pub(keyAsks.ask({ taskId: t.id, name: a.name, label: a.label, why: a.why, agent: keyAgent(extra) }), t.ref);
     }));
     server.registerTool('keys_list', {
@@ -1306,7 +1308,7 @@ export function legacyCall(db, msg) {
 
 // Stateless Streamable-HTTP MCP endpoint: one server + transport per request.
 // agentOfKey: an added agent's own key -> its id (agentkeys.js); its calls are then that agent's (caller).
-export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, skillFiles = null, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
+export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, newWorkspace = null, hasBrowser = () => false, skillFiles = null, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
   log = logger;
   errorLog = errors;
   return async (req, res) => {
@@ -1331,7 +1333,7 @@ export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, 
     if (!bearerScope) res.on('finish', () => res.statusCode < 400 && noteHeard(db, caller ?? mainAgent(db)?.id));
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
     const listing = [].concat(req.body).some((m) => m?.method === 'tools/list');
-    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, gate, signIns, newWorkspace, hasBrowser, skillFiles, repeats, errors, adapter, bearerScope, caller, listing });
+    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, notAKey, gate, signIns, newWorkspace, hasBrowser, skillFiles, repeats, errors, adapter, bearerScope, caller, listing });
     const limited = limitedCaller(db, { caller, scope: bearerScope });
     const server = limited ? withProjectScope(agentWorkspaces(db, limited), make, { brands: true }) : make();
     if (isModern(req.headers, req.body)) {
