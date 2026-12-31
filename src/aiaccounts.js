@@ -14,7 +14,10 @@
 // sign the agent's MEMORY in to ChatGPT on the same page, with a sign-in of its own (never the agent's,
 // so the two don't sign each other out). OpenAI sends the browser to a local address that won't load;
 // the person copies that address back and it goes to `memory finish` on standard input. A command
-// that doesn't answer `memory status` (any other install) shows no memory section at all.
+// that doesn't answer `memory status` (any other install) shows no memory section at all. Where several agents
+// share one memory, its answer can also list the Anthropic API keys memory can run on, in the order it uses them
+// (`keys: [{agent, id}]`, an id as `status` gives it, '' for one typed on Agent keys), and say it is still moving to
+// another account (`changing`). The page then says what taking a key out does to memory before it is taken out.
 import crypto from 'node:crypto';
 import { endError } from './bridge.js';
 import { spawn } from './spawner.js';
@@ -35,6 +38,13 @@ const DEVICE_CODE = /^[A-Z0-9]{4,8}-[A-Z0-9]{4,8}$/;
 const MEMORY_LINK = /^https:\/\/auth\.openai\.com\/api\/accounts\/authorize\?[A-Za-z0-9._~%&=+-]{20,6000}$/;
 export const MEMORY_RETURN = /^http:\/\/(127\.0\.0\.1|localhost):1455\/auth\/callback\?[A-Za-z0-9._~%&=+/:@-]{10,6000}$/;
 export const MEMORY_STATES = ['chatgpt', 'anthropic', 'none'];
+// What disconnecting an agent's Claude key does to memory: null when memory doesn't run on it, else the key memory
+// moves to ({ agent, id }), or next: null when none is left and memory goes off.
+export function memoryWithout(memory, agent, id) {
+  if (memory?.state !== 'anthropic') return null;
+  const [now, next = null] = memory.keys || [];
+  return now?.agent === agent && now.id === id ? { next } : null;
+}
 export const PASTED_CODE = /^[A-Za-z0-9_-]{8,400}(#[A-Za-z0-9_-]{8,200})?$/;
 const VALUE_MAX = 8192;
 const STATUS_TIMEOUT_MS = 90_000;
@@ -129,7 +139,8 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
   };
   // An action whose command failed: 502, marked when it was only the app's own stop (bridge.js).
   const failed = (message, end, status = 502) => endError(message, end, { make: (m) => bad(m, status) });
-  const memoryOf = (ev) => ({ state: ev.state, account: String(ev.account || '').slice(0, 120) });
+  const memoryKeys = (rows) => (Array.isArray(rows) ? rows.filter((k) => /^(main|a[1-9]\d{0,3})$/.test(k?.agent) && /^[A-Za-z0-9]{0,32}$/.test(k.id ?? '')).map((k) => ({ agent: k.agent, id: k.id ?? '' })) : null);
+  const memoryOf = (ev) => ({ state: ev.state, account: String(ev.account || '').slice(0, 120), keys: memoryKeys(ev.keys), changing: ev.changing === true });
 
   const pub = (s) => (s ? { id: s.id, provider: s.provider, name: AI_PROVIDERS[s.provider].name, state: s.state, url: s.url || '', code: s.code || '', needsCode: !!s.needsCode, why: s.why || '', label: s.label || '', sameAccount: !!s.sameAccount, startedAt: s.startedAt } : null);
   const end = (s, state, extra = {}) => {
@@ -243,7 +254,7 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
       log.log?.(`AI accounts: ${AI_PROVIDERS[provider].key} added`);
     },
     // Memory: null when the command doesn't do memory (the page then shows nothing about it), else
-    // { state: chatgpt|anthropic|none, account, signIn }.
+    // { state: chatgpt|anthropic|none, account, keys, changing, signIn }.
     async memoryStatus() {
       if (!configured()) return null;
       const r = await runCommand(argv, ['memory', 'status'], { timeoutMs: t.status }).done;

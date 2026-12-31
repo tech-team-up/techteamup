@@ -1,3 +1,4 @@
+import { memoryWithout } from './aiaccounts.js';
 import { answeredWords } from './urgent.js';
 import { signInRows, skillRows, waitingRows } from './gatedroutes.js';
 import { cardDone, connectCard, goBtn, stepper } from './connectionviews.js';
@@ -2931,9 +2932,14 @@ export function keyAskPage({ k, task = null, configured = true, done = false, er
 // Admin settings > Agent keys: what the agent holds (names only) and the requests still open.
 // Whose settings a page shows, when there is more than one agent it can show.
 const agentTabs = (agents, active, href) => (agents.length > 1 ? `<nav class="agent-tabs" aria-label="Agent">${agents.map((a) => `<a class="btn ${a.key === active ? 'primary' : 'secondary'}" href="${href}?agent=${esc(a.key)}"${a.key === active ? ' aria-current="page"' : ''}>${esc(a.name)}</a>`).join('')}</nav>` : '');
-export function agentKeysPage({ configured, keys = [], open = [], agent = { key: 'main', name: names.assistant }, agents = [] }) {
+export function agentKeysPage({ configured, keys = [], open = [], agent = { key: 'main', name: names.assistant }, agents = [], memory = null }) {
   if (!configured) return `<section class="set-card"><h2 class="sec-h">Agent keys</h2><p class="set-note">Keys your ${esc(agent.name)} needs (an app token, an API key) are typed on a secure page and go straight into its own settings, never through a chat. This install isn't set up to hand keys over yet: set AGENT_KEYS_DELIVER to the command that saves a key for your agent (see the security notes in the TechTeamUp docs).</p></section>`;
-  const rows = keys.length ? `<ul class="key-list">${keys.map((x) => `<li><form method="post" action="/admin/keys/remove" class="key-row" data-confirm="Remove ${esc(x.name)} from ${esc(agent.name)}'s settings? Anything that uses it stops working."><span><b>${esc(x.name)}</b>${x.label ? ` · ${esc(x.label)}` : ''}<span class="set-note"> · saved ${esc(clock(x.set_at))}${x.by ? ` by ${esc(x.by)}` : ''}</span></span><input type="hidden" name="agent" value="${esc(agent.key)}"><input type="hidden" name="name" value="${esc(x.name)}"><button class="btn link">Remove</button></form></li>`).join('')}</ul>` : `<p class="set-note">None yet.</p>`;
+  const nameOf = (key) => agents.find((a) => a.key === key)?.name || names.assistant;
+  const also = (x) => {
+    const m = x.name === 'ANTHROPIC_API_KEY' ? memoryWithout(memory, agent.key, '') : null;
+    return m ? ` ${memoryAfter(m, { nameOf, agent: agent.key, asks: true, where: ` in AI accounts${agent.key === 'main' ? '' : `, on ${nameOf('main')}'s page`}` })}` : '';
+  };
+  const rows = keys.length ? `<ul class="key-list">${keys.map((x) => `<li><form method="post" action="/admin/keys/remove" class="key-row" data-confirm="Remove ${esc(x.name)} from ${esc(agent.name)}'s settings? Anything that uses it stops working.${esc(also(x))}"><span><b>${esc(x.name)}</b>${x.label ? ` · ${esc(x.label)}` : ''}<span class="set-note"> · saved ${esc(clock(x.set_at))}${x.by ? ` by ${esc(x.by)}` : ''}</span></span><input type="hidden" name="agent" value="${esc(agent.key)}"><input type="hidden" name="name" value="${esc(x.name)}"><button class="btn link">Remove</button></form></li>`).join('')}</ul>` : `<p class="set-note">None yet.</p>`;
   const asks = open.length ? `<section class="set-card"><h2 class="sec-h">Asked for</h2><ul class="key-list">${open.map((k) => `<li><span><b>${esc(k.name)}</b> · ${esc(k.label)}</span> <a class="btn secondary" href="/keys/${k.id}">Add it securely</a></li>`).join('')}</ul></section>` : '';
   return `${agentTabs(agents, agent.key, '/admin/keys')}${asks}<section class="set-card"><h2 class="sec-h">Keys ${esc(agent.name)} has</h2><p class="set-note">Only the names are shown. The keys themselves are in ${esc(agent.name)}'s own settings on your server and can't be read back here.</p>${rows}</section>
   <form method="post" action="/admin/keys" class="set-card" autocomplete="off"><h2 class="sec-h">Add or replace a key</h2><input type="hidden" name="agent" value="${esc(agent.key)}">${agents.length > 1 ? `<p class="set-note">This key goes to ${esc(agent.name)} alone. Anyone who may use ${esc(agent.name)} can ask it to use the key, so give each key to the agent whose people should have it.</p>` : ''}
@@ -2947,12 +2953,21 @@ export function agentKeysPage({ configured, keys = [], open = [], agent = { key:
 // Admin settings > AI accounts (aiaccounts.js): the agent's own Claude and ChatGPT accounts, each
 // connected by signing in on the provider's own page or with an API key typed on a masked form.
 const aiPill = (rows) => (rows.length ? '<span class="pill h-ok"><i></i>Connected</span>' : '<span class="pill h-none"><i></i>Not connected</span>');
-function aiRows(provider, rows) {
+// What taking out the key memory runs on does, said before (`asks`) and after. Memory is one for every agent here.
+// where: whose page the button is on, in words, when it isn't this one.
+export function memoryAfter({ next }, { nameOf, agent, asks = false, where = agent === 'main' ? '' : ` on ${nameOf('main')}'s page` }) {
+  const to = next && (next.agent === agent ? 'the other Anthropic API key here' : `${nameOf(next.agent)}'s Anthropic API key`);
+  if (next) return asks ? `Memory runs on this key too. It moves by itself to ${to}, and nothing saved is lost.` : `Memory ran on that key and is moving to ${to}.`;
+  return asks ? `Memory runs on this key too. Nothing saved is deleted, but it can't be recalled until memory is connected again. To keep memory on, press Cancel, then Connect ChatGPT for memory${where}.` : 'Memory ran on that key, so it is now off. Nothing saved was deleted.';
+}
+function aiRows(provider, rows, { memory = null, agent = 'main', nameOf } = {}) {
   if (!rows.length) return '';
   return `<ul class="key-list">${rows.map((a) => {
     const what = a.kind === 'api_key' ? (a.fromSettings ? 'API key, from the server\'s settings' : 'API key') : 'Signed in';
     const shown = a.kind === 'api_key' && /^(api key|api-key-\d+)$/i.test(a.label) ? '' : a.label;
-    return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="Disconnect this account? ${esc(names.assistant)} stops using it at once."><span><b>${esc(what)}</b>${shown ? ` · ${esc(shown)}` : ''}${a.resting ? '<span class="set-note"> · resting after hitting its limit</span>' : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}"><button class="btn link">Disconnect</button></form></li>`;
+    const m = provider === 'anthropic' && a.kind === 'api_key' ? memoryWithout(memory, agent, a.id) : null;
+    const ask = `Disconnect this ${a.kind === 'api_key' ? 'API key' : 'account'}${m && !m.next ? ' and switch memory off' : ''}? ${names.assistant} stops using it at once.${m ? ` ${memoryAfter(m, { nameOf, agent, asks: true })}` : ''}`;
+    return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="${esc(ask)}"><span><b>${esc(what)}</b>${m ? ' · memory runs on this key' : ''}${shown ? ` · ${esc(shown)}` : ''}${a.resting ? '<span class="set-note"> · resting after hitting its limit</span>' : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}"><button class="btn link">Disconnect</button></form></li>`;
   }).join('')}</ul>`;
 }
 function aiKeyForm(provider, p, rows = []) {
@@ -2987,10 +3002,18 @@ function aiSignIn(s) {
 }
 // Memory (aiaccounts.js memory*): what the agent's memory runs on, and its own ChatGPT sign-in, which
 // ends with the person pasting back the address OpenAI sent their browser to.
-function aiMemory(memory, { claude, codex, apiKeyClaude }) {
+function aiMemory(memory, { claude, codex, agent = 'main', agents = [], nameOf }) {
   if (!memory) return '';
   const who = esc(names.assistant);
-  const pill = memory.state === 'chatgpt' ? '<span class="pill h-ok"><i></i>Connected</span>' : memory.state === 'anthropic' ? '<span class="pill h-ok"><i></i>Using Anthropic API key</span>' : '<span class="pill h-needs"><i></i>Not connected, recall off</span>';
+  const shared = agents.length > 1;
+  const pill = memory.state === 'none' ? '<span class="pill h-needs"><i></i>Off</span>' : memory.changing ? '<span class="pill h-needs"><i></i>Moving over</span>' : memory.state === 'chatgpt' ? '<span class="pill h-ok"><i></i>Connected</span>' : '<span class="pill h-ok"><i></i>Using Anthropic API key</span>';
+  const keyOf = shared && memory.keys?.length ? `${esc(nameOf(memory.keys[0].agent))}'s` : 'your';
+  const on = memory.state === 'chatgpt' ? 'your ChatGPT plan' : `${keyOf} Anthropic API key`;
+  const runs = memory.changing ? `Memory is moving to ${on}. It waits for running work to finish, so it can take about ten minutes. Nothing saved is lost.` : `Memory runs on ${on}.`;
+  const off = `Memory is off. Nothing has been deleted, and everything saved so far is kept. ${shared ? 'No agent here' : who} can${shared ? '' : "'t"} recall it in later tasks until memory is connected.`;
+  if (agent !== 'main') {
+    return `<section class="set-card" id="memory"><div class="ai-head"><h2 class="sec-h">Memory</h2>${pill}</div><p class="set-note">${memory.state === 'none' ? off : runs}</p><p class="set-note">All the agents here share one memory service. ${memory.state === 'none' ? 'Turn it back on from' : 'What it runs on is set on'} <a href="/admin/ai-accounts#memory">${esc(nameOf('main'))}'s page</a>.</p></section>`;
+  }
   const about = `<p class="set-note">${who} remembers what it learns about your work and recalls it in later tasks. Memory signs in to ChatGPT on its own, separately from ${who}, so the two never sign each other out.</p>`;
   const s = memory.signIn;
   let body;
@@ -3005,24 +3028,25 @@ function aiMemory(memory, { claude, codex, apiKeyClaude }) {
       </form>
       <form method="post" action="/admin/ai-accounts/memory/cancel" class="set-acts"><button class="btn link">Cancel this sign-in</button></form></div>`;
   } else if (memory.state === 'chatgpt') {
-    body = `<ul class="key-list"><li><form method="post" action="/admin/ai-accounts/memory/remove" class="key-row" data-confirm="Disconnect memory from ChatGPT? What ${who} has saved is kept${apiKeyClaude ? ', and recall moves to your Anthropic API key' : `, but ${who} can't recall it until memory is connected again`}."><span><b>Signed in with ChatGPT</b>${memory.account ? ` · ${esc(memory.account)}` : ''}</span><button class="btn link">Disconnect</button></form></li></ul>`;
+    body = `${memory.changing ? `<p class="set-note">${runs}</p>` : ''}<ul class="key-list"><li><form method="post" action="/admin/ai-accounts/memory/remove" class="key-row" data-confirm="Disconnect memory from ChatGPT? What ${who} has saved is kept${memory.keys?.length ? `, and memory moves to ${keyOf} Anthropic API key` : `, but ${who} can't recall it until memory is connected again`}."><span><b>Signed in with ChatGPT</b>${memory.account ? ` · ${esc(memory.account)}` : ''}</span><button class="btn link">Disconnect</button></form></li></ul>`;
   } else {
     const button = (cls) => `<form method="post" action="/admin/ai-accounts/memory/connect" class="set-acts"><button class="btn ${cls}">Connect ChatGPT for memory</button></form>`;
-    if (memory.state === 'anthropic') body = `<p class="set-note">Memory runs on your Anthropic API key.${codex ? ' Connecting ChatGPT for memory uses your ChatGPT plan instead.' : ''}</p>${codex ? button('secondary') : ''}`;
+    if (memory.state === 'anthropic') body = `<p class="set-note">${runs} Connecting ChatGPT for memory uses your ChatGPT plan instead.</p>${button('secondary')}`;
     // Memory's sign-in is an ordinary browser one, so it works where the agent's sign-in by code is blocked.
-    else body = `<p class="set-note">${who} saves what it learns but can't recall it in later tasks until memory is connected.${codex ? '' : ` It can use your ChatGPT plan${claude ? ', or an Anthropic API key added under Claude' : ' or an Anthropic API key'}.`}</p>${button(claude || codex ? 'primary' : 'secondary')}`;
+    else body = `<p class="set-note">${off}${codex ? ` It has a ChatGPT sign-in of its own, separate from ${who}'s.` : ` It can use your ChatGPT plan${claude ? ', or an Anthropic API key added under Claude' : ' or an Anthropic API key'}.`}</p>${button(claude || codex ? 'primary' : 'secondary')}`;
   }
   // The general line only where it holds, never beside 'can't recall'.
   return `<section class="set-card" id="memory"><div class="ai-head"><h2 class="sec-h">Memory</h2>${pill}</div>${body}${s || memory.state !== 'none' ? about : ''}</section>`;
 }
 // agent: whose accounts (an agent's key), agents: every agent it can show. Each form carries it.
 export function aiAccountsPage({ agent = 'main', agents = [], ...opts }) {
-  const body = aiAccountsBody(opts);
+  const nameOf = (key) => agents.find((a) => a.key === key)?.name || names.assistant;
+  const body = aiAccountsBody({ ...opts, agent, agents, nameOf });
   const other = agent === 'main' ? null : agents.find((a) => a.key === 'main');
   const note = other ? `<p class="set-note admin-lead">${esc(names.assistant)} signs in for itself, so it never shares ${esc(other.name)}'s sign-in. A Claude account can be signed in to both. A ChatGPT account signed in here is signed out of ${esc(other.name)}, so use a different ChatGPT account or an OpenAI API key.</p>` : '';
   return agentTabs(agents, agent, '/admin/ai-accounts') + note + (agent === 'main' ? body : body.replace(/action="(\/admin\/ai-accounts[^"?]*)"/g, `action="$1?agent=${esc(agent)}"`));
 }
-function aiAccountsBody({ configured, accounts = null, error = '', signIn = null, memory = null, providers }) {
+function aiAccountsBody({ configured, accounts = null, error = '', signIn = null, memory = null, providers, agent, agents, nameOf }) {
   if (!configured) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-note">Connect ${esc(names.assistant)}'s own Claude and ChatGPT accounts here, by signing in on their own pages. This install isn't set up for that yet: set AI_ACCOUNTS_COMMAND to the command that connects accounts for your agent (see the security notes in the TechTeamUp docs).</p></section>`;
   if (!accounts) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-msg set-err" role="alert">${esc(error || `Couldn't read ${names.assistant}'s accounts.`)}</p></section>`;
   const claude = accounts.anthropic || [];
@@ -3030,7 +3054,7 @@ function aiAccountsBody({ configured, accounts = null, error = '', signIn = null
   const busy = signIn && ['starting', 'waiting', 'checking'].includes(signIn.state) ? signIn.provider : null;
   const start = (provider, label) => (busy === provider ? aiSignIn(signIn) : `<form method="post" action="/admin/ai-accounts/connect" class="set-acts"><input type="hidden" name="provider" value="${esc(provider)}"><button class="btn ${(provider === 'anthropic' ? claude : chatgpt).length ? 'secondary' : 'primary'}">${esc(label)}</button></form>`);
   return `<section class="set-card"><div class="ai-head"><h2 class="sec-h">Claude</h2>${aiPill(claude)}</div>
-    ${aiRows('anthropic', claude)}${start('anthropic', providers.anthropic.signIn)}
+    ${aiRows('anthropic', claude, { memory, agent, nameOf })}${start('anthropic', providers.anthropic.signIn)}
     <p class="set-note">Signing in uses your Claude plan. Anthropic's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from console.anthropic.com avoids that.</p>
     <p class="set-note">On a personal plan (Free, Pro or Max), Anthropic may train on this work unless model training is switched off in <a href="https://claude.ai/settings/data-privacy-controls" target="_blank" rel="noopener noreferrer">Claude's privacy settings</a>. It doesn't by default on Team, Enterprise or an API key.</p>
     ${aiKeyForm('anthropic', providers.anthropic, claude)}</section>
@@ -3039,7 +3063,7 @@ function aiAccountsBody({ configured, accounts = null, error = '', signIn = null
     <p class="set-note">Signing in uses your ChatGPT plan. OpenAI's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from platform.openai.com avoids that.</p>
     <p class="set-note">On a personal plan (Free, Go, Plus or Pro), OpenAI may train on this work unless Improve the model for everyone is switched off in <a href="https://chatgpt.com/settings/data-controls" target="_blank" rel="noopener noreferrer">ChatGPT's data controls</a>. It doesn't by default on Business, Enterprise or an API key.</p>
     ${aiKeyForm('openai-api', providers['openai-api'], accounts['openai-api'] || [])}</section>
-  ${aiMemory(memory, { claude: claude.length > 0, codex: (accounts['openai-codex'] || []).length > 0, apiKeyClaude: claude.some((a) => a.kind === 'api_key') })}
+  ${aiMemory(memory, { claude: claude.length > 0, codex: (accounts['openai-codex'] || []).length > 0, agent, agents, nameOf })}
   <script type="module" src="${asset('aiaccounts.js')}"></script>`;
 }
 export function adminShell(active, body, { error = '', ok = '' } = {}) {

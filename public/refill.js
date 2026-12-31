@@ -66,7 +66,7 @@ export function bringBack() {
   if (!card) return;
   const said = msg || Object.assign(document.createElement('p'), { className: 'set-msg set-ok', textContent: kept.said || 'Saved.' });
   said.setAttribute('role', 'status');
-  const h = card.querySelector('.svc-head, h2');
+  const h = card.querySelector('.svc-head, .ai-head, h2');
   if (h) h.after(said);
   else card.prepend(said);
   card.scrollIntoView({ block: 'start' });
