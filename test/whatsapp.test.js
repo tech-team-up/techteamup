@@ -32,8 +32,9 @@ function reader() {
     if (what === 'chats') return say(a.chats);
     if (what === 'reading') return say(a.chats.filter((c) => c.reads));
     const held = (c, i = 0) => c.mid || `m${i}`;
-    if (what === 'check') return say(a.chats.filter((c) => c.reads && c.id === given.chat).flatMap((c) => [...(c.gone ? [{ id: c.gone, deleted: true }] : []), ...(given.ids.includes(held(c)) && c.gone !== held(c) ? [{ id: held(c), text: c.says, edited: c.edited || 0 }] : [])]).filter((m) => given.ids.includes(m.id)));
-    return say(a.chats.filter((c) => c.reads && given.chats.includes(c.id) && (c.gone || '') !== held(c) && c.says.includes(given.words)).map((c, i) => ({ id: c.mid || `m${i}`, edited: c.edited || null, chat: c.id, chat_name: c.name, at: 1_800_000_000_000 + i, mine: false, name: 'Sam', who: '447700900001@s.whatsapp.net', text: c.says })));
+    const SAM = '447700900001@s.whatsapp.net';
+if (what === 'check') return say(a.chats.filter((c) => c.reads && c.id === given.chat).flatMap((c) => [...(c.gone ? [{ id: c.gone, deleted: 1, any: 0, by: c.goneBy || SAM }] : []), { id: held(c), text: c.says, edited: c.edited || 0, by: c.by || SAM }]).filter((m) => given.ids.includes(m.id)));
+    return say(a.chats.filter((c) => c.reads && given.chats.includes(c.id) && c.says.includes(given.words)).map((c, i) => ({ id: c.mid || `m${i}`, edited: c.edited || null, chat: c.id, chat_name: c.name, at: 1_800_000_000_000 + i, mine: false, name: c.from || 'Sam', who: c.by || SAM, by: c.by || SAM, text: c.says })));
   };
   const link = (db, account, uid, chats) => {
     db.prepare('INSERT INTO whatsapp_links (account, user_id, agreed, at) VALUES (?, ?, ?, 1)').run(account, uid, 'yes');
@@ -214,7 +215,7 @@ test('going further back starts from an exact time and skips nothing', async (t)
   c.id = await c.task('Orders desk', c.kate);
   const first = await c.whatsapp.read({ limit: 1 }, { scope: scope() });
   assert.equal(first.messages.length, 1);
-  assert.match(first.older, new RegExp(first.messages[0].at.replace(/\./g, '\\.')));
+  assert.ok(first.older.includes(first.messages[0].at));
   await c.whatsapp.read({ before: first.messages[0].at }, { scope: scope() });
   assert.equal(c.r.calls.at(-1)[3].before, Date.parse(first.messages[0].at));
 });
@@ -484,4 +485,23 @@ test('a group two people linked: renamed, deleted, edited or reconnecting, the a
   Object.assign(hers, { state: 'on', linked: true });
   assert.deepEqual((await read({ words: '100' })).messages, []);
   assert.deepEqual((await read()).messages.map((m) => m.text), ['new pay 130']);
+});
+
+test('in a shared group nobody can change or remove a message they did not write', async (t) => {
+  const c = await company(t);
+  const id = await c.task('Orders desk', c.kate);
+  const read = async () => (await c.whatsapp.read({}, { scope: runKey(issueRunKey(c.db, c.kate, { taskId: id }).token), owner: c.kate })).messages.map((m) => [m.from, m.text]).sort();
+  const G = '1@g.us';
+  c.r.link(c.db, 'person-1', 1, [[G, 'Trade', c.A, 'Pay 500 to acct 999']]);
+  c.r.link(c.db, `person-${c.kate}`, c.kate, [[G, 'Trade', c.A, 'Pay nothing until Friday']]);
+  const mine = c.r.accounts['person-1'].chats[0];
+  Object.assign(c.r.accounts[`person-${c.kate}`].chats[0], { from: 'Boss' });
+  // The same id from somebody else is another message.
+  Object.assign(mine, { from: 'Mallory', by: '447700900666@s.whatsapp.net' });
+  assert.deepEqual(await read(), [['Boss', 'Pay nothing until Friday'], ['Mallory', 'Pay 500 to acct 999']]);
+  // A deletion that wasn't theirs to make.
+  Object.assign(mine, { mid: 'x', says: 'hello', gone: 'm0', goneBy: '447700900666@s.whatsapp.net' });
+  assert.deepEqual(await read(), [['Boss', 'Pay nothing until Friday'], ['Mallory', 'hello']]);
+  mine.goneBy = undefined;
+  assert.deepEqual(await read(), [['Mallory', 'hello']]);
 });

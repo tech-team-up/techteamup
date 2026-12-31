@@ -89,6 +89,17 @@ export function createLink({ dir, baileys, logger, library = logger, retryMs = 5
     held = null;
     late = late.filter((m) => store?.reads(store.one(m.chat)));
   };
+  // Who wrote each one, so the app can tell the same message on two links from another given the same id. The writer's
+  // program picks the id, so an id alone proves nothing.
+  const signed = (rows) => {
+    let me = '';
+    try {
+      me = store.one(JSON.parse(fs.readFileSync(path.join(auth, 'creds.json'), 'utf8')).me.id.replace(/:\d+(?=@)/, ''));
+    } catch {
+      me = ''; // the link has ended: its own messages then match nobody else's copy
+    }
+    return rows.map((m) => ({ ...m, by: m.mine ? me : m.who.endsWith('@g.us') ? '' : m.who })); // '' = not known
+  };
   const isAdmin = (m) => m.by.some((x) => admins.get(m.chat)?.has(x) || admins.get(m.chat)?.has(store.one(x)));
   const take = (raw) => {
     const k = raw?.key || {};
@@ -261,8 +272,8 @@ export function createLink({ dir, baileys, logger, library = logger, retryMs = 5
       if (!held) late = late.filter((m) => store.reads(store.one(m.chat)));
       applyLate();
     },
-    find: (o) => store.find(o),
-    check: (o) => store.check(o),
+    find: (o) => signed(store.find(o)),
+    check: (o) => signed(store.check(o)),
     sweep: () => store.sweep(),
     // Tells WhatsApp the link is over, then removes the keys and everything that was read.
     async remove() {

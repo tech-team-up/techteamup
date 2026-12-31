@@ -568,7 +568,7 @@ test('the library itself leaves nothing about an unticked chat', { skip: !fs.exi
 });
 
 test('check: words as they are now, deleted for everyone, and nothing from a chat nobody ticked', async (t) => {
-  const { call, emit } = await setup(t);
+  const { dir, call, emit } = await setup(t);
   await call('POST', '/person-1/link');
   await emit('connection.update', { connection: 'open' });
   await emit('chats.upsert', [{ id: ORDERS, name: 'Trade' }, { id: FAMILY, name: 'Family' }]);
@@ -579,6 +579,10 @@ test('check: words as they are now, deleted for everyone, and nothing from a cha
   await emit('messages.delete', { keys: [{ remoteJid: ORDERS, id: 'c', participant: BOSS }] }); // only on their own phone
   const check = async (chat, ids) => (await call('POST', '/person-1/check', { chat, ids })).body;
   const got = await check(ORDERS, ['a', 'b', 'c', 'never']);
-  assert.deepEqual(got.map((m) => [m.id, m.text, !!m.deleted]), [['a', 'changed', false], ['b', undefined, true]]);
+  assert.deepEqual(got.map((m) => [m.id, m.text, !!m.deleted, m.by]), [['a', 'changed', false, BOSS], ['b', undefined, true, BOSS]]);
+  // Their own messages carry their own number, so another link's copy of one matches.
+  fs.writeFileSync(path.join(dir, 'person-1', 'auth', 'creds.json'), JSON.stringify({ me: { id: '447700900099:12@s.whatsapp.net' } }));
+  await emit('messages.upsert', { messages: [{ ...msg(ORDERS, 'm', 'mine'), key: { id: 'm', remoteJid: ORDERS, fromMe: true } }] });
+  assert.deepEqual((await check(ORDERS, ['m'])).map((m) => [m.mine, m.by]), [[true, '447700900099@s.whatsapp.net']]);
   assert.deepEqual(await check(FAMILY, ['f']), []);
 });

@@ -172,22 +172,23 @@ export function createWhatsApp({ db, url = '', key = '', fetchImpl = fetch, log 
         for (const m of found) got.push({ ...m, account, through });
         if (found.length >= max) floor = Math.max(floor, Math.min(...found.map((m) => m.at))); // this link may hold older ones
       }
-      // Where two links read a group, each is asked what it knows of the messages found. Deleted on one is deleted, and
-      // the newest edit counts, so a word search never brings back words that have since been changed.
-      const best = new Map(got.map((m) => [`${isGroup(m.chat) ? m.chat : `${m.account} ${m.chat}`}|${m.id}`, m]));
-      const wanted = String(words).toLowerCase().split(/\s+/).filter(Boolean);
+      // Where two links read a group, each is asked what it knows of the messages found. Two copies are one message only
+      // when the id and the writer are the same. Its words come from the link that works best, then the newest edit, and
+      // a word search never brings back words that have since been changed. A deletion counts from its writer or an admin.
+      const best = new Map(got.map((m) => [isGroup(m.chat) ? `${m.chat}|${m.id}|${m.by || m.account}` : `${m.account} ${m.chat}|${m.id}`, m]));
+      const wanted = String(words).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8); // as many as the reader takes
       for (const chatId of new Set(got.map((m) => m.chat).filter(isGroup))) {
         const links = all.filter((c) => c.id === chatId).sort((a, b) => RANK[a.state] - RANK[b.state]);
         if (links.length < 2) continue;
         const ids = [...new Set(got.filter((m) => m.chat === chatId).map((m) => m.id))];
         const copies = [];
-        for (const c of links) copies.push(...(await ask('POST', `${c.account}/check`, { chat: chatId, ids })).map((x) => ({ ...x, state: c.state })));
-        for (const id of ids) {
-          const k = `${chatId}|${id}`;
-          const its = copies.filter((x) => x.id === id);
-          const now = its.reduce((a, b) => ((b.edited || 0) > (a.edited || 0) ? b : a), its.find((x) => !x.deleted) || {});
-          if (its.some((x) => x.deleted) || !now.text || !wanted.every((w) => now.text.toLowerCase().includes(w))) best.delete(k);
-          else best.set(k, { ...best.get(k), text: now.text, edited: now.edited, old: Math.min(...its.map((x) => RANK[x.state])) > RANK[links[0].state] });
+        for (const c of links) copies.push(...(await ask('POST', `${c.account}/check`, { chat: chatId, ids })).map((x) => ({ ...x, by: x.by || c.account, rank: RANK[c.state] })));
+        for (const [k, m] of best) {
+          if (m.chat !== chatId) continue;
+          const its = copies.filter((x) => x.id === m.id && (x.by === (m.by || m.account) || (x.deleted && x.any)));
+          const now = its.filter((x) => !x.deleted).sort((a, b) => a.rank - b.rank || (b.edited || 0) - (a.edited || 0))[0];
+          if (!now || its.some((x) => x.deleted) || !wanted.every((w) => now.text.toLowerCase().includes(w))) best.delete(k);
+          else best.set(k, { ...m, text: now.text, edited: now.edited, old: now.rank > RANK[links[0].state] });
         }
       }
       const when = formatter('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
