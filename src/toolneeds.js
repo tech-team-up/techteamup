@@ -15,8 +15,8 @@
 //   partly      true = the rest of the tool works, so calls go ahead
 const noConnect = (connect) => ({
   on: () => !!connect,
-  why: () => 'This install has no systems of its own to connect (CONNECT_COMMAND).',
-  instead: 'For a system that gives out a key, use key_request with the steps for getting it. For one that is only a website, use browser_sign_in where you have it.',
+  why: () => 'You have no browser here that can be signed in to a site, and no systems to connect.',
+  instead: 'For a system that gives out a key, use key_request with the steps for getting it.',
   hide: true,
 });
 export function toolNeeds({ keyAsks = null, gate = null, signIns = null, whatsapp = null, hasBrowser = () => false, connect = null, repeats = null, workers = null }) {

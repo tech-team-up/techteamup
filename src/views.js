@@ -2891,7 +2891,7 @@ export function generalPage({ clock: c, zones, memberGb = '2', workspaces = [] }
 }
 // Keys the agent asked for on this task (keyasks.js): each opens its own secure page. The value is
 // typed there, never in the message box.
-const gatedRow = (t) => (t.status === 'done' ? '' : waitingRows(t.gated) + signInRows(t.signIns) + skillRows(t.skillDrafts));
+const gatedRow = (t) => (t.status === 'done' ? '' : waitingRows(t.gated) + skillRows(t.skillDrafts));
 const keySteps = (k, inline) => stepper({ list: [...k.steps.map((x) => `<p>${esc(x.text)}</p>${x.link ? goBtn('Open the page', x.link) : ''}`), `<div class="set-field"><label for="key-${k.id}">${esc(k.label)}</label><input id="key-${k.id}" name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false"><span class="set-note">It goes straight to ${esc(names.assistant)}’s own settings. It’s never shown in the chat.</span></div>`], action: `/keys/${k.id}`, id: `key-f-${k.id}`, inline, stuck: inline, end: '<div class="set-acts"><button class="btn primary" data-wait="Saving…">Save it</button></div>' });
 function keyAskRow(t) {
   const ks = t.status === 'done' ? [] : t.key_asks || [];
@@ -2902,7 +2902,7 @@ function keyAskRow(t) {
 export function stepCards(t) {
   if (t.status === 'done') return [];
   const keys = (t.key_asks || []).filter((k) => k.steps?.length).map((k) => `<section class="cc" id="key-card-${k.id}"><header><h2>${esc(names.assistant)} needs a key</h2><form method="post" action="/keys/${k.id}/cancel"><button class="btn link">Not now</button></form></header>${k.why ? `<p>${esc(k.why)}</p>` : ''}${keySteps(k, true)}</section>`);
-  return [...(t.connected || []).map((c) => cardDone(c.svc, c.svcName, `${c.said.split('. ')[0].replace(/^(.*?) finished the card and /, '').replace(/\.$/, '')}. ${names.assistant} is picking up the change and then carries on here. It can take a few minutes if other work is going.`)), ...(t.connect || []).map((c) => connectCard(c, { ref: t.ref, certificate: c.certificate })), ...keys].map((h, i) => `<li class="step-card" id="step-card-${i}">${h}</li>`);
+  return [...(t.connected || []).map((c) => cardDone(c.svc, c.svcName, `${c.said.split('. ')[0].replace(/^(.*?) finished the card and /, '').replace(/\.$/, '')}. ${names.assistant} is picking up the change and then carries on here. It can take a few minutes if other work is going.`)), ...(t.signIns || []).map((a) => signInRows([a])), ...(t.connect || []).map((c) => connectCard(c, { ref: t.ref, certificate: c.certificate })), ...keys].map((h, i) => `<li class="step-card" id="step-card-${i}">${h}</li>`);
 }
 
 const stepsList = (k) => (k.steps?.length ? `<ol class="cx-steps">${k.steps.map((x) => `<li><div><p>${esc(x.text)}</p>${x.link ? goBtn('Open the page', x.link) : ''}</div></li>`).join('')}</ol>` : '');

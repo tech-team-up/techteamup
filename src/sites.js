@@ -1,0 +1,72 @@
+// Any website or app connected for an assistant by being signed in to it, in the assistant's own browser. There is no
+// list of which: the assistant names the site, the browser's gate signs in with a login saved in the company's 1Password
+// (lib/browser/signin.py on the server), and only when a site needs a person does anybody get a button to press.
+// Connected means its pages load (they often need a request the gate would otherwise hold). Sending still asks.
+import { getMeta, setMeta } from './db.js';
+import { textMax } from './limits.js';
+import { SIGN_IN_URL } from './signinasks.js';
+
+const bad = (m, status = 400) => Object.assign(new Error(m), { status });
+export const SITE_NAME = textMax('system', 60, { rest: 'it is only what people call it', none: 'Nothing was done', fail: bad });
+export function setupSites(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS connected_sites (
+    id INTEGER PRIMARY KEY,
+    browser TEXT NOT NULL,
+    site TEXT NOT NULL,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    by_user INTEGER,
+    at INTEGER NOT NULL,
+    UNIQUE (browser, site)
+  );`);
+}
+export function siteAddress(url) {
+  SIGN_IN_URL.check(String(url));
+  let u;
+  try {
+    u = new URL(/^[a-z]+:\/\//i.test(String(url)) ? url : `https://${url}`);
+  } catch {
+    throw bad('Give the https:// address of the page it signs in at (url). Nothing was done.');
+  }
+  // A name before an @, or one made of look-alike letters, could show the person a site it isn't.
+  if (u.protocol !== 'https:' || u.username || u.password || !u.hostname.includes('.') || /(^|\.)xn--/.test(u.hostname)) throw bad('Give an ordinary https:// address (url). Nothing was done.');
+  return u;
+}
+
+export function createSites({ db, call, now = Date.now }) {
+  setupSites(db);
+  const on = (browser = null) => db.prepare('SELECT * FROM connected_sites WHERE ? IS NULL OR browser = ? ORDER BY name COLLATE NOCASE').all(browser, browser);
+  const host = (u) => new URL(u).hostname;
+  const tell = (browser, more = []) => call(browser)('POST', '/connected-sites', { sites: [...new Set([...on(browser).map((r) => r.site), ...more])] });
+  // The switch an owner has. On unless they turned it off.
+  const signsItself = (browser) => getMeta(db, `browser_no_self_sign_in:${browser}`) !== '1';
+  const setSignsItself = (browser, yes) => setMeta(db, `browser_no_self_sign_in:${browser}`, yes ? '' : '1');
+  async function add(browser, { url, name = '', by = null }) {
+    const h = host(url);
+    const before = on(browser).map((r) => r.site);
+    const all = (await tell(browser, [h])).sites || [];
+    // The gate knows where a site's own name ends (go.xero.com is xero.com, a shop on myshopify.com is itself).
+    const site = all.find((s) => h === s || h.endsWith(`.${s}`)) || h;
+    const called = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60) || site;
+    db.prepare('INSERT INTO connected_sites (browser, site, name, url, by_user, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(browser, site) DO UPDATE SET url = excluded.url, at = excluded.at').run(browser, site, called, url, by, now());
+    return { ...db.prepare('SELECT * FROM connected_sites WHERE browser = ? AND site = ?').get(browser, site), fresh: !before.includes(site) };
+  }
+  async function remove(id) {
+    const r = db.prepare('SELECT * FROM connected_sites WHERE id = ?').get(Number(id));
+    if (!r) throw bad('That isn’t connected.', 404);
+    db.prepare('DELETE FROM connected_sites WHERE id = ?').run(r.id);
+    await tell(r.browser);
+    await call(r.browser)('POST', '/forget-site', { site: r.site });
+    return r;
+  }
+  const find = (browser, what) => {
+    const w = String(what || '').trim().toLowerCase();
+    return on(browser).find((r) => r.name.toLowerCase() === w || r.site === w || r.site.split('.')[0] === w.replace(/\s+/g, '')) || null;
+  };
+  // Signing in by itself. { state: in | none | person | which | never | busy | off, why, titles, filled }
+  async function signIn(browser, { url, login = '' }) {
+    if (!signsItself(browser)) return { state: 'off', why: '', filled: [] };
+    return call(browser)('POST', '/sign-in', { url, login }, 150_000);
+  }
+  return { on, add, remove, find, signIn, signsItself, setSignsItself, tell };
+}
