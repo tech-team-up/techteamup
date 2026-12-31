@@ -94,6 +94,7 @@ test('connections: moved from env once, sealed in the database, never shown; con
   assert.equal(other.config('fake'), null);
   assert.equal(other.view('fake').unreadable, true);
   assert.equal(c.disconnect('fake'), true);
+  assert.deepEqual(c.importEnv({ FAKE_URL: 'http://fake.test/', FAKE_KEY: 'good-key-1234' }), [], 'disconnected stays off at the next start');
   assert.equal(c.on('fake'), false);
   assert.deepEqual(changes.map((x) => x[1]), ['good-key-1234', 'good-key-1234', 'good-key-5678', null]);
 });

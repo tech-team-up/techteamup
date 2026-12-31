@@ -441,6 +441,16 @@ test('all work on hold: a one-off on a task its owner let through runs on time, 
   assert.match(c.last().input, /was held up by the hold on all work/);
 });
 
+test('all work on hold: Run now on a repeating job lets its task through, and it runs', async (t) => {
+  const c = await start(t);
+  const x = await c.daily();
+  c.tasks.holdOn({});
+  const n = c.adapter.runs.length;
+  assert.equal((await c.as('fin', `/t/${x.ref}/repeat/${x.job}/now`, {})).status, 200);
+  await until(() => c.adapter.runs.length > n);
+  assert.match(c.last().input, /Quokka report/);
+});
+
 test('a task the hold stopped part way keeps its jobs for when the hold ends, and says one is due', async (t) => {
   const c = await start(t);
   const x = await c.daily();

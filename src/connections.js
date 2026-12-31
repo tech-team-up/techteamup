@@ -549,6 +549,8 @@ export function createConnections({ db, box, services = SERVICES, log = console,
       defOf(key);
       const n = db.prepare('DELETE FROM connections WHERE key = ?').run(key).changes;
       cache.delete(key);
+      // Its old env lines, if they are still there, don't bring it back at the next start.
+      db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(`connection_off:${key}`, '1');
       if (n) {
         log.log(`connection ${key} disconnected${by ? ` by person ${by}` : ''}`);
         changed(key);
@@ -588,7 +590,7 @@ export function createConnections({ db, box, services = SERVICES, log = console,
     importEnv(env = process.env) {
       const moved = [];
       for (const def of defs.values()) {
-        if (!def.env || row(def.key)) continue;
+        if (!def.env || row(def.key) || db.prepare('SELECT 1 FROM meta WHERE key = ?').get(`connection_off:${def.key}`)) continue;
         const input = {};
         for (const [field, names] of Object.entries(def.env)) {
           const name = names.find((n) => env[n] != null && String(env[n]).trim() !== '');

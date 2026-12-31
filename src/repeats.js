@@ -18,7 +18,7 @@ import { ukParts, ukToMs } from './snooze.js';
 import { noteChange, startsIn, team, teamsOn } from './teams.js';
 import { names } from './names.js';
 import { reasonIn, whatFixes } from './whydate.js';
-import { pausedByHold } from './workhold.js';
+import { pausedByHold, workHold } from './workhold.js';
 
 export const EVERY = ['hour', 'day', 'weekday', 'week', 'month', 'once'];
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
@@ -283,6 +283,11 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
     const going = tasks.activeRun(task.id);
     const running = going?.kind === 'repeat' && jobOfInput(db.prepare('SELECT input FROM task_runs WHERE run_id = ?').get(going.run_id)?.input) === r.id;
     if (r.due_at == null && r.sent_at == null && !running) set(r.id, { due_at: now() });
+    // Pressed by its person while all work is on hold: that lets the task through, as Run now in the line does.
+    if (workHold(db)) {
+      if (pausedByHold(getTaskById(db, task.id))) void tasks.resumeTask(task.ref).catch((e) => log.error(`run now ${task.ref}: ${e.message}`));
+      else tasks.runNow(task.ref);
+    }
     void tick();
     return view(row(r.id));
   }

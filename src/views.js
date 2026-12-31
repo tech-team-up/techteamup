@@ -781,14 +781,15 @@ export const doorLogo = () => brandLogo({ alt: 'Company logo', height: 72 }) || 
 // Nothing about looks: the app is dark unless another choice is saved
 // in My settings > Appearance (THEMES below, applied before first paint by themeBoot).
 // role: an admin also gets Admin settings; a member has no account-wide settings.
+// runs: an admin who isn't a company owner. Everywhere but the settings they are a member, and still need the way there.
 // help: Help & feedback as the first item (phones; the sidebar has its own button above Account).
 // The phone app only (nativeapp.js): back to the app's server chooser. Hidden until the app's glue
 // (public/app-native.js) finds the app can do it.
 const CHANGE_SERVER_MENU = '<button type="button" class="menu-link" data-change-server hidden>Change server</button>';
 // Which server this is, above the sign-in form (the app has no address bar to show it).
 const CHANGE_SERVER_LOGIN = '<p class="login-at" data-change-server hidden><span data-server-host></span><button type="button" class="link-btn" aria-label="Change server">Change</button></p>';
-const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false, on = false) => {
-  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback${helpDot(help)}</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' ? '<a href="/admin" class="menu-link">Admin settings</a>' : '<a href="/connections" class="menu-link">Connections</a>'}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
+const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false, on = false, runs = false) => {
+  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback${helpDot(help)}</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' || runs ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}${role === 'member' ? '<a href="/connections" class="menu-link">Connections</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
   if (!items) return '';
   const label = signedIn ? 'Account' : 'Menu';
   return `<details class="account-menu${on ? ' on' : ''}"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span>${helpDot(help)}</summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
@@ -869,11 +870,11 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
       ${nav.role === 'member' ? '' : allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc((nav.calls || [])[0]?.name || names.assistant)}</span>`)}
     </nav>
     ${sideTags(nav, filter, place || active, project)}
-    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.help ? helpButton(nav.help) : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role, false, ['settings', 'admin', 'errors', 'archive'].includes(active))}</div>
+    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.help ? helpButton(nav.help) : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role, false, ['settings', 'admin', 'errors', 'archive'].includes(active), nav.runsSettings)}</div>
   </aside>
   <div class="col-resize" data-resize="side" role="separator" aria-orientation="vertical" aria-label="Sidebar width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>
   ${wide ? '' : `<div class="col-resize" data-resize="${own ? 'place' : 'list'}" role="separator" aria-orientation="vertical" aria-label="${own ? 'Page' : 'Task list'} width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>`}
-  <header class="top"><a class="logo" href="/" aria-label="TechTeamUp, to your tasks">${barLogo()}</a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${mainAreas(nav, q).length < 2 ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
+  <header class="top"><a class="logo" href="/" aria-label="TechTeamUp, to your tasks">${barLogo()}</a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${mainAreas(nav, q).length < 2 ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help, false, nav.runsSettings)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
   ${nav.signedIn ? holdStrip(nav.hold) : ''}
   ${chipsHtml}
   ${body}

@@ -306,6 +306,7 @@ test('with teams on, someone who only runs the settings can’t open, change or 
   const him = await x.login('sam@example.test');
   await x.setUpStep(him);
   assert.equal((await him.get('/admin/people')).status, 200, 'he does run the settings');
+  assert.match(await (await him.get('/')).text(), /<a href="\/admin" class="menu-link">Admin settings/, 'and the menu takes him there from anywhere');
   assert.equal((await him.get('/admin/approvals')).status, 403);
   // Adding an admin on a new device sends him to the step itself, not to a page he can't open.
   const fresh = await x.login('sam@example.test');
@@ -385,6 +386,7 @@ async function withGate(t) {
   const asked = [];
   let free = [];
   let filled = [];
+  let noForget = false;
   const signs = []; // what the browser answers when it is told to sign itself in
   const gate = await listen(http.createServer((q, s) => {
     let b = '';
@@ -400,14 +402,14 @@ async function withGate(t) {
       if (q.url === '/free-sites') return say(200, { sites: free });
       if (q.url === '/sign-in') return say(200, signs.shift() || { state: 'person', why: "1Password isn't connected.", filled: [] });
       if (q.url === '/connected-sites') return say(200, { sites: body.sites.map((s) => s.split('.').slice(-2).join('.')) });
-      if (q.url === '/forget-site') return say(200, { signed_out: 2 });
+      if (q.url === '/forget-site') return noForget ? say(502, { error: 'The browser isn’t answering.' }) : say(200, { signed_out: 2 });
       if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK', filled: filled.splice(0) } : { person_driving: false, filled: filled.splice(0) });
       return say(200, { site_answered: 303 });
     });
   }));
   t.after(() => { gate.closeAllConnections(); gate.close(); });
   const x = await rig(t, { browserGate: { url: at(gate), key: 'SEND-KEY' } });
-  return { ...x, asked, fills: (f) => (filled = f), signs: (...s) => signs.push(...s) };
+  return { ...x, asked, fills: (f) => (filled = f), signs: (...s) => signs.push(...s), failForget: (yes) => (noForget = yes) };
 }
 test('what the browser tried to send: asked, shown in full, sent once', async (t) => {
   const x = await withGate(t);
@@ -889,6 +891,32 @@ test('never a bank, several logins are asked about, and an owner can switch sign
   const before = x.asked.filter((a) => a[1] === '/sign-in').length;
   assert.equal((await connect({ system: 'Shop', url: 'https://shop.example/' })).status, 'waiting for a person to sign in');
   assert.equal(x.asked.filter((a) => a[1] === '/sign-in').length, before, 'switched off, it isn’t tried');
+});
+test('the switch on the 1Password page works, and only whoever may sign in gets the button', async (t) => {
+  const x = await withGate(t);
+  await x.mcp('connection_request', { ref: x.task.ref, system: 'Trello', url: 'https://trello.com/login' });
+  const her = await x.login('priya@example.test');
+  const card = async () => /<section class="cc" id="sign-in-[^]*?<\/section>/.exec(await (await her.get(`/t/${x.task.ref}`)).text())[0];
+  assert.doesNotMatch(await card(), /<button/, 'staff are not offered what would be refused');
+  assert.match(await card(), /can sign in here\. They’ve been asked\./);
+  x.set.setApprover(x.owner, 'set-up', x.priya, 'web', null);
+  assert.match(await card(), /<button[^>]*>Open Trello</);
+});
+test('a website stays on the list until the browser has really signed out', async (t) => {
+  const x = await withGate(t);
+  x.signs(IN);
+  await x.mcp('connection_request', { ref: x.task.ref, system: 'Trello', url: 'https://trello.com/login' });
+  const me = await x.login('owner@example.test');
+  const id = x.db.prepare('SELECT id FROM connected_sites').get().id;
+  x.failForget(true);
+  await me.form('/admin/sites/remove', { id });
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites').get().n, 1, 'still there to try again');
+  assert.equal(record(x, 'site disconnected').length, 0);
+  x.failForget(false);
+  await me.form('/admin/sites/remove', { id });
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites').get().n, 0);
+  assert.deepEqual(x.asked.filter((a) => a[1] === '/connected-sites').at(-1)[2], { sites: [] }, 'the browser’s own list is told too');
+  assert.equal(record(x, 'site disconnected').length, 1);
 });
 test('a site nobody has vouched for is never added by the assistant alone', async (t) => {
   const x = await withGate(t);

@@ -363,7 +363,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
   app.get('/admin/systems/:svc', tries, (req, res) => (!known(req.params.svc) ? refuse(req, res, 'Not found.', 404) : may(req, res, `/admin/systems/${req.params.svc}`) ? page(req, res, req.params.svc) : null));
   app.post('/admin/systems/:svc/:act', tries, form, async (req, res) => {
     const { svc, act } = req.params;
-    if (!known(svc) || !['set', 'use', 'check', 'remove', 'ask', 'unask'].includes(act)) return refuse(req, res, 'Not found.', 404);
+    if (!known(svc) || !(SYSTEMS[svc].fills ? ['set', 'check', 'remove', 'itself'] : ['set', 'use', 'check', 'remove', 'ask', 'unask']).includes(act)) return refuse(req, res, 'Not found.', 404);
     if (!may(req, res, `/admin/systems/${svc}`)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
     const s = SYSTEMS[svc];
@@ -386,7 +386,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
         asked?.(svc);
         return back(res, svc, 'You’ve taken the request back.');
       }
-      if (s.agree && ['set', 'ask'].includes(act) && req.body?.agree !== '1') throw bad('Tick the box to say you understand what this login could do.');
+      if (s.agree && ['set', 'ask'].includes(act) && ![].concat(req.body?.agree || []).includes('1')) throw bad('Tick the box to say you understand what this login could do.');
       if (act === 'set') {
         const plan = planFor(db, systems.agents, choiceOf(req.body));
         const given = systems.read(svc, req.body);

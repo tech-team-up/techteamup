@@ -102,12 +102,13 @@ const alertBox = (error) => (error ? `<p class="set-msg set-err" role="alert">${
 let copyBox = (t) => `<pre>${esc(t)}</pre>`;
 export const useCopyBox = (fn) => (copyBox = fn);
 
-const askPart = ({ people, url, pick = null, open = false }) => (people.length ? `<details class="cx-ask"${open ? ' open' : ''}><summary>Somebody else has this login</summary><div class="cx-askin"><label class="set-field">Who has it?<select name="person"><option value="">Choose</option>${people.map((p) => `<option value="${p.id}"${String(pick) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label><button class="btn secondary" formaction="${url}/ask" formnovalidate>Ask them to add it</button></div></details>` : '');
+// s: what has to be agreed to is ticked here as well, since the box on the last step may not be in sight.
+const askPart = ({ people, url, pick = null, open = false, s = {} }) => (people.length ? `<details class="cx-ask"${open ? ' open' : ''}><summary>Somebody else has this login</summary><div class="cx-askin"><label class="set-field">Who has it?<select name="person"><option value="">Choose</option>${people.map((p) => `<option value="${p.id}"${String(pick) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>${s.agree ? `${warn(s)}<label class="set-check"><input type="checkbox" name="agree" value="1"><span>${esc(s.agree)}</span></label>` : ''}<button class="btn secondary" formaction="${url}/ask" formnovalidate>Ask them to add it</button></div></details>` : '');
 // Getting the login and giving it over, for an owner. login: it's connected, and this is a new login for it.
 function connectForm({ svc, s, login = false, choices, chosen, people, body = null, certificate = null, pick = null, at = 0, card = null, error = '' }) {
   const url = `/admin/systems/${svc}`;
   const one = choices.length === 1;
-  const ask = askPart({ people, url, pick: body?.person || pick, open: !!(body?.person || pick) });
+  const ask = askPart({ people, url, pick: body?.person || pick, open: !!(body?.person || pick), s });
   const vendor = stepsOf(svc, s, { body, certificate });
   vendor[0] = `<p class="cx-need">${esc(s.who)} does this part.</p>${vendor[0]}${login || one ? ask : ''}`;
   const list = login || one ? vendor : [`${whoFields(choices, chosen)}${ask}`, ...vendor];
