@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
 import { addPerson, setOwner } from '../src/auth.js';
-import { companyPeople, companySignedIn, createPersonBrowsers, personOfHeld, personOfKey, setCompanyPeople, signedInTo, signPass, sitesOf } from '../src/personbrowsers.js';
+import { companyPeople, companySignedIn, createPersonBrowsers, personOfHeld, personOfKey, setCompanyPeople, personLeaves, signedInTo, signPass, sitesOf } from '../src/personbrowsers.js';
 import { setMeta } from '../src/db.js';
-import { plantRunKey } from '../src/runscope.js';
+import { bindRunKey, endRunKeyOf, nameRuns, noteRun, personOfRun, plantRunKey, runKey, scopeOfRun } from '../src/runscope.js';
 import * as T from '../src/teams.js';
 import { setup } from './helpers.js';
 
@@ -133,4 +133,47 @@ test('a browser is made once, the first time it is needed', async (t) => {
   await b.ready('p2', async (k) => made.push(k));
   await b.ready('p2', async (k) => made.push(k));
   assert.deepEqual(made, ['p2']);
+});
+
+test('a sign-in is asked for only where the work could use it, and never falls to the company’s browser', async (t) => {
+  const { db, scott, task, b } = await company(t);
+  const x = await task(scott, true);
+  assert.equal(b.signsIn(x.sid, 'https://other.com/').ok, false, 'nobody’s run is going');
+  assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, undefined);
+  const end = plantRunKey({ userId: scott, taskId: x.id });
+  assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, `p${scott}`);
+  T.setPrivate(db, x.id, false, scott);
+  assert.match(b.signsIn(x.sid, 'https://other.com/').why, /Other people can read/);
+  signedInTo(db, 'main', 'https://supplier.com/');
+  assert.equal(b.signsIn(x.sid, 'https://supplier.com/').browser, 'main');
+  end();
+});
+
+test('an owner’s run is known by name, and gets nothing it didn’t have', async (t) => {
+  const { task, b } = await company(t);
+  t.after(() => nameRuns(false));
+  const x = await task(1, true);
+  assert.equal(noteRun(1, { taskId: x.id }), null, 'off unless there is a browser for each person');
+  nameRuns(true);
+  const k = noteRun(1, { taskId: x.id });
+  bindRunKey(k, 'run_9');
+  assert.equal(b.step(x.sid).browser, 'p1');
+  assert.equal(personOfRun('run_9'), 1);
+  assert.equal(scopeOfRun('run_9'), null, 'the run keeps the account’s access');
+  assert.equal(runKey(k), null, 'and it opens nothing if somebody had it');
+  endRunKeyOf('run_9');
+  assert.equal(b.step(x.sid).ok, false);
+});
+
+test('somebody who leaves while it is switched off is still wiped before their number is used again', async (t) => {
+  const { db, steve } = await company(t); // it has been on here
+  assert.equal(personLeaves(db, steve), `p${steve}`);
+  const again = createPersonBrowsers({ db, sendKey: 'send' });
+  assert.deepEqual(again.waitingToGo(), [`p${steve}`]);
+  const did = [];
+  await again.ready(`p${steve}`, async () => did.push('make'), async () => did.push('wipe'));
+  assert.deepEqual(did, ['wipe', 'make']);
+  const never = setup();
+  t.after(() => never.tasks.stop());
+  assert.equal(personLeaves(never.db, 5), null, 'nothing to do where it was never on');
 });

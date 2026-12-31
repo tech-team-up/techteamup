@@ -23,7 +23,7 @@ import { answerSender, createHeldYes } from './heldyes.js';
 import { createRepeats, repeatBlock, taskIdsWithJobs } from './repeats.js';
 import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
-import { runKey } from './runscope.js';
+import { nameRuns, runKey } from './runscope.js';
 import { askPlace, asksWho, needsAsking, isOwner as companyOwner, mayOpenPrivate, openPrivate, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
 import { filed, forgotten, listConnections, mayLearn, mayUse, memoryFor, workOf, removeSkill, sawConnections } from './teamuse.js';
 import { askTeam, askTeams, lockedPage, personTeams, seesBit, skillCheckPage, teamsPage } from './teamsviews.js';
@@ -53,7 +53,7 @@ import { createWhatsApp, whatsappRoutes, startsTurn } from './whatsapp.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
-import { companyPeople, companySites, signedInTo, sitesOf, setCompanyPeople, createPersonBrowsers, keyOfPerson, personOfHeld, personOfKey } from './personbrowsers.js';
+import { browserGone, companyPeople, companySites, personLeaves, signedInTo, sitesOf, setCompanyPeople, createPersonBrowsers, keyOfPerson, personOfHeld, personOfKey } from './personbrowsers.js';
 import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
@@ -374,9 +374,13 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const signIns = createSignInAsks({ db });
   const peopleGate = [].concat(browserGate || []).find((g) => g.people);
   const personBrowsers = peopleGate ? createPersonBrowsers({ db, sendKey: peopleGate.key }) : null;
+  nameRuns(!!personBrowsers);
   // Somebody has left: their own browser goes, with every site they signed in to and their vault's token.
   const browserGoes = (id) => {
-    if (personBrowsers) personBrowsers.gone(personBrowsers.leaves(id), systems?.dropBrowser).catch((e) => log.error(`browser p${id} is still there, and goes before anybody has it again: ${e.message}`));
+    const k = personLeaves(db, id);
+    if (!k) return;
+    personBrowsers?.leaves(id);
+    Promise.resolve(systems?.dropBrowser ? systems.dropBrowser(k).then(() => browserGone(db, k)) : null).catch((e) => log.error(`browser ${k} is still there, and goes before anybody has it again: ${e.message}`));
   };
   for (const k of personBrowsers?.waitingToGo() || []) personBrowsers.gone(k, systems?.dropBrowser).catch((e) => log.error(`browser ${k} is still there: ${e.message}`));
   // Who may sign an assistant's browser in, for what somebody is told before its saved logins are connected.
@@ -2288,7 +2292,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (update) kept.push({ ts: Date.now(), html: v.sortingHtml(update) });
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
-    task.signIns = signIns.openOn(task.id);
+    // One for somebody's own browser has its button for them alone.
+    task.signIns = signIns.openOn(task.id).map((a) => (personOfKey(a.agent) != null && personOfKey(a.agent) !== viewer()?.id ? { ...a, waitsFor: someone(personOfKey(a.agent)) } : a));
     if (cards) {
       const me = viewer();
       const looks = { user: me, passed: !!me && !!viewerSession() && second.passed(me.id, viewerSession()), hasStep: !!me && second.has(me.id) };
@@ -4257,7 +4262,12 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   // Asked: the task says it needs a person, and whoever may approve it is told on their devices.
   // The assistant asked for its browser to be signed in: the people who may do it are told.
   // With a browser each, the sign-in is for whoever this work is for, in theirs.
-  signIns.whose = (task, url, agent) => (personBrowsers && agent === 'main' ? personBrowsers.signsIn(db.prepare('SELECT session_id FROM tasks WHERE id = ?').get(task.id)?.session_id, url)?.browser : null) || null;
+  signIns.whose = (task, url, agent) => {
+    if (!personBrowsers || agent !== 'main') return agent;
+    const r = personBrowsers.signsIn(db.prepare('SELECT session_id FROM tasks WHERE id = ?').get(task.id)?.session_id, url);
+    if (!r.ok) throw new Error(r.why.replace('so no browser was opened', 'so nobody was asked'));
+    return r.browser;
+  };
   signIns.asked = (task, a) => {
     const what = `Sign the browser in to ${a.site}`;
     const worker = workerOf(db, task);

@@ -14,6 +14,7 @@ const LASTS = 60; // seconds: one step, asked for again before the next
 // Browsers of people who have gone. A person's number can be given to somebody new, so one listed here is wiped before
 // anybody has it again, however the first try went.
 const GOING = 'browsers_going';
+const USED = 'browsers_people_used'; // there has been a browser for each person here, even if it is switched off now
 const going = (db) => {
   try {
     const l = JSON.parse(getMeta(db, GOING) || '[]');
@@ -87,9 +88,25 @@ export function companyPeople(db) {
 export const setCompanyPeople = (db, ids) => setMeta(db, PEOPLE, JSON.stringify(ids == null ? null : [...new Set(ids.map(Number))]));
 export const forgetCompanySite = (db, site) => setMeta(db, SITES, JSON.stringify(companySites(db).filter((s) => s !== site)));
 
+const NOT_KNOWN = 'TechTeamUp can’t tell whose work this is, so no browser was opened. Nothing was done.';
+const SHARED = 'Other people can read this work, so nobody’s own logins are opened in it. Nothing was done. Read public pages with web_extract. If a login is needed, offer to do that part in a private task for the person who asked.';
+// Somebody has left: nothing of theirs is kept, and nothing passes to the next person with their number. Said whether it
+// is switched on or not, as their browser is still on the server while it is off. null: nobody ever had one here.
+export function personLeaves(db, id) {
+  if (!getMeta(db, USED)) return null;
+  const k = keyOfPerson(id);
+  setMeta(db, GOING, JSON.stringify([...new Set([...going(db), k])]));
+  setMeta(db, sitesAt(k), '[]');
+  const who = companyPeople(db);
+  if (who) setCompanyPeople(db, who.filter((x) => x !== Number(id)));
+  return k;
+}
+export const browserGone = (db, k) => setMeta(db, GOING, JSON.stringify(going(db).filter((x) => x !== k)));
+
 // mayCompany(personId): whether this person may use the company's browser. What somebody's own logins show stays out of
 // work others read until pages are trimmed for every reader (/api/agent/cut).
 export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => companyPeople(db)?.includes(id) ?? true, now = Date.now }) {
+  setMeta(db, USED, '1');
   const made = new Map(); // browser -> it being made, or made: asked for once
   const at = new Map(); // conversation -> the browser its last page was opened in
   const no = (why) => ({ ok: false, why });
@@ -98,9 +115,10 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
     signsIn(sessionId, url) {
       const work = workAt(db, sessionId);
       const who = work && personOfWork(work, now());
-      if (who == null) return null;
+      if (who == null) return no(NOT_KNOWN);
       const host = siteOf(url);
-      return host && companySites(db).some((s) => within(host, s)) && mayCompany(who) ? { browser: COMPANY, person: who } : { browser: keyOfPerson(who), person: who };
+      if (host && companySites(db).some((s) => within(host, s)) && mayCompany(who)) return { ok: true, browser: COMPANY, person: who };
+      return othersRead(db, work, who) ? no(SHARED) : { ok: true, browser: keyOfPerson(who), person: who };
     },
     // Whether this work may ask for that to go: only what waits in the browser of the person it is for, or the company's.
     mayAsk(sessionId, id) {
@@ -116,20 +134,14 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
       if (!made.has(browser)) made.set(browser, make(browser).catch((e) => (made.delete(browser), Promise.reject(e))));
       await made.get(browser);
     },
-    // Somebody has left: nothing of theirs is kept, and nothing passes to the next person with their number.
     leaves(id) {
-      const k = keyOfPerson(id);
-      setMeta(db, GOING, JSON.stringify([...new Set([...going(db), k])]));
-      setMeta(db, sitesAt(k), '[]');
-      const who = companyPeople(db);
-      if (who) setCompanyPeople(db, who.filter((x) => x !== Number(id)));
-      made.delete(k);
-      return k;
+      made.delete(keyOfPerson(id));
+      return personLeaves(db, id);
     },
     async gone(k, drop) {
       if (!drop) throw new Error('This browser was somebody else’s and can’t be wiped here.');
       await drop(k);
-      setMeta(db, GOING, JSON.stringify(going(db).filter((x) => x !== k)));
+      browserGone(db, k);
       made.delete(k);
     },
     waitingToGo: () => going(db),
@@ -137,7 +149,7 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
     step(sessionId, url = null) {
       const work = workAt(db, sessionId);
       const who = work && personOfWork(work, now());
-      if (who == null) return no('TechTeamUp can’t tell whose work this is, so no browser was opened. Nothing was done.');
+      if (who == null) return no(NOT_KNOWN);
       const own = keyOfPerson(who);
       if (going(db).includes(own)) return no('This person’s browser is still being made. Nothing was done. Try again in a minute.');
       const was = at.get(sessionId);
@@ -147,7 +159,7 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
         const host = siteOf(url);
         browser = host && companySites(db).some((s) => within(host, s)) && mayCompany(who) ? COMPANY : own;
       } else if (browser === COMPANY && !mayCompany(who)) browser = own;
-      if (browser === own && othersRead(db, work, who)) return no('Other people can read this work, so nobody’s own logins are opened in it. Nothing was done. Read public pages with web_extract. If a login is needed, offer to do that part in a private task for the person who asked.');
+      if (browser === own && othersRead(db, work, who)) return no(SHARED);
       if (at.size > 2000) at.delete(at.keys().next().value);
       at.delete(sessionId);
       at.set(sessionId, { who, browser });

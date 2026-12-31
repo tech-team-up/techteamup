@@ -915,7 +915,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     }, wrap('browser_sign_in', (a, extra) => {
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
-      const r = signIns.ask({ taskId: t.id, agent: signIns.whose?.(t, a.url, keyAgent(extra)) || keyAgent(extra), url: a.url, why: a.why });
+      const r = signIns.ask({ taskId: t.id, agent: signIns.whose ? signIns.whose(t, a.url, keyAgent(extra)) : keyAgent(extra), url: a.url, why: a.why });
       signIns.asked?.(t, r);
       return { site: r.site, next: 'The task shows them a Sign in button. Send only a summary with task_update (no status, needs, context, options or action), say in your reply which site and why, then end your turn.' };
     }));
