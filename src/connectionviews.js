@@ -95,7 +95,7 @@ const siteOf = (u) => {
 export const goBtn = (label, url) => `<span class="st-go"><a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a><small>${esc(siteOf(url))}</small></span>`;
 const stepsOf = (svc, s, { body = null, certificate = null }) => s.steps.map((x) => `<p>${esc(x.t)}</p>${x.go ? goBtn(...x.go) : ''}${x.copy ? copyList(x.copy) : ''}${x.cert ? (certificate ? copyBox(certificate.certificate, `Certificate, works until ${certificate.ends}`) : '<p class="set-msg set-err">The certificate couldn’t be made just now. Open this page again in a few minutes.</p>') : ''}${(x.f || []).map((f) => field(svc, f, body)).join('')}`);
 const steps = (svc, s, given) => `<p class="cx-need">${esc(s.who)} does this part.</p><ol class="cx-steps">${stepsOf(svc, s, given).map((x) => `<li><div>${x}</div></li>`).join('')}</ol>`;
-const agreeBox = (s, body) => (s.agree ? `<label class="set-check"><input type="checkbox" name="agree" value="1" required${body?.agree === '1' ? ' checked' : ''}><span>${esc(s.agree)}</span></label>` : '');
+const agreeBox = (s, body) => (s.agree ? `<label class="set-check"><input type="checkbox" name="agree" value="1" required${[].concat(body?.agree || []).includes('1') ? ' checked' : ''}><span>${esc(s.agree)}</span></label>` : '');
 const warn = (s) => (s.warn ? `<p class="sys-warn">${esc(s.warn)}</p>` : '');
 const alertBox = (error) => (error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : '');
 // The app's own copy box (views.js), given here at start-up, since that file reads this one.

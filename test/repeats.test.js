@@ -451,6 +451,30 @@ test('all work on hold: Run now on a repeating job lets its task through, and it
   assert.match(c.last().input, /Quokka report/);
 });
 
+test('all work on hold: Run now leaves a task a person paused alone, and never doubles a run the hold cut off', async (t) => {
+  const c = await start(t);
+  const paused = await c.daily();
+  await c.tasks.pause(paused.ref, { via: 'owner' });
+  const cut = await c.daily();
+  await c.as('fin', `/t/${cut.ref}/repeat/${cut.job}/now`, {});
+  await until(() => /Quokka report/.test(c.last().input) && c.tasks.activeRun(cut.id));
+  await c.tasks.holdOn({});
+  await until(() => getTaskById(c.db, cut.id).paused_at);
+  c.adapter.status[c.last().id] = { status: 'cancelled' }; // the agent says it has stopped, then the turn that clears up ends
+  await until(() => /STOP ALL WORK/.test(c.last().input));
+  c.adapter.status[c.last().id] = { status: 'completed' };
+  await until(() => !c.tasks.activeRun(cut.id));
+  const n = c.adapter.runs.length;
+  await c.as('fin', `/t/${paused.ref}/repeat/${paused.job}/now`, {});
+  await tick();
+  assert.ok(!getTaskById(c.db, paused.id).owner_resumed_at, 'the pause is still theirs');
+  assert.equal(c.adapter.runs.length, n);
+  await c.as('fin', `/t/${cut.ref}/repeat/${cut.job}/now`, {});
+  await until(() => c.adapter.runs.length > n);
+  assert.match(c.last().input, /Resumed/);
+  assert.equal(c.one(cut.job).due_at, null, 'no second run is booked behind it');
+});
+
 test('a task the hold stopped part way keeps its jobs for when the hold ends, and says one is due', async (t) => {
   const c = await start(t);
   const x = await c.daily();

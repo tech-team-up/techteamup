@@ -4317,7 +4317,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const can = may.map((p) => p.id);
     const mine = can.includes(task.owner_id ?? accountOwnerId(db));
     tasks.update(task.ref, { status: 'needs_you', needs: mine ? what : `${orWords(may.map((p) => p.label))} needs to sign in to ${a.name}`.slice(0, 290), context: '', system: true });
-    const told = notifier?.tell?.({ ...task, title: `Sign in for ${who}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
+    const told = notifier?.tell?.({ ...task, title: `Sign in for ${who}`, url: `/assistant-browser?ask=${a.id}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
     told?.catch?.((e) => log.error(`sign-in alert: ${e.message}`));
   };
   gate.asked = (task, r) => {
@@ -5017,10 +5017,10 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       siteLine(row, 'site disconnected', req.user.id);
       res.redirect(303, `/admin/connections?ok=${encodeURIComponent(`${row.name} is disconnected.`)}`);
     } catch (e) {
-      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(e.message)}`);
+      res.redirect(303, `/admin/connections?error=${encodeURIComponent(e.message)}`);
     }
   });
-  app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 700), open: String(req.query.open || '') }));
+  app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 700), error: String(req.query.error || '').slice(0, 300), open: String(req.query.open || '') }));
   whatsappRoutes(app, {
     db, whatsapp, viewer,
     taskFor: (ref) => {

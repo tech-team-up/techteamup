@@ -590,13 +590,17 @@ export function createConnections({ db, box, services = SERVICES, log = console,
     importEnv(env = process.env) {
       const moved = [];
       for (const def of defs.values()) {
-        if (!def.env || row(def.key) || db.prepare('SELECT 1 FROM meta WHERE key = ?').get(`connection_off:${def.key}`)) continue;
+        if (!def.env || row(def.key)) continue;
         const input = {};
         for (const [field, names] of Object.entries(def.env)) {
           const name = names.find((n) => env[n] != null && String(env[n]).trim() !== '');
           if (name) input[field] = env[name];
         }
         if (!def.fields.filter((f) => f.required && applies(def, f, input)).every((f) => input[f.name])) continue;
+        if (db.prepare('SELECT 1 FROM meta WHERE key = ?').get(`connection_off:${def.key}`)) {
+          log.log(`connection ${def.key}: its env lines are ignored, because it was disconnected in Admin settings. Connect it there`);
+          continue;
+        }
         try {
           store(def.key, shape(def, input, null), { how: 'env' });
           moved.push(def.key);

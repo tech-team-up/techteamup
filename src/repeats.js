@@ -13,7 +13,7 @@
 import { getTaskById } from './db.js';
 import { isAdmin, mayUseAgent, ownerIdOf, person, visibleWorkspaces, workerOf } from './people.js';
 import { appClock } from './clock.js';
-import { isPaused, ukWhen } from './pause.js';
+import { isPaused, pauseNote, ukWhen } from './pause.js';
 import { ukParts, ukToMs } from './snooze.js';
 import { noteChange, startsIn, team, teamsOn } from './teams.js';
 import { names } from './names.js';
@@ -282,11 +282,16 @@ export function createRepeats({ db, tasks, on = true, log = console, everyMs = 1
     // Pressed again while its run is going (the first answer was slow, or two screens): that is the run.
     const going = tasks.activeRun(task.id);
     const running = going?.kind === 'repeat' && jobOfInput(db.prepare('SELECT input FROM task_runs WHERE run_id = ?').get(going.run_id)?.input) === r.id;
-    if (r.due_at == null && r.sent_at == null && !running) set(r.id, { due_at: now() });
-    // Pressed by its person while all work is on hold: that lets the task through, as Run now in the line does.
+    // Pressed by its person while all work is on hold: that lets the task through, as Run now in the line does. One
+    // somebody paused stays paused, and a run of this job the hold cut off carries on instead of a second one.
+    const t = getTaskById(db, task.id);
+    const byHold = pausedByHold(t);
+    const { active, run } = byHold ? pauseNote(t) : {};
+    const cut = active && run === 'repeat' && jobOfInput(db.prepare("SELECT input FROM task_runs WHERE task_id = ? AND kind = 'repeat' ORDER BY created_at DESC, rowid DESC LIMIT 1").get(task.id)?.input) === r.id;
+    if (r.due_at == null && r.sent_at == null && !running && !cut) set(r.id, { due_at: now() });
     if (workHold(db)) {
-      if (pausedByHold(getTaskById(db, task.id))) void tasks.resumeTask(task.ref).catch((e) => log.error(`run now ${task.ref}: ${e.message}`));
-      else tasks.runNow(task.ref);
+      if (byHold) void tasks.resumeTask(task.ref).catch((e) => log.error(`run now ${task.ref}: ${e.message}`));
+      else if (!isPaused(t)) tasks.runNow(task.ref);
     }
     void tick();
     return view(row(r.id));

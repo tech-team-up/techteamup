@@ -909,7 +909,8 @@ test('a website stays on the list until the browser has really signed out', asyn
   const me = await x.login('owner@example.test');
   const id = x.db.prepare('SELECT id FROM connected_sites').get().id;
   x.failForget(true);
-  await me.form('/admin/sites/remove', { id });
+  const no = await me.form('/admin/sites/remove', { id });
+  assert.match(no.headers.get('location'), /\?error=/, 'said as a fault, not as done');
   assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites').get().n, 1, 'still there to try again');
   assert.equal(record(x, 'site disconnected').length, 0);
   x.failForget(false);
