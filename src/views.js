@@ -962,13 +962,14 @@ export function doneExceptLine(t) {
 const whyRow = (reason) => (reason ? `<span class="row-line up-why">${esc(noRefs(whyLine(reason)))}</span>` : '');
 
 // A task held with all work, and the step booked on it that should have run by now.
-const onHoldLine = (t, nowMs) => `On hold · ${heldStep(t, nowMs) || 'All work is on hold'}`;
-const stepRow = (t) => (heldStep(t) ? `<span class="row-line snoozed paused">${esc(onHoldLine(t))}</span>` : '');
+const stepRow = (t) => (heldStep(t) ? `<span class="row-line held-step">${esc(heldStep(t))}</span>` : '');
 
 export function taskRow(t, { pillShown = false, now = null, selected = '', q = '', place = null } = {}) {
   if (t.global_held_since) { now = null; place = null; }
-  const line = heldStep(t) || (t.global_held_since && !isPaused(t))
-    ? `<span class="row-line snoozed paused">${esc(onHoldLine(t))}</span>`
+  const line = heldStep(t)
+    ? stepRow(t)
+    : t.global_held_since && !isPaused(t)
+    ? '<span class="row-line snoozed paused">On hold · All work is on hold</span>'
     : place
     ? `<span class="row-line queued">${esc(lineText(place))}${t.summary ? ` · ${esc(plainText(t.summary))}` : ''}</span>`
     : now
@@ -1206,7 +1207,7 @@ const snoozeForm = (t) =>
 export function pauseForm(t, nowMs = Date.now()) {
   if (!t || t.status === 'done' || t.status === 'chat') return '';
   const action = `/t/${esc(t.ref)}/pause`;
-  if (t.global_held_since && !isPaused(t)) return `<form class="pause is-paused" method="post" action="${action}" data-ref="${esc(t.ref)}"><span class="pause-l">${I.clock}<span>${esc(onHoldLine(t, nowMs))}</span></span><button class="btn primary" name="pause" value="off">Resume this task</button></form>`;
+  if (t.global_held_since && !isPaused(t)) return `<form class="pause is-paused" method="post" action="${action}" data-ref="${esc(t.ref)}"><span class="pause-l">${I.clock}<span>${esc(heldStep(t, nowMs) || 'On hold · All work is on hold')}</span></span><button class="btn primary" name="pause" value="off">Resume this task</button></form>`;
   // Its hold check has put the question (carry on, keep holding, drop it): that card is the control.
   if (holdAsked(t)) return '';
   if (isPaused(t)) {
