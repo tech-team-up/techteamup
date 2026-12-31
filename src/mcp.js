@@ -922,9 +922,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
   }
   { // refused in words where nothing can be connected (toolneeds.js), as an agent may still know the names
     server.registerTool('connections', {
-      description: 'The websites, apps and systems you can use for this work, who can use each, and anything still waiting for a person. Look here when somebody asks what you can reach, wants something connected or changed, or says it isn\'t working or that they are stuck, and before saying you can\'t get at something. check tests one of the look-up systems now.',
-      inputSchema: { check: z.string().optional().describe('A look-up system to test, as this names it') },
-    }, wrap('connections', (a, extra) => connect.list(extra?.scope, a.check, keyAgent(extra))));
+      description: 'The websites, apps and systems you can use for this work, who can use each, and anything still waiting for a person. Look here when somebody asks what you can reach, wants something connected or changed, or says it isn\'t working or that they are stuck, and before saying you can\'t get at something. check asks after one of them: a connected look-up system is tested now, and anything else says where it stands.',
+      inputSchema: { check: z.string().optional().describe('One of them by its name, connected or not') },
+    }, wrap('connections', (a, extra) => connect.list(extra?.scope, a.check, keyAgent(extra), reads(extra))));
     server.registerTool('connection_request', {
       description: `Connect any website, app or platform for the people you work for, and look after it. It isn't limited to a list: if somebody can sign in to it in a browser, you can connect it. Do this yourself, as soon as somebody wants something connected or work needs something you can't get at: find the address it signs in at (a web search if you need to) and call this. Don't explain steps first, don't ask for a key, an API or a developer app, and never send anybody to settings.
 What happens: your browser signs itself in with a login saved in the company's 1Password. If that works, nobody has to do anything and you carry on in the same turn. If the site needs a person (no saved login, a code on their phone, a puzzle), they get one button on the task that opens the site for them, and you get a turn when they have finished. You never see a password, and never ask for one in the chat.
