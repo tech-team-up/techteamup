@@ -75,7 +75,7 @@ export const SYSTEMS = {
   },
   onepassword: {
     name: '1Password', fills: true, key: /^op_/i, who: 'An owner or administrator of your 1Password',
-    looks: 'Fills in a saved username, password or code when someone signs the assistant’s browser in. The assistant never sees them.',
+    looks: 'Fills in a saved username, password or code when someone signs the assistant’s browser in. The assistant never sees the password or code.',
     steps: [
       { t: 'Sign in to 1Password on its website, where you normally do. Make a new vault for this browser alone. Copy in only the logins it may use, each with its website saved.' },
       { t: 'Open Developer, then Directory. Choose Other, then Create a Service Account.' },
@@ -188,7 +188,7 @@ export const asksOpen = (db, uid = null) => db.prepare('SELECT * FROM system_ask
 const closeAsks = (db, where, ...a) => db.prepare(`UPDATE system_asks SET closed_at = ? WHERE closed_at IS NULL AND ${where}`).run(Date.now(), ...a);
 
 // owner(req): the signed-in device's session when this is a company owner on it, else null.
-export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, second, sameSite, record, nameOf, agentName, listed, tell, show, showOwn }) {
+export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, second, sameSite, record, nameOf, agentName, listed, tell, show, showOwn, signers = () => [] }) {
   setupSystems(db);
   const form = express.urlencoded({ extended: false, limit: '32kb' });
   const choiceOf = (b) => [].concat(b?.place ?? []).map(String);
@@ -217,7 +217,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
       error ||= e.message;
     }
     const on = has?.on[svc] || [];
-    if (SYSTEMS[svc].fills) return show(res.status(status).set('Cache-Control', 'no-store'), fillsPage({ svc, s: SYSTEMS[svc], known: !!has, browsers: browsersFor(db, systems.agents).map((b) => ({ ...b, on: on.includes(b.value), said: saidOf(db, `${svc}:${b.value}`) })), body, error }));
+    if (SYSTEMS[svc].fills) return show(res.status(status).set('Cache-Control', 'no-store'), fillsPage({ svc, s: SYSTEMS[svc], known: !!has, signers: signers(), browsers: browsersFor(db, systems.agents).map((b) => ({ ...b, on: on.includes(b.value), said: saidOf(db, `${svc}:${b.value}`) })), body, error }));
     show(res.status(status).set('Cache-Control', 'no-store'), connectPage({ svc, s: SYSTEMS[svc], known: !!has, on: on.length > 0, said: saidOf(db, svc), uses: whoUses(db, svc, on), choices: choicesFor(db, systems.agents), chosen: body ? choiceOf(body) : chosenNow(db, svc, on), body, error, certificate, people: others(req), asked: asksOpen(db).filter((a) => a.svc === svc).map((a) => ({ id: a.id, name: nameOf(a.to_user) })) }));
   }
 
