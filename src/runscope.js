@@ -82,7 +82,7 @@ export function runKey(token, now = Date.now()) {
 function find(token, now) {
   if (typeof token !== 'string' || token.length < 32 || token.length > 100) return null;
   const k = keys.get(hash(token));
-  if (!k) return null;
+  if (!k || k.quiet) return null;
   if (k.expires <= now) {
     endRunKey(token);
     return null;
@@ -93,8 +93,37 @@ function find(token, now) {
 // The member a going run is for (null: an admin's run or the agent's own work).
 export function scopeOfRun(runId) {
   const h = byRun.get(String(runId));
-  return (h && keys.get(h)) || null;
+  const k = h && keys.get(h);
+  return k && !k.quiet ? k : null;
 }
+
+// Whose words the work going on in a task or question is for now. Null when nobody's is known, and when two people's
+// runs are going at once, as a caller can't say which of them it is. Looking back over a turn (lessons) is nobody's words.
+export function personOfWork({ taskId = null, askId = null }, now = Date.now()) {
+  const who = new Set();
+  for (const k of keys.values()) if (k.expires > now && !k.lessons && ((taskId != null && k.taskId === taskId) || (askId != null && k.askId === askId))) who.add(k.userId);
+  return who.size === 1 ? [...who][0] : null;
+}
+
+// For tests: a run going for somebody. Returns what ends it.
+export function plantRunKey({ userId, taskId = null, askId = null }) {
+  const h = crypto.randomUUID();
+  keys.set(h, { userId, taskId, askId, runId: null, expires: Date.now() + DAY });
+  return () => keys.delete(h);
+}
+
+// With a browser for each person, the app has to know whose every run is, an owner's too. Theirs keep the account's
+// access: this only notes the name, is never handed to an agent and opens nothing (runKey, scopeOfRun).
+let naming = () => false;
+export const nameRuns = (on) => (naming = typeof on === 'function' ? on : () => !!on);
+export function noteRun(userId, { taskId = null, askId = null } = {}) {
+  if (!naming() || userId == null) return null;
+  const token = crypto.randomBytes(32).toString('base64url');
+  keys.set(hash(token), { userId: Number(userId), taskId, askId, quiet: true, runId: null, expires: Date.now() + DAY });
+  return token;
+}
+// The person a going run is for, however it is known.
+export const personOfRun = (runId) => (naming() ? keys.get(byRun.get(String(runId)))?.userId ?? null : null);
 
 function sweep(now) {
   for (const [h, k] of keys) {

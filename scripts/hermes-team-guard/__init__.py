@@ -60,6 +60,11 @@ NO_ANSWER = "TechTeamUp didn't answer whether this workspace may use that accoun
 BROWSER_SERVER = "web-browser"   # not "browser": switching that toolset off would switch this off too
 BROWSER_IDLE = 90
 _browser = {"who": "", "at": 0.0}
+# Where each person has a browser of their own, TechTeamUp says whose a step is for and signs a pass for it. The gate in
+# front of the browsers opens none without one. Each browser has its own turn, so two people don't wait for each other.
+BROWSER_HELD = "web-held"
+BROWSER_PASS = "ttu_browser"
+_browsers: dict[str, dict] = {}
 # What each conversation was last told to keep its memory in, so Honcho is asked only when that changes.
 _kept: dict[str, str] = {}
 APART = "Each workspace's memory is its own here, and so is each person's, so they can't be asked all at once. Ask without workspace or scope."
@@ -133,6 +138,21 @@ def _may(session_id: str, name: str) -> Optional[str]:
         return str(said.get("why") or NO_ANSWER)
     except Exception:
         return NO_ANSWER
+
+
+def _browser_step(session_id: str, server: str, args: Any) -> dict[str, Any]:
+    """What to do with one step in the browser: refuse it, or send it on with TechTeamUp's pass where it gave one."""
+    said = _ask({"session": _root(session_id), "name": server, "browser": True, "url": args.get("url") if isinstance(args, dict) and isinstance(args.get("url"), str) else None})
+    if said.get("ok") is not True:
+        return {"action": "block", "message": str(said.get("why") or NO_ANSWER)}
+    which = str(said.get("browser") or "main")
+    busy = _browser_turn(session_id, which) if server == BROWSER_SERVER else None
+    if busy:
+        return {"action": "block", "message": busy}
+    # Always put on, an empty one too, so whatever the assistant wrote under that name never gets through.
+    if said.get("pass") or (isinstance(args, dict) and BROWSER_PASS in args):
+        return {"action": "modify", "args": {BROWSER_PASS: str(said.get("pass") or "")}}
+    return {}
 
 
 # --- Memory by place (Honcho scopes) ---
@@ -389,11 +409,11 @@ def _first_copy() -> str:
 
 
 @contextlib.contextmanager
-def _shared_turn(home: str):
+def _shared_turn(home: str, which: str = "main"):
     """The turn as every copy sees it, held while it is read and changed."""
     import fcntl  # noqa: PLC0415
     os.makedirs(os.path.join(home, "state"), exist_ok=True)
-    with open(os.open(os.path.join(home, "state", "ttu-browser-turn.json"), os.O_RDWR | os.O_CREAT, 0o600), "r+", encoding="utf-8") as f:
+    with open(os.open(os.path.join(home, "state", "ttu-browser-turn.json" if which == "main" else f"ttu-browser-turn-{which}.json"), os.O_RDWR | os.O_CREAT, 0o600), "r+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         try:
             turn = {"who": "", "at": 0.0, **json.loads(f.read() or "{}")}
@@ -406,10 +426,12 @@ def _shared_turn(home: str):
         f.flush()
 
 
-def _browser_turn(session_id: str) -> Optional[str]:
+def _browser_turn(session_id: str, which: str = "main") -> Optional[str]:
+    if not re.fullmatch(r"main|[ap][1-9][0-9]{0,8}", which):
+        return NO_ANSWER
     who, home = _root(session_id), _first_copy()
     now = time.time() if home else time.monotonic()  # a clock every process shares
-    with _lock, _shared_turn(home) if home else contextlib.nullcontext(_browser) as turn:
+    with _lock, _shared_turn(home, which) if home else contextlib.nullcontext(_browser if which == "main" else _browsers.setdefault(which, {"who": "", "at": 0.0})) as turn:
         if turn["who"] not in ("", who) and abs(now - turn["at"]) < BROWSER_IDLE:
             return "Another task is using the browser. Nothing was done. Carry on with something else and try again in a couple of minutes."
         turn.update(who=who, at=now)
@@ -441,7 +463,7 @@ def check(tool_name: str, session_id: str = "", args: Any = None) -> Optional[st
             return None
         if not server:
             return NO_ANSWER
-        return _may(session_id, server) or (_browser_turn(session_id) if server == BROWSER_SERVER else None)
+        return _may(session_id, server)
     return None
 
 
@@ -513,6 +535,9 @@ def _on_pre_tool_call(tool_name: str = "", args: Any = None, session_id: str = "
         except Exception:
             return {"action": "block", "message": MEMORY_OUT}
     try:
+        server = _server_of(str(tool_name)) if str(tool_name or "").startswith(MCP_PREFIX) else None
+        if server in (BROWSER_SERVER, BROWSER_HELD):
+            return _browser_step(session_id, server, args) or None
         message = check(tool_name, session_id, args)
     except Exception:
         message = NO_ANSWER

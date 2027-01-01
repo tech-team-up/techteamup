@@ -11,7 +11,7 @@ import { accountOwnerId, agentWorkspaces, isLimited, mainAgent, mayUseAgent, mem
 import { askPlace, asksWho, isOwner, memoryPlace, ownersOnly, teamsOn, sharesByDefault } from './teams.js';
 import { teamAgent, walledFrom } from './people.js';
 import { limitedRunRules } from './agentscope.js';
-import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunNote, memberRunRules, teamRunNote, teamRunRules } from './runscope.js';
+import { bindRunKey, endRunKey, issueRunKey, memberOf, memberRunNote, memberRunRules, noteRun, teamRunNote, teamRunRules } from './runscope.js';
 import { NOTE_RULE, noteText, withNote } from './runrules.js';
 import { listStrategies, strategyBlock, strategyRule } from './strategy.js';
 import { isSelfEnded } from './agents/contract.js';
@@ -230,9 +230,10 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   async function startAsk(ask, att, key) {
     const input = withImages([ask.text, att?.text].filter(Boolean).join('\n\n'), att?.images);
     const member = memberOf(db, ask.user_id);
-    endRunKey(ask.runKey?.token);
+    endRunKey(ask.runKey?.token || ask.noted);
     const agent = askAgent(ask);
     ask.runKey = member ? issueRunKey(db, member.id, { askId: ask.id, agentId: agent.id, place: placeOf(ask) }) : null;
+    ask.noted = ask.runKey ? null : noteRun(ask.user_id ?? accountOwnerId(db), { askId: ask.id });
     // An ask keeps the rules it was first sent with, however often it goes again in its conversation (an
     // app restart, a turn cut off): Hermes refuses a changed request under a key it took, and Claude
     // drops its earlier thinking when the rules change (runrules.js). A member's run key goes in the
@@ -262,7 +263,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
       log.log(`ask ${ask.id}: Hermes already holds its start from before the restart; asking again behind it`);
       return startAsk(ask, att, `${key}-taken-${Date.now()}`);
     }
-    if (ask.runKey) bindRunKey(ask.runKey.token, ask.run_id);
+    if (ask.runKey || ask.noted) bindRunKey(ask.runKey?.token || ask.noted, ask.run_id);
     if (!stopped) save(ask.id, { run_id: ask.run_id });
   }
 
@@ -412,7 +413,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
       }
     } finally {
       ask.done = true;
-      endRunKey(ask.runKey?.token);
+      endRunKey(ask.runKey?.token || ask.noted);
       if (live.get(ask.id) === ask) live.delete(ask.id);
     }
   }

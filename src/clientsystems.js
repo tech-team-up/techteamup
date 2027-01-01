@@ -15,7 +15,7 @@
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { spawn } from './spawner.js';
-import { agentArgs } from './agentcommand.js';
+import { PERSON_KEY, agentArgs } from './agentcommand.js';
 import { askPage, cardDone, connectPage, donePage, fillsPage } from './connectionviews.js';
 import { browsersFor, choicesFor, chosenNow, keepUse, planFor, whoUses } from './connectionuse.js';
 import { listPeople, person } from './people.js';
@@ -133,7 +133,7 @@ export function createSystems({ command = '', agents = [], timeoutMs = TIMEOUT_M
   const argv = String(command || '').trim().split(/\s+/).filter(Boolean);
   const keys = ['main', ...agents];
   const run = async (agent, action, svc = null, given = null, from = null) => {
-    if (!keys.includes(agent)) throw bad('No such assistant.', 404);
+    if (!keys.includes(agent) && !(PERSON_KEY.test(agent) && (svc == null || SYSTEMS[svc]?.fills))) throw bad('No such assistant.', 404);
     if (svc != null && !Object.hasOwn(SYSTEMS, svc)) throw bad('No such system.', 404);
     const r = await runCommand(argv, [...agentArgs(agent), action, ...(svc ? [svc] : []), ...(from ? [from] : [])], given, timeoutMs);
     if (!r) throw bad('The server didn’t answer. Try again in a few minutes.', 502);
@@ -171,7 +171,13 @@ export function createSystems({ command = '', agents = [], timeoutMs = TIMEOUT_M
     const has = await all().catch(() => null);
     return has?.named && has.offered.includes(svc) ? SYSTEMS[svc].name : null;
   };
-  return { on: argv.length > 0, agents: keys, run, read, all, notAKey };
+  // A person's own browser: made by the server the first time (under a minute), and gone with its sign-ins when they leave.
+  const browser = async (word, k) => {
+    if (!PERSON_KEY.test(k)) throw bad('No such browser.', 404);
+    const r = await runCommand(argv, [word, k], null, 180_000);
+    if (!r?.ok) throw bad(String(r?.message || 'The server didn’t answer.').slice(0, 400), 502);
+  };
+  return { on: argv.length > 0, agents: keys, run, read, all, notAKey, makeBrowser: (k) => browser('browser', k), dropBrowser: (k) => browser('browser-gone', k) };
 }
 
 export function setupSystems(db) {

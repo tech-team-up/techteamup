@@ -47,7 +47,7 @@ import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeString, localeTime } from './clock.js';
 import { jobOfInput, jobsAhead } from './repeats.js';
 import { memoryPlace, ownersOnly, runTeams, setPrivate, sharesByDefault, team as teamRow, teamsOn } from './teams.js';
-import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunNote, memberRunRules, teamRunNote, teamRunRules, scopeOfRun } from './runscope.js';
+import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunNote, memberRunRules, noteRun, personOfRun, teamRunNote, teamRunRules, scopeOfRun } from './runscope.js';
 import { isNoAiAccount } from './aiready.js';
 import { limitedRunRules } from './agentscope.js';
 import { isOwnWork, PARTY_FIRST } from './ownwork.js';
@@ -937,6 +937,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
     let freeSlot = null;
     let counted = false;
     let runKey = null;
+    let noted = null; // whose run it is, when it has no key (runscope.js)
     let ranStrong = false;
     try {
       await ensureSession(task);
@@ -991,6 +992,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
       if (teamsOn(db) && workerOf(db, nowTask).type === 'agent' && !allWorkChat(db, nowTask) && walledFrom(db, nowTask.brand_id, agent)) throw new Error(`${teamRow(db, nowTask.brand_id).name} has its own assistant, which isn't ready: a company owner connects it in Admin settings, Agents.`);
       if (reach && !isChat(nowTask) && !reach.has(nowTask.brand_id)) throw new Error(`${agent.name} is limited to other workspaces: hand the task to another agent.`);
       runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null }) : null;
+      if (!runKey) noted = noteRun(by ?? ownerIdOf(db, nowTask), { taskId: task.id });
       const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${teamsOn(db) ? teamRunRules({ sharing: sharesByDefault(db) }) : memberRunRules(names.owner)}` : ''}`;
       const forWhom = runKey ? (teamsOn(db) ? teamRunNote(db, runKey.token, member, task.id) : memberRunNote(runKey.token, member.label, names.owner)) : '';
       // Staff's work (a member's run, or a limited agent's) is given its workspaces' working rules, never
@@ -1040,7 +1042,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
       }
     } catch (e) {
       freeSlot?.();
-      endRunKey(runKey?.token);
+      endRunKey(runKey?.token || noted);
       // It never reached the agent, so there is nothing to cut: the next turn is a new one.
       if ((starting.get(task.id) || 0) <= (counted ? 1 : 0)) cutOnStart.delete(task.id);
       // The app stopping keeps it written down (start-up starts it again); anything else ends it.
@@ -1070,7 +1072,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
     }
     if (keep) db.prepare('UPDATE tasks SET turn_pending = NULL WHERE id = ?').run(task.id);
     if (key) db.prepare('UPDATE tasks SET run_sent = NULL WHERE id = ?').run(task.id);
-    if (runKey) bindRunKey(runKey.token, runId);
+    if (runKey || noted) bindRunKey(runKey?.token || noted, runId);
     const inputText = typeof input === 'string' ? input : input?.[0]?.content?.find((c) => c.type === 'text')?.text || '';
     const startedAt = now();
     const busyBefore = !!activeRun(task.id);
@@ -4126,7 +4128,9 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const record = (how, runId = null) => db.prepare('INSERT INTO sent_now (task_id, queued_id, text, sent_at, run_id, how) VALUES (?, ?, ?, ?, ?, ?)').run(task.id, row.id, row.text, now(), runId, how);
     // A member's words go only into a run that is theirs: never into one with the account's key.
     const foreign = going && memberOf(db, row.author_id) && scopeOfRun(going.run_id)?.userId !== row.author_id;
-    if (!going || going.kind === 'pause' || !adapter.steerRun || foreign) {
+    // Nor anybody's into a run using somebody else's sign-ins (a browser for each person).
+    const others = going && row.author_id != null && personOfRun(going.run_id) != null && personOfRun(going.run_id) !== row.author_id;
+    if (!going || going.kind === 'pause' || !adapter.steerRun || foreign || others) {
       record('new_run');
       enqueueStart(task);
       return { ref: task.ref, id: row.id, steered: false };

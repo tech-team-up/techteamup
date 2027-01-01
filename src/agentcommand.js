@@ -4,9 +4,11 @@
 // command gets `--agent a2` before its other words, and must act on that agent only.
 export const AGENT_KEY = /^a[1-9]\d{0,8}$/;
 export const commandAgents = (s) => [...new Set(String(s ?? '').split(/[\s,]+/).filter((x) => AGENT_KEY.test(x)))];
+// A person's own browser (personbrowsers.js) takes 1Password too, as p and their number.
+export const PERSON_KEY = /^p[1-9]\d{0,2}$/;
 export const agentArgs = (agent) => {
   if (agent == null || agent === 'main') return [];
-  if (!AGENT_KEY.test(agent)) throw new Error('No such agent.');
+  if (!AGENT_KEY.test(agent) && !PERSON_KEY.test(agent)) throw new Error('No such agent.');
   return ['--agent', agent];
 };
 
@@ -17,7 +19,8 @@ export function browserGates(env) {
   for (const k of Object.keys(env).sort()) {
     const m = /^BROWSER_GATE_URL(?:_(A[1-9]\d{0,8}))?$/.exec(k);
     const key = m && env[m[1] ? `BROWSER_GATE_KEY_${m[1]}` : 'BROWSER_GATE_KEY'];
-    if (key && env[k]) out.push({ agent: m[1] ? m[1].toLowerCase() : 'main', url: env[k].replace(/\/$/, ''), key });
+    // BROWSER_PEOPLE=1: the main agent's gate has a browser for each person behind it (personbrowsers.js).
+    if (key && env[k]) out.push({ ...(!m[1] && env.BROWSER_PEOPLE === '1' ? { people: true } : {}), agent: m[1] ? m[1].toLowerCase() : 'main', url: env[k].replace(/\/$/, ''), key });
   }
   return out;
 }

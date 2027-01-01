@@ -227,7 +227,7 @@ export const audience = (db, taskId) => db.prepare('SELECT id FROM users WHERE d
 // own = private to them), or null.
 const isPlace = (at) => at != null && typeof at === 'object';
 const placeReaders = (db, uid, at) => (at.own ? [uid] : everyone(db).filter((u) => u === uid || personReach(db, u).has(Number(at.team))));
-const readers = (db, uid, at) => (isPlace(at) ? placeReaders(db, uid, at) : audience(db, at));
+export const readers = (db, uid, at) => (isPlace(at) ? placeReaders(db, uid, at) : audience(db, at));
 // The people a run's task is written for: everyone who can read it. Owners who read it only because they
 // are owners are left out (they read everything it could name anyway).
 const readersOf = (db, at, uid) => readers(db, uid, at).filter((u) => u === uid || !isOwner(db, u));
