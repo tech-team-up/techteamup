@@ -5,6 +5,8 @@
    the report until it is posted and shows the link; it keeps their earlier reports below.
    Where help is private they may add one picture: of the page behind the panel, or one they choose or paste. It is taken
    only when they ask, shown before it goes, and can be taken off again.
+   A voice note stays here until the report it went with has gone: one that couldn't be saved is saved again by Send,
+   and nothing goes without it unless they remove it.
    A device-made id means a retried send never makes a second report; a failed send keeps the words. */
 import { timed } from './net.js';
 
@@ -22,6 +24,7 @@ const PLACE = { problem: 'What did you do, and what went wrong?', idea: 'What we
 const LABEL = { problem: 'What happened?', idea: 'What would help?', question: 'Your question' };
 const STEP = { typing: 'Typing up your voice note…', writing: `${agent} is writing it up…`, posting: 'Posting it on GitHub…' };
 const FINAL = new Set(['posted', 'sent', 'failed']);
+const STALL_MS = 30_000; // a voice note is given up on when nothing has moved for this long, however long it takes in all
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
@@ -36,7 +39,7 @@ const api = async (method, url, body) => {
 const postLink = (r) => `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.post)}${r.number ? ` #${r.number}` : ''} on GitHub${EXT}</a>`;
 
 let dlg = null;
-let state = { cid: uid(), pic: null, voice: null, rec: null, following: null };
+let state = { cid: uid(), pic: null, note: null, asking: false, sending: false, posting: false, following: null };
 
 function build() {
   dlg = document.createElement('dialog');
@@ -70,11 +73,13 @@ function build() {
   dlg.addEventListener('click', (e) => {
     if (e.target === dlg || e.target.closest('[data-help-close]')) close();
     if (e.target.closest('[data-help-again]')) showForm(true);
-    if (e.target.closest('[data-voice-remove]')) dropVoice();
+    if (e.target.closest('[data-voice-remove]')) removeNote();
     if (e.target.closest('[data-pic-page]')) takePicture();
     if (e.target.closest('[data-pic-remove]')) dropPicture();
   });
-  dlg.addEventListener('close', () => stopRec(true));
+  dlg.addEventListener('close', () => {
+    if (state.note?.mr?.state === 'recording') dropNote(); // stopped already, by them or by Send: it is kept
+  });
   form.addEventListener('change', (e) => {
     if (e.target.type === 'file') {
       const f = e.target.files[0];
@@ -95,7 +100,7 @@ function build() {
     e.preventDefault();
     send();
   });
-  form.querySelector('.help-mic')?.addEventListener('click', () => (state.rec ? stopRec() : startRec()));
+  form.querySelector('.help-mic')?.addEventListener('click', () => (state.note ? stopRec() : startRec()));
 }
 
 function open() {
@@ -119,7 +124,7 @@ function showForm(fresh) {
     form.querySelector('textarea').placeholder = PLACE.problem;
     state.cid = uid();
     state.shown = null;
-    dropVoice();
+    dropNote();
     dropPicture();
   }
   form.hidden = false;
@@ -133,31 +138,48 @@ function err(text) {
   p.hidden = !text;
 }
 
+// Nothing went. Said in the panel, and on the page when they closed the panel after pressing Send.
+function notSent(text) {
+  err(text);
+  if (!dlg.open) toast(`Your report wasn't ${priv ? 'sent' : 'posted'}. Open Help & feedback to send it again.`);
+}
+
 async function send() {
   const form = dlg.querySelector('form');
-  const pic = state.pic;
-  if (pic && !pic.url) return; // still being drawn: Send is off until they can see it
-  const fd = new FormData(form);
-  const message = String(fd.get('message') || '').trim();
-  if (state.rec) await stopRec();
-  if (state.pic !== pic) return err('Your picture changed while the voice note was saving. Check it, then press Send.'); // only what they had in front of them goes
-  if (message.length < 3 && !state.voice) {
-    err('Tell us a little more first.');
-    form.querySelector('textarea').focus();
-    return;
-  }
-  err('');
+  const { pic, note } = state;
+  if (state.sending || (pic && !pic.url)) return; // on its way already, or a picture still being drawn: Send is off until they can see it
   const btn = form.querySelector('[data-help-send]');
+  const typed = () => String(new FormData(form).get('message') || '').trim();
+  state.sending = true;
   btn.disabled = true;
+  err('');
   try {
-    const r = await api('POST', '/api/help', { kind: fd.get('kind'), message, voice: state.voice?.id || null, client_id: state.cid, private: priv, ...(pic ? { picture: pic.url } : {}), page: location.href, viewport: `${innerWidth}x${innerHeight}` });
-    state.voice = null;
+    // What they said goes with what they typed, or nothing goes. Remove ends the wait at once.
+    if (note) {
+      stopRec();
+      await Promise.race([note.recorded.then(() => state.note === note && saveNote(note)), note.left]);
+      if (state.note !== note) return notSent(dlg.querySelector('.help-err').textContent || (typed().length < 3 ? 'Tell us a little more first.' : 'The voice note was removed. Press Send to send your words without it.'));
+      if (!note.id) return notSent(note.failed);
+    }
+    if (state.pic !== pic) return notSent('Your picture changed while the voice note was saving. Check it, then press Send.'); // only what they had in front of them goes
+    const message = typed();
+    if (message.length < 3 && !note) {
+      err('Tell us a little more first.');
+      form.querySelector('textarea').focus();
+      return;
+    }
+    state.posting = true;
+    drawNote();
+    const r = await api('POST', '/api/help', { kind: new FormData(form).get('kind'), message, voice: note?.id || null, client_id: state.cid, private: priv, ...(pic ? { picture: pic.url } : {}), page: location.href, viewport: `${innerWidth}x${innerHeight}` });
+    if (note) Object.assign(note, { sent: r.id, id: null }); // the saved copy is the report's now
     if (pic) pic.sent = r.id;
     follow(r.id, r);
   } catch (e) {
-    err(navigator.onLine ? e.message : "You're offline. Nothing was lost: press Send again when you're back.");
+    notSent(navigator.onLine ? e.message : "You're offline. Nothing was lost: press Send again when you're back.");
   } finally {
-    btn.disabled = false;
+    state.sending = state.posting = false;
+    btn.disabled = !!(state.pic && !state.pic.url);
+    drawNote();
   }
 }
 
@@ -188,7 +210,7 @@ function render(r) {
   const form = dlg.querySelector('form');
   if (r.status === 'failed') {
     state.cid = uid(); // Send makes a new report of what shows here now. This one stays in the list, with Try again
-    if (!state.voice && !state.rec) dlg.querySelector('.help-voice').hidden = true; // the note that went with it
+    if (state.note?.sent === r.id && r.note_lost) dropNote(); // it can't be typed up, and the error says so. Any other goes again with Send
     form.hidden = false;
     box.hidden = true;
     err(`It wasn't ${priv ? 'sent' : 'posted'}: ${r.error || 'something went wrong'} Your words are still here.`);
@@ -198,6 +220,7 @@ function render(r) {
   form.hidden = true;
   box.hidden = false;
   if (FINAL.has(r.status) && state.pic?.sent === r.id) dropPicture(); // gone with it, and only its own. One that failed keeps its picture showing
+  if (FINAL.has(r.status) && state.note?.sent === r.id) dropNote();
   if (r.status === 'sent') {
     state.cid = uid();
     state.shown = r.id;
@@ -221,7 +244,7 @@ async function loadMine() {
     const list = (reports || []).filter((r) => r.id !== state.following && r.id !== state.shown);
     wrap.hidden = !list.length;
     wrap.querySelector('ul').innerHTML = list
-      .map((r) => priv && r.status === 'sent' ? `<li class="help-qa"><span class="help-t">${esc(r.words || r.title)}</span>${r.picture ? `<a class="help-sent-pic" href="/api/help/${r.id}/picture" target="_blank" rel="noopener">${PIC}Picture you sent</a>` : ''}${r.answer ? `<p class="help-answer"><b>Support${r.answered_at ? `, ${esc(new Date(r.answered_at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}` : ''}</b>${esc(r.answer)}</p>` : '<span class="help-st">Waiting for an answer</span>'}</li>` : `<li>${r.status === 'posted' ? postLink(r) : `<span class="help-st">${r.status === 'failed' ? (priv ? 'Not sent' : 'Not posted') : 'Sending'}</span>`}<span class="help-t">${esc(r.title)}</span>${r.picture ? `<a class="help-sent-pic" href="/api/help/${r.id}/picture" target="_blank" rel="noopener">${PIC}Its picture</a>` : ''}${r.status === 'failed' && r.error ? `<span class="help-st">${esc(r.error)}</span>` : ''}${r.status === 'failed' ? `<button type="button" class="help-linkbtn" data-help-retry="${r.id}">Try again</button>` : ''}</li>`)
+      .map((r) => priv && r.status === 'sent' ? `<li class="help-qa"><span class="help-t">${esc(r.words || r.title)}</span>${r.picture ? `<a class="help-sent-pic" href="/api/help/${r.id}/picture" target="_blank" rel="noopener">${PIC}Picture you sent</a>` : ''}${r.answer ? `<p class="help-answer"><b>Support${r.answered_at ? `, ${esc(new Date(r.answered_at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}` : ''}</b>${esc(r.answer)}</p>` : '<span class="help-st">Waiting for an answer</span>'}</li>` : `<li>${r.status === 'posted' ? postLink(r) : `<span class="help-st">${r.status === 'failed' ? (priv ? 'Not sent' : 'Not posted') : 'Sending'}</span>`}<span class="help-t">${esc(r.title)}</span>${r.picture ? `<a class="help-sent-pic" href="/api/help/${r.id}/picture" target="_blank" rel="noopener">${PIC}Its picture</a>` : ''}${r.status === 'failed' && r.error ? `<span class="help-st">${esc(r.error)}</span>` : ''}${r.status === 'failed' && !(r.note_lost && !r.typed) ? `<button type="button" class="help-linkbtn" data-help-retry="${r.id}">${r.note_lost ? 'Send without the voice note' : 'Try again'}</button>` : ''}</li>`)
       .join('');
     if (priv && list.some((r) => r.answer) && document.querySelector('.help-dot')) api('POST', '/api/help/seen').then(() => document.querySelectorAll('.help-dot').forEach((d) => d.remove())).catch(() => {});
     wrap.querySelectorAll('[data-help-retry]').forEach((b) =>
@@ -312,71 +335,138 @@ function dropPicture() {
 }
 
 // Voice note: recorded here, uploaded like any file, typed up by the install, then written up.
+// state.note is the one note on the form, from the first second of recording until its report has gone or they remove it:
+//   mr (recording), blob + seconds (recorded), saving, id (saved on the server), failed (why it isn't), sent (its report).
 async function startRec() {
+  if (state.asking || state.sending) return;
   if (!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder)) return err("This browser can't record. Use the microphone on your keyboard instead.");
   let stream;
+  state.asking = true;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   } catch (e) {
     return err(e?.name === 'NotFoundError' ? 'No microphone was found.' : 'The microphone is blocked. Allow it for this site in your browser settings, then try again.');
+  } finally {
+    state.asking = false;
   }
+  const off = () => stream.getTracks().forEach((t) => t.stop());
+  if (!dlg.open || state.sending || dlg.querySelector('form').hidden) return off(); // they closed it or sent their words meanwhile
   const types = [['audio/webm;codecs=opus', 'webm'], ['audio/ogg;codecs=opus', 'ogg'], ['audio/mp4', 'm4a']];
   const [mime, ext] = types.find(([m]) => MediaRecorder.isTypeSupported?.(m)) || ['', 'webm'];
   const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
   const chunks = [];
   const began = Date.now();
-  const mic = dlg.querySelector('.help-mic');
-  const line = dlg.querySelector('.help-voice');
+  const note = (state.note = { mr, ext, began });
+  note.left = new Promise((ok) => (note.leave = ok));
   mr.addEventListener('dataavailable', (e) => e.data?.size && chunks.push(e.data));
-  const done = new Promise((ok) => mr.addEventListener('stop', ok, { once: true }));
-  state.rec = { mr, stream, began, done, discard: false, timer: setInterval(() => (line.querySelector('span').textContent = `Recording ${mmss((Date.now() - began) / 1000)}`), 250) };
-  mic.innerHTML = STOP;
-  mic.classList.add('on');
-  mic.setAttribute('aria-label', 'Stop recording');
-  line.hidden = false;
-  line.querySelector('span').textContent = 'Recording 0:00';
-  err('');
-  mr.start(1000);
-  state.rec.saved = done.then(async () => {
-    const r = state.rec;
-    state.rec = null;
-    clearInterval(r.timer);
-    stream.getTracks().forEach((t) => t.stop());
-    mic.innerHTML = MIC;
-    mic.classList.remove('on');
-    mic.setAttribute('aria-label', 'Record a voice note');
-    const seconds = (Date.now() - began) / 1000;
-    if (r.discard) return;
-    if (!chunks.length || seconds < 0.8) {
-      line.hidden = true;
+  note.recorded = new Promise((ok) => mr.addEventListener('stop', ok, { once: true })).then(() => {
+    note.mr = null;
+    clearInterval(timer);
+    off();
+    if (state.note !== note) return;
+    note.seconds = (Date.now() - began) / 1000;
+    if (!chunks.length || note.seconds < 0.8) {
+      dropNote();
       return err('Nothing was recorded. Tap the microphone and speak.');
     }
-    const type = (chunks[0].type || mime || 'audio/webm').split(';')[0];
-    line.querySelector('span').textContent = 'Saving the voice note…';
+    note.blob = new Blob(chunks, { type: (chunks[0].type || mime || 'audio/webm').split(';')[0] });
+    saveNote(note);
+  });
+  const timer = setInterval(drawNote, 250);
+  err('');
+  mr.start(1000);
+  drawNote();
+}
+function stopRec() {
+  if (state.note?.mr && state.note.mr.state !== 'inactive') state.note.mr.stop();
+}
+
+// Saved on the server, ready to go with the report. Asked for twice at once, it is saved once.
+function saveNote(note) {
+  if (note.id) return null;
+  if (note.saving) return note.saving;
+  note.failed = '';
+  note.saving = (async () => {
     try {
-      const res = await fetch(`/ask/upload?name=${encodeURIComponent(`help-voice-note.${ext}`)}&seconds=${seconds.toFixed(1)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': type }, body: new Blob(chunks, { type }) });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error || `Couldn't save it (${res.status}).`);
-      state.voice = { id: j.id, seconds };
-      line.querySelector('span').textContent = `Voice note ${mmss(seconds)}, typed up when you send`;
+      const id = await upload(note);
+      if (state.note !== note) return discard(id); // removed meanwhile: it never comes back
+      note.id = id;
+      state.cid = uid(); // with a note it is another report: never answered with one the server already has
     } catch (e) {
-      line.hidden = true;
-      err(e.message);
+      if (state.note !== note) return;
+      note.failed = `Your voice note couldn't be saved. ${e.message} Nothing has been sent. Press Send to try again, or remove the note.`;
+      err(note.failed);
+    } finally {
+      note.saving = null;
+      drawNote();
     }
+  })();
+  drawNote();
+  return note.saving;
+}
+// Not fetch: only this tells a slow connection, where bytes still move, from a stalled one.
+function upload({ blob, ext, seconds }) {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest();
+    let timer;
+    const moved = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => (no(new Error('The connection stalled.')), x.abort()), STALL_MS);
+    };
+    x.open('PUT', `/ask/upload?name=${encodeURIComponent(`help-voice-note.${ext}`)}&seconds=${seconds.toFixed(1)}`);
+    x.setRequestHeader('content-type', blob.type);
+    x.upload.addEventListener('progress', moved);
+    x.addEventListener('loadend', () => {
+      clearTimeout(timer);
+      let j = {};
+      try {
+        j = JSON.parse(x.responseText);
+      } catch {
+        // not the app's own answer
+      }
+      if (x.status === 200 && j.id) return ok(j.id);
+      no(new Error(j.error || (!x.status ? (navigator.onLine ? 'The connection dropped.' : "You're offline.") : `The server answered ${x.status}.`)));
+    });
+    moved();
+    x.send(blob);
   });
 }
-async function stopRec(discard = false) {
-  if (!state.rec) return;
-  state.rec.discard = discard;
-  const { mr, saved } = state.rec;
-  if (mr.state !== 'inactive') mr.stop();
-  await saved;
+const discard = (id) => void fetch(`/uploads/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
+
+function dropNote() {
+  const note = state.note;
+  if (!note) return;
+  state.note = null;
+  state.cid = uid();
+  if (note.mr && note.mr.state !== 'inactive') note.mr.stop();
+  if (note.id) discard(note.id);
+  note.leave();
+  err('');
+  drawNote();
 }
-function dropVoice() {
-  if (state.voice?.id) fetch(`/uploads/${encodeURIComponent(state.voice.id)}`, { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
-  state.voice = null;
-  const line = dlg?.querySelector('.help-voice');
-  if (line) line.hidden = true;
+function removeNote() {
+  if (state.posting) return; // it is going with the report right now
+  dropNote();
+  dlg.querySelector('.help-mic')?.focus();
+}
+function drawNote() {
+  const { note } = state;
+  const line = dlg.querySelector('.help-voice');
+  const mic = dlg.querySelector('.help-mic');
+  const long = mmss(note?.seconds || 0);
+  const text = !note ? '' : note.mr ? `Recording ${mmss((Date.now() - note.began) / 1000)}` : note.saving ? 'Saving the voice note…' : note.failed ? `Voice note ${long}, not saved yet` : `Voice note ${long}, typed up when you send`;
+  line.hidden = !note;
+  if (line.firstElementChild.textContent !== text) line.firstElementChild.textContent = text;
+  const remove = line.querySelector('[data-voice-remove]');
+  remove.disabled = state.posting;
+  if (!mic || mic.dataset.on === String(!!note?.mr) && mic.hidden === !!(note && !note.mr)) return;
+  const had = document.activeElement === mic;
+  mic.dataset.on = String(!!note?.mr);
+  mic.innerHTML = note?.mr ? STOP : MIC;
+  mic.classList.toggle('on', !!note?.mr);
+  mic.setAttribute('aria-label', note?.mr ? 'Stop recording' : 'Record a voice note');
+  mic.hidden = !!(note && !note.mr); // one note a report: remove it to record another
+  if (had && mic.hidden) remove.focus();
 }
 
 document.addEventListener('click', (e) => {

@@ -2805,6 +2805,7 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .help-box textarea:focus { outline: 2px solid var(--primary-ink); outline-offset: -1px; border-color: transparent; }
 .help-dlg:has(.help-mic) .help-box textarea { padding-right: 50px; }
 .help-mic { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 999px; background: var(--sunken); color: var(--ink-2); cursor: pointer; }
+.help-mic[hidden] { display: none; }
 .help-mic:hover { color: var(--ink); }
 .help-mic.on { background: var(--brand-coral); color: #fff; }
 .help-voice { display: flex; align-items: center; gap: 8px; margin: -4px 0 0; color: var(--ink-2); font-size: 14px; }

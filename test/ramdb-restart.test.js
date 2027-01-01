@@ -12,6 +12,7 @@ import Database from 'better-sqlite3';
 import { openDb } from '../src/db.js';
 import { prepareRamDb } from '../src/ramdb.js';
 import { createWalSync } from '../src/walsync.js';
+import { powerCut } from './powercut.js';
 
 const app = new URL('./fixtures/walsync-restart.js', import.meta.url).pathname;
 const LIMIT = 300_000;
@@ -43,14 +44,7 @@ const SUM = 'SELECT COUNT(*) n, SUM(id) ids, hex(MAX(v)) v FROM r';
 let cuts = 0;
 function afterPowerCut(t, sql = SUM) {
   const copy = path.join(t.dir, `cut-${cuts++}.db`);
-  // One moment: copied again if either file was written meanwhile.
-  const at = () => [t.durable, `${t.durable}-wal`].map((f) => fs.statSync(f, { bigint: true, throwIfNoEntry: false })).map((x) => x && `${x.ino} ${x.size} ${x.mtimeNs}`).join();
-  for (let was = null; was !== at(); ) {
-    was = at();
-    fs.rmSync(`${copy}-wal`, { force: true });
-    if (fs.existsSync(`${t.durable}-wal`)) fs.copyFileSync(`${t.durable}-wal`, `${copy}-wal`);
-    fs.copyFileSync(t.durable, copy);
-  }
+  powerCut(t.durable, copy);
   const d = new Database(copy);
   try {
     assert.equal(d.pragma('integrity_check', { simple: true }), 'ok');
