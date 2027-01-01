@@ -290,3 +290,67 @@ test('on a computer the lines lie over the list of tasks, not over the task or c
   const [l, wide] = [await box('.mi-toasts'), await box('.col-wide')];
   assert.ok(Math.abs(l.x + l.width / 2 - (wide.x + wide.width / 2)) <= 1, JSON.stringify([l, wide]));
 });
+
+// Every button and message drawn where the lines are, the lines themselves apart: there must be none.
+const under = (page) => page.evaluate(() => {
+  const r = document.querySelector('.mi-toasts').getBoundingClientRect();
+  const found = new Set();
+  for (let px = r.left + 4; px < r.right; px += 16) for (let py = r.top + 3; py < r.bottom; py += 8) {
+    const e = document.elementsFromPoint(px, py).find((n) => !n.closest('.mi-toasts'))?.closest('.card, .t-owner, .t-assistant, .decide-box, .qrun, button, a, textarea');
+    if (e) found.add(`${e.tagName}.${e.className}`);
+  }
+  return [...found];
+});
+for (const [where, opts] of [['a computer', { viewport: { width: 1280, height: 800 } }], ['a phone', { viewport: { width: 412, height: 800 }, isMobile: true, hasTouch: true }]]) {
+  test(`on ${where} the lines never lie on a card: at the end of the list its last buttons stay above them`, { timeout: 120_000 }, async (t) => {
+    const x = await start(t, opts);
+    const end = () => x.page.evaluate(() => [document.scrollingElement, document.querySelector('.col-list')].forEach((e) => (e.scrollTop = e.scrollHeight)));
+    const last = () => x.page.locator('form.approve button:visible').last().boundingBox();
+    const top = async () => (await x.page.locator('.mi-toasts').boundingBox()).y;
+    await x.page.setViewportSize({ width: opts.viewport.width, height: 460 }); // short, so the list scrolls
+    await end();
+    await x.approve(0);
+    // The list was at its end and still is, with nobody scrolling it.
+    await until(async () => (await last()).y + (await last()).height <= (await top()));
+    assert.deepEqual(await under(x.page), []);
+    await x.approve(1);
+    await until(async () => (await last()).y + (await last()).height <= (await top()));
+    assert.deepEqual(await under(x.page), []);
+    // Halfway up, a card is cut off above them, as it is above the Ask box.
+    await x.page.evaluate(() => [document.scrollingElement, document.querySelector('.col-list')].forEach((e) => (e.scrollTop = Math.round(e.scrollHeight / 4))));
+    assert.deepEqual(await under(x.page), []);
+    // Gone, and so is the room.
+    for (const i of [0, 1]) {
+      await x.still(i);
+      await x.undo(i).click();
+    }
+    await x.page.locator('.mi-toasts').waitFor({ state: 'detached', timeout: 20_000 });
+    assert.deepEqual(await x.page.evaluate(() => [document.documentElement.dataset.lines ?? '', document.documentElement.style.getPropertyValue('--lines-h'), getComputedStyle(document.querySelector('.ask')).marginTop]), ['', '', '0px']);
+  });
+}
+
+test('on a task on a phone the lines have their own room, and the message box stays on the screen with the keyboard up', { timeout: 120_000 }, async (t) => {
+  const x = await start(t, { viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true });
+  await x.approve(0);
+  await x.approve(1);
+  await x.page.goto(`${x.base}/t/${x.refs[2]}`);
+  await pageReady(x.page);
+  for (const height of [860, 420]) {
+    await x.page.setViewportSize({ width: 412, height });
+    await x.page.waitForTimeout(400);
+    assert.deepEqual(await under(x.page), [], `at ${height}`);
+    const box = await x.page.locator('form.composer').boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= height, `at ${height}: ${JSON.stringify(box)}`);
+  }
+});
+
+test('on a page with no message box the lines stand on a clear strip, and the page can be scrolled past them', { timeout: 120_000 }, async (t) => {
+  const x = await start(t, { viewport: { width: 412, height: 700 }, isMobile: true, hasTouch: true });
+  await x.approve(0);
+  await x.page.goto(`${x.base}/settings`);
+  await x.page.locator('.mi-toasts').waitFor();
+  await x.page.evaluate(() => (document.scrollingElement.scrollTop = 1e6));
+  await x.page.waitForTimeout(300);
+  assert.deepEqual(await under(x.page), []);
+  assert.equal(await x.page.evaluate(() => getComputedStyle(document.body, '::after').position), 'fixed');
+});
