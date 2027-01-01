@@ -980,7 +980,7 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
       ? `<span class="row-line snoozed paused">${esc(pauseLabel(t))}: ${esc(plainText(t.summary || t.needs || (t.paused_until ? 'It carries on by itself then' : 'Nothing will start until you resume it')))}</span>`
     : isSnoozed(t)
       ? `<span class="row-line snoozed">${esc(snoozeLabel(t.snoozed_until))}: ${esc(plainText(t.status === 'needs_you' ? t.needs || t.summary : t.summary || 'Ready for your review'))}</span>`
-    : t.status === 'needs_you' && t.needs
+    : t.status === 'needs_you' && t.needs && !t.at_work
       ? `<span class="row-line needs">${esc(qPrefix(t))}${esc(plainText(t.needs))}</span>`
       : doneExceptLine(t)
         ? `<span class="row-line">${esc(doneExceptLine(t))}</span>`
@@ -992,7 +992,7 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
   const est = place || t.global_held_since ? null : estimate(t);
   const prog = est ? progressRow(est, progressWhy(est)) : '';
   const a = `<a class="row${selected === t.ref ? ' sel' : ''}${now && !place ? ' is-live' : ''}${place ? ' is-queued' : ''}${unseen(t) ? ' unseen' : ''}" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
-  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${why}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked ? `<span class="pill s-waiting"><i></i>Picks up ${t.parked.next ? esc(shortDay(t.parked.next)) : 'by itself'}</span>` : pill(t.status)}`) : meta(t, q, prog)}</span>
+  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${why}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked ? `<span class="pill s-waiting"><i></i>Picks up ${t.parked.next ? esc(shortDay(t.parked.next)) : 'by itself'}</span>` : pill(t.at_work ? 'working' : t.status)}`) : meta(t, q, prog)}</span>
   ${pos || (now && !pillShown ? '<span class="live-dot" title="Working now"></span>' : '')}
 </a>`;
   return place ? `<div class="lrow">${a}<div class="line-ctl">${lineGo(`/t/${t.ref}/run-now`)}${lineMove(t.ref, place)}</div></div>` : a;
@@ -1617,6 +1617,9 @@ const drawerBar = (label, icon, sub = '') =>
 // Words from the Ask box reached the task while this card was up: the card stays, but folded on a phone
 // and beside the conversation on a computer, so the reply can be read.
 const asideMark = (t) => (t.aside_at && t.aside_at >= (t.needs_at || 0) ? ' data-aside' : '');
+// Something newer is being worked on, so this card is out of Needs you until that ends (db.js atWork).
+const AT_WORK = () => `${names.assistant} is on something new here`;
+const atWorkLine = (t) => (t.at_work ? `<p class="at-work-l"><i class="spin" aria-hidden="true"></i><span>${esc(AT_WORK())}. This comes back to you after, if it still needs you. You can also answer it now.</span></p>` : '');
 export const hasDrawer = (t) => t.status === 'review' || isDecision(t);
 // Nothing said on the task yet: the card has no conversation to make room for, so it takes that space itself,
 // whole, with the message box under it. No drawer, or closing it would leave a one-line bar over an empty
@@ -1663,7 +1666,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
     }</nav>
     ${member ? '' : `<button type="button" class="call-btn${callsOn() ? '' : ' call-off'}" ${callAttrs()} data-who="${esc(names.assistant)}" aria-label="Call ${esc(names.assistant)}${callsOn() ? '' : ' (not set up yet)'}">${I.phone}<span>Call</span></button>`}${hasFiles ? `<a class="files-link" href="/t/${esc(t.ref)}/files" aria-label="Files">${I.files}<span>Files</span></a>` : ''}${usagePop(usage, { pushRight: false })}${mine ? moreButton(`task:${t.ref}`, 'this task', 'big') : ''}
   </div>
-  <div class="title-row"><h1 title="${esc(t.title)}"${mine ? ` data-title="task:${esc(t.ref)}"` : ''}>${esc(t.title)}</h1>${t.status === 'working' || t.status === 'review' ? '' : pill(t.status)}</div>
+  <div class="title-row"><h1 title="${esc(t.title)}"${mine ? ` data-title="task:${esc(t.ref)}"` : ''}>${esc(t.title)}</h1>${t.at_work ? pill('working') : t.status === 'working' || t.status === 'review' ? '' : pill(t.status)}</div>
   ${peopleRow(t, people)}
   ${personMove(t, people)}
   ${progressPane(t)}
@@ -1676,11 +1679,11 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${
     t.status === 'review'
       ? // Ready for review: the summary, what it was for and the result (first lines; Show all), then Approve / Not done.
-        `<div class="decide-box k-review" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar('Ready for your review', I.done, plainText(t.summary || ''))}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${withMore(reviewForm(t))}${snoozeForm(t)}</div>`
+        `<div class="decide-box k-review${t.at_work ? ' at-work' : ''}" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(t.at_work ? AT_WORK() : 'Ready for your review', I.done, plainText(t.summary || ''))}${atWorkLine(t)}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${withMore(reviewForm(t))}${snoozeForm(t)}</div>`
       : isDecision(t)
       ? // A decision: what's needed, the summary, the context (long context shows its first lines), then the answers.
-        `<div class="decide-box k-needs_you" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(plainText(t.needs || ''), I.alert, qMode(t) ? 'Questions for you' : '')}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${markHidden(richText(t.needs, resolve))}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${withMore(answerForm(t, options))}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
-      : `${t.status === 'needs_you' && options.length ? '<div class="decide-box k-needs_you">' : ''}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
+        `<div class="decide-box k-needs_you${t.at_work ? ' at-work' : ''}" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(t.at_work ? AT_WORK() : plainText(t.needs || ''), I.alert, t.at_work ? plainText(t.needs || '') : qMode(t) ? 'Questions for you' : '')}${atWorkLine(t)}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${markHidden(richText(t.needs, resolve))}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${withMore(answerForm(t, options))}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
+      : `${t.status === 'needs_you' && options.length ? `<div class="decide-box k-needs_you${t.at_work ? ' at-work' : ''}">${atWorkLine(t)}` : ''}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
   ${t.status === 'needs_you' && options.length ? `${dFiles}${withMore(answerForm(t, options))}${snoozeForm(t)}</div>` : ''}${noteCard(t, shown, resolve)}`
   }${t.status === 'needs_you' && !isDecision(t) && !options.length ? snoozeForm(t) : ''}
   ${liveBrowser(t)}
@@ -3494,7 +3497,7 @@ export function projectColumn({ p, open = [], done = [], routines = [], processe
       : p.status === 'finished'
         ? `<form class="proj-fin" method="post" action="/projects/${esc(p.slug)}/reopen"><span>${I.done}Finished${p.finished_at ? ` ${esc(stamp(p.finished_at, { nowMs }))}` : ''}</span><button class="btn secondary">Reopen</button></form>`
         : '';
-  const needs = open.filter((t) => ['needs_you', 'review'].includes(t.status));
+  const needs = open.filter((t) => ['needs_you', 'review'].includes(t.status) && !t.at_work);
   // Tasks waiting in line for a run slot go below the rest, in the order they will start.
   // A Done task waiting in line goes there too, so no place in it goes unshown.
   const queued = [...open.filter((t) => !needs.includes(t) && placeOf(t)), ...lineTasks.filter((t) => placeOf(t) && !open.some((o) => o.id === t.id))].sort((a, b) => placeOf(a).position - placeOf(b).position);

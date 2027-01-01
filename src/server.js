@@ -16,7 +16,7 @@ import { execSync } from 'node:child_process';
 import { startSpawner } from './spawner.js';
 import zlib from 'node:zlib';
 import { ensureRunCode, errorHref, fillLinkCodes, isLinkCode, routineHref, runGroupHref, runGroupKey, runPathFor, sidOfRunCode } from './links.js';
-import { brandTag, brandTags, byListed, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setDefaultBrand, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
+import { atWork, brandTag, brandTags, byListed, countsForMe, tagsInUse, cleanTagName, deletedTask, ensureTag, tagSet, findBrand, findTag, getMeta, getTask, getTaskById, getTasksByIds, projectTaskIds, setDefaultBrand, setMeta, taskTitleByRef, importSeed, listTasks, markDoneRead, needsCounts, noAccessTimes, openDb, unreadDoneCount, openTagCounts, statusCounts, parseTags, tagList, taskOptions, TYPE_TAGS_SQL, withAllTags } from './db.js';
 import { createAsk } from './ask.js';
 import { createLater } from './later.js';
 import { answerSender, createHeldYes } from './heldyes.js';
@@ -1326,7 +1326,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   }
   const scheduledTaskIds = () => new Set([...db.prepare("SELECT DISTINCT task_id FROM workers WHERE kind = 'cron_job' AND status IN ('scheduled', 'running')").all().map((r) => r.task_id), ...taskIdsWithJobs(db)]);
   // A member has no Upcoming tab, so nothing of theirs leaves Working for it.
-  const parkedNow = (t, going, scheduled, placeOf) => (member() || t.global_held_since || going.has(t.id) || !scheduled.has(t.id) || placeOf(t) ? null : parkedOn(db, t.id));
+  const parkedNow = (t, going, scheduled, placeOf) => (member() || t.at_work || t.global_held_since || going.has(t.id) || !scheduled.has(t.id) || placeOf(t) ? null : parkedOn(db, t.id));
   // What the Tasks tabs list, counted (views.js inboxHtml), for all work or one workspace: the Overview's
   // Working figure and the number on a workspace's Tasks tab are these, so they agree with the lists.
   // A task parked on its own scheduled job is under Upcoming and one the owner paused is not waiting.
@@ -1867,7 +1867,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       .filter((t) => !t.task_type_id || (!seenRoutine.has(t.task_type_id) && seenRoutine.add(t.task_type_id))).slice(0, 5).map((t) => t.id));
     const all = getTasksByIds(db, heads.filter((t) => t.status !== 'done' || newest.has(t.id) || lineIds.includes(t.id)).map((t) => t.id));
     const rank = { needs_you: 0, review: 1, working: 2, waiting: 3 };
-    const open = all.filter((t) => t.status in rank).sort((a, b) => rank[a.status] - rank[b.status] || byListed(a, b));
+    const rankOf = (t) => (t.at_work ? rank.working : rank[t.status]);
+    const open = all.filter((t) => t.status in rank).sort((a, b) => rankOf(a) - rankOf(b) || byListed(a, b));
     const done = all.filter((t) => newest.has(t.id)).sort(byListed);
     const routines = typesWithLast('WHERE ypj.project_id = ? AND tt.enabled = 1 AND COALESCE(tt.last_status, \'\') != \'removed\'', row.id)
       .sort((a, b) => (Date.parse(a.next_run_at || '') || Infinity) - (Date.parse(b.next_run_at || '') || Infinity));
@@ -2432,6 +2433,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     }
     task.skillDrafts = skillFiles?.toCheck(viewer(), task.id) || [];
     task.repeats_html = repeatsHtml(task);
+    task.at_work = atWork(db).has(task.id);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label, why: k.why, steps: JSON.parse(k.steps || '[]') }));
     for (const html of v.stepCards(task)) kept.push({ ts: Date.now() + 1000, html });
     const view = { task, reading, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, calm, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };

@@ -696,6 +696,10 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 /* Task page: the question (or review) and its answer buttons sit together in one tinted box. */
 .decide-box { margin: 8px 0 0; padding: 10px 12px 12px; border: 1px solid var(--amber-line); border-radius: var(--r-sm); background: var(--act-amber); }
 .decide-box.k-review { border-color: var(--cyan-line); background: var(--act-cyan); }
+/* Newer work is going on: the card is not what needs the owner now, so it drops its colour. */
+.decide-box.at-work { --amber-ink: var(--ink-2); --amber-line: var(--line); --cyan-line: var(--line); --act-amber: var(--sunken); --act-cyan: var(--sunken); border-color: var(--line); }
+.at-work-l { display: flex; gap: 8px; margin: 0 0 10px; color: var(--ink-2); font-size: 14px; }
+.at-work-l .spin { flex: none; margin-top: 4px; }
 .decide-box > .know { margin: 0; padding: 0; border: 0; background: none; }
 .decide-box > .know > summary { padding: 0 0 2px; }
 .decide-box > .know .know-full { padding-left: 0; padding-right: 0; }

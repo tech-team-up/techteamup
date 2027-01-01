@@ -10,7 +10,7 @@
 // (the Group's would be the whole inbox again). Routine runs show only while they need the owner (a
 // run that failed asks them), never as finished lines, so a chat stays quiet about routine work.
 import { names } from './names.js';
-import { listedAt, listTasks } from './db.js';
+import { atWorkSql, listedAt, listTasks } from './db.js';
 import { notTest } from './testview.js';
 import { workspaceById, workspaceIdOfChat, workspaces } from './dashboard.js';
 import { processIdOfChat } from './processes.js';
@@ -103,8 +103,9 @@ function newestBack(db, since) {
 // many of its tasks need the owner (questions and work to review, as in Tasks) and whether anything
 // came back since its chat was last opened. A workspace lists the projects whose chat has been
 // used and any with something needing the owner; every other project's chat opens from its page.
-const OPEN_NEEDS = `t.status IN ('needs_you', 'review') AND COALESCE(t.snoozed_until, 0) <= ? AND COALESCE(t.paused_at, 0) = 0`;
+const openNeeds = (db) => `t.status IN ('needs_you', 'review') AND COALESCE(t.snoozed_until, 0) <= ? AND COALESCE(t.paused_at, 0) = 0 AND NOT ${atWorkSql(db)}`;
 export function chatsList(db, nowMs = Date.now()) {
+  const OPEN_NEEDS = openNeeds(db);
   const byProject = new Map(db.prepare(`SELECT tp.project_id id, COUNT(*) n FROM tasks t JOIN task_projects tp ON tp.task_id = t.id WHERE ${OPEN_NEEDS} AND ${notTest()} GROUP BY tp.project_id`).all(nowMs).map((r) => [r.id, r.n]));
   const byBrand = new Map(db.prepare(`SELECT g.brand_id id, COUNT(DISTINCT t.id) n FROM tasks t JOIN task_tags x ON x.task_id = t.id JOIN tags g ON g.id = x.tag_id AND g.kind = 'brand' WHERE ${OPEN_NEEDS} AND ${notTest()} GROUP BY g.brand_id`).all(nowMs).map((r) => [r.id, r.n]));
   const total = db.prepare(`SELECT COUNT(*) n FROM tasks t WHERE ${OPEN_NEEDS} AND ${notTest()}`).get(nowMs).n;

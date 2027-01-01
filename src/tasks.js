@@ -9,7 +9,7 @@ import { HOLD_VIA, endHold, heldStep, holdExempt, holdInstructions, holdUntil, m
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleepFor } from 'node:timers/promises';
 import { APP_AUTHOR, isSessionGone, isUnreachable } from './agents/shared.js';
-import { addTags, brandTag, cleanTagName, defaultBrand, findBrand, findTag, genericName, getMeta, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, setMeta, STATUS_LABELS, taskOptions } from './db.js';
+import { addTags, brandTag, cleanTagName, defaultBrand, findBrand, findTag, genericName, getMeta, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, setMeta, STATUS_LABELS, taskOptions, watchLine } from './db.js';
 import { isSnoozed, snoozeEnd, SNOOZABLE } from './snooze.js';
 import { wordsOnWay } from './voicesend.js';
 import { HOLD_KEEP, HOLD_OPTIONS, asksToPause, holdAsked, holdCheckAt, isPaused, parseUntil, pauseLabel, pauseNote, ukWhen } from './pause.js';
@@ -655,6 +655,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
   }
   const slots = slotsOn ? createSlots({ db, holders, helpers: runningHelpers, helperTasks, holding, cooling: (id) => claude.cooling() && !exempt(id), usage: () => { try { return usage(); } catch { return null; } }, onChange: (id) => (isRoutineKey(id) ? hub.emit('any', { type: 'slots' }) : emit(id, { type: 'task' })), log }) : null;
   if (slots) db.prepare('UPDATE tasks SET slot_wait_since = NULL WHERE slot_wait_since IS NOT NULL').run();
+  if (slots) watchLine(db, () => new Set(slots.queue().filter((w) => w.held && !w.routine).map((w) => w.taskId)));
   // The answers still waiting on a voice note, for voiceSweep at start: an index of just those, not
   // every answer ever given (megabytes of them). The query repeats the index's condition word for word
   // (the marker has no LIKE wildcards or quotes in it).
@@ -844,6 +845,14 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
     return `Work you started on ${task.ref} has ended since your last ${whole ? 'finished ' : ''}turn began: ${list.map((w) => `${endedLine(task, w)} at ${ukWhen(w.ended_at)}`).join('; ')}. This needs doing, not only knowing: no other turn will be started for ${it}. Unless you have already dealt with ${it}, read what ${one ? 'it' : 'they'} produced in this turn, as well as doing what the message above asks, and carry on with the task from there. Never say ${one ? 'it is' : 'they are'} still going.`;
   }
 
+  // A turn that starts beside a question still up: the task shows as Working until it ends (db.js atWork), so
+  // an agent with a long job ahead of it puts a question that still stands back in front of the owner first.
+  function cardNote(task, kind) {
+    const t = getTaskById(db, task.id);
+    if (kind === 'pause' || t?.status !== 'needs_you' || openSet(db, t.id)) return '';
+    return `${t.ref} still has a question open for ${names.owner} ("${t.needs}"). While this turn goes on the task shows as Working, and the question comes back to them when it ends. If this turn will take more than a few minutes and the question still stands whatever it finds, put it back in front of them now: task_update(ref "${t.ref}", status "needs_you") with nothing else, which keeps the card as it is and alerts nobody.`;
+  }
+
   // The app's own turn for a task while it waits for Hermes: the owner's message (it goes instead,
   // with what helpers left in the session and the endings in its note, endedNote) or a pause ends that wait.
   const waitingTurns = new Map();
@@ -1019,7 +1028,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
         // The model is part of the request: a start sent again under the same key names the same one.
         const strong = again ? !!again.strong : onStrongModel(db, getTaskById(db, task.id));
         ranStrong = strong;
-        const note = again ? again.note || '' : noteText([forWhom, extra, strong && nowTask.strong_miss ? missedNote(nowTask.strong_miss) : '', endedNote(nowTask, kind, words), turn.note]);
+        const note = again ? again.note || '' : noteText([forWhom, extra, strong && nowTask.strong_miss ? missedNote(nowTask.strong_miss) : '', endedNote(nowTask, kind, words), cardNote(nowTask, kind), turn.note]);
         const writer = again ? again.author ?? null : (member && !appWritten(kind) && author !== APP_AUTHOR && memoryPlace(db, member.id, task.id)) || author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
         if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(strong ? { strong } : {}), ...(runKey ? {} : { instructions, note }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
         noteWriter(sessionId, writer);
@@ -3070,6 +3079,8 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       const askedAt = next === 'needs_you' ? (task.status !== next || fields.needs !== task.needs ? now() : task.needs_at || task.updated_at)
         : next === 'review' ? (task.status !== next ? now() : task.needs_at || task.updated_at) : null;
       db.prepare('UPDATE tasks SET check_at = ?, needs_at = ? WHERE id = ?').run(checkAt, askedAt, task.id);
+      // The agent says the card that is up still stands: it stays with the owner while this turn goes on.
+      if (!system && status != null && next === task.status && (next === 'needs_you' || next === 'review')) db.prepare('UPDATE tasks SET card_ok_at = ? WHERE id = ?').run(now(), task.id);
       // Waiting's own fields. Leaving Waiting ends the Done except line; who it waited on, since when
       // and its give-up date stay (they only count while Waiting), so the same wait resuming keeps its
       // real start and, while still ahead, its give-up date.
