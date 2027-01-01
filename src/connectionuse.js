@@ -85,8 +85,8 @@ export function choicesFor(db, keys) {
   const list = [];
   for (const a of agents) {
     const mine = placesOf(db, a, people);
-    if (isHeld(db, a)) list.push(...mine.map((w) => ({ value: `w${w.id}`, label: w.name, key: w.key, people: w.people, ownersOnly: w.ownersOnly })));
-    else if (mine.length) list.push({ value: `a${a.id}`, label: words(mine.map((w) => w.name)), people: [...new Map(mine.flatMap((w) => w.people).map((p) => [p.id, p])).values()], together: mine.length > 1 });
+    if (isHeld(db, a)) list.push(...mine.map((w) => ({ value: `w${w.id}`, agent: keyOf(a), label: w.name, key: w.key, people: w.people, ownersOnly: w.ownersOnly, staff: w.ownersOnly ? [] : w.people.filter((p) => !isOwner(db, p.id)) })));
+    else if (mine.length) list.push({ value: `a${a.id}`, label: words(mine.map((w) => w.name)), people: [...new Map(mine.flatMap((w) => w.people).map((p) => [p.id, p])).values()], staff: [...new Map(mine.flatMap((w) => w.people).filter((p) => !isOwner(db, p.id)).map((p) => [p.id, p])).values()], together: mine.length > 1 });
   }
   const order = new Map(live(db).map((t, i) => [`w${t.brand_id}`, i]));
   list.sort((x, y) => !!x.ownersOnly - !!y.ownersOnly || (order.get(x.value) ?? 99) - (order.get(y.value) ?? 99));
@@ -94,6 +94,14 @@ export function choicesFor(db, keys) {
   const held = agents.filter((a) => isHeld(db, a)).sort((x, y) => isMainAgent(y) - isMainAgent(x))[0];
   if (held && !list.some((c) => c.ownersOnly)) list.push({ value: 'owners', agent: keyOf(held), label: 'Company owners only', note: 'In work nobody else can see', people: people.filter((p) => isOwner(db, p.id)).map(named) });
   return list;
+}
+
+// What is ticked before an owner has chosen: only work that owners alone can read, wherever it was asked for. A
+// workspace is theirs to add, having read what its people could then ask about. Nothing where there is no such work.
+export function startsAs(db, keys, home = null) {
+  const own = choicesFor(db, keys).filter((c) => c.ownersOnly || c.value === 'owners');
+  const first = own.find((c) => c.value === `w${home}`) || own[0];
+  return own.filter((c) => c.agent === first.agent).map((c) => c.value);
 }
 
 // What is ticked now: the values above. Work that only owners see is always theirs on an assistant that has it.

@@ -17,17 +17,19 @@ import { rateLimit } from 'express-rate-limit';
 import { spawn } from './spawner.js';
 import { PERSON_KEY, agentArgs } from './agentcommand.js';
 import { askPage, cardDone, connectPage, donePage, fillsPage } from './connectionviews.js';
-import { browsersFor, choicesFor, chosenNow, keepUse, planFor, whoUses } from './connectionuse.js';
+import { browsersFor, choicesFor, chosenNow, keepUse, planFor, startsAs, whoUses } from './connectionuse.js';
 import { listPeople, person } from './people.js';
 
 const list = (s) => [...new Set(String(s || '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
 const SLACK_APP = { display_information: { name: 'TechTeamUp' }, features: { bot_user: { display_name: 'TechTeamUp', always_online: false } }, oauth_config: { scopes: { bot: ['channels:history', 'groups:history', 'channels:read', 'groups:read', 'files:read', 'users:read'] } }, settings: { org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false } };
 // steps: what to do in the system, in order, each with the button that opens it (go), what to copy into it (copy)
 // and the boxes for what it gives you (f). A box: its name, its label, what helps to fill it in; many: several, with
-// spaces, commas or lines between them. The steps are the vendor's own, checked against its guide on 31 Dec 2026.
+// spaces, commas or lines between them. shows: what anybody given it could ask about, said beside each workspace ("Kate
+// could then ask about ..."). site: its website, and what a login there shows when that isn't the same. The steps are the vendor's own, checked against its guide on 31 Dec 2026.
 export const SYSTEMS = {
   linnworks: {
     name: 'Linnworks', looks: 'Orders, stock, purchase orders, suppliers and sales.', who: 'The Linnworks account owner',
+    shows: 'every order with its customer, your sales totals, and what you pay suppliers', site: { at: /(^|\.)linnworks\.(net|com)$/ },
     steps: [
       { t: 'Sign in with the account owner’s email.', go: ['Open Linnworks', 'https://developer.linnworks.com'] },
       { t: 'Make a new application. Call it TechTeamUp, choose System Integration as its type, and save it.' },
@@ -41,6 +43,7 @@ export const SYSTEMS = {
   },
   xero: {
     name: 'Xero', looks: 'Invoices, bills, payments, contacts, profit and loss and the balance sheet.', who: 'The person who owns your Xero subscription',
+    shows: 'your profit, bank balances, total wages, and every invoice, bill and payment', site: { at: /(^|\.)xero\.com$/ },
     steps: [
       { t: 'Sign in with the login that owns your company’s Xero.', go: ['Open Xero', 'https://developer.xero.com/app/manage'] },
       { t: 'Make a new app. Choose Just my organisation, then Workflow automation, data syncs or AI tools.' },
@@ -53,6 +56,7 @@ export const SYSTEMS = {
   },
   outlook: {
     name: 'Outlook', looks: 'Email in the mailboxes you name. It leaves out most sign-in codes and password emails, though it can’t know them all.', who: 'Whoever looks after your Microsoft 365',
+    shows: 'every email in those mailboxes, apart from the ones it leaves out', site: { at: /(^|\.)(outlook\.com|office\.com|office365\.com|live\.com|microsoftonline\.com|microsoft365\.com|cloud\.microsoft)$/, shows: 'every email and file your login can open' },
     steps: [
       { t: 'Save this certificate as a file ending in .cer.', cert: true },
       { t: 'Make an app registration. Add the certificate to it, and give it no permissions there.', go: ['Open Microsoft Entra', 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade'] },
@@ -65,6 +69,7 @@ export const SYSTEMS = {
   },
   slack: {
     name: 'Slack', looks: 'Messages and file names in the channels you choose.', who: 'An owner of your Slack workspace',
+    shows: 'every message in those channels, private ones included', site: { at: /(^|\.)slack\.com$/, shows: 'every message your login can open' },
     steps: [
       { t: 'Slack opens with the app filled in. Pick your workspace and press Create.', go: ['Make the app in Slack', `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(SLACK_APP))}`] },
       { t: 'Press Install to Workspace. Then copy the Bot User OAuth Token from the OAuth & Permissions page.', f: [{ f: 'token', label: 'Bot token', secret: true, hint: 'It starts xoxb-.' }] },
@@ -84,6 +89,8 @@ export const SYSTEMS = {
     ],
   },
 };
+// One of these by what it's called or the site it is at.
+export const systemAt = (name, host = '') => Object.keys(SYSTEMS).find((k) => SYSTEMS[k].site && (SYSTEMS[k].name.toLowerCase() === String(name || '').trim().toLowerCase() || SYSTEMS[k].site.at.test(host))) || null;
 export const fieldsOf = (s) => s.steps.flatMap((x) => x.f || []);
 
 const TIMEOUT_MS = 180_000;
@@ -234,7 +241,7 @@ export function systemsRoutes(app, { db, systems, owner, isOwnerNow, refuse, sec
     }
     const on = has?.on[svc] || [];
     if (SYSTEMS[svc].fills) return show(res.status(status).set('Cache-Control', 'no-store'), fillsPage({ svc, s: SYSTEMS[svc], known: !!has, signers: signers(), browsers: browsersFor(db, systems.agents).map((b) => ({ ...b, on: on.includes(b.value), said: saidOf(db, `${svc}:${b.value}`), itself: sites ? sites.signsItself(b.value) : false })), body, error }));
-    show(res.status(status).set('Cache-Control', 'no-store'), connectPage({ svc, s: SYSTEMS[svc], known: !!has, on: on.length > 0, said: saidOf(db, svc), uses: whoUses(db, svc, on), choices: choicesFor(db, systems.agents), chosen: body ? choiceOf(body) : cardOf(req, svc)?.place.length ? cardOf(req, svc).place : chosenNow(db, svc, on), card: cardOf(req, svc), body, error, certificate, people: others(req), asked: asksOpen(db).filter((a) => a.svc === svc).map((a) => ({ id: a.id, name: nameOf(a.to_user) })) }));
+    show(res.status(status).set('Cache-Control', 'no-store'), connectPage({ svc, s: SYSTEMS[svc], known: !!has, on: on.length > 0, said: saidOf(db, svc), uses: whoUses(db, svc, on), choices: choicesFor(db, systems.agents), chosen: body ? choiceOf(body) : !on.length ? startsAs(db, systems.agents) : cardOf(req, svc)?.kind === 'who' && cardOf(req, svc).place.length ? cardOf(req, svc).place : chosenNow(db, svc, on), card: cardOf(req, svc), body, error, certificate, people: others(req), asked: asksOpen(db).filter((a) => a.svc === svc).map((a) => ({ id: a.id, name: nameOf(a.to_user) })) }));
   }
 
   // The login goes to each assistant in the plan, and is taken from any that isn't in it. Connected afresh, it is held

@@ -2,7 +2,7 @@
 // connection_request); the card takes the person through it a step at a time, and an owner's press is what connects,
 // changes or disconnects (clientsystems.js, the same routes as Admin settings). Nothing typed on it reaches the
 // assistant: it's told which step they are on, and what came of it.
-import { browsersFor, choicesFor, chosenNow, otherConnections, whoFills, whoUses, words } from './connectionuse.js';
+import { browsersFor, choicesFor, chosenNow, otherConnections, startsAs, whoFills, whoUses, words } from './connectionuse.js';
 import { asksOpen, saidOf, SYSTEMS } from './clientsystems.js';
 import { isOwner, ownersOnly, teamsOn } from './teams.js';
 import { listPeople, person } from './people.js';
@@ -91,10 +91,12 @@ export function createConnectCards({ db, systems, owners, signers = () => [], no
     if (!theirs && kind !== 'connect') throw bad('Only a company owner can change that. Nothing was asked.');
     if (!has.offered.includes(svc)) throw bad(`${SYSTEMS[svc].name} isn’t switched on here. Nothing was asked.`);
     if (browser && kind === 'who') throw bad(`${SYSTEMS[svc].name} is for everyone whose work this assistant does. Nothing was asked.`);
+    // Workspaces the assistant names count only when changing who can use one is what was asked for. A new connection
+    // starts with company owners, and a new login changes nobody: either way the owner is the one who adds people.
+    const named = kind === 'who' && who?.length ? places(who) : [];
     if (kind === 'connect' && on) kind = browser ? 'login' : 'who';
     if (kind !== 'connect' && !on) throw bad(`${SYSTEMS[svc].name} isn’t connected. Nothing was asked.`);
-    const home = `w${task.brand_id}`;
-    const place = browser ? [browser.value] : who?.length ? places(who) : kind === 'connect' && choicesFor(db, systems.agents).some((c) => c.value === home) ? [home] : [];
+    const place = browser ? [browser.value] : named;
     const again = openOn(task.id).find((c) => c.svc === svc && c.kind === kind);
     if (again && (!place.length || JSON.stringify(again.place) === JSON.stringify(place))) return again;
     return db.transaction(() => {
@@ -153,7 +155,7 @@ export function createConnectCards({ db, systems, owners, signers = () => [], no
     if (!passed) return { ...base, as: 'step', hasStep };
     if (base.s.fills) return { ...base, as: 'owner', browser: c.place[0], asker: null, askedOf: null, uses: whoFills(db, [c.place[0]]), signers: signers() };
     const asker = c.by && !owners().some((p) => p.id === c.by) ? person(db, c.by) : null;
-    return { ...base, as: 'owner', asker: asker ? { id: asker.id, name: asker.label } : null, askedOf: asked ? person(db, asked.to_user)?.label : null, choices: choicesFor(db, systems.agents), chosen: c.place.length ? c.place : c.kind === 'connect' ? [] : chosenNow(db, c.svc, c.on), uses: whoUses(db, c.svc, c.on), people: listPeople(db).filter((p) => p.id !== user.id && p.role !== 'system').map((p) => ({ id: p.id, name: p.label })) };
+    return { ...base, as: 'owner', asker: asker ? { id: asker.id, name: asker.label } : null, askedOf: asked ? person(db, asked.to_user)?.label : null, choices: choicesFor(db, systems.agents), chosen: c.kind === 'connect' ? startsAs(db, systems.agents, getTaskById(db, c.taskId)?.brand_id) : c.kind === 'who' && c.place.length ? c.place : chosenNow(db, c.svc, c.on), uses: whoUses(db, c.svc, c.on), people: listPeople(db).filter((p) => p.id !== user.id && p.role !== 'system').map((p) => ({ id: p.id, name: p.label })) };
   }
   return { owners, finish, untold, told, ask, get, openOn, openAll, stop, step, list, forAgent, shown, title: cardTitle };
 }
