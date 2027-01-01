@@ -75,3 +75,12 @@ test('a voice note is placed by its words, and one that couldn’t be typed up i
   await c.ask.begin('', { userId: 1, files: ['heard'] }); assert.deepEqual(last(c), { team: c.work, own: false });
   await c.ask.begin('', { userId: c.sam, files: ['lost'] }); assert.deepEqual(last(c), { team: c.work, own: true });
 });
+
+test('it switches on when every agent answers through its add-on, and says which one doesn’t', async (t) => {
+  const c = await company(t, { on: false }); let ready = new Error('404');
+  const agent = { ...c.adapter, plain: async () => { if (ready instanceof Error) throw ready; return ready; } };
+  const k = startKnows({ db: c.db, tasks: { knowsBy() {} }, adapter: { ...agent, forAgent: () => agent }, log: quiet });
+  await assert.rejects(k.setOn(1, true), /didn’t answer, or its TechTeamUp add-on/); assert.equal(k.on(), false);
+  ready = { text: 'OK', in: 45, out: 4 }; await k.setOn(1, true); assert.equal(k.on(), true); // as the real add-on answers
+  await k.setOn(1, false); delete agent.plain; await assert.rejects(k.setOn(1, true), /has no TechTeamUp add-on/); assert.equal(k.on(), false);
+});

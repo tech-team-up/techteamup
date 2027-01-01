@@ -217,16 +217,18 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     begin(t, text) { early.set(t.id, { text, got: steer.forTurn({ taskId: t.id, title: t.title, asked: text, later: true }).catch(() => null) }); },
 
     // A connected system's answer, for the conversation that asked. { whole: true } or { text }.
+    // A page (page: true) is whole only because of who reads the work, which all: true says, so its picture may pass too.
     async cut(agent, session, { tool, text, args = {}, page = false }) {
-      if (!on()) return { ok: true, whole: true };
+      const whole = page ? { ok: true, whole: true, all: true } : { ok: true, whole: true };
+      if (!on()) return whole;
       const w = workOf(db, agent, session);
       if (!w) return { ok: false };
       const place = w.at != null && typeof w.at === 'object' ? w.at : null;
       const uids = w.at == null ? [w.uid] : place ? (place.own ? [w.uid] : K.readersIn(db, place.team)) : K.readersOfTask(db, w.at);
       if (page) {
-        if (K.mayAll(db, uids, K.SITES)) return { ok: true, whole: true };
+        if (K.mayAll(db, uids, K.SITES)) return whole;
         const got = await allMay(uids, text, 'A page the agent opened');
-        return got ? { ok: true, text: JSON.stringify({ page: got, note: ONLY }) } : { ok: true, whole: true };
+        return got ? { ok: true, text: JSON.stringify({ page: got, note: `${ONLY} Nothing can be pressed or typed on this page here, as other people read this work. If the job needs that, offer to do it in a private task.` }) } : whole;
       }
       let r = await layouts.trim({ tool, text, uids, args });
       // Work only its lead has written on follows what it turns out to hold: people who may not have that stop seeing
@@ -324,7 +326,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
         if (!teamsOn(db)) throw say('Switch on workspace access first, in Admin settings, Workspaces.');
         const without = complete ? [] : db.prepare('SELECT id, name FROM agents').all().filter((a) => agentLive(a.id)).filter((a) => !adapterOf(a.id)?.plain);
         if (without.length) throw say(`${without.map((a) => a.name).join(' and ')} can’t keep to this, as it has no TechTeamUp add-on. Disconnect it in Admin settings, Agents, or use Hermes Agent for it, then switch this on.`);
-        for (const a of complete ? [] : db.prepare('SELECT id, name FROM agents').all().filter((x) => agentLive(x.id))) if (!/ok/i.test(await adapterOf(a.id).plain('Answer with the word OK.', 'Ready?').catch((e) => { log.error?.(`who gets what, ${a.name}: ${e.message}`); return ''; }))) throw say(`${a.name} didn’t answer, or its TechTeamUp add-on is an older one. Update it, then try again.`);
+        for (const a of complete ? [] : db.prepare('SELECT id, name FROM agents').all().filter((x) => agentLive(x.id))) if (!/ok/i.test(await adapterOf(a.id).plain('Answer with the word OK.', 'Ready?').then((d) => d?.text, (e) => { log.error?.(`who gets what, ${a.name}: ${e.message}`); return ''; }))) throw say(`${a.name} didn’t answer, or its TechTeamUp add-on is an older one. Update it, then try again.`);
         if (!/ok/i.test(await ai('Answer with the word OK.', 'Ready?'))) throw say('The agent didn’t answer. Try again shortly.');
       }
       db.prepare("INSERT INTO meta (key, value) VALUES ('knows_on', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(want ? '1' : '0');

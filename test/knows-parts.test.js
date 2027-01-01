@@ -148,7 +148,7 @@ test('a page read for one person in work others read carries only what all of th
   const got = (await k.cut(agent, 's-W-1', { tool: 'browser', text: 'page words 18,400', page: true })).text;
   assert.match(got, /Doors open/);
   assert.doesNotMatch(got, /18,400/);
-  assert.deepEqual(await k.cut(agent, 's-W-2', { tool: 'browser', text: 'x', page: true }), { ok: true, whole: true });
+  assert.deepEqual(await k.cut(agent, 's-W-2', { tool: 'browser', text: 'x', page: true }), { ok: true, whole: true, all: true });
 });
 
 test('a total kept back doesn’t take the records inside it with it', async () => {
