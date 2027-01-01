@@ -45,7 +45,9 @@ KEY_SHAPE = {"anthropic": re.compile(r"^sk-ant-[A-Za-z0-9_\-]{20,400}$"),
              "openai-api": re.compile(r"^sk-[A-Za-z0-9_\-]{20,400}$")}
 LIST = re.compile(r"^([a-z0-9][a-z0-9_.:-]*) \(\d+ credentials?\):")
 RESTING = re.compile(r"\([^()]*\d[smhd][^()]* left\)|\bexhausted\b|\bcooling\b|\brate-limited\b")
-SIGNED_OUT = re.compile(r"\bsigned out\b|re-auth may be required")
+LIMIT = re.compile(r"\brate-limited\b")
+SIGNED_OUT = re.compile(r"\bsigned out\b")
+REFUSED = re.compile(r"re-auth may be required")
 ROW = re.compile(r"^\s+#(\d+)\s+(.+?)\s+(oauth|api_key)\s+id=([A-Za-z0-9]+)\s+priority=\d+\s*(.*)$")
 
 
@@ -91,8 +93,9 @@ def run(args, timeout=90):
 
 def accounts():
     """Every provider's accounts, from one reading (Hermes takes about a second to start, so never one each).
-    How an account stands is the rest of its own line: at its limit until a time, signed out, or nothing. A line
-    under it about one model only is left out, since the account still works for the others."""
+    How an account stands is the rest of its own line: resting until a time (`limit` when that is a usage limit, not
+    some other error), signed out for good, refused last time (it may need signing in again, Hermes isn't sure), or
+    nothing. A line under it about one model only is left out, since the account still works for the others."""
     code, out = run(["auth", "list"])
     if code != 0:
         fail("Hermes couldn't list its accounts.")
@@ -110,7 +113,8 @@ def accounts():
             gone = bool(SIGNED_OUT.search(src))
             rows.append({"index": int(index), "id": ident, "label": label.strip()[:80], "kind": "api_key" if kind == "api_key" else "sign_in",
                          "from_settings": src.startswith("env") or "env:" in src, "signed_out": gone,
-                         "resting": not gone and "ready to retry" not in src and bool(RESTING.search(src))})
+                         "refused": not gone and bool(REFUSED.search(src)), "limit": bool(LIMIT.search(src)),
+                         "resting": not gone and "ready to retry" not in src and not REFUSED.search(src) and bool(RESTING.search(src))})
     return found
 
 
@@ -190,7 +194,9 @@ def connect(provider):
         if not s.read(lambda o: CLAUDE_LINK.search(o) and "Authorization code:" in o, 60):
             fail("Hermes didn't start the Claude sign-in.")
         say(event="link", url=CLAUDE_LINK.search(s.out).group(0), needs_code=True)
-        line = sys.stdin.readline().strip()
+        # A connection that drops without a word never closes the input, so the wait has an end of its own.
+        ready, _, _ = select.select([sys.stdin], [], [], SIGN_IN_WAIT)
+        line = sys.stdin.readline().strip() if ready else ""
         if not line:
             s.stop()
         if not PASTED_CODE.match(line):
@@ -237,11 +243,12 @@ def key(provider):
 def remove(provider, ident):
     if provider not in LISTED or not re.fullmatch(r"[A-Za-z0-9]{1,32}", ident or ""):
         fail("No such account.", 2)
-    row = next((r for r in accounts()[provider] if r["id"] == ident), None)
-    if not row:
+    held = lambda: any(r["id"] == ident for r in accounts()[provider])
+    if not held():
         fail("That account is already gone.", 4)
-    code, _out = run(["auth", "remove", provider, str(row["index"])])
-    if code != 0:
+    # By its id, never its place in the list: the order can change between the reading and the removal.
+    code, _out = run(["auth", "remove", provider, ident])
+    if code != 0 or held():
         fail("Hermes couldn't remove it.")
     say(event="done")
 
