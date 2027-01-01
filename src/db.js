@@ -364,9 +364,11 @@ export function openDb(file, { checkpoints = true } = {}) {
     if (!hasColumn(db, table, name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);
   };
   addColumn('task_runs', 'input', 'TEXT');
+  addColumn('task_runs', 'for_user', 'INTEGER'); // whose work it was, so a turn that carries on from it is theirs too
   addColumn('decisions', 'ended_status', 'TEXT'); // how a card that went unanswered ended (feedback.js)
   addColumn('notes', 'act', 'INTEGER NOT NULL DEFAULT 0'); // the finding needs the session to act
   addColumn('notes', 'kept_at', 'INTEGER'); // kept on a Done / Ready for review task's page, no turn
+  addColumn('notes', 'by_user', 'INTEGER'); // whose doing it is, so a turn it starts later is theirs too
   addColumn('urgent_asks', 'doing', "TEXT NOT NULL DEFAULT '{}'"); // armed requests
   // Which token raised it: a request raised with the urgent-only token is the only kind that token
   // can read, cancel or report on (security).

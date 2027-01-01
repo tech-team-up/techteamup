@@ -3,8 +3,9 @@
 // assistant's say and never the owner of the task when somebody else wrote. The gate in front of the browsers opens one
 // only on a pass signed here (template: lib/browser/webgate.py), so nothing the assistant writes can choose.
 import crypto from 'node:crypto';
-import { getMeta, setMeta } from './db.js';
+import { getMeta, getTaskById, setMeta } from './db.js';
 import { knowsOn, mayAll, SITES } from './knows.js';
+import { canSee, person } from './people.js';
 import { personOfWork } from './runscope.js';
 import { readers, teamsOn } from './teams.js';
 
@@ -52,12 +53,6 @@ function workAt(db, sessionId) {
   return a ? { askId: a.id, place: a.team_id == null ? null : { team: a.team_id, own: !!a.own } } : null;
 }
 
-// Anyone but this person who can read the work. A question with no place yet is its asker's alone.
-export function othersRead(db, work, who) {
-  const at = work.taskId ?? work.place;
-  return at != null && readers(db, who, at).some((u) => u !== who);
-}
-
 // The sites a browser is signed in to: the one list of them (sites.js), by the name each site goes by.
 export const sitesOf = (db, k) => {
   try {
@@ -82,10 +77,16 @@ export const setCompanyPeople = (db, ids) => setMeta(db, PEOPLE, JSON.stringify(
 const NOT_KNOWN = 'TechTeamUp can’t tell whose work this is, so no browser was opened. Nothing was done.';
 // Without workspaces nobody's work is kept from anybody, so there is no telling people apart.
 const NO_TEAMS = 'Each person having their own browser needs workspace access switched on, in Admin settings, Workspaces. No browser was opened. Nothing was done.';
-const SHARED = 'Other people can read this work, so nobody’s own logins are opened in it. Nothing was done. Read public pages with web_extract. If a login is needed, offer to do that part in a private task for the person who asked.';
+const BOTH = (host) => `There are two accounts for ${host}, the company's and one of the person you are working for. Nothing was opened. Decide from what they asked for and their job which one this is for, call connection_request with do use, url and whose (company or person), then open it again. Ask them only if it really could be either.`;
+const NOT_COMPANY = 'That account belongs to the company, and not everyone who reads this work has the company’s logins for their job. Nothing was done.';
 // Somebody has left: nothing of theirs is kept, and nothing passes to the next person with their number. Said whether it
 // is switched on or not, as their browser is still on the server while it is off. null: nobody ever had one here.
 export function personLeaves(db, id) {
+  try {
+    db.prepare('UPDATE connected_sites SET by_user = NULL WHERE by_user = ?').run(Number(id)); // the company keeps what they connected
+  } catch {
+    // no such list on this install
+  }
   if (!getMeta(db, USED)) return null;
   const k = keyOfPerson(id);
   setMeta(db, GOING, JSON.stringify([...new Set([...going(db), k])]));
@@ -100,14 +101,21 @@ export function personLeaves(db, id) {
 }
 export const browserGone = (db, k) => setMeta(db, GOING, JSON.stringify(going(db).filter((x) => x !== k)));
 
-// mayCompany(personId): whether this person may use the company's browser. What somebody's own logins show stays out of
-// work others read until pages are trimmed for every reader (/api/agent/cut).
+// An account is the company's or one person's, and otherwise they are the same thing. Which one a piece of work uses
+// follows from who asked and what their job lets them have: theirs is only ever for their own requests, the company's for
+// those whose job includes it (mayCompany). Where a site has both, the assistant says which, and nothing here guesses.
 export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => companyPeople(db)?.includes(id) ?? true, mayCompanyHere = () => true, now = Date.now }) {
   setMeta(db, USED, '1');
   const made = new Map(); // browser -> it being made, or made: asked for once
   const at = new Map(); // conversation -> the browser its last page was opened in
+  const picked = new Map(); // conversation -> { who, sites: { host: browser } }
   const no = (why) => ({ ok: false, why });
-  const whoseWork = (work) => (work && teamsOn(db) ? personOfWork(work, now()) : null);
+  // Only while they can still open that task, asked at every step.
+  const whoseWork = (work) => {
+    const who = work && teamsOn(db) ? personOfWork(work, now()) : null;
+    if (who == null || work.taskId == null) return who;
+    return canSee(db, person(db, who), getTaskById(db, work.taskId)) ? who : null;
+  };
   // A company login is workspace-scoped, person-scoped, and only used where every reader may see it.
   const canUseCompany = (sessionId, work, who) => {
     const at = work.taskId ?? work.place;
@@ -115,28 +123,49 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
     // With Who gets what on, what those sites hold is a kind of information too, and everyone reading has to have it.
     return mayCompany(who) && mayCompanyHere(sessionId) && all.every(mayCompany) && (!knowsOn(db) || mayAll(db, [...new Set([who, ...all])], SITES));
   };
+  const siteIn = (k, host) => sitesOf(db, k).find((s) => within(host, s)) || host;
+  // The connected accounts for a site that this work may use.
+  const accounts = (sessionId, work, who, host) => [keyOfPerson(who), COMPANY].filter((k) => sitesOf(db, k).some((s) => within(host, s)) && (k !== COMPANY || canUseCompany(sessionId, work, who)));
   return {
-    // Whose browser a sign-in asked for on this work is: the company's where that is the one in use, else the person's own.
-    signsIn(sessionId, url) {
+    // Whose browser a sign-in asked for on this work is. whose: 'company' or 'person', as the assistant judged it; left
+    // out for a site already connected one way only.
+    signsIn(sessionId, url, whose = null) {
       const work = workAt(db, sessionId);
       const who = whoseWork(work);
       if (who == null) return no(teamsOn(db) ? NOT_KNOWN : NO_TEAMS);
       const host = siteOf(url);
-      if (host && companySites(db).some((s) => within(host, s)) && canUseCompany(sessionId, work, who)) return { ok: true, browser: COMPANY, person: who };
-      return othersRead(db, work, who) ? no(SHARED) : { ok: true, browser: keyOfPerson(who), person: who };
+      if (!host) return no('Give the address it signs in at. Nothing was done.');
+      const has = accounts(sessionId, work, who, host);
+      const k = whose === 'company' ? COMPANY : whose === 'person' ? keyOfPerson(who) : has.length === 1 ? has[0] : null;
+      if (!k) return has.length ? no(BOTH(host)) : { ok: false, unsaid: true, person: who, why: `Say whose account this is with whose: person for a login of the one who asked (their own mailbox, say), company for one the business has. Judge it from what they asked and their job, and ask only if it could be either. Nothing was done.` };
+      if (k === COMPANY && !canUseCompany(sessionId, work, who)) return no(NOT_COMPANY);
+      return { ok: true, browser: k, person: who };
     },
-    // Whether this work may ask for that to go: only what waits in the browser of the person it is for, or the company's.
-    // The browsers whose signed-in sites this work may use: the person's own where nobody else reads it, and the company's.
+    // Whose work it is now. null: nobody's that is known, and then no account of anybody's is used.
+    workOf: (sessionId) => whoseWork(workAt(db, sessionId)),
+    // Which of two accounts for the same site this work uses from here on.
+    use(sessionId, url, whose) {
+      const r = this.signsIn(sessionId, url, whose);
+      if (!r.ok) return r;
+      const host = siteOf(url);
+      if (!accounts(sessionId, workAt(db, sessionId), r.person, host).includes(r.browser)) return no('That account isn’t connected. Nothing was changed.');
+      const was = picked.get(sessionId);
+      if (picked.size > 2000) picked.delete(picked.keys().next().value);
+      picked.set(sessionId, { who: r.person, sites: { ...(was?.who === r.person ? was.sites : {}), [siteIn(r.browser, host)]: r.browser } });
+      return r;
+    },
+    // The browsers whose signed-in sites this work may use: those of the person it is for, and the company's.
     usable(sessionId) {
       const work = workAt(db, sessionId);
       const who = whoseWork(work);
-      return who == null ? [] : [...(othersRead(db, work, who) ? [] : [keyOfPerson(who)]), ...(canUseCompany(sessionId, work, who) ? [COMPANY] : [])];
+      return who == null ? [] : [keyOfPerson(who), ...(canUseCompany(sessionId, work, who) ? [COMPANY] : [])];
     },
+    // Whether this work may ask for that to go: only what waits in the browser of the person it is for, or the company's.
     mayAsk(sessionId, id) {
       const work = workAt(db, sessionId);
       const who = whoseWork(work);
       const theirs = personOfHeld(id);
-      return who != null && (theirs == null ? canUseCompany(sessionId, work, who) : theirs === who && !othersRead(db, work, who));
+      return who != null && (theirs == null ? canUseCompany(sessionId, work, who) : theirs === who);
     },
     // Made by itself the first time it is needed. make(key) is the server's own command.
     async ready(browser, make, drop = null) {
@@ -168,9 +197,12 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
       let browser = was && was.who === who ? was.browser : own;
       if (url != null) {
         const host = siteOf(url);
-        browser = host && companySites(db).some((s) => within(host, s)) && canUseCompany(sessionId, work, who) ? COMPANY : own;
+        const has = host ? accounts(sessionId, work, who, host) : [];
+        const p = picked.get(sessionId);
+        const said = has.length > 1 && p?.who === who ? has.find((k) => p.sites[siteIn(k, host)] === k) : null;
+        if (has.length > 1 && !said) return no(BOTH(host));
+        browser = said || has[0] || own;
       } else if (browser === COMPANY && !canUseCompany(sessionId, work, who)) browser = own;
-      if (browser === own && othersRead(db, work, who)) return no(SHARED);
       if (at.size > 2000) at.delete(at.keys().next().value);
       at.delete(sessionId);
       at.set(sessionId, { who, browser });
