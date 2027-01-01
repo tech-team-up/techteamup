@@ -493,7 +493,9 @@ export async function handle(request, env, deps = {}) {
   // Switched off: this server was removed from the phone or has a newer key, or (v1) the phone makes its own keys and a
   // server has one, so a key made from its token would bring every alert twice.
   if (dev.srv && d.now / DAY - dev.day > KEY_DAYS) return json(410, { error: 'gone', reason: 'expired' });
-  if (env.KEYS && await env.KEYS.get(dev.srv ? `off:${dev.device}` : `old:${dev.device}`)) return json(410, { error: 'gone', reason: 'switched off' });
+  // A store that can't be read never holds an alert back: one too many is better than one lost.
+  const off = env.KEYS && await env.KEYS.get(dev.srv ? `off:${dev.device}` : `old:${dev.device}`).catch((e) => { console.error(`[push-relay] store: ${e.message}`); return null; });
+  if (off) return json(410, { error: 'gone', reason: 'switched off' });
 
   const from = dev.srv ? dev : null;
   let res;

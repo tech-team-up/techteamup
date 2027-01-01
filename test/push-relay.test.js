@@ -386,3 +386,11 @@ test('binding several servers at once writes the phone down once, and a busy sto
   assert.equal((await call('/v1/revoke', { pushKey: key }, { env })).status, 200);
   assert.equal((await call('/v1/revoke', { pushKey: key }, { env })).status, 503);
 });
+
+test('a store that cannot be read never holds an alert back', async () => {
+  const env = { ...ENV, KEYS: kv() };
+  const up = upstream();
+  const key = (await call('/v1/bind', bindBody(), { env })).body.pushKey;
+  env.KEYS.get = async () => { throw new Error('KV GET failed: 429'); };
+  for (const pushKey of [key, await register()]) assert.equal((await call('/v1/send', { pushKey, title: 'x' }, { env, fetch: up.fetch })).status, 202);
+});
