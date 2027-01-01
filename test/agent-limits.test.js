@@ -156,7 +156,7 @@ test('worker_attach: a bare unit name is attached as <name>.service; a placehold
   t.after(() => tasks.stop());
   await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
   const units = unitHost({ 'nightly-ship-r1.service': { unit: 'nightly-ship-r1.service', found: true, active: 'active', pid: 4242 } });
-  const workers = createWorkers({ db, adapter, log: quiet, procs: procHost(), procUnit: units });
+  const workers = createWorkers({ db, adapter, log: quiet, procs: procHost(), procUnit: units, unitWaitsMs: [] });
   const r = await workers.attachTool('SYS-1', { kind: 'process', id: 'nightly-ship-r1', title: 'ship' });
   assert.equal(r.pid, 4242);
   assert.match(r.note, /nightly-ship-r1\.service/);
@@ -171,21 +171,16 @@ test('worker_attach describes attaching only once the process runs', async (t) =
   const list = await rpc(c.base, 'tools/list', {});
   const w = list.tools.find((x) => x.name === 'worker_attach');
   assert.match(w.inputSchema.properties.id.description, /once it is running/);
-  // "Once it is running" read as met with the start command in the same step: calls sent together
-  // can't see each other's result, so a start that failed or was slow had its attach refused.
-  for (const text of [w.description, w.inputSchema.properties.id.description]) {
-    assert.match(text, /in a later step than the command that starts it/);
-    assert.match(text, /never in the same step/);
-  }
+  // The order of the start and the attach doesn't matter, so neither says it does.
+  for (const text of [w.description, w.inputSchema.properties.id.description]) assert.doesNotMatch(text, /later step|same step/);
 });
 
-// Attached in the same step as `systemd-run --user --unit=lane-1 --collect ...`: the start failed or
-// was slow, and the refusal blamed another user or another name instead of a unit that isn't running.
+// Attached along with `systemd-run --user --unit=lane-1 --collect ...`, whose start failed: the refusal blamed another user or another name instead of a unit that isn't running.
 test('worker_attach: a unit that is not running is refused with the likely cause and what to do first', async (t) => {
   const { db, adapter, tasks } = setup();
   t.after(() => tasks.stop());
   await tasks.create({ brand: 'SYS', project: 'Platform', title: 'Parent', brief: 'b', start: false });
-  const make = (units) => createWorkers({ db, adapter, log: quiet, procs: procHost(), procUnit: unitHost(units) });
+  const make = (units) => createWorkers({ db, adapter, log: quiet, procs: procHost(), procUnit: unitHost(units), unitWaitsMs: [] });
   const refused = async (workers, id) => {
     let msg = '';
     await assert.rejects(workers.attachTool('SYS-1', { kind: 'process', id, title: 'x' }), (e) => { msg = e.message; return true; });
@@ -200,8 +195,7 @@ test('worker_attach: a unit that is not running is refused with the likely cause
     assert.match(m, /--collect is removed as soon as it ends/);
     assert.match(m, /output of the command that starts it/);
     assert.ok(m.includes('journalctl --user -u lane-1.service'), m);
-    assert.match(m, /in a later step/);
-    assert.match(m, /never in the same step/);
+    assert.doesNotMatch(m, /later step|same step/);
     assert.doesNotMatch(m, /not the same id/); // the same id is right once the unit runs
   }
   // The likely cause comes before the rare ones: another name, another user, another host.

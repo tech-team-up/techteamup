@@ -3381,6 +3381,13 @@ a.mi-said:focus-visible::after { outline: 2px solid var(--primary-ink); outline-
 .mi-toast .btn::before { content: ''; position: absolute; inset: -9px -10px; }
 .mi-toast.bad, .mi-toast.bad:has(a.mi-said:hover) { background: var(--coral-bg); color: var(--coral-ink); }
 .mi-toast.bad.named .mi-said > span { color: inherit; }
+/* The room the page makes for the lines (manage.js makeRoom), so they never lie on a card or a message: above the
+   Ask box, a task's message box or Skip and Next, and at the foot of a page with none of those. */
+:root[data-lines='ask'] .ask-wrap > .ask { margin-top: calc(var(--lines-h) + 12px); }
+:root[data-lines='composer'] .task:not(.beside .task) > .composer, :root[data-lines='next'] .task:not(.beside .task) > .qrun { margin-top: calc(var(--lines-h) + 24px); }
+:root:is([data-lines='composer'], [data-lines='next']) .task > .task-scroll { min-height: min(15%, 140px); }
+:root[data-lines='page'] :is(.col-list, .col-wide)::after { content: ''; display: block; flex: none; height: calc(var(--lines-h) + 24px); }
+:root[data-lines='page'] body::after { content: ''; position: fixed; z-index: 74; left: var(--lines-x); bottom: 0; width: var(--lines-w); height: calc(var(--lines-h) + 48px); background: linear-gradient(to bottom, transparent, var(--lines-bg) 18px); pointer-events: none; }
 /* On a phone the Feedback tab at the edge lay over the end of the lines, beside Undo: it steps aside while they show. */
 @media (max-width: 699px) { body:has(> .mi-toasts) :is(.fbt-tab, .help-tab) { display: none !important; } }
 .mi-add { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px; }

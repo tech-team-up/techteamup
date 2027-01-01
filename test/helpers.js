@@ -155,13 +155,13 @@ export function settling(tasks) {
   return tasks;
 }
 
-export function setup() {
+export function setup(options = {}) {
   const db = openDb(':memory:');
   importSeed(db, seed);
   const adapter = fakeAgent();
   const sent = [];
   const telegram = { send: async (t) => sent.push(t) };
-  const tasks = settling(createTaskService({ db, adapter, telegram, baseUrl: 'https://app.test', log: quiet, pollMs: 10 }));
+  const tasks = settling(createTaskService({ db, adapter, telegram, baseUrl: 'https://app.test', log: quiet, pollMs: 10, ...options }));
   return { db, adapter, sent, tasks };
 }
 

@@ -55,7 +55,7 @@ test('a project page reads only the tasks its header shows, however many Done ta
   db.prepare("UPDATE tasks SET needs = 'Pick one' WHERE id = ?").run(made[DONE].id);
   // An old Done task waiting in the run line (the owner wrote to it under Hold all work).
   const inLine = made[3];
-  tasks.holdOn({ note: 'test' });
+  await tasks.holdOn({ note: 'test' });
   const ctrl = new AbortController();
   tasks.slots.acquire({ id: inLine.id, ref: inLine.ref, priority: 'normal' }, { signal: ctrl.signal }).catch(() => {});
   t.after(() => ctrl.abort());

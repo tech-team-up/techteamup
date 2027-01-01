@@ -2,6 +2,7 @@
 // workspace, a project, a task or a type of work; + adds one with its name typed in place; a task's
 // title and project change with a click; the sidebar's order is dragged. Every change has a line with its Undo.
 import { place } from './float.js';
+import { jolt } from './tapguard.js';
 import { morph } from './morph.js';
 import { timed } from './net.js';
 
@@ -84,18 +85,52 @@ function keepLines() {
 // chat. Clear of the boxes people type in there, and of Skip and Next above one. When that moves the lines, or one
 // under them goes, where each Undo was is remembered for a moment: a press landing there then was meant
 // for the one it was.
+// They never lie on what is there: the page makes room for them (--lines-h and data-lines on <html>, app.css),
+// above the box they stand on, or at the foot of a page with none.
+const root = document.documentElement;
+const roomNow = () => parseFloat(root.style.getPropertyValue('--lines-h')) || 0;
+function makeRoom(kind, h, over, column) {
+  const was = roomNow();
+  if (root.dataset.lines === kind && was === h && kind !== 'page') return;
+  // Read to its end, a list stays at its end: the last card's buttons are not left behind the lines.
+  const list = [...document.querySelectorAll('.col-list, .col-wide')].find((c) => c.offsetWidth);
+  const area = list && getComputedStyle(list).overflowY === 'auto' ? list : document.scrollingElement;
+  const atEnd = h > was && area.scrollTop > 0 && area.scrollTop + area.clientHeight >= area.scrollHeight - 4;
+  root.dataset.lines = kind;
+  root.style.setProperty('--lines-h', `${h}px`);
+  root.style.setProperty('--lines-x', `${Math.round(over?.left || 0)}px`);
+  root.style.setProperty('--lines-w', over ? `${Math.round(over.width)}px` : '100%');
+  const shade = column && getComputedStyle(column).backgroundColor; // the strip behind them is the column's own
+  root.style.setProperty('--lines-bg', !shade || shade === 'rgba(0, 0, 0, 0)' ? 'var(--bg)' : shade);
+  if (!atEnd) return;
+  const toEnd = () => {
+    area.scrollTop = area.scrollHeight;
+    jolt(); // the cards moved under the finger
+  };
+  toEnd();
+  requestAnimationFrame(() => requestAnimationFrame(toEnd)); // a phone's list learns the room a frame later (--ask-h)
+}
+function noRoom() {
+  delete root.dataset.lines;
+  for (const v of ['--lines-h', '--lines-x', '--lines-w', '--lines-bg']) root.style.removeProperty(v);
+}
 const sized = new ResizeObserver(() => settle()); // a column dragged wider, or a task opened beside a chat
 function settle() {
-  if (!stack) return;
+  if (!stack) return noRoom();
   const list = document.querySelector('.col-list:not(:has(.chats-list))');
   const col = list?.offsetWidth ? list.getBoundingClientRect() : null;
   if (col) sized.observe(list);
-  const bars = [...document.querySelectorAll('form.ask, form.composer, .composer, .qrun')].filter((f) => f.offsetParent).map((f) => (sized.observe(f), f.getBoundingClientRect())).filter((r) => r.bottom > innerHeight - 160 && r.height < innerHeight / 2);
-  const over = col || bars.reduce((a, r) => (!a || r.left < a.left ? r : a), null) || document.querySelector('.col-wide')?.getBoundingClientRect();
-  const bar = over ? bars.filter((r) => r.left < over.right && r.right > over.left) : bars;
+  // Skip and Next stands on a task's message box: still counted when the room made between them has lifted it.
+  const foot = innerHeight - 160 - (root.dataset.lines === 'composer' ? roomNow() : 0);
+  const bars = [...document.querySelectorAll('form.ask, form.composer, .composer, .qrun')].filter((f) => f.offsetParent).map((f) => (sized.observe(f), { f, r: f.getBoundingClientRect() })).filter(({ r }) => r.bottom > foot && r.height < innerHeight / 2);
+  const page = ['.col-wide', '.col-main', '.col-list'].map((q) => document.querySelector(q)).find((c) => c?.offsetWidth);
+  const over = col || bars.reduce((a, { r }) => (!a || r.left < a.left ? r : a), null) || page?.getBoundingClientRect();
+  const on = bars.filter(({ r }) => !over || (r.left < over.right && r.right > over.left)).reduce((a, b) => (!a || b.r.top < a.r.top ? b : a), null);
   stack.style.left = over ? `${Math.round(over.left + over.width / 2)}px` : '';
-  stack.style.maxWidth = over ? `${Math.round(over.width - (col ? 24 : 0))}px` : '';
-  stack.style.bottom = `${bar.length ? Math.round(innerHeight - Math.min(...bar.map((r) => r.top)) + 12) : 24}px`;
+  stack.style.maxWidth = over ? `${Math.round(on?.f.matches('.ask') ? on.r.width : over.width - (col ? 24 : 0))}px` : '';
+  // Many lines on a short screen never push the box itself off it.
+  makeRoom(!on ? 'page' : on.f.matches('.ask') ? 'ask' : on.f.matches('.qrun') ? 'next' : 'composer', Math.min(stack.offsetHeight, Math.round(innerHeight * 0.45)), over, col ? list : page);
+  stack.style.bottom = `${on ? Math.round(innerHeight - on.f.getBoundingClientRect().top + 12) : 24}px`;
   const now = lines.filter((l) => l.undo).map((line) => ({ line, at: line.el.querySelector('button').getBoundingClientRect() }));
   if (spots.some((s) => !now.some((n) => n.line === s.line && Math.abs(n.at.top - s.at.top) < 4 && Math.abs(n.at.left - s.at.left) < 4))) lately = { spots, till: Date.now() + MOVED_MS };
   spots = now;

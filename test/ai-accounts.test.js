@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -232,13 +232,15 @@ test('a sign-in nobody finished says it ran out of time', async () => {
 });
 
 // What Hermes prints: how an account stands is on its own line, a model it can't use for now is on the next.
-const LISTING = `anthropic (5 credentials):
+const LISTING = `anthropic (7 credentials):
   #1  one@example.com      oauth   id=aa1111 priority=0 hermes_pkce
         cooling down for claude-example (6d 11h left)
   #2  two@example.com      oauth   id=bb2222 priority=1 hermes_pkce ←
   #3  a.much.longer.name@example.com oauth   id=cc3333 priority=2 hermes_pkce rate-limited rate_limit_error (429) (8h 23m left)
   #4  four@example.com     oauth   id=dd4444 priority=3 hermes_pkce signed out invalid_grant (left rotation; sign in again)
   #5  five@example.com     oauth   id=ee5555 priority=4 hermes_pkce rate-limited (429) (ready to retry)
+  #6  six@example.com      oauth   id=ee6666 priority=5 hermes_pkce auth failed (401) (re-auth may be required)
+  #7  seven@example.com    oauth   id=ee7777 priority=6 hermes_pkce exhausted (59m left)
   Model cooldowns expire on their own.
 
 openai-codex (1 credentials):
@@ -254,23 +256,55 @@ test('the real command reads every provider at once, and says which accounts are
   const bin = path.join(dir, 'hermes');
   const calls = path.join(dir, 'calls');
   fs.writeFileSync(path.join(dir, 'out'), LISTING);
-  fs.writeFileSync(bin, `#!/bin/sh\necho "$*" >> ${calls}\ncat ${dir}/out\n`, { mode: 0o755 });
+  fs.writeFileSync(bin, `#!/bin/sh\necho "$*" >> ${calls}\n[ "$2" = remove ] && [ ! -e ${dir}/stuck ] && sed -i "/id=$4 /d; s/^$3 (1 cred.*//" ${dir}/out\ncat ${dir}/out\n`, { mode: 0o755 });
   const ask = (...args) => spawnSync('python3', [path.join(import.meta.dirname, '../scripts/hermes-ai-accounts.py'), ...args], { env: { ...process.env, HERMES_BIN: bin }, encoding: 'utf8', timeout: 60_000 });
   const { accounts } = JSON.parse(ask('status').stdout);
-  const stands = (rows) => rows.map((a) => `${a.label}${a.resting ? ' resting' : ''}${a.signed_out ? ' signed out' : ''}`);
-  assert.deepEqual(stands(accounts.anthropic), ['one@example.com', 'two@example.com', 'a.much.longer.name@example.com resting', 'four@example.com signed out', 'five@example.com']);
+  const stands = (rows) => rows.map((a) => `${a.label}${a.resting ? ' resting' : ''}${a.resting && a.limit ? ' at its limit' : ''}${a.refused ? ' refused' : ''}${a.signed_out ? ' signed out' : ''}`);
+  assert.deepEqual(stands(accounts.anthropic), ['one@example.com', 'two@example.com', 'a.much.longer.name@example.com resting at its limit', 'four@example.com signed out', 'five@example.com', 'six@example.com refused', 'seven@example.com resting']);
   assert.deepEqual(stands(accounts['openai-codex']), ['codex']);
   assert.deepEqual(accounts['openai-api'], []);
   assert.equal(fs.readFileSync(calls, 'utf8'), 'auth list\n');
-  // Removing goes by the provider's own numbering, and never by another provider's id.
+  // Removing names the account by its id, as its place in the list can change, and checks that one went.
   assert.equal(ask('remove', 'openai-codex', 'ff6666').status, 0);
-  assert.equal(fs.readFileSync(calls, 'utf8').trim().split('\n').at(-1), 'auth remove openai-codex 1');
+  assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n').slice(-2), ['auth remove openai-codex ff6666', 'auth list']);
+  // An id Hermes could take for a place in the list is refused, and so is a list that can't be read in full.
+  const was = fs.readFileSync(path.join(dir, 'out'), 'utf8');
+  fs.writeFileSync(path.join(dir, 'out'), was.replace('id=bb2222', 'id=000002'));
+  assert.match(ask('remove', 'anthropic', '000002').stdout, /can't be told apart/);
+  fs.writeFileSync(path.join(dir, 'out'), was.replace('id=bb2222', 'ident bb2222'));
+  assert.match(ask('status').stdout, /couldn't be read in full/);
+  assert.equal(ask('remove', 'anthropic', 'bb2222').status, 1);
+  assert.doesNotMatch(fs.readFileSync(calls, 'utf8'), /remove anthropic/);
+  fs.writeFileSync(path.join(dir, 'out'), was);
+  fs.writeFileSync(path.join(dir, 'stuck'), '');
+  assert.equal(ask('remove', 'anthropic', 'bb2222').status, 1);
   assert.equal(ask('remove', 'openai-codex', 'aa1111').status, 4);
+});
+
+test('a sign-in nobody finishes ends by itself, even with its input left open', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-hermes-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'hermes');
+  fs.writeFileSync(bin, `#!/bin/sh\necho $$ > ${dir}/pid\necho 'https://claude.ai/oauth/authorize?code=true'\nprintf 'Authorization code: '\nexec sleep 60\n`, { mode: 0o755 });
+  const child = spawn('python3', [path.join(import.meta.dirname, '../scripts/hermes-ai-accounts.py'), 'connect', 'anthropic'], { env: { ...process.env, HERMES_BIN: bin, TTU_SIGN_IN_WAIT: '3' }, stdio: ['pipe', 'pipe', 'ignore'] });
+  let out = '';
+  child.stdout.on('data', (d) => (out += d));
+  child.stdin.write('half a code with no end');
+  await new Promise((r) => child.on('close', r));
+  assert.match(out, /"link"[\s\S]*ran out of time/);
+  const pid = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8'));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.throws(() => process.kill(pid, 0));
 });
 
 test('an account Hermes has signed out of is never shown as connected', () => {
   const row = (x) => ({ id: 'aa1111', label: 'one@example.com', kind: 'sign_in', fromSettings: false, resting: false, signedOut: false, ...x });
   const show = (rows) => aiAccountsPage({ configured: true, accounts: { anthropic: rows, 'openai-codex': [row()], 'openai-api': [] }, providers: AI_PROVIDERS }).split('<h2 class="sec-h">ChatGPT')[0];
-  assert.match(show([row({ signedOut: true })]), /<\/i>Signed out<[\s\S]*<b>Signed out<\/b> · one@example\.com[\s\S]*sign in again below/);
+  assert.match(show([row({ signedOut: true })]), /<\/i>Signed out<[\s\S]*<b>Signed out<\/b> · one@example\.com[\s\S]*Sign in again below/);
+  const unsure = show([row({ refused: true })]);
+  assert.match(unsure, /<\/i>Check sign-in<[\s\S]*It may need signing in again/);
+  assert.doesNotMatch(unsure, /Signed out|disconnect this one/);
+  assert.match(show([row({ resting: true })]), /Resting after an error/);
+  assert.match(show([row({ resting: true, limit: true })]), /Resting after hitting a limit/);
   assert.match(show([row({ signedOut: true }), row({ id: 'bb2222', label: 'two@example.com' })]), /<\/i>Connected</);
 });

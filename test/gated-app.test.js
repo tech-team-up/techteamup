@@ -406,6 +406,7 @@ async function withGate(t, more = {}) {
   let free = [];
   let filled = [];
   let noForget = false;
+  let old = false; // a gate from before it could hold somebody to one site
   const signs = []; // what the browser answers when it is told to sign itself in
   const gate = await listen(http.createServer((q, s) => {
     let b = '';
@@ -420,16 +421,16 @@ async function withGate(t, more = {}) {
       }
       if (q.url === '/free-sites') return say(200, { sites: free });
       if (q.url === '/sign-in') return say(200, signs.shift() || { state: 'person', why: "1Password isn't connected.", filled: [] });
-      if (q.url === '/never') return say(200, { never: /hsbc/.test(body.url) });
+      if (q.url === '/never') return say(200, { never: /hsbc/.test(body.url), ...(old ? {} : { guests: true }) });
       if (q.url === '/connected-sites') return say(200, { sites: body.sites.map((s) => s.split('.').slice(-2).join('.')) });
       if (q.url === '/forget-site') return noForget ? say(502, { error: 'The browser isn’t answering.' }) : say(200, { signed_out: 2 });
-      if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK', filled: filled.splice(0) } : { person_driving: false, filled: filled.splice(0) });
+      if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK', ...(old ? {} : { guest: !!body.guest }), filled: filled.splice(0) } : { person_driving: false, kept: !!body.keep, filled: filled.splice(0) });
       return say(200, { site_answered: 303 });
     });
   }));
   t.after(() => { gate.closeAllConnections(); gate.close(); });
   const x = await rig(t, { browserGate: { url: at(gate), key: 'SEND-KEY' }, ...more });
-  return { ...x, asked, fills: (f) => (filled = f), signs: (...s) => signs.push(...s), failForget: (yes) => (noForget = yes) };
+  return { ...x, asked, fills: (f) => (filled = f), signs: (...s) => signs.push(...s), failForget: (yes) => (noForget = yes), oldGate: (yes) => (old = yes) };
 }
 test('what the browser tried to send: asked, shown in full, sent once', async (t) => {
   const x = await withGate(t);
@@ -897,7 +898,7 @@ test('what only a person can do is one button, and it says what is left', async 
   const line = /<p>([^<]*) could then have the assistant read what your login sees\.<\/p>/;
   for (const n of others) assert.ok(line.exec(card)?.[1].includes(n), `${n} is named before the sign-in`);
   assert.ok(!line.exec(card)[1].includes(x.owner.label), 'never the one signing in');
-  assert.equal(card.match(/<button/g).length, 1);
+  assert.equal(card.match(/<button class="btn primary/g).length, 1);
   const ask = /name="ask" value="(\d+)"/.exec(card)[1];
   assert.match(await (await me.get(`/assistant-browser?ask=${ask}`)).text(), line, 'and on the page behind it');
   assert.equal((await me.form('/assistant-browser', { ask })).status, 303, 'one press opens it');
@@ -1004,7 +1005,7 @@ test('a workspace without the browser: an owner gives it in one press on the tas
   const cardOf = async (who) => /<section class="cc" id="sign-in-[^]*?<\/section>/.exec(await (await who.get(`/t/${x.task.ref}`)).text())[0];
   const her = await x.login('priya@example.test');
   await x.setUpStep(her);
-  assert.doesNotMatch(await cardOf(her), /<button/);
+  assert.doesNotMatch(await cardOf(her), /btn primary/);
   assert.equal((await her.form('/assistant-browser/allow', { ask: ask.id })).status, 403);
   const me = await x.login('owner@example.test');
   assert.match(decodeURIComponent((await me.form('/assistant-browser/allow', { ask: ask.id })).headers.get('location')), /^\/second-step/);
@@ -1050,6 +1051,18 @@ test('a website that shows money waits for an owner, who reads who else would ge
     assert.match(await (await me.get(`/assistant-browser?ask=${ask}`)).text(), words);
   }
   assert.match((await connect({ system: 'HSBC', url: 'https://www.hsbc.co.uk/', shows: 'bank balances' })).error, /never signed in to banks/);
+  // Nor from the page for signing in with no task, by somebody who may approve sending.
+  const opened = () => x.asked.filter((a) => a[1] === '/person' && a[2].minutes).length;
+  const before = opened();
+  for (const url of ['https://www.linnworks.net/', 'go.xero.com', 'https://go.xero.com./', 'https://outlook.office.com/mail']) {
+    const res = await her.form('/assistant-browser', { url });
+    assert.equal(res.status, 400, url);
+    assert.match(await res.text(), /An owner needs to sign in to this one/);
+  }
+  assert.equal(opened(), before, 'the browser was never told to open it');
+  assert.equal((await her.form('/assistant-browser', { url: 'https://courier.example/' })).status, 303, 'other sites are still hers');
+  await her.form('/assistant-browser/done', {});
+  assert.equal(x.db.prepare("SELECT by_user FROM connected_sites WHERE site = 'courier.example'").get().by_user, x.priya, 'and listed');
   // Anything else goes on as it did.
   x.signs(IN);
   assert.equal((await connect({ system: 'Trello', url: 'https://trello.com/login' })).status, 'connected');
@@ -1078,7 +1091,215 @@ test('a system an owner kept to owners isn’t handed to everyone by signing in 
   for (const [n, a] of [['connection_request', { system: 'The accounts' }], ['browser_sign_in', {}]]) assert.match((await go(n, a)).error, /isn’t on for everyone who shares this browser[^]*private task/, n);
   assert.equal(x.db.prepare('SELECT COUNT(*) n FROM sign_in_asks').get().n, 0);
   assert.equal(x.asked.filter((a) => a[1] === '/sign-in').length, 0);
+  // A website connected before its look-ups were kept to owners isn't signed back in for everyone either.
+  x.db.prepare("INSERT INTO connected_sites (browser, site, name, url, by_user, at) VALUES ('main', 'xero.com', 'Xero', 'https://go.xero.com/', 1, 1)").run();
+  for (const a of [{ system: 'Xero' }, { system: 'The accounts' }, { system: 'Xero', do: 'login' }]) assert.match((await go('connection_request', a)).error, /isn’t on for everyone who shares this browser/, JSON.stringify(a));
+  assert.equal(x.asked.filter((a) => a[1] === '/sign-in').length, 0);
+  x.db.prepare('DELETE FROM connected_sites').run();
+  // When who has it can't be read, that is a no.
+  const cmd = fs.readFileSync(`${dir}/cmd.mjs`);
+  fs.writeFileSync(`${dir}/cmd.mjs`, 'process.exit(3)');
+  assert.match((await go('connection_request', { system: 'The accounts' })).error, /couldn’t be checked just now, so nothing was done/);
+  fs.writeFileSync(`${dir}/cmd.mjs`, cmd);
   // Given to that workspace by an owner, its website is an owner's to open like any other that shows money.
   setConnection(x.db, main, 'xero', { used_by: 'teams', teams: [brand] }, 1);
   assert.equal((await go('connection_request', { system: 'The accounts' })).status, 'waiting for an owner');
+});
+
+test('staff sign in to an ordinary website themselves, and to nothing else', async (t) => {
+  const x = await withGate(t);
+  const brand = x.db.prepare('SELECT brand_id FROM tasks WHERE ref = ?').get(x.task.ref).brand_id;
+  T.switchOn(x.db, 1);
+  T.saveTeam(x.db, brand, { entry: 'closed' }, 1);
+  T.setPeople(x.db, brand, [x.priya], 1);
+  T.setAgentOff(x.db, x.priya, false, 1);
+  const main = mainAgent(x.db).id;
+  sawConnections(x.db, main, ['web', 'web-browser', 'web-held']);
+  for (const n of ['web-browser', 'web-held']) setConnection(x.db, main, n, { used_by: 'teams', teams: [brand] }, 1);
+  const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a, run: issueRunKey(x.db, 1, { taskId: getTask(x.db, x.task.ref).id }).token });
+  const last = () => x.db.prepare('SELECT * FROM sign_in_asks ORDER BY id DESC LIMIT 1').get();
+  const cardOf = async (who) => /<section class="cc" id="sign-in-[^]*?<\/section>/.exec(await (await who.get(`/t/${x.task.ref}`)).text())[0];
+  const starts = () => x.asked.filter((a) => a[1] === '/person' && a[2].minutes);
+  const [me, her] = [await x.login('owner@example.test'), await x.login('priya@example.test')];
+  await x.setUpStep(me);
+
+  // Hers, with no second step to set up and no right to approve anything.
+  assert.equal((await connect({ system: 'Parcel Firm', url: 'https://app.parcels.example/login' })).status, 'waiting for a person to sign in');
+  const ask = last().id;
+  assert.match(await cardOf(her), /<button/);
+  assert.equal((await her.form('/assistant-browser', { ask }, 'https://evil.example')).status, 403);
+  assert.equal((await her.form('/assistant-browser', { ask, url: 'https://elsewhere.example/' })).status, 303);
+  assert.deepEqual(starts().at(-1)[2], { minutes: 10, url: 'https://app.parcels.example/login', guest: true }, 'that site, held to it, and no saved login');
+  assert.equal((await her.get('/assistant-browser/ok')).status, 204, 'the live view is open to her');
+  assert.equal((await me.get('/assistant-browser/ok')).status, 403, 'and to nobody else');
+  assert.match(await (await her.get('/assistant-browser')).text(), /LIVE-LINK/);
+  assert.equal((await her.form('/assistant-browser', { url: 'https://elsewhere.example/' })).status, 403, 'nor anywhere else while she is in');
+  assert.equal((await her.form('/assistant-browser/done', {})).headers.get('location'), `/t/${x.task.ref}`);
+  assert.deepEqual(x.asked.filter((a) => a[1] === '/person').at(-1)[2], { minutes: 0, keep: 'LIVE-LINK' }, 'hers comes across');
+  assert.equal(x.db.prepare("SELECT by_user FROM connected_sites WHERE site = 'parcels.example'").get().by_user, x.priya);
+  assert.equal((await her.get('/assistant-browser/ok')).status, 403, 'shut once she has finished');
+  // Nothing without a task asking, nothing in settings, and no yes of hers.
+  for (const b of [{ url: 'https://app.parcels.example/login' }, { ask }, { ask: 9999, url: 'https://a.example/' }]) assert.equal((await her.form('/assistant-browser', b)).status, 403, JSON.stringify(b));
+  assert.ok((await her.form('/admin/approvals/staff-sign-in', { on: '1' })).status >= 400);
+  const r = await x.mcp('action_request', { ref: x.task.ref, system: 'Browser', action: 'send', details: { id: 'ab12', site: 'parcels.example', address: 'POST https://parcels.example/pay', sends: 'amount: 1' } });
+  assert.notEqual((await her.form(`/approve/${r.id}`, yes(r))).status, 303);
+  await me.form(`/approve/${r.id}/decline`, {});
+
+  // An owner's: money, one the owner connected, one with a login saved, and one a saved login got part way into.
+  const owners = async (a, why) => {
+    const res = await connect(a);
+    assert.match(res.status, /^waiting for/, `${why}: ${JSON.stringify(res)}`);
+    assert.doesNotMatch(await cardOf(her), /<button/, why);
+    assert.match(await cardOf(me), /<button/, why);
+    const n = starts().length;
+    assert.equal((await her.form('/assistant-browser', { ask: last().id })).status, 403, why);
+    assert.equal(starts().length, n, why);
+  };
+  await owners({ system: 'Sage', url: 'https://sage.example/', shows: 'your profit' }, 'shows money');
+  await me.form('/assistant-browser', { url: 'https://shop.example/login' }); // from settings, with no task
+  await me.form('/assistant-browser/done', {});
+  assert.equal(x.db.prepare("SELECT by_user FROM connected_sites WHERE site = 'shop.example'").get().by_user, 1, 'on the list, so the gate shuts it to others');
+  await owners({ system: 'Shop', url: 'https://admin.shop.example/' }, 'an owner is signed in there');
+  x.signs({ state: 'person', why: 'The site is asking for a step on somebody’s phone or in their email.', filled: [{ login: 'Work', site: 'crm.example', what: ['password'] }] });
+  await owners({ system: 'CRM', url: 'https://crm.example/' }, 'a saved login is part way in');
+  x.signs({ state: 'person', why: 'The site didn’t open, or stopped answering.', filled: [] });
+  await owners({ system: 'Slow', url: 'https://slow.example/' }, 'nobody knows if one is saved');
+
+  // Withdrawn while she is in there, and her own page's Done pressed after: shut without waiting for her, nothing kept.
+  const shut = async (why, end) => {
+    await connect({ system: 'Courier', url: 'https://courier.example/' });
+    assert.equal((await her.form('/assistant-browser', { ask: last().id })).status, 303, why);
+    await end();
+    for (let i = 0; i < 60 && x.asked.at(-1)[2]?.minutes !== 0; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(x.asked.at(-1)[2], { minutes: 0 }, `${why}: shut, and nothing kept`);
+    assert.equal((await her.form('/assistant-browser/done', {})).status, 403, why);
+    assert.equal(x.db.prepare("SELECT 1 FROM connected_sites WHERE site = 'courier.example'").get(), undefined, why);
+  };
+  await shut('withdrawn', () => me.form('/assistant-browser/not-now', { ask: last().id }));
+  await shut('switched off', () => me.form('/admin/approvals/staff-sign-in', { on: '' }));
+  await me.form('/admin/approvals/staff-sign-in', { on: '1' });
+
+  // Somebody whose work doesn't use this browser, and somebody taken out of the workspace while signed in.
+  await connect({ system: 'Courier', url: 'https://courier.example/' });
+  const mid = last().id;
+  assert.equal((await her.form('/assistant-browser', { ask: mid })).status, 303);
+  T.setPeople(x.db, brand, [], 1);
+  assert.equal((await her.get('/assistant-browser/ok')).status, 403, 'out at once');
+  assert.equal((await her.form('/assistant-browser', { ask: mid })).status, 403);
+  T.setPeople(x.db, brand, [x.priya], 1);
+
+  // The owner's switch.
+  await connect({ system: 'Labels', url: 'https://labels.example/' });
+  assert.match(await cardOf(her), /<button/);
+  assert.match(await (await me.get('/admin/approvals')).text(), /Stop staff signing in/);
+  assert.equal((await me.form('/admin/approvals/staff-sign-in', { on: '' })).status, 303);
+  assert.doesNotMatch(await cardOf(her), /<button/);
+  assert.equal((await her.form('/assistant-browser', { ask: last().id })).status, 403);
+  await me.form('/admin/approvals/staff-sign-in', { on: '1' });
+  // A gate from before it could hold them to one site lets nobody in, and is shut again.
+  x.oldGate(true);
+  const n0 = starts().length;
+  const res = await her.form('/assistant-browser', { ask: last().id });
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /An owner needs to sign in to this one/);
+  assert.equal(starts().length, n0, 'never even opened');
+  assert.equal((await her.get('/assistant-browser/ok')).status, 403);
+});
+
+test('not now: an open sign-in request can be withdrawn, and then opens nothing', async (t) => {
+  const x = await withGate(t);
+  const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a });
+  const last = () => x.db.prepare('SELECT * FROM sign_in_asks ORDER BY id DESC LIMIT 1').get();
+  const me = await x.login('owner@example.test');
+  await x.setUpStep(me);
+  await connect({ system: 'Outlook', url: 'https://outlook.office.com/' });
+  const ask = last().id;
+  assert.match(await (await me.get(`/t/${x.task.ref}`)).text(), /action="\/assistant-browser\/not-now"[^]*?Not now/);
+  assert.equal((await me.form('/assistant-browser/not-now', { ask }, 'https://evil.example')).status, 403);
+  assert.equal(last().ended_at, null);
+  assert.equal((await me.form('/assistant-browser/not-now', { ask })).headers.get('location'), `/t/${x.task.ref}`);
+  assert.ok(last().ended_at && last().ended_by === 1);
+  assert.equal(getTask(x.db, x.task.ref).status, 'working');
+  assert.doesNotMatch(await (await me.get(`/t/${x.task.ref}`)).text(), /id="sign-in-/);
+  const n = x.asked.filter((a) => a[1] === '/person').length;
+  await me.form('/assistant-browser', { ask });
+  assert.equal(x.asked.filter((a) => a[1] === '/person' && a[2].url?.includes('outlook')).length, 0, 'an old page or alert opens nothing');
+  assert.equal(x.asked.filter((a) => a[1] === '/person').length, n);
+  // Somebody it wasn't for, on a task that isn't theirs.
+  await connect({ system: 'Outlook', url: 'https://outlook.office.com/' });
+  const her = await x.login('priya@example.test');
+  assert.ok((await her.form('/assistant-browser/not-now', { ask: last().id })).status >= 400);
+  assert.equal(last().ended_at, null);
+});
+
+test('an answer that says what to call next: that call works, and nothing is offered that the server hasn’t got', async (t) => {
+  for (const offered of [['linnworks', 'xero', 'onepassword'], ['linnworks', 'xero', 'outlook'], ['linnworks']]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-offer-'));
+    fs.writeFileSync(`${dir}/cmd.mjs`, `console.log(JSON.stringify({ ok: true, message: 'ok', connected: [], offered: ${JSON.stringify(offered)}, prepared: [], settling: false }));`);
+    const x = await withGate(t, { systems: createSystems({ command: `${process.execPath} ${dir}/cmd.mjs` }) });
+    const brand = x.db.prepare('SELECT brand_id FROM tasks WHERE ref = ?').get(x.task.ref).brand_id;
+    T.switchOn(x.db, 1);
+    T.saveTeam(x.db, brand, { entry: 'closed' }, 1);
+    T.setPeople(x.db, brand, [x.priya], 1);
+    T.setAgentOff(x.db, x.priya, false, 1);
+    const main = mainAgent(x.db).id;
+    sawConnections(x.db, main, ['web', 'web-browser', 'web-held']);
+    for (const n of ['web-browser', 'web-held']) setConnection(x.db, main, n, { used_by: 'teams', teams: [brand] }, 1);
+    const ask = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a, run: issueRunKey(x.db, 1, { taskId: getTask(x.db, x.task.ref).id }).token });
+    const has = offered.includes('outlook');
+    const r = await ask({ system: 'Office 365', url: 'https://login.microsoftonline.com/' });
+    assert.equal(r.status, 'waiting for an owner');
+    const next = /call this again with system (.+?) and how lookups/.exec(r.next)?.[1];
+    assert.equal(next, has ? 'Outlook' : undefined, offered.join());
+    assert.equal(/how lookups/.test(r.next), has, 'not offered where it can’t be taken up');
+    // The call it was told to make, and the ones it might make in its own words.
+    for (const a of [{ system: next || 'Outlook' }, { system: 'Office 365', url: 'https://login.microsoftonline.com/' }]) {
+      const c = await ask({ ...a, how: 'lookups' });
+      if (has) assert.equal(c.system, 'Outlook', JSON.stringify(c));
+      else {
+        assert.match(c.error, /^Outlook has no separate look-up link here\. Here only Linnworks[^.]* can be connected that way/);
+        assert.doesNotMatch(c.error, /key_request|1Password/);
+      }
+    }
+    const odd = await ask({ system: 'Trello', url: 'https://trello.com/login', how: 'lookups' });
+    assert.match(odd.error, /^Trello has no separate look-up link here/);
+    assert.doesNotMatch(odd.error, /key_request/);
+    assert.equal((await ask({ system: 'Trello', url: 'https://trello.com/login' })).status, 'waiting for a person to sign in', 'and what that refusal says to do works');
+    for (const more of [{}, { url: 'https://teams.microsoft.com/' }]) {
+      const teams = await ask({ system: 'Microsoft Teams', how: 'lookups', ...more });
+      assert.match(teams.error, /^Microsoft Teams has no separate look-up link here\..*Its website can be: call this again without how, giving url\./);
+      assert.doesNotMatch(teams.error, /key_request/);
+    }
+    assert.match((await ask({ system: 'Microsoft Teams', url: 'https://teams.microsoft.com/', shows: 'your messages' })).status, /^waiting for/, 'and its website is then asked for');
+    // 1Password is suggested only where it can be connected, and then it can be.
+    const o = await x.mcp('connection_request', { ref: x.task.ref, system: 'Notion', url: 'https://notion.example/' });
+    const vault = /system onepassword/.test(o.next);
+    assert.ok(!vault || offered.includes('onepassword'), o.next);
+    if (vault) assert.equal((await x.mcp('connection_request', { ref: x.task.ref, system: 'onepassword' })).system, '1Password');
+  }
+});
+
+test('the address decides, not the name: a site already connected lends nothing to another', async (t) => {
+  const x = await withGate(t);
+  const brand = x.db.prepare('SELECT brand_id FROM tasks WHERE ref = ?').get(x.task.ref).brand_id;
+  T.switchOn(x.db, 1);
+  T.saveTeam(x.db, brand, { entry: 'closed' }, 1);
+  T.setPeople(x.db, brand, [x.priya], 1);
+  T.setAgentOff(x.db, x.priya, false, 1);
+  const main = mainAgent(x.db).id;
+  sawConnections(x.db, main, ['web', 'web-browser', 'web-held']);
+  for (const n of ['web-browser', 'web-held']) setConnection(x.db, main, n, { used_by: 'teams', teams: [brand] }, 1);
+  const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a, run: issueRunKey(x.db, 1, { taskId: getTask(x.db, x.task.ref).id }).token });
+  const tried = () => x.asked.filter((a) => a[1] === '/sign-in').length;
+  x.signs(IN);
+  assert.equal((await connect({ system: 'Trello', url: 'https://trello.com/login' })).status, 'connected');
+  const n = tried();
+  for (const url of ['https://login.xero.com/', 'https://login.xero.com./', 'https://LOGIN.XERO.COM../']) assert.equal((await connect({ system: 'Trello', url })).status, 'waiting for an owner', url);
+  assert.equal(tried(), n, 'and no saved login was tried there first');
+  assert.equal(new URL(x.db.prepare('SELECT url FROM sign_in_asks ORDER BY id DESC LIMIT 1').get().url).hostname, 'login.xero.com');
+  // One whose name only ends the same way is another site.
+  x.signs({ state: 'none', why: 'x', saved: false, filled: [] });
+  assert.match((await connect({ system: 'Other', url: 'https://nottrello.com/' })).status, /^waiting for a person/);
+  x.signs(IN);
+  assert.equal((await connect({ system: 'Trello' })).status, 'connected', 'by its name alone it is itself');
 });

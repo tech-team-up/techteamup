@@ -80,7 +80,7 @@ export const setCompanyPeople = (db, ids) => setMeta(db, PEOPLE, JSON.stringify(
 
 const NOT_KNOWN = 'TechTeamUp can’t tell whose work this is, so no browser was opened. Nothing was done.';
 // Without workspaces nobody's work is kept from anybody, so there is no telling people apart.
-const NO_TEAMS = 'Each person having their own browser needs workspace access switched on, in Admin settings, People. No browser was opened. Nothing was done.';
+const NO_TEAMS = 'Each person having their own browser needs workspace access switched on, in Admin settings, Workspaces. No browser was opened. Nothing was done.';
 const SHARED = 'Other people can read this work, so nobody’s own logins are opened in it. Nothing was done. Read public pages with web_extract. If a login is needed, offer to do that part in a private task for the person who asked.';
 // Somebody has left: nothing of theirs is kept, and nothing passes to the next person with their number. Said whether it
 // is switched on or not, as their browser is still on the server while it is off. null: nobody ever had one here.

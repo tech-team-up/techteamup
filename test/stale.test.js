@@ -308,7 +308,7 @@ test('all work on hold: a task its owner let through is still checked, the rest 
   const calls = [];
   const stub = { onHold: tasks.onHold, review: async (ref) => (calls.push(ref), 'started') };
   const r = createReview({ db, tasks: stub, log: quiet });
-  tasks.holdOn({ letThrough: ['SC-1'] });
+  await tasks.holdOn({ letThrough: ['SC-1'] });
   await r.sweep();
   assert.deepEqual(calls, ['SC-1']);
 });

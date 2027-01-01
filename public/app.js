@@ -700,10 +700,11 @@ document.addEventListener('submit', async (e) => {
       return;
     }
     if (!r.ok) throw new Error();
-    const { said } = await r.json().catch(() => ({}));
+    // Words on it still unread go first, so it stays open (tasks.js wordsFirst): the line says so.
+    const { said, words_first: first } = await r.json().catch(() => ({}));
     if (said) say(said);
     if (root?.__acted) root.__acted();
-    else if (form.isConnected) form.outerHTML = '<p class="answered">Approved, it is Done.</p>';
+    else if (form.isConnected) form.outerHTML = `<p class="answered">${first ? 'Approved. A message here goes first.' : 'Approved, it is Done.'}</p>`;
     refreshInbox();
   } catch {
     form.classList.remove('acting');
