@@ -169,12 +169,13 @@ test('an app restart keeps the live copy; a host restart restores it from the du
     assert.equal(fs.readlinkSync(t.dbPath), a.live, 'DB_PATH is a link to the live copy');
     // App restart: the live copy is still in memory and the durable copy already matches it.
     const b = await run(true);
-    assert.equal(b.first.rebuilds, 1);
     assert.equal(b.first.rebuildCopied, false, 'a clean restart finds the durable copy already the same');
+    assert.equal(b.first.rebuildPages, 0);
     // Host restart: memory is empty.
     fs.rmSync(t.ram, { recursive: true, force: true });
-    await run(true);
+    const c = await run(true);
     assert.ok(fs.existsSync(a.live), 'restored into memory');
+    assert.equal(c.first.rebuilds, 0, 'made from the durable copy, so there is nothing to compare');
   } finally {
     t.done();
   }
@@ -211,7 +212,7 @@ test('the first start in memory moves the database; without DB_RAM_DIR it goes b
   }
 });
 
-test('a worker that stops is started again and makes the durable copy afresh', async () => {
+test('a worker that stops is started again and carries on with the durable copy', async () => {
   const t = dirs();
   const { durable } = prepareRamDb({ dbPath: t.dbPath, ramDir: t.ram, log: quiet });
   const db = openDb(t.dbPath);
@@ -227,7 +228,7 @@ test('a worker that stops is started again and makes the durable copy afresh', a
     worker.ref();
     worker.kill('SIGKILL');
     await gone;
-    // Written while no worker runs: on disk once the new one has made its copy.
+    // Written while no worker runs: on disk once the new one runs.
     writeSome({ db, model, rand: rng(4), n: 50 });
     assert.equal(db.pragma('wal_autocheckpoint', { simple: true }), 0, 'the app connection still never checkpoints');
     let s = null;
@@ -235,7 +236,7 @@ test('a worker that stops is started again and makes the durable copy afresh', a
       await new Promise((r) => setTimeout(r, 100));
       s = await sync.stats();
     }
-    assert.ok(s && s.rebuilds === 1, 'a new worker is running');
+    assert.ok(s && s.rebuilds === 0 && s.resumed, `a new worker carries on: ${JSON.stringify(s)}`);
     assert.deepEqual(durableRows(durable, path.join(t.dir, 'copy')), model);
     assert.match(errors.join('\n'), /started again/);
   } finally {
@@ -308,7 +309,7 @@ test('the app killed outright, the durable copy is finished and nothing is left 
       import { createWalSync } from ${JSON.stringify(new URL('../src/walsync.js', import.meta.url).href)};
       const { durable } = prepareRamDb({ dbPath: ${JSON.stringify(t.dbPath)}, ramDir: ${JSON.stringify(t.ram)}, log: {} });
       const db = openDb(${JSON.stringify(t.dbPath)});
-      const sync = createWalSync({ db, durable, syncMs: 3_600_000 });
+      const sync = createWalSync({ db, durable, syncMs: 3_600_000, log: {} });
       db.exec('CREATE TABLE r (id INTEGER PRIMARY KEY, v BLOB)');
       await sync.stats();
       // A service manager signals every process of the service at once: the copy is only done when the app says so.

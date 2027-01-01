@@ -362,7 +362,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ operatorLogins = [], systems = null, whatsapp = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null, knows = null }) {
+export function createApp({ diskCopy = null, operatorLogins = [], systems = null, whatsapp = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null, knows = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -1341,7 +1341,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       res.locals.errorRecorded = true; // the right answer while stopping, not a fault
       return res.status(503).json({ ok: false, stopping: true, up });
     }
-    res.json({ ok: true, up });
+    // disk_copy: with the database in memory, whether everything is on disk too (walsync.js). A release waits for it.
+    const copy = diskCopy?.();
+    res.json({ ok: true, up, ...(copy ? { disk_copy: copy } : {}) });
   });
 
   // Inbox: one tab per status (Needs you, Review, Working, Waiting, Done) with counts; only the
@@ -5464,7 +5466,7 @@ async function main() {
   // DB_RAM_DIR: the live database in memory, a durable copy on disk kept by the WAL process (ramdb.js),
   // so a busy disk never holds the app's thread on a write.
   const ram = env.DB_RAM_DIR ? prepareRamDb({ dbPath, ramDir: env.DB_RAM_DIR }) : (leaveRamDb({ dbPath }), null);
-  const db = openDb(dbPath);
+  const db = openDb(dbPath, { checkpoints: !ram });
   if (ram) console.log(`database in memory at ${ram.live}; durable copy ${ram.durable}`);
   // A new install needs nothing written by hand first (firstrun.js): the MCP token and push keys
   // are made beside the database unless the env file gives them, and the app's address is
@@ -5986,7 +5988,7 @@ async function main() {
     setInterval(() => whatsapp.tidy(), 60 * 60_000).unref();
   }
   const knows = startKnows({ db, tasks, ask, files, adapter, baseUrl });
-  const app = createApp({ operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ diskCopy: () => walSync.copy(), operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   if (background) heldYes.start();
   // Any line of the record the copy missed last time.
   gateShip?.().catch((e) => console.error(`approvals log: not copied at start: ${e.message}`));
@@ -6026,13 +6028,13 @@ async function main() {
     repeats.stopTimer();
     tokens.stop();
     operator?.close();
-    server.close(() => {
-      walSync.stop().finally(() => {
-        db.close();
-        process.exit(0);
-      });
+    // With the database in memory the app's connection is never closed (walsync.js, stop).
+    const end = () => walSync.stop().finally(() => {
+      if (!ram) db.close();
+      process.exit(0);
     });
-    setTimeout(() => process.exit(0), 3000).unref();
+    server.close(end);
+    setTimeout(ram ? end : () => process.exit(0), 3000).unref();
   };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
