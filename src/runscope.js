@@ -31,12 +31,12 @@ export function memberOf(db, userId) {
   return p && (!isAdmin(p) || (teamsOn(db) && !allOwners(db))) ? p : null;
 }
 
-export function issueRunKey(db, userId, { taskId = null, askId = null, agentId = null, place = null, now = Date.now() } = {}) {
+export function issueRunKey(db, userId, { taskId = null, askId = null, agentId = null, place = null, lessons = null, life = DAY, now = Date.now() } = {}) {
   const p = memberOf(db, userId);
   if (!p) throw new Error('Run keys are for members only.');
   sweep(now);
   const token = crypto.randomBytes(32).toString('base64url');
-  keys.set(hash(token), { userId: p.id, taskId, askId, agentId, place, runId: null, expires: now + DAY });
+  keys.set(hash(token), { userId: p.id, taskId, askId, agentId, place, lessons, runId: null, expires: now + life });
   return { token, person: { id: p.id, name: p.label, role: p.role } };
 }
 
@@ -63,8 +63,23 @@ export function endRunKeyOf(runId) {
   keys.delete(h);
 }
 
-// The scope a key gives, or null (unknown, ended or expired).
+// The key for looking back over a finished turn (Hermes' own review, which runs once the turn's key has ended).
+// It opens the workspace skills of that conversation's work and nothing else, for as long as a review takes.
+// lessons: what it has read of each skill, as nobody is watching when it writes (mcp.js).
+const LESSON_TOOLS = new Set(['team_skill_list', 'team_skill_get', 'team_skill_save']);
+const REVIEW = 30 * 60_000;
+export const issueLessonKey = (db, w, agentId) => issueRunKey(db, w.uid, { ...(typeof w.at === 'number' ? { taskId: w.at } : { place: w.at }), agentId, lessons: new Map(), life: REVIEW }).token;
+export function lessonKey(token, tool, now = Date.now()) {
+  const k = LESSON_TOOLS.has(tool) ? find(token, now) : null;
+  return k?.lessons ? k : null;
+}
+
+// The scope a run's key gives, or null (unknown, ended or expired; or a lesson key, which is no run's).
 export function runKey(token, now = Date.now()) {
+  const k = find(token, now);
+  return k?.lessons ? null : k;
+}
+function find(token, now) {
   if (typeof token !== 'string' || token.length < 32 || token.length > 100) return null;
   const k = keys.get(hash(token));
   if (!k || k.quiet) return null;
@@ -83,10 +98,10 @@ export function scopeOfRun(runId) {
 }
 
 // Whose words the work going on in a task or question is for now. Null when nobody's is known, and when two people's
-// runs are going at once, as a caller can't say which of them it is.
+// runs are going at once, as a caller can't say which of them it is. Looking back over a turn (lessons) is nobody's words.
 export function personOfWork({ taskId = null, askId = null }, now = Date.now()) {
   const who = new Set();
-  for (const k of keys.values()) if (k.expires > now && ((taskId != null && k.taskId === taskId) || (askId != null && k.askId === askId))) who.add(k.userId);
+  for (const k of keys.values()) if (k.expires > now && !k.lessons && ((taskId != null && k.taskId === taskId) || (askId != null && k.askId === askId))) who.add(k.userId);
   return who.size === 1 ? [...who][0] : null;
 }
 

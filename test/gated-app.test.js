@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, makeLink, setOwner } from '../src/auth.js';
 import { getTask } from '../src/db.js';
-import { mainAgent, savePerson } from '../src/people.js';
+import { listPeople, mainAgent, savePerson } from '../src/people.js';
 import { createSecretBox } from '../src/secretbox.js';
 import { createGate } from '../src/gated.js';
 import { createHeldYes } from '../src/heldyes.js';
@@ -872,8 +872,14 @@ test('what only a person can do is one button, and it says what is left', async 
   const card = /<section class="cc" id="sign-in-[^]*?<\/section>/.exec(h)[0];
   assert.match(card, /To read the orders board\./);
   assert.match(card, /asking for a code/);
+  const others = listPeople(x.db).filter((p) => p.role !== 'system' && p.id !== x.owner.id).map((p) => p.label);
+  assert.ok(others.length, 'somebody else here uses this browser');
+  const line = /<p>([^<]*) could then have the assistant read what your login sees\.<\/p>/;
+  for (const n of others) assert.ok(line.exec(card)?.[1].includes(n), `${n} is named before the sign-in`);
+  assert.ok(!line.exec(card)[1].includes(x.owner.label), 'never the one signing in');
   assert.equal(card.match(/<button/g).length, 1);
   const ask = /name="ask" value="(\d+)"/.exec(card)[1];
+  assert.match(await (await me.get(`/assistant-browser?ask=${ask}`)).text(), line, 'and on the page behind it');
   assert.equal((await me.form('/assistant-browser', { ask })).status, 303, 'one press opens it');
   assert.equal((await me.form('/assistant-browser/done', { ask })).headers.get('location'), `/t/${x.task.ref}`);
   assert.ok((await x.mcp('connections', {})).connections.some((c) => c.system === 'Trello' && c.status === 'connected'), 'finished means connected');
@@ -901,6 +907,18 @@ test('the switch on the 1Password page works, and only whoever may sign in gets 
   assert.match(await card(), /can sign in here\. They’ve been asked\./);
   x.set.setApprover(x.owner, 'set-up', x.priya, 'web', null);
   assert.match(await card(), /<button[^>]*>Open Trello</);
+});
+test('checking a website it is signed in to is an answer: open it and look', async (t) => {
+  const x = await withGate(t);
+  x.signs(IN);
+  await x.mcp('connection_request', { ref: x.task.ref, system: 'Trello', url: 'https://trello.com/login' });
+  for (const name of ['Trello', 'trello.com', 'https://www.trello.com/b/1']) {
+    const { check } = await x.mcp('connections', { check: name });
+    assert.deepEqual([check?.system, check?.status, check?.tested], ['Trello', 'connected', false], name);
+    assert.match(check.said, /[Oo]pen it in your browser/);
+    assert.equal(check.open_at, 'https://trello.com/login');
+  }
+  assert.equal((await x.mcp('connections', { check: 'xero' })).check.status, 'not switched on here');
 });
 test('a website stays on the list until the browser has really signed out', async (t) => {
   const x = await withGate(t);

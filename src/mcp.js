@@ -34,7 +34,7 @@ import { GOAL_AIMS, GOAL_STATUSES, GOAL_ARG, GOAL_TEXT, goalInView, goalLabel, g
 import { appClock } from './clock.js';
 import { noteHeard } from './heard.js';
 import { agentById, agentCanSee, agentReads, agentScopeFor, agentWorkspaces, canSee, findPerson, isAdmin, mainAgent, mayUseAgent, ownerIdOf, parseWorker, person, resolveWorker, visibleWorkspaces } from './people.js';
-import { runKey } from './runscope.js';
+import { lessonKey, runKey } from './runscope.js';
 import { getSkill, listSkills, saveSkill, SKILL_ABOUT, SKILL_BODY, SKILL_NAME } from './teamuse.js';
 import { allOwners, commonSees, commonTeams, isOwner as companyOwner, isPrivate, ownersOnly, runSees, runStarts, runTeams, runWrites, teamsOn, sharesByDefault } from './teams.js';
 import { brandInView, projectInView, withProjectScope } from './projectscope.js';
@@ -349,7 +349,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       if (typeof rest.ref === 'string' && getTask(db, rest.ref)?.sorting) return fail(new Error(`${rest.ref} was just typed in the Ask box and is still being filed: it gets its own ref in a moment. Nothing was done.`));
       let scope = bearerScope;
       if (run != null && run !== '') {
-        const s = runKey(run);
+        const s = runKey(run) || lessonKey(run, name);
         if (!s || (bearerScope && s !== bearerScope)) {
           log.log(`mcp ${name} refused: run key ended or unknown`);
           return fail(new Error('This run key has ended or is not known, so nothing was done. It works only while its own run goes; a new run is given a new one.'));
@@ -797,7 +797,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
 
   if (teamsOn(db)) {
     // How a team does its work (teamuse.js). Read with the run's reach, saved to its task's own team.
-    const as = (extra) => ({ uid: extra?.scope?.userId ?? null, at: extra?.scope ? runAt(extra.scope) : null, agent: extra?.agent || null });
+    const as = (extra) => ({ uid: extra?.scope?.userId ?? null, at: extra?.scope ? runAt(extra.scope) : null, agent: extra?.agent || null, lessons: extra?.scope?.lessons || null });
     // A no is an answer here too, never an error (see said above).
     const asked = (fn) => async (a, extra) => {
       try {
@@ -924,9 +924,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
   }
   { // refused in words where nothing can be connected (toolneeds.js), as an agent may still know the names
     server.registerTool('connections', {
-      description: 'The websites, apps and systems you can use for this work, who can use each, and anything still waiting for a person. Look here when somebody asks what you can reach, wants something connected or changed, or says it isn\'t working or that they are stuck, and before saying you can\'t get at something. check tests one of the look-up systems now.',
-      inputSchema: { check: z.string().optional().describe('A look-up system to test, as this names it') },
-    }, wrap('connections', (a, extra) => connect.list(extra?.scope, a.check, keyAgent(extra))));
+      description: 'The websites, apps and systems you can use for this work, who can use each, and anything still waiting for a person. Look here when somebody asks what you can reach, wants something connected or changed, or says it isn\'t working or that they are stuck, and before saying you can\'t get at something. check asks after one of them: a connected look-up system is tested now, and anything else says where it stands.',
+      inputSchema: { check: z.string().optional().describe('One of them by its name, connected or not') },
+    }, wrap('connections', (a, extra) => connect.list(extra?.scope, a.check, keyAgent(extra), reads(extra))));
     server.registerTool('connection_request', {
       description: `Connect any website, app or platform for the people you work for, and look after it. It isn't limited to a list: if somebody can sign in to it in a browser, you can connect it. Do this yourself, as soon as somebody wants something connected or work needs something you can't get at: find the address it signs in at (a web search if you need to) and call this. Don't explain steps first, don't ask for a key, an API or a developer app, and never send anybody to settings.
 What happens: your browser signs itself in with a login saved in the company's 1Password. If that works, nobody has to do anything and you carry on in the same turn. If the site needs a person (no saved login, a code on their phone, a puzzle), they get one button on the task that opens the site for them, and you get a turn when they have finished. You never see a password, and never ask for one in the chat.

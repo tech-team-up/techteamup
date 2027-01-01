@@ -6,11 +6,36 @@ import { browsersFor, choicesFor, chosenNow, otherConnections, whoFills, whoUses
 import { asksOpen, saidOf, SYSTEMS } from './clientsystems.js';
 import { isOwner, ownersOnly, teamsOn } from './teams.js';
 import { listPeople, person } from './people.js';
+import { getTaskById } from './db.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
 export const KINDS = ['connect', 'who', 'login', 'disconnect'];
 const TITLE = { connect: (n) => `Connect ${n}`, who: (n) => `Who can use ${n}`, login: (n) => `A new login for ${n}`, disconnect: (n) => `Disconnect ${n}` };
 export const cardTitle = (c) => TITLE[c.kind](SYSTEMS[c.svc].name);
+
+// Asking after one of them by name (connections, check). { test } is a system whose login can be tried now, { said } is
+// the answer for one that can't, and neither is a name nobody here knows. It reads only what list() has already
+// decided this run may hear, so it can't say more than that.
+export function askedAfter({ connections, cards_open: open }, check) {
+  const want = String(check).trim().toLowerCase();
+  const host = want.replace(/^https?:\/\//, '').split(/[/?#:]/)[0];
+  const rows = connections.filter((c) => [c.system, c.name].some((n) => String(n || '').toLowerCase() === want) || (c.site && (host === c.site || host.endsWith(`.${c.site}`))));
+  const live = (c) => c.status === 'connected';
+  const tried = rows.find((c) => live(c) && c.who_has_the_login);
+  if (tried) return { test: tried };
+  const it = rows.find(live) || rows[0];
+  if (!it) {
+    const known = Object.keys(SYSTEMS).find((s) => s === want || SYSTEMS[s].name.toLowerCase() === want);
+    return known ? { said: { system: SYSTEMS[known].name, status: 'not switched on here', tested: false, said: 'These look-ups aren’t switched on here, so nothing was tested. If its website is enough, connect that with connection_request.' } } : {};
+  }
+  const base = { system: it.name || it.system, status: it.status, tested: false };
+  if (it.site) return { said: { ...base, open_at: it.open_at, said: 'It’s a website, signed in in your browser, so there is no test for it here. Open it in your browser and look.' } };
+  if (live(it)) return { said: { ...base, said: 'It’s connected, but it can’t be tested from here. Make one small look-up with it and see.' } };
+  const card = open.find((c) => c.task && c.system === it.name);
+  const where = it.status === 'not connected' ? 'It isn’t connected yet' : 'It isn’t set up for the people this work is for';
+  return { said: { ...base, ...(card ? { card } : {}), said: `${where}, so nothing was tested. ${card ? `A card for it is already waiting on ${card.task}, for ${card.waiting_for}. Say so instead of asking for another.` : 'If the work needs it, use connection_request.'}` } };
+}
+export const checkable = ({ connections }) => words([...new Set(connections.map((c) => c.name || c.system))], 30);
 
 export function setupCards(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS connect_cards (
@@ -94,7 +119,7 @@ export function createConnectCards({ db, systems, owners, signers = () => [], no
 
   // What the assistant may say about connections in this run. Work other people can read, and anyone who isn't an
   // owner, hears only what works for them: the rest reads the same whether an owner has it or nobody does.
-  async function list({ userId = null, at: where = null, taskId = null } = {}) {
+  async function list({ userId = null, at: where = null, taskId = null, sees = () => false } = {}) {
     const has = await systems.all();
     const all = !userId || (isOwner(db, userId) && ownersOnly(db, userId, where)) || !teamsOn(db);
     const mine = (u) => u.people.some((p) => p.id === userId);
@@ -110,7 +135,10 @@ export function createConnectCards({ db, systems, owners, signers = () => [], no
         return { system: r.key, name: r.name, looks_up: r.looks, status: yes ? 'connected' : all ? 'not connected' : 'not set up for them', ...(yes && all ? { can_use: names(r.uses), account: saidOf(db, r.key) || undefined } : yes && here(r.uses).length ? { can_use_in_this_workspace: words(here(r.uses), 12) } : {}), ...(r.fixed ? {} : { who_has_the_login: SYSTEMS[r.key].who }) };
       }),
       workspaces: all ? choicesFor(db, systems.agents).map((c) => ({ name: c.label, people: words(c.people.map((p) => p.name), 12) })) : undefined,
-      cards_open: openAll().filter((c) => all || c.taskId === taskId).map((c) => forAgent(c, all)),
+      cards_open: openAll().filter((c) => all || c.taskId === taskId).map((c) => {
+        const t = getTaskById(db, c.taskId);
+        return { ...forAgent(c, all), ...(t && sees(t) ? { task: t.ref } : {}) }; // which work, only where this run may read it
+      }),
       anything_else: 'For a system not listed: if its website is enough, browser_sign_in has a person sign your browser in to it. If it gives out a key, find the steps in its own current guide and pass them to key_request (steps), so they are shown where to get it. Never send anybody to settings to look for it themselves.',
     };
   }

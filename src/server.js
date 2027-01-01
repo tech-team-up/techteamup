@@ -23,9 +23,9 @@ import { answerSender, createHeldYes } from './heldyes.js';
 import { createRepeats, repeatBlock, taskIdsWithJobs } from './repeats.js';
 import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
-import { nameRuns, runKey } from './runscope.js';
+import { issueLessonKey, nameRuns, runKey } from './runscope.js';
 import { askPlace, asksWho, needsAsking, isOwner as companyOwner, mayOpenPrivate, openPrivate, ownersOnly, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
-import { filed, forgotten, listConnections, setConnection, mayLearn, mayUse, memoryFor, workOf, removeSkill, sawConnections } from './teamuse.js';
+import { filed, forgotten, listConnections, setConnection, mayLearn, mayReview, mayUse, memoryFor, workOf, removeSkill, sawConnections } from './teamuse.js';
 import { askTeam, askTeams, lockedPage, personTeams, seesBit, skillCheckPage, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
 import { createHelp, DEFAULT_RELAY, wantsPrivate } from './help.js';
@@ -44,7 +44,7 @@ import { createGate, KINDS as GATED_KINDS, recordFile } from './gated.js';
 import { createSignInAsks, SIGN_IN_URL } from './signinasks.js';
 import { firstSteps, hideFirstSteps, setupFirstSteps } from './firststeps.js';
 import { createSkillFiles } from './skillfiles.js';
-import { cardTitle, createConnectCards } from './connectcards.js';
+import { askedAfter, cardTitle, checkable, createConnectCards } from './connectcards.js';
 import { viewerSession } from './viewer.js';
 import { createSites, siteAddress, SITE_NAME } from './sites.js';
 import { asksOpen, createSystems, saidOf, setupSystems, SYSTEMS, systemsRoutes } from './clientsystems.js';
@@ -55,7 +55,7 @@ import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
 import { browserGone, companyPeople, personLeaves, setCompanyPeople, createPersonBrowsers, keyOfPerson, personOfHeld, personOfKey } from './personbrowsers.js';
-import { AI_PROVIDERS, createAiAccounts } from './aiaccounts.js';
+import { AI_PROVIDERS, createAiAccounts, memoryWithout } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
 import * as sv from './setupviews.js';
@@ -432,6 +432,12 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     return { system: a.name, status: 'waiting for an owner', next: `${place} doesn’t have your browser yet. The task shows an owner one button to give it. Send only a summary with task_update (no status, needs, context, options or action), say so in a line, then end your turn. You get a turn when they have, and connect it then.` };
   };
   const peopleOf = (k) => browserPeople(k).people.map((p) => p.name).join(', ');
+  // Everybody but the one about to sign in, whose work can use this browser.
+  const othersOn = (k, uid) => {
+    if (personOfKey(k) != null) return ''; // somebody's own: nobody else's work
+    const may = personBrowsers && k === 'main' ? companyPeople(db) : null;
+    return words(browserPeople(k).people.filter((p) => p.id !== uid && (!may || may.includes(p.id))).map((p) => p.name));
+  };
   const siteLine = (row, event, by, more = {}) => gate.record({ event, site: row.site, by, name: by == null ? '' : person(db, by)?.label || 'Someone', ...(row.browser === 'main' ? {} : { agent: row.browser }), ...more });
   async function connectSite(task, { system, url, why, login, kind }, by, agent) {
     const k = signIns.whose?.(task, url, agent) || agent;
@@ -467,20 +473,21 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     return { system: name, site: u.hostname, status: 'waiting for a person to sign in', because: r.why || undefined, next: `The task shows them one button, Open ${name}. Send only a summary with task_update (no status, needs, context, options or action), say in a line that they sign in there and you do the rest, then end your turn.${offer ? ' You can add that with 1Password connected (connection_request, system onepassword) you would sign in by yourself next time.' : ''}` };
   }
   const cardTools = (cards || hasGate) && {
-    async list(scope, check, agent = 'main') {
+    async list(scope, check, agent = 'main', sees = undefined) {
       const uid = scope?.userId ?? null;
-      const said = cards ? await cards.list({ userId: uid, at: scope ? scope.taskId ?? scope.place ?? null : null, taskId: scope?.taskId ?? null }) : { connections: [], cards_open: [] };
+      const said = cards ? await cards.list({ userId: uid, at: scope ? scope.taskId ?? scope.place ?? null : null, taskId: scope?.taskId ?? null, sees }) : { connections: [], cards_open: [] };
       const on = scope?.taskId ? getTaskById(db, scope.taskId) : null;
       if (hasGate && browsers.has(agent) && (on ? hasBrowserHere(agent, on, uid) : mayBrowse(agent, uid))) {
         said.connections.unshift(...sites.on(agent).map((r) => ({ system: r.name, site: r.site, open_at: r.url, status: 'connected', how: 'signed in, in your browser', can_use: peopleOf(agent) })));
         said.anything_else = 'Any other website, app or platform: connect it yourself with connection_request (its name and the address it signs in at). It doesn’t have to be listed here.';
       }
       if (!check) return said;
-      const it = said.connections.find((c) => c.system === String(check).toLowerCase());
-      if (it?.status !== 'connected' || !it.who_has_the_login) throw refusal('That isn’t a look-up system connected here. Nothing was tested. For a website, open it in your browser and look.');
+      const { test: it, said: answer } = askedAfter(said, check);
+      if (answer) return { ...said, check: answer };
+      if (!it) throw refusal(`That isn’t the name of anything you can use here. Nothing was tested. ${said.connections.length ? `You can check ${checkable(said)}.` : 'There is nothing here to check.'}${hasGate ? ' For any other website, open it in your browser and look.' : ''}`);
       const has = await systems.all();
-      const works = await systems.run(has.on[it.system][0], 'check', it.system).then((x) => ({ works: true, said: x.message }), (e) => ({ works: false, said: e.message }));
-      return { ...said, check: { system: it.name, ...works } };
+      const works = await systems.run(has.on[it.system]?.[0], 'check', it.system).then((x) => ({ works: true, said: x.message }), (e) => ({ works: false, said: e.message }));
+      return { ...said, check: { system: it.name, status: it.status, tested: true, ...works } };
     },
     async request(task, { system = '', kind = 'connect', who, how = 'website', ...rest }, scope, agent = 'main') {
       const svc = Object.keys(SYSTEMS).find((x) => x === String(system).trim().toLowerCase() || SYSTEMS[x].name.toLowerCase() === String(system).trim().toLowerCase()) || null;
@@ -1137,6 +1144,10 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (Array.isArray(b.filed)) filed(db, agent, b.filed);
     if (b.memory) return res.json({ ok: true, memory: memoryFor(db, agent, b.session) });
     if (b.learn) return res.json(mayLearn(db, agent, b.session));
+    if (b.review) {
+      const r = mayReview(db, agent, b.session);
+      return res.json({ ok: r.ok, ...(r.work ? { run: issueLessonKey(db, r.work, agent.id) } : {}) });
+    }
     if (b.name == null) return res.json({ ok: true });
     // A browser for each person: whose this step is for, and the pass its gate opens that one on. No owner switches it on
     // for a workspace first: it opens the person's own sign-ins, or the company's for those an owner lets use them.
@@ -2364,7 +2375,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
     task.signIns = signIns.openOn(task.id).map((a) => {
-      if (!a.allow) return { ...a, can: !viewer() || gate.mayKind(viewer(), 'web'), who: orWords(mayDrive().map((p) => p.label)) };
+      if (!a.allow) return { ...a, can: !viewer() || gate.mayKind(viewer(), 'web'), others: viewer() ? othersOn(a.agent, viewer().id) : '', who: orWords(mayDrive().map((p) => p.label)) };
       const place = placeOfWork(a.allow);
       return { ...a, mine: !!viewer() && gateOwner(viewer()), place: place.name, people: words(place.people.map((p) => p.name)), open: words(sites.on(a.agent).map((x) => x.name)), owners: words(listPeople(db).filter(gateOwner).map((p) => p.label)) };
     });
@@ -4407,6 +4418,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   gatedRoutes(app, {
     browsers,
     signIns,
+    othersOn,
     signsItself: (k) => sites.signsItself(k),
     signedIn: async (task, a, who, by) => {
       await sites.add(a.agent, { url: a.url, name: a.name, by }).then((c) => c.fresh && siteLine(c, 'site connected', by), (e) => log.error(`connected site: ${e.message}`));
@@ -4496,8 +4508,18 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const keyAgents = () => listAgents(db).filter((a) => keyAsks.configured(isMainAgent(a) ? 'main' : a.key));
   const keysOf = (k) => (k && k !== 'main' ? keyAgents().find((a) => a.key === k) : null) || mainAgent(db);
   const keyWord = (a) => (isMainAgent(a) ? 'main' : a.key);
-  const keysPage = (res, msg = {}, status = 200, who = keysOf(null)) => page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('keys', v.agentKeysPage({ configured: keyAsks.configured(), agent: { key: keyWord(who), name: who.name }, agents: keyAgents().map((a) => ({ key: keyWord(a), name: a.name })), keys: keyAsks.names(keyWord(who)).map((n) => ({ ...n, by: n.set_by ? person(db, n.set_by)?.label || '' : '' })), open: keyAsks.openAll(keyWord(who)).map((k) => ({ ...k, ref: k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null })) }), msg) });
-  app.get('/admin/keys', (req, res) => adminOnly(req, res) || keysPage(res, { ok: String(req.query.ok || '').slice(0, 200) }, 200, keysOf(String(req.query.agent || ''))));
+  // What memory runs on, asked only where the page or a removal needs it. One memory for every agent: the main one's command knows.
+  const memoryNow = () => mainAccounts.memoryStatus?.().catch(() => null) ?? null;
+  const keysPage = async (res, msg = {}, status = 200, who = keysOf(null)) => {
+    const memory = keyAsks.names(keyWord(who)).some((n) => n.name === 'ANTHROPIC_API_KEY') ? await memoryNow() : null;
+    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('keys', v.agentKeysPage({ configured: keyAsks.configured(), memory, agent: { key: keyWord(who), name: who.name }, agents: keyAgents().map((a) => ({ key: keyWord(a), name: a.name })), keys: keyAsks.names(keyWord(who)).map((n) => ({ ...n, by: n.set_by ? person(db, n.set_by)?.label || '' : '' })), open: keyAsks.openAll(keyWord(who)).map((k) => ({ ...k, ref: k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null })) }), msg) });
+  };
+  // What a removal did to memory, for the line at the top of the page.
+  const memorySaid = (memory, agent, id) => {
+    const m = memoryWithout(memory, agent, id);
+    return m ? ` ${v.memoryAfter(m, { agent, nameOf: (k) => (k === 'main' ? mainAgent(db)?.name : aiAdded().find((x) => x.key === k)?.agent.name) || names.assistant })}` : '';
+  };
+  app.get('/admin/keys', (req, res) => adminOnly(req, res) || keysPage(res, { ok: String(req.query.ok || '').slice(0, 400) }, 200, keysOf(String(req.query.agent || ''))));
   app.post('/admin/keys', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
@@ -4526,8 +4548,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const who = keysOf(String(req.body?.agent || ''));
     if (String(req.body?.agent || 'main') !== keyWord(who)) return refuse(req, res, 'No such agent.', 404);
     try {
+      const memory = name === 'ANTHROPIC_API_KEY' ? await memoryNow() : null;
       await keyAsks.remove(name, keyWord(who));
-      res.redirect(303, `/admin/keys?agent=${keyWord(who)}&ok=${encodeURIComponent(`${name} is removed from ${who.name}'s settings.`)}`);
+      res.redirect(303, `/admin/keys?agent=${keyWord(who)}&ok=${encodeURIComponent(`${name} is removed from ${who.name}'s settings.${memorySaid(memory, keyWord(who), '')}`)}`);
     } catch (e) {
       keysPage(res, { error: e.message }, e.status || 400, who);
     }
@@ -4553,7 +4576,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     let memory = null;
     if (aiAccounts.configured()) {
       // Memory is asked at the same time; a command without it answers nothing and the page shows nothing.
-      const mem = aiAccounts.memoryStatus?.().catch(() => null);
+      const mem = memoryNow();
       try {
         accounts = await aiAccounts.status();
         // A connect (or a disconnect) shows here first: work waiting for an account starts at once.
@@ -4562,6 +4585,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
         error = e.message;
       }
       memory = (await mem) || null;
+      // A command that doesn't list the keys memory can run on: the main agent's own.
+      if (memory && !memory.keys) memory.keys = key === 'main' ? (accounts?.anthropic || []).filter((a) => a.kind === 'api_key').map((a) => ({ agent: 'main', id: a.id })) : [];
     }
     const signIn = signInId ? aiAccounts.get(signInId) : null;
     page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, memory, providers: AI_PROVIDERS, agent: key, agents: [{ key: 'main', name: mainAgent(db)?.name }, ...aiAdded().map((x) => ({ key: x.key, name: x.agent.name }))] }), msg) });
@@ -4577,7 +4602,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (adminOnly(req, res)) return;
     const id = String(req.query.signin || '').slice(0, 64);
     const s = id ? res.locals.ai.accounts.get(id) : null;
-    await aiPage(res, s ? aiDone(s) : { ok: String(req.query.ok || '').slice(0, 300), error: String(req.query.error || '').slice(0, 300) }, s ? id : '');
+    await aiPage(res, s ? aiDone(s) : { ok: String(req.query.ok || '').slice(0, 400), error: String(req.query.error || '').slice(0, 300) }, s ? id : '');
   });
   app.get('/admin/ai-accounts/signin/:id', (req, res) => {
     if (adminOnly(req, res)) return;
@@ -4627,7 +4652,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     }
   });
   // Memory's own ChatGPT sign-in (aiaccounts.js, memory*): start, the address pasted back, cancel, disconnect.
-  const memoryOk = (m) => (m.state === 'chatgpt' ? `Memory is connected to ChatGPT${m.account ? ` (${m.account})` : ''}. ${names.assistant} recalls what it has learned from now on.` : m.state === 'anthropic' ? 'Memory is disconnected from ChatGPT and uses your Anthropic API key.' : `Memory is disconnected. ${names.assistant} keeps what it has saved but can't recall it until memory is connected again.`);
+  const memoryOk = (m) => (m.state === 'chatgpt' ? `Memory is connected to ChatGPT${m.account ? ` (${m.account})` : ''}. ${names.assistant} keeps everything it saved before.` : m.state === 'anthropic' ? 'Memory is disconnected from ChatGPT and uses your Anthropic API key.' : `Memory is disconnected. ${names.assistant} keeps what it has saved but can't recall it until memory is connected again.`);
   app.post('/admin/ai-accounts/memory/connect', async (req, res) => {
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
@@ -4669,9 +4694,15 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   app.post('/admin/ai-accounts/remove', express.urlencoded({ extended: false }), async (req, res) => {
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    const { key, accounts } = res.locals.ai;
+    const provider = String(req.body?.provider || '');
+    const id = String(req.body?.id || '');
     try {
-      await res.locals.ai.accounts.remove(String(req.body?.provider || ''), String(req.body?.id || ''));
-      res.redirect(303, aiTo(res, 'ok=Disconnected.'));
+      const memory = provider === 'anthropic' ? await memoryNow() : null;
+      if (memory && !memory.keys && key === 'main') memory.keys = (await accounts.status()).anthropic.filter((a) => a.kind === 'api_key').map((a) => ({ agent: 'main', id: a.id }));
+      await accounts.remove(provider, id);
+      const said = memorySaid(memory, key, id);
+      res.redirect(303, aiTo(res, `ok=${encodeURIComponent(`Disconnected.${said}`)}`, said ? '#memory' : ''));
     } catch (e) {
       await aiFailed(res, e);
     }

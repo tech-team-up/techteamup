@@ -253,3 +253,51 @@ test('1Password is for the browser that does this task’s work, so nobody is as
   await nina.post('/admin/systems/onepassword/remove', { browser: 'main' });
   assert.deepEqual(cmd.on(), []);
 });
+
+test('asked whether one is connected: a plain answer for any it knows, and only an unknown name is refused', async (t) => {
+  const { login, task, tool, ids } = await start(t);
+  const nina = await login('owner');
+  await nina.step();
+  const [ref, other] = [await task(1, 'Private'), await task(1, 'Private')];
+  const check = async (name, on = ref, who = 1) => (await tool(who, on, 'connections', { check: name })).d?.check;
+  const none = await check('xero');
+  assert.deepEqual([none?.system, none?.status, none?.tested, none?.card], ['Xero', 'not connected', false, undefined]);
+  assert.match(none.said, /isn’t connected[^]*connection_request/);
+  await tool(1, ref, 'connection_request', { system: 'xero' });
+  for (const on of [ref, other]) { // its own work, and other work this owner can open
+    const waits = await check(' Xero ', on);
+    assert.deepEqual([waits.tested, waits.card.task, waits.card.asking], [false, ref, 'Connect Xero']);
+    assert.match(waits.card.waiting_for, /Nina/);
+  }
+  assert.match((await tool(1, ref, 'connections', { check: 'xero' })).text, /"connections"/, 'the usual list comes with it');
+  const no = (await tool(1, ref, 'connections', { check: 'sage' })).text;
+  assert.match(no, /Nothing was tested[^]*Linnworks[^]*Xero[^]*1Password/);
+  assert.doesNotMatch(no, /sage/, 'what was typed isn’t kept in the error log’s words');
+  assert.equal((await check('outlook')).status, 'not switched on here', 'one of ours this install doesn’t offer');
+  await nina.post('/admin/systems/xero/set', { ...XERO, place: `w${ids.own}` });
+  const yes = await check('XERO');
+  assert.deepEqual([yes.tested, yes.works, yes.status, yes.said], [true, true, 'connected', 'Connected to Harbour Ltd.']);
+});
+
+test('checking one tells staff nothing an owner has kept from them', async (t) => {
+  const { db, login, task, tool, ids } = await start(t);
+  const nina = await login('owner');
+  await nina.step();
+  const [mine, theirs] = [await task(1, 'Private'), await task(ids.kate)];
+  sawConnections(db, 1, ['payroll']); // owners only until an owner says otherwise
+  const ask = (name) => tool(ids.kate, theirs, 'connections', { check: name });
+  const before = await ask('xero');
+  assert.deepEqual([before.d?.check.status, before.d?.check.tested], ['not set up for them', false]);
+  await tool(1, mine, 'connection_request', { system: 'xero' });
+  assert.equal((await ask('xero')).text, before.text, 'a card on work she can’t open is not mentioned');
+  await nina.post('/admin/systems/xero/set', { ...XERO, place: `w${ids.own}` });
+  assert.equal((await ask('xero')).text, before.text, 'the same words once an owner has it');
+  assert.equal((await tool(1, mine, 'connections', { check: 'payroll' })).d.check.status, 'connected');
+  const hidden = (await ask('payroll')).text;
+  assert.equal(hidden, (await ask('nonsense')).text, 'one she isn’t told of reads as a name nobody knows');
+  assert.doesNotMatch(hidden, /payroll/i);
+  await tool(ids.kate, theirs, 'connection_request', { system: 'xero' });
+  assert.deepEqual([(await ask('xero')).d.check.card.task, (await ask('xero')).d.check.card.asking], [theirs, 'Connect Xero']);
+  await nina.post('/admin/systems/xero/use', { place: `w${ids.sales}` });
+  assert.equal((await ask('xero')).d.check.works, true, 'hers to test once it is set up for her work');
+});

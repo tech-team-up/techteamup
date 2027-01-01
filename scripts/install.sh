@@ -113,12 +113,12 @@ mkdir -p "$HOME_DIR" "$DATA_DIR" "$CONF_DIR"
 # Only this user can read the install: its database, keys and settings.
 chmod 700 "$HOME_DIR" "$DATA_DIR" "$CONF_DIR"
 UPDATE=0
-# A fresh copy of the code takes the old one's place. What setup.sh installed for the optional voice
+# A fresh copy of the code takes the old one's place. What setup.sh installed for the optional
 # services is in that folder and isn't part of the code, so it moves across: it takes minutes and
 # gigabytes to make again, and without it a running service can't start.
 swap_code() {
   local p
-  for p in voice/.venv voice/.venv-pocket voice/models transcribe/.venv transcribe/models; do
+  for p in voice/.venv voice/.venv-pocket voice/models transcribe/.venv transcribe/models whatsapp/node_modules; do
     if [ -d "$APP_DIR/$p" ] && [ ! -e "$APP_DIR.new/$p" ]; then mkdir -p "$APP_DIR.new/${p%/*}" && mv "$APP_DIR/$p" "$APP_DIR.new/$p"; fi
   done
   rm -rf "$APP_DIR" && mv "$APP_DIR.new" "$APP_DIR"
@@ -184,17 +184,18 @@ chmod 600 "$ENV_FILE"
 
 # --- The service ------------------------------------------------------------------------------------
 health() { curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; }
-# The optional voice services (voice/, transcribe/) run beside the app from its folder, each as a service
+# The optional services (voice/, transcribe/, whatsapp/) run beside the app from its folder, each as a service
 # of its own once its setup.sh --service has run. An update changes their code too, so each one that is
 # switched on is restarted, after setting it up again when what it installs has changed (or was never
 # noted). One that can't be updated keeps running as it was and never stops the app's own update.
 update_extra() {
-  local kind="$1" what="$2" unit="$NAME-$1.service" dir="$APP_DIR/$1" want k v
+  local kind="$1" what="$2" unit="$NAME-$1.service" dir="$APP_DIR/$1" mark="$APP_DIR/$1/.venv/.set-up" want k v
+  [ "$kind" != whatsapp ] || mark="$dir/node_modules/.set-up"
   systemctl --user is-enabled --quiet "$unit" 2>/dev/null || return 0
   # Only the one that runs from this install's folder (a unit of your own may run another checkout's).
   [ "$(systemctl --user show -p WorkingDirectory --value "$unit")" = "$dir" ] || return 0
-  want="$({ cat "$dir"/setup.sh "$dir"/requirements*.txt "$dir"/*.pins "$dir"/models.sha256 2>/dev/null || true; } | sha256sum)"
-  if [ "$(cat "$dir/.venv/.set-up" 2>/dev/null || true)" != "$want" ]; then
+  want="$({ cat "$dir"/setup.sh "$dir"/requirements*.txt "$dir"/*.pins "$dir"/models.sha256 "$dir"/package-lock.json 2>/dev/null || true; [ "$kind" != whatsapp ] || "$NODE" -v; } | sha256sum)"
+  if [ "$(cat "$mark" 2>/dev/null || true)" != "$want" ]; then
     say "Updating $what (it can take a few minutes)"
     if ! (
       # The model named in its settings, and the build it has now (GPU or not), stay as they are.
@@ -212,7 +213,7 @@ update_extra() {
       note "$what couldn't be updated (above), so it runs as it was. Try again with: TTU_NAME=$NAME $dir/setup.sh --service"
       return 0
     fi
-    printf '%s' "$want" > "$dir/.venv/.set-up"
+    printf '%s' "$want" > "$mark"
   fi
   systemctl --user restart "$unit" && note "$what: restarted on the new version" || note "$what didn't restart: journalctl --user -u $unit"
 }
@@ -291,7 +292,7 @@ EOF
   fi
   for _ in $(seq 1 60); do health && break; sleep 1; done
   health || { journalctl --user -u "$NAME" -n 30 --no-pager 2>/dev/null || true; die "it did not start (the log is above)"; }
-  if [ "$UPDATE" = 1 ]; then update_extra voice "Voice calls"; update_extra transcribe "Typing up voice notes"; fi
+  if [ "$UPDATE" = 1 ]; then update_extra voice "Voice calls"; update_extra transcribe "Typing up voice notes"; update_extra whatsapp "WhatsApp reading"; fi
   LOGS="journalctl --user -u $NAME -f"
   # earlyoom ignores the memory floor and kills by size, so the app (often the biggest program) goes first
   # unless it is on its avoid list. Only root can change that list (docs/internals.md, Host settings).

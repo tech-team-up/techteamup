@@ -14,6 +14,9 @@ TechTeamUp decides who may use what; this asks it, so nothing rests on what the 
 - A conversation opens with what is already stored that fits its first message, read from those same places (no AI
   call). The memory plugin's own answer comes too late for a first turn, so a task of one turn had no memory at all.
 
+- After a long turn Hermes looks back over it to save what was learned, on the person's AI account. TechTeamUp says
+  first whether it could save anything, and gives it a key for this workspace's skills; if not, it isn't run.
+
 A helper the agent starts has a conversation of its own, so it is answered for as the one that started it.
 TechTeamUp's own tools pass: they check the run key themselves.
 """
@@ -22,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import re
 import threading
@@ -69,6 +73,14 @@ ELSEWHERE = ("That memory belongs to another workspace or person, so nothing was
              "only the memory of the work you are doing now (peer 'user'). Don't try another way to reach it.")
 # Arguments of the memory tools that name whose memory is meant.
 WHOSE = ("peer", "peers", "peer_id", "target", "observer", "about")
+# This workspace's skills, the only TechTeamUp tools a look back over a finished turn has.
+SKILL_SAVE = f"{MCP_PREFIX}{OWN_SERVER}__team_skill_save"
+SKILL_TOOLS = {SKILL_SAVE, f"{MCP_PREFIX}{OWN_SERVER}__team_skill_get", f"{MCP_PREFIX}{OWN_SERVER}__team_skill_list"}
+log = logging.getLogger(__name__)
+REVIEW_OVER = "The turn this looked back on is over, so nothing was done. Don't try again."
+# Each conversation's model calls since it last saved a workspace skill, and its key while it is looked back on.
+_since_save: dict[str, set] = {}
+_lesson_keys: dict[str, str] = {}
 _parents: dict[str, str] = {}
 _lock = threading.Lock()
 
@@ -266,6 +278,10 @@ CLEARED = ("Checked by TechTeamUp: everyone who can read this task may know all 
 
 
 def _on_transform_tool_result(tool_name: str = "", result: Any = None, session_id: str = "", **_: Any) -> Optional[str]:
+    if tool_name == SKILL_SAVE and _reviewing():  # Hermes' own line on a review knows only its own skills, and says none
+        done = re.search(r'saved\\*"\s*:\s*\\*"(new|changed)', str(result))
+        log.info("Look back over %s: %s", session_id, "a workspace skill was saved" if done else "TechTeamUp did not save the skill")
+        return None
     if tool_name not in ("honcho_search", "honcho_chat") or not isinstance(result, str):
         return None
     try:
@@ -451,7 +467,68 @@ def check(tool_name: str, session_id: str = "", args: Any = None) -> Optional[st
     return None
 
 
-def _on_pre_tool_call(tool_name: str = "", args: Any = None, session_id: str = "", **_: Any) -> Optional[dict[str, str]]:
+# --- Looking back over a finished turn ---
+def _reviewing() -> bool:
+    try:
+        from tools.skill_provenance import is_background_review  # noqa: PLC0415
+        return bool(is_background_review())
+    except Exception:
+        return False
+
+
+def _on_pre_background_review(session_id: str = "", **_: Any) -> Optional[dict[str, str]]:
+    """Before the review makes its first AI call: it is left out where it could save nothing."""
+    no = {"action": "skip_skills"}
+    sid = _root(session_id)
+    with _lock:
+        since = _since_save.pop(sid, None)
+        _lesson_keys.pop(sid, None)
+    try:
+        from hermes_cli.config import load_config_readonly  # noqa: PLC0415
+        cfg = load_config_readonly()
+        # Hermes leaves it out by itself soon after its own skill tool was used. It doesn't know TechTeamUp's.
+        if since is not None and len(since) < int((cfg.get("skills") or {}).get("creation_nudge_interval", 10)):
+            return no
+        said = _ask({"session": sid, "review": True})
+        if said.get("ok") is not True:
+            return no
+        key = said.get("run")
+        if not key:  # it learns in the agent's own skills
+            return None
+        if SKILL_SAVE not in (((cfg.get("auxiliary") or {}).get("background_review") or {}).get("extra_tools") or []):
+            return no
+        with _lock:
+            if len(_lesson_keys) > 500:
+                _lesson_keys.clear()
+            _lesson_keys[sid] = str(key)
+        return None
+    except Exception:
+        return no
+
+
+def _skill_call(name: str, session_id: str, api_request_id: str) -> Optional[dict[str, Any]]:
+    """Gives a review's call its key, and otherwise notes how long ago this conversation saved a skill itself."""
+    sid = _root(session_id)
+    if _reviewing():
+        if name not in SKILL_TOOLS:
+            return None
+        with _lock:
+            key = _lesson_keys.get(sid)
+        return {"action": "modify", "args": {"run": key}} if key else {"action": "block", "message": REVIEW_OVER}
+    with _lock:
+        if name == SKILL_SAVE:
+            if len(_since_save) > 5000:
+                _since_save.clear()
+            _since_save[sid] = set()
+        elif sid in _since_save and api_request_id and sid == str(session_id):
+            _since_save[sid].add(str(api_request_id))
+    return None
+
+
+def _on_pre_tool_call(tool_name: str = "", args: Any = None, session_id: str = "", api_request_id: str = "", **_: Any) -> Optional[dict[str, Any]]:
+    held = _skill_call(str(tool_name or ""), session_id, api_request_id)
+    if held:
+        return held
     if str(tool_name or "").startswith("honcho_"):
         try:
             return _recall(tool_name, args, session_id)
@@ -497,4 +574,5 @@ def register(ctx) -> None:
     ctx.register_hook("pre_llm_call", _on_pre_llm_call)
     ctx.register_hook("transform_tool_result", _on_transform_tool_result)
     ctx.register_hook("subagent_start", _on_subagent_start)
+    ctx.register_hook("pre_background_review", _on_pre_background_review)
     threading.Thread(target=_tell_accounts, daemon=True, name="ttu-team-guard").start()

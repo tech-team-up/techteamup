@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { addPerson, setOwner } from '../src/auth.js';
 import { companyPeople, createPersonBrowsers, personOfHeld, personOfKey, setCompanyPeople, personLeaves, signPass, sitesOf } from '../src/personbrowsers.js';
 import { setMeta } from '../src/db.js';
-import { bindRunKey, endRunKeyOf, nameRuns, noteRun, personOfRun, plantRunKey, runKey, scopeOfRun } from '../src/runscope.js';
+import { bindRunKey, endRunKeyOf, issueLessonKey, nameRuns, noteRun, personOfRun, personOfWork, plantRunKey, runKey, scopeOfRun } from '../src/runscope.js';
 import * as T from '../src/teams.js';
 import { setupSites } from '../src/sites.js';
 import { setup } from './helpers.js';
@@ -52,6 +52,16 @@ test('work opens the browser of whoever asked for it, on a pass the gate checks'
   for (const k of ['main', 'p0', 'p-1', 'p2x', 'a2', '', null]) assert.equal(personOfKey(k), null, String(k));
 });
 
+test('the look back over a finished turn is nobody’s words, and opens no browser', async (t) => {
+  const { db, scott, steve, task } = await company(t);
+  const x = await task(scott, true);
+  const back = issueLessonKey(db, { uid: scott, at: x.id }, 1);
+  assert.ok(back);
+  assert.equal(personOfWork({ taskId: x.id }), null, 'the look back counts as nobody');
+  const end = plantRunKey({ userId: steve, taskId: x.id });
+  assert.equal(personOfWork({ taskId: x.id }), steve, 'and stands in nobody else’s way');
+  end();
+});
 test('what waits in somebody’s browser is asked for in their work alone', async (t) => {
   const { db, scott, steve, task, b } = await company(t);
   const x = await task(scott, true);
