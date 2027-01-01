@@ -422,6 +422,11 @@ export { APP_AUTHOR };
 export const noteVia = (source) => `${String(source || 'a routine').replace(/[[\]\n]/g, ' ').trim().slice(0, 80)} (a note, not ${names.owner}'s words)`;
 // The owner's words from the Ask box to a task waiting on them: his message, never the answer to its
 // card. The label says so to the agent (runInstructions has the rule for it) and to him on the page.
+// What the person who pressed it is told when words on the task had not been read yet.
+export const WORDS_FIRST = {
+  Approve: 'Approved, but not closed yet: a message here hadn’t been read, so that goes first.',
+  'Mark as done': 'Not marked as done yet: a message here hadn’t been read, so that goes first.',
+};
 export const CARD_STAYS = '(the card stays open)';
 export const cardStaysVia = (via) => `${String(via || 'Ask box').replace(/[[\]\n]/g, ' ').trim().slice(0, 80)} ${CARD_STAYS}`;
 // A turn's text put back in the queue (it never reached the model) that leaves the task's status and
@@ -432,6 +437,11 @@ const SORTING_LINE = 'Finding where this belongs';
 const heldLine = () => `Waiting to reach ${names.assistant}, then it starts by itself`;
 // The same wait while an update is going on (UPDATING_FILE), when it is known to be short.
 const UPDATING_LINE = 'TechTeamUp is updating. This starts by itself in about a minute.';
+// Words a person typed beside a card that stayed open: put in the queue as a note is, so the card and the
+// status stay as they are, but never a routine's.
+const BESIDE_CARD = /^(\[Relayed from [^\]]*?) \(the card stays open\)\]/;
+// A row of the queue that a person wrote (the rest are routines' notes, which may give way).
+export const personWrote = (q) => !q.note || q.author_id != null || BESIDE_CARD.test(q.text);
 const keepsCard = (text) => /^\[Relayed from [^\]]*\((?:a note, not |the card stays open\))/.test(text);
 // Sources that are routines/jobs, not a chat the owner wrote in: their task_message is taken as a note.
 // Statuses where a note is kept on the task page instead of starting a turn.
@@ -861,7 +871,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
   // go with the owner's message at once, with a later note in one turn, or stay queued under a pause.
   function dropWaitingTurn(taskId, why) {
     const claim = claims.get(taskId);
-    if (claim && !claim.sending) claim.ac.abort(Object.assign(new Error(`the waiting messages gave way: ${why}`), { name: 'AbortError' }));
+    if (claim && !claim.sending) claim.ac.abort(Object.assign(new Error(`the waiting messages gave way: ${why}`), { name: 'AbortError', [why]: true }));
     const w = waitingTurns.get(taskId);
     if (w) w.abort(Object.assign(new Error(`the waiting turn gave way: ${why}`), { name: 'AbortError', [why]: true }));
   }
@@ -1028,7 +1038,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
         // The model is part of the request: a start sent again under the same key names the same one.
         const strong = again ? !!again.strong : onStrongModel(db, getTaskById(db, task.id));
         ranStrong = strong;
-        const note = again ? again.note || '' : noteText([forWhom, extra, strong && nowTask.strong_miss ? missedNote(nowTask.strong_miss) : '', endedNote(nowTask, kind, words), cardNote(nowTask, kind), turn.note]);
+        const note = again ? again.note || '' : noteText([forWhom, extra, strong && nowTask.strong_miss ? missedNote(nowTask.strong_miss) : '', endedNote(nowTask, kind, words), cardNote(nowTask, kind), kind === 'message' ? pressedNote(nowTask) : '', turn.note]);
         const writer = again ? again.author ?? null : (member && !appWritten(kind) && author !== APP_AUTHOR && memoryPlace(db, member.id, task.id)) || author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
         if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(strong ? { strong } : {}), ...(runKey ? {} : { instructions, note }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
         noteWriter(sessionId, writer);
@@ -1061,6 +1071,9 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
         if (mine.signal.reason?.paused) throw pausedError(task);
         return null; // the owner's message goes instead
       }
+      // What waits in the queue is the queue's to settle (startQueued): called off, it goes as it now stands,
+      // and somebody's words are never let go because the task has become Done.
+      if (kind === 'message' && (!note || given?.aborted)) throw e;
       // Marked as done while it was on its way: it isn't wanted any more, so its failure is nobody's to act on.
       if (kind !== 'pause' && !stopping.signal.aborted && getTaskById(db, task.id)?.status === 'done') {
         log.log?.(`${task.ref} is Done: its ${kind} turn did not start (${e.message})`);
@@ -1576,19 +1589,37 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
       const pics = ids.length ? await images([...new Set(ids)]).catch(() => []) : rows.flatMap((q) => sentImages.get(q.id) || []);
       const claim = { ids: new Set(rows.map((q) => q.id)), ac: new AbortController(), sending: false };
       claims.set(task.id, claim);
+      let runId;
       try {
         // A member's words: the turn is theirs (their access only, runscope.js).
         const by = memberOf(db, first) ? first : null;
-        const runId = await startRun(task, 'message', withImages(text, pics), { signal: claim.ac.signal, onSend: (on) => (claim.sending = on), by, author, note: rows.every((q) => q.note) });
+        runId = await startRun(task, 'message', withImages(text, pics), { signal: claim.ac.signal, onSend: (on) => (claim.sending = on), by, author, note: !rows.some(personWrote) });
         if (runId && before) db.prepare('UPDATE task_runs SET status_before = ? WHERE run_id = ?').run(before, runId);
       } catch (e) {
         // The owner changed, withdrew or pushed one of them while the start waited for a slot, more came
         // in, or the task was paused.
-        if (claim.ac.signal.aborted && !stopping.signal.aborted) continue;
+        if (claim.ac.signal.aborted && !stopping.signal.aborted) {
+          // Approved or marked as done: only routines' notes give way.
+          if (claim.ac.signal.reason?.done) {
+            const gone = rows.filter((q) => !personWrote(q));
+            for (const q of gone) db.prepare('DELETE FROM queued WHERE id = ?').run(q.id);
+            log.log?.(`${task.ref} is Done: ${gone.length} waiting note${gone.length === 1 ? '' : 's'} gave way`);
+            emit(task.id, { type: 'queued' });
+          }
+          continue;
+        }
         throw e;
       } finally {
         if (claims.get(task.id) === claim) claims.delete(task.id);
       }
+      // No turn because a person works the task now: what was said stays on it, for them.
+      if (!runId && personWorked(db, getTaskById(db, task.id) || task)) {
+        for (const q of rows.filter(personWrote)) {
+          const { words, tail } = queuedParts(q.text);
+          addTaskMessage(db, task, { id: whose(q) ?? ownerIdOf(db, task), name: names.owner }, `${words}${tail}`);
+        }
+      }
+      if (runId) db.prepare('UPDATE tasks SET pressed_over = NULL WHERE id = ? AND pressed_over IS NOT NULL').run(task.id);
       db.prepare(`DELETE FROM queued WHERE id IN (${rows.map(() => '?').join(', ')})`).run(...rows.map((q) => q.id));
       for (const q of rows) sentImages.delete(q.id);
       emit(task.id, { type: 'queued' });
@@ -3211,6 +3242,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (after.type === 'person') {
       const going = activeRun(task.id);
       if (going && going.kind !== 'pause') setTimeout(() => cutShort(going.run_id, `the task was handed to ${after.name}`), 0).unref?.();
+      dropWaitingTurn(task.id, 'handed over'); // words waiting for the agent stay on the task, for them (startQueued)
       addTaskMessage(db, task, null, `${byName || 'Someone'} handed this task from ${before.name} to ${after.name}.`);
       tell(task, `${byName || 'Someone'} handed you: ${task.title}`, [after.id], by?.id);
       return;
@@ -3298,10 +3330,48 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     if (task.status === 'done') return publicTask(task);
     if (task.status !== 'review') throw Object.assign(new Error(`${task.title} is not ready for review any more, so nothing was approved.`), { status: 409 });
     if (card != null && card !== cardKey(task)) throw Object.assign(new Error('The result changed after this page showed it, so nothing was approved. Check the one now on screen.'), { status: 409, stale: true });
+    if (wordsFirst(task, 'Approve')) return { ...publicTask(getTask(db, ref)), words_first: WORDS_FIRST.Approve };
     const back = standing(task.id);
     close(task);
     undoable?.(notMovedOn(task.id, back));
     return publicTask(getTask(db, ref));
+  }
+
+  // Words somebody typed on the task that the agent has not read yet: waiting, on their way, or sent into
+  // a turn that hasn't taken them.
+  const unread = (taskId) => queuedFor(taskId).filter(personWrote);
+
+  // Approve or Mark as done pressed while such words wait: the words win, as a message to a Done task does.
+  // The task goes back to Working with them instead of becoming Done (and dropping them), whatever card was up
+  // goes, and the agent is told what was pressed after they were written. False: nothing waits.
+  function wordsFirst(task, pressed) {
+    const rows = unread(task.id);
+    if (!rows.length) return false;
+    const claim = claims.get(task.id);
+    const gone = (q) => q.steered_run || (claim?.sending && claim.ids.has(q.id));
+    db.transaction(() => {
+      for (const q of rows) db.prepare('UPDATE queued SET note = 0, text = ? WHERE id = ?').run(gone(q) ? q.text : q.text.replace(BESIDE_CARD, '$1]'), q.id);
+      if (task.status === 'needs_you') recordSuperseded(db, task.id, { status: 'working' });
+      cancelOpen(db, task.id);
+      db.prepare('UPDATE tasks SET snoozed_until = NULL, pressed_over = ? WHERE id = ?').run(rows.every(gone) ? null : JSON.stringify({ pressed, at: now() }), task.id);
+    })();
+    backToWork(task);
+    log.log?.(`${task.ref}: ${pressed} pressed with ${rows.length} message${rows.length === 1 ? '' : 's'} unread, so it carries on with ${rows.length === 1 ? 'it' : 'them'}`);
+    dropWaitingTurn(task.id, 'superseded');
+    const going = activeRun(task.id);
+    void (async () => {
+      await pausing.get(task.id);
+      if (isPaused(getTaskById(db, task.id))) await unpause(getTaskById(db, task.id), { run: false });
+      // Mark as done is asking for the work to stop: the turn going now ends, and the words go next.
+      else if (pressed !== 'Approve' && going && going.kind !== 'pause') await cutShort(going.run_id, `${pressed} was pressed with a message unread`);
+      await sendQueue(task);
+    })().catch((e) => log.error(`words first ${task.ref}: ${e.message}`));
+    return true;
+  }
+  function pressedNote(task) {
+    const p = task.pressed_over ? JSON.parse(task.pressed_over) : null;
+    if (!p) return '';
+    return `${names.owner} pressed ${p.pressed} on ${task.ref} at ${ukWhen(p.at)}, after the words in this message were written and before you had read them. So it is not Done: it is back to Working, and the card that was up is gone. ${p.pressed === 'Approve' ? 'What you had sent for review counts as approved, except where these words change it.' : 'They want the rest of this task to stop: stop anything of it still going, and do only what these words still need.'} Do what the words ask, then set the status with task_update as usual.`;
   }
 
   function close(task) {
@@ -3906,7 +3976,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
         emit(task.id, { type: 'task' });
         return { ref: task.ref, queued: false, held: true };
       }
-      if (said === 'drop it') {
+      // (With words on it still unread, those and this answer go to the session together instead.)
+      if (said === 'drop it' && !unread(task.id).length) {
         recordAnswer(db, task.id, body, { via, ...(answeredAt ? { at: answeredAt } : {}) });
         db.prepare('UPDATE tasks SET paused_at = NULL, paused_until = NULL, hold_check_at = NULL, hold_asked_at = NULL, result = ? WHERE id = ?')
           .run(`Dropped by ${names.owner} on ${ukDay(now())} after being on hold since ${ukDay(task.paused_at)}.`, task.id);
@@ -3953,7 +4024,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     if (going && going.kind !== 'pause' && via !== 'Voice call' && asksToPause(body)) setTimeout(() => cutShort(going.run_id, 'the owner asked to stop or hold off'), 0).unref?.();
     // "Close it" on the app's own stalled-task question, or over a broken agent: the owner has decided, so it is Done
     // straight away (no review of a close they asked for themselves).
-    if (task.status === 'needs_you' && closesByCard(task) && /^close it\.?$/i.test(body) && !files) {
+    // Words on it still unread: they and this answer go to the session together instead.
+    if (task.status === 'needs_you' && closesByCard(task) && /^close it\.?$/i.test(body) && !files && !unread(task.id).length) {
       recordAnswer(db, task.id, body, { via, ...(answeredAt ? { at: answeredAt } : {}) });
       close(task);
       return { ref: task.ref, queued: false, closed: true };
@@ -4087,7 +4159,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   const waitingFor = (taskId) => db.prepare('SELECT * FROM queued WHERE task_id = ? AND steered_run IS NULL ORDER BY id').all(taskId);
   // The owner has words the assistant has not read yet: queued, or sent into the going run and not
   // yet taken (those leave the queue once the session shows them). Notes are not the owner's words.
-  const ownerWaiting = (taskId) => !!db.prepare('SELECT 1 FROM queued WHERE task_id = ? AND note = 0').get(taskId);
+  const ownerWaiting = (taskId) => unread(taskId).length > 0;
   const alreadySent = () => Object.assign(new Error(`${names.assistant} already has this message, so it can't be changed now.`), { status: 409, sent: true });
 
   // A queued message the owner wants to change, withdraw or push into the going run. Refused once
@@ -4405,9 +4477,11 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
 
   // Done by a person's own hand, whatever it was: work still going on it is stopped first, as Pause
   // stops it. Returns how to undo it: it stands as it did, and work that was stopped carries on.
+  // null: words on it were still unread, so it carries on with those instead (wordsFirst).
   function finish(ref) {
     const task = getTask(db, ref);
     if (task.status === 'done') return () => {};
+    if (wordsFirst(task, 'Mark as done')) return null;
     const stop = !isPaused(task) && (task.status === 'working' || activeRun(task.id) || liveWorkers(task.id).length || liveChecks(task.id).length);
     if (stop) pause(ref, { note: 'Marked as done' });
     const back = standing(task.id);
@@ -4910,7 +4984,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     }
     const ref = db.prepare('SELECT value FROM meta WHERE key = ?').get(AI_CARD)?.value || '';
     const card = ref ? getTask(db, ref) : null;
-    if (card && card.status !== 'done') close(card);
+    if (card && card.status !== 'done' && !unread(card.id).length) close(card);
     db.prepare('DELETE FROM meta WHERE key = ?').run(AI_CARD);
     if (ids.length) log.log(`AI account connected: starting ${ids.length === 1 ? 'the task' : `the ${ids.length} tasks`} that waited for it`);
     await Promise.all(ids.map((id) => aiRelease(id).catch((e) => log.error(`AI release ${id}: ${e.message}`))));

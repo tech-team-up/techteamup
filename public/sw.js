@@ -330,7 +330,11 @@ self.addEventListener('notificationclick', (e) => {
   if (e.action && ACTIONS[e.action] && ref) {
     e.waitUntil(
       fetch(`/t/${encodeURIComponent(ref)}/${ACTIONS[e.action]}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(e.action === 'snooze' ? { snooze: 'on' } : { card: e.notification.data?.card }) })
-        .then((r) => (r.ok ? Promise.all([reportTray(ref), tellPages({ type: 'push' })]) : openUrl(url)))
+        .then(async (r) => {
+          // Approved with a message on it still unread: it stays open for that, so the task is shown.
+          if (!r.ok || (await r.json().catch(() => ({}))).words_first) return openUrl(url);
+          return Promise.all([reportTray(ref), tellPages({ type: 'push' })]);
+        })
         .catch(() => openUrl(url)),
     );
     return;

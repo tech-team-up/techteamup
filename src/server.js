@@ -2824,7 +2824,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     try {
       let back = null;
       const r = tasks.approve(req.params.ref, { card: cardOf(req), undoable: (f) => (back = f) });
-      if (wantsJson) return res.json({ ...r, ...(back ? { said: manage.offer(req.user, r.ref, 'Approved', back) } : {}) });
+      if (wantsJson) return res.json({ ...r, ...(back ? { said: manage.offer(req.user, r.ref, 'Approved', back) } : r.words_first ? { said: { text: r.words_first, name: r.title, ref: r.ref } } : {}) });
       res.redirect(303, `/t/${r.ref}`);
     } catch (e) {
       const code = e.status === 409 ? 409 : 400;

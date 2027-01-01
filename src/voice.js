@@ -451,8 +451,8 @@ export function createVoice({ db, tasks, adapter, auth = null, url = '', token =
           text = `Answered "${t.title}"${q ? ` (question ${q.n} of ${q.of})` : ''}: ${said}`;
         } else if (kind === 'approve') {
           await confirmedAloud(req.body?.call, t, !!req.body?.confirmed);
-          tasks.approve(t.ref);
-          text = `"${t.title}" is approved and Done.`;
+          const r = tasks.approve(t.ref);
+          text = r.words_first ? `"${t.title}" is approved but stays open: a message on it had not been read yet, so that goes first.` : `"${t.title}" is approved and Done.`;
         } else throw Object.assign(new Error(`kind must be pause, resume, answer or approve, not "${kind}"`), { status: 400 });
       } catch (e) {
         if (e.status) throw e;

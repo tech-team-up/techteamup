@@ -390,6 +390,9 @@ export function openDb(file) {
   // Who wrote it in the app (a person's id), so only they, the task's owner or an admin change it.
   // NULL: written by the agent, a routine or before this was kept.
   addColumn('queued', 'author_id', 'INTEGER');
+  // What a person pressed (Approve, Mark as done) while words on the task had not been read yet, and when:
+  // told to the agent with those words (tasks.js wordsFirst), then cleared.
+  addColumn('tasks', 'pressed_over', 'TEXT');
   addColumn('tasks', 'options', "TEXT NOT NULL DEFAULT '[]'");
   // A brand's other names agents use for it, e.g. its company name: JSON list, set with tag_set.
   addColumn('brands', 'aliases', "TEXT NOT NULL DEFAULT '[]'");
