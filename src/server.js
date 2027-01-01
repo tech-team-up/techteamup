@@ -94,7 +94,7 @@ import { createUsage, sshUsageReader } from './usage.js';
 import { nextReset } from './workhold.js';
 import { PRIORITIES, PRIORITY_LABELS, routineKey, writeHelperLimit, writeHelpersPerTask, writeLimit, writeRoutineLimit } from './slots.js';
 import { createTokenUse, sshLedgerReader } from './tokens.js';
-import { warmDb } from './dbcache.js';
+import { warmDb, worthWarming } from './dbcache.js';
 import { hugePageLine, nameProcess, protection, protectionLine, protectionNeeded } from './memprotect.js';
 import { cachedReads } from './cachedreads.js';
 import { createUsageReporter } from './usagereport.js';
@@ -3098,7 +3098,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     try {
       const on = String(req.body?.hold || '') === 'on';
       if (!on && String(req.body?.hold || '') !== 'off') throw Object.assign(new Error('hold must be on or off.'), { status: 400 });
-      const r = on ? tasks.holdOn({ until: req.body?.until || null, by: 'owner' }) : await tasks.holdOff({ via: 'owner' });
+      const r = on ? await tasks.holdOn({ until: req.body?.until || null, by: 'owner' }) : await tasks.holdOff({ via: 'owner' });
       if (wantsJson) return res.json({ ...r, ...holdJson() });
       let back = String(req.body?.next || '');
       try {
@@ -5396,12 +5396,13 @@ async function main() {
   });
   // Commits are made durable and checkpointed by a small process beside the app (walsyncworker.js).
   const walSync = createWalSync({ db, durable: ram?.durable });
-  // The database into the app's own cache, long values included (cachedreads.js), in the background
-  // from the start, so the first reads after a restart don't wait on a busy disk.
+  // A database on a disk goes into the app's own cache, long values included (cachedreads.js), in the
+  // background from the start, so the first reads after a restart don't wait on a busy disk.
   let stoppingDb = false;
   if (background) {
-    warmDb(db, { isStopped: () => stoppingDb }).then((w) => {
-      if (!w.skipped || w.skipped === 'cache full') console.log(`database warm: ${w.objects} tables and indexes, ${w.pages} pages; read from disk in ${w.diskMs} ms by a worker, ${w.warmMs} ms on this thread (largest ${w.slowest?.name} ${w.slowest?.ms} ms)${w.skipped ? ', cache full' : ''}`);
+    if (!worthWarming(db.name)) console.log('database: already in memory, so no warm-up');
+    else warmDb(db, { isStopped: () => stoppingDb }).then((w) => {
+      if (!w.skipped || w.skipped === 'cache full') console.log(`database warm: ${w.objects} tables and indexes, ${w.pages} pages; read from disk in ${w.diskMs} ms by a worker, ${w.warmMs} ms on this thread in ${w.stretches} stretches (longest ${w.slowest?.ms} ms, ${w.slowest?.name})${w.skipped ? ', cache full' : ''}`);
     });
     // Whether the host keeps the app's memory and database file when it runs short (memprotect.js).
     try {

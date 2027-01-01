@@ -43,7 +43,7 @@ async function heldLine(t) {
   t.after(() => tasks.stop());
   const made = [];
   for (let i = 0; i < 3; i++) made.push(getTask(db, (await tasks.create({ brand: 'SYS', project: 'Platform', title: `Waiting ${i}`, brief: 'b', start: false })).ref));
-  tasks.holdOn({ note: 'test' });
+  await tasks.holdOn({ note: 'test' });
   const stops = [];
   for (const m of made) {
     const ctrl = new AbortController();

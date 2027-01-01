@@ -384,6 +384,33 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
   };
   const refs = new Map(); // lower-case ref -> key
   let taskAllAt = 0;
+  function keepTask(r) {
+    const key = `t${r.id}`;
+    if (r.status === 'chat' || r.deleted_at) return void cat.delete(key);
+    refs.set(String(r.ref).toLowerCase(), key);
+    cat.set(key, entry({ kind: 'task', key, id: r.id, ref: r.ref, title: r.title || r.ref, status: r.status, at: r.updated_at, run: !!r.run_key, brand: r.brand, url: `/t/${r.ref}` }));
+  }
+  // The first read of every task's title, a slice at a time with the thread given back in between: all
+  // 26,000 in one go held every page for a quarter of a second after each start. A search made
+  // meanwhile reads them all itself (refresh), and this stops. Tasks changed while it goes are newer than
+  // the mark it ends on, so the next refresh reads them again.
+  const FILL_TASKS = 1000;
+  async function fillTasks() {
+    const upTo = db.prepare('SELECT MAX(updated_at) AS at FROM tasks').get().at || 0;
+    for (let last = 0; db.open && !taskMark; ) {
+      const rows = db.prepare(`SELECT t.id, t.ref, t.title, t.status, t.updated_at, t.run_key, t.deleted_at, b.key AS brand FROM tasks t LEFT JOIN brands b ON b.id = t.brand_id
+        WHERE t.id > ? ORDER BY t.id LIMIT ?`).all(last, FILL_TASKS);
+      for (const r of rows) keepTask(r);
+      if (rows.length < FILL_TASKS) {
+        taskMark = upTo;
+        taskAllAt = Date.now();
+        titled = null;
+        return;
+      }
+      last = rows.at(-1).id;
+      await new Promise((r) => setImmediate(r));
+    }
+  }
   function refresh(now = Date.now()) {
     const size = cat.size;
     const before = taskMark;
@@ -404,14 +431,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
         WHERE t.updated_at >= ? ORDER BY t.updated_at`)
       .all(taskMark);
     for (const r of rows) {
-      const key = `t${r.id}`;
-      if (r.status === 'chat' || r.deleted_at) {
-        cat.delete(key);
-        if (r.updated_at > taskMark) taskMark = r.updated_at;
-        continue;
-      }
-      refs.set(String(r.ref).toLowerCase(), key);
-      cat.set(key, entry({ kind: 'task', key, id: r.id, ref: r.ref, title: r.title || r.ref, status: r.status, at: r.updated_at, run: !!r.run_key, brand: r.brand, url: `/t/${r.ref}` }));
+      keepTask(r);
       if (r.updated_at > taskMark) taskMark = r.updated_at;
     }
     if (Math.abs(now - otherAt) > 30_000) {
@@ -689,10 +709,11 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
   }
 
   // The first fill and word list start soon after start-up rather than on the first search.
-  const warm = () => {
+  const warm = async () => {
     try {
       ensure();
-      refresh();
+      await fillTasks();
+      if (db.open) refresh();
     } catch (e) {
       log.error?.(`search: ${e.message}`);
     }
