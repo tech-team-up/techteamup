@@ -10,6 +10,7 @@ import { textMax } from './limits.js';
 import { POOL_SCHEMA } from './agents/pool.js';
 import { getTaskById } from './db.js';
 import { agentWorkspaces, isMainAgent, mainAgent, ownerIdOf, person } from './people.js';
+import { knowsOn, mayAll, readersOfTask, SITES } from './knows.js';
 import { allOwners, isOutside, memoryScopes, mustBeOwner, openTeams, sharesByDefault, noteChange, ownersOnly, runTeams, startsIn, team, teachesTeam, teamsOn } from './teams.js';
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -183,10 +184,14 @@ export function mayUse(db, agent, sessionId, name) {
   const c = db.prepare('SELECT used_by FROM agent_connections WHERE agent_id = ? AND name = ?').get(agent.id, name);
   if (!c) sawConnections(db, agent.id, name);
   if (!c && name === WEB) return { ok: true };
-  if (c?.used_by === 'everyone') return { ok: true };
+  const signedIn = knowsOn(db) && ['web-browser', 'web-held'].includes(name);
+  if (c?.used_by === 'everyone' && !signedIn) return { ok: true };
   const w = workOf(db, agent, sessionId);
+  // One browser serves everybody's work and stays signed in, so it opens only where every reader was given its sites.
+  if (signedIn && !(w && w.at != null && (typeof w.at === 'object' ? w.at.own && mayAll(db, [w.uid], SITES) : mayAll(db, readersOfTask(db, w.at), SITES)))) return { ok: false, why: 'The browser is signed in to websites not everyone reading this work may see, so it stays shut here. Read public pages with web_extract, or say it is one for an owner. Nothing was done.' };
   // Someone who left the team keeps the tasks they own, not the use of its accounts, even in a turn already going.
   if (w && !startsIn(db, w.uid).some((t) => t.brand_id === w.home)) return { ok: false, why: `${name} is for people in this workspace, and the person this work is for isn't in it. Nothing was done; don't look for another way to reach it.` };
+  if (c?.used_by === 'everyone') return { ok: true };
   if (c?.used_by === 'teams' && w && db.prepare('SELECT 1 FROM agent_connection_teams WHERE agent_id = ? AND name = ? AND brand_id = ?').get(agent.id, name, w.home)) return { ok: true };
   if (w && ownersOnly(db, w.uid, w.at)) return { ok: true };
   return { ok: false, why: `${name} isn't connected for this workspace. A company owner chooses who uses it: ask for that on the task with connection_request where you have that tool, else say an owner can in Admin settings, Connections. Nothing was done; don't look for another way to reach it.` };
@@ -230,11 +235,11 @@ export function mayReview(db, agent, sessionId) {
 export function memoryFor(db, agent, sessionId) {
   const forget = db.prepare('SELECT session_id FROM memory_forget WHERE agent_id = ? ORDER BY created_at LIMIT 200').all(agent.id).map((r) => r.session_id);
   // Sharing off: each memory is the workspace's or the person's, as the turn's author says, and nothing is placed.
-  if (!sharesByDefault(db) || allOwners(db)) return { on: false, apart: teamsOn(db) && !allOwners(db), forget, facts: [ownFacts(db, agent, sessionId)].filter(Boolean) };
+  if ((!sharesByDefault(db) && !knowsOn(db)) || allOwners(db)) return { on: false, apart: teamsOn(db) && !allOwners(db), forget, facts: [ownFacts(db, agent, sessionId)].filter(Boolean) };
   const w = workOf(db, agent, sessionId);
   // A conversation TechTeamUp doesn't know keeps to itself and recalls nothing.
   const places = (w && memoryScopes(db, w.uid, w.at)) || { keep: null, read: [] };
-  return { on: true, ...places, forget, file: unfiled(db, agent), facts: places.keep ? placedFacts(db, agent, sessionId, w.uid, places.read) : [] };
+  return { on: true, ...places, forget, file: unfiled(db, agent), facts: places.keep ? placedFacts(db, agent, sessionId, w.uid, places.read).map((x) => (knowsOn(db) ? { ...x, card: false } : x)) : [] };
 }
 
 // Who each conversation's going turn is written by, as the agent's memory was told (Hermes `author`). Kept in memory
@@ -256,8 +261,8 @@ function ownFacts(db, agent, sessionId) {
 // were kept. The guard asks Honcho for each within the same places as honcho_chat, so a name here opens nothing.
 function placedFacts(db, agent, sessionId, uid, read) {
   const place = (x) => {
-    const [, kind, n] = /^(team|private|task)-(\d+)$/.exec(x);
-    return kind === 'team' ? { id: x, name: team(db, n)?.name || '' } : kind === 'task' ? { id: x, name: 'This private task' } : { id: n, name: person(db, n)?.label || '' };
+    const [, kind, n] = /^(team|private|task)-(\d+)(?:-[a-z0-9]+)?$/.exec(x);
+    return kind === 'team' ? { id: x, name: team(db, n)?.name || '' } : kind === 'task' ? { id: x, name: 'This task' } : { id: n, name: person(db, n)?.label || '' };
   };
   const all = [ownFacts(db, agent, sessionId), ...read.map(place), { id: String(uid), name: person(db, uid)?.label || '' }];
   return all.filter((x, i) => x && all.findIndex((y) => y?.id === x.id) === i);

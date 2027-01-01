@@ -1,4 +1,5 @@
 import { OUT_HOW } from './outgate.js';
+import { knowsOn, sameAbout } from './knows.js';
 import { cutAt } from './limits.js';
 import { strongField, strongModel } from './strong.js';
 import { askAboutNew, lastWorkspace } from './whosees.js';
@@ -281,6 +282,13 @@ export function memberGate(db, name, scope, a = {}) {
       if (own) a.isPrivate = true; // from private work: private too
     }
   }
+  // Who sees work follows from what it is about and each person's job: an assistant never adds anybody to it.
+  if (knowsOn(db) && name === 'task_update' && ['watchers', 'add_watchers', 'owner'].some((k) => [].concat(a[k] ?? []).some((w) => String(w).trim()))) throw new Error(`Nobody is added to work from a run here: the app shows it to the people whose job covers it. Nothing was done; ${who} can add somebody on the task.`);
+  // From private work, a name others would see (a new project, a worker) can carry its words out.
+  if (teams && knowsOn(db) && runAt(scope) != null && typeof runAt(scope) !== 'object' && isPrivate(db, runAt(scope)) && ['task_create', 'task_update'].includes(name)) {
+    if (a.worker != null && a.worker !== '') throw new Error(`Private work isn't handed on from a run. Nothing was done; ${who} can do it on the task.`);
+    if (a.project && !db.prepare('SELECT 1 FROM projects WHERE lower(name) = lower(?)').get(String(a.project))) throw new Error("A project can't be made from private work, as others would see its name. Nothing was done.");
+  }
   if (name === 'task_create') {
     const others = [].concat(a.watchers || []).filter((w) => String(w).trim() && findPerson(db, w)?.id !== viewer.id);
     if (others.length) throw new Error(`In a run for ${who}, a new task is theirs alone: leave watchers out (its owner adds them in the app). Nothing was done.`);
@@ -293,6 +301,9 @@ export function memberGate(db, name, scope, a = {}) {
 // leaves notes, and reads only what everyone with a login reads. (Every run the app starts carries a key.)
 const COMMON_TOOLS = new Set(['task_create', 'task_note', 'task_get', 'task_list', 'tags_list']);
 export function commonGate(db, name, a = {}) {
+  // Where people have different access, a call that doesn't say which work it is for is refused: a private
+  // task's run that left its key out was taken for a job of nobody's, and could file what it read for all to see.
+  if (knowsOn(db) && name !== 'tags_list') throw new Error(`${name} works only with the run key in this run's rules (run). Nothing was done.`);
   if (name === 'work_hold' && a.hold == null) return; // read only: whether work is held (holdOnly)
   if (!COMMON_TOOLS.has(name)) throw new Error(`${name} works only with the run key in this run's rules (run). Nothing was done.`);
   // A note goes in without anything coming back; reading needs a task everyone sees.
@@ -312,7 +323,7 @@ const holdOnly = (r) => {
 // tools for everybody for a while after a few (Hermes pauses a server after three).
 const said = (e) => ({ content: [{ type: 'text', text: JSON.stringify({ refused: e.message }, null, 2) }] });
 
-function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, out = null, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null, listing = false }) {
+function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, out = null, skillFiles = null, repeats = null, errors = null, adapter = null, knows = null, bearerScope = null, caller = null, listing = false }) {
   const tagging = taggingRule(db);
   const about = { info: { name: 'techteamup', version: '1.0.0' }, instructions: filingRule(tagging) };
   const server = new McpServer(about.info, { instructions: about.instructions });
@@ -483,7 +494,9 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     const goalId = goal == null || goal === '' ? null : resolveGoal(db, b ? [b.id] : [], goal);
     const alone = extra?.scope?.taskId != null && unattended(db, extra.scope.taskId);
     // Marked as the task is saved, before its first turn can do anything.
-    const r = await tasks.create({ ...a, caller, ...(alone ? { onSaved: (id) => madeUnattended(db, id) } : {}) });
+    const from = knowsOn(db) && extra?.scope ? runAt(extra.scope) : null;
+    const onSaved = (id) => { if (alone) madeUnattended(db, id); if (from != null && typeof from !== 'object') sameAbout(db, from, id); };
+    const r = await tasks.create({ ...a, caller, onSaved });
     if (goalId != null && r?.ref) db.prepare('UPDATE tasks SET goal_id = ? WHERE ref = ?').run(goalId, r.ref);
     // Until a workspace has goals there is nothing to link to, so nothing is said about it.
     if (goalId == null && (a.test || !hasGoals(db, b ? [b.id] : []))) return r;
@@ -796,6 +809,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     }));
   }
 
+  if (knows) knows.tools(server, wrap, { z, runAt });
   if (teamsOn(db)) {
     // How a team does its work (teamuse.js). Read with the run's reach, saved to its task's own team.
     const as = (extra) => ({ uid: extra?.scope?.userId ?? null, at: extra?.scope ? runAt(extra.scope) : null, agent: extra?.agent || null, lessons: extra?.scope?.lessons || null });
@@ -875,11 +889,12 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       before: z.string().optional().describe(`Only before this date or time; to go further back, give the at of the oldest one you have. ${FIND.before.says}`),
       limit: z.number().int().min(1).max(200).optional().describe('How many messages, newest first: 60 unless given, 200 at most'),
     },
-  }, wrap('whatsapp_read', ({ ref, ...a }, extra) => {
+  }, wrap('whatsapp_read', async ({ ref, ...a }, extra) => {
     const scope = extra?.scope || null;
     // Whose link is meant: the run's person, or with no key the task's owner. The task is named to come back to.
     const t = scope ? getTaskById(db, scope.taskId) : ref ? getTask(db, ref) : null;
-    return whatsapp.read(a, { task: t, scope, agent: extra?.agent || null, person: t ? ownerIdOf(db, t) : null, owner: t ? ownerIdOf(db, t) : undefined, page: `${names.baseUrl || ''}/settings/whatsapp` });
+    const got = await whatsapp.read(a, { task: t, scope, agent: extra?.agent || null, person: t ? ownerIdOf(db, t) : null, owner: t ? ownerIdOf(db, t) : undefined, page: `${names.baseUrl || ''}/settings/whatsapp` });
+    return knows ? knows.chats(scope, scope ? runAt(scope) : null, got) : got;
   }));
   // Actions only a person can set off (gated.js). The assistant can ask; no tool answers one.
   if (gate) {
@@ -1362,7 +1377,7 @@ export function legacyCall(db, msg) {
 
 // Stateless Streamable-HTTP MCP endpoint: one server + transport per request.
 // agentOfKey: an added agent's own key -> its id (agentkeys.js); its calls are then that agent's (caller).
-export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, out = null, skillFiles = null, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
+export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, out = null, skillFiles = null, repeats = null, adapter = null, knows = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
   log = logger;
   errorLog = errors;
   return async (req, res) => {
@@ -1387,7 +1402,7 @@ export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, 
     if (!bearerScope) res.on('finish', () => res.statusCode < 400 && noteHeard(db, caller ?? mainAgent(db)?.id));
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
     const listing = [].concat(req.body).some((m) => m?.method === 'tools/list');
-    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, notAKey, gate, signIns, whatsapp, newWorkspace, hasBrowser, connect, out, skillFiles, repeats, errors, adapter, bearerScope, caller, listing });
+    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, notAKey, gate, signIns, whatsapp, newWorkspace, hasBrowser, connect, out, skillFiles, repeats, errors, adapter, knows, bearerScope, caller, listing });
     const limited = limitedCaller(db, { caller, scope: bearerScope });
     const server = limited ? withProjectScope(agentWorkspaces(db, limited), make, { brands: true }) : make();
     if (isModern(req.headers, req.body)) {

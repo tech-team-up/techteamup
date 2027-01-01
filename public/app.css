@@ -2627,6 +2627,7 @@ html.pal-open { overflow: hidden; }
 .pm-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .avatar-person { box-shadow: inset 0 0 0 2px var(--line-strong); }
 .t-person .bubble .who { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }
+.admin-locked { border: 0; margin: 0; padding: 0; min-width: 0; }
 .ppl-wrap { max-width: 760px; display: flex; flex-direction: column; gap: 16px; }
 .ppl-email { font-weight: 400; font-size: 14px; color: var(--muted); margin-left: 6px; }
 .ppl-line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
@@ -2808,6 +2809,20 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .help-mic.on { background: var(--brand-coral); color: #fff; }
 .help-voice { display: flex; align-items: center; gap: 8px; margin: -4px 0 0; color: var(--ink-2); font-size: 14px; }
 .help-linkbtn { padding: 0; border: 0; background: none; color: var(--primary-ink); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
+.help-pic-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.help-pic-acts[hidden], .help-pic-on[hidden] { display: none; }
+.help-pic-acts .btn { position: relative; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.help-pic-acts .btn svg, .help-sent-pic svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.help-pic-acts .btn.is-off { opacity: 0.55; pointer-events: none; }
+.help-pic-acts input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.help-pic-acts input::file-selector-button { cursor: pointer; }
+.help-pic-acts label:focus-within { outline: 2px solid var(--primary-ink); outline-offset: 2px; }
+.help-pic-on { display: flex; align-items: flex-start; gap: 12px; }
+.help-pic-on a { flex: none; }
+.help-pic-on img { display: block; max-width: 150px; max-height: 130px; border: 1px solid var(--line-strong); border-radius: 8px; }
+.help-pic-on p { margin: 0 0 6px; color: var(--ink-2); font-size: 14px; line-height: 1.4; }
+.help-mine .help-sent-pic { display: flex; width: fit-content; margin: 2px 0; font-size: 14px; }
+.help-mine .help-sent-pic svg { width: 17px; height: 17px; }
 .help-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .help-err { margin: 0; color: var(--coral-ink); font-size: 14px; }
 .help-acts { display: flex; justify-content: flex-end; gap: 8px; }
@@ -3239,6 +3254,9 @@ a.tm-node:hover { background: var(--sunken); }
 .ask .tm-to { grid-column: 1 / -1; order: -1; flex: 1 0 100%; position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .tm-to .tm-tob { min-width: 0; flex: 0 1 auto; min-height: 44px; } .tm-tob svg { flex: none; }
 .tm-to-l:has(small) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; text-align: left; line-height: 1.25; } .tm-to-l:has(small) .ws-icon { grid-row: 1 / 3; align-self: center; } .tm-to-l b, .tm-to-l small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Along the top of the Ask box: their curve is the box's own (24px) less the 6px they sit in from its edge. */
+.ask :is(.tm-tob, .tm-only) { border-radius: 18px; }
+.ask .tm-tob { padding-left: 12px; } .ask .tm-only { align-self: stretch; padding-right: 10px; }
 .ask .tm-only { margin: 0; } .tm-only { display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 44px; box-sizing: border-box; padding: 4px 8px; border-radius: var(--r-sm); cursor: pointer; font-size: 14px; color: var(--ink-2); position: relative; } .tm-only[hidden] { display: none; } .tm-only b { font-weight: 550; } .tm-only svg { color: var(--muted); }
 .tm-only input { position: absolute; opacity: 0; } .tm-only:has(:focus-visible) { outline: 2px solid var(--primary-ink); outline-offset: -2px; } .tm-only:has(:checked) { background: var(--select); color: var(--ink); } .tm-only:has(:checked) svg { color: var(--primary-ink); } @media (hover: hover) { .tm-only:hover { background: var(--sunken); } .tm-only:has(:checked):hover { background: var(--select); } }
 .tm-tob { border: 0; background: none; font: inherit; }
@@ -3685,6 +3703,12 @@ a.mi-said:focus-visible::after { outline: 2px solid var(--primary-ink); outline-
   .cx-row { grid-template-columns: 40px minmax(0, 1fr) auto; } .cx-row > .cx-ic { align-self: start; } .cx-what { display: contents; } .cx-row > .cx-what p, .cx-row > .cx-who { grid-column: 2 / -1; } .cx-row > .set-msg { grid-column: 2 / -1; order: 9; } .cx-acts { grid-column: 3; grid-row: 1; } .cx-row > .cx-ic, .cx-what h3 { grid-row: 1; } .cx-acts .btn { min-width: 0; }
 }
 
+.kn-told { position: fixed; z-index: 90; left: 0; right: 0; top: 0; display: grid; }
+/* It takes its own room: the page starts below it. */
+:root.has-told .app { padding-top: var(--told, 0px); }
+:root.has-told { scroll-padding-top: var(--told, 0px); }
+.kn-told > div { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: max(10px, env(safe-area-inset-top)) 20px 10px; border-bottom: 1px solid var(--amber-line); background: var(--amber-bg); color: var(--amber-ink); }
+.kn-told p { margin: 0; line-height: 1.45; } .kn-told a { color: inherit; font-weight: 600; } .kn-told .btn { flex: none; min-height: 44px; min-width: 64px; }
 /* The install's own logo (src/branding.js brandLogo) in place of TechTeamUp's: --lh the most it is tall there, --lr its
    width for each px of height, --logo-bg what it stands on where it can't be made out on the page. */
 .own-logo { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 100%; }

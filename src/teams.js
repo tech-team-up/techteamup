@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS team_standing (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   standing TEXT NOT NULL CHECK (standing IN ('owner', 'outside'))
 );
+-- People whose job doesn't cover what a task is about (knows.js works these out; code only).
+CREATE TABLE IF NOT EXISTS info_hidden (task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, user_id INTEGER NOT NULL, PRIMARY KEY (task_id, user_id));
 CREATE TABLE IF NOT EXISTS private_tasks (task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE);
 -- An owner who opened someone's private task, and why.
 CREATE TABLE IF NOT EXISTS private_opens (
@@ -210,7 +212,7 @@ export function teamScope(db, uid) {
     ? `OR (NOT EXISTS (SELECT 1 FROM private_tasks y WHERE y.task_id = t.id) AND (${viaProcess('t.task_type_id', id)} OR ${viaProcess('t.ref', id)}))`
     : '';
   return {
-    sql: `(${own ? '1' : "t.status IS NOT 'chat'"} AND ((t.brand_id IN (${seen}) AND (NOT EXISTS (SELECT 1 FROM private_tasks x WHERE x.task_id = t.id) ${opened}))
+    sql: `(NOT EXISTS (SELECT 1 FROM info_hidden ih WHERE ih.task_id = t.id AND ih.user_id = ${Number(id)}) AND ${own ? '1' : "t.status IS NOT 'chat'"} AND ((t.brand_id IN (${seen}) AND (NOT EXISTS (SELECT 1 FROM private_tasks x WHERE x.task_id = t.id) ${opened}))
       OR COALESCE(t.owner_id, ${accountOwner(db)}) = ? OR t.worker = ? OR EXISTS (SELECT 1 FROM task_watchers w WHERE w.task_id = t.id AND w.user_id = ?) ${given}))`,
     args: [id, `user:${id}`, id],
   };
@@ -231,6 +233,9 @@ export const readers = (db, uid, at) => (isPlace(at) ? placeReaders(db, uid, at)
 // The people a run's task is written for: everyone who can read it. Owners who read it only because they
 // are owners are left out (they read everything it could name anyway).
 const readersOf = (db, at, uid) => readers(db, uid, at).filter((u) => u === uid || !isOwner(db, u));
+// One piece of work's own memory. When it was made is part of the name, so a later task given the same number (the app
+// put back or started over beside an older memory) never finds what was said on this one.
+const workScope = (db, id) => `task-${id}-${Number(db.prepare('SELECT created_at FROM tasks WHERE id = ?').get(id)?.created_at || 0).toString(36)}`;
 const taskRow = (db, id) => db.prepare('SELECT id, brand_id, owner_id FROM tasks WHERE id = ?').get(id);
 
 // Whether only company owners read what this run writes: their own chats, and work no staff can read. (An
@@ -268,7 +273,8 @@ export function memoryPlace(db, uid, at) {
   if (at == null || !teamsOn(db) || allOwners(db) || readers(db, uid, at).every((u) => u === uid)) return null;
   // Work only company owners read stays its own owner's: a second owner joining must not leave the first one's
   // assistant without what it knows about them. (With sharing on, memoryScopes does this and owners share a place.)
-  if (!sharesByDefault(db) && ownersWork(db, uid, at)) return null;
+  if (!sharesByDefault(db) && !sorted(db) && ownersWork(db, uid, at)) return null;
+  if (!isPlace(at) && sorted(db)) return { id: workScope(db, at), name: 'This task', is_bot: false };
   if (!isPlace(at) && isPrivate(db, at)) return { id: `task-${at}`, name: 'A private task', is_bot: false };
   const t = team(db, isPlace(at) ? at.team : taskRow(db, at)?.brand_id);
   return t ? { id: `team-${t.brand_id}`, name: t.name, is_bot: false } : null;
@@ -278,8 +284,15 @@ export function memoryPlace(db, uid, at) {
 // recalls from. { keep, read }, or null when teams don't apply.
 export const scopeOf = (id) => `team-${Number(id)}`;
 export const ownScope = (uid) => `private-${Number(uid)}`;
+// With Who gets what on (knows.js), what was said in one piece of shared work may not be for everybody in the
+// workspace, so it is recalled in that work alone. What the company knows comes from its own facts instead.
+const sorted = (db) => db.prepare("SELECT value FROM meta WHERE key = 'knows_on'").get()?.value === '1';
 export function memoryScopes(db, uid, at) {
   if (at == null || !teamsOn(db) || allOwners(db)) return null;
+  if (sorted(db)) {
+    if (readers(db, uid, at).every((u) => u === uid)) return { keep: ownScope(uid), read: [ownScope(uid)] };
+    return isPlace(at) ? { keep: null, read: [] } : { keep: workScope(db, at), read: [workScope(db, at)] };
+  }
   const alone = readers(db, uid, at).every((u) => u === uid);
   const home = isPlace(at) ? Number(at.team) : taskRow(db, at)?.brand_id;
   if (home == null) return null;
@@ -336,13 +349,17 @@ export function runWrites(db, uid, at, id) {
   if (!runSees(db, uid, at, id)) return false;
   if (at == null || id === at) return true;
   const here = new Set(readers(db, uid, at));
-  return audience(db, id).every((u) => here.has(u) || isOwner(db, u));
+  // With Who gets what on, private work goes nowhere anyone else reads, owners included.
+  const mine = sorted(db) && !isPlace(at) && isPrivate(db, at);
+  return audience(db, id).every((u) => here.has(u) || (!mine && isOwner(db, u)));
 }
 // The same for a task it would start in a team (own: private to its person).
 export function runStarts(db, uid, at, teamId, own) {
   if (!startsIn(db, uid).some((t) => t.brand_id === Number(teamId))) return false;
   if (at == null) return true;
   if (isPlace(at)) return Number(at.team) === Number(teamId);
+  // Some of the workspace doesn't see this work: what it starts there is kept from the same people (sameAbout).
+  if (sorted(db) && !isPrivate(db, at) && taskRow(db, at)?.brand_id === Number(teamId) && db.prepare('SELECT 1 FROM info_about WHERE task_id = ?').get(at)) return true;
   const here = new Set(readers(db, uid, at));
   return placeReaders(db, uid, { team: teamId, own }).every((u) => here.has(u) || isOwner(db, u));
 }

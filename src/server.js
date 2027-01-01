@@ -56,7 +56,7 @@ import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
 import { ACTIONS as OUT_ACTIONS, createOut, OUT, outGates } from './outgate.js';
 import { browserGone, companyPeople, personLeaves, setCompanyPeople, createPersonBrowsers, keyOfPerson, personOfHeld, personOfKey } from './personbrowsers.js';
-import { AI_PROVIDERS, createAiAccounts, memoryWithout } from './aiaccounts.js';
+import { AI_KEYS, AI_PROVIDERS, createAiAccounts, keysFrom, memoryId, memoryWithout } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
 import * as sv from './setupviews.js';
@@ -104,6 +104,7 @@ import { prepareRamDb, leaveRamDb } from './ramdb.js';
 import { PERIODS, tokenUsagePage } from './tokenviews.js';
 import { appStopping, controlDirOf, isStopped, markStopping } from './bridge.js';
 import { createLabeller } from './labeller.js';
+import { knowsRoutes, startKnows } from './knowsrun.js';
 import * as v from './views.js';
 import { cardKey } from './cards.js';
 import { markField, sameCard } from './samecard.js';
@@ -113,7 +114,7 @@ import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
-import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, ownTakesTask, teamAgent, walledFrom } from './people.js';
+import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, ownTakesTask, teamAgent, walledFrom, waitsFor } from './people.js';
 import { captureConsole, createErrorLog, logPath } from './errors.js';
 import { operatorSocket } from './operator.js';
 import { agentsHeard } from './heard.js';
@@ -362,7 +363,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ operatorLogins = [], systems = null, whatsapp = null, browserGate = null, outGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ diskCopy = null, operatorLogins = [], systems = null, whatsapp = null, browserGate = null, outGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null, knows = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -491,10 +492,12 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const row = url && kind !== 'disconnect' ? atUrl : sites.find(k, system) || atUrl;
     if (kind === 'disconnect') {
       if (!row) throw refusal(`${system} isn’t connected. Nothing was done.`);
-      if (by != null && by !== row.by_user && !gateOwner(person(db, by))) throw refusal(`Only an owner, or ${person(db, row.by_user)?.label || 'whoever connected it'}, can disconnect ${row.name}. Nothing was done.`);
-      await sites.remove(row.id);
-      siteLine(row, 'site disconnected', by);
-      return { system: row.name, status: 'disconnected', next: `Your browser is signed out of ${row.site}. Say so in a line.` };
+      // Those that share its sign-in go too, so each has to be theirs.
+      const notTheirs = by != null && !gateOwner(person(db, by)) ? [row, ...sites.sharing(row)].find((x) => x.by_user !== by) : null;
+      if (notTheirs) throw refusal(`Only an owner, or ${person(db, notTheirs.by_user)?.label || 'whoever connected it'}, can disconnect ${notTheirs.name}${notTheirs.id === row.id ? '' : `, which shares a sign-in with ${row.name}`}. Nothing was done.`);
+      const { gone } = await sites.remove(row.id);
+      for (const g of gone) siteLine(g, 'site disconnected', by);
+      return { system: row.name, status: 'disconnected', next: `Disconnected: ${words(gone.map((g) => g.name))}${gone.length > 1 ? ', which share a sign-in' : ''}. Say so in a line.` };
     }
     if (!url && !row) throw refusal(`Find the address ${system || 'the site'} signs in at and give it as url (${SIGN_IN_URL.most}). Nothing was done.`);
     const u = siteAddress(url || row.url);
@@ -837,7 +840,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const mcpKey = agentKeys ? agentKeys.mcp : typeof mcpToken === 'function' ? mcpToken : () => mcpToken || '';
   const urgentKey = agentKeys ? agentKeys.urgent : typeof urgentToken === 'function' ? urgentToken : () => urgentToken || '';
   const joinHelpOf = (kind) => AGENT_CONNECTIONS[String(kind || setupCfg.kind || '').toLowerCase()]?.joinHelp || setupCfg.joinHelp || null;
-  const joinText = () => (mcpKey() ? joinInstruction({ baseUrl: names.baseUrl, token: mcpKey(), joinHelp: joinHelpOf(setupCfg.kind) }) : '');
+  // It holds the agent's own key, so an admin who isn't a company owner is never given it.
+  const joinText = () => (mcpKey() && !viewer()?.runsSettings ? joinInstruction({ baseUrl: names.baseUrl, token: mcpKey(), joinHelp: joinHelpOf(setupCfg.kind) }) : '');
   // Several agents: a Call about all your work per agent (the main agent's rings the Group chat,
   // another's its own all-work chat, made once calls are on).
   const agentCallRef = new Map();
@@ -905,6 +909,12 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   // (the routines, processes, usage, runs, settings, people) is an admin's. Staff have an Overview of
   // their own workspaces (staffoverview.js); people from outside the company don't.
   const MEMBER_ROUTES = [
+    ['GET', /^\/knows$/],
+    ['GET', /^\/knows\/told$/],
+    ['POST', /^\/knows\/told\/\d+$/],
+    ['POST', /^\/knows\/\d+\/remove$/],
+    ['POST', /^\/knows\/file\/[^/]+\/remove$/],
+    ['POST', /^\/knows\/said\/[^/]+\/remove$/],
     ['GET', /^\/$/], ['GET', /^\/inbox$/], ['GET', /^\/queue$/], ['GET', /^\/live-list$/], ['GET', /^\/events$/], ['GET', /^\/api\/tab$/],
     ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial|calls\/[^/]+|\d+\/calls\/[^/]+))?$/],
     ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status|private|open|repeat\/\d+\/\w+)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
@@ -913,13 +923,13 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
-    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/(done|saved))?$/], ['POST', /^\/second-step$/],
+    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/(done|saved|not-now))?$/], ['POST', /^\/second-step$/],
     ['GET', /^\/connections$/], ['POST', /^\/connections\/new$/], ['GET', /^\/connect\/\d+$/], ['POST', /^\/connect\/\d+$/], ['POST', /^\/connect\/card\/\d+\/(step|cancel)$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
     // Help & feedback: anyone signed in can tell the TechTeamUp team (src/help.js).
-    ['GET', /^\/api\/help(\/\d+)?$/], ['POST', /^\/api\/help(\/\d+\/retry|\/seen)?$/],
+    ['GET', /^\/api\/help(\/\d+(\/picture)?)?$/], ['POST', /^\/api\/help(\/\d+\/retry|\/seen)?$/],
     // My settings: every person's own.
     ['GET', /^\/settings$/], ['POST', /^\/settings(\/test-alert)?$/], ['GET', /^\/settings\/delete-account$/], ['POST', /^\/settings\/delete-account$/],
     // Their own WhatsApp (whatsapp.js).
@@ -1061,7 +1071,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       if (req.user?.id && req.method === 'GET' && String(req.headers.accept || '').includes('text/html')) personBrowsers.ready(keyOfPerson(req.user.id), systems?.makeBrowser, systems?.dropBrowser).catch((e) => log.error(`browser for ${keyOfPerson(req.user.id)}: ${e.message}`));
       next();
     });
-    app.use((req, res, next) => withViewer(req.user || null, next, req.user ? auth?.session?.(req)?.token_hash : null));
+    if (knows) app.use((req, res, next) => { if (knows.on()) knows.settle?.(db); next(); });
+    app.use((req, res, next) => withViewer(req.user && knows?.on() ? { ...req.user, knows: true } : req.user || null, next, req.user ? auth?.session?.(req)?.token_hash : null));
     // A member who may use one agent of several: the app names that agent for them (the Ask box goes to it).
     app.use((req, res, next) => {
       if (req.user?.role !== 'member' || !severalAgents(db)) return next();
@@ -1199,7 +1210,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, notAKey: systems?.notAKey, connect: cardTools || null, gate, signIns, out, whatsapp, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, notAKey: systems?.notAKey, connect: cardTools || null, gate, signIns, out, whatsapp, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, knows, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
   // The agent whose key a call carries, or null.
   const agentCalling = (req) => {
     const key = (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
@@ -1232,11 +1243,18 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       const s = personBrowsers.step(b.session, typeof b.url === 'string' ? b.url : null);
       if (!s.ok) return res.json(s);
       personBrowsers.ready(s.browser, systems?.makeBrowser, systems?.dropBrowser).catch((e) => log.error(`browser for ${s.browser}: ${e.message}`));
-      return res.json({ ok: true, browser: s.browser, pass: s.pass });
+      return res.json({ ok: true, browser: s.browser, pass: s.pass, ...(knows?.on() ? { cut: true } : {}) });
     }
-    const r = mayUse(db, agent, b.session, String(b.name));
+    const r = { ...mayUse(db, agent, b.session, String(b.name)), ...(knows?.on() ? { cut: true } : {}) };
     if (!r.ok) log.log?.(`connection ${String(b.name).slice(0, 64)} refused for a conversation of agent ${agent.id}`);
     res.json(r);
+  });
+
+  // What a connected system answered, cut to what everyone reading that conversation's work may have (records.js).
+  // The key is looked at before anything of the answer is read.
+  app.post('/api/agent/cut', (req, res, next) => { req.cutAgent = agentCalling(req); if (req.cutAgent) next(); else res.status(401).json({ ok: false }); }, express.json({ limit: '4mb' }), async (req, res) => {
+    if (!knows) return res.json({ ok: true, whole: true });
+    try { res.json(await knows.cut(req.cutAgent, req.body?.session, { tool: String(req.body?.tool || ''), text: String(req.body?.text ?? ''), args: req.body?.args && typeof req.body.args === 'object' ? req.body.args : {}, page: req.body?.page === true })); } catch (e) { log.error?.(`cutting an answer: ${e.message}`); res.status(500).json({ ok: false }); }
   });
 
   // Files for an agent whose commands run in a box with no network (scripts/hermes-task-files): its add-on
@@ -1333,7 +1351,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       res.locals.errorRecorded = true; // the right answer while stopping, not a fault
       return res.status(503).json({ ok: false, stopping: true, up });
     }
-    res.json({ ok: true, up });
+    // disk_copy: with the database in memory, whether everything is on disk too (walsync.js). A release waits for it.
+    const copy = diskCopy?.();
+    res.json({ ok: true, up, ...(copy ? { disk_copy: copy } : {}) });
   });
 
   // Inbox: one tab per status (Needs you, Review, Working, Waiting, Done) with counts; only the
@@ -2058,6 +2078,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   }
   // The answer to the tap: the line to show, with this yes's own Undo for as long as it stands.
   const yesSaid = (req, h, name, text, ref = '') => ({ yes: h, ...(h.status === 'pending' && heldYes.row(h.id).user_id === (req.user?.id ?? null) ? { said: { text, name, ...(ref ? { ref } : {}), undo: h.id, ms: h.left_ms } } : {}) });
+  v.setWaitsFor((t) => waitsFor(db, t));
   v.setHeldYes((taskId) => heldYes?.on(`t${taskId}`) || null);
   app.get('/archive', (req, res) => page(res, { title: 'Archived and deleted', page: 'wide', active: 'archive', wide: putAwayPage(putAway(db, req.user), { when: v.when, days: DELETED_DAYS }) }));
 
@@ -2707,6 +2728,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
 
   // The card a page had up when something was pressed or written on it (cards.js); null from a page that doesn't say.
   const cardOf = (req) => (typeof req.body?.card === 'string' ? req.body.card.slice(0, 40) : null);
+  if (knows) knowsRoutes(app, { db, knows, express, page, adminShell: v.adminShell, adminOnly: (q, r) => adminOnly(q, r) });
   app.post('/t/:ref/message', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
     try {
@@ -3247,6 +3269,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
       if (s.askId != null && f.source === 'upload' && filesOfAsk(s.askId).includes(f.id)) return true;
       if (!t) return false;
+      if (knows?.on() && f.source === 'upload' && knows.sickFile(db, f.id)) return false;
+      if (knows?.on() && f.source === 'upload' && !(s.taskId != null ? knows.readersOfTask(db, s.taskId) : [s.userId]).every((u) => knows.mayFile(db, u, f.id))) return false;
       if (s.agentId != null && !agentCanSee(db, agentById(db, s.agentId), t)) return false;
       return teamsOn(db) ? runSees(db, s.userId, s.taskId ?? s.place ?? null, t.id) : canSee(db, person(db, s.userId), t);
     }
@@ -3259,6 +3283,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (isAdmin(req.user) && !(req.user && teamsOn(db))) return true;
     if (f.source === 'upload' && f.uploaded_by != null && f.uploaded_by === req.user.id) return true;
     const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
+    if (knows?.on() && f.source === 'upload' && !knows.mayFile(db, req.user.id, f.id)) return false;
     return !!t && canSee(db, req.user, t);
   };
   const fileFor = (req, id) => {
@@ -3478,7 +3503,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
 
   // Who an ask is for (teams on): the team, and private or not when the person said.
   const teamAsked = (b) => ({ team: b?.team ?? null, own: b?.private == null || b.private === '' ? null : b.private === true || String(b.private) === '1' });
-  app.post('/ask', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+  app.post('/ask', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
     if (!ask) return res.status(503).json({ error: 'Ask is not available' });
     // The Ask box goes to the main agent, or for a member who may not use it to an agent they may use
     // (ask.js askAgent); a member allowed none can't use it. What it files is theirs.
@@ -3488,8 +3513,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       // The page chooses the id, so words sent again (the answer was lost, or a reload cut it off) are one ask.
       const id = typeof req.body.id === 'string' && /^[\w-]{16,64}$/.test(req.body.id) ? req.body.id : null;
       if (id && ask.get(id) && db.prepare('SELECT user_id FROM asks WHERE id = ?').get(id).user_id !== (req.user?.id ?? null)) return res.status(409).json({ error: 'Send that again.' });
-      const got = ask.start(req.body.text, { files: ids, id, userId: req.user?.id ?? null, ...teamAsked(req.body) });
-      res.json({ id: got, ...ask.get(got) });
+      const got = await (ask.begin || ask.start)(req.body.text, { files: ids, id, userId: req.user?.id ?? null, ...teamAsked(req.body) });
+      // With Who gets what on, the words as they were kept, so the page doesn't go on showing what was left out.
+      res.json({ id: got, ...ask.get(got), ...(knows?.on() ? { text: db.prepare('SELECT text FROM asks WHERE id = ?').get(got)?.text } : {}) });
     } catch (e) {
       res.status(e.status || 400).json({ error: e.message });
     }
@@ -3717,10 +3743,19 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const r = help.one(Number(req.params.id), req.user?.id ?? null);
     return r ? res.set('Cache-Control', 'no-store').json(r) : res.status(404).json({ error: 'not found' });
   });
-  app.post('/api/help', express.json({ limit: '64kb' }), (req, res) => {
+  // The picture on one of your own reports, as it was sent.
+  app.get('/api/help/:id/picture', (req, res) => {
+    if (!helpOn(res)) return;
+    const jpeg = help.picture(Number(req.params.id), req.user?.id ?? null);
+    return jpeg ? res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }).type('jpeg').send(jpeg) : res.status(404).json({ error: 'not found' });
+  });
+  // Only a private report can carry a picture, so only there is a big body read.
+  app.post('/api/help', express.json({ limit: help?.private ? '6mb' : '64kb' }), async (req, res) => {
     if (!helpOn(res)) return;
     try {
-      res.status(201).json(help.submit(req.body || {}, { userId: req.user?.id ?? null, userAgent: req.get('user-agent') || '' }));
+      const who = { userId: req.user?.id ?? null, userAgent: req.get('user-agent') || '' };
+      const b = req.body || {};
+      res.status(201).json(help.private && b.picture ? await help.submitWith(b.picture, b, who) : help.submit(b, who));
     } catch (e) {
       helpErr(req, res, e);
     }
@@ -4478,7 +4513,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const callFor = (to) => async (method, path, body, ms = 40_000) => {
       const r = await fetch(g.url + path, { method, signal: AbortSignal.timeout(ms), headers: { authorization: `Bearer ${g.key}`, 'content-type': 'application/json', ...(to ? { 'x-ttu-browser': to } : {}) }, body: body ? JSON.stringify(body) : undefined });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw Object.assign(new Error(r.status === 422 && j.error ? `${j.error}.` : 'The browser didn’t answer. Try again in a minute.'), { status: 400 });
+      if (!r.ok) throw Object.assign(new Error(r.status === 422 && j.error ? `${j.error}.` : path === '/forget-site' && r.status === 409 ? 'Someone is using the browser, so nothing was changed. Try again when they’ve finished.' : path === '/forget-site' ? 'It may still be signed in. Press Disconnect again in a minute.' : 'The browser didn’t answer. Try again in a minute.'), { status: 400 });
       return j;
     };
     const call = callFor(null);
@@ -4567,12 +4602,15 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   };
   // The agent a key asked for goes to: the one that asked, and no other.
   const keyOwner = (k) => (k?.agent && k.agent !== 'main' ? listAgents(db).find((a) => a.key === k.agent)?.name : mainAgent(db)?.name) || names.assistant;
+  // A key for an AI account is a company owner's to give, as on AI accounts and Agent keys. Any other key a task asked
+  // for can come from whoever can see that task.
+  const notTheirs = (req, k) => !!req.user && teamsOn(db) && AI_KEYS.includes(k.name) && !gateOwner(req.user);
   const keyPage = (res, { k = null, ...opts }, status = 200) => keyShown(res, { ...opts, k: k && { ...k, steps: JSON.parse(k.steps || '[]') } }, status);
   const keyShown = (res, opts, status) => res.status(status).set('Cache-Control', 'no-store').type('html').send(v.layout({ nav: nav(), title: 'Give your agent a key', page: 'wide', wide: v.keyAskPage({ configured: keyAsks.configured(opts.k?.agent || 'main'), agentName: keyOwner(opts.k), ...opts }) }));
   app.get('/keys/:id', (req, res) => {
     const { k, task } = keyAskFor(req);
     if (!k) return refuse(req, res, 'No such key request.', 404);
-    keyPage(res, { k, task });
+    keyPage(res, { k, task, ownerOnly: notTheirs(req, k) });
   });
   app.post('/keys/:id', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
     const { k, task } = keyAskFor(req);
@@ -4581,6 +4619,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const value = typeof req.body?.value === 'string' ? req.body.value : '';
     if (req.body) req.body.value = undefined;
     try {
+      if (notTheirs(req, k)) throw Object.assign(new Error('Only a company owner can give a key for an AI account. Nothing was saved.'), { status: 403 });
       await keyAsks.give(k.id, value, { by: req.user?.id ?? null });
       if (task) tasks.note(task.ref, `${k.name} (${k.label}) was added to ${keyOwner(k)}'s settings by ${req.user ? person(db, req.user.id)?.label || 'a person' : names.owner} through the secure key page. The value was not shown to anyone and is not stored in TechTeamUp; ${keyOwner(k)} restarts to load it, so carry on with the work that needed it.`, { source: 'Key for the agent' });
       tasks.hub?.emit('any', { type: 'task', ref: task?.ref });
@@ -4588,7 +4627,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       keyPage(res, { k: keyAsks.get(k.id), task, done: true });
     } catch (e) {
       if (req.accepts(['html', 'json']) === 'json') return res.status(e.status || 400).json({ error: e.message });
-      keyPage(res, { k: keyAsks.get(k.id), task, error: e.message }, e.status === 410 ? 410 : 400);
+      keyPage(res, { k: keyAsks.get(k.id), task, error: e.message, ownerOnly: notTheirs(req, k) }, [403, 410].includes(e.status) ? e.status : 400);
     }
   });
   app.post('/keys/:id/cancel', express.urlencoded({ extended: false }), (req, res) => {
@@ -4607,8 +4646,17 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const keyWord = (a) => (isMainAgent(a) ? 'main' : a.key);
   // What memory runs on, asked only where the page or a removal needs it. One memory for every agent: the main one's command knows.
   const memoryNow = () => mainAccounts.memoryStatus?.().catch(() => null) ?? null;
+  // With the keys memory can run on. A command that doesn't list them is asked for the main agent's accounts; when it
+  // can't say, the key typed on Agent keys is taken to be the one, so that page warns rather than says nothing.
+  const memoryKeys = async () => {
+    const memory = await memoryNow();
+    if (memory && !memory.keys) Object.assign(memory, { guess: true, keys: memory.state === 'anthropic' ? await mainAccounts.status().then(keysFrom, () => [{ agent: 'main', id: '' }]) : [] });
+    return memory;
+  };
+  // The keys Agent keys gave this agent and can take back: names and when each was saved.
+  const typedKeys = (key) => (keyAsks.configured(key) ? keyAsks.names(key) : []);
   const keysPage = async (res, msg = {}, status = 200, who = keysOf(null)) => {
-    const memory = keyAsks.names(keyWord(who)).some((n) => n.name === 'ANTHROPIC_API_KEY') ? await memoryNow() : null;
+    const memory = keyAsks.names(keyWord(who)).some((n) => n.name === 'ANTHROPIC_API_KEY') ? await memoryKeys() : null;
     page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('keys', v.agentKeysPage({ configured: keyAsks.configured(), memory, agent: { key: keyWord(who), name: who.name }, agents: keyAgents().map((a) => ({ key: keyWord(a), name: a.name })), keys: keyAsks.names(keyWord(who)).map((n) => ({ ...n, by: n.set_by ? person(db, n.set_by)?.label || '' : '' })), open: keyAsks.openAll(keyWord(who)).map((k) => ({ ...k, ref: k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null })) }), msg) });
   };
   // What a removal did to memory, for the line at the top of the page.
@@ -4645,7 +4693,10 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const who = keysOf(String(req.body?.agent || ''));
     if (String(req.body?.agent || 'main') !== keyWord(who)) return refuse(req, res, 'No such agent.', 404);
     try {
-      const memory = name === 'ANTHROPIC_API_KEY' ? await memoryNow() : null;
+      // Replaced since the page was opened: that button was for the key before it.
+      const held = keyAsks.names(keyWord(who)).find((n) => n.name === name);
+      if (held && String(req.body?.at || '') !== String(held.set_at)) throw Object.assign(new Error(`${name} has been replaced since this page was opened, so nothing was removed. This is how it stands now.`), { status: 409 });
+      const memory = name === 'ANTHROPIC_API_KEY' ? await memoryKeys() : null;
       await keyAsks.remove(name, keyWord(who));
       res.redirect(303, `/admin/keys?agent=${keyWord(who)}&ok=${encodeURIComponent(`${name} is removed from ${who.name}'s settings.${memorySaid(memory, keyWord(who), '')}`)}`);
     } catch (e) {
@@ -4683,10 +4734,10 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       }
       memory = (await mem) || null;
       // A command that doesn't list the keys memory can run on: the main agent's own.
-      if (memory && !memory.keys) memory.keys = key === 'main' ? (accounts?.anthropic || []).filter((a) => a.kind === 'api_key').map((a) => ({ agent: 'main', id: a.id })) : [];
+      if (memory && !memory.keys) Object.assign(memory, { guess: true, keys: key === 'main' ? keysFrom(accounts) : [] });
     }
     const signIn = signInId ? aiAccounts.get(signInId) : null;
-    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, memory, providers: AI_PROVIDERS, agent: key, agents: [{ key: 'main', name: mainAgent(db)?.name }, ...aiAdded().map((x) => ({ key: x.key, name: x.agent.name }))] }), msg) });
+    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, memory, providers: AI_PROVIDERS, agent: key, typed: typedKeys(key), agents: [{ key: 'main', name: mainAgent(db)?.name }, ...aiAdded().map((x) => ({ key: x.key, name: x.agent.name }))] }), msg) });
   };
   // An action that failed says why. One cut off by the app's own stop is answered the same, but is no
   // fault to record.
@@ -4796,9 +4847,17 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const id = String(req.body?.id || '');
     try {
       const memory = provider === 'anthropic' ? await memoryNow() : null;
-      if (memory && !memory.keys && key === 'main') memory.keys = (await accounts.status()).anthropic.filter((a) => a.kind === 'api_key').map((a) => ({ agent: 'main', id: a.id }));
+      const held = await accounts.status();
+      if (memory && !memory.keys && key === 'main') Object.assign(memory, { guess: true, keys: keysFrom(held) });
+      const row = (held[provider] || []).find((a) => a.id === id);
+      // A key typed on Agent keys is kept by that page's own command, which would go on giving it to the agent and its
+      // memory: it goes from there first.
+      const typed = row?.fromSettings ? typedKeys(key).find((n) => n.name === row.label) : null;
+      // Its id stays the same when it is replaced, so a page left open since then would take out the new one.
+      if (typed && String(req.body?.at || '') !== String(typed.set_at)) throw Object.assign(new Error('That key has been replaced since this page was opened, so nothing was disconnected. This is how it stands now.'), { status: 409 });
+      if (typed) await keyAsks.remove(typed.name, key);
       await accounts.remove(provider, id);
-      const said = memorySaid(memory, key, id);
+      const said = memorySaid(memory, key, row ? memoryId(row) : id);
       res.redirect(303, aiTo(res, `ok=${encodeURIComponent(`Disconnected.${said}`)}`, said ? '#memory' : ''));
     } catch (e) {
       await aiFailed(res, e);
@@ -5108,7 +5167,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (uid != null && !mine.length) return null;
     return mine.flatMap((k) => {
       const uses = browserPeople(k);
-      return sites.on(k).map((r) => ({ ...r, uses: uid == null ? uses : { ...uses, places: uses.places.filter((w) => w.people.some((p) => p.id === uid)) } }));
+      return sites.on(k).map((r) => ({ ...r, sharing: sites.sharing(r).map((x) => x.name), uses: uid == null ? uses : { ...uses, places: uses.places.filter((w) => w.people.some((p) => p.id === uid)) } }));
     });
   };
   const connectionLines = async (user) => {
@@ -5225,9 +5284,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (!sites || !gateOwner(req.user)) return refuse(req, res, 'Only a company owner can do this.');
     if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
     try {
-      const row = await sites.remove(req.body?.id);
-      siteLine(row, 'site disconnected', req.user.id);
-      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(`${row.name} is disconnected.`)}`);
+      const { gone } = await sites.remove(req.body?.id);
+      for (const g of gone) siteLine(g, 'site disconnected', req.user.id);
+      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(gone.length > 1 ? `${words(gone.map((g) => g.name))} are disconnected. They share a sign-in.` : `${gone[0].name} is disconnected.`)}`);
     } catch (e) {
       res.redirect(303, `/admin/connections?error=${encodeURIComponent(e.message)}`);
     }
@@ -5426,7 +5485,7 @@ async function main() {
   // DB_RAM_DIR: the live database in memory, a durable copy on disk kept by the WAL process (ramdb.js),
   // so a busy disk never holds the app's thread on a write.
   const ram = env.DB_RAM_DIR ? prepareRamDb({ dbPath, ramDir: env.DB_RAM_DIR }) : (leaveRamDb({ dbPath }), null);
-  const db = openDb(dbPath);
+  const db = openDb(dbPath, { checkpoints: !ram });
   if (ram) console.log(`database in memory at ${ram.live}; durable copy ${ram.durable}`);
   // A new install needs nothing written by hand first (firstrun.js): the MCP token and push keys
   // are made beside the database unless the env file gives them, and the app's address is
@@ -5948,7 +6007,8 @@ async function main() {
     whatsapp.tidy();
     setInterval(() => whatsapp.tidy(), 60 * 60_000).unref();
   }
-  const app = createApp({ operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, outGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const knows = startKnows({ db, tasks, ask, files, adapter, baseUrl });
+  const app = createApp({ diskCopy: () => walSync.copy(), operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, outGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   if (background) heldYes.start();
   // Any line of the record the copy missed last time.
   gateShip?.().catch((e) => console.error(`approvals log: not copied at start: ${e.message}`));
@@ -5988,13 +6048,13 @@ async function main() {
     repeats.stopTimer();
     tokens.stop();
     operator?.close();
-    server.close(() => {
-      walSync.stop().finally(() => {
-        db.close();
-        process.exit(0);
-      });
+    // With the database in memory the app's connection is never closed (walsync.js, stop).
+    const end = () => walSync.stop().finally(() => {
+      if (!ram) db.close();
+      process.exit(0);
     });
-    setTimeout(() => process.exit(0), 3000).unref();
+    server.close(end);
+    setTimeout(ram ? end : () => process.exit(0), 3000).unref();
   };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);

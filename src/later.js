@@ -155,7 +155,7 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
         if (r.user_id != null && r.team_id != null) askPlace(db, r.user_id, { team: r.team_id, own: !!r.own });
         // The ask's id comes from this one, so a restart mid-send finds it rather than asking twice.
         const askId = `later-${r.id}`;
-        ask.start(r.text, { files: ids, id: askId, userId: r.user_id ?? null, team: r.team_id ?? null, own: r.own == null ? null : !!r.own });
+        await (ask.begin || ask.start)(r.text, { files: ids, id: askId, userId: r.user_id ?? null, team: r.team_id ?? null, own: r.own == null ? null : !!r.own });
         db.prepare("UPDATE later SET status = 'sent', ask_id = ? WHERE id = ?").run(askId, r.id);
       } else {
         const t = getTaskById(db, r.task_id);

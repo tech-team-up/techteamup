@@ -16,6 +16,7 @@
 // straight to it: a one-agent install behaves exactly as before.
 import { CAPABILITIES, REQUIRED } from './contract.js';
 import { isUnreachable } from './shared.js';
+import { chatsBefore } from '../db.js';
 import { agentWorkspaces } from '../people.js';
 
 export const POOL_SCHEMA = `
@@ -96,6 +97,23 @@ export function createAgentPool({ db, main, mainId, now = Date.now, log = consol
     if (holderOf(childId) !== agentId) hold(childId, agentId);
   };
 
+  const said = async (sessionId) => {
+    const list = holdersOf(sessionId);
+    if (list.length === 1) return of(list[0]).messages(sessionId);
+    const parts = [];
+    for (const a of list) {
+      try {
+        // Each message carries the agent that said it, so the page names who did each turn.
+        const name = db.prepare('SELECT name FROM agents WHERE id = ?').get(a)?.name || '';
+        parts.push((await of(a).messages(sessionId)).map((m) => (name && m && typeof m === 'object' ? { ...m, agent_name: name } : m)));
+      } catch (e) {
+        // An earlier agent that was removed or no longer has it: what the rest said still shows.
+        if (a === holderOf(sessionId) || !(e.gone || e.status === 404)) throw e;
+      }
+    }
+    return mergeByTime(parts);
+  };
+
   const pool = {
     id: main.id,
     get name() {
@@ -159,21 +177,12 @@ export function createAgentPool({ db, main, mainId, now = Date.now, log = consol
     },
     stopRun: (runId) => forRun(runId).stopRun(runId),
     // The whole conversation: what was said on each agent that held it, in time order.
+    // One started again with a clean chat shows what was said before it too. The agent itself holds only the new one.
     async messages(sessionId) {
-      const list = holdersOf(sessionId);
-      if (list.length === 1) return of(list[0]).messages(sessionId);
       const parts = [];
-      for (const a of list) {
-        try {
-          // Each message carries the agent that said it, so the page names who did each turn.
-          const name = db.prepare('SELECT name FROM agents WHERE id = ?').get(a)?.name || '';
-          parts.push((await of(a).messages(sessionId)).map((m) => (name && m && typeof m === 'object' ? { ...m, agent_name: name } : m)));
-        } catch (e) {
-          // An earlier agent that was removed or no longer has it: what the rest said still shows.
-          if (a === holderOf(sessionId) || !(e.gone || e.status === 404)) throw e;
-        }
-      }
-      return mergeByTime(parts);
+      for (const sid of chatsBefore(db, sessionId)) parts.push(await said(sid).catch((e) => { if (e.gone || e.status === 404) return []; throw e; }));
+      const last = await said(sessionId);
+      return parts.length ? mergeByTime([...parts, last]) : last;
     },
     recentMessages: (sessionId, n) => forSession(sessionId).recentMessages(sessionId, n),
     lastMessage: (sessionId) => forSession(sessionId).lastMessage(sessionId),
@@ -241,6 +250,9 @@ export function createAgentPool({ db, main, mainId, now = Date.now, log = consol
       return own?.complete ? own.complete(system, user) : Promise.reject(Object.assign(new Error('this agent words no steps'), { badRequest: true }));
     };
   }
+  // Sorting is the company's, not one conversation's, so the main agent answers it, else any that can.
+  const plainOf = () => [main, ...adapters.values()].find((a) => a?.plain);
+  if (plainOf()) pool.plain = (...a) => plainOf().plain(...a);
   // The main agent's alone:  scheduled jobs and their runs.
   for (const name of ['jobs', 'pauseJob', 'resumeJob', 'jobRuns', 'jobOfSession', 'gate', 'outage']) {
     if (main[name] !== undefined) pool[name] = typeof main[name] === 'function' ? (...args) => main[name](...args) : main[name];

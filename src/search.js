@@ -17,6 +17,7 @@
 // text are put right from that index's own word list, read off the server's thread by a worker.
 import { Worker } from 'node:worker_threads';
 import { STATUS_LABELS } from './db.js';
+import { waitsFor } from './people.js';
 import { routineHref } from './links.js';
 import { processHref } from './processes.js';
 import { projectAliases } from './lookup.js';
@@ -553,12 +554,15 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
     return { kind: 'ask', key: `a${rowid}`, id: a.id, title: title.length > 120 ? `${title.slice(0, 119)}…` : title || 'Files', url: `/asks/${encodeURIComponent(a.id)}#a-${encodeURIComponent(a.id)}`, at: a.started };
   };
 
+  // The status as the person looking reads it: another person's card is waiting for them.
+  const statusLabel = (t) => (waitsFor(db, t) ? `Waiting for ${waitsFor(db, t)}` : STATUS_LABELS[t.status] || t.status);
+
   // Recently opened tasks, for the empty box.
   function recent(limit) {
     return db
-      .prepare("SELECT t.id, t.ref, t.title, t.status, t.updated_at, t.summary, b.key AS brand FROM tasks t INDEXED BY tasks_seen LEFT JOIN brands b ON b.id = t.brand_id WHERE t.seen_at IS NOT NULL AND t.run_key IS NULL AND t.status != 'chat' AND t.deleted_at IS NULL ORDER BY t.seen_at DESC LIMIT ?")
+      .prepare("SELECT t.id, t.ref, t.title, t.status, t.owner_id, t.updated_at, t.summary, b.key AS brand FROM tasks t INDEXED BY tasks_seen LEFT JOIN brands b ON b.id = t.brand_id WHERE t.seen_at IS NOT NULL AND t.run_key IS NULL AND t.status != 'chat' AND t.deleted_at IS NULL ORDER BY t.seen_at DESC LIMIT ?")
       .all(limit)
-      .map((r) => ({ kind: 'task', ref: r.ref, title: r.title, url: `/t/${r.ref}`, status: r.status, label: STATUS_LABELS[r.status] || r.status, brand: r.brand, at: r.updated_at, line: plain(r.summary), hl: [] }));
+      .map((r) => ({ kind: 'task', ref: r.ref, title: r.title, url: `/t/${r.ref}`, status: r.status, label: statusLabel(r), brand: r.brand, at: r.updated_at, line: plain(r.summary), hl: [] }));
   }
 
   // The search itself. Returns { results, more, took }.
@@ -673,9 +677,9 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
     const inText = textTerms(tokens, true);
     const summaries = new Map(
       db
-        .prepare('SELECT id, status, summary, needs FROM tasks WHERE id IN (SELECT value FROM json_each(?))')
+        .prepare('SELECT id, status, owner_id, summary, needs FROM tasks WHERE id IN (SELECT value FROM json_each(?))')
         .all(JSON.stringify(list.filter((f) => f.e.kind === 'task').map((f) => f.e.id)))
-        .map((r) => [r.id, r.status === 'needs_you' && r.needs ? r.needs : r.summary || r.needs]),
+        .map((r) => [r.id, { line: r.status === 'needs_you' && r.needs ? r.needs : r.summary || r.needs, label: statusLabel(r) }]),
     );
     const results = list.map((f) => {
       const e = f.e;
@@ -686,7 +690,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
         where = e.kind === 'ask' ? '' : WHERE[f.hit.kind] || '';
       }
       // A title match shows the task's summary, its matches marked too.
-      if (!line && e.kind === 'task') line = snippet(summaries.get(e.id), terms);
+      if (!line && e.kind === 'task') line = snippet(summaries.get(e.id)?.line, terms);
       return {
         kind: e.kind,
         ref: e.kind === 'task' ? e.ref : undefined,
@@ -694,7 +698,7 @@ export function createSearch({ db, log = console, workerVocab = true, driver = '
         hl: highlights(e.title, tokens),
         url: e.url,
         status: e.kind === 'task' ? e.status : undefined,
-        label: e.kind === 'task' ? STATUS_LABELS[e.status] || e.status : undefined,
+        label: e.kind === 'task' ? summaries.get(e.id)?.label || STATUS_LABELS[e.status] || e.status : undefined,
         brand: e.brand || undefined,
         at: e.kind === 'task' || e.kind === 'ask' ? e.at : undefined,
         ask: e.kind === 'ask' ? e.id : undefined,

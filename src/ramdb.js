@@ -57,14 +57,39 @@ export function settle(file) {
   }
 }
 
+// What the durable copy is known to hold (walsyncworker.js): all of the live database file while that is this
+// very file, unwritten since. In memory beside it, so it goes when the live copy does. frames: how many
+// the durable WAL then held. Null when it says nothing of these two.
+const copiedOf = (live) => `${live}-copied`;
+const fileId = (p) => {
+  const st = fs.statSync(p, { bigint: true });
+  return `${st.ino} ${st.size} ${st.mtimeNs}`;
+};
+const inodeOf = (p) => String(fs.statSync(p, { bigint: true }).ino);
+
+export function noteCopied(live, durable, { frames = 0 } = {}) {
+  fs.writeFileSync(`${copiedOf(live)}.tmp`, JSON.stringify({ live: fileId(live), durable: inodeOf(durable), frames }), { mode: 0o600 });
+  fs.renameSync(`${copiedOf(live)}.tmp`, copiedOf(live));
+}
+export function readCopied(live, durable) {
+  try {
+    const c = JSON.parse(fs.readFileSync(copiedOf(live), 'utf8'));
+    return c.live === fileId(live) && c.durable === inodeOf(durable) ? c : null;
+  } catch {
+    return null;
+  }
+}
+export const dropCopied = (live) => fs.rmSync(copiedOf(live), { force: true });
+
 function removeLive(live) {
-  for (const s of ['', '-wal', '-shm']) fs.rmSync(live + s, { force: true });
+  for (const s of ['', '-wal', '-shm', '-copied']) fs.rmSync(live + s, { force: true });
 }
 
 function copyIn(from, live) {
   removeLive(live);
   fs.copyFileSync(from, `${live}.tmp`);
   fs.renameSync(`${live}.tmp`, live);
+  noteCopied(live, from);
 }
 
 export function prepareRamDb({ dbPath, ramDir, log = console }) {

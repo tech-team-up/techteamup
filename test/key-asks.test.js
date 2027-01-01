@@ -158,7 +158,7 @@ test('an admin adds, replaces and removes keys in Admin settings; an open reques
   assert.equal(a.keyAsks.get(r.data.id).status, 'given');
   const after = await (await admin.get('/admin/keys')).text();
   assert.ok(after.includes('XERO_CLIENT_SECRET') && !after.includes(KEY));
-  assert.equal((await admin.form('/admin/keys/remove', { name: 'XERO_CLIENT_SECRET' })).status, 303);
+  assert.equal((await admin.form('/admin/keys/remove', { name: 'XERO_CLIENT_SECRET', at: after.match(/name="at" value="(\d+)"/)[1] })).status, 303);
   assert.deepEqual(a.deliver.got().map((g) => [g.action, g.name]), [['set', 'XERO_CLIENT_SECRET'], ['remove', 'XERO_CLIENT_SECRET']]);
   assert.equal(a.deliver.got()[1].value, '', 'a remove carries no value');
   assert.deepEqual(a.keyAsks.names(), []);

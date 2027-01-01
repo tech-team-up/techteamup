@@ -794,7 +794,7 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     }
     // The words of the voice notes among them, for the record of what an answer said.
     const said = rows.filter((f) => f.kind === 'audio' && f.transcript).map((f) => f.transcript).join('\n\n');
-    return { text, images, said };
+    return { text, images, said, ids: rows.map((f) => f.id) };
   }
 
   // What the assistant is told about an audio file's words (voice notes).
@@ -836,6 +836,16 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     return true;
   }
 
+  // A sent file removed for good: the file, its previews and its row. Backups made before keep it until they age out.
+  function remove(id) {
+    const f = row(id);
+    if (!f || f.source !== 'upload') return false;
+    db.prepare('DELETE FROM files WHERE id = ?').run(id);
+    for (const p of [f.path, f.cached, path.join(dir, 'thumbs', `${f.id}.webp`)]) if (p) dropFile(p, log);
+    for (const n of fs.readdirSync(path.join(dir, 'pages'))) if (n.startsWith(`${f.id}-`)) dropFile(path.join(dir, 'pages', n), log);
+    return true;
+  }
+
   // Uploads never sent (taken off nothing, left in a closed tab) are deleted after a day, unless a Send
   // later message, a held voice message or an Ask still carries them. Returns how many went.
   function sweepUnsent(now = Date.now(), ageMs = 24 * 3600 * 1000) {
@@ -854,7 +864,7 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     return n;
   }
 
-  return { dir, latestImages, forPath, pathRow, saveUpload, uploadsUsed, sweepUnsent, row, check, local, thumb, pdfPages, pdfPage, attachments, lineFor, claim, requestFiles, discard, transcriber,
+  return { dir, latestImages, forPath, pathRow, saveUpload, uploadsUsed, sweepUnsent, row, check, local, thumb, pdfPages, pdfPage, attachments, lineFor, claim, requestFiles, discard, remove, transcriber,
     get enabled() {
       return !!fetcherNow();
     },

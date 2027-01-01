@@ -3,6 +3,7 @@ import { noteWriter } from './teamuse.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isUnreachable } from './agents/shared.js';
 import { getTask, tagList } from './db.js';
+import { knowsOn } from './knows.js';
 import { maybeRefs } from './refs.js';
 import { listProjects } from './projects.js';
 import { names } from './names.js';
@@ -46,7 +47,7 @@ import { strongIntake } from './strong.js';
 
 // asker: a member who asked (null: the owner or another admin). Their words are never called the
 // owner's, and big picture (strategy, an admin's) is neither shown nor recorded for them.
-export function intakeInstructions(baseUrl, { files = false, strategies = [], askId = null, catalogue = '', asker = null } = {}) {
+export function intakeInstructions(baseUrl, { files = false, strategies = [], askId = null, catalogue = '', asker = null, sorted = false } = {}) {
   const { owner, assistant } = names;
   const who = asker || owner;
   return [
@@ -58,6 +59,7 @@ export function intakeInstructions(baseUrl, { files = false, strategies = [], as
       : '',
     `An existing task: when the words plainly continue a task that already exists (they name it, its title or subject, or follow up work already in hand, open or done), find it with task_list (query = a few of its words) and post the words there with ONE call to task_message (ref, text = ${who}'s ${files ? 'typed words exactly, or "" when they typed none (never the typed-up voice note: it goes with its file)' : 'words exactly'}, via="Ask box"${askId ? `, ask="${askId}"` : ''}). That carries the task on, and reopens it if it was finished. A question about a task ("how is X getting on?") goes to it the same way and is answered there. When the task is waiting on ${who} (status needs_you or review), the words reach it and its card stays open, unanswered: that is right for anything they ask, add or comment. Only when the words plainly answer the question it has on screen (needs in the task_list result) also pass answers = that question word for word; never for an approval (send, buy, publish), which ${who} taps on the card. Then reply with just that task's ref. When it is not plainly the same work, or you are unsure, file a new task.`,
     strongIntake(),
+    sorted ? 'TechTeamUp itself decides who sees each task and cuts every look-up to what its readers may have. So the brief is what they want done and nothing about privacy: never write that something must not be looked up, answered or posted, who can read the task, or that it should be asked in private.' : '',
     'A request for a discussion, conversation, brainstorming or planning becomes a task for the continuing exchange, even when no implementation is requested. For a discussion task, the brief must say to begin the conversation and ask the first unresolved question; do not settle open decisions or start implementing merely because a task was created.',
     asker ? '' : `Big picture: ${strategyRule(owner, baseUrl)} Here in the Ask box that means: record it with strategy_set (via="Ask box"), then file one task (start=true, in that brand's Other unless a project fits${askId ? `, ask="${askId}"` : ''}) to check the brand's plans, open tasks, routines and project purposes against it, with their words in full in the brief, and say in its brief that the strategy is now held on the Overview (${baseUrl}/overview). Reply with just that task's ref.`,
     asker ? '' : strategyBlock(strategies, owner, baseUrl),
@@ -244,7 +246,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
     } catch {
       // unreadable: made afresh
     }
-    const rules = typeof was?.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { files: !!att, strategies: member && !(teamsOn(db) && isOwner(db, member.id) && placeOf(ask) && ownersOnly(db, member.id, placeOf(ask))) ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member, agent, place: placeOf(ask) }), asker: member?.label || null }), installRules({ people: { worker: { agent } } }), limitedRunRules(db, agent, names.owner), member ? (placeOf(ask) ? teamRunRules({ sharing: sharesByDefault(db) }) : memberRunRules(names.owner)) : '', member ? NOTE_RULE : ''].filter(Boolean).join('\n');
+    const rules = typeof was?.rules === 'string' ? was.rules : [intakeInstructions(baseOf(), { sorted: knowsOn(db), files: !!att, strategies: member && !(teamsOn(db) && isOwner(db, member.id) && placeOf(ask) && ownersOnly(db, member.id, placeOf(ask))) ? [] : listStrategies(db), askId: ask.id, catalogue: intakeCatalogue(db, { member, agent, place: placeOf(ask) }), asker: member?.label || null }), installRules({ people: { worker: { agent } } }), limitedRunRules(db, agent, names.owner), member ? (placeOf(ask) ? teamRunRules({ sharing: sharesByDefault(db) }) : memberRunRules(names.owner)) : '', member ? NOTE_RULE : ''].filter(Boolean).join('\n');
     const note = member ? noteText([placeOf(ask) ? teamRunNote(db, ask.runKey.token, member, placeOf(ask)) : memberRunNote(ask.runKey.token, member.label, names.owner)]) : '';
     if (was?.rules !== rules) {
       ask.sent_rules = JSON.stringify({ key, rules });

@@ -1,4 +1,4 @@
-import { memoryWithout } from './aiaccounts.js';
+import { memoryId, memoryWithout } from './aiaccounts.js';
 import { answeredWords } from './urgent.js';
 import { signInRows, skillRows, waitingRows } from './gatedroutes.js';
 import { cardDone, connectCard, goBtn, stepper } from './connectionviews.js';
@@ -436,6 +436,14 @@ export function duration(ms) {
   return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
 }
 
+// Who a card waits for when it isn't the person looking (people.js waitsFor), so one on another person's list never reads
+// as theirs. Set by the server, which knows who is looking.
+let othersName = () => '';
+export const setWaitsFor = (fn) => (othersName = fn);
+const taskPill = (t) => {
+  const who = othersName(t);
+  return who ? `<span class="pill s-waiting"><i></i>Waiting for ${esc(who)}</span>` : pill(t.at_work ? 'working' : t.status);
+};
 export const pill = (status) => `<span class="pill s-${esc(status)}"><i></i>${esc(STATUS_LABELS[status] || status)}</span>`;
 
 const I = {
@@ -790,7 +798,7 @@ const CHANGE_SERVER_MENU = '<button type="button" class="menu-link" data-change-
 // Which server this is, above the sign-in form (the app has no address bar to show it).
 const CHANGE_SERVER_LOGIN = '<p class="login-at" data-change-server hidden><span data-server-host></span><button type="button" class="link-btn" aria-label="Change server">Change</button></p>';
 const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false, on = false, runs = false) => {
-  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback${helpDot(help)}</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' || runs ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}${role === 'member' ? '<a href="/connections" class="menu-link">Connections</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
+  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback${helpDot(help)}</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' || runs ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}${role === 'member' ? '<a href="/connections" class="menu-link">Connections</a>' : ''}${viewer()?.knows ? '<a href="/knows" class="menu-link">What the company knows</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
   if (!items) return '';
   const label = signedIn ? 'Account' : 'Menu';
   return `<details class="account-menu${on ? ' on' : ''}"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span>${helpDot(help)}</summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
@@ -883,7 +891,7 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
 ${nav.signedIn ? holdDialog(nav.hold) : ''}
 ${callsOn() ? '' : callOffDialog(nav.role)}${callPickDialog(nav)}
 <p class="conn" hidden>Reconnecting…</p>
-<script type="module" src="${asset('app.js')}"></script>${viewer()?.teams || page === 'wide' ? `<script type="module" src="${asset('teams.js')}"></script>` : ''}
+<script type="module" src="${asset('app.js')}"></script>${viewer()?.knows ? `<script type="module" src="${asset('knows.js')}"></script>` : ''}${viewer()?.teams || page === 'wide' ? `<script type="module" src="${asset('teams.js')}"></script>` : ''}
 ${helpTab(nav)}${nav.help ? `<script type="module" src="${asset('help.js')}" data-voice="${nav.help.voice ? 1 : 0}"${nav.help.private ? ' data-private="1"' : ''}></script>` : ''}
 ${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="${names.several ? "It goes straight in as a task, with the page you're on." : `It goes straight to ${esc(names.assistant)} as a task, with the page you're on.`}" data-accent="var(--tab-accent, var(--primary, #06748a))"></script>` : ''}
 </body></html>`;
@@ -980,6 +988,8 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
       ? `<span class="row-line snoozed paused">${esc(pauseLabel(t))}: ${esc(plainText(t.summary || t.needs || (t.paused_until ? 'It carries on by itself then' : 'Nothing will start until you resume it')))}</span>`
     : isSnoozed(t)
       ? `<span class="row-line snoozed">${esc(snoozeLabel(t.snoozed_until))}: ${esc(plainText(t.status === 'needs_you' ? t.needs || t.summary : t.summary || 'Ready for your review'))}</span>`
+    : othersName(t)
+      ? `<span class="row-line"><b>Waiting for ${esc(othersName(t))}${t.status === 'review' ? ' to review' : ''}</b>${(t.status === 'review' ? t.summary : t.needs || t.summary) ? `: ${esc(plainText(t.status === 'review' ? t.summary : t.needs || t.summary))}` : ''}</span>`
     : t.status === 'needs_you' && t.needs && !t.at_work
       ? `<span class="row-line needs">${esc(qPrefix(t))}${esc(plainText(t.needs))}</span>`
       : doneExceptLine(t)
@@ -992,7 +1002,7 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
   const est = place || t.global_held_since ? null : estimate(t);
   const prog = est ? progressRow(est, progressWhy(est)) : '';
   const a = `<a class="row${selected === t.ref ? ' sel' : ''}${now && !place ? ' is-live' : ''}${place ? ' is-queued' : ''}${unseen(t) ? ' unseen' : ''}" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
-  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${why}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked ? `<span class="pill s-waiting"><i></i>Picks up ${t.parked.next ? esc(shortDay(t.parked.next)) : 'by itself'}</span>` : pill(t.at_work ? 'working' : t.status)}`) : meta(t, q, prog)}</span>
+  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${why}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked ? `<span class="pill s-waiting"><i></i>Picks up ${t.parked.next ? esc(shortDay(t.parked.next)) : 'by itself'}</span>` : taskPill(t)}`) : meta(t, q, prog)}</span>
   ${pos || (now && !pillShown ? '<span class="live-dot" title="Working now"></span>' : '')}
 </a>`;
   return place ? `<div class="lrow">${a}<div class="line-ctl">${lineGo(`/t/${t.ref}/run-now`)}${lineMove(t.ref, place)}</div></div>` : a;
@@ -1662,6 +1672,10 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${body ? `<details class="know k-waiting" open><summary><span class="know-line">${esc(what)}</span>${I.chevron}</summary><div class="know-full"><p>${richText(body, resolve)}</p><p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
   ${skillRows(t.skillDrafts)}`;
   }
+  // An owner opening another person's card may answer it, and is told whose it is.
+  const others = othersName(t);
+  const whose = others ? `<p class="at-work-l"><span>${t.status === 'review' ? `This is waiting for ${esc(others)} to review. You can approve it too.` : `This is waiting for ${esc(others)}, who leads the task. You can answer it too.`}</span></p>` : '';
+  const ready = others ? `Ready for ${others} to review` : 'Ready for your review';
   return `<div class="task-head" data-card="${esc(cardKey(t))}"${running ? ' data-running' : ''}>
     <a class="back" href="${esc(back)}" aria-label="Back to Tasks">${I.back}</a>
     <nav class="crumb task-tags" aria-label="Tags">${mine ? changeablePills(t) : tagPills(pillsOf(t), { link: true })}${
@@ -1669,7 +1683,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
     }</nav>
     ${member ? '' : `<button type="button" class="call-btn${callsOn() ? '' : ' call-off'}" ${callAttrs()} data-who="${esc(names.assistant)}" aria-label="Call ${esc(names.assistant)}${callsOn() ? '' : ' (not set up yet)'}">${I.phone}<span>Call</span></button>`}${hasFiles ? `<a class="files-link" href="/t/${esc(t.ref)}/files" aria-label="Files">${I.files}<span>Files</span></a>` : ''}${usagePop(usage, { pushRight: false })}${mine ? moreButton(`task:${t.ref}`, 'this task', 'big') : ''}
   </div>
-  <div class="title-row"><h1 title="${esc(t.title)}"${mine ? ` data-title="task:${esc(t.ref)}"` : ''}>${esc(t.title)}</h1>${t.at_work ? pill('working') : t.status === 'working' || t.status === 'review' ? '' : pill(t.status)}</div>
+  <div class="title-row"><h1 title="${esc(t.title)}"${mine ? ` data-title="task:${esc(t.ref)}"` : ''}>${esc(t.title)}</h1>${t.at_work ? pill('working') : (t.status === 'working' || t.status === 'review') && !others ? '' : taskPill(t)}</div>
   ${peopleRow(t, people)}
   ${personMove(t, people)}
   ${progressPane(t)}
@@ -1682,11 +1696,11 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${
     t.status === 'review'
       ? // Ready for review: the summary, what it was for and the result (first lines; Show all), then Approve / Not done.
-        `<div class="decide-box k-review${t.at_work ? ' at-work' : ''}" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(t.at_work ? AT_WORK() : 'Ready for your review', I.done, plainText(t.summary || ''))}${atWorkLine(t)}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${withMore(reviewForm(t))}${snoozeForm(t)}</div>`
+        `<div class="decide-box k-review${t.at_work ? ' at-work' : ''}" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(t.at_work ? AT_WORK() : ready, I.done, plainText(t.summary || ''))}${atWorkLine(t)}${whose}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>${esc(ready)}</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${withMore(reviewForm(t))}${snoozeForm(t)}</div>`
       : isDecision(t)
       ? // A decision: what's needed, the summary, the context (long context shows its first lines), then the answers.
-        `<div class="decide-box k-needs_you${t.at_work ? ' at-work' : ''}" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(t.at_work ? AT_WORK() : plainText(t.needs || ''), I.alert, t.at_work ? plainText(t.needs || '') : qMode(t) ? 'Questions for you' : '')}${atWorkLine(t)}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${markHidden(richText(t.needs, resolve))}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${withMore(answerForm(t, options))}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
-      : `${t.status === 'needs_you' && options.length ? `<div class="decide-box k-needs_you${t.at_work ? ' at-work' : ''}">${atWorkLine(t)}` : ''}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
+        `<div class="decide-box k-needs_you${t.at_work ? ' at-work' : ''}" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(t.at_work ? AT_WORK() : plainText(t.needs || ''), I.alert, t.at_work ? plainText(t.needs || '') : others ? `Waiting for ${others}` : qMode(t) ? 'Questions for you' : '')}${atWorkLine(t)}${whose}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${markHidden(richText(t.needs, resolve))}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${withMore(answerForm(t, options))}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
+      : `${t.status === 'needs_you' && options.length ? `<div class="decide-box k-needs_you${t.at_work ? ' at-work' : ''}">${atWorkLine(t)}${whose}` : whose}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
   ${t.status === 'needs_you' && options.length ? `${dFiles}${withMore(answerForm(t, options))}${snoozeForm(t)}</div>` : ''}${noteCard(t, shown, resolve)}`
   }${t.status === 'needs_you' && !isDecision(t) && !options.length ? snoozeForm(t) : ''}
   ${liveBrowser(t)}
@@ -2864,6 +2878,7 @@ export function deleteAccountPage({ blocked = '', error = '' } = {}) {
 export const ADMIN_TABS = [
   ['people', 'People', '/admin/people'],
   ['teams', 'Workspaces', '/admin/teams'],
+  ['knows', 'Who gets what', '/admin/knows'],
   ['agents', 'Agents', '/admin/agents'],
   ['new-tasks', 'New tasks', '/admin/new-tasks'],
   ['connections', 'Connections', '/admin/connections'],
@@ -2921,13 +2936,14 @@ export function stepCards(t) {
 
 const stepsList = (k) => (k.steps?.length ? `<ol class="cx-steps">${k.steps.map((x) => `<li><div><p>${esc(x.text)}</p>${x.link ? goBtn('Open the page', x.link) : ''}</div></li>`).join('')}</ol>` : '');
 // The page a person gives the agent a key on (GET/POST /keys/:id).
-export function keyAskPage({ k, task = null, configured = true, done = false, error = '', agentName = names.assistant }) {
+export function keyAskPage({ k, task = null, configured = true, done = false, error = '', ownerOnly = false, agentName = names.assistant }) {
   const back = task ? `<p class="set-note"><a href="/t/${esc(task.ref)}">Back to ${esc(task.title)}</a></p>` : '<p class="set-note"><a href="/admin/keys">Back to Agent keys</a></p>';
   const head = `<h1 class="headline">Give ${esc(agentName)} a key</h1>`;
   if (done || k.status === 'given') return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-msg set-ok" role="status">${esc(agentName)} has it: ${esc(k.name)} is in its settings. Nobody else can see it, and it isn't kept in TechTeamUp.</p>${back}</section></div>`;
   if (k.status !== 'open') return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-note">This request was cancelled, so nothing is needed here.</p>${back}</section></div>`;
   if (!configured) return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-msg set-err" role="alert">This install can't hand keys to ${esc(agentName)} yet: an admin needs to set that up first. Please don't send the key in chat or email instead.</p>${back}</section></div>`;
   const msg = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : '';
+  if (ownerOnly) return `<div class="widepage set-form"><section class="set-card">${head}${msg}<p>${esc(k.label)}</p><p class="set-note">${esc(k.name)} is for an AI account ${esc(agentName)} can work on, so only a company owner can give it. Ask one to open this page.</p>${back}</section></div>`;
   return `<div class="widepage set-form"><form method="post" action="/keys/${k.id}" class="set-card" autocomplete="off">${head}${msg}
     <p>${esc(k.label)}</p>${k.why ? `<p class="set-note">Why it's needed: ${esc(k.why)}</p>` : ''}
     ${stepsList(k)}<label class="set-field">The key<input name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false"${k.steps?.length ? '' : ' autofocus'}></label>
@@ -2946,7 +2962,7 @@ export function agentKeysPage({ configured, keys = [], open = [], agent = { key:
     const m = x.name === 'ANTHROPIC_API_KEY' ? memoryWithout(memory, agent.key, '') : null;
     return m ? ` ${memoryAfter(m, { nameOf, agent: agent.key, asks: true, where: ` in AI accounts${agent.key === 'main' ? '' : `, on ${nameOf('main')}'s page`}` })}` : '';
   };
-  const rows = keys.length ? `<ul class="key-list">${keys.map((x) => `<li><form method="post" action="/admin/keys/remove" class="key-row" data-confirm="Remove ${esc(x.name)} from ${esc(agent.name)}'s settings? Anything that uses it stops working.${esc(also(x))}"><span><b>${esc(x.name)}</b>${x.label ? ` · ${esc(x.label)}` : ''}<span class="set-note"> · saved ${esc(clock(x.set_at))}${x.by ? ` by ${esc(x.by)}` : ''}</span></span><input type="hidden" name="agent" value="${esc(agent.key)}"><input type="hidden" name="name" value="${esc(x.name)}"><button class="btn link">Remove</button></form></li>`).join('')}</ul>` : `<p class="set-note">None yet.</p>`;
+  const rows = keys.length ? `<ul class="key-list">${keys.map((x) => `<li><form method="post" action="/admin/keys/remove" class="key-row" data-confirm="Remove ${esc(x.name)} from ${esc(agent.name)}'s settings? Anything that uses it stops working.${esc(also(x))}"><span><b>${esc(x.name)}</b>${x.label ? ` · ${esc(x.label)}` : ''}<span class="set-note"> · saved ${esc(clock(x.set_at))}${x.by ? ` by ${esc(x.by)}` : ''}</span></span><input type="hidden" name="at" value="${esc(String(x.set_at))}"><input type="hidden" name="agent" value="${esc(agent.key)}"><input type="hidden" name="name" value="${esc(x.name)}"><button class="btn link">Remove</button></form></li>`).join('')}</ul>` : `<p class="set-note">None yet.</p>`;
   const asks = open.length ? `<section class="set-card"><h2 class="sec-h">Asked for</h2><ul class="key-list">${open.map((k) => `<li><span><b>${esc(k.name)}</b> · ${esc(k.label)}</span> <a class="btn secondary" href="/keys/${k.id}">Add it securely</a></li>`).join('')}</ul></section>` : '';
   return `${agentTabs(agents, agent.key, '/admin/keys')}${asks}<section class="set-card"><h2 class="sec-h">Keys ${esc(agent.name)} has</h2><p class="set-note">Only the names are shown. The keys themselves are in ${esc(agent.name)}'s own settings on your server and can't be read back here.</p>${rows}</section>
   <form method="post" action="/admin/keys" class="set-card" autocomplete="off"><h2 class="sec-h">Add or replace a key</h2><input type="hidden" name="agent" value="${esc(agent.key)}">${agents.length > 1 ? `<p class="set-note">This key goes to ${esc(agent.name)} alone. Anyone who may use ${esc(agent.name)} can ask it to use the key, so give each key to the agent whose people should have it.</p>` : ''}
@@ -2962,10 +2978,11 @@ export function agentKeysPage({ configured, keys = [], open = [], agent = { key:
 const aiPill = (rows) => (rows.length && rows.every((a) => a.signedOut) ? '<span class="pill h-needs"><i></i>Signed out</span>' : rows.length && rows.every((a) => a.signedOut || a.refused) ? '<span class="pill h-needs"><i></i>Check sign-in</span>' : rows.length ? '<span class="pill h-ok"><i></i>Connected</span>' : '<span class="pill h-none"><i></i>Not connected</span>');
 // What taking out the key memory runs on does, said before (`asks`) and after. Memory is one for every agent here.
 // where: whose page the button is on, in words, when it isn't this one.
-export function memoryAfter({ next }, { nameOf, agent, asks = false, where = agent === 'main' ? '' : ` on ${nameOf('main')}'s page` }) {
+export function memoryAfter({ next, guess = false }, { nameOf, agent, asks = false, where = agent === 'main' ? '' : ` on ${nameOf('main')}'s page` }) {
+  if (guess) return asks ? `Memory may run on this key too. Nothing saved is deleted, but it can't be recalled while memory has no account.${next ? '' : ` To keep memory on, press Cancel, then Connect ChatGPT for memory${where}.`}` : 'Memory may have run on that key. Look at Memory in AI accounts to see what it runs on now.';
   const to = next && (next.agent === agent ? 'the other Anthropic API key here' : `${nameOf(next.agent)}'s Anthropic API key`);
-  if (next) return asks ? `Memory runs on this key too. It moves by itself to ${to}, and nothing saved is lost.` : `Memory ran on that key and is moving to ${to}.`;
-  return asks ? `Memory runs on this key too. Nothing saved is deleted, but it can't be recalled until memory is connected again. To keep memory on, press Cancel, then Connect ChatGPT for memory${where}.` : 'Memory ran on that key, so it is now off. Nothing saved was deleted.';
+  if (next) return asks ? `Memory runs on this key too. It moves by itself to ${to} once running work is done, and nothing already saved is deleted.` : `Memory ran on that key and is moving to ${to}.`;
+  return asks ? `Memory runs on this key too. Nothing saved is deleted, but it can't be recalled until memory is connected again. To keep memory on, press Cancel, then Connect ChatGPT for memory${where}.` : 'Memory ran on that key, so it goes off until it is connected again. Nothing saved was deleted.';
 }
 // How an account stands, no surer than the agent is: only a sign-in it has given up on is called signed out.
 function aiStands(a) {
@@ -2975,14 +2992,15 @@ function aiStands(a) {
   if (a.resting) return a.limit ? 'Resting after hitting a limit.' : 'Resting after an error.';
   return '';
 }
-function aiRows(provider, rows, { memory = null, agent = 'main', nameOf } = {}) {
+function aiRows(provider, rows, { memory = null, agent = 'main', nameOf, typed = [] } = {}) {
   if (!rows.length) return '';
   return `<ul class="key-list">${rows.map((a) => {
     const what = a.kind === 'api_key' ? (a.fromSettings ? 'API key, from the server\'s settings' : 'API key') : a.signedOut ? 'Signed out' : 'Signed in';
     const shown = a.kind === 'api_key' && /^(api key|api-key-\d+)$/i.test(a.label) ? '' : a.label;
-    const m = provider === 'anthropic' && a.kind === 'api_key' ? memoryWithout(memory, agent, a.id) : null;
-    const ask = `Disconnect this ${a.kind === 'api_key' ? 'API key' : 'account'}${m && !m.next ? ' and switch memory off' : ''}? ${names.assistant} stops using it at once.${m ? ` ${memoryAfter(m, { nameOf, agent, asks: true })}` : ''}`;
-    return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="${esc(ask)}"><span><b>${esc(what)}</b>${m ? ' · memory runs on this key' : ''}${shown ? ` · ${esc(shown)}` : ''}${aiStands(a) ? `<span class="set-note">${aiStands(a)}</span>` : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}"><button class="btn link">Disconnect</button></form></li>`;
+    const m = provider === 'anthropic' && a.kind === 'api_key' ? memoryWithout(memory, agent, memoryId(a)) : null;
+    const typedAt = a.fromSettings ? typed.find((n) => n.name === a.label)?.set_at : null;
+    const ask = `Disconnect this ${a.kind === 'api_key' ? 'API key' : 'account'}${m && !m.next && !m.guess ? ' and switch memory off' : ''}? ${names.assistant} stops using it at once.${typedAt ? ' It is taken off Agent keys too.' : ''}${m ? ` ${memoryAfter(m, { nameOf, agent, asks: true })}` : ''}`;
+    return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="${esc(ask)}"><span><b>${esc(what)}</b>${m ? ` · memory ${m.guess ? 'may run' : 'runs'} on this key` : ''}${shown ? ` · ${esc(shown)}` : ''}${aiStands(a) ? `<span class="set-note">${aiStands(a)}</span>` : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}">${typedAt ? `<input type="hidden" name="at" value="${esc(String(typedAt))}">` : ''}<button class="btn link">Disconnect</button></form></li>`;
   }).join('')}</ul>`;
 }
 function aiKeyForm(provider, p, rows = []) {
@@ -3022,7 +3040,7 @@ function aiMemory(memory, { claude, codex, agent = 'main', agents = [], nameOf }
   const who = esc(names.assistant);
   const shared = agents.length > 1;
   const pill = memory.state === 'none' ? '<span class="pill h-needs"><i></i>Off</span>' : memory.changing ? '<span class="pill h-needs"><i></i>Moving over</span>' : memory.state === 'chatgpt' ? '<span class="pill h-ok"><i></i>Connected</span>' : '<span class="pill h-ok"><i></i>Using Anthropic API key</span>';
-  const keyOf = shared && memory.keys?.length ? `${esc(nameOf(memory.keys[0].agent))}'s` : 'your';
+  const keyOf = memory.guess ? 'an' : shared && memory.keys?.length ? `${esc(nameOf(memory.keys[0].agent))}'s` : 'your';
   const on = memory.state === 'chatgpt' ? 'your ChatGPT plan' : `${keyOf} Anthropic API key`;
   const runs = memory.changing ? `Memory is moving to ${on}. It waits for running work to finish, so it can take about ten minutes. Nothing saved is lost.` : `Memory runs on ${on}.`;
   const off = `Memory is off. Nothing has been deleted, and everything saved so far is kept. ${shared ? 'No agent here' : who} can${shared ? '' : "'t"} recall it in later tasks until memory is connected.`;
@@ -3043,7 +3061,7 @@ function aiMemory(memory, { claude, codex, agent = 'main', agents = [], nameOf }
       </form>
       <form method="post" action="/admin/ai-accounts/memory/cancel" class="set-acts"><button class="btn link">Cancel this sign-in</button></form></div>`;
   } else if (memory.state === 'chatgpt') {
-    body = `${memory.changing ? `<p class="set-note">${runs}</p>` : ''}<ul class="key-list"><li><form method="post" action="/admin/ai-accounts/memory/remove" class="key-row" data-confirm="Disconnect memory from ChatGPT? What ${who} has saved is kept${memory.keys?.length ? `, and memory moves to ${keyOf} Anthropic API key` : `, but ${who} can't recall it until memory is connected again`}."><span><b>Signed in with ChatGPT</b>${memory.account ? ` · ${esc(memory.account)}` : ''}</span><button class="btn link">Disconnect</button></form></li></ul>`;
+    body = `${memory.changing ? `<p class="set-note">${runs}</p>` : ''}<ul class="key-list"><li><form method="post" action="/admin/ai-accounts/memory/remove" class="key-row" data-confirm="Disconnect memory from ChatGPT? What ${who} has saved is kept${memory.keys?.length ? (memory.guess ? `. Memory may move to your Anthropic API key. If it doesn't, ${who} can't recall anything until memory is connected again` : `, and memory moves to ${keyOf} Anthropic API key`) : `, but ${who} can't recall it until memory is connected again`}."><span><b>Signed in with ChatGPT</b>${memory.account ? ` · ${esc(memory.account)}` : ''}</span><button class="btn link">Disconnect</button></form></li></ul>`;
   } else {
     const button = (cls) => `<form method="post" action="/admin/ai-accounts/memory/connect" class="set-acts"><button class="btn ${cls}">Connect ChatGPT for memory</button></form>`;
     if (memory.state === 'anthropic') body = `<p class="set-note">${runs} Connecting ChatGPT for memory uses your ChatGPT plan instead.</p>${button('secondary')}`;
@@ -3061,7 +3079,7 @@ export function aiAccountsPage({ agent = 'main', agents = [], ...opts }) {
   const note = other ? `<p class="set-note admin-lead">${esc(names.assistant)} signs in for itself, so it never shares ${esc(other.name)}'s sign-in. A Claude account can be signed in to both. A ChatGPT account signed in here is signed out of ${esc(other.name)}, so use a different ChatGPT account or an OpenAI API key.</p>` : '';
   return agentTabs(agents, agent, '/admin/ai-accounts') + note + (agent === 'main' ? body : body.replace(/action="(\/admin\/ai-accounts[^"?]*)"/g, `action="$1?agent=${esc(agent)}"`));
 }
-function aiAccountsBody({ configured, accounts = null, error = '', signIn = null, memory = null, providers, agent, agents, nameOf }) {
+function aiAccountsBody({ configured, accounts = null, error = '', signIn = null, memory = null, providers, agent, agents, nameOf, typed = [] }) {
   if (!configured) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-note">Connect ${esc(names.assistant)}'s own Claude and ChatGPT accounts here, by signing in on their own pages. This install isn't set up for that yet: set AI_ACCOUNTS_COMMAND to the command that connects accounts for your agent (see the security notes in the TechTeamUp docs).</p></section>`;
   if (!accounts) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-msg set-err" role="alert">${esc(error || `Couldn't read ${names.assistant}'s accounts.`)}</p></section>`;
   const claude = accounts.anthropic || [];
@@ -3069,24 +3087,28 @@ function aiAccountsBody({ configured, accounts = null, error = '', signIn = null
   const busy = signIn && ['starting', 'waiting', 'checking'].includes(signIn.state) ? signIn.provider : null;
   const start = (provider, label) => (busy === provider ? aiSignIn(signIn) : `<form method="post" action="/admin/ai-accounts/connect" class="set-acts"><input type="hidden" name="provider" value="${esc(provider)}"><button class="btn ${(provider === 'anthropic' ? claude : chatgpt).length ? 'secondary' : 'primary'}">${esc(label)}</button></form>`);
   return `<section class="set-card"><div class="ai-head"><h2 class="sec-h">Claude</h2>${aiPill(claude)}</div>
-    ${aiRows('anthropic', claude, { memory, agent, nameOf })}${start('anthropic', providers.anthropic.signIn)}
+    ${aiRows('anthropic', claude, { memory, agent, nameOf, typed })}${start('anthropic', providers.anthropic.signIn)}
     <p class="set-note">Signing in uses your Claude plan. Anthropic's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from console.anthropic.com avoids that.</p>
     <p class="set-note">On a personal plan (Free, Pro or Max), Anthropic may train on this work unless model training is switched off in <a href="https://claude.ai/settings/data-privacy-controls" target="_blank" rel="noopener noreferrer">Claude's privacy settings</a>. It doesn't by default on Team, Enterprise or an API key.</p>
     ${aiKeyForm('anthropic', providers.anthropic, claude)}</section>
   <section class="set-card"><div class="ai-head"><h2 class="sec-h">ChatGPT</h2>${aiPill(chatgpt)}</div>
-    ${aiRows('openai-codex', accounts['openai-codex'] || [])}${aiRows('openai-api', accounts['openai-api'] || [])}${start('openai-codex', providers['openai-codex'].signIn)}
+    ${aiRows('openai-codex', accounts['openai-codex'] || [])}${aiRows('openai-api', accounts['openai-api'] || [], { typed })}${start('openai-codex', providers['openai-codex'].signIn)}
     <p class="set-note">Signing in uses your ChatGPT plan. OpenAI's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from platform.openai.com avoids that.</p>
     <p class="set-note">On a personal plan (Free, Go, Plus or Pro), OpenAI may train on this work unless Improve the model for everyone is switched off in <a href="https://chatgpt.com/settings/data-controls" target="_blank" rel="noopener noreferrer">ChatGPT's data controls</a>. It doesn't by default on Business, Enterprise or an API key.</p>
     ${aiKeyForm('openai-api', providers['openai-api'], accounts['openai-api'] || [])}</section>
   ${aiMemory(memory, { claude: claude.length > 0, codex: (accounts['openai-codex'] || []).length > 0, agent, agents, nameOf })}
   <script type="module" src="${asset('aiaccounts.js')}"></script>`;
 }
+// Settings only a company owner can change (server.js refuses the rest): anyone else who can open one reads it, with
+// nothing on it to press.
+const OWNERS_TABS = ['agents', 'keys', 'ai-accounts'];
 export function adminShell(active, body, { error = '', ok = '' } = {}) {
+  const locked = OWNERS_TABS.includes(active) && !!viewer()?.runsSettings;
   const tabs = ADMIN_TABS.filter(([k]) => k !== 'new-tasks' || !viewer()?.teams).map(([k, l, href]) => `<a class="tab" href="${href}"${k === active ? ' aria-selected="true" aria-current="page"' : ''}><span class="tab-l" data-l="${esc(l)}">${esc(l)}</span></a>`).join('');
   const msg = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ok ? `<p class="set-msg set-ok" role="status">${esc(ok)}</p>` : '';
   return `<div class="widepage admin-page"><h1 class="headline">Admin settings</h1>
   <div class="tabs-fit"><nav class="tabs admin-tabs" aria-label="Admin settings">${tabs}</nav></div>${msg}
-  <div class="set-form ppl-wrap">${body}</div></div>`;
+  ${locked ? `<p class="set-note admin-lead">Only a company owner can change these.</p><fieldset disabled class="set-form ppl-wrap admin-locked">${body}</fieldset>` : `<div class="set-form ppl-wrap">${body}</div>`}</div>`;
 }
 
 const ago = (ms) => (ms ? clock(ms) : '');
@@ -3508,7 +3530,8 @@ export function projectColumn({ p, open = [], done = [], routines = [], processe
       : p.status === 'finished'
         ? `<form class="proj-fin" method="post" action="/projects/${esc(p.slug)}/reopen"><span>${I.done}Finished${p.finished_at ? ` ${esc(stamp(p.finished_at, { nowMs }))}` : ''}</span><button class="btn secondary">Reopen</button></form>`
         : '';
-  const needs = open.filter((t) => ['needs_you', 'review'].includes(t.status) && !t.at_work);
+  // Only what waits on the person looking, as on the Tasks tabs. Another person's card is an open task here.
+  const needs = open.filter((t) => ['needs_you', 'review'].includes(t.status) && !t.at_work && !othersName(t));
   // Tasks waiting in line for a run slot go below the rest, in the order they will start.
   // A Done task waiting in line goes there too, so no place in it goes unshown.
   const queued = [...open.filter((t) => !needs.includes(t) && placeOf(t)), ...lineTasks.filter((t) => placeOf(t) && !open.some((o) => o.id === t.id))].sort((a, b) => placeOf(a).position - placeOf(b).position);

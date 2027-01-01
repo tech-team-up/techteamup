@@ -4,6 +4,7 @@
 // only on a pass signed here (template: lib/browser/webgate.py), so nothing the assistant writes can choose.
 import crypto from 'node:crypto';
 import { getMeta, setMeta } from './db.js';
+import { knowsOn, mayAll, SITES } from './knows.js';
 import { personOfWork } from './runscope.js';
 import { readers, teamsOn } from './teams.js';
 
@@ -110,7 +111,9 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
   // A company login is workspace-scoped, person-scoped, and only used where every reader may see it.
   const canUseCompany = (sessionId, work, who) => {
     const at = work.taskId ?? work.place;
-    return mayCompany(who) && mayCompanyHere(sessionId) && (at == null || readers(db, who, at).every(mayCompany));
+    const all = at == null ? [who] : readers(db, who, at);
+    // With Who gets what on, what those sites hold is a kind of information too, and everyone reading has to have it.
+    return mayCompany(who) && mayCompanyHere(sessionId) && all.every(mayCompany) && (!knowsOn(db) || mayAll(db, [...new Set([who, ...all])], SITES));
   };
   return {
     // Whose browser a sign-in asked for on this work is: the company's where that is the one in use, else the person's own.
