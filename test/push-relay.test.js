@@ -294,7 +294,7 @@ test('the relay says which server an Android alert is from, whatever the server 
   assert.equal(message.notification, undefined);
   assert.equal(message.android.notification, undefined);
   assert.deepEqual(message.data, { url: '/t/A-1', tag: 'A-1', shell: '1', title: 'Hello', body: 'There', srv: SRV.mine, badge: '2' });
-  assert.equal(message.android.collapse_key, `${SRV.mine}:A-1`);
+  assert.equal(message.android.collapse_key, undefined, 'four are all Firebase keeps for a phone that is off');
 });
 
 test('an iPhone alert carries the name the phone gave the server, apart from another server\'s alert for the same task', async () => {
@@ -321,7 +321,11 @@ test('binding a phone ends alerts through its token, and only the same copy of t
   const up = upstream();
   const old = await register();
   assert.equal((await call('/v1/send', { pushKey: old, title: 'x' }, { env, fetch: up.fetch })).status, 202);
-  assert.equal((await call('/v1/bind', bindBody(), { env })).status, 200);
+  const key = (await call('/v1/bind', bindBody(), { env })).body.pushKey;
+  assert.equal((await call('/v1/send', { pushKey: old, title: 'x' }, { env, fetch: up.fetch })).status, 202, 'alerts go on until a server has its new key');
+  assert.equal((await call('/v1/settle', { pushKey: key, claim: 'd'.repeat(43) }, { env })).status, 403, 'a server holding the key can\'t end the others\'');
+  assert.equal((await call('/v1/settle', { pushKey: old, claim: CLAIM }, { env })).status, 400);
+  assert.equal((await call('/v1/settle', { pushKey: key, claim: CLAIM }, { env })).status, 200);
   assert.deepEqual(await call('/v1/send', { pushKey: old, title: 'x' }, { env, fetch: up.fetch }), { status: 410, body: { error: 'gone', reason: 'switched off' } });
   // a server an older app gave the token to can't bind with it
   assert.equal((await call('/v1/bind', bindBody({ claim: 'd'.repeat(43), label: 'Your bank' }), { env })).status, 403);
@@ -351,4 +355,34 @@ test('bind refuses anything out of shape, and says so when the relay has no stor
   for (const o of [{ app: 'com.other' }, { platform: 'web' }, { token: 'short' }, { claim: 'x' }, { srv: 'ZZ' }, { srv: `${SRV.mine}0` }, { label: 'x'.repeat(61) }, { label: 7 }]) assert.equal((await call('/v1/bind', bindBody(o), { env })).status, 400, JSON.stringify(o));
   assert.equal((await call('/v1/bind', bindBody())).status, 503);
   assert.equal(env.KEYS.m.size, 0);
+});
+
+test('a key switched off stays off: the same facts make a new key, and none outlives the record that ended it', async () => {
+  const env = { ...ENV, KEYS: kv() };
+  const up = upstream();
+  const bind = async (now = NOW) => (await call('/v1/bind', bindBody(), { env, now })).body.pushKey;
+  const send = async (pushKey, now = NOW) => (await call('/v1/send', { pushKey, title: 'x' }, { env, now, fetch: up.fetch })).status;
+  const one = await bind();
+  await call('/v1/revoke', { pushKey: one }, { env });
+  const two = await bind();
+  assert.notEqual(one, two);
+  assert.equal(await send(one), 410);
+  assert.equal(await send(two), 202);
+  assert.equal(await send(two, NOW + 389 * 86400_000), 202);
+  assert.equal(await send(one, NOW + 401 * 86400_000), 410);
+  env.KEYS.m.clear();
+  assert.equal(await send(one, NOW + 401 * 86400_000), 410, 'the record has gone by then, the key too');
+});
+
+test('binding several servers at once writes the phone down once, and a busy store says try again', async () => {
+  const writes = [];
+  const KEYS = kv();
+  const put = KEYS.put;
+  KEYS.put = async (k, v) => { if (writes.includes(k)) throw new Error('KV PUT failed: 429 Too Many Requests'); writes.push(k); return put(k, v); };
+  const env = { ...ENV, KEYS };
+  for (const srv of [SRV.mine, SRV.nick, 'aaaaaaaaaaaaaaaa']) assert.equal((await call('/v1/bind', bindBody({ srv }), { env })).status, 200);
+  assert.equal(writes.length, 1);
+  const key = (await call('/v1/bind', bindBody(), { env })).body.pushKey;
+  assert.equal((await call('/v1/revoke', { pushKey: key }, { env })).status, 200);
+  assert.equal((await call('/v1/revoke', { pushKey: key }, { env })).status, 503);
 });

@@ -30,8 +30,9 @@ so installs of any version work with it. The key names the server, so:
 - removing a server from the phone switches its key off (`/v1/revoke`), and the next send answers `410`;
 - each server on a phone has its own hourly limit.
 
-Once a phone makes its own keys, keys made from its token stop working (`410`), or every alert would
-come twice. `claim` is a secret the app makes and keeps: whoever binds a phone first is the only one who
+Once a server has confirmed its key, the app says so (`/v1/settle`) and keys made from the phone's token stop
+working (`410`), or every alert would come twice. A key lasts 390 days; the app makes a new one every 30 days it
+is used. `claim` is a secret the app makes and keeps: whoever binds a phone first is the only one who
 can bind it again, so a server that was given the token by an older app can't.
 
 ## API
@@ -44,6 +45,7 @@ All requests are `POST` with a JSON body; answers are JSON.
 | `/v1/send` | `{"pushKey", "title", "body", "url", "tag", "badge"?, "data"?, "actions"?, "action_token"?}` | `202 {"ok": true}` sent; `410 {"error": "gone", "reason"}` the device is gone, delete it; `429` over a limit (`Retry-After`); `400` a bad request or a pushKey this relay didn't issue; `502`/`503` Firebase or Apple couldn't be reached or refused, try again later. |
 | `/v1/unregister` | `{"pushKey"}` | `200 {"ok": true}` (nothing is stored, so this only checks the pushKey). |
 | `/v1/bind` (the app) | `{"app", "platform", "token", "claim": 43 characters, "srv": 16 hex characters, "label"?, "several"?}` | `200 {"pushKey"}`. `label` (up to 60 characters) is shown on iPhone alerts under the title; `several` leaves the icon number alone. `403` another copy of the app holds this phone; `503` the relay has no store. |
+| `/v1/settle` (the app) | `{"pushKey", "claim"}` | `200 {"ok": true}`: keys made from this phone's token no longer send. |
 | `/v1/revoke` (the app) | `{"pushKey"}` | `200 {"ok": true}`: this key no longer sends. |
 | `GET /healthz` | | `200 {"ok": true, "fcm", "apns", "apps"}` |
 
@@ -70,8 +72,9 @@ the phone is offline, and data `{url, tag, ...data}`.
 iPhone (APNs, topic = the app id): `aps.alert {title, body}`, `sound: default`, `thread-id` and the
 collapse id set to `tag`, `badge`, plus `url`, `tag` and `data` beside `aps`.
 
-With a key made by `/v1/bind`, the phone also gets `srv`, the collapse id is `<srv>:<tag>` so two servers'
-alerts for the same task stay apart, and Android always gets the data-only message below.
+With a key made by `/v1/bind`, the phone also gets `srv`, the collapse id on iPhone is `<srv>:<tag>` so two
+servers' alerts for the same task stay apart, and Android always gets the data-only message below, with no collapse
+key (Firebase keeps four at most for a phone that is off).
 
 With `actions`, Android gets a data-only message (`shell`, `title`, `body`, `url`, `tag`, `badge`,
 `actions`, `action_token`) and the app draws the notification. A pressed button posts the token to the
