@@ -436,6 +436,14 @@ export function duration(ms) {
   return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
 }
 
+// Who a card waits for when it isn't the person looking (people.js waitsFor), so one on another person's list never reads
+// as theirs. Set by the server, which knows who is looking.
+let othersName = () => '';
+export const setWaitsFor = (fn) => (othersName = fn);
+const taskPill = (t) => {
+  const who = othersName(t);
+  return who ? `<span class="pill s-waiting"><i></i>Waiting for ${esc(who)}</span>` : pill(t.at_work ? 'working' : t.status);
+};
 export const pill = (status) => `<span class="pill s-${esc(status)}"><i></i>${esc(STATUS_LABELS[status] || status)}</span>`;
 
 const I = {
@@ -980,6 +988,8 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
       ? `<span class="row-line snoozed paused">${esc(pauseLabel(t))}: ${esc(plainText(t.summary || t.needs || (t.paused_until ? 'It carries on by itself then' : 'Nothing will start until you resume it')))}</span>`
     : isSnoozed(t)
       ? `<span class="row-line snoozed">${esc(snoozeLabel(t.snoozed_until))}: ${esc(plainText(t.status === 'needs_you' ? t.needs || t.summary : t.summary || 'Ready for your review'))}</span>`
+    : othersName(t)
+      ? `<span class="row-line"><b>Waiting for ${esc(othersName(t))}${t.status === 'review' ? ' to review' : ''}</b>${(t.status === 'review' ? t.summary : t.needs || t.summary) ? `: ${esc(plainText(t.status === 'review' ? t.summary : t.needs || t.summary))}` : ''}</span>`
     : t.status === 'needs_you' && t.needs && !t.at_work
       ? `<span class="row-line needs">${esc(qPrefix(t))}${esc(plainText(t.needs))}</span>`
       : doneExceptLine(t)
@@ -992,7 +1002,7 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
   const est = place || t.global_held_since ? null : estimate(t);
   const prog = est ? progressRow(est, progressWhy(est)) : '';
   const a = `<a class="row${selected === t.ref ? ' sel' : ''}${now && !place ? ' is-live' : ''}${place ? ' is-queued' : ''}${unseen(t) ? ' unseen' : ''}" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
-  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${why}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked ? `<span class="pill s-waiting"><i></i>Picks up ${t.parked.next ? esc(shortDay(t.parked.next)) : 'by itself'}</span>` : pill(t.at_work ? 'working' : t.status)}`) : meta(t, q, prog)}</span>
+  <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${why}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked ? `<span class="pill s-waiting"><i></i>Picks up ${t.parked.next ? esc(shortDay(t.parked.next)) : 'by itself'}</span>` : taskPill(t)}`) : meta(t, q, prog)}</span>
   ${pos || (now && !pillShown ? '<span class="live-dot" title="Working now"></span>' : '')}
 </a>`;
   return place ? `<div class="lrow">${a}<div class="line-ctl">${lineGo(`/t/${t.ref}/run-now`)}${lineMove(t.ref, place)}</div></div>` : a;
@@ -1662,6 +1672,10 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${body ? `<details class="know k-waiting" open><summary><span class="know-line">${esc(what)}</span>${I.chevron}</summary><div class="know-full"><p>${richText(body, resolve)}</p><p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
   ${skillRows(t.skillDrafts)}`;
   }
+  // An owner opening another person's card may answer it, and is told whose it is.
+  const others = othersName(t);
+  const whose = others ? `<p class="at-work-l"><span>${t.status === 'review' ? `This is waiting for ${esc(others)} to review. You can approve it too.` : `This is waiting for ${esc(others)}, who leads the task. You can answer it too.`}</span></p>` : '';
+  const ready = others ? `Ready for ${others} to review` : 'Ready for your review';
   return `<div class="task-head" data-card="${esc(cardKey(t))}"${running ? ' data-running' : ''}>
     <a class="back" href="${esc(back)}" aria-label="Back to Tasks">${I.back}</a>
     <nav class="crumb task-tags" aria-label="Tags">${mine ? changeablePills(t) : tagPills(pillsOf(t), { link: true })}${
@@ -1669,7 +1683,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
     }</nav>
     ${member ? '' : `<button type="button" class="call-btn${callsOn() ? '' : ' call-off'}" ${callAttrs()} data-who="${esc(names.assistant)}" aria-label="Call ${esc(names.assistant)}${callsOn() ? '' : ' (not set up yet)'}">${I.phone}<span>Call</span></button>`}${hasFiles ? `<a class="files-link" href="/t/${esc(t.ref)}/files" aria-label="Files">${I.files}<span>Files</span></a>` : ''}${usagePop(usage, { pushRight: false })}${mine ? moreButton(`task:${t.ref}`, 'this task', 'big') : ''}
   </div>
-  <div class="title-row"><h1 title="${esc(t.title)}"${mine ? ` data-title="task:${esc(t.ref)}"` : ''}>${esc(t.title)}</h1>${t.at_work ? pill('working') : t.status === 'working' || t.status === 'review' ? '' : pill(t.status)}</div>
+  <div class="title-row"><h1 title="${esc(t.title)}"${mine ? ` data-title="task:${esc(t.ref)}"` : ''}>${esc(t.title)}</h1>${t.at_work ? pill('working') : (t.status === 'working' || t.status === 'review') && !others ? '' : taskPill(t)}</div>
   ${peopleRow(t, people)}
   ${personMove(t, people)}
   ${progressPane(t)}
@@ -1682,11 +1696,11 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${
     t.status === 'review'
       ? // Ready for review: the summary, what it was for and the result (first lines; Show all), then Approve / Not done.
-        `<div class="decide-box k-review${t.at_work ? ' at-work' : ''}" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(t.at_work ? AT_WORK() : 'Ready for your review', I.done, plainText(t.summary || ''))}${atWorkLine(t)}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>Ready for your review</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${withMore(reviewForm(t))}${snoozeForm(t)}</div>`
+        `<div class="decide-box k-review${t.at_work ? ' at-work' : ''}" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(t.at_work ? AT_WORK() : ready, I.done, plainText(t.summary || ''))}${atWorkLine(t)}${whose}<section class="know k-review decide-card review-card"><p class="call">${I.done}<span>${esc(ready)}</span></p>${t.summary ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${reviewText(t) ? contextPane({ context: reviewText(t) }, resolve) : ''}${t.context ? `<p class="note-head">${noteLabel(shown)}</p>${contextPane(t, resolve)}` : ''}${summaryLog(shown)}</section>${dFiles}${withMore(reviewForm(t))}${snoozeForm(t)}</div>`
       : isDecision(t)
       ? // A decision: what's needed, the summary, the context (long context shows its first lines), then the answers.
-        `<div class="decide-box k-needs_you${t.at_work ? ' at-work' : ''}" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(t.at_work ? AT_WORK() : plainText(t.needs || ''), I.alert, t.at_work ? plainText(t.needs || '') : qMode(t) ? 'Questions for you' : '')}${atWorkLine(t)}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${markHidden(richText(t.needs, resolve))}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${withMore(answerForm(t, options))}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
-      : `${t.status === 'needs_you' && options.length ? `<div class="decide-box k-needs_you${t.at_work ? ' at-work' : ''}">${atWorkLine(t)}` : ''}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
+        `<div class="decide-box k-needs_you${t.at_work ? ' at-work' : ''}" data-drawer-key="${drawerKey(t)}"${asideMark(t)}>${drawerBar(t.at_work ? AT_WORK() : plainText(t.needs || ''), I.alert, t.at_work ? plainText(t.needs || '') : others ? `Waiting for ${others}` : qMode(t) ? 'Questions for you' : '')}${atWorkLine(t)}${whose}${qSaved(t, resolve)}<section class="know k-needs_you decide-card${qMode(t) ? ' qcard' : ''}">${qHead(t)}<p class="call">${I.alert}<span>${markHidden(richText(t.needs, resolve))}</span></p>${t.summary && !qMode(t) ? `<p class="decide-sum">${richText(t.summary, resolve)}</p>` : ''}${contextPane(t, resolve)}${qPrev(t, options, resolve)}${qMode(t) ? '' : summaryLog(shown)}</section>${dFiles}${withMore(answerForm(t, options))}${qReply(t, options)}${qNav(t)}${snoozeForm(t)}</div>`
+      : `${t.status === 'needs_you' && options.length ? `<div class="decide-box k-needs_you${t.at_work ? ' at-work' : ''}">${atWorkLine(t)}${whose}` : whose}${line ? `<details class="know k-${esc(t.status)}"><summary>${t.status === 'needs_you' ? I.alert : ''}<span class="know-line">${esc(plainText(line))}</span>${I.chevron}</summary><div class="know-full">${full}<p class="know-meta">Created ${when(t.created_at)}</p></div></details>` : ''}
   ${t.status === 'needs_you' && options.length ? `${dFiles}${withMore(answerForm(t, options))}${snoozeForm(t)}</div>` : ''}${noteCard(t, shown, resolve)}`
   }${t.status === 'needs_you' && !isDecision(t) && !options.length ? snoozeForm(t) : ''}
   ${liveBrowser(t)}
@@ -3515,7 +3529,8 @@ export function projectColumn({ p, open = [], done = [], routines = [], processe
       : p.status === 'finished'
         ? `<form class="proj-fin" method="post" action="/projects/${esc(p.slug)}/reopen"><span>${I.done}Finished${p.finished_at ? ` ${esc(stamp(p.finished_at, { nowMs }))}` : ''}</span><button class="btn secondary">Reopen</button></form>`
         : '';
-  const needs = open.filter((t) => ['needs_you', 'review'].includes(t.status) && !t.at_work);
+  // Only what waits on the person looking, as on the Tasks tabs. Another person's card is an open task here.
+  const needs = open.filter((t) => ['needs_you', 'review'].includes(t.status) && !t.at_work && !othersName(t));
   // Tasks waiting in line for a run slot go below the rest, in the order they will start.
   // A Done task waiting in line goes there too, so no place in it goes unshown.
   const queued = [...open.filter((t) => !needs.includes(t) && placeOf(t)), ...lineTasks.filter((t) => placeOf(t) && !open.some((o) => o.id === t.id))].sort((a, b) => placeOf(a).position - placeOf(b).position);

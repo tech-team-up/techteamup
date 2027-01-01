@@ -5,8 +5,9 @@
 //   POST /errors/mark {ids, status, note}  ->  {errors: [{id, status, note}], not_found: [id]}, as stored after
 //   GET /agents  ->  {up, agents: [{key, heard}]}: seconds this app has run, and seconds since each agent last
 //                    got an answer from the workspace's tools (null: not since this start)
-//   GET /help        ->  {reports: [{id, kind, words, page, device, at, name, email, version}]}: private Help &
-//                        feedback reports nobody has answered yet (HELP_PRIVATE, src/help.js)
+//   GET /help        ->  {reports: [{id, kind, words, page, device, at, name, email, picture, version}]}: private
+//                        Help & feedback reports nobody has answered yet (HELP_PRIVATE, src/help.js)
+//   GET /help/picture/<id>  ->  the picture sent with one (picture: true), as a JPEG
 //   POST /help/answer {id, answer}  ->  {id, answer}, as stored after; it shows in that person's panel
 import fs from 'node:fs';
 import http from 'node:http';
@@ -17,6 +18,11 @@ export function operatorSocket({ file, errors, agents = () => [], help = null, c
     try {
       if (req.method === 'GET' && req.url === '/agents') return answer(res, 200, { up: Math.round(process.uptime()), agents: agents() });
       if (help && req.method === 'GET' && req.url === '/help') return answer(res, 200, { reports: help.inbox() });
+      const pic = help && req.method === 'GET' && /^\/help\/picture\/(\d+)$/.exec(req.url);
+      if (pic) {
+        const jpeg = help.inboxPicture(pic[1]);
+        return jpeg ? res.writeHead(200, { 'Content-Type': 'image/jpeg' }).end(jpeg) : answer(res, 404, { refused: 'That report has no picture.' });
+      }
       const answering = help && req.url === '/help/answer';
       if (req.method !== 'POST' || !(answering || req.url === '/errors/mark')) return answer(res, 404, { refused: 'Only POST /errors/mark and GET /agents are here, and GET /help and POST /help/answer where help is private.' });
       let text = '';

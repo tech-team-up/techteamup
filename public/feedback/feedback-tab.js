@@ -236,7 +236,7 @@ function placeInCopy(n) {
 }
 
 // What the person sees: the visible part of the page, at most 1400px wide, as a JPEG under ~2.5 MB.
-async function capture() {
+export async function capture() {
   const { domToJpeg } = await import(cfg.lib);
   const w = innerWidth, h = innerHeight, scale = Math.min(1, 1400 / w) * Math.min(2, devicePixelRatio || 1);
   const opts = { width: w, height: h, scale, backgroundColor: pageBackground(), filter: (n) => keepMarks(n) && !(n.hasAttribute && n.hasAttribute(EX)), onCloneEachNode: placeInCopy, style: { margin: getComputedStyle(document.body).margin }, fetchFn: otherSite, timeout: 15000 };
@@ -313,4 +313,5 @@ function mount() {
   send.addEventListener('click', submit);
   form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
 }
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+// Local change: Help & feedback (public/help.js) uses capture() on pages without the tab, so importing this puts no tab up.
+if (me) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount(); }
