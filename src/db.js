@@ -1254,7 +1254,7 @@ const SNOOZED_SQL = `((t.status IN ('needs_you', 'review') AND COALESCE(t.snooze
 // questions (the owner may be part-way through it), and a turn that can't start yet: one held in the line
 // (lineHeld), or with all work on hold.
 const heldInLine = new WeakMap();
-// lineHeld: reads the ids of the tasks whose turn waits in the line but is held there (tasks.js).
+// lineHeld(ids): those of these tasks whose turn waits in the line but is held there (slots.js heldAmong).
 export const watchLine = (db, lineHeld) => heldInLine.set(db, lineHeld);
 export function atWork(db) {
   const since = 'MAX(COALESCE(t.needs_at, t.updated_at), COALESCE(t.card_ok_at, 0))';
@@ -1264,10 +1264,12 @@ export function atWork(db) {
     AND (EXISTS (${going} AND r.created_at > ${since})
       OR (NOT EXISTS (${going}) AND (COALESCE(t.slot_wait_since, 0) > ${since} OR EXISTS (SELECT 1 FROM queued w WHERE w.task_id = t.id AND w.created_at > ${since}))))`).all();
   if (!rows.length) return new Set();
-  const held = rows.every((r) => r.going) ? null : heldInLine.get(db)?.();
+  const waiting = rows.filter((r) => !r.going).map((r) => r.id);
+  const held = waiting.length ? heldInLine.get(db)?.(waiting) : null;
   return new Set(rows.filter((r) => r.going || !held?.has(r.id)).map((r) => r.id));
 }
-// The same, as SQL for a query on tasks (alias t). The ids are the database's own whole numbers.
+// The same, as SQL for a query on tasks (alias t). The ids are the database's own whole numbers. It is worked
+// out afresh each time: a list of anything asks once, never once per row (projects.js openCounts).
 export const atWorkSql = (db) => {
   const ids = [...atWork(db)];
   return ids.length ? `t.id IN (${ids.join(', ')})` : '0';
