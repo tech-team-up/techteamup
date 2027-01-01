@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, setOwner } from '../src/auth.js';
 import { AI_PROVIDERS, createAiAccounts } from '../src/aiaccounts.js';
+import { createKeyAsks } from '../src/keyasks.js';
 import { agentKeysPage, aiAccountsPage } from '../src/views.js';
 import { quiet, setup } from './helpers.js';
 
@@ -46,7 +47,7 @@ else { say({ event: 'failed', why: 'Unknown command.' }); process.exit(2); }
   return { argv: [process.execPath, script], got: () => (fs.existsSync(got) ? fs.readFileSync(got, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []) };
 }
 
-async function install(t, command) {
+async function install(t, command, { deliver = null } = {}) {
   const ctx = setup();
   t.after(() => ctx.tasks.stop());
   await setOwner(ctx.db, 'owner@example.test', PW);
@@ -55,7 +56,7 @@ async function install(t, command) {
   const log = { log: (...a) => lines.push(a.join(' ')), error: (...a) => lines.push(a.join(' ')) };
   const aiAccounts = createAiAccounts({ command: command.argv, log });
   const auth = createAuth({ db: ctx.db, log: quiet, delayMs: 1, bearer: 'mcp' });
-  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, auth, mcpToken: 'mcp', aiAccounts, log });
+  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, auth, mcpToken: 'mcp', aiAccounts, ...(deliver && { keyAsks: createKeyAsks({ db: ctx.db, deliver, log: quiet }) }), log });
   const server = await new Promise((r) => {
     const s = app.listen(0, '127.0.0.1', () => r(s));
   });
@@ -72,7 +73,7 @@ async function install(t, command) {
     get: (p) => fetch(base + p, { redirect: 'manual', headers: { cookie } }),
     form: (p, body = {}, origin = base) => fetch(base + p, { method: 'POST', redirect: 'manual', headers: { cookie, Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) }),
   });
-  return { base, login, as, command, lines };
+  return { db: ctx.db, base, login, as, command, lines };
 }
 
 const CHATGPT = { 'openai-codex': [{ id: 'cc22dd', label: 'nick@example.test', kind: 'sign_in' }] };
@@ -125,7 +126,7 @@ test('an Anthropic API key powering memory reads as Using Anthropic API key', as
   const admin = c.as(await c.login('owner@example.test'));
   const mem = memorySection(await (await admin.get('/admin/ai-accounts')).text());
   assert.match(mem, /Using Anthropic API key/);
-  assert.match(mem, /Memory runs on your Anthropic API key/);
+  assert.match(mem, /Memory runs on an Anthropic API key/);
   assert.match(mem, /Connect ChatGPT for memory/, 'the way to keep memory on is there while the key still is');
 });
 
@@ -186,13 +187,14 @@ for (const keys of [undefined, [{ agent: 'main', id: 'ee33ff' }]]) {
     const page = await (await admin.get('/admin/ai-accounts')).text();
     const [sub, key] = confirms(page);
     assert.doesNotMatch(sub, /emory/, "the Claude sign-in doesn't run memory");
-    assert.match(key, /^Disconnect this API key and switch memory off\? .*Nothing saved is deleted, but it can't be recalled.*press Cancel, then Connect ChatGPT for memory\.$/);
-    assert.match(page, /memory runs on this key/);
+    assert.match(key, keys ? /^Disconnect this API key and switch memory off\? .*Memory runs on this key too/ : /^Disconnect this API key\? .*Memory may run on this key too/);
+    assert.match(key, /Nothing saved is deleted, but it can't be recalled.*press Cancel, then Connect ChatGPT for memory\.$/);
+    assert.match(page, keys ? /memory runs on this key/ : /memory may run on this key/);
     const r = await admin.form('/admin/ai-accounts/remove', { provider: 'anthropic', id: 'ee33ff' });
     assert.equal(r.status, 303);
     assert.match(r.headers.get('location'), /#memory$/);
     const after = await (await admin.get(r.headers.get('location'))).text();
-    assert.match(after, /Memory ran on that key, so it is now off\. Nothing saved was deleted/);
+    assert.match(after, keys ? /Memory ran on that key, so it goes off until it is connected again\. Nothing saved was deleted/ : /Memory may have run on that key\. Look at Memory/);
     assert.match(memorySection(after), /Memory is off\. Nothing has been deleted, and everything saved so far is kept/);
     assert.match(memorySection(after), /Connect ChatGPT for memory/);
   });
@@ -202,7 +204,7 @@ test('another key is left: memory moves to it, and the page says so before and a
   const c = await install(t, fakeCommand({ accounts: { anthropic: [KEY, { id: 'dd44aa', label: 'Second', kind: 'api_key' }] }, memory: { state: 'anthropic', account: '', keys: [{ agent: 'main', id: 'ee33ff' }, { agent: 'main', id: 'dd44aa' }] } }));
   const admin = c.as(await c.login('owner@example.test'));
   const [first, second] = confirms(await (await admin.get('/admin/ai-accounts')).text());
-  assert.match(first, /^Disconnect this API key\? .*moves by itself to the other Anthropic API key here, and nothing saved is lost\.$/);
+  assert.match(first, /^Disconnect this API key\? .*moves by itself to the other Anthropic API key here once running work is done, and nothing already saved is deleted\.$/);
   assert.doesNotMatch(second, /emory/, "memory doesn't run on that one");
   const r = await admin.form('/admin/ai-accounts/remove', { provider: 'anthropic', id: 'ee33ff' });
   const after = await (await admin.get(r.headers.get('location'))).text();
@@ -226,7 +228,7 @@ test('several agents, one memory: whose key it is, where it moves, and where to 
   const keys = [{ agent: 'main', id: 'ee33ff' }, { agent: 'a2', id: 'ab7fe1' }];
   const view = (agent, rows, memory) => aiAccountsPage({ agent, agents, configured: true, accounts: { anthropic: rows }, providers: AI_PROVIDERS, memory });
   const both = { state: 'anthropic', account: '', keys };
-  assert.match(confirms(view('main', [KEY], both))[0], /moves by itself to Work's Anthropic API key, and nothing saved is lost/);
+  assert.match(confirms(view('main', [KEY], both))[0], /moves by itself to Work's Anthropic API key once running work is done/);
   assert.match(memorySection(view('main', [KEY], both)), /Memory runs on Ada's Anthropic API key/);
   assert.doesNotMatch(confirms(view('a2', [{ ...KEY, id: 'ab7fe1' }], both))[0], /emory/);
   const last = view('a2', [{ ...KEY, id: 'ab7fe1' }], { ...both, keys: keys.slice(1) });
@@ -250,3 +252,39 @@ test('a key list from the command is read strictly', async (t) => {
   const m = await createAiAccounts({ command: c.command.argv, log: quiet }).memoryStatus();
   assert.deepEqual([m.keys, m.changing], [[{ agent: 'a2', id: '' }], false]);
 });
+
+// The one key in the agent's settings is on both pages: Agent keys, where it was typed, and AI accounts, which lists it
+// as the server's. Memory's own list names it with no id.
+const TYPED = { id: 'f0f0f0', label: 'ANTHROPIC_API_KEY', kind: 'api_key', from_settings: true };
+for (const keys of [[{ agent: 'main', id: '' }], undefined]) {
+  test(`a key typed on Agent keys that memory runs on: both pages say so, and disconnecting it takes it off both (${keys ? 'keys listed' : 'a command without a key list'})`, async (t) => {
+    const command = fakeCommand({ accounts: { anthropic: [SUB, TYPED] }, memory: { state: 'anthropic', account: '', ...(keys && { keys }) } });
+    const log = path.join(path.dirname(command.argv[1]), 'delivered');
+    const deliver = path.join(path.dirname(command.argv[1]), 'deliver.mjs');
+    fs.writeFileSync(deliver, `import fs from 'node:fs';\nfs.appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n');\nprocess.stdin.resume();\n`);
+    const c = await install(t, command, { deliver: [process.execPath, deliver] });
+    const admin = c.as(await c.login('owner@example.test'));
+    assert.equal((await admin.form('/admin/keys', { agent: 'main', name: 'ANTHROPIC_API_KEY', value: 'sk-made-up' })).status, 303);
+    const warning = keys ? /Memory runs on this key too.*Nothing saved is deleted/ : /Memory may run on this key too.*Nothing saved is deleted/;
+    assert.match((await (await admin.get('/admin/keys')).text()).match(/data-confirm="(Remove ANTHROPIC_API_KEY[^"]*)"/)[1], warning);
+    const open = await (await admin.get('/admin/ai-accounts')).text();
+    const at = open.match(/name="at" value="(\d+)"/)[1];
+    const [sub, key] = confirms(open);
+    assert.doesNotMatch(sub, /emory|Agent keys/);
+    assert.match(key, warning);
+    assert.match(key, /It is taken off Agent keys too\./);
+    // Replaced since that page was opened: its button must not take out the new key.
+    c.db.prepare('UPDATE agent_keys_held SET set_at = set_at + 1').run();
+    const stale = await admin.form('/admin/ai-accounts/remove', { provider: 'anthropic', id: 'f0f0f0', at });
+    assert.equal(stale.status, 409);
+    assert.match(await stale.text(), /has been replaced since this page was opened, so nothing was disconnected/);
+    const old = await admin.form('/admin/keys/remove', { agent: 'main', name: 'ANTHROPIC_API_KEY', at });
+    assert.equal(old.status, 409);
+    assert.match(await old.text(), /so nothing was removed/);
+    assert.equal(fs.readFileSync(log, 'utf8'), 'set ANTHROPIC_API_KEY\n');
+    const r = await admin.form('/admin/ai-accounts/remove', { provider: 'anthropic', id: 'f0f0f0', at: String(Number(at) + 1) });
+    assert.match(decodeURIComponent(r.headers.get('location')), keys ? /Memory ran on that key/ : /Memory may have run on that key/);
+    assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['set ANTHROPIC_API_KEY', 'remove ANTHROPIC_API_KEY']);
+    assert.doesNotMatch(await (await admin.get('/admin/keys')).text(), /Remove ANTHROPIC_API_KEY/);
+  });
+}

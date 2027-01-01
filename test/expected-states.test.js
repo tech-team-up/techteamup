@@ -352,8 +352,8 @@ test("an AI account action or a health check answered during the app's own stop 
   const { log } = recorder();
   const errors = createErrorLog({ db: c.db });
   const cmd = hanging(scratch(t));
-  // The page behind a failed action reads the accounts again: that read just fails here.
-  fs.writeFileSync(cmd.argv[1], `if (process.argv.includes('status')) process.exit(1);\n${fs.readFileSync(cmd.argv[1], 'utf8').replace(/^(import .*)\n/, '')}`.replace(/^/, "import fs from 'node:fs';\n"));
+  // Disconnect reads the accounts before it acts, and the page behind a failed action reads them again: none held here.
+  fs.writeFileSync(cmd.argv[1], `if (process.argv.includes('status')) { console.log('{"event":"status","accounts":{}}'); process.exit(0); }\n${fs.readFileSync(cmd.argv[1], 'utf8').replace(/^(import .*)\n/, '')}`.replace(/^/, "import fs from 'node:fs';\n"));
   const started = path.join(path.dirname(cmd.argv[1]), 'started');
   const app = (command) => createApp({ ...c, errors, log, aiAccounts: createAiAccounts({ command, log }) });
   const serve = async (a) => {

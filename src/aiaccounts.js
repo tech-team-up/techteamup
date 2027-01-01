@@ -40,10 +40,25 @@ export const MEMORY_RETURN = /^http:\/\/(127\.0\.0\.1|localhost):1455\/auth\/cal
 export const MEMORY_STATES = ['chatgpt', 'anthropic', 'none'];
 // What disconnecting an agent's Claude key does to memory: null when memory doesn't run on it, else the key memory
 // moves to ({ agent, id }), or next: null when none is left and memory goes off.
+// guess: the command doesn't say which keys memory uses, so it is the app's own reading.
+// An account row's id as memory's list of keys names it: '' for the one key in the agent's settings (typed on Agent keys),
+// which both pages show.
+export const SETTINGS_KEY = 'ANTHROPIC_API_KEY';
+// The settings an agent can take its own AI account from: every name Hermes' providers register for one (api_key_env_vars).
+export const AI_KEYS = `ACTUAL_API_KEY AI_GATEWAY_API_KEY ALIBABA_CODING_PLAN_API_KEY ALIBABA_CODING_PLAN_CN_API_KEY ALIBABA_TOKEN_PLAN_API_KEY
+  ALIBABA_TOKEN_PLAN_CN_API_KEY ANTHROPIC_API_KEY ANTHROPIC_TOKEN ARCEEAI_API_KEY AZURE_FOUNDRY_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+  COMMANDCODE_API_KEY DASHSCOPE_API_KEY DEEPINFRA_API_KEY DEEPSEEK_API_KEY FIREWORKS_API_KEY GEMINI_API_KEY GLM_API_KEY GMI_API_KEY
+  GOOGLE_API_KEY HF_TOKEN KILOCODE_API_KEY KIMI_API_KEY KIMI_CN_API_KEY KIMI_CODING_API_KEY LM_API_KEY META_API_KEY META_MODEL_API_KEY
+  MINIMAX_API_KEY MINIMAX_CN_API_KEY MODEL_API_KEY NEBIUS_API_KEY NEBIUS_TOKEN_FACTORY_API_KEY NOVITA_API_KEY NVIDIA_API_KEY
+  OLLAMA_API_KEY OPENAI_API_KEY OPENCODE_GO_API_KEY OPENCODE_ZEN_API_KEY OPENROUTER_API_KEY RAMP_ROUTER_API_KEY ROUTER_API_KEY
+  STEPFUN_API_KEY TOKENHUB_API_KEY TOKENPLAN_API_KEY UPSTAGE_API_KEY XAI_API_KEY XIAOMI_API_KEY ZAI_API_KEY Z_AI_API_KEY`.split(/\s+/);
+export const memoryId = (a) => (a.fromSettings && a.label === SETTINGS_KEY ? '' : a.id);
+// For a command that doesn't list the keys memory can run on: the main agent's own.
+export const keysFrom = (accounts) => (accounts?.anthropic || []).filter((a) => a.kind === 'api_key').map((a) => ({ agent: 'main', id: memoryId(a) }));
 export function memoryWithout(memory, agent, id) {
   if (memory?.state !== 'anthropic') return null;
   const [now, next = null] = memory.keys || [];
-  return now?.agent === agent && now.id === id ? { next } : null;
+  return now?.agent === agent && now.id === id ? { next, guess: !!memory.guess } : null;
 }
 export const PASTED_CODE = /^[A-Za-z0-9_-]{8,400}(#[A-Za-z0-9_-]{8,200})?$/;
 const VALUE_MAX = 8192;

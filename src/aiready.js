@@ -11,7 +11,7 @@
 // Missing is set only by a run that really failed for this reason (failed()): a reading of the
 // accounts page alone never stops work, since an agent can run on a provider that page doesn't
 // list. While missing, new work waits instead of starting a run Hermes would refuse. It is cleared
-// by a reading of Admin settings > AI accounts that shows any account (read once a minute while
+// by a reading of Admin settings > AI accounts that shows an account it can use (read once a minute while
 // missing, and on every view of that page, so a connect there starts the waiting work at once), or
 // by any run that completes. While missing, the oldest waiting task is also tried again every few
 // minutes, which covers an account connected some other way on an install without that page (a try
@@ -92,11 +92,13 @@ export function createAiReady({ db = null, agent = null, accounts = null, log = 
     }
   }
 
-  const count = (all) => Object.values(all || {}).reduce((s, list) => s + (Array.isArray(list) ? list.length : 0), 0);
-  // A reading of the accounts page: any account clears missing; none never sets it.
+  // A reading of the accounts page: an account the agent can use clears missing; none never sets it. One it is signed out
+  // of is no account, and one refused last time may not work: counted here, each would start the waiting work every minute
+  // only for it to be refused again. The try every few minutes covers a refused one that works after all.
   function seen(all) {
-    lastCount = count(all);
-    if (lastCount) clear();
+    const held = Object.values(all || {}).flatMap((list) => (Array.isArray(list) ? list : [])).filter((a) => !a?.signedOut);
+    lastCount = held.length;
+    if (held.some((a) => !a?.refused)) clear();
   }
   // Reads the agent's accounts (when the install can). A reading that fails (the command broke)
   // changes nothing: it says nothing about the accounts. One cut off by the app's own stop is no fault.
