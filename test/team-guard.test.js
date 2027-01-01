@@ -265,10 +265,10 @@ def step(result, tool='mcp__web_browser__browser_snapshot', sid='w'):
 g._wraps = len(sys.argv) < 4
 def kept(where, name='shot.png'):
     os.makedirs(where, exist_ok=True); f = os.path.join(where, name); open(f, 'w').write('x'); return f
-inside, spaced, outside, above = kept(home + '/cache/images'), kept(home + '/cache/documents', 'my report 2.pdf'), kept(tempfile.mkdtemp()), kept(home, 'state.db')
+inside, spaced, outside, above = kept(home + '/cache/images'), kept(home + '/cache/documents', 'my \\"final\\" MEDIA:/x\\\\2.pdf'.replace('/', '%')), kept(tempfile.mkdtemp()), kept(home, 'state.db')
 pic = lambda f: {'_multimodal': True, 'content': [{'type': 'text', 'text': 'MEDIA:' + f}, {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}}], 'text_summary': json.dumps({'result': 'MEDIA:' + f})}
 out = {'words': step('Balance 18,400'), 'held': step('a form', 'mcp__web_held__held'), 'picture': step(pic(inside)), 'named only': step(json.dumps({'result': 'MEDIA:' + outside + ' MEDIA:' + above + ' MEDIA:' + home + '/cache/../state.db'})), 'odd': step({'a': 1}), 'media words': step('SOCIAL MEDIA: our pages. MEDIA: contact'), 'file': step('[MCP resource saved to ' + above + ' (pdf, 9 bytes)]')}
-out['account picture'] = step(pic(kept(home + '/cache/images', 'b.png')), 'mcp__drive__get'); out['account file'] = step(json.dumps({'result': 'Terms: 30 days\\n[MCP resource saved to ' + spaced + ' (pdf, 9 bytes)]'}), 'mcp__drive__get')
+out['account picture'] = step(pic(kept(home + '/cache/images', 'b.png')), 'mcp__drive__get'); out['hosted'] = step('Balance', 'connectors__gmail__read'); out['account file'] = step(json.dumps({'result': 'Terms: 30 days\\n[MCP resource saved to ' + spaced + ' (pdf, 9 bytes)]'}), 'mcp__drive__get')
 out['gone'] = not os.path.exists(inside) and not os.path.exists(spaced) and not os.path.exists(home + '/cache/images/b.png'); out['left'] = os.path.exists(outside) and os.path.exists(above)
 print(json.dumps(out))
 `;
@@ -314,6 +314,8 @@ test('the Hermes team guard: with who gets what on, no page or picture reaches t
   assert.deepEqual([r.words, r.held], [null, null]);
   for (const k of ['picture', 'account picture', 'account file']) hidden(r[k]);
   assert.match(r['account file'], /Terms: 30 days/, 'the words with it are passed on');
+  assert.doesNotMatch(r['account file'], /final|pdf/, 'and nothing of its name');
+  assert.match(r.hosted, /can't be gone through first/);
   cut = () => ({ ok: true, whole: true, all: true });
   r = await go();
   assert.deepEqual([r.words, r.picture, r['named only'], r['account picture'], r['account file'], r.gone], [null, null, null, null, null, false]);
@@ -336,5 +338,5 @@ test('the Hermes team guard: with who gets what on, no page or picture reaches t
   may = { ok: true };
   sent.length = 0;
   r = await go();
-  assert.deepEqual([r.words, r.held, r.picture, sent.length], [null, null, null, 0]);
+  assert.deepEqual([r.words, r.held, r.picture, r.hosted, sent.length], [null, null, null, null, 0]);
 });
