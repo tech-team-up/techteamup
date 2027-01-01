@@ -3313,7 +3313,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       if (by?.id) {
         const t = getTask(db, ref);
         const w = workerOf(db, t);
-        for (const id of [owner != null && owner !== '' ? ownerIdOf(db, t) : null, worker != null && worker !== '' && w.type === 'person' ? w.id : null, ...list(add_watchers).map((x) => findPerson(db, x)?.id)]) if (id != null) give(db, t.id, id);
+        for (const id of [owner != null && owner !== '' ? ownerIdOf(db, t) : null, worker != null && worker !== '' && w.type === 'person' ? w.id : null, ...list(add_watchers).map((x) => findPerson(db, x)?.id)]) if (id != null && (id !== by.id || id === ownerIdOf(db, t))) give(db, t.id, id); // pressing Watch yourself doesn't outlast what you may have
       }
       touch(task.id);
     })();

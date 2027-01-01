@@ -3283,6 +3283,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       return teamsOn(db) ? runSees(db, s.userId, s.taskId ?? s.place ?? null, t.id) : canSee(db, person(db, s.userId), t);
     }
     if (!req.user && teamsOn(db) && !allOwners(db) && (f.task_id == null || !commonSees(db, f.task_id))) return false;
+    // The agent's own key with no run behind it: nobody's work, so nobody to judge a sent file by. Its runs open them with their key.
+    if (!req.user && f.source === 'upload' && knows?.on() && !allOwners(db)) return false;
     if (req.agentId != null) {
       const a = agentById(db, req.agentId);
       if (!a) return false;

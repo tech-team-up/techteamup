@@ -14,6 +14,7 @@ import { ownerIdOf, workerOf } from './people.js';
 import { createRecords } from './records.js';
 import { createSorts } from './sorts.js';
 import { createSteer } from './steer.js';
+import { getStrategy } from './strategy.js';
 import { isOutside, asksWho, isOwner, isPrivate, startsIn, teamsOn } from './teams.js';
 import { workOf } from './teamuse.js';
 
@@ -242,6 +243,35 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     // A connected system's answer, for the conversation that asked. { whole: true } or { text }.
     // A page (page: true) is gone through for what it holds, whichever site it is on, for one reader as for several. Only
     // owners, and somebody alone with their own browser, have it as it is: all: true says so, and its picture may pass.
+    // Words an agent is about to save where other people's work reads them (a working rule, a process, a skill, a new
+    // project's name). An owner's private task can write those, so what it knows would go round to everybody, and whoever
+    // joins later reads them too. So only what is for everybody here goes in. null: fine. Otherwise why not.
+    async mayStand(name, a = {}) {
+      if (!on() || a.remove === true) return null;
+      if (!db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all().some((u) => !isOwner(db, u.id))) return null;
+      const NAMES = ['task_create', 'task_update'].includes(name);
+      // A project of that name somewhere else is new here: its name would show to people who can't see the other one.
+      const here = NAMES && (a.brand ? db.prepare('SELECT id FROM brands WHERE lower(name) = lower(?) OR lower(key) = lower(?)').get(String(a.brand), String(a.brand))?.id : a.ref ? db.prepare('SELECT brand_id AS id FROM tasks WHERE ref = ?').get(String(a.ref))?.id : null);
+      const isNew = (n) => String(n || '').trim() && !['tags', 'brands'].some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE lower(name) = lower(?)`).get(String(n).trim())) && !db.prepare('SELECT 1 FROM projects WHERE lower(name) = lower(?) AND brand_id IS ?').get(String(n).trim(), here ?? null);
+      // The rest of a strategy is for owners only.
+      const SKIP = new Set(['brand', 'via', 'owner_words', 'id', 'ref', 'run', 'cron_job_id', 'lines_going', 'files', ...(name === 'strategy_set' ? ['vision', 'strategy', 'text'] : [])]);
+      const all = (v, k) => (SKIP.has(k) ? [] : typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap((x) => all(x, k)) : v && typeof v === 'object' ? Object.entries(v).flatMap(([n, x]) => all(x, n)) : []);
+      // Lines this workspace's work already reads. Nowhere else counts: a strategy's own words are owners'.
+      const b = a.brand && db.prepare('SELECT id FROM brands WHERE lower(name) = lower(?) OR lower(key) = lower(?)').get(String(a.brand), String(a.brand));
+      const now = name === 'strategy_set' && (b || /^group$/i.test(String(a.brand))) ? getStrategy(db, b ? b.id : 0) : null;
+      const had = new Set([now?.values, now?.rules].filter(Boolean).flatMap((x) => String(x).split('\n')).map((l) => l.trim()));
+      const text = (NAMES ? [a.project, ...[a.tags, a.add_tags].flatMap((x) => (Array.isArray(x) ? x : String(x || '').split(',')))].filter(isNew).map(String) : all(a)).flatMap((x) => x.split('\n')).filter((l) => l.trim() && !had.has(l.trim())).join('\n');
+      if (!text) return null;
+      const not = 'This would be read by everybody’s work there, and part of it isn’t for everybody, so it wasn’t saved. Leave that part out, and say in your reply what you left out.';
+      if (text.length > 60_000) return not;
+      const [holds, got] = await Promise.all([sorts.holds(text), sorts.sort(text, { by: 'An agent, to be kept for everybody', outside: true })]);
+      if (!holds || !got.read || got.facts.length >= 80) return not;
+      for (const f of [...holds, ...got.facts]) {
+        const kind = f && typeof f === 'object' ? K.kindNamed(db, f.kind) : null;
+        if (!f || typeof f !== 'object' || f.health || !(kind ? kind.open_all && !kind.never : await sorts.openToAll(f))) return not;
+      }
+      return null;
+    },
     async cut(agent, session, { tool, text, args = {}, page = false }) {
       if (!on()) return { ok: true, whole: true };
       const whole = { ok: true, whole: true };
@@ -536,7 +566,9 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       // Who sees the task follows from what it is about, so there is nothing to choose.
       if (words === whole) notes.filter((f) => !f.unheard).forEach((f) => K.setFile(db, f.id, []));
       handed.set(id, wordsIn(o.files));
-      saidIn.set(id, r.facts);
+      // Private because of what it says and not because they chose it: what they said still goes to the people whose job
+      // needs it, so it isn't tied to a task only they can open. Chosen private, it is theirs alone (own) already.
+      saidIn.set(id, own ? [] : r.facts);
       if (!own) filing.set(id, [...r.asked, ...(o.files || []).filter((x) => files?.row(x)?.kind !== 'audio').flatMap((x) => K.fileAsks(db, x))]);
       return ask.start(words === whole ? text : words, { ...o, id, own, files: words === whole ? o.files : (o.files || []).filter((x) => files?.row(x)?.kind !== 'audio') });
     };

@@ -224,6 +224,8 @@ const typeTags = (db, typeId) => parseTags(db.prepare(`SELECT ${TYPE_TAGS_SQL} A
 // --- Member runs (runscope.js) --------------------------------------------------------------------
 // Tools a member's run never uses: they act on the whole account (an admin's in the app).
 export const ACCOUNT_TOOLS = new Set(['estimates_report', 'tag_set', 'work_hold', 'task_review_open', 'feedback_list', 'feedback_mark_reviewed', 'errors_list', 'errors_mark', 'task_type_set', 'projects_list', 'project_set', 'project_date', 'strategy_get', 'strategy_set', 'rule_set', 'goal_set', 'scorecard_set', 'processes_list', 'process_set', 'process_area_set', 'process_link', 'process_run']);
+// Tools whose words stay and are read by everybody's work in a workspace, or in all of them. Goals and figures are owners' only.
+const STANDING = new Set(['rule_set', 'strategy_set', 'process_set', 'process_area_set', 'process_link', 'project_set', 'project_date', 'task_type_set', 'tag_set', 'team_skill_save', 'task_create', 'task_update']); // the last two: only a new name they make
 // Tools on one task (ref): only one the member can see.
 const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'key_request', 'action_request', 'browser_sign_in', 'connection_request', 'task_repeat']);
 // A tool's ref: which task it is, in the tool's own words, then what is no ref (unknownref.js).
@@ -353,7 +355,12 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     return (t) => (!common || commonSees(db, t.id)) && (!scope || (!!viewer && (teamsOn(db) ? runSees(db, viewer.id, runAt(scope), t.id) : canSee(db, viewer, t)))) && (!agent || agentCanSee(db, agent, t));
   };
   const named = (e, who) => nameByNumber(db, e, reads(who));
-  const wrap = (name, fn) => wrapTool(name, fn, named);
+  // With Who gets what on, words that other people's work will read (a working rule, a process, a skill) are looked at first.
+  const wrap = (name, fn) => wrapTool(name, STANDING.has(name) && knows?.mayStand ? async (a, extra) => {
+    const why = await knows.mayStand(name, a);
+    if (why) throw new Error(why);
+    return fn(a, extra);
+  } : fn, named);
   // Every tool takes the run key (run). With one (or with a member run's key as the bearer) the
   // call acts with that member's access only; without, the account key's as before.
   const register = server.registerTool.bind(server);

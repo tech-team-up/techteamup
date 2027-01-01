@@ -185,12 +185,15 @@ export function mayUse(db, agent, sessionId, name) {
   if (!c) sawConnections(db, agent.id, name);
   if (!c && name === WEB) return { ok: true };
   const signedIn = knowsOn(db) && ['web-browser', 'web-held'].includes(name);
-  if (c?.used_by === 'everyone' && !signedIn) return { ok: true };
+  if (c?.used_by === 'everyone' && !signedIn && !knowsOn(db)) return { ok: true };
   const w = workOf(db, agent, sessionId);
   // The signed-in browser's pages are cut to what everyone reading may have, so there has to be somebody reading.
   if (signedIn && !(w && w.at != null)) return { ok: false, why: 'TechTeamUp can’t tell whose work this is, so the signed-in browser stays shut. Read public pages with web_extract. Nothing was done.' };
   // Someone who left the team keeps the tasks they own, not the use of its accounts, even in a turn already going.
   if (w && !startsIn(db, w.uid).some((t) => t.brand_id === w.home)) return { ok: false, why: `${name} is for people in this workspace, and the person this work is for isn't in it. Nothing was done; don't look for another way to reach it.` };
+  // What it answers is cut to who reads the work, so with nobody's work behind it the answer could go to nobody: it isn't called.
+  // Public pages are nobody's account, so looking something up on the web stays open.
+  if (knowsOn(db) && name !== WEB && !(w && w.at != null)) return { ok: false, why: `TechTeamUp can’t tell whose work this is, so ${name} wasn’t used. Nothing was done. Ask for it in a task.` };
   if (c?.used_by === 'everyone') return { ok: true };
   if (c?.used_by === 'teams' && w && db.prepare('SELECT 1 FROM agent_connection_teams WHERE agent_id = ? AND name = ? AND brand_id = ?').get(agent.id, name, w.home)) return { ok: true };
   if (w && ownersOnly(db, w.uid, w.at)) return { ok: true };
