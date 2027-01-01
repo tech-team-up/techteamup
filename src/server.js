@@ -44,7 +44,7 @@ import { createGate, KINDS as GATED_KINDS, recordFile } from './gated.js';
 import { createSignInAsks, SIGN_IN_URL } from './signinasks.js';
 import { firstSteps, hideFirstSteps, setupFirstSteps } from './firststeps.js';
 import { createSkillFiles } from './skillfiles.js';
-import { cardTitle, createConnectCards } from './connectcards.js';
+import { askedAfter, cardTitle, checkable, createConnectCards } from './connectcards.js';
 import { viewerSession } from './viewer.js';
 import { createSites, siteAddress, SITE_NAME } from './sites.js';
 import { asksOpen, createSystems, saidOf, setupSystems, SYSTEMS, systemsRoutes } from './clientsystems.js';
@@ -455,20 +455,21 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     return { system: name, site: u.hostname, status: 'waiting for a person to sign in', because: r.why || undefined, next: `The task shows them one button, Open ${name}. Send only a summary with task_update (no status, needs, context, options or action), say in a line that they sign in there and you do the rest, then end your turn.${offer ? ' You can add that with 1Password connected (connection_request, system onepassword) you would sign in by yourself next time.' : ''}` };
   }
   const cardTools = (cards || hasGate) && {
-    async list(scope, check, agent = 'main') {
+    async list(scope, check, agent = 'main', sees = undefined) {
       const uid = scope?.userId ?? null;
-      const said = cards ? await cards.list({ userId: uid, at: scope ? scope.taskId ?? scope.place ?? null : null, taskId: scope?.taskId ?? null }) : { connections: [], cards_open: [] };
+      const said = cards ? await cards.list({ userId: uid, at: scope ? scope.taskId ?? scope.place ?? null : null, taskId: scope?.taskId ?? null, sees }) : { connections: [], cards_open: [] };
       const on = scope?.taskId ? getTaskById(db, scope.taskId) : null;
       if (hasGate && browsers.has(agent) && (on ? hasBrowserHere(agent, on, uid) : mayBrowse(agent, uid))) {
         said.connections.unshift(...sites.on(agent).map((r) => ({ system: r.name, site: r.site, open_at: r.url, status: 'connected', how: 'signed in, in your browser', can_use: peopleOf(agent) })));
         said.anything_else = 'Any other website, app or platform: connect it yourself with connection_request (its name and the address it signs in at). It doesn’t have to be listed here.';
       }
       if (!check) return said;
-      const it = said.connections.find((c) => c.system === String(check).toLowerCase());
-      if (it?.status !== 'connected' || !it.who_has_the_login) throw refusal('That isn’t a look-up system connected here. Nothing was tested. For a website, open it in your browser and look.');
+      const { test: it, said: answer } = askedAfter(said, check);
+      if (answer) return { ...said, check: answer };
+      if (!it) throw refusal(`That isn’t the name of anything you can use here. Nothing was tested. ${said.connections.length ? `You can check ${checkable(said)}.` : 'There is nothing here to check.'}${hasGate ? ' For any other website, open it in your browser and look.' : ''}`);
       const has = await systems.all();
-      const works = await systems.run(has.on[it.system][0], 'check', it.system).then((x) => ({ works: true, said: x.message }), (e) => ({ works: false, said: e.message }));
-      return { ...said, check: { system: it.name, ...works } };
+      const works = await systems.run(has.on[it.system]?.[0], 'check', it.system).then((x) => ({ works: true, said: x.message }), (e) => ({ works: false, said: e.message }));
+      return { ...said, check: { system: it.name, status: it.status, tested: true, ...works } };
     },
     async request(task, { system = '', kind = 'connect', who, how = 'website', ...rest }, scope, agent = 'main') {
       const svc = Object.keys(SYSTEMS).find((x) => x === String(system).trim().toLowerCase() || SYSTEMS[x].name.toLowerCase() === String(system).trim().toLowerCase()) || null;
