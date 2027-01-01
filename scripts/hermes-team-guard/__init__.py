@@ -584,11 +584,12 @@ CUT_WAIT = 150  # seconds: the first answer of a new layout is read by the AI on
 NOT_CUT = "TechTeamUp couldn't work out what everyone reading this work may have of that, so nothing was passed on. Say it is one for an owner, or try again shortly."
 
 
-NO_PICTURE = ("A picture of a page can't have parts left out, and not everyone who reads this work may have all that is on it, so it "
-              "wasn't passed on. Read the page as text instead (browser_snapshot), or offer to do this part in a private task.")
+NO_PICTURE = ("There was a picture or file with this. Parts can't be left out of one, and not everyone who reads this work may have all "
+              "of it, so it wasn't passed on. Read it as text if there is a way to (browser_snapshot for a page), or offer to do this part in a private task.")
 OLD_HERMES = "This agent's Hermes is too old to keep what it reads to the people it is for, so connected accounts are off. Tell the person an owner needs to update it."
 # A picture or file an answer carries: Hermes keeps it on disk and names its full path in the text.
-_KEPT_FILE = re.compile(r"(?:MEDIA:|MCP resource saved to )(/[^\s\"\\]+)")
+_NAMED = r"(?:MEDIA:|MCP resource saved to )"
+_KEPT_FILE = re.compile(rf'{_NAMED}(/(?:(?!{_NAMED})[^"\\\n])+)')
 
 
 def _has_picture(result: Any, text: str) -> bool:
@@ -601,8 +602,9 @@ def _bin(text: str) -> None:
     home = os.path.realpath(os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes"))
     for path in _KEPT_FILE.findall(text):
         try:
-            real = os.path.realpath(path)
-            if os.path.relpath(real, home).split(os.sep)[0] in ("cache", "image_cache", "audio_cache") and os.path.isfile(real):
+            words = path.split(" ")  # a name can have spaces in it, and words can follow it
+            real = next((f for n in range(len(words), 0, -1) if os.path.isfile(f := os.path.realpath(" ".join(words[:n])))), "")
+            if real and os.path.relpath(real, home).split(os.sep)[0] in ("cache", "image_cache", "audio_cache", "document_cache"):
                 os.unlink(real)
         except Exception as e:  # noqa: BLE001
             log.warning("A picture that was not passed on could not be removed: %s", e)
@@ -619,17 +621,21 @@ def _held(name: str, result: str, session_id: str, args: Any = None, page: bool 
     if said.get("ok") is not True:
         raise RuntimeError("no clear answer")
     # Whole can also mean no words had to go, which says nothing of a picture. all: everyone reading may have everything.
-    if picture:
-        return None if said.get("whole") is True and said.get("all") is True else json.dumps({"error": NO_PICTURE})
-    return None if said.get("whole") is True else str(said["text"])
+    whole = said.get("whole") is True
+    if picture and not (whole and said.get("all") is True):
+        words = result if whole else str(said["text"])
+        return json.dumps({"result": _KEPT_FILE.sub("(not passed on)", words), "note": NO_PICTURE}, ensure_ascii=False)
+    return None if whole else str(said["text"])
 
 
 def _cut(name: str, result: Any, session_id: str, args: Any = None) -> Optional[str]:
     if not _cuts.get(_root(session_id), True):  # nothing known of it: TechTeamUp is asked
         return None
     page = _server_of(name) in (BROWSER_SERVER, BROWSER_HELD)
-    text = result if isinstance(result, str) else str(result.get("text_summary") or "") if isinstance(result, dict) and result.get("_multimodal") else json.dumps(result, default=str)
-    picture = page and _has_picture(result, text)
+    text = result if isinstance(result, str) else str(result.get("text_summary") or "") if isinstance(result, dict) and result.get("_multimodal") else None
+    if text is None:  # nothing Hermes makes today, so what is in it isn't known
+        return json.dumps({"error": NOT_CUT})
+    picture = _has_picture(result, text)
     try:
         said = _held(name, text, session_id, args, page, picture)
     except Exception:
@@ -642,7 +648,7 @@ def _cut(name: str, result: Any, session_id: str, args: Any = None) -> Optional[
 def _own_refusal(result: Any) -> bool:
     try:
         said = json.loads(result)
-        return isinstance(said, dict) and set(said) <= {"error", "executed"} and said.get("error") in _refusals
+        return isinstance(said, dict) and set(said) <= {"error", "executed"} and said.get("executed", False) is False and said.get("error") in _refusals
     except Exception:
         return False
 
