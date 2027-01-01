@@ -484,7 +484,10 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const named = !url && personBrowsers && agent === 'main' ? personBrowsers.usable(getTaskById(db, task.id)?.session_id).find((b) => sites.find(b, system)) : null;
     if (!url && !named && personBrowsers && agent === 'main') throw refusal(kind === 'disconnect' ? `${system} isn’t connected for this work. Nothing was done.` : `Find the address ${system || 'the site'} signs in at and give it as url (${SIGN_IN_URL.most}). Nothing was done.`);
     const k = named || signIns.whose?.(task, url, agent) || agent;
-    const row = sites.find(k, system) || (url && sites.on(k).find((r) => siteAddress(url).hostname.endsWith(r.site))) || null;
+    // Where it goes decides, never what it is called: an address given with the name of a site already connected is still
+    // somewhere new, and has an owner asked like anywhere else.
+    const atUrl = url ? sites.on(k).find((r) => { const h = siteAddress(url).hostname; return h === r.site || h.endsWith(`.${r.site}`); }) || null : null;
+    const row = url && kind !== 'disconnect' ? atUrl : sites.find(k, system) || atUrl;
     if (kind === 'disconnect') {
       if (!row) throw refusal(`${system} isn’t connected. Nothing was done.`);
       if (by != null && by !== row.by_user && !gateOwner(person(db, by))) throw refusal(`Only an owner, or ${person(db, row.by_user)?.label || 'whoever connected it'}, can disconnect ${row.name}. Nothing was done.`);

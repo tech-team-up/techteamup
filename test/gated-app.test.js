@@ -1243,10 +1243,41 @@ test('an answer that says what to call next: that call works, and nothing is off
     assert.match(odd.error, /^Trello has no separate look-up link here/);
     assert.doesNotMatch(odd.error, /key_request/);
     assert.equal((await ask({ system: 'Trello', url: 'https://trello.com/login' })).status, 'waiting for a person to sign in', 'and what that refusal says to do works');
+    for (const more of [{}, { url: 'https://teams.microsoft.com/' }]) {
+      const teams = await ask({ system: 'Microsoft Teams', how: 'lookups', ...more });
+      assert.match(teams.error, /^Microsoft Teams has no separate look-up link here\..*Its website can be: call this again without how, giving url\./);
+      assert.doesNotMatch(teams.error, /key_request/);
+    }
+    assert.match((await ask({ system: 'Microsoft Teams', url: 'https://teams.microsoft.com/', shows: 'your messages' })).status, /^waiting for/, 'and its website is then asked for');
     // 1Password is suggested only where it can be connected, and then it can be.
     const o = await x.mcp('connection_request', { ref: x.task.ref, system: 'Notion', url: 'https://notion.example/' });
     const vault = /system onepassword/.test(o.next);
     assert.ok(!vault || offered.includes('onepassword'), o.next);
     if (vault) assert.equal((await x.mcp('connection_request', { ref: x.task.ref, system: 'onepassword' })).system, '1Password');
   }
+});
+
+test('the address decides, not the name: a site already connected lends nothing to another', async (t) => {
+  const x = await withGate(t);
+  const brand = x.db.prepare('SELECT brand_id FROM tasks WHERE ref = ?').get(x.task.ref).brand_id;
+  T.switchOn(x.db, 1);
+  T.saveTeam(x.db, brand, { entry: 'closed' }, 1);
+  T.setPeople(x.db, brand, [x.priya], 1);
+  T.setAgentOff(x.db, x.priya, false, 1);
+  const main = mainAgent(x.db).id;
+  sawConnections(x.db, main, ['web', 'web-browser', 'web-held']);
+  for (const n of ['web-browser', 'web-held']) setConnection(x.db, main, n, { used_by: 'teams', teams: [brand] }, 1);
+  const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a, run: issueRunKey(x.db, 1, { taskId: getTask(x.db, x.task.ref).id }).token });
+  const tried = () => x.asked.filter((a) => a[1] === '/sign-in').length;
+  x.signs(IN);
+  assert.equal((await connect({ system: 'Trello', url: 'https://trello.com/login' })).status, 'connected');
+  const n = tried();
+  for (const url of ['https://login.xero.com/', 'https://login.xero.com./', 'https://LOGIN.XERO.COM../']) assert.equal((await connect({ system: 'Trello', url })).status, 'waiting for an owner', url);
+  assert.equal(tried(), n, 'and no saved login was tried there first');
+  assert.equal(new URL(x.db.prepare('SELECT url FROM sign_in_asks ORDER BY id DESC LIMIT 1').get().url).hostname, 'login.xero.com');
+  // One whose name only ends the same way is another site.
+  x.signs({ state: 'none', why: 'x', saved: false, filled: [] });
+  assert.match((await connect({ system: 'Other', url: 'https://nottrello.com/' })).status, /^waiting for a person/);
+  x.signs(IN);
+  assert.equal((await connect({ system: 'Trello' })).status, 'connected', 'by its name alone it is itself');
 });

@@ -38,6 +38,7 @@ export function createSignInAsks({ db, now = Date.now }) {
     }
     // A name before an @, or one made of look-alike letters, could show the person a site it isn't.
     if (u.protocol !== 'https:' || u.username || u.password || !u.hostname.includes('.') || /(^|\.)xn--/.test(u.hostname)) throw bad('Give an ordinary https:// address.');
+    u.hostname = u.hostname.replace(/\.+$/, ''); // one way to write a site, so what holds for it always does
     SIGN_IN_URL.check(u.href);
     const w = String(why || '').replace(/\s+/g, ' ').trim();
     if (!w) throw bad(`why is required: one line (${SIGN_IN_WHY.most}) on what it is for.`);

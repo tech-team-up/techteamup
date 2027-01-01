@@ -30,6 +30,7 @@ export function siteAddress(url) {
   }
   // A name before an @, or one made of look-alike letters, could show the person a site it isn't.
   if (u.protocol !== 'https:' || u.username || u.password || !u.hostname.includes('.') || /(^|\.)xn--/.test(u.hostname)) throw bad('Give an ordinary https:// address (url). Nothing was done.');
+  u.hostname = u.hostname.replace(/\.+$/, ''); // xero.com. is xero.com
   return u;
 }
 

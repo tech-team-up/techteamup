@@ -318,10 +318,15 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
   const watchGuest = (k) => {
     const d = driverOf(k);
     clearInterval(d.watch);
+    let n = 0;
     d.watch = setInterval(() => {
       if (!d.guest || d.until <= Date.now()) return clearInterval(d.watch);
       const a = signIns?.get(d.ask);
-      if (a && staffMaySign(a, { id: d.user }) && signedInStill(d.session)) return;
+      if (a && staffMaySign(a, { id: d.user }) && signedInStill(d.session)) {
+        // Said every few seconds. The gate shuts it by itself when this stops, as when the app does.
+        if (++n % 3 === 0) browserOf(k).call('POST', '/stay', { pass: d.pass }).catch(() => {});
+        return;
+      }
       clearInterval(d.watch);
       Object.assign(d, { user: null, session: null, until: 0, live: '', ask: null, guest: false });
       const shut = (left) => browserOf(k).call('POST', '/person', { minutes: 0 }).catch(() => left > 0 && d.until <= Date.now() && setTimeout(shut, 2000, left - 1).unref?.());
