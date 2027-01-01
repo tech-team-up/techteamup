@@ -24,7 +24,7 @@ get() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -1 || true; }
 # The first release knew no other name, so an install made with --name got its reader as techteamup-whatsapp.
 # One that runs from this folder becomes $name-whatsapp, with its key, links and messages. What the old one ran
 # on is removed last, once the new one answers, so a move cut short is finished by the next run.
-of() { systemctl --user show -p "$1" --value techteamup-whatsapp.service 2>/dev/null || true; }
+of() { systemctl --user show -p "$1" --value "${2:-techteamup-whatsapp.service}" 2>/dev/null || true; }
 old="" spent=()
 if [ "$name" != techteamup ]; then
   dir="$(of WorkingDirectory)"
@@ -35,8 +35,9 @@ if [ -n "$old" ]; then
   stay() { echo "Nothing was moved. The WhatsApp reader here is called techteamup-whatsapp, and $1. Ask for help at https://github.com/tech-team-up/techteamup/issues"; exit 1; }
   # Only as the first release left it: anything else is somebody's own doing, and theirs to move.
   [ "$(of EnvironmentFiles)" = "$was (ignore_errors=no)" ] && [ -z "$(of DropInPaths)" ] || stay "its service has been changed by hand"
+  ! grep -qsvxE 'WHATSAPP_READER_(KEY=[0-9a-f]{64}|PORT=[0-9]+)' "$was" || stay "its settings in $was have been changed by hand"
   dir="$(sed -n 's/^WorkingDirectory=//p' "$units/$unit" 2>/dev/null | tail -1 || true)"
-  [ -z "$dir" ] || [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$(pwd -P)" ] || stay "$unit already runs something else"
+  [ -z "$dir" ] || [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$(pwd -P)" ] && [ -z "$(of DropInPaths "$unit")" ] || stay "$unit already runs something else"
   key="$(get WHATSAPP_READER_KEY "$was")"
   # Its first setup gave the key to the install called techteamup, real or not, and others could copy it.
   for f in "$base"/*/app.env; do
@@ -46,22 +47,23 @@ if [ -n "$old" ]; then
     fi
     spent+=("$f") # only the reader's own lines: a later install of that name would take it for its own
   done
-  : > "$conf/whatsapp.moving" # so an update finishes a move cut short, and leaves a reader you switched off alone
-  systemctl --user disable --now techteamup-whatsapp.service
-  ! systemctl --user is-active --quiet "$unit" || systemctl --user stop "$unit"
   mine="$HOME/.local/share/$name-whatsapp" first="$HOME/.local/share/techteamup-whatsapp"
-  from="$(get WHATSAPP_READER_DIR "$was")"; from="${from:-$first}"
   own="$(get WHATSAPP_READER_KEY "$conf/whatsapp.env")"
   if [ -n "$own" ] && [ "$own" != "$key" ] && [ "$own" = "$(get WHATSAPP_READER_KEY "$conf/app.env")" ]; then
-    echo "TechTeamUp already uses a reader called $name-whatsapp, so the older one is switched off. What it kept is in $from and $was: delete both if nobody needs them."
+    systemctl --user disable --now techteamup-whatsapp.service
+    rm -f "$old"; old=""
+    echo "TechTeamUp already uses a reader called $name-whatsapp, so the older one is switched off. What it kept is in $first and $was: delete both if nobody needs them."
+    systemctl --user is-enabled --quiet "$unit" || { echo "$unit was switched off and stays off. Run this again to switch it on."; exit 0; }
   else
-    if [ "$from" != "$first" ]; then mine="$from" # a folder somebody chose stays where it is
-    elif [ -d "$from" ]; then
+    : > "$conf/whatsapp.moving" # so an update finishes a move cut short, and leaves a reader you switched off alone
+    systemctl --user disable --now techteamup-whatsapp.service
+    ! systemctl --user is-active --quiet "$unit" || systemctl --user stop "$unit"
+    if [ -d "$first" ]; then
       if [ -e "$mine" ]; then aside="$mine.before-$(date +%s)"; mv "$mine" "$aside"; echo "A second reader had been started. What it kept is now in $aside: delete it if nobody needs it."; fi
-      mv "$from" "$mine"
+      mv "$first" "$mine"
     fi
     if [ -n "$key" ]; then
-      { grep -v '^WHATSAPP_READER_DIR=' "$was"; echo "WHATSAPP_READER_DIR=$mine"; } > "$conf/whatsapp.env.new"
+      { cat "$was"; echo "WHATSAPP_READER_DIR=$mine"; } > "$conf/whatsapp.env.new"
       mv "$conf/whatsapp.env.new" "$conf/whatsapp.env"
       spent+=("$was")
     fi

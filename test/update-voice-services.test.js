@@ -165,7 +165,9 @@ echo "$*" >> '${at('log')}'
 U='${at('.config/systemd/user/techteamup-whatsapp.service')}'
 case "$*" in
   *"is-active"*) grep -q "restart mine-whatsapp" '${at('log')}' ;;
+  *"is-enabled"*mine-whatsapp*) [ -z "$NEWOFF" ] ;;
   *"is-enabled"*) [ -z "$OFF" ] ;;
+  *"show -p DropInPaths --value mine-whatsapp"*) echo "$NEWDROP" ;;
   *"show -p DropInPaths"*) echo "$DROP" ;;
   *"show -p WorkingDirectory --value techteamup-whatsapp"*) sed -n 's/^WorkingDirectory=//p' "$U" 2>/dev/null ;;
   *"show -p FragmentPath"*) [ ! -f "$U" ] || echo "$U" ;;
@@ -259,14 +261,6 @@ test('the move is right when the key was never copied, when a second reader was 
   url.m.put(url.f.app, `PORT=3200\nWHATSAPP_READER_URL=http://127.0.0.1:3147\nWHATSAPP_READER_KEY=${url.oldKey}\n`);
   assert.equal(url.go().status, 0);
   url.moved();
-
-  const chosen = firstReader(t);
-  const there = path.join(chosen.m.dir, 'chosen');
-  fs.renameSync(chosen.f.oldData, there);
-  chosen.m.put(chosen.f.oldEnv, `${chosen.m.read(chosen.f.oldEnv)}WHATSAPP_READER_DIR=${there}\n`);
-  assert.equal(chosen.go().status, 0);
-  assert.equal(chosen.m.read(path.join(there, 'person-1/words')), 'kept');
-  assert.match(chosen.m.read(chosen.f.env), new RegExp(`^WHATSAPP_READER_DIR=${there}$`, 'm'));
 });
 
 test("the move never takes another install's reader, or one that is already working", linux, (t) => {
@@ -282,7 +276,12 @@ test("the move never takes another install's reader, or one that is already work
   const taken = firstReader(t);
   taken.m.put(taken.f.newUnit, `[Service]\nWorkingDirectory=${taken.m.dir}\n`);
   assert.equal(taken.go().status, 1);
-  for (const left of [changed, taken]) {
+  const aimed = firstReader(t);
+  assert.equal(aimed.go({ NEWDROP: '/somewhere/override.conf' }).status, 1);
+  const chosen = firstReader(t);
+  chosen.m.put(chosen.f.oldEnv, `${chosen.m.read(chosen.f.oldEnv)}WHATSAPP_READER_DIR="${chosen.m.dir}/chosen"\n`);
+  assert.equal(chosen.go().status, 1);
+  for (const left of [changed, taken, aimed, chosen]) {
     assert.ok(fs.existsSync(left.f.unit));
     assert.equal(left.m.read(path.join(left.f.oldData, 'person-1/words')), 'kept');
   }
@@ -304,6 +303,8 @@ test("the move never takes another install's reader, or one that is already work
   own.m.put(own.f.env, `WHATSAPP_READER_KEY=${key}\nWHATSAPP_READER_PORT=3147\nWHATSAPP_READER_DIR=${own.f.data}\n`);
   own.m.put(own.f.app, `WHATSAPP_READER_URL=http://127.0.0.1:3147\nWHATSAPP_READER_KEY=${key}\n`);
   own.m.put(path.join(own.f.data, 'person-1/words'), 'newer');
+  assert.equal(own.go({ NEWOFF: '1' }).status, 0);
+  assert.doesNotMatch(own.m.read(path.join(own.m.dir, 'log')), /enable mine|restart mine/, 'switched off stays off');
   assert.equal(own.go().status, 0);
   assert.equal(own.m.read(path.join(own.f.data, 'person-1/words')), 'newer');
   assert.equal(own.m.read(path.join(own.f.oldData, 'person-1/words')), 'kept');
