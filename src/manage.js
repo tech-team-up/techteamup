@@ -12,6 +12,7 @@ import { notTest } from './testview.js';
 import { isAdmin, listAgents, listPeople, ownerIdOf, saveWorkspaceRule, visibleWorkspaces, canSee, workspaceRule } from './people.js';
 import { setPeople, startsIn, teamsOn, isPrivate, askWhoSees } from './teams.js';
 import { checkColour, checkIcon, refreshLooks, WORKSPACE_COLOURS, WORKSPACE_ICONS } from './workspaces.js';
+import { WORDS_FIRST } from './tasks.js';
 
 const OPEN = "('needs_you', 'review', 'working', 'waiting')";
 const UNDO_MS = 10 * 60_000;
@@ -432,6 +433,7 @@ export function createManage({ db, tasks }) {
       done(user, ref) {
         const t = task(user, ref);
         const back = tasks.finish(t.ref);
+        if (!back) return said(user, WORDS_FIRST['Mark as done']);
         return said(user, 'Marked as done', back);
       },
       pause(user, ref) {
