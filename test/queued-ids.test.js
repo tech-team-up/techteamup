@@ -39,7 +39,7 @@ test('an older database keeps its waiting messages, and its next id is past ever
 , steered_run TEXT, note INTEGER NOT NULL DEFAULT 0, author_id INTEGER);
     INSERT INTO queued (id, task_id, text, created_at, steered_run, note, author_id) VALUES (7, ${task}, 'still waiting', 5, 'run_1', 1, 3);
     INSERT INTO sent_now (task_id, queued_id, text, sent_at, how) VALUES (${task}, 2000, 'gone', 6, 'new_run');`);
-  const before = db.prepare('SELECT * FROM queued').all();
+  const before = db.prepare('SELECT * FROM queued').all().map((r) => ({ ...r, edited_by: null })); // a column added since
   db.close();
   for (let i = 0; i < 2; i++) { // opened again: nothing left to change
     db = openDb(file);
