@@ -216,7 +216,7 @@ export function recordFile(db, file) {
   };
 }
 
-export function createGate({ db, box, person, isOwner, secondStep, send = fetch, ship = null, now = Date.now, log = console }) {
+export function createGate({ db, box, person, isOwner, secondStep, send = fetch, ship = null, still = null, now = Date.now, log = console }) {
   const older = !db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'gated_about'").get();
   db.exec(GATED_SCHEMA);
   // record = what the outside record said when it was asked, seen = what it said when last read.
@@ -580,6 +580,11 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   async function ready({ id, user, session, hash, seen }) {
     let r = answerable(id, user, session, hash);
     asSetUp(r);
+    const no = still?.(r.task_id, JSON.parse(r.detail));
+    if (no) {
+      finish(r, 'replaced', no);
+      throw refuse(no, 409);
+    }
     const a = actionOf(r);
     if (a?.check) {
       const where = JSON.parse(r.detail).system;

@@ -662,7 +662,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const skillFiles = files?.dir ? createSkillFiles({ db, dir: files.dir, files }) : null;
   // The way out for agents' own commands, and what waits in it (outgate.js).
   const out = createOut({ db, gates: outGate || [], keyAsks });
-  const gate = createGate({ db, box: gBox, isOwner: gateOwner, person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, log });
+  const gate = createGate({ db, box: gBox, isOwner: gateOwner, person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, still: out.still, log });
   const mainAccounts = aiAccounts || createAiAccounts({ command: null, log });
   urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
   const app = express();

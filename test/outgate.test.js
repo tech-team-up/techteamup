@@ -102,7 +102,7 @@ const read = (p) => {
 };
 const talk = (db, ref, sid) => db.prepare('UPDATE tasks SET session_id = ? WHERE ref = ?').run(sid, ref);
 const CONNECT = (id) => ({ what: 'Connects your Shopify shop', site: 'harbour.myshopify.com', keys: 'SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET', id });
-const SEND = (id) => ({ what: 'Puts the blue mug at £9', site: 'harbour.myshopify.com', does: 'Changes something on harbour.myshopify.com.', address: 'PUT https://harbour.myshopify.com/x', sends: '{"price": 9}', id });
+const SEND = (id) => ({ what: 'Puts the blue mug at £9', site: 'harbour.myshopify.com', does: 'Changes something on harbour.myshopify.com.', address: 'PUT https://harbour.myshopify.com/x', sends: '{"price": 9}', uses: 'no saved login', id });
 const press = (h) => Object.fromEntries([...h.matchAll(/name="(hash|seen)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]));
 const cards = (h) => /<section class="cc ga-tap">[\s\S]*?<\/section>/.exec(h)?.[0] || '';
 
@@ -198,4 +198,19 @@ test('a person’s own sign-in is a connection like any other, for the people of
   assert.equal(sent.length, 1);
   assert.equal(listConnections(db, mainAgent(db).id).find((x) => x.name === 'microsoft-signin').used_by, 'teams');
   assert.ok(read((await may({ session: 's2', out: true })).pass).keys.includes('MICROSOFT_SIGNIN'));
+});
+
+test('people who lost a login since it was asked can’t have a yes use it', async (t) => {
+  const { db, sent, may, login, task, row, tool } = await start(t);
+  const ref = await task(1);
+  talk(db, ref, 's3');
+  await may({ session: 's3', out: true });
+  await tool(1, ref, 'action_request', { system: 'Commands', action: 'send', details: { ...SEND(`t${row(ref).id}-u`), uses: 'SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET' } });
+  const nina = await login('owner');
+  await nina.step();
+  const c = cards((await nina.get(`/t/${ref}`)).t);
+  const r = await nina.post(/action="(\/approve\/\d+)"/.exec(c)[1], { ...press(c), answer: 'yes', back: '1' }, { json: false });
+  assert.equal(sent.length, 0, 'others read this task and the login is for owners only');
+  assert.match(db.prepare('SELECT outcome FROM gated_requests').get().outcome, /can’t use that login any more/);
+  assert.ok(r.s >= 300);
 });

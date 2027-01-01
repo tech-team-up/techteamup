@@ -26,7 +26,7 @@ export function outGates(env) {
 }
 export const ACTIONS = {
   connect: { kind: 'connect', label: 'Connect it', method: 'POST', path: '/connect', fields: { what: 'text', site: 'text', keys: 'text', id: 'text' } },
-  send: { kind: 'web', label: 'Yes, do this', method: 'POST', path: '/send', fields: { what: 'text', does: 'text', site: 'text', address: 'text', sends: 'text', id: 'text' } },
+  send: { kind: 'web', label: 'Yes, do this', method: 'POST', path: '/send', fields: { what: 'text', does: 'text', site: 'text', address: 'text', sends: 'text', uses: 'text', id: 'text' } },
 };
 
 // SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET are one connection: shopify-key.
@@ -51,6 +51,14 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
   }
   // What waits is asked for on its own task and no other.
   const refuses = (task, a) => (a.system === OUT && a.action && !String(a.details?.id || '').startsWith(`t${task.id}-`) ? 'That isn’t waiting for this task. Run the command again and use the details it gives. Nothing was asked.' : null);
+  // A yes uses a login for the people on the task now, not for those who were on it when it was asked.
+  function still(taskId, d) {
+    if (!String(d.system).startsWith(OUT) || d.action !== 'send') return null;
+    const t = db.prepare('SELECT session_id FROM tasks WHERE id = ?').get(taskId);
+    const a = byKey(String(d.system).split(' ')[1] || 'main');
+    const used = [...new Set((String(d.details?.uses || '').match(/\b[A-Z][A-Z0-9_]+\b/g) || []).map(connectionOf))];
+    return used.every((n) => a && mayUse(db, a, t?.session_id, n).ok) ? null : 'The people on this task can’t use that login any more, so nothing was sent.';
+  }
   const names = (r) => String(r.details?.keys || '').split(',').map((x) => x.trim().split(' ')[0]).filter(Boolean);
   // Who a yes lets ask about it: everybody who works where the task is. Named on the card before anybody says it.
   function gains(task, agentKey = 'main') {
@@ -67,5 +75,5 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
       if (gains(task, agentKey).length) setConnection(db, a.id, n, { used_by: 'teams', teams: [...new Set([...(c?.teams || []), task.brand_id])] }, r.answeredBy);
     }
   }
-  return { has: (agent) => !!of(agent), pass, refuses, gains, connected, gates };
+  return { has: (agent) => !!of(agent), pass, refuses, still, gains, connected, gates };
 }
