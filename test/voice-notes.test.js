@@ -26,7 +26,7 @@ async function fakeService(t, answer) {
       setTimeout(() => {
         res.writeHead(code, { 'content-type': 'application/json' });
         res.end(JSON.stringify(body));
-      }, delay);
+      }, delay).unref(); // a slow answer never holds the test open
     });
   });
   await new Promise((r) => s.listen(0, '127.0.0.1', r));
@@ -91,6 +91,46 @@ test('a note the service cannot read says so; a service that is down is tried ag
   assert.equal(row.transcript_status, 'failed');
   assert.equal(row.transcript_error, 'the speech service is not running');
 });
+
+for (const when of ['its length is written in', 'a try', 'between tries']) {
+  test(`a note removed (${when}) ends quietly at once, and the next one starts`, async (t) => {
+    const ctx = setup();
+    t.after(() => ctx.tasks.stop());
+    const svc = await fakeService(t, (n) => (n > 1 || when.startsWith('its') ? [200, { text: 'The next one' }] : when === 'a try' ? [200, { text: 'Removed' }, 60_000] : [503, { error: 'busy' }]));
+    const logged = [];
+    const log = { log: (m) => logged.push(m), error: (m) => logged.push(`ERROR ${m}`) };
+    let inPrepare;
+    const reached = new Promise((r) => (inPrepare = r));
+    let go;
+    const held = new Promise((r) => (go = r));
+    // Like tidy(): it ends by writing the recording again.
+    const prepare = async (f) => {
+      if (!when.startsWith('its') || ctx.first !== undefined) return null;
+      ctx.first = f.id;
+      inPrepare();
+      await held;
+      fs.writeFileSync(f.path, audio);
+      return 2;
+    };
+    const transcriber = createTranscriber({ db: ctx.db, url: svc.url, token: 'tok', log, prepare, retryMs: 60_000 });
+    const files = createFiles({ db: ctx.db, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-v-')), transcriber, log });
+    const first = await save(files);
+    const file = files.row(first.id).path;
+    const next = await save(files);
+    if (when.startsWith('its')) await reached;
+    else if (when === 'a try') await until(() => svc.seen.length);
+    else await until(() => logged.some((m) => /trying again/.test(m)));
+    const at = Date.now();
+    assert.ok(files.discard(first.id));
+    await until(() => !fs.existsSync(file));
+    go();
+    await until(() => files.row(next.id).transcript_status === 'done', 15_000);
+    assert.ok(Date.now() - at < 15_000, when);
+    assert.equal(files.row(next.id).transcript, 'The next one');
+    assert.deepEqual(logged.filter((m) => m.startsWith('ERROR') || (m.includes(first.id) && !/busy; trying again/.test(m))), [], when);
+    assert.equal(fs.existsSync(file), false, `the recording stays deleted (${when})`);
+  });
+}
 
 test('without a speech service a voice note is kept and sent as audio, and the assistant is told it was not typed up', async (t) => {
   const ctx = setup();
