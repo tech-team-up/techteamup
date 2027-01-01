@@ -184,6 +184,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
   // The agent's own browser, whenever it was connected.
   const sites = () => { if (!K.kindNamed(db, K.SITES) && db.prepare("SELECT 1 FROM agent_connections WHERE name IN ('web-browser', 'web-held')").get()) K.addKind(db, { name: K.SITES, about: 'Anything on a website the agent’s own browser is signed in to, whoever signed it in' }); };
 
+  const first = () => db.prepare('SELECT owner_user_id AS id FROM accounts WHERE id = 1').get()?.id ?? null;
   const api = {
     ...K, sorts, steer, spent, filing, on, news,
     // Sorted before it is attached. Until then, and when it can't be read, it opens for owners and whoever sent it.
@@ -430,7 +431,15 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     const make = tasks.create;
     tasks.create = async (a) => {
       const by = a?.by?.id;
-      if (!on() || by == null || a.ask) return make(a);
+      if (!on() || a?.ask || a?.test) return make(a);
+      // Made by a routine, with nobody's words in it: kept whole, and closed to whoever may not have what it holds.
+      if (by == null) {
+        const team = db.prepare('SELECT id FROM brands WHERE name = ? OR key = ?').get(a.brand, a.brand)?.id;
+        const r = await sorts.takeIn({ text: [a.title, a.brief].filter(Boolean).join('\n'), userId: first(), readers: K.readersIn(db, team), teamId: team });
+        const out = await make({ ...a, about: [...(a.about || []), ...r.asked, ...r.held.map((h) => ({ kind: h.kind, details: [].concat(h.details || []) }))] });
+        K.factsOfTask(db, r.facts, getTask(db, out.ref)?.id);
+        return out;
+      }
       const team = db.prepare('SELECT id FROM brands WHERE name = ? OR key = ?').get(a.brand, a.brand)?.id;
       const readers = K.readersIn(db, team);
       const r = await api.incoming({ text: a.brief && a.brief !== a.title ? `${a.title}\n${a.brief}` : a.title, userId: by, readers, teamId: team, own: !!a.isPrivate });

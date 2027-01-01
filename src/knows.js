@@ -443,7 +443,8 @@ export function setOpen(db, by, open, close) {
   return done;
 }
 // Whether nobody but its lead has written on a task or been asked to follow it.
-export const onlyLead = (db, taskId, uid) => !db.prepare('SELECT 1 FROM task_messages WHERE task_id = ? AND user_id IS NOT NULL AND user_id != ?').get(taskId, uid) && !db.prepare('SELECT 1 FROM task_watchers WHERE task_id = ? AND user_id != ?').get(taskId, uid);
+// Work from before it was switched on was everybody's already, so it never closes to them: answers there are cut instead.
+export const onlyLead = (db, taskId, uid) => Number(db.prepare('SELECT created_at FROM tasks WHERE id = ?').get(taskId)?.created_at || 0) >= sinceOf(db) && !db.prepare('SELECT 1 FROM task_messages WHERE task_id = ? AND user_id IS NOT NULL AND user_id != ?').get(taskId, uid) && !db.prepare('SELECT 1 FROM task_watchers WHERE task_id = ? AND user_id != ?').get(taskId, uid);
 export const readHref = (db, uid, href) => db.prepare('DELETE FROM info_told WHERE user_id = ? AND href = ?').run(uid, href);
 // A file with something in it that is never kept (health details, unless an owner says so): no assistant opens it.
 // Files of theirs (an owner: anybody's) no assistant opens, for the page where they can be removed.

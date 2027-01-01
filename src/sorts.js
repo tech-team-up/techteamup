@@ -102,7 +102,7 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
       // sorting couldn't take them out of aren't kept at all, and their writer is told.
       const bare = !sick ? text : d.bare != null && d.bare !== text ? d.bare : '';
       const shared = sick && d.clean === text ? '' : (d.clean ?? '');
-      return { bare, words: !cut ? bare : stuck && !stays.length ? '' : shared, kept: cut && (d.clean !== text || !stays.length) ? kept : 0, health: sick, more, asked, stays, facts: ids.filter(Boolean), stuck: stuck && !stays.length };
+      return { bare, words: !cut ? bare : stuck && !stays.length ? '' : shared, kept: cut && (d.clean !== text || !stays.length) ? kept : 0, health: sick, more, asked, stays, held, facts: ids.filter(Boolean), stuck: stuck && !stays.length };
     },
     // What a file holds, read to its end in parts. fileId: who may open it follows. Without one nothing is kept.
     async readDoc({ parts, from, taskId = null, fileId = null, ownId = null, teamId = null, apart = false, saidId = null }) {
