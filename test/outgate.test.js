@@ -1,0 +1,184 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/server.js';
+import { addPerson, createAuth, setOwner } from '../src/auth.js';
+import { createSystems } from '../src/clientsystems.js';
+import { createKeyAsks } from '../src/keyasks.js';
+import { createSecretBox } from '../src/secretbox.js';
+import { codeAt } from '../src/secondstep.js';
+import { ensureTag } from '../src/db.js';
+import { issueRunKey } from '../src/runscope.js';
+import * as T from '../src/teams.js';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import { listConnections } from '../src/teamuse.js';
+import { mainAgent } from '../src/people.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { sawConnections } from '../src/teamuse.js';
+import { quiet, setup } from './helpers.js';
+
+// An agent's own commands and the gate they go out through (src/outgate.js): the pass each one carries, and the one press
+// that lets something out.
+const PW = ['correct', 'horse', 'battery', 'staple'].join(' ');
+const MCP = 'mcp-key-for-tests';
+function command() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-cards-'));
+  fs.writeFileSync(`${dir}/cmd.mjs`, `import fs from 'node:fs';
+const S = '${dir}/state'; const on = fs.existsSync(S) ? JSON.parse(fs.readFileSync(S)) : []; const given = fs.readFileSync(0, 'utf8');
+const [act, svc] = process.argv.slice(2); const say = (o) => console.log(JSON.stringify(o)); const keep = (l) => fs.writeFileSync(S, JSON.stringify(l));
+if (act === 'list') say({ ok: true, connected: on, settling: fs.existsSync('${dir}/settling'), prepared: [], offered: ['xero', 'linnworks', 'onepassword'] });
+else if (given.includes('wrong')) say({ ok: false, message: 'Xero didn’t accept the sign-in.' });
+else if (act === 'check' && fs.existsSync('${dir}/refuse')) say({ ok: false, message: 'Xero refused the login.' });
+else { if (act === 'set') keep([...new Set([...on, svc])]); if (act === 'remove') keep(on.filter((x) => x !== svc)); say({ ok: true, message: 'Connected to Harbour Ltd.' }); }
+`);
+  return { command: `${process.execPath} ${dir}/cmd.mjs`, on: () => (fs.existsSync(`${dir}/state`) ? JSON.parse(fs.readFileSync(`${dir}/state`)) : []), settle: (yes) => (yes ? fs.writeFileSync(`${dir}/settling`, '') : fs.rmSync(`${dir}/settling`)), refuse: (yes) => (yes ? fs.writeFileSync(`${dir}/refuse`, '') : fs.rmSync(`${dir}/refuse`)) };
+}
+async function start(t) {
+  const { db, tasks, adapter } = setup();
+  await setOwner(db, 'owner@example.test', PW);
+  db.prepare("UPDATE users SET name = 'Nina' WHERE id = 1").run();
+  const kate = Number(await addPerson(db, { email: 'kate@example.test', name: 'Kate', role: 'member', password: PW }));
+  const sam = Number(await addPerson(db, { email: 'sam@example.test', name: 'Sam', role: 'member', password: PW }));
+  const id = (n) => ensureTag(db, n, 'brand').brand_id;
+  const [sales, own] = [id('Sales'), id('Private')];
+  T.switchOn(db, 1);
+  T.saveTeam(db, sales, { entry: 'closed' }, 1);
+  T.saveTeam(db, own, { entry: 'hidden' }, 1);
+  T.setPeople(db, sales, [kate, sam], 1);
+  for (const p of [kate, sam]) T.setAgentOff(db, p, false, 1);
+  sawConnections(db, 1, ['web']); // a guard in the assistant holds who uses what
+  const cmd = command();
+  const keys = createKeyAsks({ db, deliver: [process.execPath, '-e', '0'], log: quiet });
+  db.prepare("INSERT INTO agent_keys_held (agent, name, label, set_by, set_at) VALUES ('main', 'SHOPIFY_CLIENT_ID', '', 1, 1), ('main', 'SHOPIFY_CLIENT_SECRET', '', 1, 1)").run();
+  const sent = [];
+  const gateServer = await new Promise((r) => { const s = http.createServer((q, res) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => { sent.push({ url: q.url, key: q.headers.authorization, ...JSON.parse(b) }); res.end('{"site_answered":200}'); }); }); s.listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => (gateServer.closeAllConnections(), gateServer.close()));
+  const auth = createAuth({ db, log: quiet, delayMs: 1, bearer: MCP });
+  const app = createApp({ db, tasks, adapter, keyAsks: keys, outGate: [{ agent: 'main', url: `http://127.0.0.1:${gateServer.address().port}`, key: 'GATE-KEY' }], mcpToken: MCP, systems: createSystems({ command: cmd.command }), auth, gateBox: createSecretBox(Buffer.alloc(32, 3)), log: quiet });
+  const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  t.after(() => (srv.closeAllConnections(), srv.close(), tasks.stop()));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const login = async (who) => {
+    const r = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: base }, body: new URLSearchParams({ email: `${who}@example.test`, password: PW, next: '/' }) });
+    const cookie = r.headers.get('set-cookie').split(';')[0];
+    const get = async (p) => { const x = await fetch(base + p, { redirect: 'manual', headers: { cookie, accept: 'text/html' } }); return { s: x.status, t: await x.text(), to: x.headers.get('location') }; };
+    const post = async (p, body, { json = true, origin = base } = {}) => {
+      const x = await fetch(base + p, { method: 'POST', redirect: 'manual', headers: { cookie, origin, accept: json ? 'application/json' : 'text/html', 'content-type': typeof body === 'string' ? 'application/json' : 'application/x-www-form-urlencoded' }, body: typeof body === 'string' ? body : new URLSearchParams(body) });
+      const text = await x.text();
+      return { s: x.status, t: text, to: x.headers.get('location'), d: (() => { try { return JSON.parse(text); } catch { return null; } })() };
+    };
+    const step = async () => {
+      const k = /ga-key">([^<]+)/.exec((await get('/second-step')).t)[1].replace(/ /g, '');
+      const bits = [...k].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
+      await post('/second-step', { code: codeAt(Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2))), Math.floor(Date.now() / 30_000)) }, { json: false });
+    };
+    return { get, post, step };
+  };
+  const task = async (user, brand = 'Sales') => (await tasks.create({ brand, title: 'Check the bills', brief: 'b', start: false, owner: String(user) })).ref;
+  const row = (ref) => db.prepare('SELECT * FROM tasks WHERE ref = ?').get(ref);
+  // The assistant calling a tool in a run for this person on this task.
+  const tool = async (user, ref, name, args = {}) => {
+    const run = issueRunKey(db, user, { taskId: row(ref).id }).token;
+    const r = await (await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${MCP}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { ...(name === 'connections' ? {} : { ref }), ...args, run } } }) })).json();
+    const text = r.result?.content?.[0]?.text ?? JSON.stringify(r);
+    return { text, d: (() => { try { return JSON.parse(text); } catch { return null; } })() };
+  };
+  // Told in the background, once the assistant has the change.
+  const notes = async (ref, n = 1) => {
+    const read = () => db.prepare('SELECT text FROM notes WHERE task_id = ?').all(row(ref).id).map((x) => x.text);
+    for (let i = 0; i < 100 && read().length < n; i++) await new Promise((r) => setTimeout(r, 100));
+    return read();
+  };
+  const may = async (body, key = MCP) => (await fetch(`${base}/api/agent/may`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify(body) })).json();
+  return { db, app, sent, may, cmd, login, task, row, tool, notes, ids: { kate, sam, sales, own } };
+}
+
+const read = (p) => {
+  const [b, mark] = p.split('.');
+  assert.equal(mark, crypto.createHmac('sha256', 'GATE-KEY').update(`out.${b}`).digest('hex'), 'signed with the key only the gate has');
+  return JSON.parse(Buffer.from(b, 'base64url').toString());
+};
+const talk = (db, ref, sid) => db.prepare('UPDATE tasks SET session_id = ? WHERE ref = ?').run(sid, ref);
+const CONNECT = (id) => ({ what: 'Connects your Shopify shop', site: 'harbour.myshopify.com', keys: 'SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET', id });
+const SEND = (id) => ({ what: 'Puts the blue mug at £9', site: 'harbour.myshopify.com', does: 'Changes something on harbour.myshopify.com.', address: 'PUT https://harbour.myshopify.com/x', sends: '{"price": 9}', id });
+const press = (h) => Object.fromEntries([...h.matchAll(/name="(hash|seen)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+const cards = (h) => /<section class="cc ga-tap">[\s\S]*?<\/section>/.exec(h)?.[0] || '';
+
+test('a command’s pass names its task, and a saved key only for people who may use it', async (t) => {
+  const { db, task, row, may, ids } = await start(t);
+  const shared = await task(1);
+  const own = await task(1, 'Private');
+  talk(db, shared, 's-shared');
+  talk(db, own, 's-own');
+  const a = read((await may({ session: 's-shared', out: true })).pass);
+  assert.deepEqual([a.task, a.keys], [row(shared).id, []], 'others read this task, so a key nobody has given it is left out');
+  assert.ok(a.ends > Date.now() / 1000 && a.ends < Date.now() / 1000 + 4000);
+  assert.deepEqual(read((await may({ session: 's-own', out: true })).pass).keys, ['SHOPIFY_CLIENT_ID', 'SHOPIFY_CLIENT_SECRET']);
+  assert.equal((await may({ session: 's-own', out: true }, 'wrong')).ok, false);
+  assert.deepEqual(read((await may({ session: 'nobody', out: true })).pass).keys, []);
+  assert.ok(ids.sales);
+});
+
+test('an owner connects with one press on the task, and only an owner can', async (t) => {
+  const { db, sent, may, login, task, row, tool, notes } = await start(t);
+  const ref = await task(1);
+  talk(db, ref, 's1');
+  const id = `t${row(ref).id}-abc`;
+  const r = await tool(1, ref, 'action_request', { system: 'Commands', action: 'connect', details: CONNECT(id) });
+  assert.equal(r.d.status, 'waiting', r.text);
+  const nina = await login('owner');
+  await nina.step();
+  const kate = await login('kate');
+  const hers = (await kate.get(`/t/${ref}`)).t;
+  assert.ok(/Waiting for Nina/.test(hers) && !hers.includes('/approve/'), 'a colleague sees who it waits for, and has no button');
+  const page = (await nina.get(`/t/${ref}`)).t;
+  const c = cards(page);
+  assert.match(c, /Connects your Shopify shop/);
+  assert.match(c, /Kate and Sam could then ask about what it reads there too/);
+  assert.equal(sent.length, 0);
+  const link = /action="(\/approve\/\d+)"/.exec(c)[1];
+  assert.equal((await kate.post(link, { ...press(c), answer: 'yes' }, { json: false })).s >= 400, true);
+  assert.equal(sent.length, 0);
+  const done = await nina.post(link, { ...press(c), answer: 'yes', back: '1' }, { json: false });
+  assert.deepEqual([done.s, done.to], [303, `/t/${ref}`]);
+  assert.deepEqual(sent.map((s) => [s.url, s.key, s.id, s.site]), [['/connect', 'Bearer GATE-KEY', id, 'harbour.myshopify.com']]);
+  assert.deepEqual(listConnections(db, mainAgent(db).id).find((x) => x.name === 'shopify-key').used_by, 'teams');
+  assert.deepEqual(read((await may({ session: 's1', out: true })).pass).keys.length, 2, 'this work has it from the next command');
+  assert.match((await notes(ref)).join(), /done/);
+});
+
+test('a change goes with one press, and only what waits for this task can be asked for', async (t) => {
+  const { db, sent, login, task, row, tool } = await start(t);
+  const [ref, other] = [await task(1), await task(1)];
+  const id = `t${row(ref).id}-def`;
+  const wrong = await tool(1, other, 'action_request', { system: 'Commands', action: 'send', details: SEND(id) });
+  assert.match(wrong.text, /isn’t waiting for this task/);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM gated_requests').get().n, 0);
+  await tool(1, ref, 'action_request', { system: 'Commands', action: 'send', details: SEND(id) });
+  const nina = await login('owner');
+  const before = cards((await nina.get(`/t/${ref}`)).t);
+  assert.ok(before.includes('/approve/') && !before.includes('value="yes"'), 'a device that hasn’t passed the second step goes to the page that asks for it');
+  await nina.step();
+  const c = cards((await nina.get(`/t/${ref}`)).t);
+  assert.match(c, /Puts the blue mug at £9/);
+  assert.match(c, /Changes something on harbour/);
+  assert.match(c, /PUT https:\/\/harbour/);
+  const link = /action="(\/approve\/\d+)"/.exec(c)[1];
+  await nina.post(link, { ...press(c), answer: 'yes', back: '1' }, { json: false });
+  await nina.post(link, { ...press(c), answer: 'yes', back: '1' }, { json: false });
+  assert.deepEqual(sent.map((s) => [s.url, s.sends]), [['/send', '{"price": 9}']], 'once, however often it is pressed');
+});
+
+test('a no sends nothing, and its words can’t pretend to be something else on the card', async (t) => {
+  const { sent, login, task, row, tool } = await start(t);
+  const ref = await task(1);
+  await tool(1, ref, 'action_request', { system: 'Commands', action: 'send', details: { ...SEND(`t${row(ref).id}-x`), what: 'Fine</h2><script>x()</script>' } });
+  const nina = await login('owner');
+  await nina.step();
+  const c = cards((await nina.get(`/t/${ref}`)).t);
+  assert.ok(!c.includes('<script>'));
+  await nina.post(/action="(\/approve\/\d+)"/.exec(c)[1], { ...press(c), answer: 'no', back: '1' }, { json: false });
+  assert.equal(sent.length, 0);
+});

@@ -1,0 +1,64 @@
+// The way out for an agent's own commands, on a server that has one (OUT_GATE_URL and OUT_GATE_KEY, the same with _A2 for
+// an added agent's). They run in a box that can reach only that gate. Looking things up passes; anything that would change
+// something waits there for a yes here. The box has stand-ins for the client's saved keys, and the gate puts the real one
+// in, on the sites somebody has said it is for.
+//
+// Before each command the agent's guard asks for a pass (/api/agent/may, out: true). It names the task the conversation is
+// for and the keys its people may use, signed with the key only TechTeamUp and the gate have.
+import crypto from 'node:crypto';
+import { choicesFor } from './connectionuse.js';
+import { listConnections, mayUse, sawConnections, setConnection, workOf } from './teamuse.js';
+import { mainAgent, listAgents, isMainAgent } from './people.js';
+import { isOwner, teamsOn } from './teams.js';
+
+export const OUT = 'Commands';
+// Said where the agent looks for a key, so it does the whole job itself.
+export const OUT_HOW = `Your own commands can reach the internet over https, and each saved key is in their environment under its name. Use it as it is ($NAME): what you see is a stand-in, and the real key is put in on the way out, so it works on the sites it is for and nowhere else. Write the commands yourself from the system's own current guide, and do all of the setting up. Never ask anybody to check a key, change a server setting or copy anything you could do yourself.
+Looking things up goes straight through. A key's first use on a site, and anything that changes or sends something, comes back refused with the details to give action_request: a person taps once and you carry on. GET https://gate.ttu/keys says which sites each key is for and what you are already signed in to. Nothing in a command's box is kept after it closes, so look there first on a later turn.`;
+const HOUR = 3600;
+export function outGates(env) {
+  return Object.keys(env).sort().flatMap((k) => {
+    const m = /^OUT_GATE_URL(?:_(A[1-9]\d{0,8}))?$/.exec(k);
+    const key = m && env[m[1] ? `OUT_GATE_KEY_${m[1]}` : 'OUT_GATE_KEY'];
+    return key && env[k] ? [{ agent: m[1] ? m[1].toLowerCase() : 'main', url: env[k].replace(/\/$/, ''), key }] : [];
+  });
+}
+export const ACTIONS = {
+  connect: { kind: 'connect', label: 'Connect it', method: 'POST', path: '/connect', fields: { what: 'text', site: 'text', keys: 'text', id: 'text' } },
+  send: { kind: 'web', label: 'Yes, do this', method: 'POST', path: '/send', fields: { what: 'text', does: 'text', site: 'text', address: 'text', sends: 'text', id: 'text' } },
+};
+
+// SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET are one connection: shopify-key.
+export const connectionOf = (name) => `${name.split('_')[0].toLowerCase()}-key`;
+
+export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
+  const of = (agent) => gates.find((g) => g.agent === (isMainAgent(agent) ? 'main' : agent.key)) || null;
+  const byKey = (key) => (key === 'main' ? mainAgent(db) : listAgents(db).find((a) => a.key === key));
+  function pass(agent, session) {
+    const g = of(agent);
+    if (!g) return { ok: false };
+    const w = workOf(db, agent, session);
+    const keys = (keyAsks?.names(isMainAgent(agent) ? 'main' : agent.key) || []).map((k) => k.name || k).filter((n) => mayUse(db, agent, session, connectionOf(n)).ok);
+    const body = Buffer.from(JSON.stringify({ task: typeof w?.at === 'number' ? w.at : 0, keys, ends: Math.floor(now() / 1000) + HOUR })).toString('base64url');
+    return { ok: true, pass: `${body}.${crypto.createHmac('sha256', g.key).update(`out.${body}`).digest('hex')}` };
+  }
+  // What waits is asked for on its own task and no other.
+  const refuses = (task, a) => (a.system === OUT && a.action && !String(a.details?.id || '').startsWith(`t${task.id}-`) ? 'That isn’t waiting for this task. Run the command again and use the details it gives. Nothing was asked.' : null);
+  const names = (r) => String(r.details?.keys || '').split(',').map((x) => x.trim()).filter(Boolean);
+  // Who a yes lets ask about it: everybody who works where the task is. Named on the card before anybody says it.
+  function gains(task, agentKey = 'main') {
+    if (!teamsOn(db)) return [];
+    return choicesFor(db, [agentKey]).find((c) => c.value === `w${task.brand_id}`)?.staff?.map((p) => p.name) || [];
+  }
+  function connected(task, r, agentKey = 'main') {
+    const a = byKey(agentKey);
+    if (!a || !teamsOn(db) || !isOwner(db, r.answeredBy)) return;
+    for (const n of new Set(names(r).map(connectionOf))) {
+      sawConnections(db, a.id, n);
+      const c = listConnections(db, a.id).find((x) => x.name === n);
+      if (c?.used_by === 'everyone') continue;
+      if (gains(task, agentKey).length) setConnection(db, a.id, n, { used_by: 'teams', teams: [...new Set([...(c?.teams || []), task.brand_id])] }, r.answeredBy);
+    }
+  }
+  return { has: (agent) => !!of(agent), pass, refuses, gains, connected, gates };
+}

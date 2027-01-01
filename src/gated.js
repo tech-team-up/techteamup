@@ -22,6 +22,8 @@ export const KINDS = {
   // A form, payment or sign-in the agent's own browser was stopped from sending. What it is can't be known
   // from the outside, so it never goes ahead under a written permission.
   web: 'Sending on a website',
+  // A saved key, used on a site for the first time. It widens who can see what, so only an owner says yes.
+  connect: 'Connections',
 };
 
 export const GATED_SCHEMA = `
@@ -174,7 +176,7 @@ export function checkActions(actions) {
 }
 
 // What no written permission ever covers.
-export const ALWAYS_ASK = ['web', 'payment'];
+export const ALWAYS_ASK = ['web', 'payment', 'connect'];
 
 // The record's copy in a file of its own, one line each, in order. Each call writes whatever the file
 // doesn't hold yet, so a line that couldn't be written (a full disk, a stop part way) goes in with the
@@ -229,7 +231,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   function keepAbout(r, a) {
     const { details } = JSON.parse(r.detail);
     // A page's own words change each time; the site is what it is about.
-    const f = r.kind === 'web' ? ['site'] : a?.about || Object.keys(details).filter((k) => typeof details[k] === 'string' && !CURRENCY.test(k));
+    const f = ['web', 'connect'].includes(r.kind) ? ['site'] : a?.about || Object.keys(details).filter((k) => typeof details[k] === 'string' && !CURRENCY.test(k));
     for (const k of f) if (details[k] != null) db.prepare('INSERT OR IGNORE INTO gated_about VALUES (?, ?)').run(r.id, plainName(details[k]));
   }
   if (older) db.transaction(() => db.prepare('SELECT * FROM gated_requests').all().forEach((r) => keepAbout(r, actionOf(r))))();
@@ -401,7 +403,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   }
   function setApprover(user, session, userId, kind, maxPence) {
     owner(user, session);
-    if (!KINDS[kind]) throw refuse('No such kind of action.', 400);
+    if (!KINDS[kind] || kind === 'connect') throw refuse('No such kind of action.', 400);
     if (maxPence === false) db.prepare('DELETE FROM gated_approvers WHERE user_id = ? AND kind = ?').run(userId, kind);
     else {
       if (maxPence != null && !(Number.isSafeInteger(maxPence) && maxPence >= 0)) throw refuse('That limit is not an amount.', 400);
@@ -413,6 +415,7 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
   function whyNot(user, r) {
     if (!user) return 'Sign in to approve this.';
     if (isOwner(user)) return null;
+    if (r.kind === 'connect') return 'An owner can connect this. They’ve been asked.';
     const rule = db.prepare('SELECT * FROM gated_approvers WHERE user_id = ? AND kind = ?').get(user.id, r.kind);
     if (!rule) return `You can't approve ${KINDS[r.kind].toLowerCase()}. An owner can.`;
     if (rule.max_pence != null && r.pence == null) return 'This has no amount to check against your limit. An owner can approve it.';

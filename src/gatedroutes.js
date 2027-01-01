@@ -61,8 +61,8 @@ export function approvalPage({ r, login = null, others = null, read = true, now 
   const val = (k, v) => (r.pence != null && k === r.amountField ? money(r.pence) : r.fields?.[k] === 'money' && !r.cost ? money(v * 100) : seen(v));
   // In the order its set-up lists them.
   const order = (k) => Object.keys(r.fields || {}).indexOf(k);
-  const web = r.kind === 'web';
-  const names = web ? { sends: 'What the page sends', address: 'Goes to', id: 'Reference' } : {};
+  const web = r.kind === 'web' || r.kind === 'connect';
+  const names = web ? { what: 'What it does, in the assistant’s words', does: 'What TechTeamUp can tell', sends: r.system === 'Commands' ? 'What is sent' : 'What the page sends', address: 'Goes to', id: 'Reference' } : {};
   const rows = (login ? `<div class="ga-row"><dt>Login used</dt><dd>${esc(login)}</dd></div>` : '') + Object.entries(r.details).sort((x, y) => order(x[0]) - order(y[0])).map(([k, v]) => `<div class="ga-row"><dt>${esc(names[k] || nice(k))}</dt><dd>${val(k, v)}</dd></div>`).join('');
   const again = r.doneBefore && r.status === 'waiting' ? `<p class="set-msg set-err" role="alert">The same thing already went ahead on ${esc(when(r.doneBefore))}. Check this isn’t a repeat.</p>` : '';
   const odd = Object.keys(r.details).filter((k) => hasHidden(r.details[k])).map((k) => names[k] || nice(k));
@@ -100,7 +100,10 @@ export function secondStepPage({ setup = null, spares = null, blocked = false, o
   return `<div class="widepage set-form"><section class="set-card"><h1 class="headline">Second sign-in step</h1>${errLine(error)}${body}</section></div>`;
 }
 
-const rowOf = (r) => `<div class="grant-row"><span class="grant-text"><span class="gseg">${esc(r.label)}${amountOf(r) ? ` · ${esc(amountOf(r))}` : ''}</span></span><a class="btn primary" href="/approve/${r.id}">Check and approve</a></div>`;
+// One of the agent's own commands (outgate.js), answered where it is read: what it does in the agent's words, then exactly
+// what goes out. The page itself is for a device that hasn't had the second step, and for anybody who wants it.
+const tapCard = (r) => `<section class="cc ga-tap"><header><h2>${esc(r.details.what)}</h2></header>${r.action === 'connect' ? `<p>It would use the details you’ve saved, on ${esc(r.details.site)} only. Anything it wants to change there still comes to you.</p>${r.gains?.length ? `<p>${esc(listed(r.gains))} could then ask about what it reads there too.</p>` : ''}` : `<p>${seen(r.details.does)}</p><details class="ga-more"><summary>Exactly what is sent to ${esc(r.details.site)}</summary><p class="set-note">${seen(r.details.address)}</p><pre class="ga-sent">${seen(r.details.sends)}</pre></details>`}${r.tap ? `<form class="ga-answer" method="post" action="/approve/${r.id}"><input type="hidden" name="hash" value="${esc(r.hash)}"><input type="hidden" name="seen" value="${esc(r.seen)}"><input type="hidden" name="back" value="1"><div class="set-acts"><button class="btn primary" name="answer" value="yes">${esc(r.label)}</button><button class="btn secondary" name="answer" value="no">Don’t do it</button></div></form>` : `<div class="set-acts"><a class="btn primary" href="/approve/${r.id}">Check and approve</a></div>`}</section>`;
+const rowOf = (r) => r.tap !== undefined ? tapCard(r) : `<div class="grant-row"><span class="grant-text"><span class="gseg">${esc(r.label)}${amountOf(r) ? ` · ${esc(amountOf(r))}` : ''}</span></span><a class="btn primary" href="/approve/${r.id}">Check and approve</a></div>`;
 // On the task: what waits for a person's yes.
 export const waitingRows = (list) => (list || []).map(rowOf).join('');
 export const skillRows = (list) => (list || []).map((d) => `<div class="grant-row"><span class="grant-text"><span class="gseg">Check the skill “${esc(d.name)}”</span></span><a class="btn primary" href="/skill-check/${d.id}">Check it</a></div>`).join('');
@@ -129,7 +132,7 @@ const moved = (w) => (w.now.gone || w.was.gone ? (w.now.gone ? 'no longer there'
 export function settingsPage({ passed, on, browser = '', systems = [], people = [], approvers = [], permits = [], choices = [], log = [], broken = null, when = String }) {
   if (!passed) return `<section class="set-card"><h2 class="sec-h">Approvals</h2><p>${on ? 'Confirm it’s you on this device to see and change these.' : 'Set up your second sign-in step first. It takes a minute.'}</p><div class="set-acts"><a class="btn primary" href="/second-step?next=/admin/approvals">${on ? 'Confirm it’s me' : 'Set it up'}</a></div></section>`;
   const nameOf = (id) => people.find((p) => p.id === id)?.name || 'Someone';
-  const kindOpts = Object.entries(KINDS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+  const kindOpts = Object.entries(KINDS).filter(([k]) => k !== 'connect').map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
   const sys = systems.filter((s) => !s.builtIn).map((s) => `<li class="key-row"><span><b>${esc(s.name)}</b><span class="set-note">${esc(Object.values(s.actions).map((a) => a.label).join(', '))}</span></span><form method="post" action="/admin/approvals/system-off" data-confirm="Remove ${esc(s.name)} and its key?"><input type="hidden" name="name" value="${esc(s.name)}"><button class="btn secondary">Remove</button></form></li>`).join('');
   const who = approvers.map((a) => `<li class="key-row"><span><b>${esc(nameOf(a.user_id))}</b><span class="set-note">${esc(KINDS[a.kind])}, ${a.max_pence == null ? 'any amount' : `up to ${money(a.max_pence)} each`}</span></span><form method="post" action="/admin/approvals/approver"><input type="hidden" name="person" value="${a.user_id}"><input type="hidden" name="kind" value="${a.kind}"><input type="hidden" name="remove" value="1"><button class="btn secondary">Remove</button></form></li>`).join('');
   const staff = people.filter((p) => !p.owner);
@@ -242,7 +245,7 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
       heldYes?.drop(about(f.r.id)); // a no, or a yes given without the wait, settles it instead
       const r = req.body.answer === 'yes' ? await gate.approve(go) : gate.decline(go);
       tell(f.task, r, nameOf(req.user.id));
-      res.redirect(303, `/approve/${r.id}`);
+      res.redirect(303, req.body.back === '1' && f.sees && f.task ? `/t/${f.task.ref}` : `/approve/${r.id}`);
     } catch (e) {
       await page(req, res, f, e.status ? e.message : 'Something went wrong. Check the system before trying again.', e.status || 500);
     }

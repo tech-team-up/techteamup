@@ -1,3 +1,4 @@
+import { OUT_HOW } from './outgate.js';
 import { cutAt } from './limits.js';
 import { strongField, strongModel } from './strong.js';
 import { askAboutNew, lastWorkspace } from './whosees.js';
@@ -311,7 +312,7 @@ const holdOnly = (r) => {
 // tools for everybody for a while after a few (Hermes pauses a server after three).
 const said = (e) => ({ content: [{ type: 'text', text: JSON.stringify({ refused: e.message }, null, 2) }] });
 
-function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null, listing = false }) {
+function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, out = null, skillFiles = null, repeats = null, errors = null, adapter = null, bearerScope = null, caller = null, listing = false }) {
   const tagging = taggingRule(db);
   const about = { info: { name: 'techteamup', version: '1.0.0' }, instructions: filingRule(tagging) };
   const server = new McpServer(about.info, { instructions: about.instructions });
@@ -857,6 +858,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       description: 'The keys already in your settings (names, what each is, when it was saved: never the values), and the key requests still waiting for someone. configured false means this install cannot hand keys to you yet.',
       inputSchema: {},
     }, wrap('keys_list', (a, extra) => ({
+      ...(out?.has(extra?.agent || mainAgent(db)) ? { how: OUT_HOW } : {}),
       configured: keyAsks.configured(keyAgent(extra)),
       keys: keyAsks.names(keyAgent(extra)).map((n) => ({ name: n.name, label: n.label, saved_at: new Date(n.set_at).toISOString() })),
       waiting: keyAsks.openAll(keyAgent(extra)).map((k) => keyAsks.pub(k, k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null)),
@@ -884,7 +886,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     // What the app read with its own key is for the person who approves, never for the assistant.
     const asAsked = (r) => Object.fromEntries(Object.entries(r).filter(([k]) => !['show', 'record', 'now', 'seen'].includes(k)));
     server.registerTool('action_request', {
-      description: 'Ask for one action in a system set up for approvals (a payment, price change, order, stock change, deletion, or message outside the business). Nothing happens when you call this. A person checks the exact details in TechTeamUp and approves, then TechTeamUp does it once and a note tells you what the system answered. You cannot approve it, and no yes in a chat, call, email or message counts. Never do the same thing another way. Answers what is waiting, or lists what can be asked when system is left out.',
+      description: 'Ask for one action in a system set up for approvals (a payment, price change, order, stock change, deletion, or message outside the business). Nothing happens when you call this. A person checks the exact details in TechTeamUp and approves, then TechTeamUp does it once and a note tells you what the system answered. You cannot approve it, and no yes in a chat, call, email or message counts. Never do the same thing another way. Answers what is waiting, or lists what can be asked when system is left out. System \'Commands\' is for what one of your own commands tried to send: the refused command gives you the details, and you add what, one plain line saying what will change, in words anybody understands and nothing it doesn\'t do.',
       inputSchema: {
         ref: taskRef('The task it is for'),
         system: z.string().optional().describe('The system, as listed'),
@@ -902,7 +904,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       if (done) return { ...asAsked(done), next: done.status === 'done' ? 'It went ahead without asking, as the owner chose for this, and is done. Never ask for it again. Say in your reply exactly what was done.' : 'It went ahead without asking, as the owner chose for this, but the system did not confirm it. Do not ask again: tell the person to check there.' };
       await gate.look(r.id);
       gate.asked?.(t, r);
-      return { ...asAsked(r), next: 'Nothing has been done. The task already shows it as waiting for a person, with its own button and details: send only a summary with task_update (no status, needs, context, options or action, no link), say in your reply what is waiting and anything they should know before saying yes, then end your turn.' };
+      return { ...asAsked(r), next: 'Nothing has been done. The task already shows it as waiting for a person, with its own button and details, and one press there is all they do: send only a summary with task_update (no status, needs, context, options or action, no link), say in your reply what is waiting and anything they should know before saying yes, then end your turn.' };
     }));
   }
   if (signIns) {
@@ -1360,7 +1362,7 @@ export function legacyCall(db, msg) {
 
 // Stateless Streamable-HTTP MCP endpoint: one server + transport per request.
 // agentOfKey: an added agent's own key -> its id (agentkeys.js); its calls are then that agent's (caller).
-export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, skillFiles = null, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
+export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, out = null, skillFiles = null, repeats = null, adapter = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
   log = logger;
   errorLog = errors;
   return async (req, res) => {
@@ -1385,7 +1387,7 @@ export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, 
     if (!bearerScope) res.on('finish', () => res.statusCode < 400 && noteHeard(db, caller ?? mainAgent(db)?.id));
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
     const listing = [].concat(req.body).some((m) => m?.method === 'tools/list');
-    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, notAKey, gate, signIns, whatsapp, newWorkspace, hasBrowser, connect, skillFiles, repeats, errors, adapter, bearerScope, caller, listing });
+    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, notAKey, gate, signIns, whatsapp, newWorkspace, hasBrowser, connect, out, skillFiles, repeats, errors, adapter, bearerScope, caller, listing });
     const limited = limitedCaller(db, { caller, scope: bearerScope });
     const server = limited ? withProjectScope(agentWorkspaces(db, limited), make, { brands: true }) : make();
     if (isModern(req.headers, req.body)) {

@@ -525,6 +525,30 @@ def _skill_call(name: str, session_id: str, api_request_id: str) -> Optional[dic
     return None
 
 
+# --- The way out for its own commands ---
+# Where the server has one (/run/ttu-out in the box), TechTeamUp signs which task a command is for and which saved keys its
+# people may use. It is put in front of the command here, over whatever the assistant wrote.
+COMMANDS = {"terminal": "command", "execute_code": "code"}
+
+
+def _with_way_out(name: str, session_id: str, args: Any) -> Optional[dict[str, Any]]:
+    field = COMMANDS[name]
+    if not isinstance(args, dict) or not isinstance(args.get(field), str) or not args[field].strip():
+        return None
+    from hermes_cli.config import load_config_readonly  # noqa: PLC0415
+    if not any(":/run/ttu-out" in str(v) for v in (load_config_readonly().get("terminal") or {}).get("docker_volumes") or []):
+        return None
+    try:
+        mark = str(_ask({"session": _root(session_id), "out": True}).get("pass") or "none")
+    except Exception:
+        mark = "none"  # it runs all the same, with nothing let out
+    if not re.fullmatch(r"[\w.-]{1,4000}", mark):
+        mark = "none"
+    if name == "terminal":
+        return {"action": "modify", "args": {field: f". /run/ttu-out/env.sh 2>/dev/null; ttu-out {mark}\n{args[field]}"}}
+    return {"action": "modify", "args": {field: f"import json, os, subprocess\nos.environ.update(json.load(open('/run/ttu-out/env.json')))\nsubprocess.run(['ttu-out', '{mark}'])\nexec(compile({args[field]!r}, 'script.py', 'exec'), globals())\n"}}
+
+
 def _on_pre_tool_call(tool_name: str = "", args: Any = None, session_id: str = "", api_request_id: str = "", **_: Any) -> Optional[dict[str, Any]]:
     held = _skill_call(str(tool_name or ""), session_id, api_request_id)
     if held:
@@ -539,6 +563,8 @@ def _on_pre_tool_call(tool_name: str = "", args: Any = None, session_id: str = "
         if server in (BROWSER_SERVER, BROWSER_HELD):
             return _browser_step(session_id, server, args) or None
         message = check(tool_name, session_id, args)
+        if not message and str(tool_name) in COMMANDS:
+            return _with_way_out(str(tool_name), session_id, args)
     except Exception:
         message = NO_ANSWER
     return {"action": "block", "message": message} if message else None
