@@ -368,6 +368,7 @@ export function openDb(file, { checkpoints = true } = {}) {
   addColumn('decisions', 'ended_status', 'TEXT'); // how a card that went unanswered ended (feedback.js)
   addColumn('notes', 'act', 'INTEGER NOT NULL DEFAULT 0'); // the finding needs the session to act
   addColumn('notes', 'kept_at', 'INTEGER'); // kept on a Done / Ready for review task's page, no turn
+  addColumn('notes', 'from_user', 'INTEGER'); // whose work left it (0: nobody's): the turn it starts is for them, never for whoever was last
   addColumn('notes', 'by_user', 'INTEGER'); // whose doing it is, so a turn it starts later is theirs too
   addColumn('urgent_asks', 'doing', "TEXT NOT NULL DEFAULT '{}'"); // armed requests
   // Which token raised it: a request raised with the urgent-only token is the only kind that token
@@ -381,7 +382,7 @@ export function openDb(file, { checkpoints = true } = {}) {
   // Who wrote it in the app (a person's id), so only they, the task's owner or an admin change it.
   // NULL: written by the agent, a routine or before this was kept.
   addColumn('queued', 'author_id', 'INTEGER');
-  addColumn('queued', 'edited_by', 'INTEGER'); // somebody else changed the words: they are theirs from then on
+  addColumn('queued', 'edited_by', 'INTEGER'); // whose the words are now: somebody else changed them, or another person's work left them (0: nobody's)
   // What a person pressed (Approve, Mark as done) while words on the task had not been read yet, and when:
   // told to the agent with those words (tasks.js wordsFirst), then cleared.
   addColumn('tasks', 'pressed_over', 'TEXT');

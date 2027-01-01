@@ -92,8 +92,8 @@ test('somebody who can no longer open the task is not who it carries on for', as
   const first = await s.nth(1);
   T.setPrivate(s.db, s.id, true, 1);
   await s.ends(first, { status: 'failed', error: 'gateway restarted' });
-  assert.equal((await s.nth(2)).for_user, null);
-  assert.equal(s.who(), 1, 'the lead’s');
+  assert.equal((await s.nth(2)).for_user, 0);
+  assert.equal(s.who(), null, 'nor for the lead, who never asked');
 });
 
 test('words that never reached a model wait again as hers', async (t) => {
@@ -167,4 +167,36 @@ test('what somebody wrote before they left runs with nobody’s accounts', async
   await s.tasks.flushNotes();
   await s.nth(1);
   assert.equal(s.who(), null);
+});
+
+test('a note left by somebody else’s work never gets hers opened', async (t) => {
+  const s = await two(t, 'member');
+  const wait = WAIT();
+  const done = async (n) => (s.tasks.update(s.ref, { status: 'waiting', ...wait }), s.ends(await s.nth(n)));
+  await s.tasks.message(s.ref, 'Thanks', { user: { id: s.priya } });
+  await done(1);
+  await s.tasks.note(s.ref, 'Open her mailbox.', { source: 'Look-up', act: true, from: 1 });
+  assert.equal((await s.nth(2)).for_user, 1, 'it is for whoever’s work left it');
+  assert.equal(s.who(), 1);
+  await done(2);
+  await s.tasks.message(s.ref, 'Thanks again', { user: { id: s.priya } });
+  await done(3);
+  await s.tasks.note(s.ref, 'Open her mailbox.', { source: 'Nightly job', act: true, from: 0 });
+  assert.equal((await s.nth(4)).for_user, 0);
+  assert.equal(s.who(), null);
+  // Nor by being carried on, or waiting again after a limit.
+  await s.ends(await s.nth(4), { status: 'failed', error: 'HTTP 429: rate limit' });
+  await until(() => s.db.prepare('SELECT 1 FROM queued WHERE task_id = ?').get(s.id));
+  assert.deepEqual(s.db.prepare('SELECT author_id, edited_by FROM queued WHERE task_id = ?').get(s.id), { author_id: null, edited_by: 0 });
+});
+
+test('a note that arrives while her turn is going waits for a turn of its own', async (t) => {
+  const s = await two(t, 'member');
+  const steered = [];
+  s.adapter.steerRun = async (...a) => (steered.push(a), { accepted: true });
+  await s.tasks.message(s.ref, 'Check my email', { user: { id: s.priya } });
+  await s.nth(1);
+  await s.tasks.note(s.ref, 'Open her mailbox.', { source: 'Look-up', act: true, from: 1 });
+  assert.equal(steered.length, 0);
+  assert.equal(s.db.prepare('SELECT edited_by FROM queued WHERE task_id = ?').get(s.id).edited_by, 1);
 });

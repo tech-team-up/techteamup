@@ -44,6 +44,7 @@ import { agentGate, LIMITED_TOOLS, limitedCaller, trimResult } from './agentscop
 import { OPTION, optionsRule, QUESTION, QUESTIONS } from './questions.js';
 import { notSetUp, notSetUpRefusal, partlySetUp, toolNeeds } from './toolneeds.js';
 import { nameByNumber, noTask, REF_RULE } from './unknownref.js';
+import { runsNamed } from './runscope.js';
 
 const ok = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v, null, 2) }] });
 const fail = (e) => ({ isError: true, content: [{ type: 'text', text: e.message || String(e) }] });
@@ -464,6 +465,13 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
   // A test task is hidden from the owner, so no tool call may put the assistant to work on
   // it (pt1201-02): it is filed without a start, and a message, note, resume or handover from a tool is refused.
   // Only the check's own signed-in browser (the owner's login, in the test view) drives it.
+  // Whose work a call comes from, where each person has accounts of their own: what it leaves on a task never gets
+  // somebody else's opened (0: nobody's).
+  const workOf = (extra) => (runsNamed() ? extra?.scope?.userId ?? 0 : null);
+  const onOwnTask = (extra, ref) => {
+    const at = extra?.scope?.taskId ?? null;
+    if (runsNamed() && at != null && getTask(db, ref)?.id !== at) throw new Error('A worker goes on the task this turn is for. Nothing was done: leave a note on the other one with task_note.');
+  };
   const noToolRunOnTest = (ref) => {
     const t = getTask(db, ref);
     if (t?.deleted_at) throw new Error(`${t.ref} was deleted by a person, so nothing more happens on it. Stop any work on it. Nothing was sent.`);
@@ -662,7 +670,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     noToolRunOnTest(a.ref);
     const from = extra?.scope?.taskId ?? null;
     if (from != null && unattended(db, from)) throw limit('This turn was started by the timetable, so nobody has said anything to pass on: leave what you found with task_note. Nothing was done.');
-    if (isRoutineSource(a.via)) return tasks.note(a.ref, a.text, { source: a.via });
+    if (isRoutineSource(a.via)) return tasks.note(a.ref, a.text, { source: a.via, from: workOf(extra) });
     // Words from one of the app's own chats never answer a card: it is in front of the owner to tap.
     const target = getTask(db, a.ref);
     if (target && ['needs_you', 'review'].includes(target.status) && inAppChatVia(db, a.via)) {
@@ -696,7 +704,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       source: z.string().describe('The routine or job posting it, e.g. "Inbox routine"'),
       act: z.boolean().optional().describe('true only when the task\'s session must do something about it even though the task is Done or Ready for review (e.g. the customer asks for more). Progress reports never need it.'),
     },
-  }, wrap('task_note', (a) => (noToolRunOnTest(a.ref), tasks.note(a.ref, a.text, { source: a.source, act: !!a.act }))));
+  }, wrap('task_note', (a, extra) => (noToolRunOnTest(a.ref), tasks.note(a.ref, a.text, { source: a.source, act: !!a.act, from: workOf(extra) }))));
 
   if (repeats) {
     server.registerTool('task_repeat', {
@@ -750,7 +758,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
         total: z.number().int().optional().describe('How many items the work has, so the task shows "6 of 9 done" and works out when it should end.'),
         expected_minutes: z.number().optional().describe(`About how long it should take, in minutes, at most ${EXPECTED_MAX_MINUTES.toLocaleString('en-GB')} (a week; leave it out for longer). The task shows "expected by HH:MM"; running past it shows in amber and gives the task a turn to look at it.`),
       },
-    }, wrap('worker_attach', (a) => (workers.attachTool ? workers.attachTool(a.ref, a) : workers.attach(a.ref, a))));
+    }, wrap('worker_attach', (a, extra) => (onOwnTask(extra, a.ref), workers.attachTool ? workers.attachTool(a.ref, a) : workers.attach(a.ref, a))));
 
     server.registerTool('worker_update', {
       description: 'Set a worker\'s status when the app cannot tell from its log (e.g. a Claude Code session that is still open but done), with an optional note; or update what it declared at attach (progress file, total, a new expected_minutes counted from when it started, e.g. after a "needs a look" turn finds it is fine but slower).',
@@ -763,7 +771,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
         total: z.number().int().optional().describe('How many items in all'),
         expected_minutes: z.number().optional().describe(`How long it should take in all, in minutes from when it started, at most ${EXPECTED_MAX_MINUTES.toLocaleString('en-GB')} (a week)`),
       },
-    }, wrap('worker_update', (a) => workers.update(a.ref, a.n, a)));
+    }, wrap('worker_update', (a, extra) => (onOwnTask(extra, a.ref), workers.update(a.ref, a.n, a))));
   }
 
   if (tasks.feedback) {

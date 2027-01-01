@@ -1050,8 +1050,10 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
       // A turn that only carries on from the last one (cut off, paused, a note of the app's, a helper's result, a nudge) is still for whoever that one
       // was for. The app's own turns in between (stopping for a pause, a review) are nobody's.
       if (forId == null && (restartCut || note || CARRIES_ON.has(kind))) {
-        const was = person(db, db.prepare("SELECT for_user FROM task_runs WHERE task_id = ? AND kind NOT IN ('pause', 'review', 'stale', 'estimate') ORDER BY created_at DESC, rowid DESC LIMIT 1").get(task.id)?.for_user);
-        if (was && canSee(db, was, nowTask)) forId = was.id;
+        const last = db.prepare("SELECT for_user FROM task_runs WHERE task_id = ? AND kind NOT IN ('pause', 'review', 'stale', 'estimate') ORDER BY created_at DESC, rowid DESC LIMIT 1").get(task.id)?.for_user ?? null;
+        const was = last ? person(db, last) : null;
+        // Somebody who has left or can't open it any more, or nobody: then it is nobody's, never the lead's.
+        if (last != null) forId = was && canSee(db, was, nowTask) ? was.id : 0;
       }
       const member = memberOf(db, forId) || memberOf(db, ownerIdOf(db, nowTask));
       const agent = workingAgent(nowTask);
@@ -1061,7 +1063,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
       // A team with its own agent never has its words given to another one, whatever led here.
       if (teamsOn(db) && workerOf(db, nowTask).type === 'agent' && !allWorkChat(db, nowTask) && walledFrom(db, nowTask.brand_id, agent)) throw new Error(`${teamRow(db, nowTask.brand_id).name} has its own assistant, which isn't ready: a company owner connects it in Admin settings, Agents.`);
       if (reach && !isChat(nowTask) && !reach.has(nowTask.brand_id)) throw new Error(`${agent.name} is limited to other workspaces: hand the task to another agent.`);
-      runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null, nobody: forId != null && !person(db, forId) }) : null;
+      runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null, nobody: kind === 'pause' || (forId != null && !person(db, forId)) }) : null;
       if (!runKey) noted = noteRun(forId ?? ownerIdOf(db, nowTask), { taskId: task.id });
       const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${teamsOn(db) ? teamRunRules({ sharing: sharesByDefault(db) }) : memberRunRules(names.owner)}` : ''}`;
       const forWhom = runKey ? (teamsOn(db) ? teamRunNote(db, runKey.token, member, task.id) : memberRunNote(runKey.token, member.label, names.owner)) : '';
@@ -1824,7 +1826,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
   // Words that never reached a model wait again, still as whoever's they were.
   function putBack(task, text, runId) {
     const whose = db.prepare('SELECT for_user FROM task_runs WHERE run_id = ?').get(runId)?.for_user ?? null;
-    db.prepare('INSERT INTO queued (task_id, text, created_at, note, author_id) VALUES (?, ?, ?, ?, ?)').run(task.id, text, now(), keepsCard(text) ? 1 : 0, whose);
+    db.prepare('INSERT INTO queued (task_id, text, created_at, note, author_id, edited_by) VALUES (?, ?, ?, ?, ?, ?)').run(task.id, text, now(), keepsCard(text) ? 1 : 0, whose || null, whose === 0 ? 0 : null);
   }
   const LIMITED_CARRY_ON = '[TechTeamUp] Claude was rate-limited and your last turn did not run; carry on from where you were.';
   // A turn the limit stopped part-way: some steps ran, so sending it again would repeat them.
@@ -3965,7 +3967,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   //   act is true (the finding needs the task's session to do something);
   // - while the task's own turn is going it goes into that turn (as Send now does), not a new one.
   // by: whose doing it is (they finished a sign-in), so the turn it starts is work for them and not for the task's lead.
-  async function note(ref, text, { source, act = false, by = null } = {}) {
+  // from: whose work left it, where each person has a browser (0: nobody's). Words of the app's own have none.
+  async function note(ref, text, { source, act = false, by = null, from = null } = {}) {
     const task = getTask(db, ref);
     if (!task) throw noTask(ref);
     const body = String(text || '').trim();
@@ -3992,8 +3995,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const keep = !act && NOTE_KEEP_STATUSES.includes(task.status);
     const held = keep ? null : isPaused(task) ? 'paused' : task.status === 'needs_you' && openSet(db, task.id) ? 'questions open' : null;
     const at = now();
-    const id = db.prepare('INSERT INTO notes (task_id, source, text, created_at, delivered_at, act, kept_at, by_user) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(task.id, String(source).trim(), body, at, held || keep ? null : at, act ? 1 : 0, keep ? at : null, by).lastInsertRowid;
+    const id = db.prepare('INSERT INTO notes (task_id, source, text, created_at, delivered_at, act, kept_at, by_user, from_user) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(task.id, String(source).trim(), body, at, held || keep ? null : at, act ? 1 : 0, keep ? at : null, by, from).lastInsertRowid;
     if (keep) {
       touch(task.id);
       emit(task.id, { type: 'queued' });
@@ -4003,13 +4006,13 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       touch(task.id);
       return { ref: task.ref, note: Number(id), held: true, reason: `${held}: delivered to the task once ${held === 'paused' ? 'it is resumed' : 'the questions are finished'}` };
     }
-    return { ref: task.ref, note: Number(id), ...(await deliverNote(task, body, source, by)) };
+    return { ref: task.ref, note: Number(id), ...(await deliverNote(task, body, source, by, from)) };
   }
 
   // A note going to the task's session: into its going turn when there is one, else as the next run.
-  async function deliverNote(task, body, source, by = null) {
+  async function deliverNote(task, body, source, by = null, from = null) {
     let queuedId = null;
-    const r = await enqueue(task, relayedInput(defuseFrames(body), noteVia(source)), null, { note: true, author: by, onId: (qid) => (queuedId = qid) });
+    const r = await enqueue(task, relayedInput(defuseFrames(body), noteVia(source)), null, { note: true, author: by, from, onId: (qid) => (queuedId = qid) });
     // A turn going for somebody else never takes it in: it waits, and the next turn is theirs.
     if (by != null) return { held: false, ...r };
     const going = activeRun(task.id);
@@ -4042,7 +4045,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       if (!go.length || isPaused(task) || (task.status === 'needs_you' && openSet(db, taskId))) continue;
       for (const r of go) {
         db.prepare('UPDATE notes SET delivered_at = ? WHERE id = ?').run(now(), r.id);
-        await deliverNote(getTaskById(db, taskId), r.text, r.source, r.by_user);
+        await deliverNote(getTaskById(db, taskId), r.text, r.source, r.by_user, r.from_user);
         sent++;
       }
     }
@@ -4345,8 +4348,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       }
     });
 
-  async function enqueue(task, textInput, images, { note = false, onId = null, author = null } = {}) {
-    const id = db.prepare('INSERT INTO queued (task_id, text, created_at, note, author_id) VALUES (?, ?, ?, ?, ?)').run(task.id, textInput, now(), note ? 1 : 0, author ?? null).lastInsertRowid;
+  async function enqueue(task, textInput, images, { note = false, onId = null, author = null, from = null } = {}) {
+    const id = db.prepare('INSERT INTO queued (task_id, text, created_at, note, author_id, edited_by) VALUES (?, ?, ?, ?, ?, ?)').run(task.id, textInput, now(), note ? 1 : 0, author ?? null, from).lastInsertRowid;
     onId?.(Number(id));
     if (images?.length) sentImages.set(id, images);
     dropWaitingTurn(task.id, 'superseded');
