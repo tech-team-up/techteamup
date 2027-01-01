@@ -49,13 +49,18 @@ if [ -n "$old" ]; then
   done
   mine="$HOME/.local/share/$name-whatsapp" first="$HOME/.local/share/techteamup-whatsapp"
   own="$(get WHATSAPP_READER_KEY "$conf/whatsapp.env")"
+  : > "$conf/whatsapp.moving" # so an update finishes a move cut short, and leaves a reader you switched off alone
   if [ -n "$own" ] && [ "$own" != "$key" ] && [ "$own" = "$(get WHATSAPP_READER_KEY "$conf/app.env")" ]; then
     systemctl --user disable --now techteamup-whatsapp.service
-    rm -f "$old"; old=""
-    echo "TechTeamUp already uses a reader called $name-whatsapp, so the older one is switched off. What it kept is in $first and $was: delete both if nobody needs them."
+    # Out of the places a later install called techteamup would look in, or it would carry on with these links.
+    aside="$mine.older-$(date +%s)"; mkdir -p "$aside"
+    [ ! -d "$first" ] || mv "$first" "$aside/"
+    [ ! -f "$was" ] || mv "$was" "$aside/"
+    rm -f "$old" ${spent[@]+"${spent[@]}"} "$conf/whatsapp.moving"; old=""
+    systemctl --user daemon-reload
+    echo "TechTeamUp already uses a reader called $name-whatsapp, so the older one is switched off. What it kept is in $aside: delete it if nobody needs it."
     systemctl --user is-enabled --quiet "$unit" || { echo "$unit was switched off and stays off. Run this again to switch it on."; exit 0; }
   else
-    : > "$conf/whatsapp.moving" # so an update finishes a move cut short, and leaves a reader you switched off alone
     systemctl --user disable --now techteamup-whatsapp.service
     ! systemctl --user is-active --quiet "$unit" || systemctl --user stop "$unit"
     if [ -d "$first" ]; then

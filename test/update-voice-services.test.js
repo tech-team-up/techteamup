@@ -307,7 +307,11 @@ test("the move never takes another install's reader, or one that is already work
   assert.doesNotMatch(own.m.read(path.join(own.m.dir, 'log')), /enable mine|restart mine/, 'switched off stays off');
   assert.equal(own.go().status, 0);
   assert.equal(own.m.read(path.join(own.f.data, 'person-1/words')), 'newer');
-  assert.equal(own.m.read(path.join(own.f.oldData, 'person-1/words')), 'kept');
+  const share = path.dirname(own.f.data);
+  const older = fs.readdirSync(share).filter((n) => n.startsWith('mine-whatsapp.older-'));
+  assert.equal(older.length, 1);
+  assert.equal(own.m.read(path.join(share, older[0], 'techteamup-whatsapp/person-1/words')), 'kept');
+  for (const gone of [own.f.oldData, own.f.oldEnv, own.f.oldApp, path.join(path.dirname(own.f.app), 'whatsapp.moving')]) assert.equal(fs.existsSync(gone), false, gone);
   assert.equal(own.keyIn(own.f.app), key);
   assert.equal(fs.existsSync(own.f.unit), false);
 });
