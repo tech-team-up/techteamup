@@ -1150,6 +1150,13 @@ test('staff sign in to an ordinary website themselves, and to nothing else', asy
   const [me, her] = [await x.login('owner@example.test'), await x.login('priya@example.test')];
   await x.setUpStep(me);
 
+  // She can say not now herself.
+  await connect({ system: 'Quote Firm', url: 'https://app.quotes.example/login' });
+  const unwanted = last().id;
+  assert.equal((await her.form('/assistant-browser/not-now', { ask: unwanted })).status, 303);
+  assert.ok(last().id === unwanted && last().ended_at && last().ended_by === x.priya);
+  assert.equal(starts().length, 0);
+
   // Hers, with no second step to set up and no right to approve anything.
   assert.equal((await connect({ system: 'Parcel Firm', url: 'https://app.parcels.example/login' })).status, 'waiting for a person to sign in');
   const ask = last().id;
