@@ -80,7 +80,7 @@ test('why a press on a card in the list did not go stays on screen while the lis
   const pick = (needs) => ({ status: 'needs_you', needs, options: ['Blue', 'Red'] });
   const several = (q) => ({ status: 'needs_you', needs: q, questions: [q, 'And then?'].map((question) => ({ question, options: ['Yes', 'No'] })) });
   const cases = [
-    [review('It is £100'), review('It is £900'), 'form.approve button', /nothing was approved/, /Not saved/, '£900'],
+    [review('It is £100'), review('It is £900'), 'form.approve button', /nothing was approved/, /Not sent/, '£900'],
     [pick('Which paint?'), pick('Which door?'), 'form.answer button', /nothing was sent/, /Not sent/, 'Which door?'],
     [several('Print in blue?'), several('Delete the photos?'), 'form.answer.q button', /nothing was sent/, /Not sent/, 'Delete the photos?'],
   ];
@@ -104,7 +104,7 @@ test('why a press on a card in the list did not go stays on screen while the lis
     await untilSettled(page);
     // No answer from the server: said, still there after an update, and the buttons are back.
     const POST = new RegExp(`/t/${ref}/(message|approve|answer)`);
-    await page.route(POST, (r) => r.abort());
+    await page.route(POST, (r) => r.fulfill({ status: 500, body: '' }));
     await card.locator(button).first().click();
     await page.waitForTimeout(300);
     ctx.tasks.update(ref, { summary: `Looked again at ${before.needs || before.result}` });
@@ -145,5 +145,5 @@ test('why a press on a card in the list did not go stays on screen while the lis
   await note.waitFor();
   ctx.tasks.hub.emit(`task:${id}`, { type: 'task' });
   await page.waitForTimeout(1500);
-  assert.match(await note.innerText(), /^Not sent\. Try again\.$/);
+  assert.match(await note.innerText(), /^Not sent\. .*Tap it again\.$/);
 });

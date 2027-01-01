@@ -877,7 +877,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     const approves = Object.keys(GATED_KINDS).some((k) => gate.mayKind(u, k)) && gate.systems().length > 0;
     return firstSteps(db, u.id, { needsCode: approves ? !second.has(u.id) : null, repeatsOn: !!repeats?.on });
   };
-  const nav = (req = null) => ({ me: viewerId(), side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member() && !viewer()?.runsSettings, help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), runsSettings: !!viewer()?.runsSettings, setup: member() || !auth ? null : setupNav(), staffOverview: hasStaffOverview(db, viewer()), first: firstOf() });
+  const nav = (req = null) => ({ me: viewerId(), side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member() && !viewer()?.runsSettings, undo: !!heldYes && readPrefs(db, viewerId()).undo, help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), runsSettings: !!viewer()?.runsSettings, setup: member() || !auth ? null : setupNav(), staffOverview: hasStaffOverview(db, viewer()), first: firstOf() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -2500,7 +2500,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     }
     task.skillDrafts = skillFiles?.toCheck(viewer(), task.id) || [];
     task.repeats_html = repeatsHtml(task);
-    task.at_work = atWork(db).has(task.id);
+    // Just answered, in its seconds of Undo: its page says that, not that other work is going on.
+    task.at_work = atWork(db).has(task.id) && !['pending', 'sending'].includes(heldYes?.on(`t${task.id}`)?.status);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label, why: k.why, steps: JSON.parse(k.steps || '[]') }));
     for (const html of v.stepCards(task)) kept.push({ ts: Date.now() + 1000, html });
     const view = { task, reading, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, calm, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };

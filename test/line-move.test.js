@@ -156,7 +156,7 @@ const t = (id, extra = {}) => ({ id, ref: `SYS-${id}`, title: `Task ${id}`, stat
 
 test('queued rows carry up / down arrows, disabled at the ends; other rows have none', () => {
   const first = taskRow(t(1), { place: { position: 1, count: 3 } });
-  assert.match(first, /^<div class="lrow"><a class="row[^"]*is-queued/);
+  assert.match(first, /^<div class="lrow"[^>]*><a class="row[^"]*is-queued/);
   assert.match(first, /action="\/t\/SYS-1\/line"/);
   assert.match(first, /value="up" aria-label="Move up the line" title="Move up the line" disabled/);
   assert.doesNotMatch(first, /value="down"[^>]*disabled/);
