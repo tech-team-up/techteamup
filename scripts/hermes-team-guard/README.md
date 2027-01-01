@@ -32,4 +32,4 @@ auxiliary:
 
 `tool_describe` lets it read how those tools are called, which Hermes leaves out of a long tool list. TechTeamUp gives each review a key that opens that workspace's skills and nothing else, for 30 minutes. The guard leaves the review out, before it uses any AI, when it could save nothing: private work, no answer from TechTeamUp, a skill saved in the last few steps, or `team_skill_save` missing from `extra_tools`. Without `nudge_interval: 0` Hermes can still run a review for its shared notes, which uses AI and saves nothing. Hermes' own line on a finished review says `result=none` for a skill saved this way, so the guard writes a line of its own.
 
-An MCP server called `web-browser` is taken in turns: one conversation at a time, free again after 90 seconds unused.
+An MCP server called `web-browser` is taken in turns: one conversation at a time, free again after 90 seconds unused. With Who gets what on, its pages go to TechTeamUp before the agent sees them, and a picture passes only when everyone reading the work may have everything.
