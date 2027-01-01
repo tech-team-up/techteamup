@@ -14,6 +14,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { openDb } from '../src/db.js';
 import { createWalSync } from '../src/walsync.js';
+import { powerCut } from './powercut.js';
 import { prepareRamDb, leaveRamDb, durablePathOf } from '../src/ramdb.js';
 
 const quiet = { log() {}, error() {} };
@@ -53,8 +54,7 @@ const hash = (b) => crypto.createHash('sha1').update(b).digest('hex');
 function durableRows(durable, into) {
   fs.mkdirSync(into, { recursive: true });
   const copy = path.join(into, 'app.db');
-  fs.copyFileSync(durable, copy);
-  if (fs.existsSync(`${durable}-wal`)) fs.copyFileSync(`${durable}-wal`, `${copy}-wal`);
+  powerCut(durable, copy);
   const d = new Database(copy);
   try {
     assert.equal(d.pragma('integrity_check', { simple: true }), 'ok');
