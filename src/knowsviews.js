@@ -77,7 +77,7 @@ export function ownerPage(db, people, { on = true, teams = true, health = false 
 }
 const held = (db, uid) => {
   const fs = sickFiles(db, uid);
-  return fs.length ? `<section class="set-card" id="files"><h2>Files with health details</h2><p class="set-note">The agent can’t open these. Only whoever sent each one and the company’s owners can. Removing one deletes it here for good, and the agent’s chat on the task it was sent to starts again, so what it said there goes too. What people wrote stays. Backups made before then keep it until they run out, up to 12 months.</p><ul>${fs.map((f) => `<li><span><a href="/files/${esc(f.id)}">${esc(f.name)}</a></span><form method="post" action="/knows/file/${esc(f.id)}/remove"><button class="btn secondary">Remove</button></form></li>`).join('')}</ul></section>` : '';
+  return fs.length ? `<section class="set-card" id="files"><h2>Files with health details</h2><p class="set-note">The agent can’t open these. Only whoever sent each one and the company’s owners can. Removing one deletes it here for good, and the agent’s chat on the task it was sent to starts again, so what it said there goes too. What people wrote stays. Backups made before then keep it until they’re replaced.</p><ul>${fs.map((f) => `<li><span><a href="/files/${esc(f.id)}">${esc(f.name)}</a></span><form method="post" action="/knows/file/${esc(f.id)}/remove"><button class="btn secondary">Remove</button></form></li>`).join('')}</ul></section>` : '';
 };
 export function minePage(db, uid, mayRemove = () => false) {
   const names = { get: (id) => byId.get(id) || OWN };

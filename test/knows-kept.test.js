@@ -123,3 +123,13 @@ test('what an owner says for some people reaches them, though the app made the t
   assert.deepEqual([c.told(c.bea), c.told(c.sam)], [[c.SAY], []]); assert.equal(c.db.prepare('SELECT task_id FROM info_facts').get().task_id, null);
   c.db.prepare('DELETE FROM info_facts').run(); await ask.begin(c.SAY, { userId: c.alex, team: c.work, own: true }); assert.deepEqual(c.told(c.bea), [], 'chosen private: his alone');
 });
+
+test('two people who say the same thing can each remove what they said', async (t) => {
+  const c = await company(t); c.give(c.bea); for (const [n, id] of [['Sam', c.sam], ['Bea', c.bea], ['Bea', c.bea]]) K.addFact(c.db, { kind: 'Supplier bills', details: ['amount'], text: c.SAY, saidBy: n, saidId: id, teamId: c.work });
+  for (const u of [c.sam, c.bea]) assert.equal(K.facts(c.db).filter((f) => f.said_id === u).length, 1);
+});
+test('watching a task yourself doesn’t keep it open once what it is about is taken away', async (t) => {
+  const c = await company(t); c.give(c.bea); const id = c.task('V-1', c.work, c.sam, 500); K.setAbout(c.db, id, [{ kind: 'Supplier bills', details: ['amount'] }]);
+  await c.tasks.assign('V-1', { add_watchers: [String(c.bea)] }, { by: c.who(c.bea) }); assert.equal(c.db.prepare('SELECT count(*) n FROM info_given WHERE user_id = ?').get(c.bea).n, 0);
+  await c.tasks.assign('V-1', { add_watchers: [String(c.bea)] }, { by: c.who(c.sam) }); assert.equal(c.db.prepare('SELECT count(*) n FROM info_given WHERE user_id = ?').get(c.bea).n, 1, 'put on by somebody else: it lasts');
+});
