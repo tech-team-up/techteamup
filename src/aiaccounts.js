@@ -201,9 +201,10 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
         s.how = r.end;
         const ok = r.code === 0 && r.events.some((e) => e.event === 'done');
         const fin = r.events.find((e) => e.event === 'done');
+        const ranOut = !!(r.end?.timedOut && s.url);
         if (ok) end(s, 'done', { label: String(fin.label || '').slice(0, 80), sameAccount: !!fin.same_account });
-        else end(s, s.state === 'cancelled' ? 'cancelled' : 'failed', { why: s.state === 'cancelled' ? '' : said(r, r.why ? `It didn't finish: ${r.why}.` : "The sign-in didn't finish. Start again.") });
-        log.log?.(`AI accounts: ${AI_PROVIDERS[provider].name} sign-in ${s.state}`);
+        else end(s, s.state === 'cancelled' ? 'cancelled' : 'failed', { why: s.state === 'cancelled' ? '' : ranOut ? 'The sign-in ran out of time. Start again.' : said(r, r.why ? `It didn't finish: ${r.why}.` : "The sign-in didn't finish. Start again.") });
+        log.log?.(`AI accounts: ${AI_PROVIDERS[provider].name} sign-in ${ranOut ? 'ran out of time' : s.state}`);
         linked();
         return s;
       });
