@@ -199,7 +199,7 @@ test('every message and timeline row shows its own time', async () => {
   const iso = (s) => new Date((at + s) * 1000).toISOString();
   // Request, brief row, owner message, step (clock only), work block, reply, system note.
   assert.deepEqual(times.map((t) => t[0]), [iso(-60), iso(0), iso(60), iso(180), iso(120), iso(240), iso(300)]);
-  assert.equal(times[2][1], '10 Oct 10:01');
+  assert.match(times[2][1], /^10 Oct( 2026)? 10:01$/); // with the year once that year is over
   assert.equal(times[4][1], '10:02');
   assert.ok(times.every((t) => !/Z|UTC/.test(t[1])));
 });
