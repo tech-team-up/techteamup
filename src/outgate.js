@@ -65,6 +65,20 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
     const body = Buffer.from(JSON.stringify({ task: typeof w?.at === 'number' ? w.at : 0, keys, ends: Math.floor(now() / 1000) + LASTS })).toString('base64url');
     return { ok: true, pass: `${body}.${crypto.createHmac('sha256', g.key).update(`out.${body}`).digest('hex')}` };
   }
+  // The assistant names what waits by its id and says what it is in a line of its own. What is sent is read from the gate,
+  // so nothing it writes here can be anything but that line.
+  async function complete(task, a, agentKey = 'main') {
+    if (a.system !== OUT || !ACTIONS[a.action]) return a;
+    const no = refuses(task, a);
+    if (no) throw new Error(no);
+    const g = gates.find((x) => x.agent === agentKey);
+    const r = g && await fetch(`${g.url}/held`, { method: 'POST', headers: { authorization: `Bearer ${g.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: String(a.details.id) }), signal: AbortSignal.timeout(10_000) }).catch(() => null);
+    const d = r?.ok ? await r.json().catch(() => null) : null;
+    if (!d?.details || d.kind !== a.action) throw new Error('That is no longer waiting. Run the command again and use the id it gives. Nothing was asked.');
+    const what = String(a.details.what || '').trim();
+    if (!what) throw new Error('Add what: one plain line saying what will change, for the person who says yes. Nothing was asked.');
+    return { ...a, details: { ...d.details, what } };
+  }
   // What waits is asked for on its own task and no other.
   const refuses = (task, a) => (a.system === OUT && a.action && !String(a.details?.id || '').startsWith(`t${task.id}-`) ? 'That isn’t waiting for this task. Run the command again and use the details it gives. Nothing was asked.' : null);
   // A yes uses a login for the people on the task now, not for those who were on it when it was asked.
@@ -91,5 +105,5 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
       if (gains(task, agentKey).length) setConnection(db, a.id, n, { used_by: 'teams', teams: [...new Set([...(c?.teams || []), task.brand_id])] }, r.answeredBy);
     }
   }
-  return { has: (agent) => !!of(agent), pass, instead, usable, refuses, still, gains, connected, gates };
+  return { has: (agent) => !!of(agent), pass, instead, usable, complete, refuses, still, gains, connected, gates };
 }

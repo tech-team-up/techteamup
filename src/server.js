@@ -1235,7 +1235,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       const r = mayReview(db, agent, b.session);
       return res.json({ ok: r.ok, ...(r.work ? { run: issueLessonKey(db, r.work, agent.id) } : {}) });
     }
-    if (b.out === true) return res.json(out.pass(agent, b.session));
+    if (b.out === true) return res.json({ ...out.pass(agent, b.session), ...(knows?.on() ? { cut: true } : {}) });
     if (b.name == null) return res.json({ ok: true });
     // An individual browser opens only for private work. Company logins still require the workspace's browser
     // permission, as well as permission for everyone who can read what this turn produces.
@@ -1254,7 +1254,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   // The key is looked at before anything of the answer is read.
   app.post('/api/agent/cut', (req, res, next) => { req.cutAgent = agentCalling(req); if (req.cutAgent) next(); else res.status(401).json({ ok: false }); }, express.json({ limit: '4mb' }), async (req, res) => {
     if (!knows) return res.json({ ok: true, whole: true });
-    try { res.json(await knows.cut(req.cutAgent, req.body?.session, { tool: String(req.body?.tool || ''), text: String(req.body?.text ?? ''), args: req.body?.args && typeof req.body.args === 'object' ? req.body.args : {}, page: req.body?.page === true })); } catch (e) { log.error?.(`cutting an answer: ${e.message}`); res.status(500).json({ ok: false }); }
+    try { res.json(await knows.cut(req.cutAgent, req.body?.session, { tool: String(req.body?.tool || ''), text: String(req.body?.text ?? ''), args: req.body?.args && typeof req.body.args === 'object' ? req.body.args : {}, page: req.body?.page === true, command: req.body?.command === true })); } catch (e) { log.error?.(`cutting an answer: ${e.message}`); res.status(500).json({ ok: false }); }
   });
 
   // Files for an agent whose commands run in a box with no network (scripts/hermes-task-files): its add-on

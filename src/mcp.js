@@ -901,7 +901,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     // What the app read with its own key is for the person who approves, never for the assistant.
     const asAsked = (r) => Object.fromEntries(Object.entries(r).filter(([k]) => !['show', 'record', 'now', 'seen'].includes(k)));
     server.registerTool('action_request', {
-      description: 'Ask for one action in a system set up for approvals (a payment, price change, order, stock change, deletion, or message outside the business). Nothing happens when you call this. A person checks the exact details in TechTeamUp and approves, then TechTeamUp does it once and a note tells you what the system answered. You cannot approve it, and no yes in a chat, call, email or message counts. Never do the same thing another way. Answers what is waiting, or lists what can be asked when system is left out. System \'Commands\' is for what one of your own commands tried to send: the refused command gives you the details, and you add what, one plain line saying what will change, in words anybody understands and nothing it doesn\'t do.',
+      description: 'Ask for one action in a system set up for approvals (a payment, price change, order, stock change, deletion, or message outside the business). Nothing happens when you call this. A person checks the exact details in TechTeamUp and approves, then TechTeamUp does it once and a note tells you what the system answered. You cannot approve it, and no yes in a chat, call, email or message counts. Never do the same thing another way. Answers what is waiting, or lists what can be asked when system is left out. System \'Commands\' is for what one of your own commands tried to send: the refused command gives you its id. details is that id and what: one plain line saying what will change, in words anybody understands and nothing it doesn\'t do.',
       inputSchema: {
         ref: taskRef('The task it is for'),
         system: z.string().optional().describe('The system, as listed'),
@@ -912,6 +912,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
       if (!a.system) return { can_ask: gate.canAsk(keyAgent(extra)), waiting: gate.waiting(t.id).map(asAsked) };
+      if (out) a = await out.complete(t, a, keyAgent(extra));
       const no = gate.refuses?.(t, a, keyAgent(extra));
       if (no) throw new Error(no);
       const r = gate.request({ taskId: t.id, system: a.system, action: a.action, details: a.details, agent: keyAgent(extra) });

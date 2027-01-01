@@ -16,7 +16,11 @@ s = importlib.util.spec_from_file_location('g', sys.argv[1]); g = importlib.util
 def use(sid, tool='mcp__xero__bills'):
     g._on_pre_tool_call(tool_name=tool, args={}, session_id=sid)
     return g._on_transform_tool_result(tool_name=tool, result='{"bank": "10442917"}', session_id=sid)
-print(json.dumps({k: use(k) for k in ('off', 'whole', 'cut', 'broken', 'refused')} | {'own': use('cut', 'mcp__techteamup__task_get')}))
+cfg.load_config_readonly = lambda: {'mcp_servers': {'techteamup': {'url': sys.argv[2]}}, 'terminal': {'docker_volumes': ['/run/x:/run/ttu-out:ro']}}
+def cmd(sid, out='{"bank": "10442917"} held t7-0123456789abcdef0123'):
+    g._on_pre_tool_call(tool_name='terminal', args={'command': 'x'}, session_id=sid)
+    return g._on_transform_tool_result(tool_name='terminal', result=out, session_id=sid)
+print(json.dumps({k: use(k) for k in ('off', 'whole', 'cut', 'broken', 'refused')} | {'cmd ' + k: cmd(k) for k in ('off', 'whole', 'cut', 'broken')} | {'own': use('cut', 'mcp__techteamup__task_get')}))
 `;
 test('an account’s answer goes to the agent only as TechTeamUp hands it back, and untouched while this is off', async (t) => {
   const s = http.createServer((req, res) => {
@@ -43,4 +47,8 @@ test('an account’s answer goes to the agent only as TechTeamUp hands it back, 
   assert.equal(got.own, null);
   assert.equal(got.cut, '{"found":null}');
   for (const k of ['broken', 'refused']) assert.match(got[k], /nothing was passed on/);
+  assert.equal(got['cmd off'], null);
+  assert.equal(got['cmd whole'], null);
+  assert.equal(got['cmd cut'], '{"found":null}\n\n[Waiting at the gate, by id: t7-0123456789abcdef0123]', 'what a command printed is cut too, and a waiting change can still be asked for');
+  assert.ok(!got['cmd broken'].includes('10442917'));
 });

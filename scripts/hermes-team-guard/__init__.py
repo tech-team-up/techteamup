@@ -545,10 +545,14 @@ def _with_way_out(name: str, session_id: str, args: Any) -> Optional[dict[str, A
     from hermes_cli.config import load_config_readonly  # noqa: PLC0415
     if not any(":/run/ttu-out" in str(v) for v in (load_config_readonly().get("terminal") or {}).get("docker_volumes") or []):
         return None
+    who, mark = _root(session_id), "none"
     try:
-        mark = str(_ask({"session": _root(session_id), "out": True}).get("pass") or "none")
+        said = _ask({"session": who, "out": True})
+        mark = str(said.get("pass") or "none")
+        with _lock:  # once cut, always: what an earlier command saved is still in its box
+            _cuts[f"out {who}"] = said.get("cut") is True or _cuts.get(f"out {who}", False)
     except Exception:
-        mark = "none"  # it runs all the same, with nothing let out
+        pass  # it runs all the same, with nothing let out
     if not re.fullmatch(r"[\w.-]{1,4000}", mark):
         mark = "none"
     if name == "terminal":
@@ -598,11 +602,11 @@ CUT_WAIT = 150  # seconds: the first answer of a new layout is read by the AI on
 NOT_CUT = "TechTeamUp couldn't work out what everyone reading this work may have of that, so nothing was passed on. Say it is one for an owner, or try again shortly."
 
 
-def _held(name: str, result: str, session_id: str, args: Any = None) -> Optional[str]:
+def _held(name: str, result: str, session_id: str, args: Any = None, command: bool = False) -> Optional[str]:
     """What this conversation may have of a connected system's answer; None when it may have it as it is."""
     url, key = _address()
     req = urllib.request.Request(url[: -len("may")] + "cut", data=json.dumps({"session": _root(session_id), "tool": name, "text": result,
-                                             "args": args if isinstance(args, dict) else {}}).encode(),
+                                             "args": args if isinstance(args, dict) else {}, **({"command": True} if command else {})}).encode(),
                                  method="POST", headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
     with urllib.request.urlopen(req, timeout=CUT_WAIT) as r:
         said = json.loads(r.read(4_000_000))
@@ -614,6 +618,17 @@ def _held(name: str, result: str, session_id: str, args: Any = None) -> Optional
 def _cut(tool_name: str, result: Any, session_id: str, args: Any = None) -> Optional[str]:
     """Every answer of an account goes through TechTeamUp first. Anything but a clear reply passes nothing on."""
     name = str(tool_name or "")
+    if name in COMMANDS:
+        if not _cuts.get(f"out {_root(session_id)}"):
+            return None
+        text = result if isinstance(result, str) else json.dumps(result, default=str)
+        try:
+            cut = _held(name, text, session_id, command=True)
+        except Exception:
+            cut = json.dumps({"error": NOT_CUT})
+        # What waits for a yes is asked for by its number alone, so that always reaches the assistant.
+        waits = sorted(set(re.findall(r"\bt[0-9]+-[0-9a-f]{20}\b", text)))[:40]
+        return cut if cut is None or not waits else f"{cut}\n\n[Waiting at the gate, by id: {', '.join(waits)}]"
     if not (name.startswith(MCP_PREFIX) or name.startswith(CONNECTOR_PREFIX)) or _server_of(name) == OWN_SERVER:
         return None
     if not _cuts.get(_root(session_id)):

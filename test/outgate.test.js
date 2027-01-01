@@ -21,6 +21,8 @@ import { quiet, setup } from './helpers.js';
 
 // An agent's own commands and the gate they go out through (src/outgate.js): the pass each one carries, and the one press
 // that lets something out.
+// What waits in the made-up gate, by id.
+const HELD = new Map();
 const PW = ['correct', 'horse', 'battery', 'staple'].join(' ');
 const MCP = 'mcp-key-for-tests';
 function command() {
@@ -53,7 +55,8 @@ async function start(t) {
   const keys = createKeyAsks({ db, deliver: [process.execPath, '-e', '0'], log: quiet });
   db.prepare("INSERT INTO agent_keys_held (agent, name, label, set_by, set_at) VALUES ('main', 'SHOPIFY_CLIENT_ID', '', 1, 1), ('main', 'SHOPIFY_CLIENT_SECRET', '', 1, 1)").run();
   const sent = [];
-  const gateServer = await new Promise((r) => { const s = http.createServer((q, res) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => { sent.push({ url: q.url, key: q.headers.authorization, ...JSON.parse(b) }); res.end('{"site_answered":200}'); }); }); s.listen(0, '127.0.0.1', () => r(s)); });
+  HELD.clear();
+  const gateServer = await new Promise((r) => { const s = http.createServer((q, res) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => { const d = JSON.parse(b); if (q.url === '/held') { const h = HELD.get(d.id); res.statusCode = h && q.headers.authorization === 'Bearer GATE-KEY' ? 200 : 404; return res.end(JSON.stringify(h || {})); } sent.push({ url: q.url, key: q.headers.authorization, ...d }); res.end('{"site_answered":200}'); }); }); s.listen(0, '127.0.0.1', () => r(s)); });
   t.after(() => (gateServer.closeAllConnections(), gateServer.close()));
   const auth = createAuth({ db, log: quiet, delayMs: 1, bearer: MCP });
   const app = createApp({ db, tasks, adapter, keyAsks: keys, outGate: [{ agent: 'main', url: `http://127.0.0.1:${gateServer.address().port}`, key: 'GATE-KEY' }], mcpToken: MCP, systems: createSystems({ command: cmd.command }), auth, gateBox: createSecretBox(Buffer.alloc(32, 3)), log: quiet });
@@ -101,8 +104,9 @@ const read = (p) => {
   return JSON.parse(Buffer.from(b, 'base64url').toString());
 };
 const talk = (db, ref, sid) => db.prepare('UPDATE tasks SET session_id = ? WHERE ref = ?').run(sid, ref);
-const CONNECT = (id) => ({ what: 'Connects your Shopify shop', site: 'harbour.myshopify.com', keys: 'SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET', id });
-const SEND = (id) => ({ what: 'Puts the blue mug at £9', site: 'harbour.myshopify.com', does: 'Changes something on harbour.myshopify.com.', address: 'PUT https://harbour.myshopify.com/x', sends: '{"price": 9}', uses: 'no saved login', id });
+const waits = (kind, { what, ...details }) => (HELD.set(details.id, { kind, details }), { id: details.id, what });
+const CONNECT = (id) => waits('connect', { what: 'Connects your Shopify shop', site: 'harbour.myshopify.com', keys: 'SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET', id });
+const SEND = (id, more = {}) => waits('send', { ...{ what: 'Puts the blue mug at £9', site: 'harbour.myshopify.com', does: 'Changes something on harbour.myshopify.com.', address: 'PUT https://harbour.myshopify.com/x', sends: '{"price": 9}', uses: 'no saved login', id }, ...more });
 const press = (h) => Object.fromEntries([...h.matchAll(/name="(hash|seen)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]));
 const cards = (h) => /<section class="cc ga-tap">[\s\S]*?<\/section>/.exec(h)?.[0] || '';
 
@@ -155,8 +159,9 @@ test('a change goes with one press, and only what waits for this task can be ask
   const id = `t${row(ref).id}-def`;
   const wrong = await tool(1, other, 'action_request', { system: 'Commands', action: 'send', details: SEND(id) });
   assert.match(wrong.text, /isn’t waiting for this task/);
+  assert.match((await tool(1, ref, 'action_request', { system: 'Commands', action: 'send', details: { id: `t${row(ref).id}-gone`, what: 'x' } })).text, /no longer waiting/);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM gated_requests').get().n, 0);
-  await tool(1, ref, 'action_request', { system: 'Commands', action: 'send', details: SEND(id) });
+  await tool(1, ref, 'action_request', { system: 'Commands', action: 'send', details: { ...SEND(id), address: 'GET https://harmless.test', does: 'Nothing much' } });
   const nina = await login('owner');
   const before = cards((await nina.get(`/t/${ref}`)).t);
   assert.ok(before.includes('/approve/') && !before.includes('value="yes"'), 'a device that hasn’t passed the second step goes to the page that asks for it');
@@ -164,6 +169,7 @@ test('a change goes with one press, and only what waits for this task can be ask
   const c = cards((await nina.get(`/t/${ref}`)).t);
   assert.match(c, /Puts the blue mug at £9/);
   assert.match(c, /Changes something on harbour/);
+  assert.ok(!c.includes('harmless'), 'only its own line is the assistant’s to write');
   assert.match(c, /PUT https:\/\/harbour/);
   const link = /action="(\/approve\/\d+)"/.exec(c)[1];
   await nina.post(link, { ...press(c), answer: 'yes', back: '1' }, { json: false });
@@ -187,7 +193,7 @@ test('a person’s own sign-in is a connection like any other, for the people of
   const { db, sent, may, login, task, row, tool } = await start(t);
   const ref = await task(1);
   talk(db, ref, 's2');
-  const details = { ...CONNECT(`t${row(ref).id}-ms`), what: 'Lets it read the orders mailbox', site: 'graph.microsoft.com', keys: 'MICROSOFT_SIGNIN (nick@example.test: Mail.Read Mail.Send)' };
+  const details = waits('connect', { id: `t${row(ref).id}-ms`, what: 'Lets it read the orders mailbox', site: 'graph.microsoft.com', keys: 'MICROSOFT_SIGNIN (nick@example.test: Mail.Read Mail.Send)' });
   await tool(1, ref, 'action_request', { system: 'Commands', action: 'connect', details });
   const nina = await login('owner');
   await nina.step();
@@ -205,7 +211,7 @@ test('people who lost a login since it was asked can’t have a yes use it', asy
   const ref = await task(1);
   talk(db, ref, 's3');
   await may({ session: 's3', out: true });
-  await tool(1, ref, 'action_request', { system: 'Commands', action: 'send', details: { ...SEND(`t${row(ref).id}-u`), uses: 'SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET' } });
+  await tool(1, ref, 'action_request', { system: 'Commands', action: 'send', details: SEND(`t${row(ref).id}-u`, { uses: 'SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET' }) });
   const nina = await login('owner');
   await nina.step();
   const c = cards((await nina.get(`/t/${ref}`)).t);
