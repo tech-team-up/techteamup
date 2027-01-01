@@ -421,10 +421,10 @@ async function withGate(t, more = {}) {
       }
       if (q.url === '/free-sites') return say(200, { sites: free });
       if (q.url === '/sign-in') return say(200, signs.shift() || { state: 'person', why: "1Password isn't connected.", filled: [] });
-      if (q.url === '/never') return say(200, { never: /hsbc/.test(body.url) });
+      if (q.url === '/never') return say(200, { never: /hsbc/.test(body.url), ...(old ? {} : { guests: true }) });
       if (q.url === '/connected-sites') return say(200, { sites: body.sites.map((s) => s.split('.').slice(-2).join('.')) });
       if (q.url === '/forget-site') return noForget ? say(502, { error: 'The browser isn’t answering.' }) : say(200, { signed_out: 2 });
-      if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK', ...(old ? {} : { guest: !!body.guest }), filled: filled.splice(0) } : { person_driving: false, filled: filled.splice(0) });
+      if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK', ...(old ? {} : { guest: !!body.guest }), filled: filled.splice(0) } : { person_driving: false, kept: !!body.keep, filled: filled.splice(0) });
       return say(200, { site_answered: 303 });
     });
   }));
@@ -1111,7 +1111,9 @@ test('staff sign in to an ordinary website themselves, and to nothing else', asy
   assert.equal((await her.get('/assistant-browser/ok')).status, 204, 'the live view is open to her');
   assert.equal((await me.get('/assistant-browser/ok')).status, 403, 'and to nobody else');
   assert.match(await (await her.get('/assistant-browser')).text(), /LIVE-LINK/);
+  assert.equal((await her.form('/assistant-browser', { url: 'https://elsewhere.example/' })).status, 403, 'nor anywhere else while she is in');
   assert.equal((await her.form('/assistant-browser/done', {})).headers.get('location'), `/t/${x.task.ref}`);
+  assert.deepEqual(x.asked.filter((a) => a[1] === '/person').at(-1)[2], { minutes: 0, keep: true }, 'hers comes across');
   assert.equal(x.db.prepare("SELECT by_user FROM connected_sites WHERE site = 'parcels.example'").get().by_user, x.priya);
   assert.equal((await her.get('/assistant-browser/ok')).status, 403, 'shut once she has finished');
   // Nothing without a task asking, nothing in settings, and no yes of hers.
@@ -1141,6 +1143,20 @@ test('staff sign in to an ordinary website themselves, and to nothing else', asy
   x.signs({ state: 'person', why: 'The site didn’t open, or stopped answering.', filled: [] });
   await owners({ system: 'Slow', url: 'https://slow.example/' }, 'nobody knows if one is saved');
 
+  // Withdrawn while she is in there, and her own page's Done pressed after: shut without waiting for her, nothing kept.
+  const shut = async (why, end) => {
+    await connect({ system: 'Courier', url: 'https://courier.example/' });
+    assert.equal((await her.form('/assistant-browser', { ask: last().id })).status, 303, why);
+    await end();
+    for (let i = 0; i < 60 && x.asked.at(-1)[2]?.minutes !== 0; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(x.asked.at(-1)[2], { minutes: 0 }, `${why}: shut, and nothing kept`);
+    assert.equal((await her.form('/assistant-browser/done', {})).status, 403, why);
+    assert.equal(x.db.prepare("SELECT 1 FROM connected_sites WHERE site = 'courier.example'").get(), undefined, why);
+  };
+  await shut('withdrawn', () => me.form('/assistant-browser/not-now', { ask: last().id }));
+  await shut('switched off', () => me.form('/admin/approvals/staff-sign-in', { on: '' }));
+  await me.form('/admin/approvals/staff-sign-in', { on: '1' });
+
   // Somebody whose work doesn't use this browser, and somebody taken out of the workspace while signed in.
   await connect({ system: 'Courier', url: 'https://courier.example/' });
   const mid = last().id;
@@ -1149,7 +1165,6 @@ test('staff sign in to an ordinary website themselves, and to nothing else', asy
   assert.equal((await her.get('/assistant-browser/ok')).status, 403, 'out at once');
   assert.equal((await her.form('/assistant-browser', { ask: mid })).status, 403);
   T.setPeople(x.db, brand, [x.priya], 1);
-  await her.form('/assistant-browser/done', {});
 
   // The owner's switch.
   await connect({ system: 'Labels', url: 'https://labels.example/' });
@@ -1161,10 +1176,11 @@ test('staff sign in to an ordinary website themselves, and to nothing else', asy
   await me.form('/admin/approvals/staff-sign-in', { on: '1' });
   // A gate from before it could hold them to one site lets nobody in, and is shut again.
   x.oldGate(true);
+  const n0 = starts().length;
   const res = await her.form('/assistant-browser', { ask: last().id });
   assert.equal(res.status, 400);
   assert.match(await res.text(), /An owner needs to sign in to this one/);
-  assert.deepEqual(x.asked.filter((a) => a[1] === '/person').at(-1)[2], { minutes: 0 });
+  assert.equal(starts().length, n0, 'never even opened');
   assert.equal((await her.get('/assistant-browser/ok')).status, 403);
 });
 
@@ -1192,4 +1208,45 @@ test('not now: an open sign-in request can be withdrawn, and then opens nothing'
   const her = await x.login('priya@example.test');
   assert.ok((await her.form('/assistant-browser/not-now', { ask: last().id })).status >= 400);
   assert.equal(last().ended_at, null);
+});
+
+test('an answer that says what to call next: that call works, and nothing is offered that the server hasn’t got', async (t) => {
+  for (const offered of [['linnworks', 'xero', 'onepassword'], ['linnworks', 'xero', 'outlook'], ['linnworks']]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-offer-'));
+    fs.writeFileSync(`${dir}/cmd.mjs`, `console.log(JSON.stringify({ ok: true, message: 'ok', connected: [], offered: ${JSON.stringify(offered)}, prepared: [], settling: false }));`);
+    const x = await withGate(t, { systems: createSystems({ command: `${process.execPath} ${dir}/cmd.mjs` }) });
+    const brand = x.db.prepare('SELECT brand_id FROM tasks WHERE ref = ?').get(x.task.ref).brand_id;
+    T.switchOn(x.db, 1);
+    T.saveTeam(x.db, brand, { entry: 'closed' }, 1);
+    T.setPeople(x.db, brand, [x.priya], 1);
+    T.setAgentOff(x.db, x.priya, false, 1);
+    const main = mainAgent(x.db).id;
+    sawConnections(x.db, main, ['web', 'web-browser', 'web-held']);
+    for (const n of ['web-browser', 'web-held']) setConnection(x.db, main, n, { used_by: 'teams', teams: [brand] }, 1);
+    const ask = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a, run: issueRunKey(x.db, 1, { taskId: getTask(x.db, x.task.ref).id }).token });
+    const has = offered.includes('outlook');
+    const r = await ask({ system: 'Office 365', url: 'https://login.microsoftonline.com/' });
+    assert.equal(r.status, 'waiting for an owner');
+    const next = /call this again with system (.+?) and how lookups/.exec(r.next)?.[1];
+    assert.equal(next, has ? 'Outlook' : undefined, offered.join());
+    assert.equal(/how lookups/.test(r.next), has, 'not offered where it can’t be taken up');
+    // The call it was told to make, and the ones it might make in its own words.
+    for (const a of [{ system: next || 'Outlook' }, { system: 'Office 365', url: 'https://login.microsoftonline.com/' }]) {
+      const c = await ask({ ...a, how: 'lookups' });
+      if (has) assert.equal(c.system, 'Outlook', JSON.stringify(c));
+      else {
+        assert.match(c.error, /^Outlook has no separate look-up link here\. Here only Linnworks[^.]* can be connected that way/);
+        assert.doesNotMatch(c.error, /key_request|1Password/);
+      }
+    }
+    const odd = await ask({ system: 'Trello', url: 'https://trello.com/login', how: 'lookups' });
+    assert.match(odd.error, /^Trello has no separate look-up link here/);
+    assert.doesNotMatch(odd.error, /key_request/);
+    assert.equal((await ask({ system: 'Trello', url: 'https://trello.com/login' })).status, 'waiting for a person to sign in', 'and what that refusal says to do works');
+    // 1Password is suggested only where it can be connected, and then it can be.
+    const o = await x.mcp('connection_request', { ref: x.task.ref, system: 'Notion', url: 'https://notion.example/' });
+    const vault = /system onepassword/.test(o.next);
+    assert.ok(!vault || offered.includes('onepassword'), o.next);
+    if (vault) assert.equal((await x.mcp('connection_request', { ref: x.task.ref, system: 'onepassword' })).system, '1Password');
+  }
 });

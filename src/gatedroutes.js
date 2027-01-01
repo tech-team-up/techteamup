@@ -169,7 +169,7 @@ export function settingsPage({ passed, on, browser = '', systems = [], people = 
   <section class="set-card"><h2 class="sec-h">Record</h2>${broken ? `<p class="set-msg set-err" role="alert">This record was changed after it was written, from line ${broken}. Compare it with the copy kept off this server.</p>` : '<p class="set-note">Each line is sealed to the one before it, so a change shows.</p>'}<ol class="ga-log">${lines || '<li>Nothing yet.</li>'}</ol></section>`;
 }
 
-export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsItself = () => false, signedIn = () => {}, othersOn = () => '', ownersFirst = () => null, staffMaySign = () => false, staffSignIn = null, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, loginOf = () => null, ownSaved = null, tell, sameSite, assistant, when, heldYes = null, waitsForUndo = () => false, yesSaid = null, userOf = null, heldLine = null }) {
+export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsItself = () => false, signedIn = () => {}, othersOn = () => '', ownersFirst = () => null, staffMaySign = () => false, takesGuests = async () => false, staffSignIn = null, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, loginOf = () => null, ownSaved = null, tell, sameSite, assistant, when, heldYes = null, waitsForUndo = () => false, yesSaid = null, userOf = null, heldLine = null }) {
   const about = (id) => `g${id}`;
   const heldOn = (id) => heldYes?.on(about(id)) || null;
   // A yes whose few seconds of Undo are over (heldyes.js): checked again in full, by whoever said it.
@@ -313,6 +313,21 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
     if (!drivers.has(k)) drivers.set(k, { user: null, session: null, until: 0 });
     return drivers.get(k);
   };
+  // Somebody on the staff is in only for as long as they may be: a request withdrawn, a workspace they have left or an
+  // owner's switch ends it, with what they had done there.
+  const watchGuest = (k) => {
+    const d = driverOf(k);
+    clearInterval(d.watch);
+    d.watch = setInterval(() => {
+      if (!d.guest || d.until <= Date.now()) return clearInterval(d.watch);
+      const a = signIns?.get(d.ask);
+      if (a && staffMaySign(a, { id: d.user })) return;
+      clearInterval(d.watch);
+      Object.assign(d, { user: null, session: null, until: 0, live: '', ask: null, guest: false });
+      browserOf(k).call('POST', '/person', { minutes: 0 }).catch(() => {}); // shuts by itself within the ten minutes if not
+    }, 1500);
+    d.watch.unref?.();
+  };
   const drives = (req) => {
     const d = whose(req) && driverOf(whose(req));
     return !!d && d.until > Date.now() && d.session === device(req) && d.user === req.user?.id;
@@ -368,20 +383,24 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
     const k = whose(req);
     const driver = driverOf(k);
     const ask = askOf(req);
+    const guest = isGuest(req);
+    if (guest && !ask) return no(res, 403); // only ever where a request sends them
     let url = ask ? ask.url : String(req.body?.url || '').trim();
     if (!/^[a-z]+:\/\//i.test(url)) url = `https://${url}`;
     try {
       // Left open on another device of theirs: this one takes over, and the page there stops.
       if (driver.until > Date.now() && !drives(req) && browserOf(k).person == null) throw new Error('Someone else is using it just now.');
       const u = new URL(url);
-      const r = await browserOf(k).call('POST', '/person', { minutes: 10, url: u.href, ...(isGuest(req) ? { guest: true } : { fill: signsItself(k) }) }, 120_000); // signing itself in first takes its time
-      if (isGuest(req) && r.guest !== true) {
-        // A gate from before it could hold somebody to one site: nobody is let in to all of them by it.
+      if (guest && !(await takesGuests(k, u.href))) throw new Error('An owner needs to sign in to this one.');
+      const r = await browserOf(k).call('POST', '/person', { minutes: 10, url: u.href, ...(guest ? { guest: true } : { fill: signsItself(k) }) }, 120_000); // signing itself in first takes its time
+      // Opening takes a while, and it may have been withdrawn meanwhile.
+      if (guest && (r.guest !== true || !staffMaySign(signIns.get(ask.id), req.user))) {
         await browserOf(k).call('POST', '/person', { minutes: 0 });
         throw new Error('An owner needs to sign in to this one.');
       }
       filledIn(k, r, { user: driver.last }); // left from a sign-in that ran out of time
-      Object.assign(driver, { user: req.user.id, last: req.user.id, session: device(req), until: r.until * 1000, live: r.live, site: u.host, ask: ask?.id || null });
+      Object.assign(driver, { user: req.user.id, last: req.user.id, session: device(req), until: r.until * 1000, live: r.live, site: u.host, ask: ask?.id || null, guest });
+      if (guest) watchGuest(k);
       gate.record({ event: 'sign-in started', site: u.host, by: req.user.id, name: nameOf(req.user.id), ...(k === 'main' ? {} : { agent: k }) });
       res.redirect(303, back(k));
     } catch (e) {
@@ -393,12 +412,19 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
     if (!sameSite(req) || !drives(req)) return no(res, 403);
     const k = whose(req);
     try {
-      filledIn(k, await browserOf(k).call('POST', '/person', { minutes: 0 }), driverOf(k));
-      const { ask, site } = driverOf(k);
-      if (site && (!ask || !signIns?.get(ask)?.open)) await browsers.signed?.(k, `https://${site}`, req.user.id);
-      Object.assign(driverOf(k), { user: null, session: null, until: 0, live: '', ask: null });
+      const { ask, site, guest } = driverOf(k);
+      // Somebody on the staff had an empty browser of their own. That one site comes across if the request still stands.
+      const stands = guest && staffMaySign(signIns.get(ask), req.user);
+      const r = await browserOf(k).call('POST', '/person', { minutes: 0, ...(stands ? { keep: true } : {}) }, 120_000);
+      filledIn(k, r, driverOf(k));
+      if (site && !guest && (!ask || !signIns?.get(ask)?.open)) await browsers.signed?.(k, `https://${site}`, req.user.id);
+      Object.assign(driverOf(k), { user: null, session: null, until: 0, live: '', ask: null, guest: false });
       gate.record({ event: 'sign-in finished', by: req.user.id, name: nameOf(req.user.id), ...(k === 'main' ? {} : { agent: k }) });
       const a = ask && signIns?.get(ask);
+      if (guest && r.kept !== true) {
+        const task = a && taskOf(a.taskId);
+        return task && canSee(req.user, task) ? res.redirect(303, `/t/${task.ref}`) : no(res);
+      }
       if (a?.open && signIns.end(a.id, req.user.id)) {
         const task = taskOf(a.taskId);
         await signedIn(task, a, nameOf(req.user.id), req.user.id);
