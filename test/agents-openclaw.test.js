@@ -209,7 +209,7 @@ test('the OpenClaw adapter keeps to the contract and says what it offers', () =>
   for (const m of Object.keys(REQUIRED)) assert.equal(typeof a[m], 'function', m);
   assert.deepEqual([...a.capabilities].sort(), ['fork', 'labels', 'remove', 'rename', 'restarts', 'sessionInfo', 'steer']);
   assert.ok([...a.capabilities].every((c) => c in CAPABILITIES));
-  assert.match(describeAgent(a), /^agent: OpenClaw \(openclaw\); on: steer, fork, rename, remove, restarts, sessionInfo, labels; off: lostRuns, subagents, jobs, jobControl, jobRuns$/);
+  assert.match(describeAgent(a), /^agent: OpenClaw \(openclaw\); on: steer, fork, rename, remove, restarts, sessionInfo, labels; off: lostRuns, subagents, plain, jobs, jobControl, jobRuns$/);
   assert.equal(AGENT_CONNECTIONS.openclaw, OPENCLAW_CONNECTION);
   assert.equal(OPENCLAW_CONNECTION.joinsItself, true);
   assert.equal(limitedByRules('openclaw'), true, 'a member run rests on its rules: OpenClaw has no per-run MCP credential');

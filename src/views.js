@@ -798,7 +798,7 @@ const CHANGE_SERVER_MENU = '<button type="button" class="menu-link" data-change-
 // Which server this is, above the sign-in form (the app has no address bar to show it).
 const CHANGE_SERVER_LOGIN = '<p class="login-at" data-change-server hidden><span data-server-host></span><button type="button" class="link-btn" aria-label="Change server">Change</button></p>';
 const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false, on = false, runs = false) => {
-  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback${helpDot(help)}</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' || runs ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}${role === 'member' ? '<a href="/connections" class="menu-link">Connections</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
+  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback${helpDot(help)}</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' || runs ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}${role === 'member' ? '<a href="/connections" class="menu-link">Connections</a>' : ''}${viewer()?.knows ? '<a href="/knows" class="menu-link">What the company knows</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
   if (!items) return '';
   const label = signedIn ? 'Account' : 'Menu';
   return `<details class="account-menu${on ? ' on' : ''}"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span>${helpDot(help)}</summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
@@ -891,7 +891,7 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
 ${nav.signedIn ? holdDialog(nav.hold) : ''}
 ${callsOn() ? '' : callOffDialog(nav.role)}${callPickDialog(nav)}
 <p class="conn" hidden>Reconnecting…</p>
-<script type="module" src="${asset('app.js')}"></script>${viewer()?.teams || page === 'wide' ? `<script type="module" src="${asset('teams.js')}"></script>` : ''}
+<script type="module" src="${asset('app.js')}"></script>${viewer()?.knows ? `<script type="module" src="${asset('knows.js')}"></script>` : ''}${viewer()?.teams || page === 'wide' ? `<script type="module" src="${asset('teams.js')}"></script>` : ''}
 ${helpTab(nav)}${nav.help ? `<script type="module" src="${asset('help.js')}" data-voice="${nav.help.voice ? 1 : 0}"${nav.help.private ? ' data-private="1"' : ''}></script>` : ''}
 ${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="${names.several ? "It goes straight in as a task, with the page you're on." : `It goes straight to ${esc(names.assistant)} as a task, with the page you're on.`}" data-accent="var(--tab-accent, var(--primary, #06748a))"></script>` : ''}
 </body></html>`;
@@ -2878,6 +2878,7 @@ export function deleteAccountPage({ blocked = '', error = '' } = {}) {
 export const ADMIN_TABS = [
   ['people', 'People', '/admin/people'],
   ['teams', 'Workspaces', '/admin/teams'],
+  ['knows', 'Who gets what', '/admin/knows'],
   ['agents', 'Agents', '/admin/agents'],
   ['new-tasks', 'New tasks', '/admin/new-tasks'],
   ['connections', 'Connections', '/admin/connections'],

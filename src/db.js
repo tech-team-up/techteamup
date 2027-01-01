@@ -12,6 +12,7 @@ import { setupLinkCodes, setupRunLinks } from './links.js';
 import { setupRunTasks } from './runtasks.js';
 import { setupTeamUse } from './teamuse.js';
 import { setupRepeats } from './repeats.js';
+import { setupKnows } from './knows.js';
 import { needsAsking, setupTeams, teamsOn } from './teams.js';
 import { setupPersonSet } from './personset.js';
 import { setupPeople, accountOwnerId, scopeFor } from './people.js';
@@ -646,6 +647,7 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   setupPeople(db);
   setupTeams(db);
   setupTeamUse(db);
+  setupKnows(db);
   setupRepeats(db);
   setupPersonSet(db);
   // Each person's own settings: the account owner's old quiet hours move into theirs.
@@ -659,6 +661,8 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   // delegate_task's own ids for a helper (sa-N-xxxxxxxx) and its delegation id (deleg_xxxxxxxx),
   // mapped to the helper's real session as its events arrive, so an attach by either id lands on
   // the real helper instead of making a second row that never resolves.
+  // A task's chat started again clean: the one before it, which the page still shows and the agent no longer holds.
+  db.exec('CREATE TABLE IF NOT EXISTS chat_before (session_id TEXT PRIMARY KEY, earlier_id TEXT NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS subagent_ids (subagent_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, delegation_id TEXT, task_id INTEGER, created_at INTEGER NOT NULL)');
   db.exec('CREATE INDEX IF NOT EXISTS subagent_ids_delegation ON subagent_ids (delegation_id)');
   queuedIdsOnce(db);
@@ -995,6 +999,16 @@ export function ensureTag(db, name, kind = 'ref') {
 }
 
 // The brand tag of a brands row (made on first use).
+// The chats a conversation was started again from, oldest first.
+export function chatsBefore(db, sessionId) {
+  const out = [];
+  for (let id = String(sessionId); out.length < 50; ) {
+    const r = db.prepare('SELECT earlier_id FROM chat_before WHERE session_id = ?').get(id);
+    if (!r || out.includes(r.earlier_id)) break;
+    out.unshift((id = r.earlier_id));
+  }
+  return out;
+}
 export function brandTag(db, brandId) {
   const t = db.prepare('SELECT * FROM tags WHERE brand_id = ?').get(brandId);
   if (t) return t;
