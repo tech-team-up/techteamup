@@ -362,7 +362,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ operatorLogins = [], systems = null, whatsapp = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null, knows = null }) {
+export function createApp({ diskCopy = null, operatorLogins = [], systems = null, whatsapp = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null, knows = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -491,10 +491,12 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const row = url && kind !== 'disconnect' ? atUrl : sites.find(k, system) || atUrl;
     if (kind === 'disconnect') {
       if (!row) throw refusal(`${system} isn’t connected. Nothing was done.`);
-      if (by != null && by !== row.by_user && !gateOwner(person(db, by))) throw refusal(`Only an owner, or ${person(db, row.by_user)?.label || 'whoever connected it'}, can disconnect ${row.name}. Nothing was done.`);
-      await sites.remove(row.id);
-      siteLine(row, 'site disconnected', by);
-      return { system: row.name, status: 'disconnected', next: `Your browser is signed out of ${row.site}. Say so in a line.` };
+      // Those that share its sign-in go too, so each has to be theirs.
+      const notTheirs = by != null && !gateOwner(person(db, by)) ? [row, ...sites.sharing(row)].find((x) => x.by_user !== by) : null;
+      if (notTheirs) throw refusal(`Only an owner, or ${person(db, notTheirs.by_user)?.label || 'whoever connected it'}, can disconnect ${notTheirs.name}${notTheirs.id === row.id ? '' : `, which shares a sign-in with ${row.name}`}. Nothing was done.`);
+      const { gone } = await sites.remove(row.id);
+      for (const g of gone) siteLine(g, 'site disconnected', by);
+      return { system: row.name, status: 'disconnected', next: `Disconnected: ${words(gone.map((g) => g.name))}${gone.length > 1 ? ', which share a sign-in' : ''}. Say so in a line.` };
     }
     if (!url && !row) throw refusal(`Find the address ${system || 'the site'} signs in at and give it as url (${SIGN_IN_URL.most}). Nothing was done.`);
     const u = siteAddress(url || row.url);
@@ -912,7 +914,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
-    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/(done|saved))?$/], ['POST', /^\/second-step$/],
+    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/(done|saved|not-now))?$/], ['POST', /^\/second-step$/],
     ['GET', /^\/connections$/], ['POST', /^\/connections\/new$/], ['GET', /^\/connect\/\d+$/], ['POST', /^\/connect\/\d+$/], ['POST', /^\/connect\/card\/\d+\/(step|cancel)$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
@@ -1339,7 +1341,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       res.locals.errorRecorded = true; // the right answer while stopping, not a fault
       return res.status(503).json({ ok: false, stopping: true, up });
     }
-    res.json({ ok: true, up });
+    // disk_copy: with the database in memory, whether everything is on disk too (walsync.js). A release waits for it.
+    const copy = diskCopy?.();
+    res.json({ ok: true, up, ...(copy ? { disk_copy: copy } : {}) });
   });
 
   // Inbox: one tab per status (Needs you, Review, Working, Waiting, Done) with counts; only the
@@ -4492,7 +4496,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const callFor = (to) => async (method, path, body, ms = 40_000) => {
       const r = await fetch(g.url + path, { method, signal: AbortSignal.timeout(ms), headers: { authorization: `Bearer ${g.key}`, 'content-type': 'application/json', ...(to ? { 'x-ttu-browser': to } : {}) }, body: body ? JSON.stringify(body) : undefined });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw Object.assign(new Error(r.status === 422 && j.error ? `${j.error}.` : 'The browser didn’t answer. Try again in a minute.'), { status: 400 });
+      if (!r.ok) throw Object.assign(new Error(r.status === 422 && j.error ? `${j.error}.` : path === '/forget-site' && r.status === 409 ? 'Someone is using the browser, so nothing was changed. Try again when they’ve finished.' : path === '/forget-site' ? 'It may still be signed in. Press Disconnect again in a minute.' : 'The browser didn’t answer. Try again in a minute.'), { status: 400 });
       return j;
     };
     const call = callFor(null);
@@ -5144,7 +5148,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (uid != null && !mine.length) return null;
     return mine.flatMap((k) => {
       const uses = browserPeople(k);
-      return sites.on(k).map((r) => ({ ...r, uses: uid == null ? uses : { ...uses, places: uses.places.filter((w) => w.people.some((p) => p.id === uid)) } }));
+      return sites.on(k).map((r) => ({ ...r, sharing: sites.sharing(r).map((x) => x.name), uses: uid == null ? uses : { ...uses, places: uses.places.filter((w) => w.people.some((p) => p.id === uid)) } }));
     });
   };
   const connectionLines = async (user) => {
@@ -5261,9 +5265,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (!sites || !gateOwner(req.user)) return refuse(req, res, 'Only a company owner can do this.');
     if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
     try {
-      const row = await sites.remove(req.body?.id);
-      siteLine(row, 'site disconnected', req.user.id);
-      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(`${row.name} is disconnected.`)}`);
+      const { gone } = await sites.remove(req.body?.id);
+      for (const g of gone) siteLine(g, 'site disconnected', req.user.id);
+      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(gone.length > 1 ? `${words(gone.map((g) => g.name))} are disconnected. They share a sign-in.` : `${gone[0].name} is disconnected.`)}`);
     } catch (e) {
       res.redirect(303, `/admin/connections?error=${encodeURIComponent(e.message)}`);
     }
@@ -5462,7 +5466,7 @@ async function main() {
   // DB_RAM_DIR: the live database in memory, a durable copy on disk kept by the WAL process (ramdb.js),
   // so a busy disk never holds the app's thread on a write.
   const ram = env.DB_RAM_DIR ? prepareRamDb({ dbPath, ramDir: env.DB_RAM_DIR }) : (leaveRamDb({ dbPath }), null);
-  const db = openDb(dbPath);
+  const db = openDb(dbPath, { checkpoints: !ram });
   if (ram) console.log(`database in memory at ${ram.live}; durable copy ${ram.durable}`);
   // A new install needs nothing written by hand first (firstrun.js): the MCP token and push keys
   // are made beside the database unless the env file gives them, and the app's address is
@@ -5984,7 +5988,7 @@ async function main() {
     setInterval(() => whatsapp.tidy(), 60 * 60_000).unref();
   }
   const knows = startKnows({ db, tasks, ask, files, adapter, baseUrl });
-  const app = createApp({ operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ diskCopy: () => walSync.copy(), operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   if (background) heldYes.start();
   // Any line of the record the copy missed last time.
   gateShip?.().catch((e) => console.error(`approvals log: not copied at start: ${e.message}`));
@@ -6024,13 +6028,13 @@ async function main() {
     repeats.stopTimer();
     tokens.stop();
     operator?.close();
-    server.close(() => {
-      walSync.stop().finally(() => {
-        db.close();
-        process.exit(0);
-      });
+    // With the database in memory the app's connection is never closed (walsync.js, stop).
+    const end = () => walSync.stop().finally(() => {
+      if (!ram) db.close();
+      process.exit(0);
     });
-    setTimeout(() => process.exit(0), 3000).unref();
+    server.close(end);
+    setTimeout(ram ? end : () => process.exit(0), 3000).unref();
   };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);

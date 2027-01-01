@@ -29,7 +29,7 @@ const ALLOWED = {
   'firstrun.js': [3, 'the keys and setup code of a new install, before it has an owner'],
   'memprotect.js': [1, 'a thread name, in /proc, which is not a disk'],
   'operator.js': [1, 'a socket left by a crash, at start-up'],
-  'ramdb.js': [16, 'moving the database in and out of memory, before it is opened'],
+  'ramdb.js': [19, 'moving the database in and out of memory, before it is opened'],
   'secretbox.js': [3, 'the encryption key of a new install, at start-up'],
   'skillfiles.js': [1, 'its own folder, at start-up'],
   'stall.js': [1, 'a thread name, in /proc, which is not a disk'],
@@ -46,6 +46,7 @@ const DATABASES = {
   'search.js': [1, "the app's own, read by a worker"],
   'stall.js': [1, 'in memory only'],
   'usageworker.js': [1, "the app's own, read by a worker"],
+  'walsync.js': [1, 'the empty one beside a database in memory that holds the lock, as the app stops'],
 };
 // These are processes of their own, so nothing they wait for holds the app.
 const OTHER_PROCESS = ['walsyncworker.js', 'spawnerchild.js'];
