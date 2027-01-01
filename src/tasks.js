@@ -687,7 +687,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
   }
   const slots = slotsOn ? createSlots({ db, holders, helpers: runningHelpers, helperTasks, holding, cooling: (id) => claude.cooling() && !exempt(id), usage: () => { try { return usage(); } catch { return null; } }, onChange: (id) => (isRoutineKey(id) ? hub.emit('any', { type: 'slots' }) : emit(id, { type: 'task' })), log }) : null;
   if (slots) db.prepare('UPDATE tasks SET slot_wait_since = NULL WHERE slot_wait_since IS NOT NULL').run();
-  if (slots) watchLine(db, () => new Set(slots.queue().filter((w) => w.held && !w.routine).map((w) => w.taskId)));
+  if (slots) watchLine(db, slots.heldAmong);
   // The answers still waiting on a voice note, for voiceSweep at start: an index of just those, not
   // every answer ever given (megabytes of them). The query repeats the index's condition word for word
   // (the marker has no LIKE wildcards or quotes in it).

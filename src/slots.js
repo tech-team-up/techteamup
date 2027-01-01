@@ -472,6 +472,21 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     return place;
   }
 
+  // Which of these tasks wait in the line but are held there, as their entries in queue() say, asking
+  // only their own holds. A card that steps aside for newer work asks this (db.js atWork), several times a
+  // page: building the line for it read every waiting task each time.
+  function heldAmong(taskIds) {
+    const asked = new Set(taskIds);
+    const held = new Set();
+    waiters.sort(before);
+    for (const w of waiters) {
+      if (!asked.size) break;
+      if (!asked.delete(w.taskId)) continue;
+      if (!w.forced && (holdsTask(w.meta, w.taskId) || allHeld(w.taskId, w.meta))) held.add(w.taskId);
+    }
+    return held;
+  }
+
   // Whether a run of this routine is waiting in line. The workers' poll asks it for every scheduled
   // check it follows (hundreds), so it looks at the waits alone and never builds the line.
   const routineWaiting = (jobId) => waiters.some((w) => w.meta?.jobId === jobId);
@@ -878,6 +893,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     keepLine,
     queue,
     placeOf,
+    heldAmong,
     keep,
     runNow,
     reprioritise,
