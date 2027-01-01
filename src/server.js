@@ -504,7 +504,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const here = cards ? await systems.all().catch(() => null) : null;
     if (svc) {
       // Its look-ups are on for fewer people than use this browser: its website would hand them what an owner kept back.
-      const on = here?.on[svc] || [];
+      if (!here) throw refusal(`Who can use ${SYSTEMS[svc].name} couldn’t be checked just now, so nothing was done. Try again in a few minutes.`);
+      const on = here.on[svc] || [];
       const has = on.length ? whoUses(db, svc, on).people.map((p) => p.id) : null;
       if (has && usersOf(k).some((p) => !has.includes(p.id))) throw refusal(`${SYSTEMS[svc].name} isn’t on for everyone who shares this browser, and signing in to its website here would show it to all of them. Nothing was done. Don’t look for another way to reach it. Say that a company owner chooses who can use it, and if the person this is for is one, offer to do this in a private task.`);
     }

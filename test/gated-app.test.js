@@ -1096,6 +1096,11 @@ test('a system an owner kept to owners isn’t handed to everyone by signing in 
   for (const a of [{ system: 'Xero' }, { system: 'The accounts' }, { system: 'Xero', do: 'login' }]) assert.match((await go('connection_request', a)).error, /isn’t on for everyone who shares this browser/, JSON.stringify(a));
   assert.equal(x.asked.filter((a) => a[1] === '/sign-in').length, 0);
   x.db.prepare('DELETE FROM connected_sites').run();
+  // When who has it can't be read, that is a no.
+  const cmd = fs.readFileSync(`${dir}/cmd.mjs`);
+  fs.writeFileSync(`${dir}/cmd.mjs`, 'process.exit(3)');
+  assert.match((await go('connection_request', { system: 'The accounts' })).error, /couldn’t be checked just now, so nothing was done/);
+  fs.writeFileSync(`${dir}/cmd.mjs`, cmd);
   // Given to that workspace by an owner, its website is an owner's to open like any other that shows money.
   setConnection(x.db, main, 'xero', { used_by: 'teams', teams: [brand] }, 1);
   assert.equal((await go('connection_request', { system: 'The accounts' })).status, 'waiting for an owner');
