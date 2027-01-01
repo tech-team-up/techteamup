@@ -1,5 +1,6 @@
 import { spawn } from './spawner.js'; // never from the app itself
 import fs from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import path from 'node:path';
 import { transcribeProvider } from './connections.js';
 import { dropFile } from './drop.js';
@@ -75,31 +76,45 @@ export function createTranscriber({ db, url = '', token = '', language = 'en', w
     if (f?.task_id != null) onChange(f.task_id, id);
   };
 
-  async function once(f) {
+  async function once(f, gone) {
     const c = cfg();
     if (!c) throw Object.assign(new Error('speech-to-text was disconnected'), { permanent: true });
     const p = transcribeProvider(c);
-    const r = await p.request(c, { body: fs.readFileSync(f.path), mime: f.mime, name: path.basename(f.path) }, { fetchImpl, timeoutMs: 30 * 60_000 });
+    const r = await p.request(c, { body: fs.readFileSync(f.path), mime: f.mime, name: path.basename(f.path) }, { fetchImpl: (u, o) => fetchImpl(u, { ...o, signal: AbortSignal.any([o.signal, gone]) }), timeoutMs: 30 * 60_000 });
     if (!r.ok) throw Object.assign(new Error(r.error || `${p.where(c)} answered ${r.status}`), { permanent: [400, 401, 403, 404, 413, 415, 422].includes(r.status) });
     return { text: r.text, by: p.by(c) };
   }
 
+  // A note taken away meanwhile (Remove) ends here quietly, within a second, so the next one isn't kept waiting.
   async function work(id) {
-    let f = row(id);
-    if (!f) return;
-    const dur = await prepare(f).catch(() => null);
-    if (dur) db.prepare('UPDATE files SET duration = ?, size = ? WHERE id = ?').run(dur, fs.statSync(f.path).size, id);
-    f = row(id);
-    if (dur && f?.task_id != null) onChange(f.task_id);
+    const gone = new AbortController();
+    const watch = setInterval(() => db.open && !row(id) && gone.abort(), 1000).unref();
+    try {
+      await typeUp(id, gone.signal);
+    } finally {
+      clearInterval(watch);
+    }
+  }
+  async function typeUp(id, gone) {
+    const was = row(id);
+    if (!was) return;
+    const dur = await prepare(was).catch(() => null);
+    const f = row(id);
+    if (!f) return void (await dropFile(was.path, log)); // tidy() may have put the deleted recording back
+    const size = dur && fs.statSync(f.path, { throwIfNoEntry: false })?.size;
+    if (size) db.prepare('UPDATE files SET duration = ?, size = ? WHERE id = ?').run(dur, size, id);
+    if (size && f.task_id != null) onChange(f.task_id);
     const until = Date.now() + retryForMs;
     for (let n = 1; ; n++) {
       try {
-        const { text, by } = await once(f);
+        const { text, by } = await once(f, gone);
+        if (!row(id)) return;
         set.run('done', text, null, id);
         setBy.run(by, id);
         log.log(`voice note ${id} typed up (${text.split(' ').filter(Boolean).length} words)`);
         return;
       } catch (e) {
+        if (!row(id)) return;
         const why = e.name === 'TimeoutError' ? 'it took too long' : e.cause?.code === 'ECONNREFUSED' ? 'the speech service is not running' : e.message;
         // The app stopping: left as being typed up, and start-up picks it up again.
         if (stopped) return;
@@ -110,7 +125,8 @@ export function createTranscriber({ db, url = '', token = '', language = 'en', w
           return;
         }
         log.log(`voice note ${id}: ${why}; trying again in ${Math.round(wait / 1000)}s`);
-        await new Promise((r) => setTimeout(r, wait).unref?.());
+        await sleep(wait, null, { ref: false, signal: gone }).catch(() => {});
+        if (!row(id)) return;
       }
     }
   }
