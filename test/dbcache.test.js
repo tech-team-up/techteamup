@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { openDb, noAccessTimes } from '../src/db.js';
-import { cacheBudget, warmDb, CACHE_MIN_BYTES, CACHE_MAX_BYTES } from '../src/dbcache.js';
+import { cacheBudget, warmDb, worthWarming, CACHE_MIN_BYTES, CACHE_MAX_BYTES } from '../src/dbcache.js';
 import { cachedReads } from '../src/cachedreads.js';
 
 const readCalls = () => Number(/syscr:\s*(\d+)/.exec(fs.readFileSync('/proc/self/io', 'utf8'))[1]);
@@ -70,6 +70,60 @@ test('warm-up: after it every table and index is read without touching the file'
     const reads = readCalls() - before;
     assert.ok(reads < 100, `reads after the warm-up went to the file ${reads} times`);
     db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a database that already lives in memory is not warmed; one on a disk is', () => {
+  assert.equal(worthWarming('/x/live.db', () => ({ type: 0x01021994 })), false);
+  assert.equal(worthWarming('/x/live.db', () => ({ type: 0xef53 })), true);
+  assert.equal(worthWarming('/x/live.db', () => { throw new Error('no statfs'); }), true);
+  assert.equal(worthWarming(':memory:'), false);
+  const server = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  assert.match(server, /if \(!worthWarming\(db\.name\)\)[^\n]*\n\s*else warmDb\(/, 'the app asks before it warms');
+});
+
+// A token ledger of 79,000 pages pulled in one go held every page for half a second to a second after
+// each start: a big table or index is pulled a stretch at a time, whatever its rows look like.
+test('warm-up gives the thread back part way through a big table or index', { skip: !linux && 'needs /proc/thread-self/io' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-dbcache-'));
+  const file = path.join(dir, 'app.db');
+  try {
+    const made = openDb(file);
+    made.exec('CREATE TABLE ledger (id INTEGER PRIMARY KEY, body BLOB NOT NULL); CREATE INDEX ledger_body ON ledger(body)');
+    const ins = made.prepare('INSERT INTO ledger (id, body) VALUES (?, ?)');
+    // ids with a wide gap in the middle: a stretch is a number of rows, not of ids
+    made.transaction(() => {
+      for (let i = 0; i < 24_000; i++) ins.run(i < 12_000 ? i - 50 : i + 5e9, Buffer.alloc(900, i % 251));
+    })();
+    made.close();
+    const db = openDb(file);
+    const pages = (name) => db.prepare('SELECT COUNT(*) AS n FROM dbstat WHERE name = ?').get(name).n;
+    const size = { table: pages('ledger'), index: pages('ledger_body') };
+    assert.ok(size.table > 5000 && size.index > 5000, JSON.stringify(size));
+    db.close();
+    const cold = openDb(file);
+    const threadReads = () => Number(/syscr:\s*(\d+)/.exec(fs.readFileSync('/proc/thread-self/io', 'utf8'))[1]);
+    let most = 0;
+    let was = threadReads();
+    let on = true;
+    const turn = () => {
+      const now = threadReads();
+      most = Math.max(most, now - was);
+      was = now;
+      if (on) setImmediate(turn);
+    };
+    turn();
+    const done = await warmDb(cold);
+    on = false;
+    assert.equal(done.skipped, '');
+    assert.ok(done.stretches > done.objects + 4, `${done.stretches} stretches for ${done.objects} objects`);
+    assert.ok(most < size.table, `${most} pages read in one stretch`);
+    const before = threadReads();
+    for (const name of ['ledger', 'ledger_body']) cold.prepare('SELECT COUNT(*) AS n FROM dbstat WHERE name = ?').get(name);
+    assert.ok(threadReads() - before < 20, 'every page of both is in the cache');
+    cold.close();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

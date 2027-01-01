@@ -837,7 +837,7 @@ Triggers on `tasks` keep both of those indexes. `taskTextIndex` makes one and fi
 
 Every page and agent call is answered on one thread, and SQLite reads on it are synchronous, so a read that has to wait on the disk stops everything. Three layers keep the database in memory:
 
-- **SQLite's own cache** holds the whole file (`dbcache.js`, sized to the file, warmed after start) and long values go through it too (`cachedreads.js`).
+- **SQLite's own cache** holds the whole file (`dbcache.js`, sized to the file and, for a database on a disk, filled after start a short stretch at a time; one in memory already, `DB_RAM_DIR`, is not warmed, because the warm-up only got in the way of the first pages) and long values go through it too (`cachedreads.js`).
 - **That cache is empty after every restart, and SQLite drops all of it whenever another program commits to the file** (in WAL mode any change by another connection does). Pages then come from the host's file cache. The app logs `database: another program wrote to it` when that happens, so whatever writes the live file from outside can be found; nothing should.
 - **The host keeps the app's memory and the database file even when it runs short.** The installed service runs in a slice of its own (`<name>.slice`, no dashes) with `MemoryMin=` (3 GB, at most a quarter of the machine). On a shared host the file was otherwise the first thing dropped (3% of it was in the host's cache), and one dropped SQLite cache then meant thousands of page reads from a busy disk: a 75 s freeze in the lab. `MemoryLow=` is not enough (best effort: a fast allocation burst breached it and kept only 33% of the file); `MemoryMin=` kept 100% under a 26 GB burst, including the pages read by a service run that had since restarted, which is why it sits on the slice.
 
@@ -1060,6 +1060,11 @@ itself, so there is nothing to re-apply and nothing to restore by hand.
 A global hold is separate from a task's workflow status. Idle and queued Working tasks are shown as On hold in the held section, never counted as active Working. Their pending input, original status, individual pauses and delays remain untouched. Owner decisions and reviews stay visible. The API returns on_hold alongside the preserved workflow status, and a held Working task's status_label is On hold. A single-task Resume on this overlay lets through only that task.
 
 Hold activation, restart and the minute safety pass examine actual live task turns and attached workers, including Done tasks. A Done task's last turn is stopped; a Done task with detached workers receives stop-only cleanup and is never restarted by releasing the hold.
+
+### Many tasks at once
+Switching it on or off never stops the app answering, however many tasks it covers. The tasks stop and carry on one after another with the thread given back in between (`myPass` in src/tasks.js, which every turn's start goes through too), and while they carry on the run line stands still (`keepLine` in src/slots.js), so they take the slots in their usual order and work that joined the line meanwhile doesn't go ahead of them. Joining or leaving the line reads no other waiting task in full and tells each of them once.
+
+Each task keeps the hold's mark until it is let go, and what it is then owed is written on it (`tasks.carry_on`) until its turn is on its way. So an app that stops halfway finishes on its next start (`wakeHold`, `carryOnOwed`), and a hold switched on again meanwhile takes over the ones not yet let go. Tests: test/hold-size.test.js.
 
 ### Work started outside the line
 Jobs an agent starts on its own host and leaves running (a detached batch that sends messages, say) never pass through the app's line, so the app can't hold them. They should check the same switch before each action, by reading `work_hold` through the app's authenticated MCP tools, and fail closed: while held, or when the hold can't be read, don't act. A batch stopped this way is not replayed; what it had left stays in its own queue for the next permitted run. Host health checks, the app's own services and business data services are not task execution and stay on.

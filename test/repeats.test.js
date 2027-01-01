@@ -418,7 +418,7 @@ test('all work on hold: a one-off on a task its owner let through runs on time, 
   const through = await onceIn(c, { status: 'waiting', waiting_on: 'Acme', check_at: new Date(Date.now() + 864e5).toISOString(), give_up_at: new Date(Date.now() + 1728e5).toISOString(), owner_action: 'nothing', our_action: 'nothing' });
   const held = await onceIn(c, { status: 'waiting', waiting_on: 'Acme', check_at: new Date(Date.now() + 864e5).toISOString(), give_up_at: new Date(Date.now() + 1728e5).toISOString(), owner_action: 'nothing', our_action: 'nothing' });
   const asks = await onceIn(c, { status: 'needs_you', needs: 'Which one?', options: ['A', 'B'] });
-  c.tasks.holdOn({ letThrough: [through.ref] });
+  await c.tasks.holdOn({ letThrough: [through.ref] });
   const says = /The step booked for [^<]*\d\d:\d\d hasn&#39;t run, because all work is on hold/;
   const n = c.adapter.runs.length;
   assert.doesNotMatch(strip(c, held.ref), says, 'not before its time');
@@ -444,7 +444,7 @@ test('all work on hold: a one-off on a task its owner let through runs on time, 
 test('all work on hold: Run now on a repeating job lets its task through, and it runs', async (t) => {
   const c = await start(t);
   const x = await c.daily();
-  c.tasks.holdOn({});
+  await c.tasks.holdOn({});
   const n = c.adapter.runs.length;
   assert.equal((await c.as('fin', `/t/${x.ref}/repeat/${x.job}/now`, {})).status, 200);
   await until(() => c.adapter.runs.length > n);
@@ -482,7 +482,7 @@ test('a task the hold stopped part way keeps its jobs for when the hold ends, an
   await until(() => /A long piece/.test(c.last().input));
   c.db.prepare('UPDATE tasks SET owner_resumed_at = NULL WHERE id = ?').run(x.id);
   const going = c.last();
-  c.tasks.holdOn({});
+  await c.tasks.holdOn({});
   c.adapter.status[going.id] = { status: 'cancelled' };
   await until(() => !c.tasks.activeRun(x.id));
   assert.ok(getTask(c.db, x.ref).paused_at, 'the hold paused it');

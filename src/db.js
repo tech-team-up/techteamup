@@ -19,7 +19,7 @@ import { migrateQuiet } from './quiet.js';
 import { CONNECTIONS_SCHEMA } from './connections.js';
 import { viewer } from './viewer.js';
 import Database from 'better-sqlite3';
-import { sizeCache } from './dbcache.js';
+import { inMemoryFolder, sizeCache } from './dbcache.js';
 import { useCachedReads } from './cachedreads.js';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -295,23 +295,8 @@ export function noAccessTimes(file) {
 }
 
 // journal_size_limit for a database file: 0 (cut the WAL back when it starts again) on a disk
-// filesystem, -1 (keep it at its size) when the file really lives in memory (tmpfs). DB_PATH is a link to
-// the live copy when DB_RAM_DIR is set, so the folder of the file it points to is what counts.
-const TMPFS_MAGIC = 0x01021994;
-export function walSizeLimit(file, statfs = fs.statfsSync) {
-  if (file === ':memory:') return 0;
-  try {
-    let real = file;
-    try {
-      real = fs.realpathSync(file);
-    } catch {
-      // not made yet: its folder decides
-    }
-    return statfs(path.dirname(real)).type === TMPFS_MAGIC ? -1 : 0;
-  } catch {
-    return 0;
-  }
-}
+// filesystem, -1 (keep it at its size) when the file really lives in memory (tmpfs).
+export const walSizeLimit = (file, statfs) => (file !== ':memory:' && inMemoryFolder(file, statfs) ? -1 : 0);
 
 export function openDb(file) {
   if (file !== ':memory:') {
@@ -585,6 +570,10 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   addColumn('tasks', 'reopened_from', 'TEXT');
   // The wait a Waiting task had when its own worker started and moved it to Working.
   addColumn('tasks', 'held_wait', 'TEXT');
+  // What a task let go from a pause is owed until its turn is on its way (tasks.js unpause):
+  // { info, via, checks } as JSON, so an app that stops in between still carries it on.
+  addColumn('tasks', 'carry_on', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS tasks_carry_on ON tasks(id) WHERE carry_on IS NOT NULL');
   // Waiting for an AI account to be connected (tasks.js aiWait): { since, first } as JSON.
   addColumn('tasks', 'ai_wait', 'TEXT');
   // A test task an automated check filed: never in the owner's lists, counts or alerts.
