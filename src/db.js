@@ -299,7 +299,9 @@ export function noAccessTimes(file) {
 // filesystem, -1 (keep it at its size) when the file really lives in memory (tmpfs).
 export const walSizeLimit = (file, statfs) => (file !== ':memory:' && inMemoryFolder(file, statfs) ? -1 : 0);
 
-export function openDb(file) {
+// checkpoints: false = this connection never copies its WAL back by itself, from its first write (ramdb.js:
+// the copier does, and a WAL started again before it has run would be one it never saw).
+export function openDb(file, { checkpoints = true } = {}) {
   if (file !== ':memory:') {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     // Long values are read through the app's own cache too, not straight from the file (cachedreads.js).
@@ -320,6 +322,7 @@ export function openDb(file) {
     return st;
   };
   db.pragma('journal_mode = WAL');
+  if (!checkpoints) db.pragma('wal_autocheckpoint = 0');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
   // The whole database in the app's own memory, so a busy host dropping its file cache can't make a

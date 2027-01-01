@@ -22,14 +22,19 @@
 // If the worker can't run (or stops), the app's connection goes back to checkpointing itself.
 //
 // With the database in memory (DB_RAM_DIR, ramdb.js) the worker also keeps the durable copy on disk:
-// see walsyncworker.js. Then a worker that stops is started again instead.
+// see walsyncworker.js. Then a worker that stops is started again instead, and the log says once when changes
+// have been off the disk for a while, since when, and when they are on it again.
 // An in-process ':memory:' database (tests) has nothing to sync and is left alone.
 import fs from 'node:fs';
 import os from 'node:os';
 import { fork } from 'node:child_process'; // once, as the app starts, while it is small
+import Database from 'better-sqlite3';
 
 export const SYNC_MS = 200;
 export const CHECKPOINT_PAGES = 1000;
+// How long changes may be off the disk before the log says so, and how long a stop waits for the last ones.
+export const TELL_MS = 10_000;
+export const STOP_MS = 5000;
 
 // Pages in the WAL not yet copied into the database, from the first 136 bytes of the -shm file:
 // mxFrame (last valid frame) at 16, nBackfill (frames already checkpointed) at 96, native byte order.
@@ -41,8 +46,8 @@ export function walBacklog(buf, little = os.endianness() === 'LE') {
   return mx > done ? mx - done : 0;
 }
 
-export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointPages = CHECKPOINT_PAGES, durable = null }) {
-  const noop = { stop: async () => {}, stats: async () => null, active: false };
+export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointPages = CHECKPOINT_PAGES, durable = null, tellMs = TELL_MS }) {
+  const noop = { stop: async () => {}, stats: async () => null, copy: () => null, active: false };
   if (db.memory) return noop;
   if (String(db.pragma('journal_mode', { simple: true })).toLowerCase() !== 'wal') return noop;
   // The real file: with the database in memory (ramdb.js) the path the app opened is a link to it, and
@@ -54,6 +59,28 @@ export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointP
   let restarts = 0;
   let seq = 0;
   const waiting = new Map();
+  // Database in memory: since when changes aren't on disk (null: they are), why, and whether that was said.
+  let behind = null;
+  const fallBehind = (why) => {
+    if (behind) {
+      behind.why = why || behind.why;
+      return;
+    }
+    behind = { since: new Date(), why, told: false };
+    const b = behind;
+    setTimeout(() => {
+      if (behind !== b || stopping) return;
+      b.told = true;
+      log.error?.(`changes made since ${b.since.toISOString()} are not on disk yet: ${b.why || 'the copy on disk is being brought up to date'}. They are safe unless this machine stops; the log says when they are on disk`);
+    }, tellMs).unref?.();
+  };
+  const caughtUp = ({ how, ms }) => {
+    restarts = 0;
+    if (!behind) return;
+    const s = ((Date.now() - behind.since) / 1000).toFixed(1);
+    if (behind.told || how) log.log?.(`database: everything is on disk, ${s} s after ${behind.since.toISOString()}${how ? ` (copy on disk ${how} in ${ms} ms)` : ''}`);
+    behind = null;
+  };
   const answerAll = () => {
     for (const w of waiting.values()) w(null);
     waiting.clear();
@@ -63,10 +90,11 @@ export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointP
     answerAll();
     if (durable) {
       // Database in memory: commits are durable only through the worker, so it is started again (it
-      // makes the durable copy afresh). The app's connection must never checkpoint here: a WAL started
+      // carries on from what is on disk). The app's connection must never checkpoint here: a WAL started
       // again past frames not yet copied would lose them from the durable copy.
       const wait = Math.min(60000, 1000 * 2 ** Math.min(restarts, 6));
       restarts++;
+      fallBehind('the process that copies them stopped');
       log.error?.(`wal sync worker stopped (${why}): started again in ${wait / 1000} s; commits since are not on disk until then`);
       worker = null;
       setTimeout(() => !stopping && start(), wait).unref?.();
@@ -82,6 +110,7 @@ export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointP
     log.error?.(`wal sync worker stopped (${why}): the app's thread checkpoints the database again`);
   };
   const start = () => {
+    if (durable) fallBehind('');
     const w = fork(new URL('./walsyncworker.js', import.meta.url), [JSON.stringify({ file, syncMs, checkpointPages, durable })], { execArgv: ['--max-old-space-size=64'], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
     const idle = () => {
       w.unref();
@@ -95,6 +124,10 @@ export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointP
     };
     w.on('message', (m) => {
       if (m.type === 'error') log.error?.(`wal sync: ${m.message}`);
+      if (m.type === 'state' && worker === w) {
+        if (m.ready) caughtUp(m);
+        else fallBehind(m.why || '');
+      }
       if (m.type === 'stats') {
         const cb = waiting.get(m.id);
         waiting.delete(m.id);
@@ -132,13 +165,32 @@ export function createWalSync({ db, log = console, syncMs = SYNC_MS, checkpointP
       });
       if (w.connected) w.send({ type: 'stats', id }, () => {}); // one that has ended answers null (ended)
     }),
+    // Whether everything is on disk, for a release to wait on. Null for a database on disk.
+    copy: () => (durable ? { up_to_date: !behind, since: behind?.since.toISOString() ?? null } : null),
     // Before the app's connection closes (that close checkpoints and removes the WAL as the last one).
+    //
+    // Database in memory: the last thing the app does before it exits, its connection never closed. The wait holds
+    // the app's thread, so nothing is committed while the worker makes its last pass: with the app running on, what
+    // it wrote meanwhile was only in the live copy, and the next start had to copy all of it. Past STOP_MS
+    // the worker finishes alone, and the next app's carries on from wherever it got to.
     stop: () => new Promise((resolve) => {
       if (stopping) return resolve();
       stopping = true;
       const w = worker;
       if (!w) return resolve();
       if (w.exitCode !== null || w.signalCode !== null) return resolve();
+      if (durable) {
+        w.kill('SIGUSR2'); // not a message: those wait for this thread
+        const lock = new Database(`${file}-copying`, { timeout: STOP_MS });
+        try {
+          lock.exec('BEGIN EXCLUSIVE');
+        } catch {
+          // still finishing
+        } finally {
+          lock.close();
+        }
+        return resolve();
+      }
       const t = setTimeout(() => w.kill('SIGKILL'), 5000);
       w.ref();
       w.once('exit', () => {
