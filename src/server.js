@@ -2847,7 +2847,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     const refs = ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, listed: true, snoozed: false, ...(viewer() ? { mine: viewer() } : {}) }).map((t) => t.ref));
     const asked = req.query.cur ? getTask(db, String(req.query.cur)) : null;
     const cur = asked && canSee(db, viewer(), asked) ? asked : null;
-    res.json({ refs, status: cur?.status || null, snoozed: isSnoozed(cur) || isPaused(cur) });
+    res.json({ refs, status: cur?.status || null, card: cur ? cardKey(cur) : null, snoozed: isSnoozed(cur) || isPaused(cur) });
   });
 
   // Stop a standing approval: the next ask for that action comes to the owner again.

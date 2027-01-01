@@ -1,4 +1,4 @@
-/* global document, getComputedStyle, innerHeight */
+/* global document, window, getComputedStyle, innerHeight */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -270,5 +270,60 @@ test('phone inbox: the list scrolled by the page (not the owner) under a still f
   await wait(1000);
   assert.doesNotMatch(s.delivered(), /Send Taylor|do it myself/, 'a tap as the page scrolled itself took nothing');
   await steadyTap(page, sel);
+  await until(() => /Go ahead: Send Taylor the email/.test(s.delivered()));
+});
+
+test('phone: a button that stayed where it was takes the tap, whatever changed round it', { timeout: 120000 }, async (t) => {
+  const s = await start(t);
+  const ref = await actionCard(s.ctx);
+  const page = await (await s.browser.newContext(PHONE)).newPage();
+  const sel = 'form.answer button[value="Go ahead: Send Taylor the email"]';
+  await page.goto(`${s.base}/t/${ref}`);
+  await untilSettled(page);
+  // The line from the task before going: the message box gives back the room it had made for it.
+  await page.evaluate(() => {
+    document.documentElement.dataset.lines = 'composer';
+    document.documentElement.style.setProperty('--lines-h', '60px');
+  });
+  await wait(1300);
+  const before = await centre(page, sel);
+  const room = () => page.evaluate(() => document.querySelector('.task-top').clientHeight);
+  const was = await room();
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.lines;
+    document.documentElement.style.removeProperty('--lines-h');
+  });
+  await wait(100);
+  const after = await centre(page, sel);
+  assert.ok(Math.abs(after.y - before.y) < 2, 'the button did not move');
+  assert.notEqual(await room(), was, 'though the room it is in did');
+  await page.touchscreen.tap(after.x, after.y);
+  await until(() => /Go ahead: Send Taylor the email/.test(s.delivered()));
+});
+
+test('phone list: rows added above with the scroll moved to match do not cost a tap', { timeout: 120000 }, async (t) => {
+  const s = await start(t);
+  const ref = await actionCard(s.ctx);
+  const page = await (await s.browser.newContext(PHONE)).newPage();
+  const sel = `form.answer[action="/t/${ref}/message"] button[value="Go ahead: Send Taylor the email"]`;
+  await page.goto(`${s.base}/?tab=needs_you`);
+  await page.evaluate(() => {
+    const pad = (h) => Object.assign(document.createElement('div'), { style: `height:${h}px` });
+    for (const e of [document.documentElement, document.body]) e.style.overflowAnchor = 'none'; // the page moves the scroll, not the browser
+    document.querySelector('[data-live-list]').prepend(pad(600));
+    document.querySelector('[data-live-list]').append(pad(1500));
+    window.scrollTo(0, 500);
+  });
+  await wait(300);
+  await untilSettled(page);
+  const before = await centre(page, sel);
+  await page.evaluate(() => {
+    document.querySelector('[data-live-list]').prepend(Object.assign(document.createElement('div'), { style: 'height:200px' }));
+    window.scrollBy(0, 200);
+  });
+  await wait(100);
+  const after = await centre(page, sel);
+  assert.ok(Math.abs(after.y - before.y) < 2, `the button did not move (${before.y} to ${after.y})`);
+  await page.touchscreen.tap(after.x, after.y);
   await until(() => /Go ahead: Send Taylor the email/.test(s.delivered()));
 });
