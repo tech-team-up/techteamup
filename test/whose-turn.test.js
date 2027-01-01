@@ -82,7 +82,7 @@ test('a turn cut off and carried on stays with the person it was for, not the ta
   // The lead writes: his own turn again.
   s.tasks.update(s.ref, { status: 'waiting', ...WAIT() });
   await s.ends(next);
-  await s.tasks.message(s.ref, 'Thanks', { by: { id: 1 } });
+  await s.tasks.message(s.ref, 'Thanks', { user: { id: 1 } });
   assert.equal((await s.nth(3)).for_user, 1);
 });
 
@@ -137,9 +137,9 @@ test('paused partway and resumed by the lead, the turn is still hers', async (t)
 
 test('words a colleague changed while they waited are the colleague’s', async (t) => {
   const s = await two(t, 'member');
-  await s.tasks.message(s.ref, 'Start', { by: { id: 1 } });
+  await s.tasks.message(s.ref, 'Start', { user: { id: 1 } });
   await s.nth(1);
-  await s.tasks.message(s.ref, 'Check my email', { by: { id: s.priya } });
+  await s.tasks.message(s.ref, 'Check my email', { user: { id: s.priya } });
   const q = () => s.db.prepare('SELECT id, author_id FROM queued WHERE task_id = ?').get(s.id);
   s.tasks.editQueued(s.ref, q().id, 'Check my email today', s.priya);
   assert.equal(q().author_id, s.priya);
@@ -152,7 +152,7 @@ test('where everyone is a company owner, each turn is still the writer’s', asy
   s.db.prepare("INSERT OR REPLACE INTO team_standing (user_id, standing) VALUES (?, 'owner')").run(s.priya);
   assert.equal(T.allOwners(s.db), true);
   s.db.prepare('UPDATE tasks SET owner_id = ? WHERE id = ?').run(s.priya, s.id);
-  await s.tasks.message(s.ref, 'Check my email', { by: { id: 1 } });
+  await s.tasks.message(s.ref, 'Check my email', { user: { id: 1 } });
   await s.nth(1);
   assert.equal(s.who(), 1);
 });
