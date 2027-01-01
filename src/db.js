@@ -578,6 +578,7 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   addColumn('tasks', 'reopened_from', 'TEXT');
   // The wait a Waiting task had when its own worker started and moved it to Working.
   addColumn('tasks', 'held_wait', 'TEXT');
+  addColumn('tasks', 'of_nobody', 'INTEGER'); // made by a turn with nobody behind it: its first turn is nobody's too, never its lead's
   // What a task let go from a pause is owed until its turn is on its way (tasks.js unpause):
   // { info, via, checks } as JSON, so an app that stops in between still carries it on.
   addColumn('tasks', 'carry_on', 'TEXT');

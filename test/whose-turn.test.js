@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addPerson, setOwner } from '../src/auth.js';
 import { getTask } from '../src/db.js';
-import { nameRuns, personOfWork } from '../src/runscope.js';
+import { nameRuns, personOfRun, personOfWork } from '../src/runscope.js';
 import * as T from '../src/teams.js';
 import { setup, until, WAIT } from './helpers.js';
 
@@ -199,4 +199,55 @@ test('a note that arrives while her turn is going waits for a turn of its own', 
   await s.tasks.note(s.ref, 'Open her mailbox.', { source: 'Look-up', act: true, from: 1 });
   assert.equal(steered.length, 0);
   assert.equal(s.db.prepare('SELECT edited_by FROM queued WHERE task_id = ?').get(s.id).edited_by, 1);
+});
+
+test('a note beside the app’s own takes each to whoever it is for', async (t) => {
+  const s = await two(t, 'member');
+  const wait = WAIT();
+  s.tasks.update(s.ref, { status: 'waiting', ...wait });
+  await s.tasks.message(s.ref, 'Order it', { user: { id: s.priya } });
+  const hers = await s.nth(1);
+  await s.tasks.note(s.ref, 'Look at this.', { source: 'Look-up', act: true, from: 1 });
+  s.adapter.steerRun = null;
+  await s.tasks.note(s.ref, 'Yes was tapped.', { source: 'Approvals', act: true });
+  assert.deepEqual(s.db.prepare('SELECT author_id, edited_by FROM queued WHERE task_id = ? ORDER BY id').all(s.id).map((q) => [q.author_id, q.edited_by]), [[null, 1], [null, s.priya]]);
+  s.tasks.update(s.ref, { status: 'waiting', ...wait });
+  await s.ends(hers);
+  const his = await s.nth(2);
+  assert.equal(his.for_user, 1);
+  assert.doesNotMatch(his.input, /Yes was tapped/);
+  s.tasks.update(s.ref, { status: 'waiting', ...wait });
+  await s.ends(his);
+  const back = await s.nth(3);
+  assert.equal(back.for_user, s.priya);
+  assert.match(back.input, /Yes was tapped/);
+});
+
+test('another’s note during the app’s review has a turn of its own after it, and the review’s own is only recorded', async (t) => {
+  const s = await two(t, 'member');
+  s.db.prepare("INSERT INTO task_runs (run_id, task_id, kind, input, status, created_at) VALUES ('rev2', ?, 'review', '', 'running', 1)").run(s.id);
+  const steered = [];
+  s.adapter.steerRun = async (...a) => (steered.push(a), { accepted: true });
+  assert.equal((await s.tasks.note(s.ref, 'All is well.', { source: 'Review', act: true, from: 1, own: true })).recorded, true);
+  assert.equal((await s.tasks.note(s.ref, 'The parcel is late.', { source: 'Look-up', act: true, from: s.priya })).recorded, undefined);
+  assert.equal((await s.tasks.note(s.ref, 'So is the other.', { source: 'Look-up', act: true, from: 1 })).recorded, undefined);
+  assert.equal(steered.length, 0);
+  assert.deepEqual(s.db.prepare('SELECT edited_by FROM queued WHERE task_id = ? ORDER BY id').all(s.id).map((q) => q.edited_by), [s.priya, 1]);
+});
+
+test('the lead’s note isn’t pushed into a turn that is nobody’s, and a task nobody’s turn made starts as nobody’s', async (t) => {
+  const s = await two(t, 'member');
+  const steered = [];
+  s.adapter.steerRun = async (...a) => (steered.push(a), { accepted: true });
+  await s.tasks.note(s.ref, 'Look.', { source: 'Nightly job', act: true, from: 0 });
+  const run = await s.nth(1);
+  assert.equal(personOfRun(run.run_id), 0);
+  await s.tasks.note(s.ref, 'Open my mailbox.', { source: 'Look-up', act: true, from: 1 });
+  assert.equal(steered.length, 0);
+  await s.tasks.note(s.ref, 'And this.', { source: 'Nightly job', act: true, from: 0 });
+  assert.equal(steered.length, 1, 'nobody’s own goes in');
+  const made = await s.tasks.create({ brand: s.db.prepare('SELECT name FROM brands ORDER BY sort, id LIMIT 1').get().name, title: 'Made', brief: 'b', owner: '1', onSaved: (id) => s.db.prepare('UPDATE tasks SET of_nobody = 1 WHERE id = ?').run(id) });
+  const first = () => s.db.prepare('SELECT for_user FROM task_runs WHERE task_id = ?').get(getTask(s.db, made.ref).id);
+  await until(first);
+  assert.equal(first().for_user, 0);
 });

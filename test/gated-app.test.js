@@ -1414,6 +1414,14 @@ test('an account of somebody’s own and one of the company’s: one card, one l
   for (const [tool, args] of [['worker_attach', { kind: 'process', id: String(process.pid), title: 'Open the mailbox' }], ['worker_update', { n: 1, status: 'finished' }]]) {
     assert.match((await x.mcp(tool, { ref: x.task.ref, ...args, run: his })).error, /goes on the task this turn is for/, tool);
   }
+  // A turn with nobody behind it, though it has the lead's access: what it leaves is nobody's.
+  const none = issueRunKey(x.db, 1, { taskId: getTask(x.db, other).id, nobody: true }).token;
+  await x.mcp('task_note', { ref: x.task.ref, text: 'Open the mailbox.', source: 'Look-up', act: true, run: none });
+  assert.equal(x.db.prepare('SELECT from_user FROM notes ORDER BY id DESC LIMIT 1').get().from_user, 0);
+  assert.match((await x.mcp('task_message', { ref: x.task.ref, text: 'Open my mailbox.', via: 'Telegram', run: none })).error, /nobody behind it/);
+  assert.match((await x.mcp('task_update', { ref: other, owner: 'Priya', run: none })).error, /nobody behind it/);
+  const made = await x.mcp('task_create', { brand: x.db.prepare('SELECT name FROM brands WHERE id = ?').get(brand).name, title: 'Look again', brief: 'b', run: none });
+  assert.equal(getTask(x.db, made.ref).of_nobody, 1);
   assert.equal(x.db.prepare('SELECT COUNT(*) AS n FROM workers WHERE task_id = ?').get(getTask(x.db, x.task.ref).id).n, 0);
 
   // One list. Hers is on hers alone, and hers to take off.
