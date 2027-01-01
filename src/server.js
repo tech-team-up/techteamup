@@ -420,6 +420,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     return { system: a.name, status: 'waiting for an owner', next: `${place} doesn’t have your browser yet. The task shows an owner one button to give it. Send only a summary with task_update (no status, needs, context, options or action), say so in a line, then end your turn. You get a turn when they have, and connect it then.` };
   };
   const peopleOf = (k) => browserPeople(k).people.map((p) => p.name).join(', ');
+  // Everybody but the one about to sign in, whose work can use this browser.
+  const othersOn = (k, uid) => words(browserPeople(k).people.filter((p) => p.id !== uid).map((p) => p.name));
   const siteLine = (row, event, by, more = {}) => gate.record({ event, site: row.site, by, name: by == null ? '' : person(db, by)?.label || 'Someone', ...(row.browser === 'main' ? {} : { agent: row.browser }), ...more });
   async function connectSite(task, { system, url, why, login, kind }, by, agent) {
     const k = signIns.whose?.(task, url, agent) || agent;
@@ -2344,7 +2346,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
     task.signIns = signIns.openOn(task.id).map((a) => {
-      if (!a.allow) return { ...a, can: !viewer() || gate.mayKind(viewer(), 'web'), who: orWords(mayDrive().map((p) => p.label)) };
+      if (!a.allow) return { ...a, can: !viewer() || gate.mayKind(viewer(), 'web'), others: viewer() ? othersOn(a.agent, viewer().id) : '', who: orWords(mayDrive().map((p) => p.label)) };
       const place = placeOfWork(a.allow);
       return { ...a, mine: !!viewer() && gateOwner(viewer()), place: place.name, people: words(place.people.map((p) => p.name)), open: words(sites.on(a.agent).map((x) => x.name)), owners: words(listPeople(db).filter(gateOwner).map((p) => p.label)) };
     });
@@ -4350,6 +4352,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   gatedRoutes(app, {
     browsers,
     signIns,
+    othersOn,
     signsItself: (k) => sites.signsItself(k),
     signedIn: async (task, a, who, by) => {
       await sites.add(a.agent, { url: a.url, name: a.name, by }).then((c) => c.fresh && siteLine(c, 'site connected', by), (e) => log.error(`connected site: ${e.message}`));
