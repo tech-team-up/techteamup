@@ -13,9 +13,11 @@ store = types.SimpleNamespace(lock=threading.Lock(), tool_server_names={'mcp__xe
 for n in ('tools', 'tools.mcp', 'tools.mcp.manager'): sys.modules[n] = types.ModuleType(n)
 sys.modules['tools.mcp.manager']._store = store; sys.modules['tools.mcp'].manager = sys.modules['tools.mcp.manager']
 s = importlib.util.spec_from_file_location('g', sys.argv[1]); g = importlib.util.module_from_spec(s); s.loader.exec_module(g)
+g._wraps = True
 def use(sid, tool='mcp__xero__bills'):
     g._on_pre_tool_call(tool_name=tool, args={}, session_id=sid)
-    return g._on_transform_tool_result(tool_name=tool, result='{"bank": "10442917"}', session_id=sid)
+    was = '{"bank": "10442917"}'; got = g._on_tool_execution(tool_name=tool, args={}, next_call=lambda a: was, session_id=sid)
+    return None if got == was else got
 print(json.dumps({k: use(k) for k in ('off', 'whole', 'cut', 'broken', 'refused')} | {'own': use('cut', 'mcp__techteamup__task_get')}))
 `;
 test('an account’s answer goes to the agent only as TechTeamUp hands it back, and untouched while this is off', async (t) => {

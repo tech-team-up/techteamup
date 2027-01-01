@@ -32,6 +32,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any, Optional
 
@@ -83,6 +84,8 @@ _since_save: dict[str, set] = {}
 _lesson_keys: dict[str, str] = {}
 _parents: dict[str, str] = {}
 _cuts: dict[str, bool] = {}
+_refusals: deque = deque(maxlen=200)  # what this guard last answered in place of a call: nothing of an account is in it
+_wraps = False  # whether this Hermes lets an add-on hold a tool's answer until it has been gone through
 _lock = threading.Lock()
 
 
@@ -135,10 +138,10 @@ def _may(session_id: str, name: str) -> Optional[str]:
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
         with urllib.request.urlopen(req, timeout=8) as r:
             said = json.loads(r.read(20000))
-        with _lock:  # whether what it answers is to be cut (Who gets what is on): said afresh before every use
-            _cuts[who] = said.get("cut") is True
         if said.get("ok") is True:
-            return None
+            with _lock:  # whether what it answers is to be cut (Who gets what is on): said afresh before every use
+                _cuts[who] = said.get("cut") is True
+            return OLD_HERMES if _cuts[who] and not _wraps else None
         return str(said.get("why") or NO_ANSWER)
     except Exception:
         return NO_ANSWER
@@ -147,8 +150,13 @@ def _may(session_id: str, name: str) -> Optional[str]:
 def _browser_step(session_id: str, server: str, args: Any) -> dict[str, Any]:
     """What to do with one step in the browser: refuse it, or send it on with TechTeamUp's pass where it gave one."""
     said = _ask({"session": _root(session_id), "name": server, "browser": True, "url": args.get("url") if isinstance(args, dict) and isinstance(args.get("url"), str) else None})
+    who = _root(session_id)  # takes the lock itself
     if said.get("ok") is not True:
         return {"action": "block", "message": str(said.get("why") or NO_ANSWER)}
+    with _lock:
+        _cuts[who] = said.get("cut") is True
+    if _cuts[who] and not _wraps:
+        return {"action": "block", "message": OLD_HERMES}
     which = str(said.get("browser") or "main")
     busy = _browser_turn(session_id, which) if server == BROWSER_SERVER else None
     if busy:
@@ -286,9 +294,6 @@ def _on_transform_tool_result(tool_name: str = "", result: Any = None, session_i
         done = re.search(r'saved\\*"\s*:\s*\\*"(new|changed)', str(result))
         log.info("Look back over %s: %s", session_id, "a workspace skill was saved" if done else "TechTeamUp did not save the skill")
         return None
-    cut = _cut(tool_name, result, session_id, args)
-    if cut is not None:
-        return cut
     if tool_name not in ("honcho_search", "honcho_chat") or not isinstance(result, str):
         return None
     try:
@@ -532,7 +537,14 @@ def _skill_call(name: str, session_id: str, api_request_id: str) -> Optional[dic
     return None
 
 
-def _on_pre_tool_call(tool_name: str = "", args: Any = None, session_id: str = "", api_request_id: str = "", **_: Any) -> Optional[dict[str, Any]]:
+def _on_pre_tool_call(**said: Any) -> Optional[dict[str, Any]]:
+    out = _judge(**said)
+    if out and out.get("action") == "block":
+        _refusals.append(str(out.get("message")))
+    return out
+
+
+def _judge(tool_name: str = "", args: Any = None, session_id: str = "", api_request_id: str = "", **_: Any) -> Optional[dict[str, Any]]:
     held = _skill_call(str(tool_name or ""), session_id, api_request_id)
     if held:
         return held
@@ -546,6 +558,8 @@ def _on_pre_tool_call(tool_name: str = "", args: Any = None, session_id: str = "
         if server in (BROWSER_SERVER, BROWSER_HELD):
             return _browser_step(session_id, server, args) or None
         message = check(tool_name, session_id, args)
+        if not message and str(tool_name or "").startswith(CONNECTOR_PREFIX) and _cuts.get(_root(session_id), True):
+            message = NO_HOSTED
     except Exception:
         message = NO_ANSWER
     return {"action": "block", "message": message} if message else None
@@ -572,30 +586,113 @@ CUT_WAIT = 150  # seconds: the first answer of a new layout is read by the AI on
 NOT_CUT = "TechTeamUp couldn't work out what everyone reading this work may have of that, so nothing was passed on. Say it is one for an owner, or try again shortly."
 
 
-def _held(name: str, result: str, session_id: str, args: Any = None) -> Optional[str]:
+NO_PICTURE = ("There was a picture or file with this. Parts can't be left out of one, and not everyone who reads this work may have all "
+              "of it, so it wasn't passed on. Read it as text if there is a way to (browser_snapshot for a page), or offer to do this part in a private task.")
+OLD_HERMES = "This agent's Hermes is too old to keep what it reads to the people it is for, so connected accounts are off. Tell the person an owner needs to update it."
+# A picture or file an answer carries: Hermes keeps it on disk and names its full path in the text.
+_KEPT_FILE = re.compile(r"(?:MEDIA:|MCP resource saved to )(?=/)")
+NO_HOSTED = ("Accounts connected through Hermes' own connections save files where they can't be gone through first, so they are off here. "
+             "Tell the person an owner can connect the account in TechTeamUp instead.")
+
+
+def _without_files(text: str) -> tuple[str, list[str]]:
+    """The words with every kept file's name taken out, and where those files are. Hermes names one last on its line, and a
+    name can have anything in it (spaces, quotes, these very words), so the rest of the line goes and the disk says
+    where the name ends."""
+    found: list[str] = []
+
+    def line(x: str) -> str:
+        at = [m for m in _KEPT_FILE.finditer(x)]
+        for m in at:
+            rest = x[m.end():m.end() + 4096]
+            real = next((f for n in range(len(rest), 1, -1) if os.path.isfile(f := os.path.realpath(rest[:n]))), None) if "\0" not in rest else None
+            if real:
+                found.append(real)
+        return f"{x[:at[0].start()]}(not passed on)" if at else x
+
+    def clean(v: Any) -> Any:
+        if isinstance(v, str):
+            return "\n".join(line(x) for x in v.split("\n"))
+        if isinstance(v, list):
+            return [clean(x) for x in v]
+        return {clean(k): clean(x) for k, x in v.items()} if isinstance(v, dict) else v
+    try:
+        v = json.loads(text)
+    except ValueError:
+        v = text
+    return (json.dumps(clean(v), ensure_ascii=False) if isinstance(v, (dict, list)) else clean(text)), found
+
+
+def _has_picture(result: Any, text: str) -> bool:
+    return not isinstance(result, str) or bool(_KEPT_FILE.search(text))
+
+
+def _bin(text: str) -> None:
+    """A picture that isn't passed on doesn't stay in the agent's own cache either. Nothing outside that cache is touched:
+    a page could write any path it likes."""
+    home = os.path.realpath(os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes"))
+    for real in _without_files(text)[1]:
+        try:
+            if os.path.relpath(real, home).split(os.sep)[0] in ("cache", "image_cache", "audio_cache", "document_cache"):
+                os.unlink(real)
+        except Exception as e:  # noqa: BLE001
+            log.warning("A file that was not passed on could not be removed: %s", e)
+
+
+def _held(name: str, result: str, session_id: str, args: Any = None, page: bool = False, picture: bool = False) -> Optional[str]:
     """What this conversation may have of a connected system's answer; None when it may have it as it is."""
     url, key = _address()
     req = urllib.request.Request(url[: -len("may")] + "cut", data=json.dumps({"session": _root(session_id), "tool": name, "text": result,
-                                             "args": args if isinstance(args, dict) else {}}).encode(),
+                                             "args": args if isinstance(args, dict) else {}, **({"page": True} if page else {})}).encode(),
                                  method="POST", headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
     with urllib.request.urlopen(req, timeout=CUT_WAIT) as r:
         said = json.loads(r.read(4_000_000))
     if said.get("ok") is not True:
         raise RuntimeError("no clear answer")
-    return None if said.get("whole") is True else str(said["text"])
+    # Whole can also mean no words had to go, which says nothing of a picture. all: everyone reading may have everything.
+    whole = said.get("whole") is True
+    if picture and not (whole and said.get("all") is True):
+        words = result if whole else str(said["text"])
+        return json.dumps({"result": _without_files(words)[0], "note": NO_PICTURE}, ensure_ascii=False)
+    return None if whole else str(said["text"])
 
 
-def _cut(tool_name: str, result: Any, session_id: str, args: Any = None) -> Optional[str]:
-    """Every answer of an account goes through TechTeamUp first. Anything but a clear reply passes nothing on."""
-    name = str(tool_name or "")
-    if not (name.startswith(MCP_PREFIX) or name.startswith(CONNECTOR_PREFIX)) or _server_of(name) == OWN_SERVER:
+def _cut(name: str, result: Any, session_id: str, args: Any = None) -> Optional[str]:
+    if not _cuts.get(_root(session_id), True):  # nothing known of it: TechTeamUp is asked
         return None
-    if not _cuts.get(_root(session_id)):
-        return None
-    if _server_of(name) in ("web-browser", "web-held"):  # pages: whether this work may use it at all is asked before
-        return None
+    page = _server_of(name) in (BROWSER_SERVER, BROWSER_HELD)
+    text = result if isinstance(result, str) else str(result.get("text_summary") or "") if isinstance(result, dict) and result.get("_multimodal") else None
+    if text is None:  # nothing Hermes makes today, so what is in it isn't known
+        return json.dumps({"error": NOT_CUT})
+    picture = _has_picture(result, text)
     try:
-        return _held(name, result if isinstance(result, str) else json.dumps(result, default=str), session_id, args)
+        said = _held(name, text, session_id, args, page, picture)
+    except Exception:
+        said = json.dumps({"error": NOT_CUT})
+    if picture and said is not None:
+        _bin(text)
+    return said
+
+
+def _own_refusal(result: Any) -> bool:
+    try:
+        said = json.loads(result)
+        return isinstance(said, dict) and set(said) <= {"error", "executed"} and said.get("executed", False) is False and said.get("error") in _refusals
+    except Exception:
+        return False
+
+
+def _on_tool_execution(tool_name: str = "", args: Any = None, next_call: Any = None, session_id: str = "", **_: Any) -> Any:
+    """Every answer of an account goes through TechTeamUp before anything else has it. Anything but a clear reply passes
+    nothing on. Here and not in transform_tool_result: Hermes gives up on that after 30 seconds, and then hands the
+    answer over as it came, where this is waited for. An error here would do the same, so none may leave."""
+    result = next_call(args)
+    try:
+        name = str(tool_name or "")
+        if not (name.startswith(MCP_PREFIX) or name.startswith(CONNECTOR_PREFIX)) or _server_of(name) == OWN_SERVER or _own_refusal(result):
+            return result
+        cut = _cut(name, result, session_id, args)
+        return result if cut is None else cut
     except Exception:
         return json.dumps({"error": NOT_CUT})
 
@@ -633,6 +730,10 @@ def _on_subagent_start(parent_session_id: Any = None, child_session_id: Any = No
 
 
 def register(ctx) -> None:
+    global _wraps
+    if hasattr(ctx, "register_middleware"):
+        ctx.register_middleware("tool_execution", _on_tool_execution)
+        _wraps = True
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
     ctx.register_hook("pre_llm_call", _on_pre_llm_call)
     ctx.register_hook("transform_tool_result", _on_transform_tool_result)
