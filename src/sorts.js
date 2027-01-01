@@ -66,7 +66,7 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
     // Somebody's words on a piece of work, before anyone or the assistant gets them.
     // readers: who reads the work. Returns { words: what goes to the work, kept: how much was held back, health, more }.
     // more: kinds they asked about that they may have and somebody else reading may not.
-    async takeIn({ text, userId, readers, taskId = null, own = false }) {
+    async takeIn({ text, userId, readers, taskId = null, teamId = null, apart = false, own = false }) {
       const who = people(db).find((p) => p.id === userId)?.name || 'someone';
       let d;
       try { d = await sort(text, { by: who }); } catch (e) {
@@ -76,14 +76,15 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
         return { bare: text, words: own ? text : '', kept: 0, health: 0, more: [], asked: [], unsure: !own };
       }
       let kept = 0;
+      const ids = [];
       const held = [];
       let sick = 0;
       for (const f of d.facts) {
         if (f?.health && !health()) { sick++; continue; }
         if (f && !own) f.open = await openToAll(f);
         if (!keepable(f)) continue;
-        const x = asFact(f, { saidBy: who, saidId: userId, taskId, ownId: own ? userId : null });
-        addFact(db, x);
+        const x = asFact(f, { saidBy: who, saidId: userId, taskId, teamId, apart, ownId: own ? userId : null });
+        ids.push(addFact(db, x));
         if (!own && !mayHave(db, readers, { kind: kindNamed(db, x.kind), details: x.details, aboutId: x.aboutId, subjectOk: x.subjectOk })) { kept++; held.push({ kind: x.kind, details: x.details }); }
       }
       const cut = !own && readers.length > 1 && (kept || sick);
@@ -101,10 +102,10 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
       // sorting couldn't take them out of aren't kept at all, and their writer is told.
       const bare = !sick ? text : d.bare != null && d.bare !== text ? d.bare : '';
       const shared = sick && d.clean === text ? '' : (d.clean ?? '');
-      return { bare, words: !cut ? bare : stuck && !stays.length ? '' : shared, kept: cut && (d.clean !== text || !stays.length) ? kept : 0, health: sick, more, asked, stays, stuck: stuck && !stays.length };
+      return { bare, words: !cut ? bare : stuck && !stays.length ? '' : shared, kept: cut && (d.clean !== text || !stays.length) ? kept : 0, health: sick, more, asked, stays, facts: ids.filter(Boolean), stuck: stuck && !stays.length };
     },
     // What a file holds, read to its end in parts. fileId: who may open it follows. Without one nothing is kept.
-    async readDoc({ parts, from, taskId = null, fileId = null, ownId = null }) {
+    async readDoc({ parts, from, taskId = null, fileId = null, ownId = null, teamId = null, apart = false, saidId = null }) {
       const held = [];
       let sick = 0;
       const one = async (p) => {
@@ -120,7 +121,7 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
           }
           if (!String(f.kind || '').trim()) continue;
           if (ownId == null) f.open = await openToAll(f);
-          const x = asFact(f, { saidBy: from, outside: true, taskId, fileId, ownId });
+          const x = asFact(f, { saidBy: from, outside: true, taskId, fileId, ownId, teamId, apart, saidId });
           if (fileId != null) {
             if (keepable(f)) addFact(db, x);
             else if (ownId == null) addKind(db, { name: x.kind, about: x.kindAbout, details: x.details, openAll: x.openAll });

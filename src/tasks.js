@@ -46,7 +46,7 @@ import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantT
 import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeString, localeTime } from './clock.js';
 import { jobOfInput, jobsAhead } from './repeats.js';
-import { aboutOf, covers, knowsOn, setAbout } from './knows.js';
+import { aboutOf, covers, give, knowsOn, setAbout } from './knows.js';
 import { memoryPlace, ownersOnly, personSees, runTeams, setPrivate, sharesByDefault, team as teamRow, teamsOn } from './teams.js';
 import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunNote, memberRunRules, noteRun, personOfRun, teamRunNote, teamRunRules, scopeOfRun } from './runscope.js';
 import { isNoAiAccount } from './aiready.js';
@@ -3294,6 +3294,12 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       if (worker != null && worker !== '') setTaskWorker(db, getTask(db, ref), worker);
       for (const w of list(add_watchers)) setWatching(db, getTask(db, ref), w, true);
       for (const w of list(remove_watchers)) setWatching(db, getTask(db, ref), w, false);
+      // Put on it by a person, they can open it, whatever it is about.
+      if (by?.id) {
+        const t = getTask(db, ref);
+        const w = workerOf(db, t);
+        for (const id of [owner != null && owner !== '' ? ownerIdOf(db, t) : null, worker != null && worker !== '' && w.type === 'person' ? w.id : null, ...list(add_watchers).map((x) => findPerson(db, x)?.id)]) if (id != null) give(db, t.id, id);
+      }
       touch(task.id);
     })();
     task = getTask(db, ref);

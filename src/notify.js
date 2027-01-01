@@ -518,6 +518,8 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
       const body = JSON.stringify({ title: task.title, body: plainText(line).slice(0, 180), url: task.url || `/t/${task.ref}`, tag, actions: [], open: openTagsNow() });
       let sent = 0;
       for (const id of [...new Set(ids.map(idOf))]) {
+        // Nobody is sent words from a task they can't open.
+        if (task.id != null && id != null && teamsOn(db) && !canSee(db, person(db, id), task)) continue;
         const prefs = readPrefs(db, id);
         if (prefs.alerts[kind] === false || (kind === 'messages' && !prefs.alerts.messages)) {
           log.log(`tell ${task.ref}: person ${id ?? 'owner'} turned these off`);

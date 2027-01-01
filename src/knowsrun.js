@@ -46,6 +46,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
   const steer = createSteer({ db, complete: ai, log, today });
   const layouts = createRecords({ db, complete: ai, log });
   const on = () => K.knowsOn(db);
+  const saidIn = new Map(); // ask id -> the facts kept from it, until its task is made
   const filing = new Map(); // ask id -> what it asks about, until its task is made
   const early = new Map(); // task id -> the full picture's answer, begun while the words were being sorted
   const extra = new Map(); // task id -> lines for its next turn
@@ -75,7 +76,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     const line = extra.get(task.id);
     extra.delete(task.id);
     return [r.text, line, FIND + (K.readersOfTask(db, task.id).every((u) => isOwner(db, u)) ? OWNERS : STAFF)].filter(Boolean).join('\n\n');
-  }, (taskId, askId) => { if (filing.has(askId)) K.setAbout(db, taskId, filing.get(askId)); filing.delete(askId); add(taskId, handed.get(askId)); handed.delete(askId); }, (sid) => on() && !!db.prepare('SELECT 1 FROM info_uncut WHERE session_id = ?').get(sid));
+  }, (taskId, askId) => { if (filing.has(askId)) K.setAbout(db, taskId, filing.get(askId)); filing.delete(askId); K.factsOfTask(db, saidIn.get(askId), taskId); saidIn.delete(askId); add(taskId, handed.get(askId)); handed.delete(askId); }, (sid) => on() && !!db.prepare('SELECT 1 FROM info_uncut WHERE session_id = ?').get(sid));
 
   // --- New kinds ---
   // What a system or a message brings that nobody has decided on is held back, and suggested for each person once
@@ -180,10 +181,13 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     try { await adapter.deleteSession(old); return all; } catch (e) { log.error?.(`removing a chat: ${e.message}`); return false; }
   }
 
+  // The agent's own browser, whenever it was connected.
+  const sites = () => { if (!K.kindNamed(db, K.SITES) && db.prepare("SELECT 1 FROM agent_connections WHERE name IN ('web-browser', 'web-held')").get()) K.addKind(db, { name: K.SITES, about: 'Anything on a website the agent’s own browser is signed in to, whoever signed it in' }); };
+
   const api = {
     ...K, sorts, steer, spent, filing, on, news,
     // Sorted before it is attached. Until then, and when it can't be read, it opens for owners and whoever sent it.
-    async readFile(id, { taskId = null, own = false, by = null } = {}) {
+    async readFile(id, { taskId = null, teamId = null, apart = false, own = false, by = null } = {}) {
       const f = files?.row(id);
       if (!f || db.prepare('SELECT 1 FROM info_files WHERE file_id = ?').get(id)) return;
       const name = path.basename(f.name);
@@ -194,7 +198,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       if (!got) { if (by != null) K.tell(db, by, NOT_READ(name)); return; }
       if (got.words) read.set(id, got.words);
       let r;
-      try { r = await sorts.readDoc({ parts: got.parts, from: `the file ${name}`, fileId: id, taskId, ownId: own ? by : null }); } catch (e) {
+      try { r = await sorts.readDoc({ parts: got.parts, from: `the file ${name}`, fileId: id, taskId, teamId, apart, saidId: f.uploaded_by ?? by, ownId: own ? by : null }); } catch (e) {
         if (!e.declined) throw e;
         read.delete(id);
         K.dropFileFacts(db, id); // whatever its first parts gave before it stopped
@@ -206,8 +210,9 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       news();
     },
     // Words before they are stored: what goes to the work. Their writer is told only when something was lost.
-    async incoming({ text, userId, readers, taskId = null, own = false }) {
-      const r = await sorts.takeIn({ text, userId, readers, taskId, own });
+    async incoming({ text, userId, readers, taskId = null, teamId = null, apart = false, own = false }) {
+      const r = await sorts.takeIn({ text, userId, readers, taskId, teamId, apart, own });
+      if (r.kept && r.words.trim()) K.tell(db, userId, 'Part of what you wrote isn’t for everyone who reads that task, so it was left out. To work on that part, start a private task.');
       // With nothing left to send they are told in the answer to it; otherwise it is said once until they've read it.
       if (r.health && (r.words.trim() || r.bare.trim() || r.kept || r.asked.length)) K.tellOnce(db, userId, K.HEALTH_LEFT);
       if (r.unsure && taskId == null) K.tellOnce(db, userId, 'Something you asked couldn’t be checked, so it was started as a private task.');
@@ -262,7 +267,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       const near = K.words(what).filter((w) => w.length > 3);
       const all = isOwner(db, by);
       const own = taskId == null ? [] : [taskId];
-      const found = db.prepare('SELECT id, title, brief, summary, request, needs, context, result FROM tasks WHERE id IS NOT ? AND deleted_at IS NULL').all(taskId).filter((t) => { const h = K.norm(Object.values(t).join(' ')); return near.filter((w) => h.includes(w)).length >= Math.max(2, near.length / 2); }).map((t) => t.id);
+      const found = K.tasksSaying(db, near).filter((id) => id !== taskId).filter((id) => { const h = K.norm(K.cellsOf(db, id).map((c) => c.text).join(' ')); return near.filter((w) => h.includes(w)).length >= Math.max(1, Math.min(2, near.length), near.length / 2); });
       // Somebody who isn't an owner changes only the tasks they lead. Owners are told there may be more.
       const others = all ? found : found.filter((id) => ownerIdOf(db, getTaskById(db, id)) === by && K.readersOfTask(db, id).includes(by));
       if (taskId != null && !all && !K.readersOfTask(db, taskId).includes(by)) own.length = 0;
@@ -274,7 +279,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       for (let round = 0; round < 4 && !done; round++) {
         // Long fields go in pieces that overlap, and everything in batches, so nothing is passed over for its length.
         const cells = [...own, ...others].flatMap((id) => K.cellsOf(db, id).flatMap((c) => Array.from({ length: Math.max(1, Math.ceil((c.text.length - 400) / 5600)) }, (_, i) => ({ ...c, task: id, piece: c.text.slice(i * 5600, i * 5600 + 6000) }))));
-        const facts = K.facts(db).filter((f) => all || (f.said_id === by && K.factFor(db, [by], f)));
+        const facts = K.facts(db).filter((f) => all || f.said_id === by);
         const batches = [];
         for (let i = 0; i < cells.length; i += 60) batches.push({ cells: cells.slice(i, i + 60), facts: [] });
         for (let i = 0; i < facts.length; i += 300) batches.push({ cells: [], facts: facts.slice(i, i + 300) });
@@ -331,7 +336,8 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       }
       db.prepare("INSERT INTO meta (key, value) VALUES ('knows_on', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(want ? '1' : '0');
       if (want) db.prepare('INSERT OR IGNORE INTO info_uncut (session_id) SELECT session_id FROM tasks WHERE session_id IS NOT NULL').run();
-      if (want && db.prepare("SELECT 1 FROM agent_connections WHERE name IN ('web-browser', 'web-held')").get()) K.addKind(db, { name: K.SITES, about: 'Anything on a website the agent’s own browser is signed in to, whoever signed it in' });
+      if (want) db.prepare("INSERT INTO meta (key, value) VALUES ('knows_since', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(Date.now()));
+      if (want) sites();
       K.note(db, by, null, `switched Who gets what ${want ? 'on' : 'off'}`);
       if (want) await api.meet(by);
     },
@@ -388,7 +394,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       const spoken = o.files?.said || '';
       // Each file is read first. One not everybody here may have isn't put in front of the agent in this work.
       const ids = o.files?.ids || [];
-      for (const id of ids) await api.readFile(id, { taskId: t.id, own, by: uid });
+      for (const id of ids) await api.readFile(id, { taskId: t.id, teamId: t.brand_id, apart: isPrivate(db, t.id) && !own, own, by: uid });
       const out = ids.filter((id) => (files.row(id)?.kind !== 'audio' || unheard(files.row(id))) && (K.sickFile(db, id) || !readers.every((u) => K.mayFile(db, u, id))));
       out.forEach((id) => read.delete(id));
       add(t.id, wordsIn(ids));
@@ -401,7 +407,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       }
       if (!typed.trim() && !spoken) return send(ref, out.length && out.length === ids.length ? 'I sent a file.' : text, o);
       if (typed.trim() && !spoken) api.begin(t, typed);
-      const r = await api.incoming({ text: [typed, spoken].filter(Boolean).join('\n\n'), userId: uid, readers, taskId: t.id, own });
+      const r = await api.incoming({ text: [typed, spoken].filter(Boolean).join('\n\n'), userId: uid, readers, taskId: t.id, own, teamId: t.brand_id, apart: isPrivate(db, t.id) && !own });
       if (r.unsure) { early.delete(t.id); throw say('This couldn’t be checked for everyone who reads this task, so it hasn’t been sent. Ask it in a private task instead.', 422); }
       // Something not for everyone here that the words make no sense without. With nobody else in it yet, the task closes to
       // whoever may not have it. Once others have joined in it isn't sent, and its writer is told where to say it.
@@ -427,12 +433,13 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       if (!on() || by == null || a.ask) return make(a);
       const team = db.prepare('SELECT id FROM brands WHERE name = ? OR key = ?').get(a.brand, a.brand)?.id;
       const readers = K.readersIn(db, team);
-      const r = await api.incoming({ text: a.brief && a.brief !== a.title ? `${a.title}\n${a.brief}` : a.title, userId: by, readers, own: !!a.isPrivate });
+      const r = await api.incoming({ text: a.brief && a.brief !== a.title ? `${a.title}\n${a.brief}` : a.title, userId: by, readers, teamId: team, own: !!a.isPrivate });
       if (!r.words.trim() && !r.bare.trim()) throw say(r.health ? K.HEALTH_LEFT : 'Nothing in that can be shared here.');
       const words = r.words.trim() ? r.words : r.bare;
       const cut = words !== a.title;
       const out = await make({ ...a, ...(cut ? { title: words.split('\n')[0].slice(0, 120), brief: words, request: words } : {}), ...(r.words.trim() ? {} : { isPrivate: true }), about: r.asked });
       if (!db.prepare('SELECT 1 FROM info_about WHERE task_id = ?').get(getTask(db, out.ref)?.id ?? 0)) K.setAbout(db, getTask(db, out.ref).id, r.asked);
+      K.factsOfTask(db, r.facts, getTask(db, out.ref)?.id);
       return out;
     };
   }
@@ -482,7 +489,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       const there = () => { const w = startsIn(db, uid).find((x) => x.brand_id === Number(o.team)); return w ? `${w.new_tasks} ${K.readersIn(db, w.brand_id)}` : ''; };
       const then = there();
       if (o.own == null) o = { ...o, own: /^private/.test(then) };
-      for (const id of o.files || []) await api.readFile(id, { own: !!o.own, by: uid });
+      for (const id of o.files || []) await api.readFile(id, { teamId: o.team, own: !!o.own, by: uid });
       if (o.files?.length) o = { ...o, files: o.files.filter((id) => !K.sickFile(db, id)) };
       if (!whole.trim()) {
         // Files and no words: who sees it follows from what they hold.
@@ -491,7 +498,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
         if (!o.own) filing.set(id, (o.files || []).flatMap((x) => K.fileAsks(db, x)));
         return ask.start(text, { ...o, id, own: !!o.own || there() !== then });
       }
-      const r = await api.incoming({ text: whole, userId: uid, readers: K.readersIn(db, o.team), own: !!o.own });
+      const r = await api.incoming({ text: whole, userId: uid, readers: K.readersIn(db, o.team), teamId: o.team, own: !!o.own });
       if (r.health && !r.bare.trim() && !r.words.trim()) throw say(K.HEALTH_LEFT);
       const id = o.id || crypto.randomUUID();
       const own = !!o.own || !r.words.trim() || there() !== then;
@@ -499,24 +506,26 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       // Who sees the task follows from what it is about, so there is nothing to choose.
       if (words === whole) notes.filter((f) => !f.unheard).forEach((f) => K.setFile(db, f.id, []));
       handed.set(id, wordsIn(o.files));
+      saidIn.set(id, r.facts);
       if (!own) filing.set(id, [...r.asked, ...(o.files || []).filter((x) => files?.row(x)?.kind !== 'audio').flatMap((x) => K.fileAsks(db, x))]);
       return ask.start(words === whole ? text : words, { ...o, id, own, files: words === whole ? o.files : (o.files || []).filter((x) => files?.row(x)?.kind !== 'audio') });
     };
   }
   // However a system came to be connected or shared, it is met within a minute or two.
   const lead = () => db.prepare("SELECT owner_user_id AS id FROM accounts WHERE id = 1").get()?.id;
-  if (tasks?.create) setInterval(() => api.meet(lead()).catch((e) => log.error?.(`who gets what, meeting systems: ${e.message}`)), 90_000).unref();
+  if (tasks?.create) setInterval(() => { if (on()) sites(); return api.meet(lead()).catch((e) => log.error?.(`who gets what, meeting systems: ${e.message}`)); }, 90_000).unref();
   return api;
 }
 
 export function knowsRoutes(app, { db, knows, express, page, adminShell, adminOnly }) {
+  const lead = () => db.prepare('SELECT owner_user_id AS id FROM accounts WHERE id = 1').get()?.id;
   const form = express.urlencoded({ extended: false });
   const fail = (res, e) => res.status(e.status || 500).json({ error: e.message });
   const people = () => db.prepare('SELECT id, name, email FROM users WHERE deleted_at IS NULL ORDER BY id').all().map((p) => ({ ...p, name: p.name || p.email, owner: isOwner(db, p.id) }));
   const nameOf = (id) => people().find((p) => p.id === id)?.name;
 
   // Nothing here does anything while it is off, whoever knows the address. What is waiting to be told answers with none.
-  app.use('/knows', (req, res, next) => (knows.on() || req.path === '/told' ? next() : res.status(404).send('Who gets what is switched off.')));
+  app.use('/knows', (req, res, next) => (knows.on() || req.path === '/told' || K.sinceOf(db) ? next() : res.status(404).send('Who gets what is switched off.')));
 
   // Something said on a task, by its lead or a company owner.
   app.post('/knows/said/:ref/remove', express.json(), async (req, res) => {
@@ -534,7 +543,7 @@ export function knowsRoutes(app, { db, knows, express, page, adminShell, adminOn
     try { await knows.removeFile({ id: String(req.params.id), by: req.user.id }); res.redirect(303, '/knows#files'); } catch (e) { fail(res, e); }
   });
   app.post('/knows/:id/remove', form, async (req, res) => {
-    const f = K.factsFor(db, [req.user.id]).find((x) => x.id === Number(req.params.id));
+    const f = K.factsListed(db, req.user.id).find((x) => x.id === Number(req.params.id));
     if (!f) return res.status(404).send('That isn’t here any more.');
     if (!mayRemove(req)(f)) return res.status(403).send('Whoever wrote it, or a company owner, can remove it.');
     try {
@@ -545,7 +554,7 @@ export function knowsRoutes(app, { db, knows, express, page, adminShell, adminOn
     } catch (e) { fail(res, e); }
   });
 
-  const owner = (req, res) => { if (isOwner(db, req.user?.id)) return true; res.status(403).send('Only a company owner can see this.'); return false; };
+  const owner = (req, res) => { if (teamsOn(db) ? isOwner(db, req.user?.id) : req.user?.id === lead()) return true; res.status(403).send('Only a company owner can see this.'); return false; };
   const show = (req, res, msg = {}) => page(res, { title: 'Who gets what', page: 'wide', active: 'admin', wide: adminShell('knows', ownerPage(db, people(), { on: knows.on(), teams: teamsOn(db), health: knows.sorts.healthOn() }), msg) });
   // Being here is having had a look.
   const looked = (req) => { K.readHref(db, req.user.id, '/admin/knows'); return true; };

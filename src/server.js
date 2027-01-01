@@ -1062,8 +1062,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       if (req.user?.id && req.method === 'GET' && String(req.headers.accept || '').includes('text/html')) personBrowsers.ready(keyOfPerson(req.user.id), systems?.makeBrowser, systems?.dropBrowser).catch((e) => log.error(`browser for ${keyOfPerson(req.user.id)}: ${e.message}`));
       next();
     });
-    if (knows) app.use((req, res, next) => { if (knows.on()) knows.settle?.(db); next(); });
-    app.use((req, res, next) => withViewer(req.user && knows?.on() ? { ...req.user, knows: true } : req.user || null, next, req.user ? auth?.session?.(req)?.token_hash : null));
+    if (knows) app.use((req, res, next) => { knows.settle?.(db); next(); });
+    app.use((req, res, next) => withViewer(req.user && (knows?.on() || knows?.sinceOf?.(db)) ? { ...req.user, knows: true } : req.user || null, next, req.user ? auth?.session?.(req)?.token_hash : null));
     // A member who may use one agent of several: the app names that agent for them (the Ask box goes to it).
     app.use((req, res, next) => {
       if (req.user?.role !== 'member' || !severalAgents(db)) return next();
@@ -1282,7 +1282,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     if (!w || (typeof w.at !== 'number' && askId == null)) return void res.status(404).json({ error: 'This conversation has no task, so it has no files.' });
     return { agent, uid: w.uid, at: w.at, taskId: typeof w.at === 'number' ? w.at : null, askId };
   };
-  const boxFiles = (w) => (w.taskId != null
+  const boxFiles = (w) => boxAll(w).filter((f) => !knows || (!knows.sickFile?.(db, f.id) && (!knows.on() || (w.taskId != null ? knows.readersOfTask(db, w.taskId) : [w.uid]).every((u) => knows.mayFile(db, u, f.id)))));
+  const boxAll = (w) => (w.taskId != null
     ? db.prepare("SELECT * FROM files WHERE source = 'upload' AND task_id = ? ORDER BY created_at, rowid").all(w.taskId)
     : filesOfAsk(w.askId).map((id) => files.row(id)).filter((f) => f?.source === 'upload'));
   // Its team skills' files come first, so a name both have means the task's own.
@@ -3254,7 +3255,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
       if (s.askId != null && f.source === 'upload' && filesOfAsk(s.askId).includes(f.id)) return true;
       if (!t) return false;
-      if (knows?.on() && f.source === 'upload' && knows.sickFile(db, f.id)) return false;
+      if (knows && f.source === 'upload' && knows.sickFile?.(db, f.id)) return false;
       if (knows?.on() && f.source === 'upload' && !(s.taskId != null ? knows.readersOfTask(db, s.taskId) : [s.userId]).every((u) => knows.mayFile(db, u, f.id))) return false;
       if (s.agentId != null && !agentCanSee(db, agentById(db, s.agentId), t)) return false;
       return teamsOn(db) ? runSees(db, s.userId, s.taskId ?? s.place ?? null, t.id) : canSee(db, person(db, s.userId), t);
@@ -3268,6 +3269,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     if (isAdmin(req.user) && !(req.user && teamsOn(db))) return true;
     if (f.source === 'upload' && f.uploaded_by != null && f.uploaded_by === req.user.id) return true;
     const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
+    // One with health details stays shut after switching off as well.
+    if (knows && f.source === 'upload' && knows.sickFile?.(db, f.id) && !(teamsOn(db) && companyOwner(db, req.user.id))) return false;
     if (knows?.on() && f.source === 'upload' && !knows.mayFile(db, req.user.id, f.id)) return false;
     return !!t && canSee(db, req.user, t);
   };
