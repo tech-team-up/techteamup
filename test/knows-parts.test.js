@@ -57,7 +57,7 @@ test('the add-on gets a cut answer for the work it is in, whole when off, nothin
   assert.equal(workOf(c.db, agent, 's-W-1').uid, c.sam);
   assert.deepEqual(await k.cut(agent, 's-W-1', body), { ok: true, whole: true }); c.on();
   assert.doesNotMatch((await k.cut(agent, 's-W-1', body)).text, /Lowe|Corvane/);
-  assert.deepEqual(await k.cut(agent, 's-W-2', body), { ok: true, whole: true });
+  assert.deepEqual(await k.cut(agent, 's-W-2', body), { ok: true, whole: true, all: true });
   assert.deepEqual(await k.cut(agent, 'made-up', body), { ok: false });
 });
 test('memory: shared work is recalled in that work alone, a person’s own only where nobody else reads', () => {

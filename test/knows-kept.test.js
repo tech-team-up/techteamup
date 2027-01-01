@@ -54,3 +54,10 @@ test('somebody can find and remove what they wrote whatever its kind, and leavin
 test('the signed-in browser opens for owners whenever it was connected', async (t) => {
   const c = await company(t); assert.equal(K.kindNamed(c.db, K.SITES), null); assert.equal(K.mayAll(c.db, [c.alex], K.SITES), true); assert.equal(K.mayAll(c.db, [c.alex, c.sam], K.SITES), false); assert.equal(K.mayAll(c.db, [], K.SITES), false);
 });
+
+test('a file from a connected account passes only where everybody reading is an owner', async (t) => {
+  const c = await company(t); const agent = c.db.prepare('SELECT * FROM agents ORDER BY id LIMIT 1').get(); c.give(c.sam);
+  const LAY = JSON.stringify({ records: [{ at: '', kind: 'Supplier bills', about: '', fields: { Total: 'amount' } }], plain: [] }); const k = startKnows({ db: c.db, tasks: c.tasks, adapter: {}, complete: async () => LAY, log: quiet });
+  const a = c.task('A-1', c.work, c.alex, 500); T.setPrivate(c.db, a, true, c.alex); const s = c.task('A-2', c.work, c.sam, 500); T.setPrivate(c.db, s, true, c.sam); const body = { tool: 'x', text: JSON.stringify({ Total: 5 }) };
+  await k.cut(agent, 's-A-1', body); await new Promise((r) => setTimeout(r, 50)); assert.equal((await k.cut(agent, 's-A-1', body)).all, true); const sam = await k.cut(agent, 's-A-2', body); assert.equal(sam.ok, true); assert.equal(sam.all, undefined);
+});

@@ -248,7 +248,8 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       }
       if (r.learned) r.learned.then((y) => y && news());
       else news();
-      if (!r.gone) return r.lead ? { ok: true, text: r.text } : { ok: true, whole: true };
+      // A picture or file in it can't be looked into here, so it passes only where everybody reading is an owner.
+      if (!r.gone) return r.lead ? { ok: true, text: r.text } : { ok: true, whole: true, ...(uids.length && uids.every((u) => isOwner(db, u)) ? { all: true } : {}) };
       let steers = '';
       if (r.full && w.at != null && !place) {
         const t = getTaskById(db, w.at);
