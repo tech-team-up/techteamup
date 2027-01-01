@@ -188,6 +188,17 @@ health() { curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; }
 # of its own once its setup.sh --service has run. An update changes their code too, so each one that is
 # switched on is restarted, after setting it up again when what it installs has changed (or was never
 # noted). One that can't be updated keeps running as it was and never stops the app's own update.
+# The first release of the WhatsApp reader called it techteamup-whatsapp whatever the install was called.
+# Its setup.sh moves it to this install's name, where update_extra looks for it.
+name_reader() {
+  local dir="$APP_DIR/whatsapp" before
+  [ "$NAME" != techteamup ] && [ -f "$dir/setup.sh" ] || return 0
+  [ "$(systemctl --user show -p WorkingDirectory --value techteamup-whatsapp.service 2>/dev/null || true)" = "$dir" ] || return 0
+  say "Moving WhatsApp reading to this install's own name"
+  before="$(cat "$CONF_DIR/app.env")"
+  TTU_NAME="$NAME" bash "$dir/setup.sh" --service </dev/null || { note "WhatsApp reading was not moved (above). Everything else is updated."; return 0; }
+  [ "$before" = "$(cat "$CONF_DIR/app.env")" ] || systemctl --user restart "$NAME.service"
+}
 update_extra() {
   local kind="$1" what="$2" unit="$NAME-$1.service" dir="$APP_DIR/$1" mark="$APP_DIR/$1/.venv/.set-up" want k v
   [ "$kind" != whatsapp ] || mark="$dir/node_modules/.set-up"
@@ -292,7 +303,7 @@ EOF
   fi
   for _ in $(seq 1 60); do health && break; sleep 1; done
   health || { journalctl --user -u "$NAME" -n 30 --no-pager 2>/dev/null || true; die "it did not start (the log is above)"; }
-  if [ "$UPDATE" = 1 ]; then update_extra voice "Voice calls"; update_extra transcribe "Typing up voice notes"; update_extra whatsapp "WhatsApp reading"; fi
+  if [ "$UPDATE" = 1 ]; then update_extra voice "Voice calls"; update_extra transcribe "Typing up voice notes"; name_reader; update_extra whatsapp "WhatsApp reading"; fi
   LOGS="journalctl --user -u $NAME -f"
   # earlyoom ignores the memory floor and kills by size, so the app (often the biggest program) goes first
   # unless it is on its avoid list. Only root can change that list (docs/internals.md, Host settings).
