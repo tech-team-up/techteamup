@@ -491,10 +491,12 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const row = url && kind !== 'disconnect' ? atUrl : sites.find(k, system) || atUrl;
     if (kind === 'disconnect') {
       if (!row) throw refusal(`${system} isn’t connected. Nothing was done.`);
-      if (by != null && by !== row.by_user && !gateOwner(person(db, by))) throw refusal(`Only an owner, or ${person(db, row.by_user)?.label || 'whoever connected it'}, can disconnect ${row.name}. Nothing was done.`);
-      await sites.remove(row.id);
-      siteLine(row, 'site disconnected', by);
-      return { system: row.name, status: 'disconnected', next: `Your browser is signed out of ${row.site}. Say so in a line.` };
+      // Those that share its sign-in go too, so each has to be theirs.
+      const notTheirs = by != null && !gateOwner(person(db, by)) ? [row, ...sites.sharing(row)].find((x) => x.by_user !== by) : null;
+      if (notTheirs) throw refusal(`Only an owner, or ${person(db, notTheirs.by_user)?.label || 'whoever connected it'}, can disconnect ${notTheirs.name}${notTheirs.id === row.id ? '' : `, which shares a sign-in with ${row.name}`}. Nothing was done.`);
+      const { gone } = await sites.remove(row.id);
+      for (const g of gone) siteLine(g, 'site disconnected', by);
+      return { system: row.name, status: 'disconnected', next: `Disconnected: ${words(gone.map((g) => g.name))}${gone.length > 1 ? ', which share a sign-in' : ''}. Say so in a line.` };
     }
     if (!url && !row) throw refusal(`Find the address ${system || 'the site'} signs in at and give it as url (${SIGN_IN_URL.most}). Nothing was done.`);
     const u = siteAddress(url || row.url);
@@ -912,7 +914,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
-    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/(done|saved))?$/], ['POST', /^\/second-step$/],
+    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/(done|saved|not-now))?$/], ['POST', /^\/second-step$/],
     ['GET', /^\/connections$/], ['POST', /^\/connections\/new$/], ['GET', /^\/connect\/\d+$/], ['POST', /^\/connect\/\d+$/], ['POST', /^\/connect\/card\/\d+\/(step|cancel)$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
@@ -4492,7 +4494,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const callFor = (to) => async (method, path, body, ms = 40_000) => {
       const r = await fetch(g.url + path, { method, signal: AbortSignal.timeout(ms), headers: { authorization: `Bearer ${g.key}`, 'content-type': 'application/json', ...(to ? { 'x-ttu-browser': to } : {}) }, body: body ? JSON.stringify(body) : undefined });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw Object.assign(new Error(r.status === 422 && j.error ? `${j.error}.` : 'The browser didn’t answer. Try again in a minute.'), { status: 400 });
+      if (!r.ok) throw Object.assign(new Error(r.status === 422 && j.error ? `${j.error}.` : path === '/forget-site' && r.status === 409 ? 'Someone is using the browser, so nothing was changed. Try again when they’ve finished.' : path === '/forget-site' ? 'It may still be signed in. Press Disconnect again in a minute.' : 'The browser didn’t answer. Try again in a minute.'), { status: 400 });
       return j;
     };
     const call = callFor(null);
@@ -5144,7 +5146,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (uid != null && !mine.length) return null;
     return mine.flatMap((k) => {
       const uses = browserPeople(k);
-      return sites.on(k).map((r) => ({ ...r, uses: uid == null ? uses : { ...uses, places: uses.places.filter((w) => w.people.some((p) => p.id === uid)) } }));
+      return sites.on(k).map((r) => ({ ...r, sharing: sites.sharing(r).map((x) => x.name), uses: uid == null ? uses : { ...uses, places: uses.places.filter((w) => w.people.some((p) => p.id === uid)) } }));
     });
   };
   const connectionLines = async (user) => {
@@ -5261,9 +5263,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (!sites || !gateOwner(req.user)) return refuse(req, res, 'Only a company owner can do this.');
     if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
     try {
-      const row = await sites.remove(req.body?.id);
-      siteLine(row, 'site disconnected', req.user.id);
-      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(`${row.name} is disconnected.`)}`);
+      const { gone } = await sites.remove(req.body?.id);
+      for (const g of gone) siteLine(g, 'site disconnected', req.user.id);
+      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(gone.length > 1 ? `${words(gone.map((g) => g.name))} are disconnected. They share a sign-in.` : `${gone[0].name} is disconnected.`)}`);
     } catch (e) {
       res.redirect(303, `/admin/connections?error=${encodeURIComponent(e.message)}`);
     }
