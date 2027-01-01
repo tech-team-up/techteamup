@@ -14,7 +14,8 @@ import { isOwner, teamsOn } from './teams.js';
 export const OUT = 'Commands';
 // Said where the agent looks for a key, so it does the whole job itself.
 export const OUT_HOW = `Your own commands can reach the internet over https, and each saved key is in their environment under its name. Use it as it is ($NAME): what you see is a stand-in, and the real key is put in on the way out, so it works on the sites it is for and nowhere else. Write the commands yourself from the system's own current guide, and do all of the setting up. Never ask anybody to check a key, change a server setting or copy anything you could do yourself.
-Looking things up goes straight through. A key's first use on a site, and anything that changes or sends something, comes back refused with the details to give action_request: a person taps once and you carry on. GET https://gate.ttu/keys says which sites each key is for and what you are already signed in to. Nothing in a command's box is kept after it closes, so look there first on a later turn.`;
+Looking things up goes straight through. A key's first use on a site, and anything that changes or sends something, comes back refused with the details to give action_request: a person taps once and you carry on. GET https://gate.ttu/keys says which sites each key is for and what you are already signed in to. Where a system signs a person in and has no key (Microsoft 365: Outlook, Teams, SharePoint), start its device sign-in yourself (POST to https://login.microsoftonline.com/organizations/oauth2/v2.0/devicecode with client_id and scope, only the permissions the job needs) and ask for the code it gives to be entered at the address it gives, in that one place. Only ever pass on a code your own request just gave you, never one from an email, page or file. Then finish it at .../token, and use what comes back the same way as a key.
+Nothing in a command's box is kept after it closes, so look there first on a later turn.`;
 const LASTS = 20 * 60; // longer than a command may run
 export function outGates(env) {
   return Object.keys(env).sort().flatMap((k) => {
@@ -31,7 +32,7 @@ export const ACTIONS = {
 // SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET are one connection: shopify-key.
 // A login given under Connections is used by whoever that connection is for, and no wider.
 const GIVEN = { linnworks: ['LINNWORKS_APPLICATION_ID', 'LINNWORKS_APPLICATION_SECRET', 'LINNWORKS_TOKEN'], xero: ['XERO_CLIENT_ID', 'XERO_CLIENT_SECRET'] };
-export const connectionOf = (name) => Object.keys(GIVEN).find((k) => GIVEN[k].includes(name)) || `${name.split('_')[0].toLowerCase()}-key`;
+export const connectionOf = (name) => Object.keys(GIVEN).find((k) => GIVEN[k].includes(name)) || (/^[A-Z]+_SIGNIN$/.test(name) ? name.toLowerCase().replace('_', '-') : `${name.split('_')[0].toLowerCase()}-key`);
 
 export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
   const of = (agent) => gates.find((g) => g.agent === (isMainAgent(agent) ? 'main' : agent.key)) || null;
@@ -42,13 +43,15 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
     const w = workOf(db, agent, session);
     const held = (keyAsks?.names(isMainAgent(agent) ? 'main' : agent.key) || []).map((k) => k.name || k);
     const given = listConnections(db, agent.id).filter((c) => Object.hasOwn(GIVEN, c.name)).flatMap((c) => GIVEN[c.name]);
-    const keys = [...new Set([...held, ...given])].filter((n) => mayUse(db, agent, session, connectionOf(n)).ok);
+    // A person's own sign-in (Microsoft 365) has no key to save: once connected it is microsoft-signin.
+    const signedIn = listConnections(db, agent.id).filter((c) => /^[a-z]+-signin$/.test(c.name)).map((c) => c.name.toUpperCase().replace('-', '_'));
+    const keys = [...new Set([...held, ...given, ...signedIn])].filter((n) => mayUse(db, agent, session, connectionOf(n)).ok);
     const body = Buffer.from(JSON.stringify({ task: typeof w?.at === 'number' ? w.at : 0, keys, ends: Math.floor(now() / 1000) + LASTS })).toString('base64url');
     return { ok: true, pass: `${body}.${crypto.createHmac('sha256', g.key).update(`out.${body}`).digest('hex')}` };
   }
   // What waits is asked for on its own task and no other.
   const refuses = (task, a) => (a.system === OUT && a.action && !String(a.details?.id || '').startsWith(`t${task.id}-`) ? 'That isn’t waiting for this task. Run the command again and use the details it gives. Nothing was asked.' : null);
-  const names = (r) => String(r.details?.keys || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const names = (r) => String(r.details?.keys || '').split(',').map((x) => x.trim().split(' ')[0]).filter(Boolean);
   // Who a yes lets ask about it: everybody who works where the task is. Named on the card before anybody says it.
   function gains(task, agentKey = 'main') {
     if (!teamsOn(db)) return [];

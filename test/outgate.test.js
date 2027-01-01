@@ -182,3 +182,20 @@ test('a no sends nothing, and its words can’t pretend to be something else on 
   await nina.post(/action="(\/approve\/\d+)"/.exec(c)[1], { ...press(c), answer: 'no', back: '1' }, { json: false });
   assert.equal(sent.length, 0);
 });
+
+test('a person’s own sign-in is a connection like any other, for the people of the task it was asked on', async (t) => {
+  const { db, sent, may, login, task, row, tool } = await start(t);
+  const ref = await task(1);
+  talk(db, ref, 's2');
+  const details = { ...CONNECT(`t${row(ref).id}-ms`), what: 'Lets it read the orders mailbox', site: 'graph.microsoft.com', keys: 'MICROSOFT_SIGNIN (nick@example.test: Mail.Read Mail.Send)' };
+  await tool(1, ref, 'action_request', { system: 'Commands', action: 'connect', details });
+  const nina = await login('owner');
+  await nina.step();
+  const c = cards((await nina.get(`/t/${ref}`)).t);
+  assert.match(c, /nick@example\.test: Mail\.Read Mail\.Send/, 'the card says whose sign-in it is and what it may do');
+  assert.deepEqual(read((await may({ session: 's2', out: true })).pass).keys.includes('MICROSOFT_SIGNIN'), false);
+  await nina.post(/action="(\/approve\/\d+)"/.exec(c)[1], { ...press(c), answer: 'yes', back: '1' }, { json: false });
+  assert.equal(sent.length, 1);
+  assert.equal(listConnections(db, mainAgent(db).id).find((x) => x.name === 'microsoft-signin').used_by, 'teams');
+  assert.ok(read((await may({ session: 's2', out: true })).pass).keys.includes('MICROSOFT_SIGNIN'));
+});
