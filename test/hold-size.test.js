@@ -58,7 +58,7 @@ function service(db, log = quiet) {
   };
   adapter.pauseJob = async () => {};
   adapter.resumeJob = async () => {};
-  const tasks = createTaskService({ db, adapter, baseUrl: 'https://app.test', log, pollMs: 10, slotsOn: true });
+  const tasks = createTaskService({ db, adapter, baseUrl: 'https://app.test', log, pollMs: 10, slotsOn: true, workersRunning: async () => (await tick(30), false) });
   const alive = setInterval(() => {}, 1000);
   const stop = tasks.stop;
   tasks.stop = () => {
@@ -96,7 +96,7 @@ async function held(t, n = N) {
   await until(() => s.adapter.runs.length === n, 8000);
   for (const r of s.adapter.runs) s.adapter.status[r.id] = { status: 'completed' };
   await until(() => s.db.prepare("SELECT COUNT(*) AS n FROM task_runs WHERE status = 'running'").get().n === 0, 8000);
-  await until(() => s.refs.every((ref) => pauseNote(getTask(s.db, ref)).stopped_at), 8000);
+  await until(() => s.refs.every((ref) => !getTask(s.db, ref).stopping), 8000);
   s.adapter.runs.length = 0;
   return s;
 }
@@ -110,7 +110,7 @@ test('switching the hold off gives the thread back between tasks, and the work g
   const r = await s.tasks.holdOff({ via: 'owner' });
   await tick(50);
   assert.deepEqual(r.resumed, s.refs, 'every one carries on, in the order they always did');
-  assert.ok(s.refs.every((ref) => waitingOrGoing(s, ref)), 'each is going or in the line');
+  await until(() => s.refs.every((ref) => waitingOrGoing(s, ref)), 3000); // each is going or in the line
   assert.ok(s.reads.most <= 60, `${s.reads.most} full task reads in one stretch`);
   assert.ok(s.reads.n <= N * 30, `${s.reads.n} full task reads to let ${N} tasks carry on`);
   assert.ok(told.n <= N * 12, `${told.n} changes announced for ${N} tasks`);
@@ -128,12 +128,16 @@ test('the slots go to the first held tasks in the order they were held, ahead of
   // One of them has a scheduled check, which the agent takes a moment to turn back on.
   s.db.prepare("UPDATE tasks SET paused_note = json_set(paused_note, '$.checks', json('[\"job1\"]')) WHERE ref = ?").run(s.refs[1]);
   s.adapter.resumeJob = () => tick(20);
+  // And one had a helper going, which is looked at on the agent's host before the task carries on.
+  s.db.prepare("UPDATE tasks SET paused_note = json_set(paused_note, '$.workers', json('[{\"n\":1,\"title\":\"Helper\"}]')) WHERE ref = ?").run(s.refs[2]);
   await s.tasks.holdOff({});
   await until(() => s.adapter.runs.length === 4, 3000);
   const order = s.adapter.runs.map((r) => s.db.prepare('SELECT ref FROM tasks WHERE session_id = ?').get(r.sessionId).ref);
   assert.deepEqual(order, s.refs.slice(0, 4));
   const line = s.tasks.slots.queue().map((q) => q.ref);
   assert.deepEqual(line, [...s.refs.slice(4), other]);
+  const kept = s.db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE line_key IS NOT NULL AND slot_wait_since IS NULL').get().n;
+  assert.equal(kept, 0, 'no place kept for a task that is not waiting');
 });
 
 test('the app stopping halfway through switching off: the next start carries on with all the rest', async (t) => {
@@ -150,8 +154,8 @@ test('the app stopping halfway through switching off: the next start carries on 
   for (const r of s.adapter.runs) next.adapter.status[r.id] = { status: 'running' };
   next.tasks.resume();
   await next.tasks.wakeHold();
-  await tick(50);
   const again = { ...s, ...next };
+  await until(() => s.refs.every((ref) => waitingOrGoing(again, ref)), 3000).catch(() => {});
   const missed = s.refs.filter((ref) => getTask(s.db, ref).paused_at || !waitingOrGoing(again, ref));
   assert.deepEqual(missed, [], 'none is left held or forgotten');
 });
@@ -220,4 +224,18 @@ test('a task joining the line reads no other waiting task in full and announces 
   assert.equal(s.reads.n, 0, `${s.reads.n} full task reads`);
   assert.ok(Math.max(...told.values()) <= 4, `one task was announced ${Math.max(...told.values())} times`);
   assert.equal(told.size, 29, 'every waiting task hears that the line moved');
+});
+
+test('a task resumed while its stop waits for its moment is not told to stop afterwards', async (t) => {
+  const s = await going(t, 12);
+  await s.tasks.holdOn({ note: 'test' });
+  // Every stop is asked for in the same moment, so they wait for one another.
+  await until(() => s.adapter.runs.length >= 2, 8000);
+  await s.tasks.resumeTask(s.refs[11], { via: 'owner' });
+  const sid = getTask(s.db, s.refs[11]).session_id;
+  await until(() => s.adapter.runs.some((r) => r.sessionId === sid), 3000);
+  await tick(200);
+  const said = s.adapter.runs.filter((r) => r.sessionId === sid).map((r) => r.input);
+  const resumed = said.findIndex((x) => /Resumed:/.test(x));
+  assert.ok(!said.slice(resumed + 1).some((x) => resumed >= 0 && /STOP ALL WORK/.test(x)), said.join('\n---\n').slice(0, 400));
 });

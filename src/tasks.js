@@ -657,6 +657,12 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
   // A turn of the event loop each, in the order asked: many tasks starting or stopping in the same
   // moment do it one after another, with every page and agent call waiting let in between.
   let passes = Promise.resolve();
+  // Tasks a hold has let go that have not yet asked for their slot (letGoNow waits for them).
+  const joining = new Map();
+  const inLineNow = (taskId) => {
+    joining.get(taskId)?.();
+    joining.delete(taskId);
+  };
   const myPass = () => (passes = passes.then(() => new Promise((r) => setImmediate(r))));
   // Whether all work is on hold; with a task's id, whether that holds this task.
   const onHold = (id = null) => !!workHold(db) && !(id != null && exempt(id));
@@ -990,23 +996,25 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
           await sleepFor(1000, undefined, { signal });
         }
       }
-      if (kind === 'pause' && !stopOwed(getTaskById(db, task.id))) {
-        db.prepare('UPDATE tasks SET turn_pending = NULL WHERE id = ?').run(task.id);
-        return null;
-      }
       // Wait in line for a run slot (the pause's stop-only run never waits: it is how work stops).
       // Putting a turn together takes tens of milliseconds of the thread, so they go one at a time
       // (myPass); all work put on hold in that moment sends this one back into the line.
       for (let open = true; open; ) {
         open = false;
         if (slots && kind !== 'pause') {
-          freeSlot = await slots.acquire(getTaskById(db, task.id) || task, { owner: linePriority(getTaskById(db, task.id) || task, kind, note) === 'owner', force: (kind === 'message' && !note) || (restartCut && !isReview(kind)), background: isReview(kind), signal, onWait });
+          const slot = slots.acquire(getTaskById(db, task.id) || task, { owner: linePriority(getTaskById(db, task.id) || task, kind, note) === 'owner', force: (kind === 'message' && !note) || (restartCut && !isReview(kind)), background: isReview(kind), signal, onWait });
+          inLineNow(task.id);
+          freeSlot = await slot;
           open = !holding(task.id);
         }
         await myPass();
         signal.throwIfAborted();
         open = open && !!holding(task.id);
         if (open) freeSlot();
+      }
+      if (kind === 'pause' && !stopOwed(getTaskById(db, task.id))) {
+        db.prepare('UPDATE tasks SET turn_pending = NULL WHERE id = ?').run(task.id);
+        return null;
       }
       if (kind !== 'pause' && isPaused(getTaskById(db, task.id))) throw pausedError(task);
       // A repeating job's turn, whatever led here: only while the job is on and its person may still have it.
@@ -3665,7 +3673,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // Resume (the owner's Resume, task_resume, or the delay ending): its scheduled checks are turned
   // back on, then the work carries on where it stopped: the first run if it had not started, the
   // owner's waiting messages, or a turn telling the session it is back on.
-  async function unpause(task, { via = 'owner', run = true } = {}) {
+  // place: where it joins the run line (tasks.line_key), when several are let go together.
+  async function unpause(task, { via = 'owner', run = true, place = null } = {}) {
     const going = activeRun(task.id)?.kind === 'pause'; // its stop is being taken now: stopEnded says how that went
     const paused = { ...pauseNote(task), unstopped: !going && !!stopOwed(task) };
     oweStop(task.id, null);
@@ -3675,7 +3684,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     cutOnStart.delete(task.id);
     // What it is owed is written down as it is let go (carry_on), until its turn is on its way.
     const owed = (info, checks) => (run ? JSON.stringify({ info, via, ...(checks?.length ? { checks } : {}) }) : null);
-    db.prepare('UPDATE tasks SET paused_at = NULL, paused_until = NULL, paused_note = NULL, hold_check_at = NULL, hold_asked_at = NULL, resumed_at = ?, updated_at = ?, carry_on = ? WHERE id = ?').run(at, at, owed(paused, paused.checks), task.id);
+    db.prepare('UPDATE tasks SET paused_at = NULL, paused_until = NULL, paused_note = NULL, hold_check_at = NULL, hold_asked_at = NULL, resumed_at = ?, updated_at = ?, carry_on = ?, line_key = COALESCE(?, line_key) WHERE id = ?').run(at, at, owed(paused, paused.checks), place, task.id);
     // The owner's Resume, his message, or task_resume at his word: let through during Hold all work.
     if (via === 'owner' || via === 'message' || via === 'assistant') db.prepare('UPDATE tasks SET owner_resumed_at = ? WHERE id = ?').run(at, task.id);
     // Its checks come back on even while all work is on hold: their runs wait in the run line until
@@ -3696,7 +3705,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
       // The pause's stop-only run is still going: the task carries on as soon as it ends (nextAfterRun).
       if (activeRun(task.id)) return void carryOnAfter.set(task.id, { info, via });
       await carryOn(task.id, info, via);
-    }).catch((e) => {
+    }).finally(() => inLineNow(task.id)).catch((e) => {
       if (stopping.signal.aborted || e.paused) return;
       log.error(`resume ${task.ref}: ${e.message}`);
       update(task.ref, { status: 'needs_you', needs: `${agentName(task)} could not carry on after the pause: ${e.message}`, system: true });
@@ -3775,7 +3784,11 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     try {
       return await carryOnNow(taskId, info, via);
     } finally {
-      if (owed && !stopping.signal.aborted) db.prepare('UPDATE tasks SET carry_on = NULL WHERE id = ? AND carry_on = ?').run(taskId, owed);
+      if (owed && !stopping.signal.aborted) {
+        db.prepare('UPDATE tasks SET carry_on = NULL WHERE id = ? AND carry_on = ?').run(taskId, owed);
+        // It had nothing to carry on with: the place in the line it was given is not kept for another day.
+        db.prepare('UPDATE tasks SET line_key = NULL WHERE id = ? AND line_key IS NOT NULL AND slot_wait_since IS NULL').run(taskId);
+      }
     }
   }
   async function carryOnNow(taskId, info, via) {
@@ -4806,6 +4819,8 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const until = last?.ended_by === 'timer' ? Date.parse(last.until || '') : NaN;
     const said = Number.isFinite(until) ? `its end time, ${ukWhen(until, now())} ${appClock.label}, came` : 'switched off';
     const resumed = [];
+    const joined = [];
+    const from = now();
     try {
       for (const t of heldByHold()) {
         if (stopping.signal.aborted || workHold(db)) break;
@@ -4818,8 +4833,12 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
           if (workHold(db)) break;
           if (!isPaused(fresh) || !pauseNote(fresh).hold) continue;
           fresh.paused_note = JSON.stringify({ ...pauseNote(fresh), holdEnd: said });
-          await unpause(fresh, { via: HOLD_VIA, run: fresh.status !== 'done' });
-          if (fresh.status !== 'done') resumed.push(t.ref);
+          const run = fresh.status !== 'done';
+          // Its place is the order it is let go in, however long it takes to ask for its slot (its workers
+          // are looked at first, on the agent's host).
+          if (run) joined.push(new Promise((r) => joining.set(t.id, r)));
+          await unpause(fresh, { via: HOLD_VIA, run, place: run && slots ? from + resumed.length : null });
+          if (run) resumed.push(t.ref);
         } catch (e) {
           log.error(`hold off: resuming ${t.ref}: ${e.message}`);
         } finally {
@@ -4827,6 +4846,9 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
         }
         await myPass();
       }
+      const patience = new AbortController();
+      await Promise.race([Promise.all(joined), sleepFor(LINE_STILL_MS, null, { signal: patience.signal }).catch(() => {})]);
+      patience.abort();
     } finally {
       slots?.keepLine(false);
     }

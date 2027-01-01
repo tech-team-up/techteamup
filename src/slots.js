@@ -295,6 +295,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
   const toTell = new Set();
   let telling = null;
   function tellLine() {
+    if (kept) return; // told once, when it moves again (keepLine)
     for (const w of waiters) toTell.add(w.taskId);
     if (telling || !toTell.size) return;
     telling = setImmediate(() => {
@@ -328,12 +329,14 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
   }
 
   // Hold all work is being switched off: the tasks it stopped join the line one by one, and until the
-  // last has joined (on = false) nobody waiting moves, so work that joined the line during the hold
-  // doesn't take the slots ahead of them. Run now still goes.
+  // last has joined (on = false) nobody in it moves and nobody new goes past it, so the slots go in the
+  // line's own order and not to whoever asked first. Run now and the owner's own words still go.
   function keepLine(on) {
     if (kept === !!on) return;
     kept = !!on;
-    if (!kept) pump();
+    if (kept) return;
+    pump();
+    tellLine();
   }
 
   function admit(w) {
@@ -380,7 +383,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     // same kind can be ahead; one held back by the rate-limit back-off is not ahead of anyone.
     // Asked only when there is a slot to take, and the wait's hold last: it reads that task.
     const overRoutines = capped({ taskId: task.id, meta, forced: force }, used);
-    const fits = room({ taskId: task.id, meta }, used);
+    const fits = !kept && room({ taskId: task.id, meta }, used);
     const someoneAhead = !mine && fits && waiters.some((w) => w.taskId !== task.id && !!w.meta === !!meta && before(w, { priority, key, seq: Infinity }) < 0 && !blockedByUsage(w));
     if (mine || (fits && !someoneAhead && !holdsTask(meta, task.id) && !held)) {
       if (Number.isFinite(task?.line_key) && !waiters.some((w) => w.taskId === task.id)) setWaiting(task.id, false, { forget: true });
