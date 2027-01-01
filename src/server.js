@@ -4566,7 +4566,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const value = typeof req.body?.value === 'string' ? req.body.value : '';
     if (req.body) req.body.value = undefined;
     try {
-      if (notTheirs(req, k)) throw Object.assign(new Error('Only a company owner can give this one, because every task and the memory can run on it. Nothing was saved.'), { status: 403 });
+      if (notTheirs(req, k)) throw Object.assign(new Error('Only a company owner can give a key for an AI account. Nothing was saved.'), { status: 403 });
       await keyAsks.give(k.id, value, { by: req.user?.id ?? null });
       if (task) tasks.note(task.ref, `${k.name} (${k.label}) was added to ${keyOwner(k)}'s settings by ${req.user ? person(db, req.user.id)?.label || 'a person' : names.owner} through the secure key page. The value was not shown to anyone and is not stored in TechTeamUp; ${keyOwner(k)} restarts to load it, so carry on with the work that needed it.`, { source: 'Key for the agent' });
       tasks.hub?.emit('any', { type: 'task', ref: task?.ref });
@@ -4640,6 +4640,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const who = keysOf(String(req.body?.agent || ''));
     if (String(req.body?.agent || 'main') !== keyWord(who)) return refuse(req, res, 'No such agent.', 404);
     try {
+      // Replaced since the page was opened: that button was for the key before it.
+      const held = keyAsks.names(keyWord(who)).find((n) => n.name === name);
+      if (held && String(req.body?.at || '') !== String(held.set_at)) throw Object.assign(new Error(`${name} has been replaced since this page was opened, so nothing was removed. This is how it stands now.`), { status: 409 });
       const memory = name === 'ANTHROPIC_API_KEY' ? await memoryKeys() : null;
       await keyAsks.remove(name, keyWord(who));
       res.redirect(303, `/admin/keys?agent=${keyWord(who)}&ok=${encodeURIComponent(`${name} is removed from ${who.name}'s settings.${memorySaid(memory, keyWord(who), '')}`)}`);

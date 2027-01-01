@@ -239,7 +239,7 @@ test("a task's request for an AI account's key is a company owner's to answer, a
   const { ref } = await tasks.create({ brand: 'Finance', title: 'Needs keys', brief: 'b', start: false, owner: String(id.lead) });
   const taskId = db.prepare('SELECT id FROM tasks WHERE ref = ?').get(ref).id;
   const ask = (name) => keys.ask({ taskId, name, label: `The ${name}` }).id;
-  const [ai, other] = [ask('ANTHROPIC_API_KEY'), ask('WEATHER_TOKEN')];
+  const [ai, second, other] = [ask('ANTHROPIC_API_KEY'), ask('DEEPSEEK_API_KEY'), ask('WEATHER_TOKEN')];
   const lead = await as('lead');
   const shown = (await lead(`/keys/${ai}`)).text;
   assert.match(shown, /only a company owner can give it/);
@@ -247,6 +247,7 @@ test("a task's request for an AI account's key is a company owner's to answer, a
   const no = await lead(`/keys/${ai}`, { value: 'made-up' });
   assert.equal(no.status, 403);
   assert.match(no.text, /Nothing was saved/);
+  assert.equal((await lead(`/keys/${second}`, { value: 'made-up' })).status, 403);
   assert.match((await lead(`/keys/${other}`, { value: 'made-up' })).text, /has it/);
   assert.deepEqual(given, ['WEATHER_TOKEN']);
 });

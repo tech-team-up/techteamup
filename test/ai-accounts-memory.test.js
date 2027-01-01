@@ -126,7 +126,7 @@ test('an Anthropic API key powering memory reads as Using Anthropic API key', as
   const admin = c.as(await c.login('owner@example.test'));
   const mem = memorySection(await (await admin.get('/admin/ai-accounts')).text());
   assert.match(mem, /Using Anthropic API key/);
-  assert.match(mem, /Memory runs on your Anthropic API key/);
+  assert.match(mem, /Memory runs on an Anthropic API key/);
   assert.match(mem, /Connect ChatGPT for memory/, 'the way to keep memory on is there while the key still is');
 });
 
@@ -278,6 +278,9 @@ for (const keys of [[{ agent: 'main', id: '' }], undefined]) {
     const stale = await admin.form('/admin/ai-accounts/remove', { provider: 'anthropic', id: 'f0f0f0', at });
     assert.equal(stale.status, 409);
     assert.match(await stale.text(), /has been replaced since this page was opened, so nothing was disconnected/);
+    const old = await admin.form('/admin/keys/remove', { agent: 'main', name: 'ANTHROPIC_API_KEY', at });
+    assert.equal(old.status, 409);
+    assert.match(await old.text(), /so nothing was removed/);
     assert.equal(fs.readFileSync(log, 'utf8'), 'set ANTHROPIC_API_KEY\n');
     const r = await admin.form('/admin/ai-accounts/remove', { provider: 'anthropic', id: 'f0f0f0', at: String(Number(at) + 1) });
     assert.match(decodeURIComponent(r.headers.get('location')), keys ? /Memory ran on that key/ : /Memory may have run on that key/);
