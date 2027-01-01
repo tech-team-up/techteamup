@@ -6,6 +6,9 @@ import { setStrategy, STRATEGY_MAX } from '../src/strategy.js';
 import { GOAL_TEXT } from '../src/goals.js';
 import { DONE_EXCEPT_MAX, WAITING_ON_MAX } from '../src/tasks.js';
 import { createWorkers } from '../src/workers.js';
+import { addPerson, setOwner } from '../src/auth.js';
+import { issueRunKey, nameRuns } from '../src/runscope.js';
+import * as T from '../src/teams.js';
 import * as estimatesMod from '../src/estimates.js';
 import { setup, WAIT } from './helpers.js';
 
@@ -306,4 +309,23 @@ test('a scorecard source over the limit: the refusal names the length and the cu
   assert.match(r.data, new RegExp(`source is ${GOAL_TEXT.source.max + 44} characters; the limit is ${GOAL_TEXT.source.max}: cut at least 44 characters`));
   assert.match(r.data, /Nothing was saved/);
   assert.match(r.data, /not the same text/);
+});
+
+test('with a browser for each person, a run puts workers only on its own task', async (t) => {
+  const { base, db, tasks } = await serve(t);
+  await setOwner(db, 'omar@example.test', 'correct horse battery staple');
+  const priya = Number(await addPerson(db, { email: 'priya@example.test', name: 'Priya', role: 'member', password: 'correct horse battery staple' }));
+  const own = (await tasks.create({ brand: 'SC', title: 'His', brief: 'b', start: false, owner: '1' })).ref;
+  const hers = (await tasks.create({ brand: 'SC', title: 'Hers', brief: 'b', start: false, owner: String(priya) })).ref;
+  T.switchOn(db, 1);
+  T.setPeople(db, getTask(db, own).brand_id, [priya], 1);
+  nameRuns(true);
+  t.after(() => nameRuns(false));
+  const run = issueRunKey(db, 1, { taskId: getTask(db, own).id }).token;
+  // Its title is read by the turn that follows, which would be hers.
+  assert.match((await callTool(base, 'worker_attach', { ref: hers, kind: 'process', id: String(process.pid), title: 'Open the mailbox', run })).data, /goes on the task this turn is for/);
+  assert.match((await callTool(base, 'worker_update', { ref: hers, n: 1, status: 'finished', run })).data, /goes on the task this turn is for/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM workers').get().n, 0);
+  const r = await callTool(base, 'worker_attach', { ref: own, kind: 'process', id: String(process.pid), title: 'Look', run });
+  assert.equal(r.isError, false, r.data);
 });
