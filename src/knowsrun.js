@@ -242,6 +242,21 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     // A connected system's answer, for the conversation that asked. { whole: true } or { text }.
     // A page (page: true) is gone through for what it holds, whichever site it is on, for one reader as for several. Only
     // owners, and somebody alone with their own browser, have it as it is: all: true says so, and its picture may pass.
+    // Words an agent is about to save where other people's work reads them (a working rule, a process, a skill). An owner's
+    // private task can write those, so what it knows would go round to everybody. null: fine. Otherwise why not.
+    async mayStand(name, a = {}) {
+      if (!on() || a.remove === true) return null;
+      const b = a.brand && db.prepare('SELECT id FROM brands WHERE lower(name) = lower(?) OR lower(key) = lower(?)').get(String(a.brand), String(a.brand));
+      const uids = (b ? K.readersIn(db, b.id) : db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all().map((u) => u.id)).filter((u) => !isOutside(db, u));
+      if (!uids.length || uids.every((u) => isOwner(db, u))) return null;
+      // The rest of a strategy is for owners only. Only what is new is looked at: what stood before, they have had.
+      const SKIP = new Set(['brand', 'via', 'owner_words', 'id', 'ref', 'run', 'cron_job_id', 'lines_going', ...(name === 'strategy_set' ? ['vision', 'strategy', 'text'] : [])]);
+      const had = name === 'strategy_set' ? JSON.stringify(db.prepare('SELECT * FROM strategies').all()) + JSON.stringify(db.prepare('SELECT * FROM strategy_rules').all()) : '';
+      const all = (v, k) => (SKIP.has(k) ? [] : typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap((x) => all(x, k)) : v && typeof v === 'object' ? Object.entries(v).flatMap(([n, x]) => all(x, n)) : []);
+      const text = all(a).flatMap((x) => x.split('\n')).filter((l) => l.trim() && !(had && had.includes(JSON.stringify(l.trim()).slice(1, -1)))).join('\n');
+      if (!text) return null;
+      return (await pageFor(uids, text, false)) === null ? null : 'This would be read by everybody’s work there, and part of it isn’t for all of them, so it wasn’t saved. What somebody said about it is already kept for the people whose job needs it, and the agent finds it for them. Save it without that part, or leave it out and say so.';
+    },
     async cut(agent, session, { tool, text, args = {}, page = false }) {
       if (!on()) return { ok: true, whole: true };
       const whole = { ok: true, whole: true };

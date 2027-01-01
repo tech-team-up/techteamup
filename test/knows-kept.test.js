@@ -100,3 +100,15 @@ test('a kind everybody here has isn’t given to somebody from outside by way of
   assert.deepEqual(await page(), { ok: true, whole: true }); T.setStanding(c.db, c.sam, 'outside', c.alex); assert.ok(T.isOutside(c.db, c.sam), 'he is from outside now');
   const r = await page(); assert.ok(!r.whole); assert.doesNotMatch(r.text || '', /Early starts/);
 });
+
+test('what an agent saves for everybody’s work to read holds nothing that isn’t for all of them', async (t) => {
+  const c = await company(t); const bill = { text: c.SAY, kind: 'Supplier bills', details: ['amount'] }; let looks = 0;
+  const k = startKnows({ db: c.db, tasks: c.tasks, adapter: {}, complete: async (_s, u) => { looks++; const f = u.includes(c.SAY) ? [bill] : []; return JSON.stringify({ facts: f, holds: f, asks: [], clean: '' }); }, log: quiet });
+  const name = T.team(c.db, c.work).name; const no = /wasn’t saved/;
+  assert.match(await k.mayStand('rule_set', { brand: name, step: 'Bills > Pay', text: c.SAY }), no); assert.match(await k.mayStand('team_skill_save', { name: 'Bills', files: [{ path: 'a.md', text: `One\n${c.SAY}` }] }), no);
+  assert.equal(await k.mayStand('rule_set', { brand: name, text: 'Be polite', owner_words: c.SAY }), null, 'his own words are kept for owners'); assert.match(await k.mayStand('process_set', { brand: 'group', steps: [{ name: c.SAY }] }), no);
+  assert.equal(await k.mayStand('strategy_set', { brand: name, vision: c.SAY }), null, 'only owners read that'); assert.match(await k.mayStand('strategy_set', { brand: name, rules: c.SAY }), no);
+  looks = 0; assert.equal(await k.mayStand('rule_set', { brand: name, id: 1, remove: true, text: c.SAY }), null);
+  c.give(c.sam); c.give(c.bea); assert.equal(await k.mayStand('rule_set', { brand: name, text: c.SAY }), null, 'everybody there may have it');
+  c.db.prepare("DELETE FROM meta WHERE key = 'knows_on'").run(); looks = 0; assert.equal(await k.mayStand('rule_set', { brand: name, text: 'x' }), null); assert.equal(looks, 0, 'off: nothing is looked at');
+});
