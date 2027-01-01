@@ -14,7 +14,7 @@ import { MAX_LIMIT } from './slots.js';
 import { grantLabel, grantValue, SCOPES } from './grants.js';
 import { KIND_LABELS, listedAt, STATUS_LABELS } from './db.js';
 import { isSnoozed, snoozeLabel, ukParts } from './snooze.js';
-import { delayChoices, holdAsked, isPaused, pauseLabel, pauseNote, stopLine, stopOwed, ukWhen } from './pause.js';
+import { HOLD_KEEP, delayChoices, holdAsked, isPaused, pauseLabel, pauseNote, stopLine, stopOwed, ukWhen } from './pause.js';
 import { heldStep } from './workhold.js';
 import { whyLine } from './whydate.js';
 import { cronRunState } from './cronsync.js';
@@ -838,6 +838,10 @@ const areaMenu = (active, nav, q) => {
   return `<details class="area-menu"><summary aria-label="Go to: ${here ? `${here.label} (on screen)` : areas.length > 2 ? 'Overview, Tasks, Chats and more' : 'Overview and Tasks'}"><span class="area-here">${here ? here.label : 'Menu'}</span>${I.chevron}</summary><div class="menu" role="group" aria-label="Areas">${links}</div></details>`;
 };
 
+// "Turn on notifications" over the task list. A device known to need it (public/app.js pushAsked) has it from the first
+// paint; coming in when that is known, it pushed the list down under whoever was reading.
+const pushAsk = () => `<div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications</button><button type="button" class="push-close" aria-label="Close, turn on later in My settings" title="Close">×</button></div><script${nonceAttr()}>try{if(localStorage.getItem('push:ask')&&Notification.permission!=='denied')document.querySelector('.push-cta').hidden=false}catch(e){}</script>`;
+
 // place: the workspace on screen ('ws:<slug>') when the page is one of its views, so the sidebar shows
 // where you are and the main areas open whole, not filtered. own: the list column is that workspace's or
 // project's own page (it takes the room; the chat sits beside it).
@@ -853,9 +857,9 @@ export function layout({ title, page, nav, list = '', detail = '', wide = '', ch
   const setupHtml = nav.setup ? setupStrip(nav.setup, active) : '';
   const body = wide
     ? `<main class="col-wide">${setupHtml}${wide}</main>${dock}`
-    : `${dock}<section class="col-list">${setupHtml}${page === 'home' && active === 'inbox' ? firstStepsCard(nav.first) : ''}${page === 'home' ? '<div class="push-cta" hidden><button type="button" class="btn secondary">Turn on notifications</button><button type="button" class="push-close" aria-label="Close, turn on later in My settings" title="Close">×</button></div>' : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines', 'chats'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;
+    : `${dock}<section class="col-list">${setupHtml}${page === 'home' && active === 'inbox' ? firstStepsCard(nav.first) : ''}${page === 'home' ? pushAsk() : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines', 'chats'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;
   return `<!doctype html>
-<html lang="en" data-theme="dark" data-assistant="${esc(names.assistant)}"${nav.role === 'member' ? ' data-member' : ''}${nav.me != null ? ` data-me="${esc(nav.me)}"` : ''} data-tz="${esc(appClock.zone)}" data-tz-label="${esc(appClock.label)}" data-build="${esc(buildId)}"${tab ? ` data-tab-needs="${tab.needs}" data-tab-left="${tab.left ?? ''}"` : ''}><head>
+<html lang="en" data-theme="dark"${nav.undo ? ' data-undo' : ''} data-assistant="${esc(names.assistant)}"${nav.role === 'member' ? ' data-member' : ''}${nav.me != null ? ` data-me="${esc(nav.me)}"` : ''} data-tz="${esc(appClock.zone)}" data-tz-label="${esc(appClock.label)}" data-build="${esc(buildId)}"${tab ? ` data-tab-needs="${tab.needs}" data-tab-left="${tab.left ?? ''}"` : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 ${themeBoot()}
 ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
@@ -869,7 +873,7 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
 <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${asset('app.css')}">${brandStyle()}
-</head><body class="p-${esc(page)}${own ? ' p-own' : ''}">
+</head><body class="p-${esc(page)}${own ? ' p-own' : ''}${nav.feedback ? ' fbt-has-tab' : ''}">
 <div class="app${wide ? ' is-wide' : ''}">
   <aside class="side" data-open-cookie="${esc(cookieName('ttu_open'))}">
     <i class="brand-bars" aria-hidden="true"></i>
@@ -976,7 +980,10 @@ const stepRow = (t) => (heldStep(t) ? `<span class="row-line held-step">${esc(he
 
 export function taskRow(t, { pillShown = false, now = null, selected = '', q = '', place = null } = {}) {
   if (t.global_held_since) { now = null; place = null; }
-  const line = heldStep(t)
+  const yes = heldOn(t.id);
+  const line = ['pending', 'sending'].includes(yes?.status)
+    ? `<span class="row-line now">You chose “${esc(yes.label)}”. It starts in a few seconds.</span>`
+    : heldStep(t)
     ? stepRow(t)
     : t.global_held_since && !isPaused(t)
     ? '<span class="row-line snoozed paused">On hold · All work is on hold</span>'
@@ -1005,7 +1012,7 @@ export function taskRow(t, { pillShown = false, now = null, selected = '', q = '
   <span class="row-body"><span class="row-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>${line}${why}${thumbStrip(stripIds(t))}${pillShown && !pos ? meta(t, q, prog).replace('<span class="row-meta">', `<span class="row-meta">${t.global_held_since ? '<span class="pill">On hold</span>' : isPaused(t) ? '<span class="pill s-waiting"><i></i>Paused</span>' : isSnoozed(t) ? '<span class="pill s-waiting"><i></i>Snoozed</span>' : t.parked ? `<span class="pill s-waiting"><i></i>Picks up ${t.parked.next ? esc(shortDay(t.parked.next)) : 'by itself'}</span>` : taskPill(t)}`) : meta(t, q, prog)}</span>
   ${pos || (now && !pillShown ? '<span class="live-dot" title="Working now"></span>' : '')}
 </a>`;
-  return place ? `<div class="lrow">${a}<div class="line-ctl">${lineGo(`/t/${t.ref}/run-now`)}${lineMove(t.ref, place)}</div></div>` : a;
+  return place ? `<div class="lrow" data-key="line-${esc(t.ref)}">${a}<div class="line-ctl">${lineGo(`/t/${t.ref}/run-now`)}${lineMove(t.ref, place)}</div></div>` : a;
 }
 
 // The answers to a Needs you question. With an action: the action, "I'll do it", Reply.
@@ -1021,6 +1028,9 @@ function answerForm(t, options, o = {}) {
   const h = heldOn(t.id);
   return h?.status === 'refused' ? `${heldLine(h)}${answerButtons(t, options, o)}` : h ? heldLine(h) : answerButtons(t, options, o);
 }
+// Whether an answer waits for Undo is the server's to say as it arrives (tasks.startsWork). The page shows its line before
+// that, so each button says what to expect: data-goes, one that starts nothing and goes at once.
+const startsNow = (t, value) => (t.action ? !same(value, `I'll do it myself: ${t.action}`) : !(holdAsked(t) && [HOLD_KEEP, 'Drop it'].some((a) => same(a, value))) && !/^close it\.?$/i.test(value));
 function answerButtons(t, options, { reply = false } = {}) {
   const act = t.action || '';
   const q = qMode(t);
@@ -1034,7 +1044,7 @@ function answerButtons(t, options, { reply = false } = {}) {
   const primary = rec >= 0 ? rec : act ? 0 : -1;
   const buttons = answers.map((a, i) => {
     const chosen = q && t.q_answer != null && same(a.value, t.q_answer);
-    return `<button class="btn ${i === primary ? 'primary' : 'secondary'}${chosen ? ' chosen' : ''}" name="text" value="${esc(a.value)}"${chosen ? ' aria-pressed="true"' : ''}>${esc(a.label)}${i === rec ? '<span class="rec">Recommended</span>' : ''}</button>`;
+    return `<button class="btn ${i === primary ? 'primary' : 'secondary'}${chosen ? ' chosen' : ''}"${startsNow(t, a.value) ? '' : ' data-goes'} name="text" value="${esc(a.value)}"${chosen ? ' aria-pressed="true"' : ''}>${esc(a.label)}${i === rec ? '<span class="rec">Recommended</span>' : ''}</button>`;
   }).join('');
   // On the task page a question of a set has its own answer box (qReply) instead; on a card,
   // Reply opens the task at that box.
@@ -1043,7 +1053,7 @@ function answerButtons(t, options, { reply = false } = {}) {
   // caught up can never be taken as the answer to a later question.
   const which = q ? whichQ(t) : '';
   // tap: the server takes it only while that answer is still on the card, and the card is still this one.
-  return `<form class="answer${act ? ' decide' : ''}${q ? ' q' : ''}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}">${which}<input type="hidden" name="tap" value="1">${buttons}${replyBtn}${cardIn(t)}</form>`;
+  return `<form class="answer${act ? ' decide' : ''}${q ? ' q' : ''}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}"${q && !t.q_more ? ' data-last' : ''}>${which}<input type="hidden" name="tap" value="1">${buttons}${replyBtn}${cardIn(t)}</form>`;
 }
 
 // The browser the assistant is working in, live: the owner can watch it and click, tap or type in it.
@@ -1197,7 +1207,7 @@ export function chatEntries({ open = [], ended = [], done = [] } = {}, optionsOf
   }
   for (const t of done) out.push({ ts: t.done_at, html: `<li class="t-sys t-chat-done">${I.done}<span class="chat-done-l">${chatTaskLink(t.ref, t.title)} is done${sep(t.done_at)}</span>${t.summary ? `<span class="past-line">${esc(oneLine(t.summary))}</span>` : ''}</li>` });
   // Open cards stay at the foot, where the owner is working, until they are answered.
-  for (const t of open) out.push({ ts: Infinity, html: `<li class="t-chat-card" data-card-of="${esc(t.ref)}">${t.status === 'review' ? reviewCard(t) : needsCard(t, optionsOf(t))}</li>` });
+  for (const t of open) out.push({ ts: Infinity, html: `<li class="t-chat-card" data-card-of="${esc(t.ref)}" data-key="chat-${esc(t.ref)}">${t.status === 'review' ? reviewCard(t) : needsCard(t, optionsOf(t))}</li>` });
   return out;
 }
 
@@ -1247,7 +1257,7 @@ const cardTop = (t, q, { workers = false } = {}) =>
 // Inbox card for work ready for review: one link over the card, Approve / Not done in the strip below.
 // The full detail (what it was for, the result) is on the task page, not in the list.
 export function reviewCard(t, selected = '', q = '') {
-  return `<article class="card decision review${selected === t.ref ? ' sel' : ''}${unseen(t) ? ' unseen' : ''}">
+  return `<article class="card decision review${selected === t.ref ? ' sel' : ''}${unseen(t) ? ' unseen' : ''}" data-key="card-${esc(t.ref)}">
   <a class="card-link" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
   ${cardTop(t, q)}
   <span class="card-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>
@@ -1277,7 +1287,7 @@ export function whatLines(t) {
 }
 
 export function needsCard(t, options, selected = '', q = '') {
-  return `<article class="card${selected === t.ref ? ' sel' : ''}${unseen(t) ? ' unseen' : ''}${isDecision(t) ? ' decision' : ''}">
+  return `<article class="card${selected === t.ref ? ' sel' : ''}${unseen(t) ? ' unseen' : ''}${isDecision(t) ? ' decision' : ''}" data-key="card-${esc(t.ref)}">
   <a class="card-link" href="/t/${esc(t.ref)}${q}" data-task="${esc(t.ref)}">
   ${cardTop(t, q, { workers: true })}
   <span class="card-title">${unseen(t) ? '<i class="new-dot" title="New since you looked"></i>' : ''}${esc(t.title)}</span>

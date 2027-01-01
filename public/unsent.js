@@ -31,11 +31,10 @@ export const sentNow = (receipt) => receipt && put(all().filter((u) => u.receipt
 export const unsentOn = (ref) => all().filter((u) => mine(u) && u.ref === ref);
 
 // What goes to the server for one message: the same whether its task is open or not.
-export const messageBody = ({ text, files, receipt, tap, card, beside, q, qs }) => ({
+export const messageBody = ({ text, files, receipt, card, beside, q, qs }) => ({
   text,
   files: (files || []).map((f) => f.id),
   receipt,
-  ...(tap ? { tap: 1 } : {}),
   ...(card != null ? { card } : {}),
   ...(beside ? { beside: 1 } : q ? { q, qs } : {}),
 });

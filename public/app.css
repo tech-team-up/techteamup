@@ -299,6 +299,8 @@ a.tag:hover { text-decoration: none; box-shadow: inset 0 0 0 1px currentColor; }
 
 .col-list, .col-main, .col-wide { min-width: 0; }
 .col-list { padding: 16px 16px 0; }
+/* Room for the Feedback tab from the first paint (feedback-tab.js sets the same). */
+@media (min-width: 768px) { body.fbt-has-tab { padding-right: 26px; } }
 .col-wide { padding: 20px 16px 40px; }
 .p-home .col-main, .p-list .col-main, .p-overview .col-main { display: none; }
 .p-task .col-list, .p-task .top, .p-task .chips { display: none; }
@@ -555,6 +557,8 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 .card-act > .context + .answer, .card-act > .context + .answered { margin-top: 12px; }
 .card-act .answer { gap: 10px; }
 .card-act .warn { margin: 10px 0 0; }
+.card-act .warn + .answer { margin-top: 10px; }
+[data-panel='needs_you'] > .rows { margin-bottom: 10px; }
 @media (max-width: 1099px) { .card-act .btn { min-height: 44px; } .card-act .answer.decide .btn.secondary { flex: 1 1 0; } }
 .card.sel { border-color: var(--select-line); border-left-color: var(--brand-amber); box-shadow: 0 0 0 3px var(--select); }
 /* The header: the priority and tags wrap in one group with the time at the top right; the
@@ -596,6 +600,30 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 @media (min-width: 1100px) { .qrun { padding-left: var(--pane-x); padding-right: var(--pane-x); } }
 .answer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .answered { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
+.answered[data-own] ~ .answered { display: none; }
+/* Answered: it has left (public/answer.js), and its outline runs into the line with its Undo. */
+.away { display: none !important; }
+.answer-ghost { position: fixed; z-index: 74; overflow: hidden; pointer-events: none; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28); }
+.answer-ghost > * { margin: 0 !important; }
+/* A list that keeps still while it is read (public/steady.js): what is new waits on one button that takes no room,
+   and what has gone stays where it was until the list is next drawn. */
+.list-news { position: sticky; top: 76px; z-index: 6; height: 0; display: flex; justify-content: center; overflow: visible; }
+/* In the gap between the tabs and the first row, over nobody's words; easy to hit all the same. */
+.list-news .btn { position: relative; flex: none; height: 24px; min-height: 24px; margin-top: -21px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; line-height: 1; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35); }
+.list-news .btn::before { content: ''; position: absolute; inset: -6px -24px -14px; }
+@media (min-width: 1100px) { .list-news { top: 84px; } }
+/* A card held at the height it had (steady.js): its answers' strip fills what is left over. */
+.card[style*='min-height'] { display: flex; flex-direction: column; }
+.card[style*='min-height'] > .card-act { flex: 1; }
+.row.is-gone, .lrow.is-gone > .row { color: var(--muted); }
+.is-gone :is(.row-title, .card-title, .row-meta, .card-top, .strip, .card-what) { opacity: 0.5; }
+.is-gone .row-line { color: var(--ink); }
+.card.is-gone { border-left-color: var(--line-strong); }
+.card.is-gone :is(.needs-box, .review-box) { background: var(--sunken); color: var(--ink); }
+.card.is-gone .card-act { border-top-color: transparent; background: none; }
+.card.is-gone .card-act > * { visibility: hidden; }
+/* A row of the Working list always has room for two lines, so its words can change without moving the rows under it. */
+[data-panel='working'] .row-line { min-height: 2lh; }
 
 .fold { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); margin: 0 0 10px; overflow: hidden; }
 .fold > summary { display: flex; align-items: center; gap: 10px; padding: 13px 14px; cursor: pointer; list-style: none; font-weight: 600; }
@@ -850,6 +878,7 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
   :root[data-side='hidden'] .app { grid-template-columns: 64px var(--list-w, minmax(360px, 3fr)) minmax(0, 4fr); }
   :root[data-side='hidden'] .app.is-wide { grid-template-columns: 64px 1fr; }
   /* Drag handles on the column edges: a thin line that shows on hover or while dragging. */
+  .col-resize:not([style*='left']) { visibility: hidden; }
   .col-resize { display: block; position: fixed; top: 0; bottom: 0; z-index: 30; width: 9px; margin-left: -4px; cursor: col-resize; touch-action: none; }
   .col-resize::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background 0.12s; }
   .col-resize:hover::after, .col-resize.on::after, .col-resize:focus-visible::after { left: 3px; width: 3px; background: var(--accent); }
@@ -1894,6 +1923,8 @@ body.viewing :is(.fbt-tab, .help-tab) { display: none !important; }
 .mic svg { width: 21px; height: 21px; stroke-width: 2; }
 .ask .mic { width: 42px; height: 42px; }
 .has-mic:not(.can-send):not(.recording):not(.uploading) .send { display: none; }
+/* The same from the first paint, before the script has looked at the box. */
+:is(.ask, .composer, .qreply):not(.has-mic, .can-send) .mic ~ .send { display: none; }
 .has-mic.can-send .mic, .has-mic.recording .mic, .has-mic.uploading .mic { display: none; }
 .has-mic.recording .send { opacity: 1; }
 .recording textarea, .recording .attach, .recording details.later { display: none; }

@@ -147,7 +147,7 @@ test('phone: a Send button still on an old screen is refused by the server; noth
   assert.equal(await page.locator('form.answer button[value="Go ahead: Send Taylor the email"]').filter({ visible: true }).count(), 1, 'the old card is still on this screen');
   // A deliberate tap on it, so it is the server that refuses it, not the tap guard.
   await steadyTap(page, 'form.answer button[value="Go ahead: Send Taylor the email"]');
-  const bubble = page.locator('[data-part="outbox"] li.failed');
+  const bubble = page.locator('.decide-box .warn[role=alert]');
   await bubble.waitFor({ timeout: 5000 });
   assert.match(await bubble.textContent(), /changed before your tap arrived, so nothing was sent/);
   assert.equal(await page.inputValue('textarea[name="text"]'), '', 'the old answer is not put back in the box to send again');
