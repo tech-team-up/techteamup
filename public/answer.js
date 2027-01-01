@@ -6,6 +6,11 @@ import { back, leave } from './steady.js';
 import { say, sayNow } from './manage.js';
 import { sendId, timed } from './net.js';
 
+// Once what was just changed is on the screen (or soon, where no frame comes: a page put in the background).
+const drawn = () => new Promise((ok) => {
+  requestAnimationFrame(() => setTimeout(ok, 0));
+  setTimeout(ok, 100);
+});
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 // Long enough for an app that is restarting for an update to be back.
 const KEEP_TRYING_MS = 20_000;
@@ -71,6 +76,7 @@ export async function give(form, { label, line: text, waits, body, root, after }
   if (form.__tapped !== tapped) Object.assign(form, { __tapped: tapped, __receipt: sendId() });
   form.parentElement.querySelectorAll(':scope > .warn[data-own]').forEach((w) => w.remove());
   let page = null;
+  let line = null;
   const again = () => {
     form.classList.remove('acting');
     form.__tapped = null;
@@ -78,7 +84,13 @@ export async function give(form, { label, line: text, waits, body, root, after }
     page?.undo();
     if (card) back(card);
   };
-  const line = sayNow({ text, name, ref, undo: waits }, {
+  // The card goes first, in the very next frame, and is on its way to the server. Its line comes in the frame after:
+  // making room for that is what takes a page of hundreds of tasks the time.
+  const landed = card && leave(card);
+  if (root) page = chosen(form, label, waits);
+  const sending = put(form.action, body(form.__receipt), () => line?.words(`${text}. Still sending`));
+  await drawn();
+  line = sayNow({ text, name, ref, undo: waits }, {
     undone: again,
     over: () => {
       if (!card?.hasAttribute('data-away') || !card.__told) return;
@@ -86,10 +98,9 @@ export async function give(form, { label, line: text, waits, body, root, after }
       after();
     },
   });
-  if (root) page = chosen(form, label, waits);
-  else if (card) leave(card, line.el);
+  landed?.(line.el);
 
-  const r = await put(form.action, body(form.__receipt), () => line.words(`${text}. Still sending`));
+  const r = await sending;
   const d = r ? await r.json().catch(() => ({})) : {};
   if (r?.ok) {
     page?.told();

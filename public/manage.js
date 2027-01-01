@@ -137,7 +137,7 @@ function settle() {
 }
 const meantForAnother = (l, e) => e.detail > 0 && Date.now() < lately.till && lately.spots.some((s) => s.line !== l && e.clientX >= s.at.left && e.clientX <= s.at.right && e.clientY >= s.at.top && e.clientY <= s.at.bottom);
 addEventListener('resize', settle);
-function drop(l) {
+function drop(l, place = true) {
   clearTimeout(l.timer);
   l.el.remove();
   lines = lines.filter((x) => x !== l);
@@ -149,7 +149,7 @@ function drop(l) {
     sized.disconnect();
   }
   keepLines();
-  settle();
+  if (place) settle();
 }
 // Swiped to either side, a line goes and its change stands. The last one takes its box with it.
 const AWAY_PX = 80;
@@ -230,10 +230,10 @@ function drawLine(l) {
 // said: words, or what the server answered { text, name, ref, undo, ms }. ref = the task it opens (href = another
 // page), ms = how long its Undo stands.
 // Gives back a way to take the line off early.
-export function say(said, { bad = false, keep = false } = {}) {
+export function say(said, { bad = false, keep = false, place = true } = {}) {
   const d = typeof said === 'string' ? { text: said } : said;
   // Words with nothing to press give way to the next line.
-  for (const x of lines.filter((x) => !x.undo && !x.wait && !x.busy)) drop(x);
+  for (const x of lines.filter((x) => !x.undo && !x.wait && !x.busy)) drop(x, place);
   const l = { text: d.text, name: d.name || '', ref: d.ref || '', href: d.href || '', undo: d.undo || '', until: d.until || Date.now() + (d.ms || (d.undo ? 10_000 : 5000)), bad, keep };
   if (!stack) {
     stack = el('div', { className: 'mi-toasts' });
@@ -243,7 +243,7 @@ export function say(said, { bad = false, keep = false } = {}) {
   drawLine(l);
   stack.prepend(l.el);
   keepLines();
-  settle();
+  if (place) settle(); // else whoever asked does, once everything is in
   // A box can come back just after (a card folding away when it is approved): clear of that one too.
   for (const ms of [250, 800, 2000]) setTimeout(settle, ms);
   return () => lines.includes(l) && drop(l);
@@ -255,7 +255,7 @@ export function say(said, { bad = false, keep = false } = {}) {
 // undone: called when it is taken back. over: when the line has gone.
 export function sayNow({ text, name = '', ref = '', undo = false }, { undone = null, over = null } = {}) {
   let tell;
-  const off = say({ text, name, ref });
+  const off = say({ text, name, ref }, { place: false });
   const l = lines[0];
   Object.assign(l, { undone, over, wait: undo ? new Promise((ok) => (tell = ok)) : null });
   clearTimeout(l.timer);

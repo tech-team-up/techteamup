@@ -97,12 +97,14 @@ for (const [size, opts] of Object.entries({ phone: PHONE, computer: DESKTOP })) 
     });
     await x.page.evaluate(() => {
       document.addEventListener('click', () => (window.__tap = performance.now()), { once: true, capture: true });
+      new window.MutationObserver(() => document.querySelector('.card.away') && (window.__gone ??= performance.now())).observe(document.body, { childList: true, subtree: true, attributes: true });
       new window.MutationObserver(() => document.querySelector('.mi-toast button') && document.querySelector('.card.away') && (window.__shown ??= performance.now())).observe(document.body, { childList: true, subtree: true, attributes: true });
     });
     await tapSettled(x.page, x.yes(first));
     await x.page.waitForFunction(() => window.__shown);
-    const took = await x.page.evaluate(() => window.__shown - window.__tap);
-    assert.ok(took < 100, `${Math.round(took)} ms from the tap`);
+    // The card first, in the same step as the tap; its line a frame after.
+    const { took, line } = await x.page.evaluate(() => ({ took: window.__gone - window.__tap, line: window.__shown - window.__tap }));
+    assert.ok(took < 100 && line < 400, `card ${Math.round(took)} ms, line ${Math.round(line)} ms from the tap`);
     assert.equal(await x.card(first).isVisible(), false);
     assert.equal(await x.page.locator('#tab-needs_you .tab-n').innerText(), '3');
     assert.match(await x.page.locator('.mi-toast').innerText(), /^Approved\s+Card 4\s+Undo$/);
