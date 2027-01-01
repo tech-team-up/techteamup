@@ -9,8 +9,8 @@
 export const SETTLE_MS = 900;
 const SELECTOR = 'form.answer button, form.approve button, form.u-answer button';
 
-const marks = new WeakMap(); // button -> { key, at }
-let joltAt = 0; // the page itself moved everything (a scroll it made, a resize)
+const marks = new WeakMap(); // button -> { key, says, spot, at }
+let joltAt = 0; // the page itself moved everything (a scroll it made to show something)
 let downAt = 0;
 let inputAt = 0; // the owner's own touch, wheel or key: their scrolling is not a shift
 let started = false;
@@ -32,13 +32,46 @@ function keyOf(b) {
   return `${x},${y},${b.offsetWidth}x${b.offsetHeight}|${b.name}=${b.value}|${b.textContent}|${f?.action || ''}|${f?.elements?.q?.value ?? ''}`;
 }
 
+// Where the layout has it on the screen, scrolling counted and a slide on its way there left out. Its place in the layout can
+// change with the button standing still (the room under a card growing or shrinking, rows added above with
+// the scroll moved to match): ignoring a tap then made the owner tap a button twice that had never moved.
+function spotOf(b) {
+  let x = 0;
+  let y = -scrollY;
+  for (let n = b; n; n = n.offsetParent) {
+    x += n.offsetLeft;
+    y += n.offsetTop;
+  }
+  for (let n = b.parentElement; n && n !== document.body; n = n.parentElement) {
+    x -= n.scrollLeft;
+    y -= n.scrollTop;
+  }
+  return { x, y };
+}
+const sameSpot = (a, b) => Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2;
+const shown = (b) => b.offsetParent || getComputedStyle(b).position === 'fixed';
+
+// Something scrolled. By the owner: where the buttons are now is just noted. By the page: those it moved have moved.
+function scrolled(byPage, at = Date.now()) {
+  for (const b of document.querySelectorAll(SELECTOR)) {
+    const m = shown(b) && marks.get(b);
+    if (!m) continue;
+    const spot = spotOf(b);
+    if (byPage && !sameSpot(spot, m.spot)) m.at = at;
+    m.spot = spot;
+  }
+}
+
 export function scan(at = Date.now()) {
   for (const b of document.querySelectorAll(SELECTOR)) {
-    if (!b.offsetParent && getComputedStyle(b).position !== 'fixed') continue;
+    if (!shown(b)) continue;
     const key = keyOf(b);
     const m = marks.get(b);
-    if (!m) marks.set(b, { key, at: started ? at : 0 });
-    else if (m.key !== key) marks.set(b, { key, at });
+    if (m?.key === key) continue;
+    const says = key.slice(key.indexOf('|')) + b.offsetWidth; // what it would send, whatever its place
+    const spot = spotOf(b);
+    const still = m && m.says === says && sameSpot(spot, m.spot);
+    marks.set(b, { key, says, spot, at: still ? m.at : m || started ? at : 0 });
   }
 }
 
@@ -83,14 +116,14 @@ export function initTapGuard() {
   document.addEventListener('transitionend', soon, true);
   document.addEventListener('animationend', (e) => e.target.classList?.contains('settling') || soon(), true);
   document.addEventListener('toggle', soon, true);
-  addEventListener('resize', () => jolt());
+  // A resize that moved nothing is no shift; one that did is seen by the scan.
+  addEventListener('resize', soon);
   // A scroll the owner did not make (the page keeping rows in place, bringing a card into view)
   // moves the buttons in that area under a still finger, though their place in the layout is the same.
   for (const type of ['touchstart', 'touchmove', 'wheel', 'keydown', 'pointerdown']) document.addEventListener(type, () => (inputAt = Date.now()), { capture: true, passive: true });
   document.addEventListener('scroll', (e) => {
-    if (Date.now() - inputAt < 1000) return;
     const area = e.target === document ? document.documentElement : e.target;
-    if (area.querySelector?.(SELECTOR)) jolt();
+    if (area.querySelector?.(SELECTOR)) scrolled(Date.now() - inputAt >= 1000);
   }, { capture: true, passive: true });
   document.fonts?.ready?.then(soon);
   // The moment the finger goes down counts: what moved just before it, or between it and the lift.
