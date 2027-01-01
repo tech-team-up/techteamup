@@ -9,7 +9,7 @@ import { appNudge } from '../src/timeline.js';
 import { pauseForm } from '../src/views.js';
 import { createWorkers } from '../src/workers.js';
 import { HOLD_VIA } from '../src/workhold.js';
-import { quiet, setup, settling, tick, until } from './helpers.js';
+import { quiet, setup, settling, tick, until, WAIT } from './helpers.js';
 
 const LOCK = 'Timed out waiting for auth store lock (/home/agent/auth.lock); another process (pid 213842) probably still holds it';
 const STOP = /STOP ALL WORK ON THIS TASK NOW/;
@@ -232,6 +232,33 @@ test('marked as done, opened again a moment later: it is not found paused, and U
   await until(() => x.adapter.runs.some((r) => /Resumed/.test(String(r.input))));
   assert.equal(getTaskById(x.db, x.id).stopping, null);
 });
+
+for (const [when, wait] of [['at once', 0], ['as the stop goes out', 320]]) {
+  for (const busy of [true, false]) {
+    test(`a message ${when} after Mark as done, ${busy ? 'with' : 'without'} a turn going, reopens the task and reaches the agent`, async (t) => {
+      const x = await going(t);
+      if (!busy) {
+        workerEnds(x);
+        x.tasks.update('SC-1', { status: 'waiting', ...WAIT(), check_at: new Date(Date.now() + 3600_000).toISOString() });
+        x.adapter.status.run_1 = { status: 'completed' };
+        await until(() => !x.tasks.activeRun(x.id));
+        x.tasks.update('SC-1', { status: 'working', summary: 'Half built' });
+      }
+      x.tasks.finish('SC-1');
+      await tick(wait);
+      await x.tasks.message('SC-1', 'One more change please');
+      // A stop turn already with the agent ends first, here without getting through; the words go next.
+      await until(() => {
+        for (const r of stops(x)) end(x, r, 'failed', LOCK);
+        return x.adapter.runs.some((r) => /One more change/.test(String(r.input)));
+      });
+      await tick(450);
+      const task = getTaskById(x.db, x.id);
+      assert.deepEqual([task.status, task.paused_at, task.stopping], ['working', null, null]);
+      assert.equal(x.tasks.activeRun(x.id).kind, 'message', 'and nothing stops the turn it started');
+    });
+  }
+}
 
 test('the waits start short and end at a steady one', () => {
   assert.ok(STOP_WAITS_MS[0] <= 15_000);
