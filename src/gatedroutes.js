@@ -352,7 +352,7 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
       // Left open on another device of theirs: this one takes over, and the page there stops.
       if (driver.until > Date.now() && !drives(req) && browserOf(k).person == null) throw new Error('Someone else is using it just now.');
       const u = new URL(url);
-      const r = await browserOf(k).call('POST', '/person', { minutes: 10, url: u.href, fill: signsItself(k) });
+      const r = await browserOf(k).call('POST', '/person', { minutes: 10, url: u.href, fill: signsItself(k) }, 120_000); // signing itself in first takes its time
       filledIn(k, r, { user: driver.last }); // left from a sign-in that ran out of time
       Object.assign(driver, { user: req.user.id, last: req.user.id, session: device(req), until: r.until * 1000, live: r.live, site: u.host, ask: ask?.id || null });
       gate.record({ event: 'sign-in started', site: u.host, by: req.user.id, name: nameOf(req.user.id), ...(k === 'main' ? {} : { agent: k }) });
