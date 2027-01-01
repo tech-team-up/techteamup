@@ -1,6 +1,9 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { createApp } from '../src/server.js';
+import { createConnections } from '../src/connections.js';
+import { createSecretBox } from '../src/secretbox.js';
 import { createHelp, deviceOf, knownNames, pagePattern, parseWriteUp, plainWriteUp, reportBody, writeUpPrompt } from '../src/help.js';
 import { scrub, scrubbedKinds } from '../src/scrub.js';
 import { quiet, setup, until } from './helpers.js';
@@ -196,6 +199,27 @@ test('trying again waits for a note still being typed up, and goes without one o
   rows.set('f2', note('f2', 'done', 'Spoken part'));
   await until(() => help.one(id).status === 'posted');
   assert.equal(db.prepare('SELECT words FROM help_reports WHERE id = ?').get(id).words, 'Spoken part\n\nTyped part');
+});
+
+test('the microphone shows wherever voice notes are typed up, also where that was connected before there was a choice of service', async (t) => {
+  const { db, tasks, adapter } = setup();
+  const box = createSecretBox(crypto.randomBytes(32));
+  createConnections({ db, box, log: quiet }).importEnv({ TRANSCRIBE_URL: 'http://127.0.0.1:3141', TRANSCRIBE_TOKEN: 'tt' });
+  db.prepare("UPDATE connections SET settings = json_remove(settings, '$.provider')").run(); // saved before services had names
+  const connections = createConnections({ db, box, log: quiet });
+  const help = createHelp({ db, adapter, files: null, relayUrl: 'https://relay.test', version: 'dev', log: quiet });
+  const s = createApp({ db, tasks, adapter, labeller: null, ask: null, connections, help, mcpToken: 'x', log: quiet }).listen(0, '127.0.0.1');
+  t.after(() => {
+    s.closeAllConnections();
+    s.close();
+    tasks.stop();
+  });
+  await new Promise((r) => s.once('listening', r));
+  const voice = async () => /help\.js" data-voice="(\d)"/.exec(await (await fetch(`http://127.0.0.1:${s.address().port}/`)).text())?.[1];
+  assert.equal(connections.config('transcribe').provider, undefined);
+  assert.equal(await voice(), '1');
+  connections.disconnect('transcribe');
+  assert.equal(await voice(), '0');
 });
 
 test('reports mid-way when the app stopped carry on at start', async () => {

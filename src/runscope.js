@@ -24,19 +24,20 @@ const hash = (key) => crypto.createHash('sha256').update(String(key)).digest('he
 
 // A person whose runs act with their own access: a member, and with teams on everyone, owners too, so an
 // owner's run on a team's task carries nothing in that the team may not read. Null for the app itself, and
-// where everyone with a login is a company owner (nobody to keep anything from).
+// where everyone with a login is a company owner (nobody to keep anything from), unless each has a browser of their own:
+// then whose turn it is always counts.
 export function memberOf(db, userId) {
   if (userId == null) return null;
   const p = person(db, Number(userId));
-  return p && (!isAdmin(p) || (teamsOn(db) && !allOwners(db))) ? p : null;
+  return p && (!isAdmin(p) || (teamsOn(db) && (naming() || !allOwners(db)))) ? p : null;
 }
 
-export function issueRunKey(db, userId, { taskId = null, askId = null, agentId = null, place = null, lessons = null, life = DAY, now = Date.now() } = {}) {
+export function issueRunKey(db, userId, { taskId = null, askId = null, agentId = null, place = null, lessons = null, nobody = false, life = DAY, now = Date.now() } = {}) {
   const p = memberOf(db, userId);
   if (!p) throw new Error('Run keys are for members only.');
   sweep(now);
   const token = crypto.randomBytes(32).toString('base64url');
-  keys.set(hash(token), { userId: p.id, taskId, askId, agentId, place, lessons, runId: null, expires: now + life });
+  keys.set(hash(token), { userId: p.id, taskId, askId, agentId, place, lessons, nobody, runId: null, expires: now + life });
   return { token, person: { id: p.id, name: p.label, role: p.role } };
 }
 
@@ -98,10 +99,11 @@ export function scopeOfRun(runId) {
 }
 
 // Whose words the work going on in a task or question is for now. Null when nobody's is known, and when two people's
-// runs are going at once, as a caller can't say which of them it is. Looking back over a turn (lessons) is nobody's words.
+// runs are going at once, as a caller can't say which of them it is. Looking back over a turn (lessons) is nobody's
+// words, and nor is what somebody who has left wrote (nobody).
 export function personOfWork({ taskId = null, askId = null }, now = Date.now()) {
   const who = new Set();
-  for (const k of keys.values()) if (k.expires > now && !k.lessons && ((taskId != null && k.taskId === taskId) || (askId != null && k.askId === askId))) who.add(k.userId);
+  for (const k of keys.values()) if (k.expires > now && !k.lessons && ((taskId != null && k.taskId === taskId) || (askId != null && k.askId === askId))) who.add(k.nobody ? null : k.userId);
   return who.size === 1 ? [...who][0] : null;
 }
 
