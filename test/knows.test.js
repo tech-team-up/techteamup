@@ -89,8 +89,8 @@ test('the full picture steers, its reasons never leave, and the instruction stay
   c.db.prepare('INSERT OR IGNORE INTO brands (id, key, name, next_num) VALUES (90, ?, ?, 1)').run('Q', 'Q');
   const s = createSteer({ db: c.db, complete: async (_s, u) => { saw = u; return saw.includes('second message') ? '{"steer":[]}' : '{"steer":[{"do":"hold","item":"oven","ask":"Alex"}]}'; } });
   const a = await s.forTurn({ taskId: 1, title: 'New oven', asked: 'Order the oven', reads: [c.sam] });
-  assert.match(saw, /Mill Road closes/); assert.doesNotMatch(a.text, /closes|Mill Road/); assert.match(a.text, /oven yet/);
-  assert.match((await s.forTurn({ taskId: 1, title: 'New oven', asked: 'second message', reads: [c.sam] })).text, /oven yet/);
+  assert.match(saw, /Mill Road closes/); assert.doesNotMatch(a.text, /closes|Mill Road/); assert.match(a.text, /changed for oven, it needs Alex/);
+  assert.match((await s.forTurn({ taskId: 1, title: 'New oven', asked: 'second message', reads: [c.sam] })).text, /changed for oven, it needs Alex/);
   const down = createSteer({ db: c.db, complete: async () => { throw new Error('out'); }, log: {} });
   assert.match((await down.forTurn({ taskId: 2, title: 'x', asked: 'y', reads: [c.sam] })).text, /needs Alex's OK/);
 });
