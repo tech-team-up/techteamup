@@ -30,6 +30,7 @@ export function siteAddress(url) {
   }
   // A name before an @, or one made of look-alike letters, could show the person a site it isn't.
   if (u.protocol !== 'https:' || u.username || u.password || !u.hostname.includes('.') || /(^|\.)xn--/.test(u.hostname)) throw bad('Give an ordinary https:// address (url). Nothing was done.');
+  u.hostname = u.hostname.replace(/\.+$/, ''); // xero.com. is xero.com
   return u;
 }
 
@@ -41,7 +42,10 @@ export function createSites({ db, call, now = Date.now }) {
   // The switch an owner has. On unless they turned it off.
   const signsItself = (browser) => getMeta(db, `browser_no_self_sign_in:${browser}`) !== '1';
   const setSignsItself = (browser, yes) => setMeta(db, `browser_no_self_sign_in:${browser}`, yes ? '' : '1');
-  async function add(browser, { url, name = '', by = null }) {
+  // Whether staff may sign in to an ordinary website themselves. An owner's switch too, and on unless turned off.
+  const staffSignIn = () => getMeta(db, 'browser_no_staff_sign_in') !== '1';
+  const setStaffSignIn = (yes) => setMeta(db, 'browser_no_staff_sign_in', yes ? '' : '1');
+  async function add(browser, { url, name = '', by = null, person = false }) {
     const h = host(url);
     const before = on(browser).map((r) => r.site);
     const all = (await tell(browser, [h])).sites || [];
@@ -49,6 +53,8 @@ export function createSites({ db, call, now = Date.now }) {
     const site = all.find((s) => h === s || h.endsWith(`.${s}`)) || h;
     const called = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60) || site;
     db.prepare('INSERT INTO connected_sites (browser, site, name, url, by_user, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(browser, site) DO UPDATE SET url = excluded.url, at = excluded.at').run(browser, site, called, url, by, now());
+    // Somebody signed in there in person: the login in use is theirs now, whoever's it was.
+    if (person && by != null) db.prepare('UPDATE connected_sites SET by_user = ? WHERE browser = ? AND site = ?').run(by, browser, site);
     return { ...db.prepare('SELECT * FROM connected_sites WHERE browser = ? AND site = ?').get(browser, site), fresh: !before.includes(site) };
   }
   async function remove(id) {
@@ -72,5 +78,7 @@ export function createSites({ db, call, now = Date.now }) {
   // Whether it's one the browser is never signed in to (a bank), asked without signing in to anything. A gate from
   // before it knew the question doesn't answer it, and then a person is asked.
   const never = (browser, url) => call(browser)('POST', '/never', { url }).then((r) => !!r.never, () => false);
-  return { on, add, remove, find, never, signIn, signsItself, setSignsItself, tell };
+  // Whether its gate can let somebody in to one site and no other. Asked before they are: an older one can't.
+  const takesGuests = (browser, url) => call(browser)('POST', '/never', { url }).then((r) => r.guests === true && !r.never, () => false);
+  return { on, add, remove, find, never, takesGuests, signIn, signsItself, setSignsItself, staffSignIn, setStaffSignIn, tell };
 }
