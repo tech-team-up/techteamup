@@ -112,3 +112,14 @@ test('what an agent saves for everybodyâ€™s work to read holds nothing that isnâ
   c.give(c.sam); c.give(c.bea); assert.equal(await k.mayStand('rule_set', { brand: name, text: c.SAY }), null, 'everybody there may have it');
   c.db.prepare("DELETE FROM meta WHERE key = 'knows_on'").run(); looks = 0; assert.equal(await k.mayStand('rule_set', { brand: name, text: 'x' }), null); assert.equal(looks, 0, 'off: nothing is looked at');
 });
+
+test('what an owner says for some people reaches them, though the app made the task itself private', async (t) => {
+  const c = await company(t); c.give(c.bea); c.tasks.message = async () => ({}); let sent = null;
+  const ask = { start: async (text, o) => { sent = { text, o }; return { id: o.id }; } };
+  const look = (u) => (u.includes(c.SAY) ? [{ text: c.SAY, kind: 'Supplier bills', details: ['amount'] }] : []);
+  startKnows({ db: c.db, tasks: c.tasks, ask, adapter: {}, complete: async (_s, u) => JSON.stringify({ facts: look(u), holds: look(u), asks: [], clean: '' }), log: quiet });
+  await ask.begin(c.SAY, { userId: c.alex, team: c.work }); assert.equal(sent.o.own, true, 'the task is his alone');
+  const id = c.task('AS-1', c.work, c.alex, 500); T.setPrivate(c.db, id, true, c.alex); c.db.prepare('SELECT 1').get();
+  assert.deepEqual([c.told(c.bea), c.told(c.sam)], [[c.SAY], []]); assert.equal(c.db.prepare('SELECT task_id FROM info_facts').get().task_id, null);
+  c.db.prepare('DELETE FROM info_facts').run(); await ask.begin(c.SAY, { userId: c.alex, team: c.work, own: true }); assert.deepEqual(c.told(c.bea), [], 'chosen private: his alone');
+});

@@ -551,7 +551,9 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       // Who sees the task follows from what it is about, so there is nothing to choose.
       if (words === whole) notes.filter((f) => !f.unheard).forEach((f) => K.setFile(db, f.id, []));
       handed.set(id, wordsIn(o.files));
-      saidIn.set(id, r.facts);
+      // Private because of what it says and not because they chose it: what they said still goes to the people whose job
+      // needs it, so it isn't tied to a task only they can open. Chosen private, it is theirs alone (own) already.
+      saidIn.set(id, own ? [] : r.facts);
       if (!own) filing.set(id, [...r.asked, ...(o.files || []).filter((x) => files?.row(x)?.kind !== 'audio').flatMap((x) => K.fileAsks(db, x))]);
       return ask.start(words === whole ? text : words, { ...o, id, own, files: words === whole ? o.files : (o.files || []).filter((x) => files?.row(x)?.kind !== 'audio') });
     };
