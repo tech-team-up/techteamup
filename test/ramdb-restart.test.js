@@ -314,6 +314,29 @@ test('a program that closes the copy on disk just as the live WAL starts again c
   }
 });
 
+// In one run of these tests in eight a copier that had saved everything never ended: process.exit waited for a
+// thread of Node's that was waiting for it. It held its lock, and the next copier waited for that for good.
+test('a copier told to stop ends at once, without waiting for threads of its own', { timeout: LIMIT }, async () => {
+  const t = dirs();
+  try {
+    for (const inMemory of [true, false]) {
+      const dbPath = inMemory ? t.dbPath : path.join(t.dir, 'on-disk.db');
+      const durable = inMemory ? prepareRamDb({ dbPath, ramDir: t.ram, log: {} }).durable : null;
+      const db = openDb(dbPath, { checkpoints: !inMemory });
+      db.exec('CREATE TABLE r (id INTEGER PRIMARY KEY, v BLOB)');
+      const sync = createWalSync({ db, durable, log: {} });
+      await sync.stats();
+      const w = sync.worker();
+      const end = new Promise((r) => w.once('exit', (code, signal) => r(signal)));
+      await sync.stop();
+      assert.equal(await end, 'SIGKILL', 'it ended through process.exit, which can wait for ever');
+      db.close();
+    }
+  } finally {
+    t.done();
+  }
+});
+
 test('the live copy made from the one on disk needs no comparing', { timeout: LIMIT }, () => {
   const t = dirs();
   try {
