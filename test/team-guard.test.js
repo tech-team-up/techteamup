@@ -256,13 +256,18 @@ sys.modules['tools.mcp.manager']._store = store; sys.modules['tools.mcp'].manage
 s = importlib.util.spec_from_file_location('g', sys.argv[1]); g = importlib.util.module_from_spec(s); s.loader.exec_module(g)
 def step(result, tool='mcp__web_browser__browser_snapshot', sid='w'):
     g._browsers.clear(); g._browser.update(who='', at=0.0)
-    g._on_pre_tool_call(tool_name=tool, args={}, session_id=sid)
-    return g._on_transform_tool_result(tool_name=tool, result=result, session_id=sid, args={})
+    # As Hermes does it: the call is judged inside the wrapper, and a refused one answers with the refusal.
+    def call(a):
+        no = g._on_pre_tool_call(tool_name=tool, args=a, session_id=sid)
+        return json.dumps({'error': no['message'], 'executed': False}) if no and no['action'] == 'block' else result
+    got = g._on_tool_execution(tool_name=tool, args={}, next_call=call, session_id=sid)
+    return None if got is result else got
+g._wraps = len(sys.argv) < 4
 def kept(where, name='shot.png'):
     os.makedirs(where, exist_ok=True); f = os.path.join(where, name); open(f, 'w').write('x'); return f
 inside, outside, above = kept(home + '/cache/images'), kept(tempfile.mkdtemp()), kept(home, 'state.db')
 pic = lambda f: {'_multimodal': True, 'content': [{'type': 'text', 'text': 'MEDIA:' + f}, {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}}], 'text_summary': json.dumps({'result': 'MEDIA:' + f})}
-out = {'words': step('Balance 18,400'), 'held': step('a form', 'mcp__web_held__held'), 'picture': step(pic(inside)), 'named only': step(json.dumps({'result': 'MEDIA:' + outside + ' MEDIA:' + above + ' MEDIA:' + home + '/cache/../state.db'})), 'odd': step({'a': 1})}
+out = {'words': step('Balance 18,400'), 'held': step('a form', 'mcp__web_held__held'), 'picture': step(pic(inside)), 'named only': step(json.dumps({'result': 'MEDIA:' + outside + ' MEDIA:' + above + ' MEDIA:' + home + '/cache/../state.db'})), 'odd': step({'a': 1}), 'media words': step('SOCIAL MEDIA: our pages. MEDIA: contact'), 'file': step('[MCP resource saved to ' + above + ' (pdf, 9 bytes)]')}
 out['gone'] = not os.path.exists(inside); out['left'] = os.path.exists(outside) and os.path.exists(above)
 print(json.dumps(out))
 `;
@@ -283,8 +288,8 @@ test('the Hermes team guard: with who gets what on, no page or picture reaches t
     }).listen(0, '127.0.0.1', () => r(x));
   });
   t.after(() => s.close());
-  const go = () => new Promise((resolve) => {
-    const p = spawn('python3', ['-c', PAGES, GUARD, `http://127.0.0.1:${s.address().port}/mcp`], { env: { PATH: process.env.PATH, TECHTEAMUP_MCP_TOKEN: 'key', PYTHONDONTWRITEBYTECODE: '1' } });
+  const go = (...more) => new Promise((resolve) => {
+    const p = spawn('python3', ['-c', PAGES, GUARD, `http://127.0.0.1:${s.address().port}/mcp`, ...more], { env: { PATH: process.env.PATH, TECHTEAMUP_MCP_TOKEN: 'key', PYTHONDONTWRITEBYTECODE: '1' } });
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (out += d));
@@ -297,8 +302,10 @@ test('the Hermes team guard: with who gets what on, no page or picture reaches t
   assert.match(r.picture, NO);
   assert.match(r['named only'], NO);
   assert.match(r.odd, NO);
+  assert.match(r.file, NO);
+  assert.equal(r['media words'], 'only this', 'those words on a page are not a picture');
   assert.ok(r.gone && r.left, 'the picture goes from the cache, and nothing else can be made to');
-  assert.ok(sent.length === 5 && sent.every((b) => b.page === true && b.session === 'w'));
+  assert.ok(sent.length === 7 && sent.every((b) => b.page === true && b.session === 'w'));
   assert.equal(sent[0].text, 'Balance 18,400');
   assert.ok(!JSON.stringify(sent).includes('base64'), 'the picture itself is not sent');
   // No words had to go: true of every picture, so it isn't enough for one.
@@ -314,6 +321,16 @@ test('the Hermes team guard: with who gets what on, no page or picture reaches t
     r = await go();
     for (const k of ['words', 'held', 'picture']) assert.match(String(r[k]), /nothing was passed on|can't have parts left out/, `${k} after ${JSON.stringify(odd)}`);
   }
+  // Refused: the refusal reaches the agent as it was said, and is not sent to be gone through.
+  may = { ok: false, why: 'Not for this work.' };
+  sent.length = 0;
+  r = await go();
+  assert.deepEqual([JSON.parse(r.words).error, sent.length], ['Not for this work.', 0]);
+  // A Hermes that can't hold an answer back: nothing is opened while this is on.
+  may = { ok: true, cut: true };
+  r = await go('old');
+  assert.match(r.words, /too old/);
+  assert.equal(sent.length, 0);
   // Switched off: as before, and nothing is asked.
   may = { ok: true };
   sent.length = 0;
