@@ -55,7 +55,7 @@ import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
 import { browserGone, companyPeople, personLeaves, setCompanyPeople, createPersonBrowsers, keyOfPerson, personOfHeld, personOfKey } from './personbrowsers.js';
-import { AI_PROVIDERS, createAiAccounts, keysFrom, memoryId, memoryWithout } from './aiaccounts.js';
+import { AI_KEYS, AI_PROVIDERS, createAiAccounts, keysFrom, memoryId, memoryWithout } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
 import * as sv from './setupviews.js';
@@ -828,7 +828,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const mcpKey = agentKeys ? agentKeys.mcp : typeof mcpToken === 'function' ? mcpToken : () => mcpToken || '';
   const urgentKey = agentKeys ? agentKeys.urgent : typeof urgentToken === 'function' ? urgentToken : () => urgentToken || '';
   const joinHelpOf = (kind) => AGENT_CONNECTIONS[String(kind || setupCfg.kind || '').toLowerCase()]?.joinHelp || setupCfg.joinHelp || null;
-  const joinText = () => (mcpKey() ? joinInstruction({ baseUrl: names.baseUrl, token: mcpKey(), joinHelp: joinHelpOf(setupCfg.kind) }) : '');
+  // It holds the agent's own key, so an admin who isn't a company owner is never given it.
+  const joinText = () => (mcpKey() && !viewer()?.runsSettings ? joinInstruction({ baseUrl: names.baseUrl, token: mcpKey(), joinHelp: joinHelpOf(setupCfg.kind) }) : '');
   // Several agents: a Call about all your work per agent (the main agent's rings the Group chat,
   // another's its own all-work chat, made once calls are on).
   const agentCallRef = new Map();
@@ -4548,12 +4549,15 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   };
   // The agent a key asked for goes to: the one that asked, and no other.
   const keyOwner = (k) => (k?.agent && k.agent !== 'main' ? listAgents(db).find((a) => a.key === k.agent)?.name : mainAgent(db)?.name) || names.assistant;
+  // A key for an AI account is a company owner's to give, as on AI accounts and Agent keys. Any other key a task asked
+  // for can come from whoever can see that task.
+  const notTheirs = (req, k) => !!req.user && teamsOn(db) && AI_KEYS.includes(k.name) && !gateOwner(req.user);
   const keyPage = (res, { k = null, ...opts }, status = 200) => keyShown(res, { ...opts, k: k && { ...k, steps: JSON.parse(k.steps || '[]') } }, status);
   const keyShown = (res, opts, status) => res.status(status).set('Cache-Control', 'no-store').type('html').send(v.layout({ nav: nav(), title: 'Give your agent a key', page: 'wide', wide: v.keyAskPage({ configured: keyAsks.configured(opts.k?.agent || 'main'), agentName: keyOwner(opts.k), ...opts }) }));
   app.get('/keys/:id', (req, res) => {
     const { k, task } = keyAskFor(req);
     if (!k) return refuse(req, res, 'No such key request.', 404);
-    keyPage(res, { k, task });
+    keyPage(res, { k, task, ownerOnly: notTheirs(req, k) });
   });
   app.post('/keys/:id', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
     const { k, task } = keyAskFor(req);
@@ -4562,6 +4566,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const value = typeof req.body?.value === 'string' ? req.body.value : '';
     if (req.body) req.body.value = undefined;
     try {
+      if (notTheirs(req, k)) throw Object.assign(new Error('Only a company owner can give this one, because every task and the memory can run on it. Nothing was saved.'), { status: 403 });
       await keyAsks.give(k.id, value, { by: req.user?.id ?? null });
       if (task) tasks.note(task.ref, `${k.name} (${k.label}) was added to ${keyOwner(k)}'s settings by ${req.user ? person(db, req.user.id)?.label || 'a person' : names.owner} through the secure key page. The value was not shown to anyone and is not stored in TechTeamUp; ${keyOwner(k)} restarts to load it, so carry on with the work that needed it.`, { source: 'Key for the agent' });
       tasks.hub?.emit('any', { type: 'task', ref: task?.ref });
@@ -4569,7 +4574,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       keyPage(res, { k: keyAsks.get(k.id), task, done: true });
     } catch (e) {
       if (req.accepts(['html', 'json']) === 'json') return res.status(e.status || 400).json({ error: e.message });
-      keyPage(res, { k: keyAsks.get(k.id), task, error: e.message }, e.status === 410 ? 410 : 400);
+      keyPage(res, { k: keyAsks.get(k.id), task, error: e.message, ownerOnly: notTheirs(req, k) }, [403, 410].includes(e.status) ? e.status : 400);
     }
   });
   app.post('/keys/:id/cancel', express.urlencoded({ extended: false }), (req, res) => {
@@ -4592,11 +4597,11 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   // can't say, the key typed on Agent keys is taken to be the one, so that page warns rather than says nothing.
   const memoryKeys = async () => {
     const memory = await memoryNow();
-    if (memory && !memory.keys) memory.keys = memory.state === 'anthropic' ? await mainAccounts.status().then(keysFrom, () => [{ agent: 'main', id: '' }]) : [];
+    if (memory && !memory.keys) Object.assign(memory, { guess: true, keys: memory.state === 'anthropic' ? await mainAccounts.status().then(keysFrom, () => [{ agent: 'main', id: '' }]) : [] });
     return memory;
   };
-  // The names of the keys Agent keys gave this agent and can take back.
-  const typedKeys = (key) => (keyAsks.configured(key) ? keyAsks.names(key).map((n) => n.name) : []);
+  // The keys Agent keys gave this agent and can take back: names and when each was saved.
+  const typedKeys = (key) => (keyAsks.configured(key) ? keyAsks.names(key) : []);
   const keysPage = async (res, msg = {}, status = 200, who = keysOf(null)) => {
     const memory = keyAsks.names(keyWord(who)).some((n) => n.name === 'ANTHROPIC_API_KEY') ? await memoryKeys() : null;
     page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('keys', v.agentKeysPage({ configured: keyAsks.configured(), memory, agent: { key: keyWord(who), name: who.name }, agents: keyAgents().map((a) => ({ key: keyWord(a), name: a.name })), keys: keyAsks.names(keyWord(who)).map((n) => ({ ...n, by: n.set_by ? person(db, n.set_by)?.label || '' : '' })), open: keyAsks.openAll(keyWord(who)).map((k) => ({ ...k, ref: k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null })) }), msg) });
@@ -4673,7 +4678,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       }
       memory = (await mem) || null;
       // A command that doesn't list the keys memory can run on: the main agent's own.
-      if (memory && !memory.keys) memory.keys = key === 'main' ? keysFrom(accounts) : [];
+      if (memory && !memory.keys) Object.assign(memory, { guess: true, keys: key === 'main' ? keysFrom(accounts) : [] });
     }
     const signIn = signInId ? aiAccounts.get(signInId) : null;
     page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, memory, providers: AI_PROVIDERS, agent: key, typed: typedKeys(key), agents: [{ key: 'main', name: mainAgent(db)?.name }, ...aiAdded().map((x) => ({ key: x.key, name: x.agent.name }))] }), msg) });
@@ -4787,11 +4792,14 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     try {
       const memory = provider === 'anthropic' ? await memoryNow() : null;
       const held = await accounts.status();
-      if (memory && !memory.keys && key === 'main') memory.keys = keysFrom(held);
+      if (memory && !memory.keys && key === 'main') Object.assign(memory, { guess: true, keys: keysFrom(held) });
       const row = (held[provider] || []).find((a) => a.id === id);
       // A key typed on Agent keys is kept by that page's own command, which would go on giving it to the agent and its
       // memory: it goes from there first.
-      if (row?.fromSettings && typedKeys(key).includes(row.label)) await keyAsks.remove(row.label, key);
+      const typed = row?.fromSettings ? typedKeys(key).find((n) => n.name === row.label) : null;
+      // Its id stays the same when it is replaced, so a page left open since then would take out the new one.
+      if (typed && String(req.body?.at || '') !== String(typed.set_at)) throw Object.assign(new Error('That key has been replaced since this page was opened, so nothing was disconnected. This is how it stands now.'), { status: 409 });
+      if (typed) await keyAsks.remove(typed.name, key);
       await accounts.remove(provider, id);
       const said = memorySaid(memory, key, row ? memoryId(row) : id);
       res.redirect(303, aiTo(res, `ok=${encodeURIComponent(`Disconnected.${said}`)}`, said ? '#memory' : ''));

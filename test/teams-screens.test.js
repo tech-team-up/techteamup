@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createAppFeedback } from '../src/appfeedback.js';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, setOwner } from '../src/auth.js';
+import { createKeyAsks } from '../src/keyasks.js';
 import { ensureTag } from '../src/db.js';
 import * as T from '../src/teams.js';
 import { quiet, setup } from './helpers.js';
@@ -11,7 +12,7 @@ const PW = 'correct horse battery staple';
 
 // A small company: an owner, a second owner, someone who runs the settings (an admin who isn't an
 // owner), and two people in Finance.
-async function start(t, { on = true, tab = false } = {}) {
+async function start(t, { on = true, tab = false, keyAsks = null } = {}) {
   const ctx = setup();
   const { db, tasks } = ctx;
   await setOwner(db, 'owner@example.test', PW);
@@ -30,7 +31,7 @@ async function start(t, { on = true, tab = false } = {}) {
     T.setPeople(db, team.Finance, [id.clerk, id.lead], 1);
   }
   const feedback = tab ? createAppFeedback({ db, tasks, baseUrl: 'https://app.test', brand: 'Finance', log: quiet }) : null;
-  const app = createApp({ db, tasks, notifier, feedback, adapter: ctx.adapter, auth: createAuth({ db, log: quiet, delayMs: 1 }), mcpToken: 'k', urgentToken: 'u', log: quiet });
+  const app = createApp({ db, tasks, notifier, feedback, adapter: ctx.adapter, auth: createAuth({ db, log: quiet, delayMs: 1 }), mcpToken: 'the-agents-own-key', urgentToken: 'u', ...(keyAsks && { keyAsks: keyAsks(db) }), log: quiet });
   const server = await new Promise((r) => {
     const s = app.listen(0, '127.0.0.1', () => r(s));
   });
@@ -221,4 +222,31 @@ test("settings only a company owner can change have nothing to press for an admi
     assert.equal((await settings(`/admin/${tab}`, {})).status, 403);
   }
   assert.doesNotMatch((await settings('/admin/people')).text, /admin-locked/);
+  // The instruction that joins the agent holds its key.
+  assert.match((await owner('/admin/agents')).text, /the-agents-own-key/);
+  for (const p of ['/admin/agents', '/setup', '/setup?step=agent', '/setup?step=join']) assert.doesNotMatch((await settings(p)).text, /the-agents-own-key/, p);
+});
+
+test("a task's request for an AI account's key is a company owner's to answer, and any other key is anyone's who sees the task", async (t) => {
+  const given = [];
+  const keyAsks = (db) => {
+    const k = createKeyAsks({ db, deliver: [process.execPath, '-e', 'process.stdin.resume()'], log: quiet });
+    const { give } = k;
+    return Object.assign(k, { give: (id, ...a) => (given.push(k.get(id).name), give(id, ...a)) });
+  };
+  let keys;
+  const { db, tasks, id, as } = await start(t, { keyAsks: (d) => (keys = keyAsks(d)) });
+  const { ref } = await tasks.create({ brand: 'Finance', title: 'Needs keys', brief: 'b', start: false, owner: String(id.lead) });
+  const taskId = db.prepare('SELECT id FROM tasks WHERE ref = ?').get(ref).id;
+  const ask = (name) => keys.ask({ taskId, name, label: `The ${name}` }).id;
+  const [ai, other] = [ask('ANTHROPIC_API_KEY'), ask('WEATHER_TOKEN')];
+  const lead = await as('lead');
+  const shown = (await lead(`/keys/${ai}`)).text;
+  assert.match(shown, /only a company owner can give it/);
+  assert.doesNotMatch(shown, /name="value"/);
+  const no = await lead(`/keys/${ai}`, { value: 'made-up' });
+  assert.equal(no.status, 403);
+  assert.match(no.text, /Nothing was saved/);
+  assert.match((await lead(`/keys/${other}`, { value: 'made-up' })).text, /has it/);
+  assert.deepEqual(given, ['WEATHER_TOKEN']);
 });

@@ -2921,13 +2921,14 @@ export function stepCards(t) {
 
 const stepsList = (k) => (k.steps?.length ? `<ol class="cx-steps">${k.steps.map((x) => `<li><div><p>${esc(x.text)}</p>${x.link ? goBtn('Open the page', x.link) : ''}</div></li>`).join('')}</ol>` : '');
 // The page a person gives the agent a key on (GET/POST /keys/:id).
-export function keyAskPage({ k, task = null, configured = true, done = false, error = '', agentName = names.assistant }) {
+export function keyAskPage({ k, task = null, configured = true, done = false, error = '', ownerOnly = false, agentName = names.assistant }) {
   const back = task ? `<p class="set-note"><a href="/t/${esc(task.ref)}">Back to ${esc(task.title)}</a></p>` : '<p class="set-note"><a href="/admin/keys">Back to Agent keys</a></p>';
   const head = `<h1 class="headline">Give ${esc(agentName)} a key</h1>`;
   if (done || k.status === 'given') return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-msg set-ok" role="status">${esc(agentName)} has it: ${esc(k.name)} is in its settings. Nobody else can see it, and it isn't kept in TechTeamUp.</p>${back}</section></div>`;
   if (k.status !== 'open') return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-note">This request was cancelled, so nothing is needed here.</p>${back}</section></div>`;
   if (!configured) return `<div class="widepage set-form"><section class="set-card">${head}<p class="set-msg set-err" role="alert">This install can't hand keys to ${esc(agentName)} yet: an admin needs to set that up first. Please don't send the key in chat or email instead.</p>${back}</section></div>`;
   const msg = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : '';
+  if (ownerOnly) return `<div class="widepage set-form"><section class="set-card">${head}${msg}<p>${esc(k.label)}</p><p class="set-note">${esc(k.name)} is for an AI account that every task and the memory can run on, so only a company owner can give it. Ask one to open this page.</p>${back}</section></div>`;
   return `<div class="widepage set-form"><form method="post" action="/keys/${k.id}" class="set-card" autocomplete="off">${head}${msg}
     <p>${esc(k.label)}</p>${k.why ? `<p class="set-note">Why it's needed: ${esc(k.why)}</p>` : ''}
     ${stepsList(k)}<label class="set-field">The key<input name="value" type="password" autocomplete="new-password" required maxlength="8192" spellcheck="false"${k.steps?.length ? '' : ' autofocus'}></label>
@@ -2962,10 +2963,11 @@ export function agentKeysPage({ configured, keys = [], open = [], agent = { key:
 const aiPill = (rows) => (rows.length && rows.every((a) => a.signedOut) ? '<span class="pill h-needs"><i></i>Signed out</span>' : rows.length && rows.every((a) => a.signedOut || a.refused) ? '<span class="pill h-needs"><i></i>Check sign-in</span>' : rows.length ? '<span class="pill h-ok"><i></i>Connected</span>' : '<span class="pill h-none"><i></i>Not connected</span>');
 // What taking out the key memory runs on does, said before (`asks`) and after. Memory is one for every agent here.
 // where: whose page the button is on, in words, when it isn't this one.
-export function memoryAfter({ next }, { nameOf, agent, asks = false, where = agent === 'main' ? '' : ` on ${nameOf('main')}'s page` }) {
+export function memoryAfter({ next, guess = false }, { nameOf, agent, asks = false, where = agent === 'main' ? '' : ` on ${nameOf('main')}'s page` }) {
+  if (guess) return asks ? `Memory may run on this key too. Nothing saved is deleted, but it can't be recalled while memory has no account.${next ? '' : ` To keep memory on, press Cancel, then Connect ChatGPT for memory${where}.`}` : 'Memory may have run on that key. Look at Memory in AI accounts to see what it runs on now.';
   const to = next && (next.agent === agent ? 'the other Anthropic API key here' : `${nameOf(next.agent)}'s Anthropic API key`);
-  if (next) return asks ? `Memory runs on this key too. It moves by itself to ${to}, and nothing saved is lost.` : `Memory ran on that key and is moving to ${to}.`;
-  return asks ? `Memory runs on this key too. Nothing saved is deleted, but it can't be recalled until memory is connected again. To keep memory on, press Cancel, then Connect ChatGPT for memory${where}.` : 'Memory ran on that key, so it is now off. Nothing saved was deleted.';
+  if (next) return asks ? `Memory runs on this key too. It moves by itself to ${to} once running work is done, and nothing already saved is deleted.` : `Memory ran on that key and is moving to ${to}.`;
+  return asks ? `Memory runs on this key too. Nothing saved is deleted, but it can't be recalled until memory is connected again. To keep memory on, press Cancel, then Connect ChatGPT for memory${where}.` : 'Memory ran on that key, so it goes off until it is connected again. Nothing saved was deleted.';
 }
 // How an account stands, no surer than the agent is: only a sign-in it has given up on is called signed out.
 function aiStands(a) {
@@ -2981,8 +2983,9 @@ function aiRows(provider, rows, { memory = null, agent = 'main', nameOf, typed =
     const what = a.kind === 'api_key' ? (a.fromSettings ? 'API key, from the server\'s settings' : 'API key') : a.signedOut ? 'Signed out' : 'Signed in';
     const shown = a.kind === 'api_key' && /^(api key|api-key-\d+)$/i.test(a.label) ? '' : a.label;
     const m = provider === 'anthropic' && a.kind === 'api_key' ? memoryWithout(memory, agent, memoryId(a)) : null;
-    const ask = `Disconnect this ${a.kind === 'api_key' ? 'API key' : 'account'}${m && !m.next ? ' and switch memory off' : ''}? ${names.assistant} stops using it at once.${a.fromSettings && typed.includes(a.label) ? ' It is taken off Agent keys too.' : ''}${m ? ` ${memoryAfter(m, { nameOf, agent, asks: true })}` : ''}`;
-    return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="${esc(ask)}"><span><b>${esc(what)}</b>${m ? ' · memory runs on this key' : ''}${shown ? ` · ${esc(shown)}` : ''}${aiStands(a) ? `<span class="set-note">${aiStands(a)}</span>` : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}"><button class="btn link">Disconnect</button></form></li>`;
+    const typedAt = a.fromSettings ? typed.find((n) => n.name === a.label)?.set_at : null;
+    const ask = `Disconnect this ${a.kind === 'api_key' ? 'API key' : 'account'}${m && !m.next && !m.guess ? ' and switch memory off' : ''}? ${names.assistant} stops using it at once.${typedAt ? ' It is taken off Agent keys too.' : ''}${m ? ` ${memoryAfter(m, { nameOf, agent, asks: true })}` : ''}`;
+    return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="${esc(ask)}"><span><b>${esc(what)}</b>${m ? ` · memory ${m.guess ? 'may run' : 'runs'} on this key` : ''}${shown ? ` · ${esc(shown)}` : ''}${aiStands(a) ? `<span class="set-note">${aiStands(a)}</span>` : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}">${typedAt ? `<input type="hidden" name="at" value="${esc(String(typedAt))}">` : ''}<button class="btn link">Disconnect</button></form></li>`;
   }).join('')}</ul>`;
 }
 function aiKeyForm(provider, p, rows = []) {
