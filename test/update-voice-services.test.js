@@ -164,13 +164,14 @@ function firstReader(t) {
 echo "$*" >> '${at('log')}'
 U='${at('.config/systemd/user/techteamup-whatsapp.service')}'
 case "$*" in
-  *"is-active"*) exit 1 ;;
+  *"is-active"*) grep -q "restart mine-whatsapp" '${at('log')}' ;;
+  *"is-enabled"*) [ -z "$OFF" ] ;;
+  *"show -p DropInPaths"*) echo "$DROP" ;;
   *"show -p WorkingDirectory --value techteamup-whatsapp"*) sed -n 's/^WorkingDirectory=//p' "$U" 2>/dev/null ;;
   *"show -p FragmentPath"*) [ ! -f "$U" ] || echo "$U" ;;
   *"show -p EnvironmentFiles"*) [ ! -f "$U" ] || echo "$(sed -n 's/^EnvironmentFile=//p' "$U") (ignore_errors=no)" ;;
   *"disable --now techteamup-whatsapp"*) [ -z "$CUT" ] || exit 1 ;;
 esac
-exit 0
 `, 0o755);
   m.put(path.join(m.bin, 'curl'), `#!/bin/sh\n[ -z "$DEAD" ] && grep -q "Bearer $(sed -n 's/^WHATSAPP_READER_KEY=//p' '${at('.config/mine/whatsapp.env')}')"\n`, 0o755);
   const oldKey = 'a'.repeat(64);
@@ -276,10 +277,20 @@ test("the move never takes another install's reader, or one that is already work
   assert.equal(other.keyIn(other.f.oldEnv), other.oldKey);
   assert.ok(fs.existsSync(other.f.unit));
 
+  const changed = firstReader(t);
+  assert.equal(changed.go({ DROP: '/somewhere/override.conf' }).status, 1);
+  const taken = firstReader(t);
+  taken.m.put(taken.f.newUnit, `[Service]\nWorkingDirectory=${taken.m.dir}\n`);
+  assert.equal(taken.go().status, 1);
+  for (const left of [changed, taken]) {
+    assert.ok(fs.existsSync(left.f.unit));
+    assert.equal(left.m.read(path.join(left.f.oldData, 'person-1/words')), 'kept');
+  }
+
   // The key is in another install's settings too, whatever that install is called.
   for (const name of ['techteamup', 'yours']) {
     const shared = firstReader(t);
-    shared.m.put(path.join(shared.m.dir, `.config/${name}/app.env`), `PORT=3140\nWHATSAPP_READER_KEY=${shared.oldKey}\n`);
+    shared.m.put(path.join(shared.m.dir, `.config/${name}/app.env`), `PORT=3140\nWHATSAPP_READER_KEY="${shared.oldKey}"\n`);
     const said = shared.go();
     assert.equal(said.status, 1);
     assert.match(said.stdout, /^Nothing was moved\./m);
@@ -304,8 +315,12 @@ test('an update moves that reader by itself, and restarts the app only when its 
   for (const [settings, restarts] of [[null, 0], ['PORT=3200\n', 1]]) {
     const r = firstReader(t);
     if (settings) r.m.put(r.f.app, settings);
-    const conf = path.dirname(r.f.app);
-    const out = r.m.run(`CONF_DIR='${conf}'; NODE=node\n${between('name_reader() {', '\nSTART_CMD=')}\nname_reader; echo over`, { PATH: r.env.PATH });
+    const update = (more) => r.m.run(`CONF_DIR='${path.dirname(r.f.app)}'; NODE=node\n${between('name_reader() {', '\nSTART_CMD=')}\nname_reader; echo over`, { PATH: r.env.PATH, WAIT: '0', ...more });
+    assert.equal(update({ OFF: '1' }).status, 0);
+    assert.ok(fs.existsSync(r.f.unit), 'switched off stays off');
+    assert.doesNotMatch(r.m.read(path.join(r.m.dir, 'log')), /restart|enable --?[^q]|enable mine/);
+    update({ CUT: '1' });
+    const out = update({ OFF: '1' }); // a move cut short has switched the old one off itself
     assert.equal(out.status, 0, out.stderr);
     assert.match(out.stdout, /over\n$/);
     r.moved();

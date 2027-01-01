@@ -194,6 +194,8 @@ name_reader() {
   local dir="$APP_DIR/whatsapp" before
   [ "$NAME" != techteamup ] && [ -f "$dir/setup.sh" ] || return 0
   [ "$(systemctl --user show -p WorkingDirectory --value techteamup-whatsapp.service 2>/dev/null || true)" = "$dir" ] || return 0
+  # One you switched off stays off. A move cut short has switched it off too, and is finished.
+  systemctl --user is-enabled --quiet techteamup-whatsapp.service 2>/dev/null || [ -e "$CONF_DIR/whatsapp.moving" ] || return 0
   say "Moving WhatsApp reading to this install's own name"
   before="$(cat "$CONF_DIR/app.env")"
   TTU_NAME="$NAME" bash "$dir/setup.sh" --service </dev/null || note "WhatsApp reading was not moved (above). Everything else is updated."

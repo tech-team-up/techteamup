@@ -31,17 +31,22 @@ if [ "$name" != techteamup ]; then
   [ -z "$dir" ] || [ "$(cd "$dir" 2>/dev/null && pwd -P)" != "$(pwd -P)" ] || old="$(of FragmentPath)"
 fi
 if [ -n "$old" ]; then
-  was="$(of EnvironmentFiles | head -1)"; was="${was% (*}"
+  was="$HOME/.config/techteamup/whatsapp.env"
+  stay() { echo "Nothing was moved. The WhatsApp reader here is called techteamup-whatsapp, and $1. Ask for help at https://github.com/tech-team-up/techteamup/issues"; exit 1; }
+  # Only as the first release left it: anything else is somebody's own doing, and theirs to move.
+  [ "$(of EnvironmentFiles)" = "$was (ignore_errors=no)" ] && [ -z "$(of DropInPaths)" ] || stay "its service has been changed by hand"
+  dir="$(sed -n 's/^WorkingDirectory=//p' "$units/$unit" 2>/dev/null | tail -1 || true)"
+  [ -z "$dir" ] || [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$(pwd -P)" ] || stay "$unit already runs something else"
   key="$(get WHATSAPP_READER_KEY "$was")"
   # Its first setup gave the key to the install called techteamup, real or not, and others could copy it.
   for f in "$base"/*/app.env; do
-    [ "$f" != "$conf/app.env" ] && [ -n "$key" ] && grep -qsxF "WHATSAPP_READER_KEY=$key" "$f" || continue
+    [ "$f" != "$conf/app.env" ] && [ -n "$key" ] && grep -qsF "$key" "$f" || continue
     if grep -qvE '^[[:space:]]*(#|$)|^WHATSAPP_READER_(URL|KEY)=' "$f"; then
-      echo "Nothing was moved. The WhatsApp reader here is called techteamup-whatsapp, and another TechTeamUp uses it too ($f), so this can't tell whose WhatsApp links it holds. Ask for help at https://github.com/tech-team-up/techteamup/issues"
-      exit 1
+      stay "another TechTeamUp uses it too ($f), so this can't tell whose WhatsApp links it holds"
     fi
     spent+=("$f") # only the reader's own lines: a later install of that name would take it for its own
   done
+  : > "$conf/whatsapp.moving" # so an update finishes a move cut short, and leaves a reader you switched off alone
   systemctl --user disable --now techteamup-whatsapp.service
   ! systemctl --user is-active --quiet "$unit" || systemctl --user stop "$unit"
   mine="$HOME/.local/share/$name-whatsapp" first="$HOME/.local/share/techteamup-whatsapp"
@@ -83,12 +88,13 @@ systemctl --user restart "$unit"
 if [ -n "$old" ]; then
   ok=""
   for _ in $(seq 1 60); do
-    if printf 'header = "Authorization: Bearer %s"\n' "$key" | curl -fsS -m 2 -o /dev/null -K - "http://127.0.0.1:${port:-3147}/person-1" 2>/dev/null; then ok=1; break; fi
+    if printf 'header = "Authorization: Bearer %s"\n' "$key" | curl -fsS -m 2 -o /dev/null -K - "http://127.0.0.1:${port:-3147}/person-1" 2>/dev/null && systemctl --user is-active --quiet "$unit"; then ok=1; break; fi
     sleep "${WAIT:-1}"
   done
   [ -n "$ok" ] || { echo "$unit doesn't answer yet (journalctl --user -u $unit). Run this again to finish the move."; exit 1; }
   rm -f "$old" ${spent[@]+"${spent[@]}"}
   [ "${#spent[@]}" = 0 ] || rmdir "$(dirname "$was")" 2>/dev/null || true
+  rm -f "$conf/whatsapp.moving"
   systemctl --user daemon-reload
   echo "The WhatsApp reader was called techteamup-whatsapp. It is now $unit."
 fi

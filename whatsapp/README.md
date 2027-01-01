@@ -10,7 +10,7 @@ It links as WhatsApp Web does, through [Baileys](https://github.com/WhiskeySocke
 
 Then restart TechTeamUp. My settings has a WhatsApp card from then on.
 
-- Its data is in `~/.local/share/techteamup-whatsapp` (your install's own name in place of `techteamup`), one folder a link, readable by this user only: the link's keys and the messages of the ticked chats. The app's nightly backup leaves it out. Anyone with that folder can read those chats and act as that link, so copy it nowhere.
+- Its data is in `~/.local/share/techteamup-whatsapp` (your install's own name in place of `techteamup`), or where `WHATSAPP_READER_DIR` in `whatsapp.env` says, one folder a link, readable by this user only: the link's keys and the messages of the ticked chats. The app's nightly backup leaves it out. Anyone with that folder can read those chats and act as that link, so copy it nowhere.
 - Only ticked chats are kept: their names and words. The names of the others are held in memory so they can be offered, and are gone when the program stops. A chat is offered again when its next message comes. The link's own files hold keys: some about nobody, and the ones that open people's messages, under scrambled names that don't show whose they are. Every other record the library keeps (address book, who wrote when, tokens, devices) stays in memory.
 - The link receives every message the account does. One from a chat that isn't ticked is dropped without being saved. Messages that arrive while someone is still choosing wait in memory for half an hour at most.
 - Unlinking tells WhatsApp, then deletes the folder.
