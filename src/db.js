@@ -364,9 +364,11 @@ export function openDb(file, { checkpoints = true } = {}) {
     if (!hasColumn(db, table, name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);
   };
   addColumn('task_runs', 'input', 'TEXT');
+  addColumn('task_runs', 'for_user', 'INTEGER'); // whose work it was, so a turn that carries on from it is theirs too
   addColumn('decisions', 'ended_status', 'TEXT'); // how a card that went unanswered ended (feedback.js)
   addColumn('notes', 'act', 'INTEGER NOT NULL DEFAULT 0'); // the finding needs the session to act
   addColumn('notes', 'kept_at', 'INTEGER'); // kept on a Done / Ready for review task's page, no turn
+  addColumn('notes', 'by_user', 'INTEGER'); // whose doing it is, so a turn it starts later is theirs too
   addColumn('urgent_asks', 'doing', "TEXT NOT NULL DEFAULT '{}'"); // armed requests
   // Which token raised it: a request raised with the urgent-only token is the only kind that token
   // can read, cancel or report on (security).
@@ -379,6 +381,7 @@ export function openDb(file, { checkpoints = true } = {}) {
   // Who wrote it in the app (a person's id), so only they, the task's owner or an admin change it.
   // NULL: written by the agent, a routine or before this was kept.
   addColumn('queued', 'author_id', 'INTEGER');
+  addColumn('queued', 'edited_by', 'INTEGER'); // somebody else changed the words: they are theirs from then on
   // What a person pressed (Approve, Mark as done) while words on the task had not been read yet, and when:
   // told to the agent with those words (tasks.js wordsFirst), then cleared.
   addColumn('tasks', 'pressed_over', 'TEXT');
@@ -1247,6 +1250,7 @@ SELECT t.*, CASE WHEN ${GLOBAL_HELD_SQL} THEN ${GLOBAL_HOLD_SINCE} END AS global
   (COALESCE((SELECT SUM(r.cost) FROM runs r WHERE r.owner_kind = 'task' AND r.owner_id = t.id), 0) + COALESCE((SELECT SUM(r.cost) FROM runs r WHERE t.run_session IS NOT NULL AND r.root_id = t.run_session), 0)) AS used_cost,
   qs.id AS q_set, qs.title AS q_title, qs.pos AS q_pos, qq.recommended AS q_rec, qq.answer AS q_answer,
   (SELECT COUNT(*) FROM questions x WHERE x.set_id = qs.id) AS q_total,
+  EXISTS (SELECT 1 FROM questions x WHERE x.set_id = qs.id AND x.n != qs.pos AND x.answer IS NULL AND NOT COALESCE(x.skipped, 0)) AS q_more,
   ql.n AS q_last_n, ql.question AS q_last_q, ql.answer AS q_last_answer
 FROM tasks t JOIN brands b ON b.id = t.brand_id
 LEFT JOIN task_types tt ON tt.id = t.task_type_id
@@ -1273,17 +1277,22 @@ const SNOOZED_SQL = `((t.status IN ('needs_you', 'review') AND COALESCE(t.snooze
 const heldInLine = new WeakMap();
 // lineHeld(ids): those of these tasks whose turn waits in the line but is held there (slots.js heldAmong).
 export const watchLine = (db, lineHeld) => heldInLine.set(db, lineHeld);
+// A card somebody has just answered, in its few seconds of Undo (heldyes.js), steps aside too: its answer is given,
+// so it leaves Needs you as it is tapped and comes back if it is undone.
+const answeredNow = new WeakMap(); // db -> () => the ids of those tasks
+export const watchAnswered = (db, ids) => answeredNow.set(db, ids);
 export function atWork(db) {
+  const answered = answeredNow.get(db)?.() || [];
   const since = 'MAX(COALESCE(t.needs_at, t.updated_at), COALESCE(t.card_ok_at, 0))';
   const going = "SELECT 1 FROM task_runs r WHERE r.task_id = t.id AND r.status = 'running' AND r.kind != 'pause'";
   const rows = db.prepare(`SELECT t.id, EXISTS (${going}) AS going FROM tasks t WHERE t.status IN ('needs_you', 'review') AND NOT ${GLOBAL_HELD_SQL}
     AND NOT EXISTS (SELECT 1 FROM question_sets q WHERE q.task_id = t.id AND q.status = 'open')
     AND (EXISTS (${going} AND r.created_at > ${since})
       OR (NOT EXISTS (${going}) AND (COALESCE(t.slot_wait_since, 0) > ${since} OR EXISTS (SELECT 1 FROM queued w WHERE w.task_id = t.id AND w.created_at > ${since}))))`).all();
-  if (!rows.length) return new Set();
+  if (!rows.length) return new Set(answered);
   const waiting = rows.filter((r) => !r.going).map((r) => r.id);
   const held = waiting.length ? heldInLine.get(db)?.(waiting) : null;
-  return new Set(rows.filter((r) => r.going || !held?.has(r.id)).map((r) => r.id));
+  return new Set([...answered, ...rows.filter((r) => r.going || !held?.has(r.id)).map((r) => r.id)]);
 }
 // The same, as SQL for a query on tasks (alias t). The ids are the database's own whole numbers. It is worked
 // out afresh each time: a list of anything asks once, never once per row (projects.js openCounts).

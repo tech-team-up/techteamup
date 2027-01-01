@@ -91,17 +91,85 @@ test('two people’s runs at once: neither’s browser, never a guess', async (t
   one();
 });
 
-test('what somebody’s own login shows stays out of work others read', async (t) => {
-  const { db, priya, task, b } = await company(t);
-  const x = await task(priya, true);
-  const end = plantRunKey({ userId: priya, taskId: x.id });
+test('somebody’s own account works the same in work others read, and only for what they ask', async (t) => {
+  const { db, priya, lewis, task, b } = await company(t);
+  const x = await task(priya, false); // Lewis and the owner can read it
+  signedInTo(db, `p${priya}`, 'https://mail.example.com/');
+  let end = plantRunKey({ userId: priya, taskId: x.id });
+  assert.equal(b.step(x.sid, 'https://mail.example.com/inbox').browser, `p${priya}`);
   assert.equal(b.step(x.sid).browser, `p${priya}`);
-  T.setPrivate(db, x.id, false, priya);
-  const r = b.step(x.sid);
-  assert.equal(r.ok, false, 'shared while he is on the page');
-  assert.equal(r.pass, undefined);
-  companySignedIn(db, 'https://www.supplier.com/login');
-  assert.equal(b.step(x.sid, 'https://portal.supplier.com/x').browser, 'main', 'a company login still works there');
+  assert.equal(b.signsIn(x.sid, 'https://other.example/', 'person').browser, `p${priya}`);
+  assert.deepEqual(b.usable(x.sid), [`p${priya}`, 'main']);
+  end();
+  // Lewis, in the same task, a moment later: his own, never Priya's, whatever page was open.
+  end = plantRunKey({ userId: lewis, taskId: x.id });
+  assert.equal(b.step(x.sid).browser, `p${lewis}`);
+  assert.equal(b.step(x.sid, 'https://mail.example.com/inbox').browser, `p${lewis}`);
+  assert.equal(b.mayAsk(x.sid, `p${priya}-0123456789abcdef`), false);
+  end();
+});
+
+test('somebody who can no longer open the task has no account used in it', async (t) => {
+  const { db, a, priya, lewis, task, b } = await company(t);
+  const x = await task(lewis, false);
+  signedInTo(db, `p${priya}`, 'https://mail.example.com/');
+  const end = plantRunKey({ userId: priya, taskId: x.id });
+  assert.equal(b.step(x.sid, 'https://mail.example.com/').browser, `p${priya}`);
+  T.saveTeam(db, a.id, { entry: 'closed' }, 1);
+  T.setPeople(db, a.id, [lewis], 1);
+  assert.equal(b.step(x.sid).ok, false);
+  assert.equal(b.workOf(x.sid), null);
+  end();
+});
+
+test('a site with two accounts: the assistant says which, and it is never guessed', async (t) => {
+  const { db, priya, lewis, task, b } = await company(t);
+  const x = await task(priya, false);
+  const shop = 'https://supplier.com/orders';
+  companySignedIn(db, 'https://supplier.com/');
+  signedInTo(db, `p${priya}`, 'https://supplier.com/');
+  let end = plantRunKey({ userId: priya, taskId: x.id });
+  const no = b.step(x.sid, shop);
+  assert.equal(no.ok, false);
+  assert.equal(no.pass, undefined);
+  assert.match(no.why, /two accounts for supplier\.com[^]*do use/);
+  assert.equal(b.signsIn(x.sid, shop).ok, false);
+  assert.equal(b.use(x.sid, shop, 'company').browser, 'main');
+  assert.equal(b.step(x.sid, 'https://portal.supplier.com/x').browser, 'main');
+  assert.equal(b.use(x.sid, shop, 'person').browser, `p${priya}`);
+  assert.equal(b.step(x.sid, shop).browser, `p${priya}`);
+  assert.equal(b.use(x.sid, 'https://elsewhere.example/', 'person').ok, false, 'only one that is connected');
+  end();
+  // What was chosen for Priya says nothing about Lewis, who has no account of his own there.
+  end = plantRunKey({ userId: lewis, taskId: x.id });
+  assert.equal(b.step(x.sid, shop).browser, 'main');
+  assert.equal(b.use(x.sid, shop, 'person').ok, false);
+  end();
+  end = plantRunKey({ userId: priya, taskId: x.id });
+  assert.equal(b.step(x.sid, shop).browser, `p${priya}`, 'hers is still chosen when she is back');
+  end();
+  // The company's is used only while every reader's job has it.
+  const mine = await task(priya, true);
+  end = plantRunKey({ userId: priya, taskId: mine.id });
+  b.use(mine.sid, shop, 'company');
+  setCompanyPeople(db, [lewis]);
+  assert.equal(b.step(mine.sid, shop).browser, `p${priya}`, 'the one left to him');
+  assert.match(b.use(mine.sid, shop, 'company').why, /belongs to the company/);
+  end();
+});
+
+test('a sign-in says whose account it is, and a company one is only for those whose job has it', async (t) => {
+  const { db, priya, lewis, task, b } = await company(t);
+  const x = await task(priya, true);
+  assert.equal(b.signsIn(x.sid, 'https://other.com/', 'person').ok, false, 'nobody’s run is going');
+  const end = plantRunKey({ userId: priya, taskId: x.id });
+  assert.match(b.signsIn(x.sid, 'https://other.com/').why, /whose account/);
+  assert.equal(b.signsIn(x.sid, 'https://other.com/', 'person').browser, `p${priya}`);
+  assert.equal(b.signsIn(x.sid, 'https://other.com/', 'company').browser, 'main');
+  signedInTo(db, `p${priya}`, 'https://other.com/');
+  assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, `p${priya}`, 'signed in again as what it is');
+  setCompanyPeople(db, [lewis]);
+  assert.match(b.signsIn(x.sid, 'https://new.com/', 'company').why, /belongs to the company/);
   end();
 });
 
@@ -113,7 +181,7 @@ test('a company login is used where there is one, by the people an owner chose',
   assert.equal(b.step(x.sid, 'https://supplier.com/x').browser, 'main');
   assert.equal(b.step(x.sid).browser, 'main', 'a click stays on that page');
   assert.equal(b.signsIn(x.sid, 'https://supplier.com/').browser, 'main');
-  assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, `p${priya}`);
+  assert.equal(b.signsIn(x.sid, 'https://other.com/').unsaid, true, 'a new one: whose it is has to be said');
   setCompanyPeople(db, [lewis]);
   assert.equal(b.step(x.sid).browser, `p${priya}`, 'taken away while he is on it');
   assert.equal(b.step(x.sid, 'https://supplier.com/x').browser, `p${priya}`);
@@ -156,19 +224,6 @@ test('a browser is made once, the first time it is needed', async (t) => {
   assert.deepEqual(made, ['p2']);
 });
 
-test('a sign-in is asked for only where the work could use it, and never falls to the company’s browser', async (t) => {
-  const { db, priya, task, b } = await company(t);
-  const x = await task(priya, true);
-  assert.equal(b.signsIn(x.sid, 'https://other.com/').ok, false, 'nobody’s run is going');
-  assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, undefined);
-  const end = plantRunKey({ userId: priya, taskId: x.id });
-  assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, `p${priya}`);
-  T.setPrivate(db, x.id, false, priya);
-  assert.match(b.signsIn(x.sid, 'https://other.com/').why, /Other people can read/);
-  signedInTo(db, 'main', 'https://supplier.com/');
-  assert.equal(b.signsIn(x.sid, 'https://supplier.com/').browser, 'main');
-  end();
-});
 
 test('an owner’s run is known by name, and gets nothing it didn’t have', async (t) => {
   const { task, b } = await company(t);
@@ -213,18 +268,18 @@ test('with workspaces off, one person’s words never open another’s browser',
   end();
 });
 
-test('the sites a piece of work may use: the person’s own only where nobody else reads it, the company’s only if theirs to use', async (t) => {
+test('the sites a piece of work may use: the person’s own, and the company’s if theirs to use', async (t) => {
   const { db, priya, lewis, task } = await company(t);
   const b = createPersonBrowsers({ db, sendKey: 'send', mayCompany: (id) => id === lewis });
   const [mine, shared] = [await task(priya, true), await task(lewis, false)];
   const ends = [plantRunKey({ userId: priya, taskId: mine.id }), plantRunKey({ userId: lewis, taskId: shared.id })];
   assert.deepEqual(b.usable(mine.sid), [`p${priya}`]);
-  assert.deepEqual(b.usable(shared.sid), [], 'a reader lacks access to the company login');
+  assert.deepEqual(b.usable(shared.sid), [`p${lewis}`], 'a reader lacks access to the company login');
   assert.deepEqual(b.usable('nobody'), []);
   // A company site, for somebody it isn't open to, is opened in their own browser instead.
   companySignedIn(db, 'https://portal.example/');
   assert.equal(b.step(mine.sid, 'https://portal.example/').browser, `p${priya}`);
-  assert.equal(b.step(shared.sid, 'https://portal.example/').ok, false);
+  assert.equal(b.step(shared.sid, 'https://portal.example/').browser, `p${lewis}`);
   ends.forEach((e) => e());
 });
 
@@ -253,7 +308,7 @@ test('company logins require the existing workspace grant and every reader to be
       assert.equal(b.mayAsk(x.sid, 'held-company'), ok);
       if (ok) {
         allowed.delete(priya);
-        assert.equal(b.step(x.sid).ok, false, 'removing a reader also blocks an existing page');
+        assert.notEqual(b.step(x.sid).browser, 'main', 'removing a reader also blocks an existing page');
         assert.equal(b.signsIn(x.sid, url).ok, false);
         assert.equal(b.usable(x.sid).includes('main'), false);
         assert.equal(b.mayAsk(x.sid, 'held-company'), false);

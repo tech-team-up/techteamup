@@ -184,9 +184,9 @@ test('the first words on the task bring its conversation back, and the card its 
   await go(page, `${base}/t/${tapped.ref}`);
   await page.waitForTimeout(1200); // a tap on answers that only just appeared is taken for a slip
   await press(page, '.decide-box .answer .btn.primary');
-  await said();
-  m = await look(page);
-  assert.ok(!m.solo && !m.open && m.chat, `after a tap: ${JSON.stringify(m)}`);
+  // The card says what was chosen where its buttons were, before the server has answered.
+  await page.locator('.decide-box .answered', { hasText: 'You chose “Send the email”' }).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('.decide-box .answer .btn.primary').isVisible(), false);
 
   // Read to the end by scrolling, then answer at once: the answers pinned at the foot did not move under the
   // finger, so the tap counts. On a computer too.
@@ -206,7 +206,7 @@ test('the first words on the task bring its conversation back, and the card its 
       if (top.scrollTop <= before) throw new Error('nothing to scroll');
     });
     await press(rp, '.decide-box .answer .btn.primary');
-    await rp.waitForFunction(() => document.querySelector('.task-flow .thread > li'), null, { timeout: 5000 }).catch(() => assert.fail(`${s.name}: the first tap after scrolling was ignored`));
+    await rp.locator('.decide-box .answered').first().waitFor({ timeout: 5000 }).catch(() => assert.fail(`${s.name}: the first tap after scrolling was ignored`));
     await rc.close();
   }
 

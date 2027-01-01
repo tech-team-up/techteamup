@@ -69,7 +69,7 @@ async function redraw() {
 // each one's time.
 const KEPT = 'ttu-said';
 const MOVED_MS = 600;
-let lines = []; // newest first: { text, name, ref, undo, until, bad, keep, busy, el }
+let lines = []; // newest first: { text, name, ref, undo, wait, until, bad, keep, busy, el }; wait: see sayNow
 let stack = null;
 let spots = []; // where each Undo is drawn: { line, at }
 let lately = { spots: [], till: 0 }; // where they were until a moment ago
@@ -131,7 +131,7 @@ function settle() {
   // Many lines on a short screen never push the box itself off it.
   makeRoom(!on ? 'page' : on.f.matches('.ask') ? 'ask' : on.f.matches('.qrun') ? 'next' : 'composer', Math.min(stack.offsetHeight, Math.round(innerHeight * 0.45)), over, col ? list : page);
   stack.style.bottom = `${on ? Math.round(innerHeight - on.f.getBoundingClientRect().top + 12) : 24}px`;
-  const now = lines.filter((l) => l.undo).map((line) => ({ line, at: line.el.querySelector('button').getBoundingClientRect() }));
+  const now = lines.filter((l) => l.undo || l.wait).map((line) => ({ line, at: line.el.querySelector('button').getBoundingClientRect() }));
   if (spots.some((s) => !now.some((n) => n.line === s.line && Math.abs(n.at.top - s.at.top) < 4 && Math.abs(n.at.left - s.at.left) < 4))) lately = { spots, till: Date.now() + MOVED_MS };
   spots = now;
 }
@@ -141,6 +141,7 @@ function drop(l) {
   clearTimeout(l.timer);
   l.el.remove();
   lines = lines.filter((x) => x !== l);
+  l.over?.();
   if (!lines.length) {
     stack?.remove();
     stack = null;
@@ -220,11 +221,11 @@ function drawLine(l) {
       e.stopPropagation();
     };
   }
-  const undo = l.undo ? el('button', { type: 'button', className: 'btn secondary', textContent: 'Undo', onclick: (e) => takeBack(l, e) }) : null;
+  const undo = l.undo || l.wait ? el('button', { type: 'button', className: 'btn secondary', textContent: 'Undo', onclick: (e) => takeBack(l, e) }) : null;
   undo?.setAttribute('aria-label', `Undo: ${[l.text, l.name].filter(Boolean).join(', ')}`);
   l.el.replaceChildren(words, ...(undo ? [undo] : []));
   clearTimeout(l.timer);
-  l.timer = setTimeout(() => l.busy || drop(l), Math.max(0, l.until - Date.now()));
+  if (!l.wait) l.timer = setTimeout(() => l.busy || drop(l), Math.max(0, l.until - Date.now()));
 }
 // said: words, or what the server answered { text, name, ref, undo, ms }. ref = the task it opens (href = another
 // page), ms = how long its Undo stands.
@@ -232,7 +233,7 @@ function drawLine(l) {
 export function say(said, { bad = false, keep = false } = {}) {
   const d = typeof said === 'string' ? { text: said } : said;
   // Words with nothing to press give way to the next line.
-  for (const x of lines.filter((x) => !x.undo && !x.busy)) drop(x);
+  for (const x of lines.filter((x) => !x.undo && !x.wait && !x.busy)) drop(x);
   const l = { text: d.text, name: d.name || '', ref: d.ref || '', href: d.href || '', undo: d.undo || '', until: d.until || Date.now() + (d.ms || (d.undo ? 10_000 : 5000)), bad, keep };
   if (!stack) {
     stack = el('div', { className: 'mi-toasts' });
@@ -247,13 +248,53 @@ export function say(said, { bad = false, keep = false } = {}) {
   for (const ms of [250, 800, 2000]) setTimeout(settle, ms);
   return () => lines.includes(l) && drop(l);
 }
+// The line for an answer just tapped, up before the server has heard of it: its Undo is there from the start,
+// and one pressed that early takes the answer back as soon as the server says which it is.
+//   told(said): the server took it. said: its own line, with the Undo it gives, or nothing when it went at once.
+//   words(text): what it says meanwhile. off(): it never went.
+// undone: called when it is taken back. over: when the line has gone.
+export function sayNow({ text, name = '', ref = '', undo = false }, { undone = null, over = null } = {}) {
+  let tell;
+  const off = say({ text, name, ref });
+  const l = lines[0];
+  Object.assign(l, { undone, over, wait: undo ? new Promise((ok) => (tell = ok)) : null });
+  clearTimeout(l.timer);
+  if (undo) drawLine(l);
+  settle();
+  return {
+    el: l.el,
+    words(t) {
+      if (!lines.includes(l) || l.busy || l.text === t) return;
+      l.text = t;
+      l.el.querySelector('.mi-said > span').textContent = t;
+    },
+    told(said) {
+      Object.assign(l, { wait: null, undo: said?.undo || '', until: Date.now() + (said?.ms || 5000), ...(said?.text ? { text: said.text } : {}) });
+      tell?.(l.undo);
+      if (!lines.includes(l)) return;
+      if (!l.busy) drawLine(l);
+      keepLines();
+      settle();
+    },
+    off() {
+      l.wait = null;
+      tell?.(null);
+      off();
+    },
+  };
+}
 // Undo on one line takes back that line's change and says so in its own place.
 async function takeBack(l, e) {
   if (l.busy || meantForAnother(l, e)) return;
   l.busy = true;
   e.currentTarget.disabled = true;
+  l.el.querySelector('.mi-said > span').textContent = 'Undoing…'; // heard, though the server hasn't said yet
   try {
+    if (l.wait) l.undo = await l.wait;
+    if (l.undo === null) return; // it never went: the line has gone and the card is back
+    if (!l.undo) throw Object.assign(new Error('Too late to undo. It has already started.'), { refused: true });
     const d = await call('/manage/undo', { id: l.undo });
+    l.undone?.();
     Object.assign(l, { text: d.text, name: d.name || l.name || l.text, ref: d.ref ?? l.ref, undo: '', bad: false, keep: true, until: Date.now() + 5000 });
     drawLine(l);
     keepLines();

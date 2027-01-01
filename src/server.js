@@ -363,7 +363,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ diskCopy = null, operatorLogins = [], systems = null, whatsapp = null, browserGate = null, outGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null, knows = null }) {
+export function createApp({ diskCopy = null, operatorLogins = [], systems = null, whatsapp = null, browserGate = null, outGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => !!connections?.on('transcribe'), relay = null, knows = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -440,6 +440,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     return { system: a.name, status: 'waiting for an owner', next: `${place} doesn’t have your browser yet. The task shows an owner one button to give it. Send only a summary with task_update (no status, needs, context, options or action), say so in a line, then end your turn. You get a turn when they have, and connect it then.` };
   };
   const usersOf = (k) => (personOfKey(k) != null ? listPeople(db).filter((p) => p.id === personOfKey(k)) : personBrowsers && k === 'main' ? listPeople(db).filter((p) => companyWho().includes(p.id)) : null)?.map((p) => ({ id: p.id, name: p.label })) ?? browserPeople(k).people;
+  // Whose account it is, in words: the company's, or the one person's whose requests it is used for.
+  const accountOf = (k) => (personOfKey(k) == null ? 'the company’s' : `${person(db, personOfKey(k))?.label || 'one person'}’s own, used only for what they ask for`);
   const peopleOf = (k) => usersOf(k).map((p) => p.name).join(', ');
   // Everybody but the one about to sign in, whose work can use this browser.
   const othersOn = (k, uid) => {
@@ -462,12 +464,13 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   // or the like, where a login is saved for it, or where somebody else has connected it.
   const staffMaySign = (a, u) => {
     const at = a?.site?.replace(/\.+$/, '');
-    if (!u || !a?.open || a.allow || !a.own || !teamsOn(db) || personBrowsers || !sites?.staffSignIn() || ownersFirst(a)) return false;
+    if (!u || !a?.open || a.allow || !a.own || !teamsOn(db) || !sites?.staffSignIn() || ownersFirst(a)) return false;
     const t = getTaskById(db, a.taskId);
     const p = person(db, u.id);
     if (!t || !p || p.role === 'system' || !canSee(db, p, t) || !usersOf(a.agent).some((x) => x.id === p.id) || !browserPeople(a.agent).places.some((w) => w.id === t.brand_id)) return false;
     return !sites.on(a.agent).some((r) => (at === r.site || at.endsWith(`.${r.site}`) || r.site.endsWith(`.${at}`)) && r.by_user !== p.id);
   };
+  const maySignAs = (a, u) => (personOfKey(a.agent) != null ? personOfKey(a.agent) === u.id : maySign(a, u));
   const mayStopAsk = (a, t, u) => gateOwner(u) || ownerIdOf(db, t) === u.id || (!a.allow && (personOfKey(a.agent) != null ? personOfKey(a.agent) === u.id : maySign(a, u)));
   const maySign = (a, u) => (gate.mayKind(u, 'web') && (!ownersFirst(a) || gateOwner(u))) || staffMaySign(a, u);
   // Whether a task's work may use one of the look-up systems: the answer its guard would get.
@@ -481,11 +484,21 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   };
   const siteLine = (row, event, by, more = {}) => gate.record({ event, site: row.site, by, name: by == null ? '' : person(db, by)?.label || 'Someone', ...(row.browser === 'main' ? {} : { agent: row.browser }), ...more });
   const hostOf = (url) => { try { return url ? siteAddress(url).hostname : ''; } catch { return ''; } };
-  async function connectSite(task, { system, url, why, login, kind, shows = '' }, by, agent) {
-    // Asked for by name alone: the site is looked for in every browser this work may use, the person's own first.
-    const named = !url && personBrowsers && agent === 'main' ? personBrowsers.usable(getTaskById(db, task.id)?.session_id).find((b) => sites.find(b, system)) : null;
-    if (!url && !named && personBrowsers && agent === 'main') throw refusal(kind === 'disconnect' ? `${system} isn’t connected for this work. Nothing was done.` : `Find the address ${system || 'the site'} signs in at and give it as url (${SIGN_IN_URL.most}). Nothing was done.`);
-    const k = named || signIns.whose?.(task, url, agent) || agent;
+  async function connectSite(task, { system, url, why, login, kind, shows = '', whose = null }, by, agent) {
+    const sid = getTaskById(db, task.id)?.session_id;
+    const each = personBrowsers && agent === 'main';
+    if (kind === 'use') {
+      if (!each) throw refusal('There is only one account for each site here. Nothing was done.');
+      const r = personBrowsers.use(sid, url ? siteAddress(url).href : '', whose);
+      if (!r.ok) throw refusal(r.why);
+      return { system, account: accountOf(r.browser), status: 'chosen', next: 'Open it in your browser now and carry on. This work keeps to that account until you choose again.' };
+    }
+    // Asked for by name alone: looked for among the accounts this work may use.
+    const at = !url && each ? personBrowsers.usable(sid).filter((b) => sites.find(b, system) && (!whose || (whose === 'company') === (b === 'main'))) : [];
+    if (at.length > 1) throw refusal(`There are two accounts called ${system}, the company's and one of the person who asked. Call this again with whose (company or person). Nothing was done.`);
+    const named = at[0] || null;
+    if (!url && !named && each) throw refusal(kind === 'disconnect' ? `${system} isn’t connected for this work. Nothing was done.` : `Find the address ${system || 'the site'} signs in at and give it as url (${SIGN_IN_URL.most}). Nothing was done.`);
+    const k = named || signIns.whose?.(task, url, agent, whose) || agent;
     // Where it goes decides, never what it is called: an address given with the name of a site already connected is still
     // somewhere new, and has an owner asked like anywhere else.
     const atUrl = url ? sites.on(k).find((r) => { const h = siteAddress(url).hostname; return h === r.site || h.endsWith(`.${r.site}`); }) || null : null;
@@ -493,7 +506,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     if (kind === 'disconnect') {
       if (!row) throw refusal(`${system} isn’t connected. Nothing was done.`);
       // Those that share its sign-in go too, so each has to be theirs.
-      const notTheirs = by != null && !gateOwner(person(db, by)) ? [row, ...sites.sharing(row)].find((x) => x.by_user !== by) : null;
+      const notTheirs = by != null && personOfKey(k) == null && !gateOwner(person(db, by)) ? [row, ...sites.sharing(row)].find((x) => x.by_user !== by) : null;
       if (notTheirs) throw refusal(`Only an owner, or ${person(db, notTheirs.by_user)?.label || 'whoever connected it'}, can disconnect ${notTheirs.name}${notTheirs.id === row.id ? '' : `, which shares a sign-in with ${row.name}`}. Nothing was done.`);
       const { gone } = await sites.remove(row.id);
       for (const g of gone) siteLine(g, 'site disconnected', by);
@@ -529,7 +542,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     }
     const saved = /1Password isn't connected|no login saved/.test(r.why || '') || ['off', 'none'].includes(r.state);
     const a = signIns.ask({ taskId: task.id, agent: k, url: u.href, name, why: why || 'The assistant needs it for this task.', left: saved ? '' : r.why || '', shows, own: !first && saved && r.state !== 'off' });
-    signIns.asked?.(task, a);
+    signIns.asked?.(task, a, by);
     const offer = /1Password isn't connected/.test(r.why || '') && here?.offered.includes('onepassword') && by != null && gateOwner(person(db, by));
     if (first) return { system: name, site: u.hostname, status: 'waiting for an owner', next: `The task shows a company owner one button, Open ${name}, and says that ${first.names} could then ask about ${first.shows}, because they share this browser. Send only a summary with task_update (no status, needs, context, options or action), say in a line that an owner decides, then end your turn.${first && svc && here?.offered.includes(svc) ? ` If they would rather keep it to owners, call this again with system ${SYSTEMS[svc].name} and how lookups: that link can be kept to them.` : ''}` };
     return { system: name, site: u.hostname, status: 'waiting for a person to sign in', because: r.why || undefined, next: `The task shows them one button, Open ${name}. Send only a summary with task_update (no status, needs, context, options or action), say in a line that they sign in there and you do the rest, then end your turn.${offer ? ' You can add that with 1Password connected (connection_request, system onepassword) you would sign in by yourself next time.' : ''}` };
@@ -546,7 +559,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       const each = personBrowsers && agent === 'main';
       if (hasGate && browsers.has(agent) && (each || (on ? hasBrowserHere(agent, on, uid) : mayBrowse(agent, uid)))) {
         const from = !each ? [agent] : on ? personBrowsers.usable(on.session_id) : [];
-        said.connections.unshift(...from.flatMap((k) => sites.on(k).map((r) => ({ system: r.name, site: r.site, open_at: r.url, status: 'connected', how: 'signed in, in your browser', can_use: peopleOf(k) }))));
+        said.connections.unshift(...from.flatMap((k) => sites.on(k).map((r) => ({ system: r.name, site: r.site, open_at: r.url, status: 'connected', how: 'signed in, in your browser', ...(each ? { account: accountOf(k) } : {}), can_use: peopleOf(k) }))));
         said.anything_else = 'Any other website, app or platform: connect it yourself with connection_request (its name and the address it signs in at). It doesn’t have to be listed here.';
       }
       if (!check) return said;
@@ -559,15 +572,20 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     },
     async request(task, { system = '', kind = 'connect', who, how: asked = '', ...rest }, scope, agent = 'main') {
       const how = asked || 'website';
-      const other = kind === 'connect' && !asked ? out.instead(agent === 'main' ? mainAgent(db) : listAgents(db).find((a) => a.key === agent), task.session_id, system) : null;
+      const other = kind === 'connect' && !asked && rest.whose !== 'person' ? out.instead(agent === 'main' ? mainAgent(db) : listAgents(db).find((a) => a.key === agent), task.session_id, system) : null;
       if (other) return { system, status: 'nobody was asked', next: `${other} If that can’t give what the work needs, call this again with how website.` };
       const svc = Object.keys(SYSTEMS).find((x) => x === String(system).trim().toLowerCase() || SYSTEMS[x].name.toLowerCase() === String(system).trim().toLowerCase()) || (how === 'lookups' ? systemAt(system, hostOf(rest.url)) : null);
-      const by = scope?.userId ?? ownerIdOf(db, task) ?? null;
+      // With a browser each, the account is that of whoever this task's turn is for. A turn for somebody else, on another
+      // task, can't ask in their name.
+      const turn = personBrowsers && agent === 'main' ? personBrowsers.workOf(getTaskById(db, task.id)?.session_id) : null;
+      if (turn != null && turn !== scope?.userId) throw refusal(`${task.ref} is being worked on for somebody else just now. Ask on the task you are working on. Nothing was done.`);
+      const by = scope?.userId ?? turn ?? ownerIdOf(db, task) ?? null;
       const site = hasGate && browsers.has(agent) && svc !== 'onepassword' && how !== 'lookups' && kind !== 'who';
       // Its look-ups are what is connected, so changing or ending "it" means those.
-      const card = cards && svc && (!site || (kind !== 'connect' && !sites.find(agent, system) && ((await systems.all().catch(() => null))?.on[svc] || []).length));
+      // With a browser each, theirs and the company's are both looked in, and whose says it is one of those.
+      const known = site ? (personBrowsers && agent === 'main' ? personBrowsers.usable(getTaskById(db, task.id)?.session_id) : [agent]).map((k) => sites.find(k, system)).find(Boolean) : null;
+      const card = cards && svc && (!site || (!['connect', 'use'].includes(kind) && !rest.whose && !known && ((await systems.all().catch(() => null))?.on[svc] || []).length));
       if (site && !card) {
-        const known = sites.find(agent, system);
         if (kind !== 'disconnect' && !(personBrowsers && agent === 'main') && !hasBrowserHere(agent, task, by)) {
           if (!rest.url && !known) throw refusal(`Find the address ${system || 'the site'} signs in at and give it as url (${SIGN_IN_URL.most}). Nothing was done.`);
           return askForBrowser(task, { system, ...rest, url: rest.url || known.url }, by, agent);
@@ -868,7 +886,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     const approves = Object.keys(GATED_KINDS).some((k) => gate.mayKind(u, k)) && gate.systems().length > 0;
     return firstSteps(db, u.id, { needsCode: approves ? !second.has(u.id) : null, repeatsOn: !!repeats?.on });
   };
-  const nav = (req = null) => ({ me: viewerId(), side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member() && !viewer()?.runsSettings, help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), runsSettings: !!viewer()?.runsSettings, setup: member() || !auth ? null : setupNav(), staffOverview: hasStaffOverview(db, viewer()), first: firstOf() });
+  const nav = (req = null) => ({ me: viewerId(), side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member() && !viewer()?.runsSettings, undo: !!heldYes && readPrefs(db, viewerId()).undo, help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), runsSettings: !!viewer()?.runsSettings, setup: member() || !auth ? null : setupNav(), staffOverview: hasStaffOverview(db, viewer()), first: firstOf() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -923,8 +941,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
-    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/(done|saved|not-now))?$/], ['POST', /^\/second-step$/],
-    ['GET', /^\/connections$/], ['POST', /^\/connections\/new$/], ['GET', /^\/connect\/\d+$/], ['POST', /^\/connect\/\d+$/], ['POST', /^\/connect\/card\/\d+\/(step|cancel)$/],
+    ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/(done|saved|not-now|whose))?$/], ['POST', /^\/second-step$/],
+    ['GET', /^\/connections$/], ['POST', /^\/connections\/(new|remove)$/], ['GET', /^\/connect\/\d+$/], ['POST', /^\/connect\/\d+$/], ['POST', /^\/connect\/card\/\d+\/(step|cancel)$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
@@ -2478,9 +2496,11 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       // The button itself where this person, on this device, could say yes on the next page with one press.
       return { ...r, tap: !!me && !gate.whyNot(me, r.id) && second.passed(me.id, viewerSession()), gains: r.action === 'connect' ? out.gains(task, r.system.split(' ')[1] || 'main') : [] };
     });
+    // With a card for somebody's own account or the company's, a tap says it is the other one.
+    const account = (a) => (personBrowsers && (a.agent === 'main' || personOfKey(a.agent) != null) ? { mine: personOfKey(a.agent) != null, seen: listPeople(db).some((p) => p.role !== 'system' && p.id !== viewer()?.id && canSee(db, p, task)), flip: !!viewer() && maySignAs(a, viewer()) } : null);
     const stops = (a) => !!viewer() && mayStopAsk(a, task, viewer());
     task.signIns = signIns.openOn(task.id).map((a) => {
-      if (!a.allow) return { ...a, mayStop: stops(a), first: ownersFirst(a), can: !viewer() || maySign(a, viewer()), others: viewer() ? othersOn(a.agent, viewer().id) : '', who: orWords(maySignIn(a).map((p) => p.label)) };
+      if (!a.allow) return { ...a, account: account(a), mayStop: stops(a), first: ownersFirst(a), can: !viewer() || maySign(a, viewer()), others: viewer() ? othersOn(a.agent, viewer().id) : '', who: orWords(maySignIn(a).map((p) => p.label)) };
       const place = placeOfWork(a.allow);
       return { ...a, mayStop: stops(a), mine: !!viewer() && gateOwner(viewer()), place: place.name, people: words(place.people.map((p) => p.name)), open: words(sites.on(a.agent).map((x) => x.name)), owners: words(listPeople(db).filter(gateOwner).map((p) => p.label)) };
     });
@@ -2495,7 +2515,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     }
     task.skillDrafts = skillFiles?.toCheck(viewer(), task.id) || [];
     task.repeats_html = repeatsHtml(task);
-    task.at_work = atWork(db).has(task.id);
+    // Just answered, in its seconds of Undo: its page says that, not that other work is going on.
+    task.at_work = atWork(db).has(task.id) && !['pending', 'sending'].includes(heldYes?.on(`t${task.id}`)?.status);
     task.key_asks = keyAsks.openFor(task.id).map((k) => ({ id: k.id, name: k.name, label: k.label, why: k.why, steps: JSON.parse(k.steps || '[]') }));
     for (const html of v.stepCards(task)) kept.push({ ts: Date.now() + 1000, html });
     const view = { task, reading, people: peopleView(task), running, runId, going, slot: tasks.slots?.placeOf(task.id) || null, options: taskOptions(task), queued, mayChange: mayChangeQueued(task.id), held: voiceSends?.forTask(task.id) || [], later: later ? later.forTask(task.id, holder()) : [], items, labelling, error, retry, calm, workers: ws, checks: [...checks, ...calls, ...kept].sort((a, b) => a.ts - b.ts), resolve, requestFiles, hasFiles, calls: callsAt, usage: taskUsage(db, task.id), shown, member: member(), back: `/${v.tagQuery(slugsOf(active))}` };
@@ -2819,7 +2840,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       if (act === 'now' && workerOf(db, qt).type === 'agent' && !mayUseAgent(db, req.user, workerOf(db, qt).id)) return refuse(req, res, `You can't use ${workerOf(db, qt).name}: an admin can allow it on the People page.`);
     }
     try {
-      const r = act === 'edit' ? tasks.editQueued(ref, id, req.body?.text) : act === 'cancel' ? tasks.cancelQueued(ref, id) : await tasks.sendQueuedNow(ref, id);
+      const r = act === 'edit' ? tasks.editQueued(ref, id, req.body?.text, req.user?.id ?? null) : act === 'cancel' ? tasks.cancelQueued(ref, id) : await tasks.sendQueuedNow(ref, id);
       const t = getTask(db, r.ref);
       tasks.markSeen(t.id);
       console.log(`queued ${act} ${r.ref} #${r.id}${act === 'now' ? (r.steered ? ' (into the going run)' : ' (as the next run)') : ''}`);
@@ -4469,24 +4490,26 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   // Asked: the task says it needs a person, and whoever may approve it is told on their devices.
   // The assistant asked for its browser to be signed in: the people who may do it are told.
   // With a browser each, the sign-in is for whoever this work is for, in theirs.
-  signIns.whose = (task, url, agent) => {
+  signIns.whose = (task, url, agent, whose = null) => {
     if (!personBrowsers || agent !== 'main') return agent;
-    const r = personBrowsers.signsIn(db.prepare('SELECT session_id FROM tasks WHERE id = ?').get(task.id)?.session_id, url);
+    const r = personBrowsers.signsIn(db.prepare('SELECT session_id FROM tasks WHERE id = ?').get(task.id)?.session_id, url ? siteAddress(url).href : '', whose);
     if (!r.ok) throw new Error(r.why.replace('so no browser was opened', 'so nobody was asked'));
     return r.browser;
   };
   const maySignIn = (a) => listPeople(db).filter((p) => p.role !== 'system' && maySign(a, p));
-  signIns.asked = (task, a) => {
+  // by: whoever asked. If they can do it nobody else hears of it, and if not the alert names them.
+  signIns.asked = (task, a, by = null) => {
     const what = `Sign in to ${a.name}`;
-    const worker = workerOf(db, task);
-    const who = worker.type === 'agent' ? worker.name : names.assistant;
+    const lead = task.owner_id ?? accountOwnerId(db);
+    const asker = person(db, by ?? lead);
     const theirs = personOfKey(a.agent);
     const may = theirs != null ? listPeople(db).filter((p) => p.id === theirs) : maySignIn(a);
     const can = may.map((p) => p.id);
-    const mine = can.includes(task.owner_id ?? accountOwnerId(db));
+    const mine = can.includes(lead);
     tasks.update(task.ref, { status: 'needs_you', needs: mine ? what : `${orWords(may.map((p) => p.label))} needs to sign in to ${a.name}`.slice(0, 290), context: '', system: true });
     // Whose task it is hears of it with the task. The others only when it needs one of them.
-    const told = !mine && notifier?.tell?.({ ...task, title: `Sign in for ${who}`, url: `/assistant-browser?ask=${a.id}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
+    const self = can.includes(asker?.id);
+    const told = !mine && notifier?.tell?.({ ...task, title: self ? what : `${asker?.label || 'Someone'} needs you to sign in to ${a.name}`, url: `/assistant-browser?ask=${a.id}` }, a.why, self ? [asker.id] : can);
     if (told) told.catch?.((e) => log.error(`sign-in alert: ${e.message}`));
   };
   // What waits in a person's browser is asked for only in that person's work, and goes with their login.
@@ -4545,17 +4568,17 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     signIns,
     othersOn, ownersFirst, staffMaySign, takesGuests: (k, url) => sites.takesGuests(k, url),
     signedInStill: (hash) => !!db.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?').get(String(hash), Date.now()),
-    notKept: (task, a, who) => {
+    notKept: (task, a, who, by) => {
       freeTask(task.id);
-      Promise.resolve(tasks.note(task.ref, `${who} finished in ${a.name}, but there was no sign-in there to keep. Say so in a line. If they still want it, call connection_request again, or an owner can sign in to it.`, { source: 'Browser sign-in', act: true })).catch((e) => log.error(`sign-in note: ${e.message}`));
+      Promise.resolve(tasks.note(task.ref, `${who} finished in ${a.name}, but there was no sign-in there to keep. Say so in a line. If they still want it, call connection_request again, or an owner can sign in to it.`, { source: 'Browser sign-in', act: true, by })).catch((e) => log.error(`sign-in note: ${e.message}`));
     },
-    staffSignIn: { on: () => sites.staffSignIn(), set: (yes) => sites.setStaffSignIn(yes), applies: () => teamsOn(db) && !personBrowsers },
+    staffSignIn: { on: () => sites.staffSignIn(), set: (yes) => sites.setStaffSignIn(yes), applies: () => teamsOn(db) },
     signsItself: (k) => sites.signsItself(k),
     signedIn: async (task, a, who, by) => {
       await sites.add(a.agent, { url: a.url, name: a.name, by, person: true }).then((c) => c.fresh && siteLine(c, 'site connected', by), (e) => log.error(`connected site: ${e.message}`));
       if (!task) return;
       freeTask(task.id);
-      Promise.resolve(tasks.note(task.ref, `${who} finished signing your browser in to ${a.name} (${a.url}). Open it, make one small real look-up and tell them it works with what you saw, then carry on with what they wanted, setting up there yourself whatever it needs. If you aren't signed in, say so plainly and don't ask again straight away.`, { source: 'Browser sign-in', act: true })).catch((e) => log.error(`sign-in note: ${e.message}`));
+      Promise.resolve(tasks.note(task.ref, `${who} finished signing your browser in to ${a.name} (${a.url}). Open it, make one small real look-up and tell them it works with what you saw, then carry on with what they wanted, setting up there yourself whatever it needs. If you aren't signed in, say so plainly and don't ask again straight away.`, { source: 'Browser sign-in', act: true, by })).catch((e) => log.error(`sign-in note: ${e.message}`));
       tasks.hub?.emit('any', { type: 'task', ref: task.ref });
     },
     gate, second, auth, sameSite: (req) => sameSite(req),
@@ -5162,12 +5185,15 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   const usesOf = (svc, has) => (SYSTEMS[svc].fills ? whoFills : (d, on) => whoUses(d, svc, on))(db, has.on[svc] || []);
   const placeOfWork = (id) => choicesFor(db, [...browsers.keys()]).filter((c) => c.value === `w${id}`).map((c) => ({ name: c.label, people: c.people }))[0] || { name: db.prepare('SELECT name FROM brands WHERE id = ?').get(id)?.name || '', people: listPeople(db).filter((p) => p.role !== 'system').map((p) => ({ id: p.id, name: p.label })) };
   // Each with who can have the assistant use it. For one person: those they can, and in no more detail than that.
-  const siteList = (uid = null) => {
-    const mine = [...browsers.keys()].filter((k) => mayBrowse(k, uid));
-    if (uid != null && !mine.length) return null;
-    return mine.flatMap((k) => {
-      const uses = browserPeople(k);
-      return sites.on(k).map((r) => ({ ...r, sharing: sites.sharing(r).map((x) => x.name), uses: uid == null ? uses : { ...uses, places: uses.places.filter((w) => w.people.some((p) => p.id === uid)) } }));
+  // Somebody's own accounts are on the same list, for them.
+  const siteList = (uid = null, all = uid == null) => {
+    const own = personBrowsers && uid != null ? keyOfPerson(uid) : null;
+    const mine = [...browsers.keys()].filter((k) => all || (personBrowsers && k === 'main' ? companyWho().includes(uid) : mayBrowse(k, uid)));
+    if (!all && !mine.length && !own) return null;
+    return [...mine, ...(own ? [own] : [])].flatMap((k) => {
+      const one = k === own && person(db, uid);
+      const uses = one ? { people: [{ id: uid, name: one.label }], places: [], owners: false } : personBrowsers && k === 'main' ? { people: usersOf(k), places: [], owners: false } : browserPeople(k);
+      return sites.on(k).map((r) => ({ ...r, sharing: sites.sharing(r).map((x) => x.name), own: !!one, each: !!personBrowsers, can: all || !!one || [r, ...sites.sharing(r)].every((x) => x.by_user === uid), uses: all || one ? uses : { ...uses, places: uses.places.filter((w) => w.people.some((p) => p.id === uid)) } }));
     });
   };
   const connectionLines = async (user) => {
@@ -5175,7 +5201,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     const others = teamsOn(db) ? otherConnections(db, Object.keys(SYSTEMS)) : [];
     if (!user || gateOwner(user)) {
       const asked = systems?.on ? asksOpen(db) : [];
-      return connectionsList({ error: has.error || '', systems: systems?.on && second && user ? has.offered.map((svc) => ({ svc, ...SYSTEMS[svc], on: has.on[svc]?.length > 0, said: saidOf(db, svc), uses: usesOf(svc, has), asked: person(db, asked.find((a) => a.svc === svc)?.to_user)?.label || '' })) : null, sites: hasGate && user ? siteList() : null, others: others.map((c) => ({ ...c, uses: whoUses(db, c.name, c.on), can: !!user && !allOwners(db) })) });
+      return connectionsList({ error: has.error || '', systems: systems?.on && second && user ? has.offered.map((svc) => ({ svc, ...SYSTEMS[svc], on: has.on[svc]?.length > 0, said: saidOf(db, svc), uses: usesOf(svc, has), asked: person(db, asked.find((a) => a.svc === svc)?.to_user)?.label || '' })) : null, sites: hasGate && user ? siteList(user.id, true) : null, others: others.map((c) => ({ ...c, uses: whoUses(db, c.name, c.on), can: !!user && !allOwners(db) })) });
     }
     const all = [...has.offered.map((svc) => ({ key: svc, name: SYSTEMS[svc].name, looks: SYSTEMS[svc].looks, uses: usesOf(svc, has) })), ...others.map((c) => ({ key: c.name, name: c.title, looks: c.looks, uses: whoUses(db, c.name, c.on), quiet: !/^web/.test(c.name) }))]
       .map((c) => ({ ...c, uses: { ...c.uses, places: c.uses.places.filter((w) => w.people.some((p) => p.id === user.id)) } }));
@@ -5243,7 +5269,21 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     if (!sameSite(req) || !mayStopAsk(a, t, req.user)) return refuse(req, res, 'Forbidden.');
     if (signIns.end(a.id, req.user.id)) {
       freeTask(t.id);
-      Promise.resolve(tasks.note(t.ref, `${person(db, req.user.id).label} pressed Not now on signing in to ${a.name}, so nobody is asked any more. Don’t ask for it again unless they bring it up. If the work can go on without it, carry on.`, { source: 'Browser sign-in', act: true })).catch((e) => log.error(`sign-in note: ${e.message}`));
+      Promise.resolve(tasks.note(t.ref, `${person(db, req.user.id).label} pressed Not now on signing in to ${a.name}, so nobody is asked any more. Don’t ask for it again unless they bring it up. If the work can go on without it, carry on.`, { source: 'Browser sign-in', act: true, by: req.user.id })).catch((e) => log.error(`sign-in note: ${e.message}`));
+      tasks.hub?.emit('any', { type: 'task', ref: t.ref });
+    }
+    res.redirect(303, `/t/${t.ref}`);
+  });
+  // The card said it was theirs and it is the company's, or the other way round: asked for again as what it is.
+  app.post('/assistant-browser/whose', express.urlencoded({ extended: false }), (req, res) => {
+    const a = signIns?.get(Number(req.body?.ask) || 0);
+    const t = a?.open && !a.allow && personBrowsers ? getTaskById(db, a.taskId) : null;
+    if (!t || !req.user || !canSee(db, req.user, t)) return refuse(req, res, 'Not found.', 404);
+    if (!sameSite(req) || !maySignAs(a, req.user)) return refuse(req, res, 'Forbidden.');
+    const company = personOfKey(a.agent) != null;
+    if (signIns.end(a.id, req.user.id)) {
+      freeTask(t.id);
+      Promise.resolve(tasks.note(t.ref, `${person(db, req.user.id).label} says the ${a.name} account is ${company ? 'the company’s, not their own' : 'their own, not the company’s'}. Call connection_request again now with system ${a.name}, url ${a.url} and whose ${company ? 'company' : 'person'}.`, { source: 'Browser sign-in', act: true, by: req.user.id })).catch((e) => log.error(`sign-in note: ${e.message}`));
       tasks.hub?.emit('any', { type: 'task', ref: t.ref });
     }
     res.redirect(303, `/t/${t.ref}`);
@@ -5279,16 +5319,21 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       refuse(req, res, e.message, e.status || 400);
     }
   });
-  app.post('/admin/sites/remove', express.urlencoded({ extended: false }), async (req, res) => {
-    if (adminOnly(req, res)) return;
-    if (!sites || !gateOwner(req.user)) return refuse(req, res, 'Only a company owner can do this.');
+  app.post('/connections/remove', express.urlencoded({ extended: false }), async (req, res) => {
+    const row = sites?.on().find((x) => x.id === Number(req.body?.id));
+    if (!req.user || !row) return refuse(req, res, 'Not found.', 404);
+    // Theirs to take off, or one they added with everything that goes with its sign-in, or any of the company's for an owner.
+    // Nobody else's own.
+    const whose = personOfKey(row.browser);
+    if (whose != null ? whose !== req.user.id : !gateOwner(req.user) && [row, ...sites.sharing(row)].some((x) => x.by_user !== req.user.id)) return refuse(req, res, 'Not found.', 404);
     if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
+    const back = gateOwner(req.user) ? '/admin/connections' : '/connections';
     try {
-      const { gone } = await sites.remove(req.body?.id);
+      const { gone } = await sites.remove(row.id);
       for (const g of gone) siteLine(g, 'site disconnected', req.user.id);
-      res.redirect(303, `/admin/connections?ok=${encodeURIComponent(gone.length > 1 ? `${words(gone.map((g) => g.name))} are disconnected. They share a sign-in.` : `${gone[0].name} is disconnected.`)}`);
+      res.redirect(303, `${back}?ok=${encodeURIComponent(gone.length > 1 ? `${words(gone.map((g) => g.name))} are disconnected. They share a sign-in.` : `${gone[0].name} is disconnected.`)}`);
     } catch (e) {
-      res.redirect(303, `/admin/connections?error=${encodeURIComponent(e.message)}`);
+      res.redirect(303, `${back}?error=${encodeURIComponent(e.message)}`);
     }
   });
   app.get('/admin/connections', (req, res) => adminOnly(req, res) || connectionsPage(res, { ok: String(req.query.ok || '').slice(0, 700), error: String(req.query.error || '').slice(0, 300), open: String(req.query.open || '') }));
@@ -5976,10 +6021,6 @@ async function main() {
   if (nobodyReads) console.error('HELP_PRIVATE needs OPERATOR_SOCKET: Help & feedback is off');
   const help = createHelp({ db, adapter, files, relayUrl: nobodyReads ? 'off' : env.HELP_RELAY_URL ?? DEFAULT_RELAY, version, baseUrl, names, keepPrivate: wantsPrivate(env.HELP_PRIVATE) && !!env.OPERATOR_SOCKET });
   if (background) help.resume();
-  const voiceTyped = () => {
-    const c = connections.config('transcribe');
-    return !!c?.provider && c.provider !== 'off';
-  };
   // Voice calls with the assistant: the app's own voice service beside it.
   const voice = createVoice({ db, tasks, adapter, auth, settings: () => connections.config('voice') });
   // The call socket is listened for only while voice calls are set up (voice.js refresh).
@@ -6008,7 +6049,7 @@ async function main() {
     setInterval(() => whatsapp.tidy(), 60 * 60_000).unref();
   }
   const knows = startKnows({ db, tasks, ask, files, adapter, baseUrl });
-  const app = createApp({ diskCopy: () => walSync.copy(), operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, outGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ diskCopy: () => walSync.copy(), operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, outGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   if (background) heldYes.start();
   // Any line of the record the copy missed last time.
   gateShip?.().catch((e) => console.error(`approvals log: not copied at start: ${e.message}`));

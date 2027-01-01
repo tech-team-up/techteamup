@@ -430,7 +430,7 @@ async function withGate(t, more = {}) {
     });
   }));
   t.after(() => { gate.closeAllConnections(); gate.close(); });
-  const x = await rig(t, { browserGate: { url: at(gate), key: 'SEND-KEY' }, ...more });
+  const x = await rig(t, { browserGate: { url: at(gate), key: 'SEND-KEY', ...(more.people ? { people: true } : {}) }, ...more });
   return { ...x, asked, fills: (f) => (filled = f), signs: (...s) => signs.push(...s), failForget: (yes) => (noForget = yes), vagueForget: (yes) => (noWord = yes), oldGate: (yes) => (old = yes) };
 }
 test('what the browser tried to send: asked, shown in full, sent once', async (t) => {
@@ -989,12 +989,12 @@ test('a website stays on the list until the browser has really signed out', asyn
   const me = await x.login('owner@example.test');
   const id = x.db.prepare('SELECT id FROM connected_sites').get().id;
   x.failForget(true);
-  const no = await me.form('/admin/sites/remove', { id });
+  const no = await me.form('/connections/remove', { id });
   assert.match(no.headers.get('location'), /\?error=/, 'said as a fault, not as done');
   assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites').get().n, 1, 'still there to try again');
   assert.equal(record(x, 'site disconnected').length, 0);
   x.failForget(false);
-  await me.form('/admin/sites/remove', { id });
+  await me.form('/connections/remove', { id });
   assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites').get().n, 0);
   assert.deepEqual(x.asked.filter((a) => a[1] === '/connected-sites').at(-1)[2], { sites: [] }, 'the browser’s own list is told too');
   assert.equal(record(x, 'site disconnected').length, 1);
@@ -1021,9 +1021,9 @@ test('the list: connect one by name, see who can use each, and take one off', as
   assert.equal(getTask(x.db, to.slice(3)).title, 'Connect Notion');
   const id = x.db.prepare('SELECT id FROM connected_sites').get().id;
   const her = await x.login('priya@example.test');
-  assert.ok((await her.form('/admin/sites/remove', { id })).status >= 400);
+  assert.ok((await her.form('/connections/remove', { id })).status >= 400);
   assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites').get().n, 1);
-  await me.form('/admin/sites/remove', { id });
+  await me.form('/connections/remove', { id });
   assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites').get().n, 0);
 });
 
@@ -1350,4 +1350,93 @@ test('the address decides, not the name: a site already connected lends nothing 
   assert.match((await connect({ system: 'Other', url: 'https://nottrello.com/' })).status, /^waiting for a person/);
   x.signs(IN);
   assert.equal((await connect({ system: 'Trello' })).status, 'connected', 'by its name alone it is itself');
+});
+
+test('an account of somebody’s own and one of the company’s: one card, one list, one way to take it off', async (t) => {
+  const fake = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-own-')), 'cmd.mjs');
+  fs.writeFileSync(fake, "console.log(JSON.stringify(process.argv[2] === 'list' ? { ok: true, connected: ['xero'], prepared: [], offered: ['xero'] } : { ok: true, message: 'Connected.' }))");
+  const told = [];
+  const x = await withGate(t, { people: true, notifier: { tell: async (task, line, to) => told.push([task.title, to]) }, systems: createSystems({ command: `${process.execPath} ${fake}` }) });
+  const brand = x.db.prepare('SELECT brand_id FROM tasks WHERE ref = ?').get(x.task.ref).brand_id;
+  // A number no other test's runs have used, as runs are told apart by it.
+  x.db.prepare("UPDATE sqlite_sequence SET seq = 7000 WHERE name = 'tasks'").run();
+  x.task = getTask(x.db, (await x.tasks.create({ brand: x.db.prepare('SELECT name FROM brands WHERE id = ?').get(brand).name, title: 'Connect', brief: 'b', start: false, owner: '1' })).ref);
+  T.switchOn(x.db, 1);
+  T.saveTeam(x.db, brand, { entry: 'closed' }, 1);
+  T.setPeople(x.db, brand, [x.priya], 1);
+  T.setAgentOff(x.db, x.priya, false, 1);
+  const main = mainAgent(x.db).id;
+  sawConnections(x.db, main, ['web', 'web-browser', 'web-held']);
+  for (const n of ['web-browser', 'web-held']) setConnection(x.db, main, n, { used_by: 'teams', teams: [brand] }, 1);
+  const id = getTask(x.db, x.task.ref).id;
+  x.db.prepare("UPDATE tasks SET session_id = 's-own' WHERE id = ?").run(id);
+  const key = issueRunKey(x.db, x.priya, { taskId: id }).token;
+  const call = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a, run: key });
+  const [me, her] = [await x.login('owner@example.test'), await x.login('priya@example.test')];
+  const cardOf = async (who) => /<section class="cc" id="sign-in-[^]*?<\/section>/.exec(await (await who.get(`/t/${x.task.ref}`)).text())?.[0] || '';
+  const last = () => x.db.prepare('SELECT * FROM sign_in_asks ORDER BY id DESC LIMIT 1').get();
+
+  // Whose it is has to be said, and hers is asked for on a task others read.
+  assert.match((await call({ system: 'Mail', url: 'https://mail.example/login' })).error, /whose account/);
+  assert.equal((await call({ system: 'Mail', url: 'https://mail.example/login', whose: 'person' })).status, 'waiting for a person to sign in');
+  assert.equal(last().agent, `p${x.priya}`);
+  assert.match(await cardOf(her), /Your own account[^]*Others can read what it writes on this task[^]*It’s a company account/);
+  assert.match(await cardOf(me), /Waiting for Priya/i);
+  assert.deepEqual(told.splice(0), [['Sign in to Mail', [x.priya]]], 'only she hears of it');
+  assert.equal((await me.form('/assistant-browser/whose', { ask: last().id })).status, 403, 'hers to say');
+  assert.equal((await her.form('/assistant-browser', { ask: last().id })).status, 303);
+  await her.form('/assistant-browser/done', { agent: `p${x.priya}` });
+  const own = x.db.prepare("SELECT * FROM connected_sites WHERE site = 'mail.example'").get();
+  assert.equal(own.browser, `p${x.priya}`);
+
+  // One she doesn't want after all.
+  await call({ system: 'Diary', url: 'https://diary.example/login', whose: 'person' });
+  assert.equal((await her.form('/assistant-browser/not-now', { ask: last().id })).status, 303);
+  assert.ok(last().ended_at);
+  // The card had it wrong: asked again as the company's.
+  await call({ system: 'Parcels', url: 'https://parcels.example/login', whose: 'person' });
+  const wrong = last().id;
+  assert.equal((await her.form('/assistant-browser/whose', { ask: wrong }, 'https://evil.example')).status, 403);
+  assert.equal((await her.form('/assistant-browser/whose', { ask: wrong })).status, 303);
+  assert.match(x.db.prepare('SELECT text FROM notes ORDER BY id DESC LIMIT 1').get().text, /Parcels account is the company’s[^]*whose company/);
+  await call({ system: 'Parcels', url: 'https://parcels.example/login', whose: 'company' });
+  assert.equal(last().agent, 'main');
+  assert.match(await cardOf(her), /A company account[^]*<button class="btn primary/, 'and she connects that herself too');
+
+  // A turn of the owner's, on other work, can't ask in hers.
+  const other = (await x.tasks.create({ brand: x.db.prepare('SELECT name FROM brands WHERE id = ?').get(brand).name, title: 'Other', brief: 'b', start: false, owner: '1' })).ref;
+  const his = issueRunKey(x.db, 1, { taskId: getTask(x.db, other).id }).token;
+  assert.match((await x.mcp('connection_request', { ref: x.task.ref, system: 'Diary', url: 'https://diary.example/login', whose: 'person', run: his })).error, /for somebody else just now/);
+
+  // One list. Hers is on hers alone, and hers to take off.
+  const page = await (await her.get('/connections')).text();
+  assert.match(page, /mail\.example[^]*Your own account|Your own account[^]*mail\.example/);
+  assert.doesNotMatch(await (await me.get('/admin/connections')).text(), /mail\.example/);
+  assert.equal((await me.form('/connections/remove', { id: own.id })).status, 404);
+  assert.equal((await her.form('/connections/remove', { id: own.id })).status, 303);
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites WHERE id = ?').get(own.id).n, 0);
+
+  // One she connected for the company, sharing its sign-in with one the owner connected: not hers alone to sign out.
+  const put = (browser, site, name, by) => Number(x.db.prepare('INSERT INTO connected_sites (browser, site, name, url, by_user, at) VALUES (?, ?, ?, ?, ?, 1)').run(browser, site, name, `https://${site}/`, by).lastInsertRowid);
+  const teams = put('main', 'microsoft.com', 'Teams', x.priya);
+  const outlook = put('main', 'office.com', 'Outlook', 1);
+  const hers = put(`p${x.priya}`, 'office.com', 'My Outlook', x.priya);
+  const offs = async () => (await (await her.get('/connections')).text()).match(/popovertarget="off-\d+" aria-label/g) || [];
+  assert.deepEqual(await offs(), [`popovertarget="off-${hers}" aria-label`], 'no button for what she can’t take off');
+  assert.equal((await her.form('/connections/remove', { id: teams })).status, 404);
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites WHERE id IN (?, ?, ?)').get(teams, outlook, hers).n, 3);
+  assert.equal((await her.form('/connections/remove', { id: hers })).status, 303);
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites WHERE id IN (?, ?)').get(teams, outlook).n, 2, 'the company’s stay in');
+
+  // The company has Xero's look-ups and she has a Xero account of her own: "disconnect mine" is the account.
+  const xero = put(`p${x.priya}`, 'xero.com', 'Xero', x.priya);
+  assert.match((await call({ system: 'Xero', do: 'disconnect', whose: 'company' })).error, /isn’t connected/);
+  assert.equal((await call({ system: 'Xero', do: 'disconnect' })).status, 'disconnected');
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connected_sites WHERE id = ?').get(xero).n, 0);
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM connect_cards').get().n, 0, 'no card about the look-ups');
+  // On her own task, one only an owner may do: the alert says who needs it.
+  x.db.prepare('UPDATE tasks SET owner_id = ? WHERE id = ?').run(x.priya, id);
+  told.length = 0;
+  await call({ system: 'Ledger', url: 'https://ledger.example/login', whose: 'company', shows: 'profit and pay' });
+  assert.deepEqual(told, [['Priya needs you to sign in to Ledger', [1]]]);
 });

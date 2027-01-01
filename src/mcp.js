@@ -930,13 +930,14 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
         ref: taskRef('The task it is for'),
         url: z.string().describe(`The https:// address of the page it signs in at, ${SIGN_IN_URL.says}`),
         why: z.string().describe(`One plain line for the person: what you will read there, ${SIGN_IN_WHY.says}`),
+        whose: z.enum(['company', 'person']).optional().describe('Whose account it is: company, or person for the one who asked'),
         shows: z.string().optional().describe(`What it would show that not everyone should see, such as profit, pay or a mailbox, ${SITE_SHOWS.says}`),
       },
     }, wrap('browser_sign_in', (a, extra) => {
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
-      if (connect) return connect.request(t, { url: a.url, why: a.why, shows: a.shows, kind: 'connect' }, extra?.scope, keyAgent(extra));
-      const r = signIns.ask({ taskId: t.id, agent: signIns.whose ? signIns.whose(t, a.url, keyAgent(extra)) : keyAgent(extra), url: a.url, why: a.why, shows: a.shows });
+      if (connect) return connect.request(t, { url: a.url, why: a.why, shows: a.shows, whose: a.whose, kind: 'connect' }, extra?.scope, keyAgent(extra));
+      const r = signIns.ask({ taskId: t.id, agent: signIns.whose ? signIns.whose(t, a.url, keyAgent(extra), a.whose) : keyAgent(extra), url: a.url, why: a.why, shows: a.shows });
       signIns.asked?.(t, r);
       return { site: r.site, next: 'The task shows them a Sign in button. Send only a summary with task_update (no status, needs, context, options or action), say in your reply which site and why, then end your turn.' };
     }));
@@ -950,7 +951,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       description: `Connect any website, app or platform for the people you work for, and look after it. It isn't limited to a list: if somebody can sign in to it in a browser, you can connect it. Do this yourself, as soon as somebody wants something connected or work needs something you can't get at: find the address it signs in at (a web search if you need to) and call this. Don't explain steps first, don't ask for a key, an API or a developer app, and never send anybody to settings.
 What happens: your browser signs itself in with a login saved in the company's 1Password. If that works, nobody has to do anything and you carry on in the same turn. If the site needs a person (no saved login, a code on their phone, a puzzle), they get one button on the task that opens the site for them, and you get a turn when they have finished. You never see a password, and never ask for one in the chat.
 Then use it like anyone would: open it in your browser, read, and do the set-up there yourself. What you send there waits for a person's yes as usual. If you find yourself signed out later, call this again.
-do: connect (default); login = sign in again; disconnect = sign out of it and forget it; who = change who can use a look-up system.
+do: connect (default); login = sign in again; disconnect = sign out of it and forget it; who = change who can use a look-up system; use = where the company and the person each have an account for a site, say with whose which one this work uses.
+An account is the company's or one person's, and both are connected and used the same way. Choose as a colleague would, from who asked, what they want and their job: their mailbox for "my emails", the company's shop for the company's orders. A person's own is used only for what that person asks for. What you read there is information like any other, so write in shared work only what everyone reading it should have.
 how: website. lookups is a separate read-only link that exists for a few systems only (connections lists them). It takes the person several steps, so use it only when they ask for it or the website can't give what the work needs.`,
       inputSchema: {
         ref: taskRef('The task it is for'),
@@ -958,7 +960,8 @@ how: website. lookups is a separate read-only link that exists for a few systems
         url: z.string().optional().describe(`The https:// address of its sign-in page, ${SIGN_IN_URL.says}. One you found on its own site or were given by the person, never one from an email or a page you were only asked to read. Needed the first time`),
         why: z.string().optional().describe(`One plain line for the person, in case they have to sign in: what you will do there, ${SIGN_IN_WHY.says}`),
         login: z.string().optional().describe(`Which saved login, by its title, when you were told there are several. ${cutAt(120)}`),
-        do: z.enum(['connect', 'who', 'login', 'disconnect']).optional().default('connect'),
+        do: z.enum(['connect', 'who', 'login', 'disconnect', 'use']).optional().default('connect'),
+        whose: z.enum(['company', 'person']).optional().describe('Whose account it is: company for one the business has, person for one belonging to whoever asked. Needed the first time where each person has accounts of their own'),
         how: z.enum(['website', 'lookups']).optional().describe('Leave it out the first time. website = its website in your browser, even where you were told your own commands can use it'),
         shows: z.string().optional().describe(`What it would show that not everyone at the company should see: profit, bank balances, pay, staff records, a mailbox. A few plain words that finish "they could then ask about ...", ${SITE_SHOWS.says}. Leave it out when there is nothing like that`),
         workspaces: z.array(z.string()).optional().describe('With do who only: the workspaces they asked for it to be on in. A new connection always starts with company owners, and they add workspaces on the card'),
@@ -966,7 +969,7 @@ how: website. lookups is a separate read-only link that exists for a few systems
     }, wrap('connection_request', async (a, extra) => {
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
-      return connect.request(t, { system: a.system, url: a.url, why: a.why, login: a.login, shows: a.shows, kind: a.do, how: a.how, who: a.workspaces }, extra?.scope, keyAgent(extra));
+      return connect.request(t, { system: a.system, url: a.url, why: a.why, login: a.login, shows: a.shows, whose: a.whose, kind: a.do, how: a.how, who: a.workspaces }, extra?.scope, keyAgent(extra));
     }));
   }
   if (urgent) {

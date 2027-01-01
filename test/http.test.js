@@ -469,7 +469,7 @@ test('Ready for review: its own tab and cards; Approve makes it Done quietly; No
   assert.deepEqual(q, { refs: ['SC-3', 'SC-2', 'SC-1'], status: 'review', snoozed: false });
   assert.match(await (await fetch(`${base}/t/SC-1`)).text(), /<div class="qrun" data-qrun hidden>[\s\S]*?data-skip>Skip for now/);
   tasks.update('SC-3', { status: 'working', summary: 'x' });
-  assert.match(panel, /<article class="card decision review[^"]*">/);
+  assert.match(panel, /<article class="card decision review[^"]*"/);
   assert.match(panel, /<form class="answer approve" method="post" action="\/t\/SC-1\/approve"/);
   assert.match(panel, /href="\/t\/SC-1#notdone" data-task="SC-1" data-reply data-notdone>Not done<\/a>/);
   assert.doesNotMatch(panel, /class="context"/);

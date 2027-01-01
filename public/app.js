@@ -2,14 +2,16 @@ import { liveStream } from './live.js';
 import { initTask } from './task.js';
 import { initCall } from './call.js';
 import { initComposer } from './compose.js';
-import { holdRows, morph, morphOuter } from './morph.js';
+import { morph, morphOuter } from './morph.js';
+import { give } from './answer.js';
+import { steady } from './steady.js';
 import './connect.js';
 import { clickToggles, keyToggles, syncContext } from './context.js';
 import { initUsage } from './usage.js';
 import { initFloats, place } from './float.js';
 import { initTabsFit } from './tabsfit.js';
 import { say } from './manage.js';
-import { sendId, timed, timedFresh, untilAnswered } from './net.js';
+import { current, timed, timedFresh, untilAnswered } from './net.js';
 import { sendUnsent } from './unsent.js';
 import { bringBack } from './refill.js';
 import { closeOnPop, onThumbInLink, onViewerClick } from './viewer.js';
@@ -564,77 +566,62 @@ const noteQuestions = (at) => document.querySelectorAll('form.answer.q').forEach
 noteQuestions(0);
 new MutationObserver(() => noteQuestions(Date.now())).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['value'] });
 
-// Answer buttons: in an open task they go through its composer path; on a card
-// they post the answer and refresh the inbox.
+// What the owner just did shows in the list at once, without the wait that gathers live changes together.
+// From a card in the list the rest of it keeps still; from an open task it moves on beside it.
+const actedOn = (root) => (root?.__acted ? root.__acted() : refreshNow());
+// Answer buttons, in an open task, on a card in the list and in a chat (answer.js).
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest('form.answer');
   if (!form || form.classList.contains('approve')) return;
   e.preventDefault();
-  const text = e.submitter?.value;
+  const b = e.submitter;
+  const text = b?.value;
   if (!text) return;
   const root = ownRoot(form);
-  // A question of several: the answer is stored and the next question shows; no chat bubble.
-  if (form.classList.contains('q')) {
-    // The next question appears where the last one was, its recommended answer under the same
-    // finger: a tap on a question that came up a moment ago is the tail of the tap that answered
-    // the one before (a double tap), not a choice, so it is ignored.
-    if (Date.now() - shownAt(form) < SETTLE_MS) return;
-    form.querySelectorAll('button').forEach((b) => (b.disabled = true));
-    form.classList.add('acting');
-    form.parentElement?.querySelector(':scope > .warn')?.remove();
-    try {
-      // q: which question this is the answer to, so a tap on a card that had not caught up
-      // never answers a later question (the server refuses it and this shows the one now on).
-      const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, q: form.elements.q?.value, qs: form.elements.qs?.value, undo: 1 }) });
-      form.classList.remove('acting');
-      if (r.status === 409) {
-        const d = await r.json().catch(() => ({}));
-        notSent(root, d.error || 'That question was already answered.');
-        refreshInbox();
-        return;
-      }
-      if (!r.ok) throw new Error();
-      // The answer that starts the assistant waits a few seconds (src/heldyes.js), and its line has the Undo.
-      const { said } = await r.json().catch(() => ({}));
-      if (said) say(said);
-      if (root?.__acted) root.__acted();
-      else refreshInbox();
-    } catch {
-      form.classList.remove('acting');
-      form.querySelectorAll('button').forEach((b) => (b.disabled = false));
-      notSent(root, 'Not sent. Try again.');
-    }
-    return;
+  const q = form.classList.contains('q');
+  // The next question appears where the last one was, its recommended answer under the same
+  // finger: a tap on a question that came up a moment ago is the tail of the tap that answered
+  // the one before (a double tap), not a choice, so it is ignored.
+  if (q && Date.now() - shownAt(form) < SETTLE_MS) return;
+  // q: which question this is the answer to, so a tap on a card that had not caught up
+  // never answers a later question (the server refuses it and this shows the one now on).
+  const which = q ? { q: form.elements.q?.value, qs: form.elements.qs?.value } : { tap: 1, card: form.elements.card?.value };
+  if (!q || 'last' in form.dataset) {
+    const label = [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim() || text; // without "Recommended"
+    const approved = /^Go ahead: /.test(text) || form.querySelector('.primary') === b && form.classList.contains('decide');
+    return give(form, {
+      label,
+      line: approved ? 'Approved' : `Answered “${label}”`,
+      waits: 'undo' in document.documentElement.dataset && !('goes' in b.dataset),
+      body: (receipt) => ({ text, ...which, receipt, undo: 1 }),
+      root,
+      after: () => actedOn(root),
+    });
   }
-  if (root?.__send) {
-    form.querySelectorAll('button').forEach((b) => (b.disabled = true));
-    root.__send(text, [], { tap: true, card: form.elements.card?.value });
-    return;
-  }
-  form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  // A question of several: the answer is stored and the next question shows in its place; no chat bubble.
+  form.querySelectorAll('button').forEach((x) => (x.disabled = true));
+  b.classList.add('chosen');
   form.classList.add('acting');
-  // The same tap again (its answer never came back) carries the same id, so the server takes it once.
-  const tapped = `${form.elements.card?.value}|${text}`;
-  if (form.__tapped !== tapped) Object.assign(form, { __tapped: tapped, __receipt: sendId() });
+  form.parentElement?.querySelector(':scope > .warn')?.remove();
   try {
-    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, tap: 1, card: form.elements.card?.value, receipt: form.__receipt, undo: 1 }) });
+    const r = await fetch(form.action, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ text, ...which, undo: 1 }) });
     form.classList.remove('acting');
     if (r.status === 409) {
-      // The card changed on the server before the tap arrived: nothing was sent.
       const d = await r.json().catch(() => ({}));
-      notSent(null, d.error || 'That card changed, so nothing was sent.');
+      notSent(root, d.error || 'That question was already answered.');
       refreshInbox();
       return;
     }
     if (!r.ok) throw new Error();
-    const { yes, said } = await r.json().catch(() => ({}));
+    // The answer that starts the assistant waits a few seconds (src/heldyes.js), and its line has the Undo.
+    const { said } = await r.json().catch(() => ({}));
     if (said) say(said);
-    if (form.isConnected) form.outerHTML = `<p class="answered">${yes ? `You chose “${esc(yes.label)}”. It starts in a few seconds.` : `Sent “${esc(text)}”`}</p>`;
-    refreshInbox();
+    actedOn(root);
   } catch {
     form.classList.remove('acting');
-    form.querySelectorAll('button').forEach((b) => (b.disabled = false));
-    notSent(null, 'Not sent. Try again.');
+    form.querySelectorAll('button').forEach((x) => (x.disabled = false));
+    b.classList.remove('chosen');
+    notSent(root, 'Not sent. Try again.');
   }
 });
 
@@ -679,39 +666,14 @@ document.addEventListener('submit', async (e) => {
 });
 
 // Ready for review: Approve makes the task Done, in place (the open task or the inbox card).
-document.addEventListener('submit', async (e) => {
+// Words on it still unread go first, so it stays open (tasks.js wordsFirst): the line says so.
+document.addEventListener('submit', (e) => {
   const form = e.target.closest('form.approve');
   // A project's own form holds Not finished as well, each with its own address: the browser sends it.
   if (!form || !new URL(form.action).pathname.startsWith('/t/')) return;
   e.preventDefault();
   const root = ownRoot(form);
-  const btns = form.querySelectorAll('button, a.btn');
-  btns.forEach((b) => b.setAttribute('aria-disabled', 'true'));
-  form.querySelectorAll('button').forEach((b) => (b.disabled = true));
-  form.classList.add('acting');
-  try {
-    const r = await fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ card: form.elements.card?.value }) });
-    form.classList.remove('acting');
-    if (r.status === 409) {
-      // The result changed after this page showed it: nothing was approved, and the one now up shows.
-      const d = await r.json().catch(() => ({}));
-      notSent(root, d.error || 'That changed, so nothing was approved.');
-      refreshInbox();
-      return;
-    }
-    if (!r.ok) throw new Error();
-    // Words on it still unread go first, so it stays open (tasks.js wordsFirst): the line says so.
-    const { said, words_first: first } = await r.json().catch(() => ({}));
-    if (said) say(said);
-    if (root?.__acted) root.__acted();
-    else if (form.isConnected) form.outerHTML = `<p class="answered">${first ? 'Approved. A message here goes first.' : 'Approved, it is Done.'}</p>`;
-    refreshInbox();
-  } catch {
-    form.classList.remove('acting');
-    btns.forEach((b) => b.removeAttribute('aria-disabled'));
-    form.querySelectorAll('button').forEach((b) => (b.disabled = false));
-    notSent(root, 'Not saved. Try again.');
-  }
+  give(form, { label: 'Approve', line: 'Approved', waits: true, body: () => ({ card: form.elements.card?.value }), root, after: () => actedOn(root) });
 });
 
 // Snooze / Unsnooze, in place (the open task or the inbox card).
@@ -864,6 +826,28 @@ let liveBusy = false;
 // The task the quick chat last turned into, and when (its row lights up for ARRIVAL_MS).
 let arrival = null;
 const ARRIVAL_MS = 1800;
+// The list keeps still under somebody reading it (steady.js) and is drawn whole when they aren't: as the page is
+// opened or come back to, after something they did to the list themselves, and when nothing has been touched for
+// IDLE_MS, longer than anyone reads one card without moving.
+const IDLE_MS = 120_000;
+const FREE_MS = 1000;
+let touchedAt = Date.now(); // the last touch, key, scroll or move of the mouse
+let scrolledAt = 0;
+let fingerDown = false;
+let freeUntil = performance.now() < 5000 ? Date.now() + FREE_MS : 0;
+const freeList = (ms = FREE_MS) => (freeUntil = Date.now() + ms);
+for (const type of ['pointermove', 'pointerdown', 'touchstart', 'wheel', 'keydown', 'scroll']) document.addEventListener(type, () => {
+  touchedAt = Date.now();
+  if (type === 'scroll') scrolledAt = touchedAt;
+}, { capture: true, passive: true });
+document.addEventListener('pointerdown', () => (fingerDown = true), { capture: true, passive: true });
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => setTimeout(() => (fingerDown = false), 60), { capture: true, passive: true });
+// Nothing is redrawn between a finger going down and its tap, or while the list is moving under it.
+async function stillHand() {
+  for (let i = 0; i < 30 && (fingerDown || Date.now() - scrolledAt < 150); i++) await new Promise((ok) => setTimeout(ok, 100));
+}
+const drawWhole = (holder = document.querySelector('[data-live-list]')) => holder?.__behind && holder.__html && (steady(holder, holder.__html, { free: true }), tickProgress());
+setInterval(() => Date.now() - touchedAt > IDLE_MS && drawWhole(), 15_000);
 async function refreshLive() {
   const holder = document.querySelector('[data-live-list]');
   if (liveBusy || document.hidden) return;
@@ -888,9 +872,12 @@ async function refreshLive() {
     setTabFigures({ n: d.counts.total });
     // Patched in place, so the list keeps its scroll, focus, open sections and search text.
     if (holder && d.list != null && d.list !== holder.__html) {
+      await stillHand();
+      // Something was answered meanwhile: this list is from before it.
+      if (!current(r)) return void refreshInbox();
       holder.__html = d.list;
       holder.__v = d.v || null;
-      holdRows(holder, () => morph(holder, d.list));
+      steady(holder, d.list, { free: Date.now() < freeUntil });
       endHeld(holder, d.list);
       tickProgress();
       // A tab chosen while this refresh was on its way wins over the tab it was rendered for.
@@ -921,10 +908,14 @@ const refreshInbox = () => {
 document.addEventListener('task-changed', refreshInbox);
 // The owner just answered or acted in the open task: the list follows now, without the wait that
 // gathers live changes together.
-document.addEventListener('task-acted', () => {
+function refreshNow() {
   clearTimeout(liveTimer);
   liveTimer = null;
   refreshLive();
+}
+document.addEventListener('task-acted', () => {
+  freeList(4000);
+  refreshNow();
 });
 
 // A task's usage figure opens its breakdown just under it (public/float.js places it); a tap
@@ -932,6 +923,9 @@ document.addEventListener('task-acted', () => {
 document.addEventListener('click', (e) => {
   for (const d of document.querySelectorAll('[data-usage-pop][open]')) if (!d.contains(e.target)) d.open = false;
 });
+
+// Snooze, Run now, a move in the line, the menu: what somebody does to the list themselves shows in full.
+document.addEventListener('submit', (e) => e.target.closest?.('[data-live-list]') && !e.target.matches('form.answer') && freeList(4000), true);
 
 // Inbox tabs, one per status: switch instantly and remember the choice in a cookie, so the
 // next visit and every live refresh render the same tab. Left/Right move between tabs.
@@ -958,8 +952,9 @@ function showTab(name, focus = false) {
     if (on && focus) t.focus();
   }
   document.querySelectorAll('[data-live-list] [data-panel]').forEach((p) => (p.hidden = p.dataset.panel !== name));
-  // Another list starts at its top, under the tabs.
+  // Another list starts at its top, under the tabs, drawn as it now is.
   if (was !== name) {
+    drawWhole();
     const col = document.querySelector('.col-list');
     if (col && col.scrollHeight > col.clientHeight) col.scrollTop = 0;
     const row = document.querySelector('[data-live-list] .tabs-fit');
@@ -991,13 +986,16 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  refreshInbox();
+  // Back on screen: the list as it now is, at once, not a second into reading the old one.
+  freeList();
+  refreshLive();
   refreshUrgent();
 });
 // Back (or Forward) to a page: the browser draws it as it was when it was left, so a card answered since was
 // up again with its buttons on. The list and the urgent requests are asked for at once, not at the next change.
 addEventListener('pageshow', (e) => {
   if (!e.persisted && performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return;
+  freeList();
   refreshLive();
   refreshUrgent();
   refreshRoutinePage();
@@ -1156,7 +1154,7 @@ function placeHandles() {
   if (!wide()) return;
   for (const h of document.querySelectorAll('.col-resize')) {
     const col = document.querySelector(h.dataset.resize === 'side' ? '.side' : '.col-list');
-    if (col) h.style.left = `${col.getBoundingClientRect().right}px`;
+    if (col) h.style.left = `${col.getBoundingClientRect().right}px`; // shown once it has its place (app.css)
   }
 }
 // The saved widths again after the window changes size (the list never squeezes the task under its minimum).
@@ -1522,15 +1520,27 @@ document.addEventListener('click', (e) => {
 });
 document.querySelector('.push-close')?.addEventListener('click', (e) => {
   pushClosed(true);
+  pushAsked(false);
   e.currentTarget.closest('.push-cta').hidden = true;
   topLine('You can turn them on later in My settings');
 });
+// Whether this device is asked to turn them on, kept for the next page: the button is then there as the page is
+// drawn (views.js), where coming in a second later it pushed the whole list down.
+const pushAsked = (on) => {
+  try {
+    if (on) localStorage.setItem('push:ask', '1');
+    else localStorage.removeItem('push:ask');
+  } catch {
+    // private mode: it comes in when it is known
+  }
+};
 (async () => {
   const cta = document.querySelector('.push-cta');
   const reg = await swReady;
   if (!cta || !reg || !('PushManager' in window)) return;
   const blocked = () => {
     if (Notification.permission !== 'denied') return false;
+    pushAsked(false);
     cta.hidden = true;
     const note = document.querySelector('.push-blocked');
     if (note) note.hidden = false;
@@ -1541,12 +1551,14 @@ document.querySelector('.push-close')?.addEventListener('click', (e) => {
   if (!key) return;
   const subscribed = await reg.pushManager.getSubscription();
   if (subscribed && Notification.permission === 'granted') {
+    pushAsked(false);
     pushClosed(false);
     // Keep the server's copy current (it may have been removed after expiring).
     fetch('/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(subscribed) }).catch(() => {}); // next visit tries again
     return;
   }
-  if (cta.querySelector('.push-close') && pushClosed()) return;
+  if (cta.querySelector('.push-close') && pushClosed()) return pushAsked(false);
+  pushAsked(true);
   cta.hidden = false;
   cta.querySelector('button').addEventListener('click', async () => {
     try {
@@ -1557,6 +1569,7 @@ document.querySelector('.push-close')?.addEventListener('click', (e) => {
       const r = await fetch('/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub) });
       if (r.ok) {
         cta.hidden = true;
+        pushAsked(false);
         pushClosed(false);
       }
     } catch {

@@ -6,7 +6,7 @@
 // notification or a form without script goes at once. What waits: a tapped answer that starts the assistant (tasks.startsWork), and a yes to something TechTeamUp does itself
 // (gated.js), after the second sign-in step. Words somebody types, "I'll do it" and urgent requests go at once.
 import crypto from 'node:crypto';
-import { getTaskById } from './db.js';
+import { getTaskById, watchAnswered } from './db.js';
 import { canSee, isAdmin, mayUseAgent, ownerIdOf, person, workerOf } from './people.js';
 import { workHold } from './workhold.js';
 
@@ -73,6 +73,7 @@ export function createHeldYes({ db, send = {}, onChange = () => {}, log = consol
     onChange(r);
     return r;
   };
+  watchAnswered(db, () => [...shown.values()].filter((r) => r.kind === 'answer' && r.task_id && r.status !== 'refused').map((r) => r.task_id));
   let stopped = false;
   const view = (r) => (r ? { id: r.id, kind: r.kind, label: r.label, status: r.status, left_ms: r.status === 'pending' ? Math.max(0, r.due_at - graceMs - now()) : 0, ...(r.error ? { error: r.error } : {}) } : null);
   const end = (id, status, error = '') => db.prepare("UPDATE held_yes SET status = ?, error = ?, body = '{}', ended_at = ? WHERE id = ?").run(status, error, now(), id);

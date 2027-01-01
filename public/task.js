@@ -1,4 +1,3 @@
-import { say } from './manage.js';
 import { liveStream } from './live.js';
 import { argsFromPreview, callOutcome, describeCall, groupKey, toolName } from './describe.js';
 import { initComposer } from './compose.js';
@@ -567,7 +566,7 @@ export function initTask(root) {
         // While questions are open the words answer the one on screen: say which, so they can't
         // land on a later one if it moved on meanwhile (another screen answered it).
         // Words begun before the questions came are a message, not an answer to one of them (beside).
-        body: JSON.stringify({ ...messageBody({ ...li.dataset, files: JSON.parse(li.dataset.files || '[]') }), ...(li.dataset.tap ? { undo: 1 } : {}) }),
+        body: JSON.stringify(messageBody({ ...li.dataset, files: JSON.parse(li.dataset.files || '[]') })),
       }, 30_000);
       if (r.status >= 500) throw Object.assign(new Error('the app is restarting'), { again: true });
       const d = await r.json().catch(() => ({}));
@@ -577,8 +576,7 @@ export function initTask(root) {
         // box for the question now showing, and bring the page up to date.
         li.className = 't-owner failed';
         li.querySelector('.sendstate').textContent = d.error || 'That question was already answered. Nothing was sent.';
-        // A refused button tap is never put in the box to send again (it was an old card's answer).
-        if (!li.dataset.tap && !box.value.trim()) {
+        if (!box.value.trim()) {
           box.value = li.dataset.text;
           box.dispatchEvent(new Event('input', { bubbles: true }));
         }
@@ -587,11 +585,7 @@ export function initTask(root) {
         return;
       }
       if (!r.ok) throw new Error(d.error || 'Could not send');
-      if (d.yes) {
-        // It waits a few seconds (src/heldyes.js): the card says so, and the line has its Undo.
-        if (d.said) say(d.said);
-        li.remove();
-      } else if (d.queued || d.held) {
+      if (d.queued || d.held) {
         // Swap the sending bubble for the queue as it now stands, in one step. Answers can
         // come back out of order; the queue only grows while a run goes, so keep the longer one.
         keepDown(() => {
@@ -616,16 +610,13 @@ export function initTask(root) {
         if (!navigator.onLine) await new Promise((ok) => { const t = setTimeout(ok, 15_000); addEventListener('online', () => { clearTimeout(t); ok(); }, { once: true }); });
         return postNow(li, since, n + 1);
       }
-      // A tapped button is not kept (unsent.js): its card is still up and asks again.
-      setState(li, dropped && !li.dataset.tap ? 'waits' : 'failed');
+      setState(li, dropped ? 'waits' : 'failed');
     }
   }
 
-  function send(text, attached = [], { tap = false, beside = false, card = null, again = null } = {}) {
+  function send(text, attached = [], { beside = false, card = null, again = null } = {}) {
     const li = document.createElement('li');
     li.dataset.text = text;
-    // A card button's answer: the server takes it only while it is still on the card.
-    if (tap) li.dataset.tap = '1';
     if (beside) li.dataset.beside = '1';
     // What was up when it was sent, kept with it: a send that has to be tried again later must not become
     // the answer to a question asked in between.
@@ -637,7 +628,7 @@ export function initTask(root) {
     li.dataset.files = JSON.stringify(attached.map(({ id }) => ({ id })));
     li.dataset.receipt = again?.receipt || sendId();
     // On this device until the server has it, so leaving the task never loses it (unsent.js).
-    if (!tap && !again) keepUnsent({ ref, text, files: attached.map(({ id, name, kind, voice: v }) => ({ id, name, kind, ...(v != null ? { voice: v } : {}) })), receipt: li.dataset.receipt, at: Date.now(), ...(shown != null ? { card: shown } : {}), ...(beside ? { beside: 1 } : {}), ...(q ? { q: li.dataset.q, qs: li.dataset.qs } : {}) });
+    if (!again) keepUnsent({ ref, text, files: attached.map(({ id, name, kind, voice: v }) => ({ id, name, kind, ...(v != null ? { voice: v } : {}) })), receipt: li.dataset.receipt, at: Date.now(), ...(shown != null ? { card: shown } : {}), ...(beside ? { beside: 1 } : {}), ...(q ? { q: li.dataset.q, qs: li.dataset.qs } : {}) });
     // Voice notes show as a player at once (it plays from the phone's copy while it sends).
     const voices = attached.filter((a) => a.voice != null);
     if (voices.length) li.dataset.voice = '1';
