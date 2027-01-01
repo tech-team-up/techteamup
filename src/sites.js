@@ -61,10 +61,14 @@ export function createSites({ db, call, now = Date.now }) {
     const r = db.prepare('SELECT * FROM connected_sites WHERE id = ?').get(Number(id));
     if (!r) throw bad('That isn’t connected.', 404);
     // Off the list only once the browser has signed out: if it can't, the site still shows and can be tried again.
-    await call(r.browser)('POST', '/forget-site', { site: r.site });
-    await call(r.browser)('POST', '/connected-sites', { sites: on(r.browser).map((x) => x.site).filter((x) => x !== r.site) });
-    db.prepare('DELETE FROM connected_sites WHERE id = ?').run(r.id);
-    return r;
+    // `also`: others the same sign-in opened (Teams with Outlook), signed out with it. Only a plain yes counts.
+    const said = await call(r.browser)('POST', '/forget-site', { site: r.site }, 90_000);
+    if (!Number.isInteger(said.signed_out)) throw bad('It may still be signed in. Press Disconnect again in a minute.');
+    const gone = on(r.browser).filter((x) => x.id === r.id || said.also?.includes(x.site));
+    for (const g of gone) db.prepare('DELETE FROM connected_sites WHERE id = ?').run(g.id);
+    // The gate has taken them off its own list with the sign-in, so a miss here loses nothing.
+    await tell(r.browser).catch(() => {});
+    return { ...r, gone };
   }
   const find = (browser, what) => {
     const w = String(what || '').trim().toLowerCase();

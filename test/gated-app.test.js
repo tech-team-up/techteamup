@@ -879,6 +879,20 @@ test('any website is connected without anybody pressing anything, where a login 
   assert.deepEqual(x.asked.filter((a) => a[1] === '/forget-site').map((a) => a[2]), [{ site: 'trello.com' }]);
   assert.ok(!(await x.mcp('connections', {})).connections.some((c) => c.system === 'Trello'));
 });
+test('sites that share a sign-in are disconnected together, and it says which', async (t) => {
+  const x = await withGate(t);
+  const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a });
+  for (const [system, url] of [['Trello', 'https://trello.com/login'], ['Outlook', 'https://outlook.office.com/mail/'], ['Teams', 'https://teams.microsoft.com/']]) {
+    x.signs(IN);
+    assert.equal((await connect({ system, url })).status, 'connected');
+  }
+  const r = await connect({ system: 'Outlook', do: 'disconnect' });
+  assert.equal(r.status, 'disconnected');
+  assert.match(r.next, /Outlook and Teams, which share a sign-in/);
+  assert.deepEqual(x.db.prepare('SELECT name FROM connected_sites').all().map((c) => c.name), ['Trello']);
+  assert.deepEqual(x.asked.filter((a) => a[1] === '/connected-sites').at(-1)[2], { sites: ['trello.com'] });
+  assert.deepEqual(record(x, 'site disconnected').map((l) => l.site).sort(), ['microsoft.com', 'office.com']);
+});
 test('what only a person can do is one button, and it says what is left', async (t) => {
   const x = await withGate(t);
   const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a });

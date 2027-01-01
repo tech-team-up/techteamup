@@ -18,18 +18,18 @@ const signedInTo = (db, k, url) => {
   db.prepare('INSERT OR IGNORE INTO connected_sites (browser, site, name, url, at) VALUES (?, ?, ?, ?, 0)').run(k, new URL(url).hostname.replace(/^www\./, ''), 'x', url);
 };
 const companySignedIn = (db, url) => signedInTo(db, 'main', url);
-// Nick owns the company. Scott and Steve are staff in the same workspace.
+// Omar owns the company. Priya and Lewis are staff in the same workspace.
 async function company(t, { workspaces = true } = {}) {
   const ctx = setup();
   t.after(() => ctx.tasks.stop());
   const { db, tasks } = ctx;
-  await setOwner(db, 'nick@example.test', PW);
+  await setOwner(db, 'omar@example.test', PW);
   const add = async (name) => Number(await addPerson(db, { email: `${name}@example.test`, name, role: 'member', password: PW }));
-  const [scott, steve] = [await add('scott'), await add('steve')];
+  const [priya, lewis] = [await add('priya'), await add('lewis')];
   const a = db.prepare('SELECT id, name FROM brands ORDER BY sort, id LIMIT 1').get();
   if (workspaces) {
     T.switchOn(db, 1);
-    T.setPeople(db, a.id, [scott, steve], 1);
+    T.setPeople(db, a.id, [priya, lewis], 1);
   }
   const task = async (lead, mine, brand = a.name) => {
     const { ref } = await tasks.create({ brand, title: 'Work', brief: 'b', start: false, owner: String(lead) });
@@ -38,17 +38,17 @@ async function company(t, { workspaces = true } = {}) {
     if (mine) T.setPrivate(db, id, true, lead);
     return { id, sid: `s-${id}` };
   };
-  return { db, a, add, scott, steve, task, b: createPersonBrowsers({ db, sendKey: 'send' }) };
+  return { db, a, add, priya, lewis, task, b: createPersonBrowsers({ db, sendKey: 'send' }) };
 }
 
 test('work opens the browser of whoever asked for it, on a pass the gate checks', async (t) => {
-  const { scott, task, b } = await company(t);
-  const x = await task(scott, true);
-  const end = plantRunKey({ userId: scott, taskId: x.id });
+  const { priya, task, b } = await company(t);
+  const x = await task(priya, true);
+  const end = plantRunKey({ userId: priya, taskId: x.id });
   const r = b.step(x.sid, 'https://shop.example.com/orders');
-  assert.equal(r.browser, `p${scott}`);
+  assert.equal(r.browser, `p${priya}`);
   const [, ends, sig] = r.pass.split('.');
-  assert.equal(sig, crypto.createHmac('sha256', 'send').update(`browser.p${scott}.${ends}`).digest('hex'));
+  assert.equal(sig, crypto.createHmac('sha256', 'send').update(`browser.p${priya}.${ends}`).digest('hex'));
   end();
   assert.equal(b.step(x.sid).ok, false, 'nobody’s run is going');
   assert.equal(signPass('p2', 'send', 1_800_000_000_000).split('.')[1], '1800000060');
@@ -57,46 +57,46 @@ test('work opens the browser of whoever asked for it, on a pass the gate checks'
 });
 
 test('the look back over a finished turn is nobody’s words, and opens no browser', async (t) => {
-  const { db, scott, steve, task } = await company(t);
-  const x = await task(scott, true);
-  const back = issueLessonKey(db, { uid: scott, at: x.id }, 1);
+  const { db, priya, lewis, task } = await company(t);
+  const x = await task(priya, true);
+  const back = issueLessonKey(db, { uid: priya, at: x.id }, 1);
   assert.ok(back);
   assert.equal(personOfWork({ taskId: x.id }), null, 'the look back counts as nobody');
-  const end = plantRunKey({ userId: steve, taskId: x.id });
-  assert.equal(personOfWork({ taskId: x.id }), steve, 'and stands in nobody else’s way');
+  const end = plantRunKey({ userId: lewis, taskId: x.id });
+  assert.equal(personOfWork({ taskId: x.id }), lewis, 'and stands in nobody else’s way');
   end();
 });
 test('what waits in somebody’s browser is asked for in their work alone', async (t) => {
-  const { db, scott, steve, task, b } = await company(t);
-  const x = await task(scott, true);
-  const end = plantRunKey({ userId: scott, taskId: x.id });
-  assert.equal(b.mayAsk(x.sid, `p${scott}-0123456789abcdef`), true);
-  assert.equal(b.mayAsk(x.sid, `p${steve}-0123456789abcdef`), false);
+  const { db, priya, lewis, task, b } = await company(t);
+  const x = await task(priya, true);
+  const end = plantRunKey({ userId: priya, taskId: x.id });
+  assert.equal(b.mayAsk(x.sid, `p${priya}-0123456789abcdef`), true);
+  assert.equal(b.mayAsk(x.sid, `p${lewis}-0123456789abcdef`), false);
   assert.equal(b.mayAsk(x.sid, '0123456789abcdef'), true, 'the company’s');
-  setCompanyPeople(db, [steve]);
+  setCompanyPeople(db, [lewis]);
   assert.equal(b.mayAsk(x.sid, '0123456789abcdef'), false);
   end();
-  assert.equal(b.mayAsk(x.sid, `p${scott}-0123456789abcdef`), false, 'nobody’s run is going');
-  assert.equal(personOfHeld(`p${scott}-0a`), scott);
+  assert.equal(b.mayAsk(x.sid, `p${priya}-0123456789abcdef`), false, 'nobody’s run is going');
+  assert.equal(personOfHeld(`p${priya}-0a`), priya);
   assert.equal(personOfHeld('0123456789abcdef'), null);
 });
 
 test('two people’s runs at once: neither’s browser, never a guess', async (t) => {
-  const { scott, steve, task, b } = await company(t);
-  const x = await task(scott, true);
-  const [one, two] = [plantRunKey({ userId: scott, taskId: x.id }), plantRunKey({ userId: steve, taskId: x.id })];
+  const { priya, lewis, task, b } = await company(t);
+  const x = await task(priya, true);
+  const [one, two] = [plantRunKey({ userId: priya, taskId: x.id }), plantRunKey({ userId: lewis, taskId: x.id })];
   assert.equal(b.step(x.sid).ok, false);
   two();
-  assert.equal(b.step(x.sid).browser, `p${scott}`);
+  assert.equal(b.step(x.sid).browser, `p${priya}`);
   one();
 });
 
 test('what somebody’s own login shows stays out of work others read', async (t) => {
-  const { db, scott, task, b } = await company(t);
-  const x = await task(scott, true);
-  const end = plantRunKey({ userId: scott, taskId: x.id });
-  assert.equal(b.step(x.sid).browser, `p${scott}`);
-  T.setPrivate(db, x.id, false, scott);
+  const { db, priya, task, b } = await company(t);
+  const x = await task(priya, true);
+  const end = plantRunKey({ userId: priya, taskId: x.id });
+  assert.equal(b.step(x.sid).browser, `p${priya}`);
+  T.setPrivate(db, x.id, false, priya);
   const r = b.step(x.sid);
   assert.equal(r.ok, false, 'shared while he is on the page');
   assert.equal(r.pass, undefined);
@@ -106,38 +106,38 @@ test('what somebody’s own login shows stays out of work others read', async (t
 });
 
 test('a company login is used where there is one, by the people an owner chose', async (t) => {
-  const { db, scott, steve, task, b } = await company(t);
-  const x = await task(scott, true);
-  const end = plantRunKey({ userId: scott, taskId: x.id });
+  const { db, priya, lewis, task, b } = await company(t);
+  const x = await task(priya, true);
+  const end = plantRunKey({ userId: priya, taskId: x.id });
   companySignedIn(db, 'https://supplier.com/');
   assert.equal(b.step(x.sid, 'https://supplier.com/x').browser, 'main');
   assert.equal(b.step(x.sid).browser, 'main', 'a click stays on that page');
   assert.equal(b.signsIn(x.sid, 'https://supplier.com/').browser, 'main');
-  assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, `p${scott}`);
-  setCompanyPeople(db, [steve]);
-  assert.equal(b.step(x.sid).browser, `p${scott}`, 'taken away while he is on it');
-  assert.equal(b.step(x.sid, 'https://supplier.com/x').browser, `p${scott}`);
+  assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, `p${priya}`);
+  setCompanyPeople(db, [lewis]);
+  assert.equal(b.step(x.sid).browser, `p${priya}`, 'taken away while he is on it');
+  assert.equal(b.step(x.sid, 'https://supplier.com/x').browser, `p${priya}`);
   setCompanyPeople(db, null);
   for (const u of ['https://supplier.com.evil.test/', 'https://notsupplier.com/', 'https://supplier.com@evil.test/', 'javascript:supplier.com', 'supplier.com', ''])
-    assert.equal(b.step(x.sid, u).browser, `p${scott}`, u);
+    assert.equal(b.step(x.sid, u).browser, `p${priya}`, u);
   setMeta(db, 'company_browser_people', '{broken');
   assert.deepEqual(companyPeople(db), [], 'a list that can’t be read lets nobody in');
   end();
 });
 
 test('a new person never gets what was left by somebody with the same number', async (t) => {
-  const { db, steve, scott, task, b } = await company(t);
-  signedInTo(db, `p${steve}`, 'https://shop.example.com/');
-  setCompanyPeople(db, [scott, steve]);
+  const { db, lewis, priya, task, b } = await company(t);
+  signedInTo(db, `p${lewis}`, 'https://shop.example.com/');
+  setCompanyPeople(db, [priya, lewis]);
   const did = [];
   const make = async (k) => did.push(`make ${k}`);
-  await b.ready(`p${steve}`, make, null);
-  const k = b.leaves(steve);
-  assert.deepEqual(companyPeople(db), [scott]);
+  await b.ready(`p${lewis}`, make, null);
+  const k = b.leaves(lewis);
+  assert.deepEqual(companyPeople(db), [priya]);
   assert.deepEqual(sitesOf(db, k), []);
   await b.gone(k, async () => { throw new Error('busy'); }).catch(() => {});
-  const x = await task(steve, true);
-  const end = plantRunKey({ userId: steve, taskId: x.id });
+  const x = await task(lewis, true);
+  const end = plantRunKey({ userId: lewis, taskId: x.id });
   assert.equal(b.step(x.sid).ok, false, 'not opened while the old one is still there');
   await assert.rejects(b.ready(k, make, null), /somebody else/);
   await b.ready(k, make, async (y) => did.push(`wipe ${y}`));
@@ -157,13 +157,13 @@ test('a browser is made once, the first time it is needed', async (t) => {
 });
 
 test('a sign-in is asked for only where the work could use it, and never falls to the company’s browser', async (t) => {
-  const { db, scott, task, b } = await company(t);
-  const x = await task(scott, true);
+  const { db, priya, task, b } = await company(t);
+  const x = await task(priya, true);
   assert.equal(b.signsIn(x.sid, 'https://other.com/').ok, false, 'nobody’s run is going');
   assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, undefined);
-  const end = plantRunKey({ userId: scott, taskId: x.id });
-  assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, `p${scott}`);
-  T.setPrivate(db, x.id, false, scott);
+  const end = plantRunKey({ userId: priya, taskId: x.id });
+  assert.equal(b.signsIn(x.sid, 'https://other.com/').browser, `p${priya}`);
+  T.setPrivate(db, x.id, false, priya);
   assert.match(b.signsIn(x.sid, 'https://other.com/').why, /Other people can read/);
   signedInTo(db, 'main', 'https://supplier.com/');
   assert.equal(b.signsIn(x.sid, 'https://supplier.com/').browser, 'main');
@@ -187,12 +187,12 @@ test('an owner’s run is known by name, and gets nothing it didn’t have', asy
 });
 
 test('somebody who leaves while it is switched off is still wiped before their number is used again', async (t) => {
-  const { db, steve } = await company(t); // it has been on here
-  assert.equal(personLeaves(db, steve), `p${steve}`);
+  const { db, lewis } = await company(t); // it has been on here
+  assert.equal(personLeaves(db, lewis), `p${lewis}`);
   const again = createPersonBrowsers({ db, sendKey: 'send' });
-  assert.deepEqual(again.waitingToGo(), [`p${steve}`]);
+  assert.deepEqual(again.waitingToGo(), [`p${lewis}`]);
   const did = [];
-  await again.ready(`p${steve}`, async () => did.push('make'), async () => did.push('wipe'));
+  await again.ready(`p${lewis}`, async () => did.push('make'), async () => did.push('wipe'));
   assert.deepEqual(did, ['wipe', 'make']);
   const never = setup();
   t.after(() => never.tasks.stop());
@@ -200,64 +200,64 @@ test('somebody who leaves while it is switched off is still wiped before their n
 });
 
 test('with workspaces off, one person’s words never open another’s browser', async (t) => {
-  const { scott, task, b } = await company(t, { workspaces: false });
-  const x = await task(scott, false);
-  const end = plantRunKey({ userId: scott, taskId: x.id });
+  const { priya, task, b } = await company(t, { workspaces: false });
+  const x = await task(priya, false);
+  const end = plantRunKey({ userId: priya, taskId: x.id });
   for (const r of [b.step(x.sid, 'https://shop.example/'), b.signsIn(x.sid, 'https://shop.example/')]) {
     assert.equal(r.ok, false);
     assert.match(r.why, /needs workspace access switched on/);
     assert.equal(r.pass, undefined);
   }
-  assert.equal(b.mayAsk(x.sid, `p${scott}-abc`), false);
+  assert.equal(b.mayAsk(x.sid, `p${priya}-abc`), false);
   assert.deepEqual(b.usable(x.sid), []);
   end();
 });
 
 test('the sites a piece of work may use: the person’s own only where nobody else reads it, the company’s only if theirs to use', async (t) => {
-  const { db, scott, steve, task } = await company(t);
-  const b = createPersonBrowsers({ db, sendKey: 'send', mayCompany: (id) => id === steve });
-  const [mine, shared] = [await task(scott, true), await task(steve, false)];
-  const ends = [plantRunKey({ userId: scott, taskId: mine.id }), plantRunKey({ userId: steve, taskId: shared.id })];
-  assert.deepEqual(b.usable(mine.sid), [`p${scott}`]);
+  const { db, priya, lewis, task } = await company(t);
+  const b = createPersonBrowsers({ db, sendKey: 'send', mayCompany: (id) => id === lewis });
+  const [mine, shared] = [await task(priya, true), await task(lewis, false)];
+  const ends = [plantRunKey({ userId: priya, taskId: mine.id }), plantRunKey({ userId: lewis, taskId: shared.id })];
+  assert.deepEqual(b.usable(mine.sid), [`p${priya}`]);
   assert.deepEqual(b.usable(shared.sid), [], 'a reader lacks access to the company login');
   assert.deepEqual(b.usable('nobody'), []);
   // A company site, for somebody it isn't open to, is opened in their own browser instead.
   companySignedIn(db, 'https://portal.example/');
-  assert.equal(b.step(mine.sid, 'https://portal.example/').browser, `p${scott}`);
+  assert.equal(b.step(mine.sid, 'https://portal.example/').browser, `p${priya}`);
   assert.equal(b.step(shared.sid, 'https://portal.example/').ok, false);
   ends.forEach((e) => e());
 });
 
 
 test('company logins require the existing workspace grant and every reader to be allowed', async (t) => {
-  const { db, a, add, scott, steve, task } = await company(t);
+  const { db, a, add, priya, lewis, task } = await company(t);
   const ann = await add('ann');
   const other = db.prepare('SELECT id, name FROM brands WHERE id != ? LIMIT 1').get(a.id);
-  T.setPeople(db, other.id, [steve, ann], 1);
+  T.setPeople(db, other.id, [lewis, ann], 1);
   const agent = mainAgent(db);
   sawConnections(db, agent.id, ['web-browser']);
   setConnection(db, agent.id, 'web-browser', { used_by: 'teams', teams: [a.id] }, 1);
-  const allowed = new Set([1, scott, steve, ann]);
+  const allowed = new Set([1, priya, lewis, ann]);
   const b = createPersonBrowsers({ db, sendKey: 'send', mayCompany: (uid) => allowed.has(uid),
     mayCompanyHere: (session) => mayUse(db, agent, session, 'web-browser').ok });
   const url = 'https://portal.example/';
   companySignedIn(db, url);
-  const good = await task(steve, false);
-  const wrongPlace = await task(steve, false, other.name);
+  const good = await task(lewis, false);
+  const wrongPlace = await task(lewis, false, other.name);
   for (const [x, ok] of [[good, true], [wrongPlace, false]]) {
-    const end = plantRunKey({ userId: steve, taskId: x.id });
+    const end = plantRunKey({ userId: lewis, taskId: x.id });
     try {
       assert.equal(b.step(x.sid, url).browser === 'main', ok);
       assert.equal(b.signsIn(x.sid, url).browser === 'main', ok);
       assert.equal(b.usable(x.sid).includes('main'), ok);
       assert.equal(b.mayAsk(x.sid, 'held-company'), ok);
       if (ok) {
-        allowed.delete(scott);
+        allowed.delete(priya);
         assert.equal(b.step(x.sid).ok, false, 'removing a reader also blocks an existing page');
         assert.equal(b.signsIn(x.sid, url).ok, false);
         assert.equal(b.usable(x.sid).includes('main'), false);
         assert.equal(b.mayAsk(x.sid, 'held-company'), false);
-        allowed.add(scott);
+        allowed.add(priya);
       }
     } finally { end(); }
   }
