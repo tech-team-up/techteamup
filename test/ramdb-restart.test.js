@@ -12,6 +12,7 @@ import Database from 'better-sqlite3';
 import { openDb } from '../src/db.js';
 import { prepareRamDb } from '../src/ramdb.js';
 import { createWalSync } from '../src/walsync.js';
+import { powerCut } from './powercut.js';
 
 const app = new URL('./fixtures/walsync-restart.js', import.meta.url).pathname;
 const LIMIT = 300_000;
@@ -43,14 +44,7 @@ const SUM = 'SELECT COUNT(*) n, SUM(id) ids, hex(MAX(v)) v FROM r';
 let cuts = 0;
 function afterPowerCut(t, sql = SUM) {
   const copy = path.join(t.dir, `cut-${cuts++}.db`);
-  // One moment: copied again if either file was written meanwhile.
-  const at = () => [t.durable, `${t.durable}-wal`].map((f) => fs.statSync(f, { bigint: true, throwIfNoEntry: false })).map((x) => x && `${x.ino} ${x.size} ${x.mtimeNs}`).join();
-  for (let was = null; was !== at(); ) {
-    was = at();
-    fs.rmSync(`${copy}-wal`, { force: true });
-    if (fs.existsSync(`${t.durable}-wal`)) fs.copyFileSync(`${t.durable}-wal`, `${copy}-wal`);
-    fs.copyFileSync(t.durable, copy);
-  }
+  powerCut(t.durable, copy);
   const d = new Database(copy);
   try {
     assert.equal(d.pragma('integrity_check', { simple: true }), 'ok');
@@ -316,6 +310,29 @@ test('a program that closes the copy on disk just as the live WAL starts again c
   } finally {
     await sync.stop();
     db.close();
+    t.done();
+  }
+});
+
+// In one run of these tests in eight a copier that had saved everything never ended: process.exit waited for a
+// thread of Node's that was waiting for it. It held its lock, and the next copier waited for that for good.
+test('a copier told to stop ends at once, without waiting for threads of its own', { timeout: LIMIT }, async () => {
+  const t = dirs();
+  try {
+    for (const inMemory of [true, false]) {
+      const dbPath = inMemory ? t.dbPath : path.join(t.dir, 'on-disk.db');
+      const durable = inMemory ? prepareRamDb({ dbPath, ramDir: t.ram, log: {} }).durable : null;
+      const db = openDb(dbPath, { checkpoints: !inMemory });
+      db.exec('CREATE TABLE r (id INTEGER PRIMARY KEY, v BLOB)');
+      const sync = createWalSync({ db, durable, log: {} });
+      await sync.stats();
+      const w = sync.worker();
+      const end = new Promise((r) => w.once('exit', (code, signal) => r(signal)));
+      await sync.stop();
+      assert.equal(await end, 'SIGKILL', 'it ended through process.exit, which can wait for ever');
+      db.close();
+    }
+  } finally {
     t.done();
   }
 });

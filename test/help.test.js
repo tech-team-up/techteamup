@@ -170,6 +170,34 @@ test('a voice note is typed up first, then written up; the recording is dropped'
   assert.match(help.one(r2.id).error, /aren't typed up on this install/);
 });
 
+test('trying again waits for a note still being typed up, and goes without one only when it can never be', async () => {
+  const note = (id, transcript_status, transcript = null) => ({ id, source: 'upload', task_id: null, uploaded_by: null, transcript_status, transcript });
+  const rows = new Map();
+  const files = { row: (id) => rows.get(id) || null, discard: (id) => rows.delete(id) };
+  const { help, db } = rig({ reply: (s, u) => JSON.stringify({ title: 'A report', did: u, happened: u }), files });
+  const failed = async (id, status) => {
+    rows.set(id, note(id, status));
+    const r = help.submit({ message: 'Typed part', voice: id });
+    db.prepare("UPDATE help_reports SET status = 'failed' WHERE id = ?").run(r.id);
+    return help.one(r.id);
+  };
+  const lost = await failed('f1', 'failed');
+  await until(() => /couldn't be typed up/.test(help.one(lost.id).error || ''));
+  assert.deepEqual([help.one(lost.id).note_lost, help.one(lost.id).typed], [true, true]);
+  help.retry(lost.id, null);
+  await until(() => help.one(lost.id).status === 'posted');
+  assert.equal(db.prepare('SELECT words FROM help_reports WHERE id = ?').get(lost.id).words, 'Typed part');
+  // Still being typed up: trying again keeps waiting for it.
+  db.prepare("INSERT INTO help_reports (kind, words, voice_file, status, created_at) VALUES ('problem', 'Typed part', 'f2', 'failed', ?)").run(Date.now());
+  const { id } = db.prepare("SELECT id FROM help_reports WHERE voice_file = 'f2'").get();
+  rows.set('f2', note('f2', 'pending'));
+  assert.equal(help.one(id).note_lost, undefined);
+  help.retry(id, null);
+  rows.set('f2', note('f2', 'done', 'Spoken part'));
+  await until(() => help.one(id).status === 'posted');
+  assert.equal(db.prepare('SELECT words FROM help_reports WHERE id = ?').get(id).words, 'Spoken part\n\nTyped part');
+});
+
 test('reports mid-way when the app stopped carry on at start', async () => {
   const { help, db } = rig({ reply: WRITTEN });
   db.prepare("INSERT INTO help_reports (kind, words, status, created_at) VALUES ('problem', 'Lists flicker on reload', 'writing', ?)").run(Date.now());

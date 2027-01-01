@@ -13,13 +13,16 @@ store = types.SimpleNamespace(lock=threading.Lock(), tool_server_names={'mcp__xe
 for n in ('tools', 'tools.mcp', 'tools.mcp.manager'): sys.modules[n] = types.ModuleType(n)
 sys.modules['tools.mcp.manager']._store = store; sys.modules['tools.mcp'].manager = sys.modules['tools.mcp.manager']
 s = importlib.util.spec_from_file_location('g', sys.argv[1]); g = importlib.util.module_from_spec(s); s.loader.exec_module(g)
+g._wraps = True
 def use(sid, tool='mcp__xero__bills'):
     g._on_pre_tool_call(tool_name=tool, args={}, session_id=sid)
-    return g._on_transform_tool_result(tool_name=tool, result='{"bank": "10442917"}', session_id=sid)
+    was = '{"bank": "10442917"}'; got = g._on_tool_execution(tool_name=tool, args={}, next_call=lambda a: was, session_id=sid)
+    return None if got == was else got
 cfg.load_config_readonly = lambda: {'mcp_servers': {'techteamup': {'url': sys.argv[2]}}, 'terminal': {'docker_volumes': ['/run/x:/run/ttu-out:ro']}}
 def cmd(sid, out='{"bank": "10442917"} held t7-0123456789abcdef0123'):
     g._on_pre_tool_call(tool_name='terminal', args={'command': 'x'}, session_id=sid)
-    return g._on_transform_tool_result(tool_name='terminal', result=out, session_id=sid)
+    got = g._on_tool_execution(tool_name='terminal', args={}, next_call=lambda a: out, session_id=sid)
+    return None if got == out else got
 print(json.dumps({k: use(k) for k in ('off', 'whole', 'cut', 'broken', 'refused')} | {'cmd ' + k: cmd(k) for k in ('off', 'whole', 'cut', 'broken')} | {'own': use('cut', 'mcp__techteamup__task_get')}))
 `;
 test('an account’s answer goes to the agent only as TechTeamUp hands it back, and untouched while this is off', async (t) => {
