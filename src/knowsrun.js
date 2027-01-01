@@ -431,8 +431,8 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       if (!r.words.trim() && !r.bare.trim()) throw say(r.health ? K.HEALTH_LEFT : 'Nothing in that can be shared here.');
       const words = r.words.trim() ? r.words : r.bare;
       const cut = words !== a.title;
-      const out = await make({ ...a, ...(cut ? { title: words.split('\n')[0].slice(0, 120), brief: words, request: words } : {}), ...(r.words.trim() ? {} : { isPrivate: true }) });
-      K.setAbout(db, getTask(db, out.ref).id, r.asked);
+      const out = await make({ ...a, ...(cut ? { title: words.split('\n')[0].slice(0, 120), brief: words, request: words } : {}), ...(r.words.trim() ? {} : { isPrivate: true }), about: r.asked });
+      if (!db.prepare('SELECT 1 FROM info_about WHERE task_id = ?').get(getTask(db, out.ref)?.id ?? 0)) K.setAbout(db, getTask(db, out.ref).id, r.asked);
       return out;
     };
   }
@@ -478,6 +478,10 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       if (o.team == null) o = { ...o, ...(await placeFor(uid, whole, o)) };
       // One that couldn't be typed up can't be checked, so nobody but its writer gets it.
       if (notes.some((f) => f.unheard)) o = { ...o, own: true };
+      // Who reads it there and whether it starts private, as it was decided on. Changed by the time it is sent, it isn't shared.
+      const there = () => { const w = startsIn(db, uid).find((x) => x.brand_id === Number(o.team)); return w ? `${w.new_tasks} ${K.readersIn(db, w.brand_id)}` : ''; };
+      const then = there();
+      if (o.own == null) o = { ...o, own: /^private/.test(then) };
       for (const id of o.files || []) await api.readFile(id, { own: !!o.own, by: uid });
       if (o.files?.length) o = { ...o, files: o.files.filter((id) => !K.sickFile(db, id)) };
       if (!whole.trim()) {
@@ -485,12 +489,12 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
         const id = o.id || crypto.randomUUID();
         handed.set(id, wordsIn(o.files));
         if (!o.own) filing.set(id, (o.files || []).flatMap((x) => K.fileAsks(db, x)));
-        return ask.start(text, { ...o, id });
+        return ask.start(text, { ...o, id, own: !!o.own || there() !== then });
       }
       const r = await api.incoming({ text: whole, userId: uid, readers: K.readersIn(db, o.team), own: !!o.own });
       if (r.health && !r.bare.trim() && !r.words.trim()) throw say(K.HEALTH_LEFT);
       const id = o.id || crypto.randomUUID();
-      const own = !!o.own || !r.words.trim();
+      const own = !!o.own || !r.words.trim() || there() !== then;
       const words = r.words.trim() ? r.words : r.bare;
       // Who sees the task follows from what it is about, so there is nothing to choose.
       if (words === whole) notes.filter((f) => !f.unheard).forEach((f) => K.setFile(db, f.id, []));

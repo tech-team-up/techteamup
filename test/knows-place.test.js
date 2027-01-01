@@ -155,3 +155,19 @@ test('a private request being filed stays out of work other owners read', async 
   assert.equal(T.runWrites(c.db, 1, at, shared), false); assert.equal(T.runWrites(c.db, 1, at, mine), true); assert.equal(T.runWrites(c.db, 1, { team: c.work, own: false }, shared), true);
   c.db.prepare("UPDATE meta SET value = '0' WHERE key = 'knows_on'").run(); assert.equal(typeof T.runWrites(c.db, 1, at, shared), 'boolean');
 });
+
+test('a colleague who may not read it is neither given it nor told of it, and a private request makes no project', async (t) => {
+  const c = await company(t); const name = T.team(c.db, c.work).name; K.addKind(c.db, { name: 'Supplier bills' }); saveWorkspaceRule(c.db, c.work, { default_worker: `user:${c.sam}` });
+  const row = (ref) => c.db.prepare('SELECT * FROM tasks WHERE ref = ?').get(ref); const mk = async (o) => row((await c.tasks.create({ brand: name, title: 'Pay Corvane', brief: 'b', start: false, owner: '1', ...o })).ref);
+  const shut = await mk({ about: [{ kind: 'Supplier bills', details: [] }] }); assert.match(shut.worker || 'agent:1', /^agent:/); assert.equal(T.personSees(c.db, c.sam, shut.id), false);
+  assert.equal((await mk({ about: [] })).worker, `user:${c.sam}`);
+  const has = (n) => !!c.db.prepare('SELECT 1 FROM projects WHERE name = ?').get(n);
+  c.db.prepare("INSERT INTO asks (id, text, files, started, status, user_id, team_id, own) VALUES ('q1', 'x', '[]', 1, 'running', 1, ?, 1), ('q2', 'x', '[]', 1, 'running', 1, ?, 0)").run(c.work, c.work);
+  await mk({ ask: 'q1', isPrivate: true, project: 'Dismissing Ellis' }); await mk({ ask: 'q1', isPrivate: true, tags: ['Dismissing Ellis'] }); assert.equal(has('Dismissing Ellis'), false);
+  await mk({ ask: 'q2', isPrivate: false, project: 'Spring range' }); assert.equal(has('Spring range'), true);
+});
+test('a workspace opened while the words are being sorted isn’t trusted either', async (t) => {
+  const c = await company(t); T.saveTeam(c.db, c.work, { entry: 'closed' }, 1); let open = () => T.saveTeam(c.db, c.work, { entry: 'open' }, 1); const theo = await addPerson(c.db, { email: 'theo@example.test', name: 'Theo', role: 'member', password: PW }); assert.ok(theo);
+  startKnows({ db: c.db, tasks: c.tasks, ask: c.ask, adapter: c.adapter, log: quiet, complete: async () => { open(); return JSON.stringify({ facts: [], asks: [], clean: 'Order boxes', bare: 'Order boxes' }); } });
+  await c.ask.begin('Order boxes', { userId: c.sam }); assert.equal(last(c).own, true); open = () => {}; await c.ask.begin('Order boxes', { userId: c.sam }); assert.equal(last(c).own, false);
+});
