@@ -98,6 +98,21 @@ async function rig(t, more = {}) {
 }
 const yes = (r) => ({ answer: 'yes', hash: r.hash });
 
+test('approval reads and answers are limited separately for each signed-in person', async (t) => {
+  const x = await rig(t);
+  const r = await x.ask();
+  const me = await x.login('owner@example.test');
+  const other = await x.login('priya@example.test');
+  const path = `/approve/${r.id}`;
+  for (let i = 0; i < 120; i++) assert.equal((await me.get(path)).status, 200);
+  assert.equal((await me.get(path)).status, 429);
+  assert.notEqual((await other.get(path)).status, 429);
+  for (let i = 0; i < 30; i++) assert.equal((await me.form(path, {})).status, 400);
+  assert.equal((await me.form(path, yes(r))).status, 429);
+  assert.notEqual((await other.form(path, {})).status, 429);
+  assert.equal(x.did.length, 0);
+});
+
 test('the whole way: ask, check, second step, one tap, done once, and who it was', async (t) => {
   const x = await rig(t);
   const r = await x.ask();

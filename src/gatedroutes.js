@@ -2,6 +2,7 @@
 // sign-in step, and an owner's settings. Who is asking comes from the login cookie and nothing else:
 // the assistant's keys open none of these (auth.js middleware), and there is no tool that answers one.
 import express from 'express';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import qrcode from 'qrcode-generator';
 import { ALWAYS_ASK, KINDS, inPounds, toPence } from './gated.js';
 import { appClock, localeDate, localeNumber } from './clock.js';
@@ -206,12 +207,22 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
     const mine = gate.everyWaiting().filter((r) => !gate.whyNot(req.user, r.id));
     show(res, 'Waiting for your yes', `<div class="widepage set-form"><section class="set-card"><h1 class="headline">Waiting for your yes</h1>${mine.length ? mine.map(rowOf).join('') : '<p>Nothing is waiting for you.</p>'}</section></div>`);
   });
-  app.get('/approve/:id', (req, res) => {
+  const approvalLimit = (limit) => rateLimit({
+    windowMs: 60_000,
+    limit,
+    keyGenerator: (req) => req.user?.id ? `person ${req.user.id}` : ipKeyGenerator(req.ip),
+    message: 'Too many approval requests. Wait a minute.',
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  });
+  const approvalReads = approvalLimit(120);
+  const approvalAnswers = approvalLimit(30);
+  app.get('/approve/:id', approvalReads, (req, res) => {
     const f = find(req);
     if (!f) return no(res);
     return page(req, res, f);
   });
-  app.post('/approve/:id', form, async (req, res) => {
+  app.post('/approve/:id', approvalAnswers, form, async (req, res) => {
     const f = find(req);
     if (!f) return no(res);
     if (!sameSite(req)) return no(res, 403);
