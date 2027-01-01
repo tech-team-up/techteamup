@@ -3780,3 +3780,7 @@ a.mi-said:focus-visible::after { outline: 2px solid var(--primary-ink); outline-
 #saved { margin-top: 14px; }
 #saved summary { display: flex; align-items: center; gap: 8px; }
 #saved .own-off { margin-top: 12px; }
+
+/* In place of a page kept for somebody else (public/mine.js) */
+.kept-off { visibility: visible; position: fixed; inset: 40% 0 auto; margin: 0 auto; padding: 0 20px; max-width: 420px; text-align: center; color: var(--ink); }
+.kept-off button { display: block; margin: 14px auto 0; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; font: inherit; }

@@ -388,7 +388,7 @@ export function createAuth({ db, log = console, delayMs = 1000, now = () => Date
     }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !sameOrigin(req) && !shareLaunch(req)) return res.status(403).json({ error: 'Forbidden' });
     // Who is signed in: id, email, name, admin or member.
-    req.user = { id: s.user_id, email: s.email, name: s.name || '', role: s.role || 'admin' };
+    req.user = { id: s.user_id, email: s.email, name: s.name || '', role: s.role || 'admin', signedAt: s.created_at };
     next();
   }
 

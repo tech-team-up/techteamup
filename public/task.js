@@ -1,6 +1,7 @@
 import { liveStream } from './live.js';
 import { argsFromPreview, callOutcome, describeCall, groupKey, toolName } from './describe.js';
 import { initComposer } from './compose.js';
+import { mineKey } from './mine.js';
 import { initCall } from './call.js';
 import { sendId, timed, timedFresh } from './net.js';
 import { morph } from './morph.js';
@@ -145,7 +146,7 @@ export function initTask(root) {
   // shows; it never goes into the conversation (the session gets every answer together once the
   // set is finished). The box is part of the panel the page patches live, so it is set up when it
   // first appears and keeps what is typed while the questions move on.
-  const qDraftFor = `qdraft-for:${ref}`;
+  const qDraftFor = mineKey(`qdraft-for:${ref}`);
   const qStore = (v) => {
     try {
       if (v) localStorage.setItem(qDraftFor, v);
@@ -196,6 +197,7 @@ export function initTask(root) {
     f.classList.add('sending');
     btn.disabled = true;
     qWarn(f, '');
+    qc.hold({ text, files: attached });
     try {
       const r = await fetch(f.action, {
         method: 'POST',
@@ -203,9 +205,9 @@ export function initTask(root) {
         body: JSON.stringify({ text, files: attached.map((a) => a.id), q, qs, receipt: f.__receipt }),
       });
       const d = await r.json().catch(() => ({}));
-      if (r.status === 409) {
+      if (r.status === 409 && !d.otherPerson) {
         // That question was answered elsewhere: the words stay in the box for the one now showing.
-        qc.restore(text, attached);
+        qc.unhold();
         f.__for = null;
         qStore(null);
         qWarn(f, d.error || 'That question was already answered. Nothing was sent.');
@@ -217,9 +219,10 @@ export function initTask(root) {
       f.__said = null;
       f.__sent = true;
       qStore(null);
+      qc.hold(null);
       root.__acted();
     } catch (ex) {
-      qc.restore(text, attached);
+      qc.unhold();
       qWarn(f, `Not sent.${ex.message ? ` ${ex.message}` : ''} Try again.`);
     } finally {
       f.classList.remove('sending');
@@ -570,6 +573,7 @@ export function initTask(root) {
       }, 30_000);
       if (r.status >= 500) throw Object.assign(new Error('the app is restarting'), { again: true });
       const d = await r.json().catch(() => ({}));
+      if (d.otherPerson) throw new Error(d.error); // still kept, for when its sender is back
       if (r.ok || r.status === 409) sentNow(li.dataset.receipt);
       if (r.status === 409) {
         // That question was answered elsewhere: say so on the bubble, put the words back in the

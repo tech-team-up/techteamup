@@ -251,6 +251,9 @@
   function takeShare() {
     var S = P.ShellShare;
     if (!S || taking || window.top !== window || FIRST.test(location.pathname)) return;
+    // Kept as this person's. On a page drawn for somebody else, which is hidden (mine.js), it waits for the next one.
+    if (root.style.visibility === 'hidden') return;
+    var me = root.dataset.me || '';
     taking = true;
     S.pending({ newest: true }).then(function (r) {
       if (!r || !r.id || (location.pathname === '/share' && !(r.at > pageAt))) return null;
@@ -263,7 +266,7 @@
         })).then(function (files) {
           // A file's own name given as the share's title is not words to send.
           var title = files.some(function (f) { return f.name === String(r.title || '').trim(); }) ? '' : r.title;
-          var rec = { id: T.newId(), at: Date.now(), text: T.words(title, r.text, ''), files: files };
+          var rec = { id: T.newId(), me: me, at: Date.now(), text: T.words(title, r.text, ''), files: files };
           return T.put(rec).then(function () { return S.done({ id: r.id }); }).then(function () { open('/share?k=' + encodeURIComponent(rec.id)); });
         });
       });

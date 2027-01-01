@@ -106,6 +106,7 @@ test('Send while the note is still being saved waits for it, and both parts go',
     const up = await hold();
     await mic.click(); // stopped: saving now
     const r = await up.next();
+    assert.ok(r.request().headers()['x-for-person'], 'the note says whose it is, so it never goes under anyone else');
     const before = reports().length;
     await send();
     assert.equal(await line.textContent(), 'Saving the voice note…');
