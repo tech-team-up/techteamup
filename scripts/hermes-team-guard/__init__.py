@@ -147,6 +147,9 @@ def _may(session_id: str, name: str) -> Optional[str]:
 def _browser_step(session_id: str, server: str, args: Any) -> dict[str, Any]:
     """What to do with one step in the browser: refuse it, or send it on with TechTeamUp's pass where it gave one."""
     said = _ask({"session": _root(session_id), "name": server, "browser": True, "url": args.get("url") if isinstance(args, dict) and isinstance(args.get("url"), str) else None})
+    who = _root(session_id)  # takes the lock itself
+    with _lock:
+        _cuts[who] = said.get("cut") is True
     if said.get("ok") is not True:
         return {"action": "block", "message": str(said.get("why") or NO_ANSWER)}
     which = str(said.get("browser") or "main")
@@ -572,16 +575,39 @@ CUT_WAIT = 150  # seconds: the first answer of a new layout is read by the AI on
 NOT_CUT = "TechTeamUp couldn't work out what everyone reading this work may have of that, so nothing was passed on. Say it is one for an owner, or try again shortly."
 
 
-def _held(name: str, result: str, session_id: str, args: Any = None) -> Optional[str]:
+NO_PICTURE = ("A picture of a page can't have parts left out, and not everyone who reads this work may have all that is on it, so it "
+              "wasn't passed on. Read the page as text instead (browser_snapshot), or offer to do this part in a private task.")
+# A picture or file an answer carries: Hermes keeps it on disk and names it in the text.
+_KEPT_FILE = re.compile(r"MEDIA:([^\s\"\\]+)")
+
+
+def _has_picture(result: Any, text: str) -> bool:
+    return not isinstance(result, str) or "MEDIA:" in text
+
+
+def _bin(text: str) -> None:
+    """A picture that isn't passed on doesn't stay in the agent's own cache either. Nothing outside that cache is touched:
+    a page could write any path it likes."""
+    home = os.path.realpath(os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes"))
+    for path in _KEPT_FILE.findall(text):
+        real = os.path.realpath(path)
+        if os.path.relpath(real, home).split(os.sep)[0] in ("cache", "image_cache", "audio_cache") and os.path.isfile(real):
+            os.unlink(real)
+
+
+def _held(name: str, result: str, session_id: str, args: Any = None, page: bool = False, picture: bool = False) -> Optional[str]:
     """What this conversation may have of a connected system's answer; None when it may have it as it is."""
     url, key = _address()
     req = urllib.request.Request(url[: -len("may")] + "cut", data=json.dumps({"session": _root(session_id), "tool": name, "text": result,
-                                             "args": args if isinstance(args, dict) else {}}).encode(),
+                                             "args": args if isinstance(args, dict) else {}, **({"page": True} if page else {})}).encode(),
                                  method="POST", headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
     with urllib.request.urlopen(req, timeout=CUT_WAIT) as r:
         said = json.loads(r.read(4_000_000))
     if said.get("ok") is not True:
         raise RuntimeError("no clear answer")
+    # Whole can also mean no words had to go, which says nothing of a picture. all: everyone reading may have everything.
+    if picture:
+        return None if said.get("whole") is True and said.get("all") is True else json.dumps({"error": NO_PICTURE})
     return None if said.get("whole") is True else str(said["text"])
 
 
@@ -592,12 +618,19 @@ def _cut(tool_name: str, result: Any, session_id: str, args: Any = None) -> Opti
         return None
     if not _cuts.get(_root(session_id)):
         return None
-    if _server_of(name) in ("web-browser", "web-held"):  # pages: whether this work may use it at all is asked before
-        return None
+    page = _server_of(name) in (BROWSER_SERVER, BROWSER_HELD)
+    text = result if isinstance(result, str) else str(result.get("text_summary") or "") if isinstance(result, dict) and result.get("_multimodal") else json.dumps(result, default=str)
+    picture = page and _has_picture(result, text)
     try:
-        return _held(name, result if isinstance(result, str) else json.dumps(result, default=str), session_id, args)
+        said = _held(name, text, session_id, args, page, picture)
     except Exception:
-        return json.dumps({"error": NOT_CUT})
+        said = json.dumps({"error": NOT_CUT})
+    if picture and said is not None:
+        try:
+            _bin(text)
+        except OSError as e:
+            log.warning("A picture that was not passed on could not be removed: %s", e)
+    return said
 
 
 def _answer(ctx, request: Any) -> Any:

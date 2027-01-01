@@ -242,3 +242,81 @@ test('the Hermes team guard: a conversation opens with stored facts, from the pl
     assert.ok(Date.now() - began < 12_000);
   }
 });
+
+// Who gets what is on: every page goes to TechTeamUp before the agent sees it.
+const PAGES = `
+import sys, types, json, importlib.util, os, tempfile
+url, home = sys.argv[2], tempfile.mkdtemp()
+os.environ['HERMES_HOME'] = home
+cfg = types.ModuleType('hermes_cli.config'); cfg.load_config_readonly = lambda: {'mcp_servers': {'techteamup': {'url': url}}}; cfg.get_env_value = lambda k: 'key'
+sys.modules['hermes_cli'] = types.ModuleType('hermes_cli'); sys.modules['hermes_cli.config'] = cfg
+import threading; store = types.SimpleNamespace(lock=threading.Lock(), tool_server_names={'mcp__web_browser__browser_snapshot': 'web-browser', 'mcp__web_held__held': 'web-held'})
+for n in ('tools', 'tools.mcp', 'tools.mcp.manager'): sys.modules[n] = types.ModuleType(n)
+sys.modules['tools.mcp.manager']._store = store; sys.modules['tools.mcp'].manager = sys.modules['tools.mcp.manager']
+s = importlib.util.spec_from_file_location('g', sys.argv[1]); g = importlib.util.module_from_spec(s); s.loader.exec_module(g)
+def step(result, tool='mcp__web_browser__browser_snapshot', sid='w'):
+    g._browsers.clear(); g._browser.update(who='', at=0.0)
+    g._on_pre_tool_call(tool_name=tool, args={}, session_id=sid)
+    return g._on_transform_tool_result(tool_name=tool, result=result, session_id=sid, args={})
+def kept(where, name='shot.png'):
+    os.makedirs(where, exist_ok=True); f = os.path.join(where, name); open(f, 'w').write('x'); return f
+inside, outside, above = kept(home + '/cache/images'), kept(tempfile.mkdtemp()), kept(home, 'state.db')
+pic = lambda f: {'_multimodal': True, 'content': [{'type': 'text', 'text': 'MEDIA:' + f}, {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}}], 'text_summary': json.dumps({'result': 'MEDIA:' + f})}
+out = {'words': step('Balance 18,400'), 'held': step('a form', 'mcp__web_held__held'), 'picture': step(pic(inside)), 'named only': step(json.dumps({'result': 'MEDIA:' + outside + ' MEDIA:' + above + ' MEDIA:' + home + '/cache/../state.db'})), 'odd': step({'a': 1})}
+out['gone'] = not os.path.exists(inside); out['left'] = os.path.exists(outside) and os.path.exists(above)
+print(json.dumps(out))
+`;
+test('the Hermes team guard: with who gets what on, no page or picture reaches the agent but as TechTeamUp passes it', async (t) => {
+  const sent = [];
+  let may = { ok: true, cut: true };
+  let cut = () => ({ ok: true, text: 'only this' });
+  const s = await new Promise((r) => {
+    const x = http.createServer((req, res) => {
+      let b = '';
+      req.on('data', (d) => (b += d)).on('end', () => {
+        if (req.url === '/api/agent/may') return res.end(JSON.stringify(may));
+        sent.push(JSON.parse(b));
+        const a = cut();
+        if (a === 500) res.statusCode = 500;
+        res.end(typeof a === 'string' ? a : JSON.stringify(a));
+      });
+    }).listen(0, '127.0.0.1', () => r(x));
+  });
+  t.after(() => s.close());
+  const go = () => new Promise((resolve) => {
+    const p = spawn('python3', ['-c', PAGES, GUARD, `http://127.0.0.1:${s.address().port}/mcp`], { env: { PATH: process.env.PATH, TECHTEAMUP_MCP_TOKEN: 'key', PYTHONDONTWRITEBYTECODE: '1' } });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => (out += d));
+    p.on('close', () => { try { resolve(JSON.parse(out)); } catch { resolve(out); } });
+  });
+  const NO = /can't have parts left out/;
+  let r = await go();
+  assert.equal(r.words, 'only this');
+  assert.equal(r.held, 'only this');
+  assert.match(r.picture, NO);
+  assert.match(r['named only'], NO);
+  assert.match(r.odd, NO);
+  assert.ok(r.gone && r.left, 'the picture goes from the cache, and nothing else can be made to');
+  assert.ok(sent.length === 5 && sent.every((b) => b.page === true && b.session === 'w'));
+  assert.equal(sent[0].text, 'Balance 18,400');
+  assert.ok(!JSON.stringify(sent).includes('base64'), 'the picture itself is not sent');
+  // No words had to go: true of every picture, so it isn't enough for one.
+  cut = () => ({ ok: true, whole: true });
+  r = await go();
+  assert.deepEqual([r.words, r.held], [null, null]);
+  assert.match(r.picture, NO);
+  cut = () => ({ ok: true, whole: true, all: true });
+  r = await go();
+  assert.deepEqual([r.words, r.picture, r['named only'], r.gone], [null, null, null, false]);
+  for (const odd of [500, '', 'not json', {}, { ok: false, whole: true, all: true }, { ok: 'yes', whole: true, all: true }, { ok: true }]) {
+    cut = () => odd;
+    r = await go();
+    for (const k of ['words', 'held', 'picture']) assert.match(String(r[k]), /nothing was passed on|can't have parts left out/, `${k} after ${JSON.stringify(odd)}`);
+  }
+  // Switched off: as before, and nothing is asked.
+  may = { ok: true };
+  sent.length = 0;
+  r = await go();
+  assert.deepEqual([r.words, r.held, r.picture, sent.length], [null, null, null, 0]);
+});
