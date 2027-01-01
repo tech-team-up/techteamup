@@ -406,6 +406,7 @@ async function withGate(t, more = {}) {
   let free = [];
   let filled = [];
   let noForget = false;
+  let noWord = false;
   let old = false; // a gate from before it could hold somebody to one site
   const signs = []; // what the browser answers when it is told to sign itself in
   const gate = await listen(http.createServer((q, s) => {
@@ -423,14 +424,14 @@ async function withGate(t, more = {}) {
       if (q.url === '/sign-in') return say(200, signs.shift() || { state: 'person', why: "1Password isn't connected.", filled: [] });
       if (q.url === '/never') return say(200, { never: /hsbc/.test(body.url), ...(old ? {} : { guests: true }) });
       if (q.url === '/connected-sites') return say(200, { sites: body.sites.map((s) => s.split('.').slice(-2).join('.')) });
-      if (q.url === '/forget-site') return noForget ? say(502, { error: 'The browser isn’t answering.' }) : say(200, { signed_out: 2 });
+      if (q.url === '/forget-site') return noForget ? say(502, { error: 'The browser isn’t answering.' }) : say(200, noWord ? {} : { signed_out: 2 });
       if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK', ...(old ? {} : { guest: !!body.guest }), filled: filled.splice(0) } : { person_driving: false, kept: !!body.keep, filled: filled.splice(0) });
       return say(200, { site_answered: 303 });
     });
   }));
   t.after(() => { gate.closeAllConnections(); gate.close(); });
   const x = await rig(t, { browserGate: { url: at(gate), key: 'SEND-KEY' }, ...more });
-  return { ...x, asked, fills: (f) => (filled = f), signs: (...s) => signs.push(...s), failForget: (yes) => (noForget = yes), oldGate: (yes) => (old = yes) };
+  return { ...x, asked, fills: (f) => (filled = f), signs: (...s) => signs.push(...s), failForget: (yes) => (noForget = yes), vagueForget: (yes) => (noWord = yes), oldGate: (yes) => (old = yes) };
 }
 test('what the browser tried to send: asked, shown in full, sent once', async (t) => {
   const x = await withGate(t);
@@ -876,7 +877,7 @@ test('any website is connected without anybody pressing anything, where a login 
   assert.equal((await connect({ system: 'trello' })).status, 'connected');
   assert.equal(x.asked.filter((a) => a[1] === '/sign-in').at(-1)[2].url, 'https://trello.com/login');
   assert.equal((await connect({ system: 'Trello', do: 'disconnect' })).status, 'disconnected');
-  assert.deepEqual(x.asked.filter((a) => a[1] === '/forget-site').map((a) => a[2]), [{ site: 'trello.com' }]);
+  assert.deepEqual(x.asked.filter((a) => a[1] === '/forget-site').map((a) => a[2]), [{ site: 'trello.com', also: [] }]);
   assert.ok(!(await x.mcp('connections', {})).connections.some((c) => c.system === 'Trello'));
 });
 test('sites that share a sign-in are disconnected together, and it says which', async (t) => {
@@ -886,10 +887,22 @@ test('sites that share a sign-in are disconnected together, and it says which', 
     x.signs(IN);
     assert.equal((await connect({ system, url })).status, 'connected');
   }
+  // Named before it is pressed.
+  const page = await (await (await x.login('owner@example.test')).get('/admin/connections')).text();
+  assert.match(page, /signed out of Outlook and Teams, which share a sign-in\./);
+  assert.match(page, /signed out of Trello\./);
+  // An answer that isn't a plain yes takes nothing off the list, and the next press still takes both.
+  x.vagueForget(true);
+  assert.match(JSON.stringify(await connect({ system: 'Outlook', do: 'disconnect' })), /may still be signed in/);
+  assert.equal(x.db.prepare('SELECT count(*) n FROM connected_sites').get().n, 3);
+  x.vagueForget(false);
+  // Somebody's own, in a browser of their own, is left alone.
+  x.db.prepare("INSERT INTO connected_sites (browser, site, name, url, at) VALUES ('p9', 'microsoft.com', 'Own Teams', 'https://teams.microsoft.com/', 1)").run();
   const r = await connect({ system: 'Outlook', do: 'disconnect' });
+  assert.deepEqual(x.asked.filter((a) => a[1] === '/forget-site').at(-1)[2], { site: 'office.com', also: ['microsoft.com'] });
   assert.equal(r.status, 'disconnected');
   assert.match(r.next, /Outlook and Teams, which share a sign-in/);
-  assert.deepEqual(x.db.prepare('SELECT name FROM connected_sites').all().map((c) => c.name), ['Trello']);
+  assert.deepEqual(x.db.prepare('SELECT name FROM connected_sites').all().map((c) => c.name).sort(), ['Own Teams', 'Trello']);
   assert.deepEqual(x.asked.filter((a) => a[1] === '/connected-sites').at(-1)[2], { sites: ['trello.com'] });
   assert.deepEqual(record(x, 'site disconnected').map((l) => l.site).sort(), ['microsoft.com', 'office.com']);
 });

@@ -34,6 +34,9 @@ export function siteAddress(url) {
   return u;
 }
 
+// Microsoft's own sites: Outlook, Teams, SharePoint and the rest open with one sign-in, so one can't be left in alone.
+const TOGETHER = [new Set(['microsoft.com', 'microsoftonline.com', 'office.com', 'office365.com', 'office.net', 'cloud.microsoft', 'live.com', 'outlook.com', 'sharepoint.com', 'onedrive.com'])];
+
 export function createSites({ db, call, now = Date.now }) {
   setupSites(db);
   const on = (browser = null) => db.prepare('SELECT * FROM connected_sites WHERE ? IS NULL OR browser = ? ORDER BY name COLLATE NOCASE').all(browser, browser);
@@ -57,14 +60,16 @@ export function createSites({ db, call, now = Date.now }) {
     if (person && by != null) db.prepare('UPDATE connected_sites SET by_user = ? WHERE browser = ? AND site = ?').run(by, browser, site);
     return { ...db.prepare('SELECT * FROM connected_sites WHERE browser = ? AND site = ?').get(browser, site), fresh: !before.includes(site) };
   }
+  // In the same browser only: a colleague's own Outlook has nothing to do with the company's.
+  const sharing = (r) => on(r.browser).filter((x) => x.id !== r.id && TOGETHER.some((t) => t.has(r.site) && t.has(x.site)));
   async function remove(id) {
     const r = db.prepare('SELECT * FROM connected_sites WHERE id = ?').get(Number(id));
     if (!r) throw bad('That isn’t connected.', 404);
     // Off the list only once the browser has signed out: if it can't, the site still shows and can be tried again.
-    // `also`: others the same sign-in opened (Teams with Outlook), signed out with it. Only a plain yes counts.
-    const said = await call(r.browser)('POST', '/forget-site', { site: r.site }, 90_000);
+    // Others the same sign-in opens (Teams with Outlook) go with it. Only a plain yes counts.
+    const gone = [r, ...sharing(r)];
+    const said = await call(r.browser)('POST', '/forget-site', { site: r.site, also: gone.slice(1).map((g) => g.site) }, 90_000);
     if (!Number.isInteger(said.signed_out)) throw bad('It may still be signed in. Press Disconnect again in a minute.');
-    const gone = on(r.browser).filter((x) => x.id === r.id || said.also?.includes(x.site));
     for (const g of gone) db.prepare('DELETE FROM connected_sites WHERE id = ?').run(g.id);
     // The gate has taken them off its own list with the sign-in, so a miss here loses nothing.
     await tell(r.browser).catch(() => {});
@@ -84,5 +89,5 @@ export function createSites({ db, call, now = Date.now }) {
   const never = (browser, url) => call(browser)('POST', '/never', { url }).then((r) => !!r.never, () => false);
   // Whether its gate can let somebody in to one site and no other. Asked before they are: an older one can't.
   const takesGuests = (browser, url) => call(browser)('POST', '/never', { url }).then((r) => r.guests === true && !r.never, () => false);
-  return { on, add, remove, find, never, takesGuests, signIn, signsItself, setSignsItself, staffSignIn, setStaffSignIn, tell };
+  return { on, sharing, add, remove, find, never, takesGuests, signIn, signsItself, setSignsItself, staffSignIn, setStaffSignIn, tell };
 }
