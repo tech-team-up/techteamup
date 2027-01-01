@@ -530,9 +530,9 @@ function sayWhy(form, why) {
 // Opened again later, a form starts without the last reason.
 document.addEventListener('toggle', (e) => e.target.matches?.('.rep-edit[open]') && unsaid(e.target), true);
 
-// Why a tap on an answer or an approval didn't go. An open task keeps it by its buttons until something is
-// answered (__refused, task.js). A card in the list is drawn again at once, so there it is said in the lines
-// at the foot of the screen, which no redraw touches, until the next press.
+// Why an answer to one of the earlier questions of a set didn't go (every other answer and Approve: answer.js). An
+// open task keeps it by its buttons until something is answered (__refused, task.js). From a list it is said in the
+// lines at the foot of the screen, until the next press.
 let unsayWhy = null;
 const notSent = (root, why) => (root?.__refused ? root.__refused(why) : (unsayWhy = say({ text: why, ms: 10_000 }, { bad: true })));
 document.addEventListener('submit', () => (unsayWhy?.(), (unsayWhy = null)), true);
@@ -827,9 +827,10 @@ let liveBusy = false;
 let arrival = null;
 const ARRIVAL_MS = 1800;
 // The list keeps still under somebody reading it (steady.js) and is drawn whole when they aren't: as the page is
-// opened or come back to, after something they did to the list themselves, and when nothing has been touched for
-// IDLE_MS, longer than anyone reads one card without moving.
-const IDLE_MS = 120_000;
+// opened or come back to, after something they did to the list themselves, and when nobody can be reading it: another
+// window is in use and nothing here was touched for AWAY_MS, or nothing at all for IDLE_MS.
+const AWAY_MS = 60_000;
+const IDLE_MS = 10 * 60_000;
 const FREE_MS = 1000;
 let touchedAt = Date.now(); // the last touch, key, scroll or move of the mouse
 let scrolledAt = 0;
@@ -847,7 +848,11 @@ async function stillHand() {
   for (let i = 0; i < 30 && (fingerDown || Date.now() - scrolledAt < 150); i++) await new Promise((ok) => setTimeout(ok, 100));
 }
 const drawWhole = (holder = document.querySelector('[data-live-list]')) => holder?.__behind && holder.__html && (steady(holder, holder.__html, { free: true }), tickProgress());
-setInterval(() => Date.now() - touchedAt > IDLE_MS && drawWhole(), 15_000);
+setInterval(() => {
+  if (Date.now() - touchedAt < (document.hasFocus() ? IDLE_MS : AWAY_MS)) return;
+  drawWhole();
+  touchedAt = Date.now(); // and then not again until as long has gone by
+}, 15_000);
 async function refreshLive() {
   const holder = document.querySelector('[data-live-list]');
   if (liveBusy || document.hidden) return;

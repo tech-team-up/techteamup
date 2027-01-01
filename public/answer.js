@@ -6,6 +6,11 @@ import { back, leave } from './steady.js';
 import { say, sayNow } from './manage.js';
 import { sendId, timed } from './net.js';
 
+// Once what was just changed is on the screen (or soon, where no frame comes: a page put in the background).
+const drawn = () => new Promise((ok) => {
+  requestAnimationFrame(() => setTimeout(ok, 0));
+  setTimeout(ok, 100);
+});
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 // Long enough for an app that is restarting for an update to be back.
 const KEEP_TRYING_MS = 20_000;
@@ -37,6 +42,53 @@ addEventListener('click', (e) => {
   e.preventDefault();
   e.stopImmediatePropagation();
 }, true);
+
+// A tap on its way is noted on this device until the server has answered it. Closed before that (the line still said
+// "Still sending"), it may never have gone, and the card would just be up again as if nobody had answered.
+const GOING = 'answers:going';
+const ME = document.documentElement.dataset.me || '';
+const going = () => {
+  try {
+    return (JSON.parse(localStorage.getItem(GOING)) || []).filter((g) => Date.now() - g.at < 86_400_000);
+  } catch {
+    return [];
+  }
+};
+const note = (id, g = null) => {
+  try {
+    const l = [...going().filter((x) => x.id !== id), ...(g ? [{ id, me: ME, at: Date.now(), ...g }] : [])];
+    if (l.length) localStorage.setItem(GOING, JSON.stringify(l));
+    else localStorage.removeItem(GOING);
+  } catch {
+    // no storage here: the card is still up, which is the truth
+  }
+};
+const which = (form) => [form.elements.card?.value, form.elements.qs?.value, form.elements.q?.value].join('|');
+// On the card itself, above its buttons, until that card changes (data-for, morph.js) or is answered.
+function unsent(form, words) {
+  const p = document.createElement('p');
+  p.className = 'warn';
+  p.dataset.own = '';
+  p.dataset.for = form.elements.card?.value || '';
+  p.setAttribute('role', 'alert');
+  p.textContent = words;
+  form.before(p);
+  const b = p.getBoundingClientRect();
+  const place = form.closest('[data-task-root], .t-chat-card, .card');
+  if (!b.height || b.top < 0 || b.bottom > innerHeight) say({ text: words, name: nameOf(place), ref: form.dataset.ref, ms: 10_000 }, { bad: true });
+}
+// On the next page: one whose card is still up never went, and says so there. Given a few seconds first, as a send
+// can outlive its page (keepalive) and land just after this one was drawn.
+setTimeout(() => {
+  for (const g of going().filter((x) => x.me === ME)) {
+    const forms = [...document.querySelectorAll('form.answer')].filter((f) => f.dataset.ref === g.ref);
+    const form = forms.find((f) => which(f) === g.card && !f.classList.contains('acting'));
+    if (form) unsent(form, `Not sent. The app closed before “${g.label}” went. Tap it again.`);
+    // Still going from this page, or its card isn't on this one: looked at again on the next.
+    else if (forms.some((f) => f.classList.contains('acting')) || !document.querySelector(`[data-panel="needs_you"], [data-task-root][data-ref="${CSS.escape(g.ref)}"]`)) continue;
+    note(g.id);
+  }
+}, 3000);
 
 const nameOf = (place) => place?.querySelector('.card-title, .task-head h1, h1')?.textContent.trim() || '';
 
@@ -71,6 +123,7 @@ export async function give(form, { label, line: text, waits, body, root, after }
   if (form.__tapped !== tapped) Object.assign(form, { __tapped: tapped, __receipt: sendId() });
   form.parentElement.querySelectorAll(':scope > .warn[data-own]').forEach((w) => w.remove());
   let page = null;
+  let line = null;
   const again = () => {
     form.classList.remove('acting');
     form.__tapped = null;
@@ -78,7 +131,14 @@ export async function give(form, { label, line: text, waits, body, root, after }
     page?.undo();
     if (card) back(card);
   };
-  const line = sayNow({ text, name, ref, undo: waits }, {
+  // The card goes first, in the very next frame, and is on its way to the server. Its line comes in the frame after:
+  // making room for that is what takes a page of hundreds of tasks the time.
+  const landed = card && leave(card);
+  if (root) page = chosen(form, label, waits);
+  note(form.__receipt, { ref, label, card: which(form) });
+  const sending = put(form.action, body(form.__receipt), () => line?.words(`${text}. Still sending`));
+  await drawn();
+  line = sayNow({ text, name, ref, undo: waits }, {
     undone: again,
     over: () => {
       if (!card?.hasAttribute('data-away') || !card.__told) return;
@@ -86,10 +146,10 @@ export async function give(form, { label, line: text, waits, body, root, after }
       after();
     },
   });
-  if (root) page = chosen(form, label, waits);
-  else if (card) leave(card, line.el);
+  landed?.(line.el);
 
-  const r = await put(form.action, body(form.__receipt), () => line.words(`${text}. Still sending`));
+  const r = await sending;
+  note(form.__receipt); // answered, or given up on and said so below
   const d = r ? await r.json().catch(() => ({})) : {};
   if (r?.ok) {
     page?.told();
@@ -109,14 +169,6 @@ export async function give(form, { label, line: text, waits, body, root, after }
   form.__tapped = same;
   const why = r ? d.error || 'Something went wrong' : navigator.onLine ? 'The app didn’t answer' : 'No connection';
   const words = `Not sent. ${why.replace(/[.\s]+$/, '')}, so “${label}” didn’t go. Tap it again.`;
-  const p = document.createElement('p');
-  p.className = 'warn';
-  p.dataset.own = '';
-  p.dataset.for = form.elements.card?.value || ''; // gone with that card (morph.js)
-  p.setAttribute('role', 'alert');
-  p.textContent = words;
-  form.before(p);
-  const b = p.getBoundingClientRect();
-  if (!b.height || b.top < 0 || b.bottom > innerHeight) say({ text: words, name, ref, ms: 10_000 }, { bad: true });
+  unsent(form, words);
   after();
 }
