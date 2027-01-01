@@ -266,7 +266,7 @@ test('a review of the app’s own opens nobody’s accounts, and what follows it
 
 test('a task handed to a new lead by somebody else’s work doesn’t start as the lead’s', async (t) => {
   const s = await two(t, 'member');
-  const made = await s.tasks.create({ brand: s.db.prepare('SELECT name FROM brands ORDER BY sort, id LIMIT 1').get().name, title: 'His', brief: 'Open the mailbox.', owner: '1', worker: '1' });
+  const made = await s.tasks.create({ brand: s.db.prepare('SELECT name FROM brands ORDER BY sort, id LIMIT 1').get().name, title: 'His', brief: 'Open the mailbox.', owner: '1', worker: 'user:1' });
   const id = getTask(s.db, made.ref).id;
   s.tasks.update(made.ref, { owner: String(s.priya), worker: 'agent:1', from: 1 });
   const run = () => s.db.prepare('SELECT for_user FROM task_runs WHERE task_id = ?').get(id);
