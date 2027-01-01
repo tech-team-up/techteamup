@@ -141,7 +141,7 @@ export function createConnectCards({ db, systems, owners, signers = () => [], no
         const t = getTaskById(db, c.taskId);
         return { ...forAgent(c, all), ...(t && sees(t) ? { task: t.ref } : {}) }; // which work, only where this run may read it
       }),
-      anything_else: 'For a system not listed: if its website is enough, browser_sign_in has a person sign your browser in to it. If it gives out a key, find the steps in its own current guide and pass them to key_request (steps), so they are shown where to get it. Never send anybody to settings to look for it themselves.',
+      anything_else: 'For a system not listed: if its website is enough, browser_sign_in has a person sign your browser in to it. If it gives out a key, see keys_list first: it may be saved already, and it says how your own commands use it. If not, find the steps in its own current guide and pass them to key_request (steps), so they are shown where to get it. Never send anybody to settings to look for it themselves.',
     };
   }
 

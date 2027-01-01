@@ -1,8 +1,8 @@
-"""A task's files for an agent whose commands run in a box with no network.
+"""A task's files for an agent whose commands run in a box that can't reach TechTeamUp.
 
 The box can't reach TechTeamUp, so the agent's own program carries the bytes: in with task_file_open, out with
 task_file_hand_over. TechTeamUp answers for the task this conversation works on and no other (server.js
-/api/agent/files), so nothing here rests on what the model asks for. The box keeps no network and no keys.
+/api/agent/files), so nothing here rests on what the model asks for. The box is given no way to TechTeamUp and no key to it.
 """
 
 from __future__ import annotations
@@ -146,7 +146,7 @@ def register(ctx) -> None:
     s = {"type": "string"}
     ctx.register_tool("task_files", "task_files", _tool("task_files", "The files people attached to this task, and those you handed over.", {}, []), files)
     ctx.register_tool("task_file_open", "task_files", _tool(
-        "task_file_open", "Put a file attached to this task (PDF, Word, Excel, CSV, text...) into your command box so you can read it. Use this, not the file's web link: the box has no internet. Then open it with python: openpyxl and pandas (Excel, CSV), python-docx (Word), pypdf and pdfplumber (PDF).",
+        "task_file_open", "Put a file attached to this task (PDF, Word, Excel, CSV, text...) into your command box so you can read it. Use this, not the file's web link, which needs a sign-in the box hasn't got. Then open it with python: openpyxl and pandas (Excel, CSV), python-docx (Word), pypdf and pdfplumber (PDF).",
         {"file": {**s, "description": "Its id, link or name"}}, ["file"]), open_file)
     ctx.register_tool("task_file_hand_over", "task_files", _tool(
         "task_file_hand_over", "Give the person a file you made in your command box: it goes on this task. Nothing in the box is kept otherwise.",
