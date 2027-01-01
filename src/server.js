@@ -374,7 +374,10 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   const gateOwner = (u) => isAdmin(u) && (!teamsOn(db) || companyOwner(db, u.id));
   const signIns = createSignInAsks({ db });
   const peopleGate = [].concat(browserGate || []).find((g) => g.people);
-  const personBrowsers = peopleGate ? createPersonBrowsers({ db, sendKey: peopleGate.key, mayCompany: (id) => companyWho().includes(id) }) : null;
+  const personBrowsers = peopleGate ? createPersonBrowsers({
+    db, sendKey: peopleGate.key, mayCompany: (id) => companyWho().includes(id),
+    mayCompanyHere: (session) => mayUse(db, mainAgent(db), session, 'web-browser').ok,
+  }) : null;
   nameRuns(personBrowsers ? () => teamsOn(db) : false);
   // Somebody has left: their own browser goes, with every site they signed in to and their vault's token.
   const browserGoes = (id) => {
@@ -486,7 +489,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       // With a browser each: the sites of the person this work is for, and the company's.
       const each = personBrowsers && agent === 'main';
       if (hasGate && browsers.has(agent) && (each || (on ? hasBrowserHere(agent, on, uid) : mayBrowse(agent, uid)))) {
-        const from = !each ? [agent] : on ? personBrowsers.usable(on.session_id) : companyWho().includes(uid) ? [agent] : [];
+        const from = !each ? [agent] : on ? personBrowsers.usable(on.session_id) : [];
         said.connections.unshift(...from.flatMap((k) => sites.on(k).map((r) => ({ system: r.name, site: r.site, open_at: r.url, status: 'connected', how: 'signed in, in your browser', can_use: peopleOf(k) }))));
         said.anything_else = 'Any other website, app or platform: connect it yourself with connection_request (its name and the address it signs in at). It doesn’t have to be listed here.';
       }
@@ -1158,8 +1161,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       return res.json({ ok: r.ok, ...(r.work ? { run: issueLessonKey(db, r.work, agent.id) } : {}) });
     }
     if (b.name == null) return res.json({ ok: true });
-    // A browser for each person: whose this step is for, and the pass its gate opens that one on. No owner switches it on
-    // for a workspace first: it opens the person's own sign-ins, or the company's for those an owner lets use them.
+    // An individual browser opens only for private work. Company logins still require the workspace's browser
+    // permission, as well as permission for everyone who can read what this turn produces.
     if (b.browser === true && ['web-browser', 'web-held'].includes(b.name) && personBrowsers && isMainAgent(agent)) {
       const s = personBrowsers.step(b.session, typeof b.url === 'string' ? b.url : null);
       if (!s.ok) return res.json(s);

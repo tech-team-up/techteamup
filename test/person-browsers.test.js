@@ -6,6 +6,8 @@ import { companyPeople, createPersonBrowsers, personOfHeld, personOfKey, setComp
 import { setMeta } from '../src/db.js';
 import { bindRunKey, endRunKeyOf, issueLessonKey, nameRuns, noteRun, personOfRun, personOfWork, plantRunKey, runKey, scopeOfRun } from '../src/runscope.js';
 import * as T from '../src/teams.js';
+import { mayUse, sawConnections, setConnection } from '../src/teamuse.js';
+import { mainAgent } from '../src/people.js';
 import { setupSites } from '../src/sites.js';
 import { setup } from './helpers.js';
 
@@ -29,14 +31,14 @@ async function company(t, { workspaces = true } = {}) {
     T.switchOn(db, 1);
     T.setPeople(db, a.id, [scott, steve], 1);
   }
-  const task = async (lead, mine) => {
-    const { ref } = await tasks.create({ brand: a.name, title: 'Work', brief: 'b', start: false, owner: String(lead) });
+  const task = async (lead, mine, brand = a.name) => {
+    const { ref } = await tasks.create({ brand, title: 'Work', brief: 'b', start: false, owner: String(lead) });
     const { id } = db.prepare('SELECT id FROM tasks WHERE ref = ?').get(ref);
     db.prepare('UPDATE tasks SET session_id = ? WHERE id = ?').run(`s-${id}`, id);
     if (mine) T.setPrivate(db, id, true, lead);
     return { id, sid: `s-${id}` };
   };
-  return { db, scott, steve, task, b: createPersonBrowsers({ db, sendKey: 'send' }) };
+  return { db, a, add, scott, steve, task, b: createPersonBrowsers({ db, sendKey: 'send' }) };
 }
 
 test('work opens the browser of whoever asked for it, on a pass the gate checks', async (t) => {
@@ -217,11 +219,46 @@ test('the sites a piece of work may use: the person’s own only where nobody el
   const [mine, shared] = [await task(scott, true), await task(steve, false)];
   const ends = [plantRunKey({ userId: scott, taskId: mine.id }), plantRunKey({ userId: steve, taskId: shared.id })];
   assert.deepEqual(b.usable(mine.sid), [`p${scott}`]);
-  assert.deepEqual(b.usable(shared.sid), ['main']);
+  assert.deepEqual(b.usable(shared.sid), [], 'a reader lacks access to the company login');
   assert.deepEqual(b.usable('nobody'), []);
   // A company site, for somebody it isn't open to, is opened in their own browser instead.
   companySignedIn(db, 'https://portal.example/');
   assert.equal(b.step(mine.sid, 'https://portal.example/').browser, `p${scott}`);
-  assert.equal(b.step(shared.sid, 'https://portal.example/').browser, 'main');
+  assert.equal(b.step(shared.sid, 'https://portal.example/').ok, false);
   ends.forEach((e) => e());
+});
+
+
+test('company logins require the existing workspace grant and every reader to be allowed', async (t) => {
+  const { db, a, add, scott, steve, task } = await company(t);
+  const ann = await add('ann');
+  const other = db.prepare('SELECT id, name FROM brands WHERE id != ? LIMIT 1').get(a.id);
+  T.setPeople(db, other.id, [steve, ann], 1);
+  const agent = mainAgent(db);
+  sawConnections(db, agent.id, ['web-browser']);
+  setConnection(db, agent.id, 'web-browser', { used_by: 'teams', teams: [a.id] }, 1);
+  const allowed = new Set([1, scott, steve, ann]);
+  const b = createPersonBrowsers({ db, sendKey: 'send', mayCompany: (uid) => allowed.has(uid),
+    mayCompanyHere: (session) => mayUse(db, agent, session, 'web-browser').ok });
+  const url = 'https://portal.example/';
+  companySignedIn(db, url);
+  const good = await task(steve, false);
+  const wrongPlace = await task(steve, false, other.name);
+  for (const [x, ok] of [[good, true], [wrongPlace, false]]) {
+    const end = plantRunKey({ userId: steve, taskId: x.id });
+    try {
+      assert.equal(b.step(x.sid, url).browser === 'main', ok);
+      assert.equal(b.signsIn(x.sid, url).browser === 'main', ok);
+      assert.equal(b.usable(x.sid).includes('main'), ok);
+      assert.equal(b.mayAsk(x.sid, 'held-company'), ok);
+      if (ok) {
+        allowed.delete(scott);
+        assert.equal(b.step(x.sid).ok, false, 'removing a reader also blocks an existing page');
+        assert.equal(b.signsIn(x.sid, url).ok, false);
+        assert.equal(b.usable(x.sid).includes('main'), false);
+        assert.equal(b.mayAsk(x.sid, 'held-company'), false);
+        allowed.add(scott);
+      }
+    } finally { end(); }
+  }
 });

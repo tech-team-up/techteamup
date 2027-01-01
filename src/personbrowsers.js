@@ -101,12 +101,17 @@ export const browserGone = (db, k) => setMeta(db, GOING, JSON.stringify(going(db
 
 // mayCompany(personId): whether this person may use the company's browser. What somebody's own logins show stays out of
 // work others read until pages are trimmed for every reader (/api/agent/cut).
-export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => companyPeople(db)?.includes(id) ?? true, now = Date.now }) {
+export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => companyPeople(db)?.includes(id) ?? true, mayCompanyHere = () => true, now = Date.now }) {
   setMeta(db, USED, '1');
   const made = new Map(); // browser -> it being made, or made: asked for once
   const at = new Map(); // conversation -> the browser its last page was opened in
   const no = (why) => ({ ok: false, why });
   const whoseWork = (work) => (work && teamsOn(db) ? personOfWork(work, now()) : null);
+  // A company login is workspace-scoped, person-scoped, and only used where every reader may see it.
+  const canUseCompany = (sessionId, work, who) => {
+    const at = work.taskId ?? work.place;
+    return mayCompany(who) && mayCompanyHere(sessionId) && (at == null || readers(db, who, at).every(mayCompany));
+  };
   return {
     // Whose browser a sign-in asked for on this work is: the company's where that is the one in use, else the person's own.
     signsIn(sessionId, url) {
@@ -114,7 +119,7 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
       const who = whoseWork(work);
       if (who == null) return no(teamsOn(db) ? NOT_KNOWN : NO_TEAMS);
       const host = siteOf(url);
-      if (host && companySites(db).some((s) => within(host, s)) && mayCompany(who)) return { ok: true, browser: COMPANY, person: who };
+      if (host && companySites(db).some((s) => within(host, s)) && canUseCompany(sessionId, work, who)) return { ok: true, browser: COMPANY, person: who };
       return othersRead(db, work, who) ? no(SHARED) : { ok: true, browser: keyOfPerson(who), person: who };
     },
     // Whether this work may ask for that to go: only what waits in the browser of the person it is for, or the company's.
@@ -122,13 +127,13 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
     usable(sessionId) {
       const work = workAt(db, sessionId);
       const who = whoseWork(work);
-      return who == null ? [] : [...(othersRead(db, work, who) ? [] : [keyOfPerson(who)]), ...(mayCompany(who) ? [COMPANY] : [])];
+      return who == null ? [] : [...(othersRead(db, work, who) ? [] : [keyOfPerson(who)]), ...(canUseCompany(sessionId, work, who) ? [COMPANY] : [])];
     },
     mayAsk(sessionId, id) {
       const work = workAt(db, sessionId);
       const who = whoseWork(work);
       const theirs = personOfHeld(id);
-      return who != null && (theirs == null ? mayCompany(who) : theirs === who);
+      return who != null && (theirs == null ? canUseCompany(sessionId, work, who) : theirs === who && !othersRead(db, work, who));
     },
     // Made by itself the first time it is needed. make(key) is the server's own command.
     async ready(browser, make, drop = null) {
@@ -160,8 +165,8 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
       let browser = was && was.who === who ? was.browser : own;
       if (url != null) {
         const host = siteOf(url);
-        browser = host && companySites(db).some((s) => within(host, s)) && mayCompany(who) ? COMPANY : own;
-      } else if (browser === COMPANY && !mayCompany(who)) browser = own;
+        browser = host && companySites(db).some((s) => within(host, s)) && canUseCompany(sessionId, work, who) ? COMPANY : own;
+      } else if (browser === COMPANY && !canUseCompany(sessionId, work, who)) browser = own;
       if (browser === own && othersRead(db, work, who)) return no(SHARED);
       if (at.size > 2000) at.delete(at.keys().next().value);
       at.delete(sessionId);
