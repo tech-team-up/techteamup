@@ -126,6 +126,7 @@ export function createHermesAgent({ env = process.env, fetchImpl, log, labelComp
     placeOf: c.placeOf,
     session: c.session,
     complete: c.complete,
+    plain: c.plain,
     jobs: c.jobs,
     pauseJob: c.pauseJob,
     resumeJob: c.resumeJob,

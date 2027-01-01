@@ -78,6 +78,11 @@ export const CAPABILITIES = Object.freeze({
     gives: 'Steps are worded in plain words ("Read the pricing page") by a one-off model call.',
     without: "Steps keep the app's own wording, worked out from each call (e.g. 'Ran the outreach script').",
   },
+  plain: {
+    methods: ['plain'],
+    gives: 'Who gets what: the agent’s AI account sorts information with no tools, files or memory attached.',
+    without: 'Who gets what can’t be switched on.',
+  },
   jobs: {
     methods: ['jobs'],
     gives: "Routines: the agent's scheduled jobs, listed and tied to processes and projects.",

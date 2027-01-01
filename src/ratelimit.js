@@ -26,6 +26,7 @@ export const isRateLimited = (...texts) => texts.some((t) => RATE_LIMIT.test(Str
 export function runFailure(r, status = r?.status) {
   if (status === 'completed') return '';
   const why = r?.error || r?.last_error || [r?.turn_exit_reason, r?.output].filter(Boolean).join(': ');
+  if (/content_policy_blocked|safeguards flagged/i.test(String(why))) return 'the AI’s own safety check stopped it. Try putting it another way.';
   return String(why || '').replace(/\s+/g, ' ').trim().slice(0, 500);
 }
 

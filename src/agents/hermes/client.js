@@ -486,6 +486,13 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
         }
       }
     },
+    // One answer with nothing attached: no tools, files, memory or conversation (scripts/hermes-team-guard, /answer).
+    // images: data: addresses. The agent's own AI account answers. Needs the add-on, and says so when it isn't there.
+    async plain(system, user, { images = [] } = {}) {
+      const d = await call('POST', '/plugins/ttu-team-guard/answer', { system, user, images }, {}, 180_000).catch((e) => { throw e.status === 404 ? Object.assign(new Error('The agent’s TechTeamUp add-on is missing or out of date.'), { status: 409, noAddon: true }) : e; });
+      if (typeof d?.text !== 'string' || !d.text.trim()) throw new Error(`no answer: ${String(d?.error || 'empty').slice(0, 200)}`);
+      return d;
+    },
     async session(id) {
       const d = await call('GET', `/api/sessions/${encodeURIComponent(id)}`);
       return d.session || d;

@@ -3703,6 +3703,12 @@ a.mi-said:focus-visible::after { outline: 2px solid var(--primary-ink); outline-
   .cx-row { grid-template-columns: 40px minmax(0, 1fr) auto; } .cx-row > .cx-ic { align-self: start; } .cx-what { display: contents; } .cx-row > .cx-what p, .cx-row > .cx-who { grid-column: 2 / -1; } .cx-row > .set-msg { grid-column: 2 / -1; order: 9; } .cx-acts { grid-column: 3; grid-row: 1; } .cx-row > .cx-ic, .cx-what h3 { grid-row: 1; } .cx-acts .btn { min-width: 0; }
 }
 
+.kn-told { position: fixed; z-index: 90; left: 0; right: 0; top: 0; display: grid; }
+/* It takes its own room: the page starts below it. */
+:root.has-told .app { padding-top: var(--told, 0px); }
+:root.has-told { scroll-padding-top: var(--told, 0px); }
+.kn-told > div { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: max(10px, env(safe-area-inset-top)) 20px 10px; border-bottom: 1px solid var(--amber-line); background: var(--amber-bg); color: var(--amber-ink); }
+.kn-told p { margin: 0; line-height: 1.45; } .kn-told a { color: inherit; font-weight: 600; } .kn-told .btn { flex: none; min-height: 44px; min-width: 64px; }
 /* The install's own logo (src/branding.js brandLogo) in place of TechTeamUp's: --lh the most it is tall there, --lr its
    width for each px of height, --logo-bg what it stands on where it can't be made out on the page. */
 .own-logo { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 100%; }

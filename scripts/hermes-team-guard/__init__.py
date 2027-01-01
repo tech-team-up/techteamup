@@ -82,6 +82,7 @@ REVIEW_OVER = "The turn this looked back on is over, so nothing was done. Don't 
 _since_save: dict[str, set] = {}
 _lesson_keys: dict[str, str] = {}
 _parents: dict[str, str] = {}
+_cuts: dict[str, bool] = {}
 _lock = threading.Lock()
 
 
@@ -126,13 +127,16 @@ def _address() -> tuple[str, str]:
 
 def _may(session_id: str, name: str) -> Optional[str]:
     """None when TechTeamUp says yes; otherwise what to tell the agent."""
+    who = _root(session_id)
     try:
         url, key = _address()
         req = urllib.request.Request(
-            url, data=json.dumps({"session": _root(session_id), "name": name}).encode(), method="POST",
+            url, data=json.dumps({"session": who, "name": name}).encode(), method="POST",
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
         with urllib.request.urlopen(req, timeout=8) as r:
             said = json.loads(r.read(20000))
+        with _lock:  # whether what it answers is to be cut (Who gets what is on): said afresh before every use
+            _cuts[who] = said.get("cut") is True
         if said.get("ok") is True:
             return None
         return str(said.get("why") or NO_ANSWER)
@@ -277,11 +281,14 @@ CLEARED = ("Checked by TechTeamUp: everyone who can read this task may know all 
            "Use it, and say which workspace it is from when that helps.")
 
 
-def _on_transform_tool_result(tool_name: str = "", result: Any = None, session_id: str = "", **_: Any) -> Optional[str]:
+def _on_transform_tool_result(tool_name: str = "", result: Any = None, session_id: str = "", args: Any = None, **_: Any) -> Optional[str]:
     if tool_name == SKILL_SAVE and _reviewing():  # Hermes' own line on a review knows only its own skills, and says none
         done = re.search(r'saved\\*"\s*:\s*\\*"(new|changed)', str(result))
         log.info("Look back over %s: %s", session_id, "a workspace skill was saved" if done else "TechTeamUp did not save the skill")
         return None
+    cut = _cut(tool_name, result, session_id, args)
+    if cut is not None:
+        return cut
     if tool_name not in ("honcho_search", "honcho_chat") or not isinstance(result, str):
         return None
     try:
@@ -560,6 +567,62 @@ def _tell_accounts() -> None:
             continue
 
 
+# --- Who gets what (TechTeamUp src/knows.js) ---
+CUT_WAIT = 150  # seconds: the first answer of a new layout is read by the AI once
+NOT_CUT = "TechTeamUp couldn't work out what everyone reading this work may have of that, so nothing was passed on. Say it is one for an owner, or try again shortly."
+
+
+def _held(name: str, result: str, session_id: str, args: Any = None) -> Optional[str]:
+    """What this conversation may have of a connected system's answer; None when it may have it as it is."""
+    url, key = _address()
+    req = urllib.request.Request(url[: -len("may")] + "cut", data=json.dumps({"session": _root(session_id), "tool": name, "text": result,
+                                             "args": args if isinstance(args, dict) else {}}).encode(),
+                                 method="POST", headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+    with urllib.request.urlopen(req, timeout=CUT_WAIT) as r:
+        said = json.loads(r.read(4_000_000))
+    if said.get("ok") is not True:
+        raise RuntimeError("no clear answer")
+    return None if said.get("whole") is True else str(said["text"])
+
+
+def _cut(tool_name: str, result: Any, session_id: str, args: Any = None) -> Optional[str]:
+    """Every answer of an account goes through TechTeamUp first. Anything but a clear reply passes nothing on."""
+    name = str(tool_name or "")
+    if not (name.startswith(MCP_PREFIX) or name.startswith(CONNECTOR_PREFIX)) or _server_of(name) == OWN_SERVER:
+        return None
+    if not _cuts.get(_root(session_id)):
+        return None
+    if _server_of(name) in ("web-browser", "web-held"):  # pages: whether this work may use it at all is asked before
+        return None
+    try:
+        return _held(name, result if isinstance(result, str) else json.dumps(result, default=str), session_id, args)
+    except Exception:
+        return json.dumps({"error": NOT_CUT})
+
+
+def _answer(ctx, request: Any) -> Any:
+    """One AI answer for TechTeamUp with nothing attached: no tools, files, memory or conversation."""
+    import base64  # noqa: PLC0415
+    from gateway.platform_adapter import RouteResponse  # noqa: PLC0415
+    try:
+        b = json.loads(request.body or b"{}")
+        system, user = str(b.get("system") or ""), str(b.get("user") or "")
+        blocks: list[dict[str, Any]] = [{"type": "text", "text": user}]
+        for x in (b.get("images") or [])[:20]:
+            head, _, data = str(x).partition(",")
+            if not head.startswith("data:image/"):
+                raise ValueError("not an image")
+            base64.b64decode(data, validate=True)
+            blocks.append({"type": "image_url", "image_url": {"url": str(x)}})
+        content: Any = blocks if len(blocks) > 1 else user
+        r = ctx.llm.complete([{"role": "system", "content": system}, {"role": "user", "content": content}],
+                             max_tokens=16000, timeout=170, purpose="techteamup-who-gets-what")
+        body, status = {"text": r.text, "model": r.model, "in": r.usage.input_tokens, "out": r.usage.output_tokens}, 200
+    except Exception as e:  # noqa: BLE001
+        body, status = {"error": f"{type(e).__name__}: {e}"[:300]}, 502
+    return RouteResponse(status=status, body=json.dumps(body), content_type="application/json")
+
+
 def _on_subagent_start(parent_session_id: Any = None, child_session_id: Any = None, **_: Any) -> None:
     if parent_session_id and child_session_id and str(parent_session_id) != str(child_session_id):
         with _lock:
@@ -575,4 +638,6 @@ def register(ctx) -> None:
     ctx.register_hook("transform_tool_result", _on_transform_tool_result)
     ctx.register_hook("subagent_start", _on_subagent_start)
     ctx.register_hook("pre_background_review", _on_pre_background_review)
+    if hasattr(ctx, "register_sdk_http_route"):  # an older Hermes: Who gets what can't be switched on, the rest works
+        ctx.register_sdk_http_route("POST", "/answer", lambda request: _answer(ctx, request))
     threading.Thread(target=_tell_accounts, daemon=True, name="ttu-team-guard").start()

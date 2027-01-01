@@ -103,6 +103,7 @@ import { prepareRamDb, leaveRamDb } from './ramdb.js';
 import { PERIODS, tokenUsagePage } from './tokenviews.js';
 import { appStopping, controlDirOf, isStopped, markStopping } from './bridge.js';
 import { createLabeller } from './labeller.js';
+import { knowsRoutes, startKnows } from './knowsrun.js';
 import * as v from './views.js';
 import { cardKey } from './cards.js';
 import { markField, sameCard } from './samecard.js';
@@ -361,7 +362,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ operatorLogins = [], systems = null, whatsapp = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null }) {
+export function createApp({ operatorLogins = [], systems = null, whatsapp = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => false, relay = null, knows = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -897,6 +898,12 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   // (the routines, processes, usage, runs, settings, people) is an admin's. Staff have an Overview of
   // their own workspaces (staffoverview.js); people from outside the company don't.
   const MEMBER_ROUTES = [
+    ['GET', /^\/knows$/],
+    ['GET', /^\/knows\/told$/],
+    ['POST', /^\/knows\/told\/\d+$/],
+    ['POST', /^\/knows\/\d+\/remove$/],
+    ['POST', /^\/knows\/file\/[^/]+\/remove$/],
+    ['POST', /^\/knows\/said\/[^/]+\/remove$/],
     ['GET', /^\/$/], ['GET', /^\/inbox$/], ['GET', /^\/queue$/], ['GET', /^\/live-list$/], ['GET', /^\/events$/], ['GET', /^\/api\/tab$/],
     ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial|calls\/[^/]+|\d+\/calls\/[^/]+))?$/],
     ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status|private|open|repeat\/\d+\/\w+)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
@@ -1053,7 +1060,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       if (req.user?.id && req.method === 'GET' && String(req.headers.accept || '').includes('text/html')) personBrowsers.ready(keyOfPerson(req.user.id), systems?.makeBrowser, systems?.dropBrowser).catch((e) => log.error(`browser for ${keyOfPerson(req.user.id)}: ${e.message}`));
       next();
     });
-    app.use((req, res, next) => withViewer(req.user || null, next, req.user ? auth?.session?.(req)?.token_hash : null));
+    if (knows) app.use((req, res, next) => { if (knows.on()) knows.settle?.(db); next(); });
+    app.use((req, res, next) => withViewer(req.user && knows?.on() ? { ...req.user, knows: true } : req.user || null, next, req.user ? auth?.session?.(req)?.token_hash : null));
     // A member who may use one agent of several: the app names that agent for them (the Ask box goes to it).
     app.use((req, res, next) => {
       if (req.user?.role !== 'member' || !severalAgents(db)) return next();
@@ -1191,7 +1199,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, notAKey: systems?.notAKey, connect: cardTools || null, gate, signIns, whatsapp, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, notAKey: systems?.notAKey, connect: cardTools || null, gate, signIns, whatsapp, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, knows, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
   // The agent whose key a call carries, or null.
   const agentCalling = (req) => {
     const key = (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
@@ -1223,11 +1231,18 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       const s = personBrowsers.step(b.session, typeof b.url === 'string' ? b.url : null);
       if (!s.ok) return res.json(s);
       personBrowsers.ready(s.browser, systems?.makeBrowser, systems?.dropBrowser).catch((e) => log.error(`browser for ${s.browser}: ${e.message}`));
-      return res.json({ ok: true, browser: s.browser, pass: s.pass });
+      return res.json({ ok: true, browser: s.browser, pass: s.pass, ...(knows?.on() ? { cut: true } : {}) });
     }
-    const r = mayUse(db, agent, b.session, String(b.name));
+    const r = { ...mayUse(db, agent, b.session, String(b.name)), ...(knows?.on() ? { cut: true } : {}) };
     if (!r.ok) log.log?.(`connection ${String(b.name).slice(0, 64)} refused for a conversation of agent ${agent.id}`);
     res.json(r);
+  });
+
+  // What a connected system answered, cut to what everyone reading that conversation's work may have (records.js).
+  // The key is looked at before anything of the answer is read.
+  app.post('/api/agent/cut', (req, res, next) => { req.cutAgent = agentCalling(req); if (req.cutAgent) next(); else res.status(401).json({ ok: false }); }, express.json({ limit: '4mb' }), async (req, res) => {
+    if (!knows) return res.json({ ok: true, whole: true });
+    try { res.json(await knows.cut(req.cutAgent, req.body?.session, { tool: String(req.body?.tool || ''), text: String(req.body?.text ?? ''), args: req.body?.args && typeof req.body.args === 'object' ? req.body.args : {}, page: req.body?.page === true })); } catch (e) { log.error?.(`cutting an answer: ${e.message}`); res.status(500).json({ ok: false }); }
   });
 
   // Files for an agent whose commands run in a box with no network (scripts/hermes-task-files): its add-on
@@ -2694,6 +2709,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
 
   // The card a page had up when something was pressed or written on it (cards.js); null from a page that doesn't say.
   const cardOf = (req) => (typeof req.body?.card === 'string' ? req.body.card.slice(0, 40) : null);
+  if (knows) knowsRoutes(app, { db, knows, express, page, adminShell: v.adminShell, adminOnly: (q, r) => adminOnly(q, r) });
   app.post('/t/:ref/message', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
     try {
@@ -3234,6 +3250,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
       if (s.askId != null && f.source === 'upload' && filesOfAsk(s.askId).includes(f.id)) return true;
       if (!t) return false;
+      if (knows?.on() && f.source === 'upload' && knows.sickFile(db, f.id)) return false;
+      if (knows?.on() && f.source === 'upload' && !(s.taskId != null ? knows.readersOfTask(db, s.taskId) : [s.userId]).every((u) => knows.mayFile(db, u, f.id))) return false;
       if (s.agentId != null && !agentCanSee(db, agentById(db, s.agentId), t)) return false;
       return teamsOn(db) ? runSees(db, s.userId, s.taskId ?? s.place ?? null, t.id) : canSee(db, person(db, s.userId), t);
     }
@@ -3246,6 +3264,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (isAdmin(req.user) && !(req.user && teamsOn(db))) return true;
     if (f.source === 'upload' && f.uploaded_by != null && f.uploaded_by === req.user.id) return true;
     const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
+    if (knows?.on() && f.source === 'upload' && !knows.mayFile(db, req.user.id, f.id)) return false;
     return !!t && canSee(db, req.user, t);
   };
   const fileFor = (req, id) => {
@@ -3465,7 +3484,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
 
   // Who an ask is for (teams on): the team, and private or not when the person said.
   const teamAsked = (b) => ({ team: b?.team ?? null, own: b?.private == null || b.private === '' ? null : b.private === true || String(b.private) === '1' });
-  app.post('/ask', express.urlencoded({ extended: false }), express.json(), (req, res) => {
+  app.post('/ask', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
     if (!ask) return res.status(503).json({ error: 'Ask is not available' });
     // The Ask box goes to the main agent, or for a member who may not use it to an agent they may use
     // (ask.js askAgent); a member allowed none can't use it. What it files is theirs.
@@ -3475,8 +3494,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       // The page chooses the id, so words sent again (the answer was lost, or a reload cut it off) are one ask.
       const id = typeof req.body.id === 'string' && /^[\w-]{16,64}$/.test(req.body.id) ? req.body.id : null;
       if (id && ask.get(id) && db.prepare('SELECT user_id FROM asks WHERE id = ?').get(id).user_id !== (req.user?.id ?? null)) return res.status(409).json({ error: 'Send that again.' });
-      const got = ask.start(req.body.text, { files: ids, id, userId: req.user?.id ?? null, ...teamAsked(req.body) });
-      res.json({ id: got, ...ask.get(got) });
+      const got = await (ask.begin || ask.start)(req.body.text, { files: ids, id, userId: req.user?.id ?? null, ...teamAsked(req.body) });
+      // With Who gets what on, the words as they were kept, so the page doesn't go on showing what was left out.
+      res.json({ id: got, ...ask.get(got), ...(knows?.on() ? { text: db.prepare('SELECT text FROM asks WHERE id = ?').get(got)?.text } : {}) });
     } catch (e) {
       res.status(e.status || 400).json({ error: e.message });
     }
@@ -5963,7 +5983,8 @@ async function main() {
     whatsapp.tidy();
     setInterval(() => whatsapp.tidy(), 60 * 60_000).unref();
   }
-  const app = createApp({ operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const knows = startKnows({ db, tasks, ask, files, adapter, baseUrl });
+  const app = createApp({ operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, voiceTyped, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   if (background) heldYes.start();
   // Any line of the record the copy missed last time.
   gateShip?.().catch((e) => console.error(`approvals log: not copied at start: ${e.message}`));

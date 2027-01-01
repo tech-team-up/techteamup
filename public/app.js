@@ -1692,7 +1692,7 @@ if (ask) {
       // Refused for a reason worth reading.
       if (r.status >= 400 && r.status < 500) c.error = d.error;
       if (!r.ok) throw new Error(d.error);
-      Object.assign(c, { id: d.id, state: 'task', ref: d.ref, title: d.title || '', joined: !!d.joined, sorting: d.status === 'running' });
+      Object.assign(c, { id: d.id, state: 'task', ref: d.ref, title: d.title || '', joined: !!d.joined, sorting: d.status === 'running', ...(typeof d.text === 'string' && d.text ? { text: d.text } : {}) }); // the words as kept: some may have been left out
       render(c);
       remember();
       follow(c);

@@ -506,6 +506,7 @@ export function conversationText(messages, { owner = 'Owner', agent = 'Agent', m
 }
 
 // Told to the agent when a task's earlier chat is no longer in its history (startRun).
+const CLEAN_CHAT_NOTE = 'What each person may have has changed since this task’s earlier chat, so this conversation starts fresh: before acting, read the task with task_get (its brief, summary, result and notes) and look anything else up again.';
 const ARCHIVED_CHAT_NOTE = "This task's earlier chat is no longer in your history (it was archived), so this conversation starts fresh: before acting, read the task with task_get (its brief, summary, result and notes) and carry on from there.";
 
 // A task whose agent changed with no handover message (its team was given its own agent): said with that agent's first turn.
@@ -763,6 +764,9 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
     return p;
   };
   // Ends every wait for a run slot when the app stops; start-up picks the work up again (resume).
+  let knowsHook = null;
+  let cleanHook = null; // whether a chat holds answers from before people's limits were switched on (knowsrun.js)
+  let filedHook = null;
   const stopping = new AbortController();
   // A pause's stopping, while it is going (a resume waits for it).
   const pausing = new Map();
@@ -1074,7 +1078,8 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
         // The model is part of the request: a start sent again under the same key names the same one.
         const strong = again ? !!again.strong : onStrongModel(db, getTaskById(db, task.id));
         ranStrong = strong;
-        const note = again ? again.note || '' : noteText([forWhom, extra, strong && nowTask.strong_miss ? missedNote(nowTask.strong_miss) : '', endedNote(nowTask, kind, words), cardNote(nowTask, kind), kind === 'message' ? pressedNote(nowTask) : '', turn.note]);
+        const known = !again && knowsHook && member ? await knowsHook(nowTask, typeof words === 'string' ? words : words?.[0]?.content?.find((c) => c.type === 'text')?.text || '') : '';
+        const note = again ? again.note || '' : noteText([forWhom, known, extra, strong && nowTask.strong_miss ? missedNote(nowTask.strong_miss) : '', endedNote(nowTask, kind, words), cardNote(nowTask, kind), kind === 'message' ? pressedNote(nowTask) : '', turn.note]);
         const writer = again ? again.author ?? null : (member && !appWritten(kind) && author !== APP_AUTHOR && memoryPlace(db, member.id, task.id)) || author || (appWritten(kind) ? APP_AUTHOR : memoryAuthor(db, by ?? ownerIdOf(db, getTaskById(db, task.id) || task)));
         if (idem) db.prepare('UPDATE tasks SET run_sent = ? WHERE id = ?').run(JSON.stringify({ kind, key: idem, sessionId, ...(strong ? { strong } : {}), ...(runKey ? {} : { instructions, note }), author: writer, ...(typeof words === 'string' ? { input: words } : {}) }), task.id);
         noteWriter(sessionId, writer);
@@ -1083,7 +1088,17 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
         return id;
       };
       try {
-        runId = await startOn(getTaskById(db, task.id)?.session_id || task.session_id, tookOver.has(task.id) && !String(typeof input === 'string' ? input : '').includes('handed this task to you') ? OTHER_AGENT_NOTE : '');
+        const now = getTaskById(db, task.id);
+        const clean = !!now?.session_id && !now.run_sent && !now.session_pending && !!cleanHook?.(now.session_id);
+        if (clean) {
+          const next = taskSessionId();
+          db.transaction(() => {
+            db.prepare('INSERT OR REPLACE INTO chat_before (session_id, earlier_id) VALUES (?, ?)').run(next, now.session_id);
+            db.prepare('UPDATE tasks SET session_id = ?, session_pending = 1 WHERE id = ?').run(next, task.id);
+          })();
+          await ensureSession(now);
+        }
+        runId = await startOn(getTaskById(db, task.id)?.session_id || task.session_id, clean ? CLEAN_CHAT_NOTE : tookOver.has(task.id) && !String(typeof input === 'string' ? input : '').includes('handed this task to you') ? OTHER_AGENT_NOTE : '');
         tookOver.delete(task.id);
       } catch (e) {
         if (!isSessionGone(e)) throw e;
@@ -2366,6 +2381,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       VALUES (?, ?, ?, ?, ?, 'working', ?, 1, ?, ?, ?, ?, ?)`)
       .run(`ASK-${n}`, b.id, askTitle(words), words, words, taskSessionId(), userId != null && userId !== accountOwnerId(db) ? userId : null, String(id), workHold(db) ? at : null, at, at).lastInsertRowid;
     if (teamsOn(db) && (place?.own ?? teamRow(db, b.id)?.new_tasks === 'private')) setPrivate(db, taskId, true, userId ?? accountOwnerId(db));
+    filedHook?.(taskId, String(id));
     return taskId;
   }
 
@@ -5251,5 +5267,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return out.ref;
   }
 
-  return { updating, updateLine, startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold, holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, setStrong, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, sweepStops, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, wordsComing, wordsLost, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, faultLine, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { freshChat: async (id) => { const t = getTaskById(db, id); const old = t?.session_id; db.prepare('UPDATE tasks SET session_id = ?, session_pending = 1 WHERE id = ?').run(taskSessionId(), id); await ensureSession(getTaskById(db, id)); return old; }, knowsBy: (fn, filed, clean) => { knowsHook = fn; filedHook = filed; cleanHook = clean; }, updating, updateLine, startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold, holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, setStrong, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, sweepStops, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, wordsComing, wordsLost, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, faultLine, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }
