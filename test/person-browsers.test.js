@@ -17,7 +17,7 @@ const signedInTo = (db, k, url) => {
 };
 const companySignedIn = (db, url) => signedInTo(db, 'main', url);
 // Nick owns the company. Scott and Steve are staff in the same workspace.
-async function company(t) {
+async function company(t, { workspaces = true } = {}) {
   const ctx = setup();
   t.after(() => ctx.tasks.stop());
   const { db, tasks } = ctx;
@@ -25,8 +25,10 @@ async function company(t) {
   const add = async (name) => Number(await addPerson(db, { email: `${name}@example.test`, name, role: 'member', password: PW }));
   const [scott, steve] = [await add('scott'), await add('steve')];
   const a = db.prepare('SELECT id, name FROM brands ORDER BY sort, id LIMIT 1').get();
-  T.switchOn(db, 1);
-  T.setPeople(db, a.id, [scott, steve], 1);
+  if (workspaces) {
+    T.switchOn(db, 1);
+    T.setPeople(db, a.id, [scott, steve], 1);
+  }
   const task = async (lead, mine) => {
     const { ref } = await tasks.create({ brand: a.name, title: 'Work', brief: 'b', start: false, owner: String(lead) });
     const { id } = db.prepare('SELECT id FROM tasks WHERE ref = ?').get(ref);
@@ -193,4 +195,33 @@ test('somebody who leaves while it is switched off is still wiped before their n
   const never = setup();
   t.after(() => never.tasks.stop());
   assert.equal(personLeaves(never.db, 5), null, 'nothing to do where it was never on');
+});
+
+test('with workspaces off, one person’s words never open another’s browser', async (t) => {
+  const { scott, task, b } = await company(t, { workspaces: false });
+  const x = await task(scott, false);
+  const end = plantRunKey({ userId: scott, taskId: x.id });
+  for (const r of [b.step(x.sid, 'https://shop.example/'), b.signsIn(x.sid, 'https://shop.example/')]) {
+    assert.equal(r.ok, false);
+    assert.match(r.why, /needs workspace access switched on/);
+    assert.equal(r.pass, undefined);
+  }
+  assert.equal(b.mayAsk(x.sid, `p${scott}-abc`), false);
+  assert.deepEqual(b.usable(x.sid), []);
+  end();
+});
+
+test('the sites a piece of work may use: the person’s own only where nobody else reads it, the company’s only if theirs to use', async (t) => {
+  const { db, scott, steve, task } = await company(t);
+  const b = createPersonBrowsers({ db, sendKey: 'send', mayCompany: (id) => id === steve });
+  const [mine, shared] = [await task(scott, true), await task(steve, false)];
+  const ends = [plantRunKey({ userId: scott, taskId: mine.id }), plantRunKey({ userId: steve, taskId: shared.id })];
+  assert.deepEqual(b.usable(mine.sid), [`p${scott}`]);
+  assert.deepEqual(b.usable(shared.sid), ['main']);
+  assert.deepEqual(b.usable('nobody'), []);
+  // A company site, for somebody it isn't open to, is opened in their own browser instead.
+  companySignedIn(db, 'https://portal.example/');
+  assert.equal(b.step(mine.sid, 'https://portal.example/').browser, `p${scott}`);
+  assert.equal(b.step(shared.sid, 'https://portal.example/').browser, 'main');
+  ends.forEach((e) => e());
 });

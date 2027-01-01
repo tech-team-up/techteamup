@@ -114,16 +114,16 @@ export function plantRunKey({ userId, taskId = null, askId = null }) {
 
 // With a browser for each person, the app has to know whose every run is, an owner's too. Theirs keep the account's
 // access: this only notes the name, is never handed to an agent and opens nothing (runKey, scopeOfRun).
-let naming = false;
-export const nameRuns = (on) => (naming = !!on);
+let naming = () => false;
+export const nameRuns = (on) => (naming = typeof on === 'function' ? on : () => !!on);
 export function noteRun(userId, { taskId = null, askId = null } = {}) {
-  if (!naming || userId == null) return null;
+  if (!naming() || userId == null) return null;
   const token = crypto.randomBytes(32).toString('base64url');
   keys.set(hash(token), { userId: Number(userId), taskId, askId, quiet: true, runId: null, expires: Date.now() + DAY });
   return token;
 }
 // The person a going run is for, however it is known.
-export const personOfRun = (runId) => keys.get(byRun.get(String(runId)))?.userId ?? null;
+export const personOfRun = (runId) => (naming() ? keys.get(byRun.get(String(runId)))?.userId ?? null : null);
 
 function sweep(now) {
   for (const [h, k] of keys) {

@@ -5,7 +5,7 @@
 import crypto from 'node:crypto';
 import { getMeta, setMeta } from './db.js';
 import { personOfWork } from './runscope.js';
-import { readers } from './teams.js';
+import { readers, teamsOn } from './teams.js';
 
 export const COMPANY = 'main';
 export const keyOfPerson = (id) => `p${id}`;
@@ -79,6 +79,8 @@ export function companyPeople(db) {
 export const setCompanyPeople = (db, ids) => setMeta(db, PEOPLE, JSON.stringify(ids == null ? null : [...new Set(ids.map(Number))]));
 
 const NOT_KNOWN = 'TechTeamUp can’t tell whose work this is, so no browser was opened. Nothing was done.';
+// Without workspaces nobody's work is kept from anybody, so there is no telling people apart.
+const NO_TEAMS = 'Each person having their own browser needs workspace access switched on, in Admin settings, People. No browser was opened. Nothing was done.';
 const SHARED = 'Other people can read this work, so nobody’s own logins are opened in it. Nothing was done. Read public pages with web_extract. If a login is needed, offer to do that part in a private task for the person who asked.';
 // Somebody has left: nothing of theirs is kept, and nothing passes to the next person with their number. Said whether it
 // is switched on or not, as their browser is still on the server while it is off. null: nobody ever had one here.
@@ -104,20 +106,27 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
   const made = new Map(); // browser -> it being made, or made: asked for once
   const at = new Map(); // conversation -> the browser its last page was opened in
   const no = (why) => ({ ok: false, why });
+  const whoseWork = (work) => (work && teamsOn(db) ? personOfWork(work, now()) : null);
   return {
     // Whose browser a sign-in asked for on this work is: the company's where that is the one in use, else the person's own.
     signsIn(sessionId, url) {
       const work = workAt(db, sessionId);
-      const who = work && personOfWork(work, now());
-      if (who == null) return no(NOT_KNOWN);
+      const who = whoseWork(work);
+      if (who == null) return no(teamsOn(db) ? NOT_KNOWN : NO_TEAMS);
       const host = siteOf(url);
       if (host && companySites(db).some((s) => within(host, s)) && mayCompany(who)) return { ok: true, browser: COMPANY, person: who };
       return othersRead(db, work, who) ? no(SHARED) : { ok: true, browser: keyOfPerson(who), person: who };
     },
     // Whether this work may ask for that to go: only what waits in the browser of the person it is for, or the company's.
+    // The browsers whose signed-in sites this work may use: the person's own where nobody else reads it, and the company's.
+    usable(sessionId) {
+      const work = workAt(db, sessionId);
+      const who = whoseWork(work);
+      return who == null ? [] : [...(othersRead(db, work, who) ? [] : [keyOfPerson(who)]), ...(mayCompany(who) ? [COMPANY] : [])];
+    },
     mayAsk(sessionId, id) {
       const work = workAt(db, sessionId);
-      const who = work && personOfWork(work, now());
+      const who = whoseWork(work);
       const theirs = personOfHeld(id);
       return who != null && (theirs == null ? mayCompany(who) : theirs === who);
     },
@@ -142,8 +151,8 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
     // One step: { ok, pass, browser, person } or why not. url is given when the step opens an address.
     step(sessionId, url = null) {
       const work = workAt(db, sessionId);
-      const who = work && personOfWork(work, now());
-      if (who == null) return no(NOT_KNOWN);
+      const who = whoseWork(work);
+      if (who == null) return no(teamsOn(db) ? NOT_KNOWN : NO_TEAMS);
       const own = keyOfPerson(who);
       if (going(db).includes(own)) return no('This person’s browser is still being made. Nothing was done. Try again in a minute.');
       const was = at.get(sessionId);
