@@ -5712,6 +5712,8 @@ async function main() {
       }
       // Hold all work ends when its end time passes; then delays that have ended carry on.
       tasks.wakeHold().catch((e) => console.error(`hold: ${e.message}`)).finally(() => tasks.wakePaused().catch((e) => console.error(`delay: ${e.message}`)));
+      // A stop its agent hasn't taken yet goes again.
+      tasks.sweepStops().catch((e) => console.error(`stops: ${e.message}`));
       // Open-ended pauses whose hold check is due come back to the owner.
       tasks.wakeHolds().catch((e) => console.error(`hold check: ${e.message}`));
       // Routine notes held while a task was paused or had questions open go to it now.

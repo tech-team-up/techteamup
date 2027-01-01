@@ -579,6 +579,8 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   addColumn('task_runs', 'gateway_pid', 'INTEGER');
   // The run failed because the agent's own software broke, not over the task (tasks.js waitOutFault).
   addColumn('task_runs', 'agent_fault', 'INTEGER NOT NULL DEFAULT 0');
+  // The stop a pause or Mark as done still owes the task's work, until its agent has taken it (tasks.js sendStop).
+  addColumn('tasks', 'stopping', 'TEXT');
   // The Waiting a task had when the owner's message reopened it, until that message's run starts.
   addColumn('tasks', 'reopened_from', 'TEXT');
   // The wait a Waiting task had when its own worker started and moved it to Working.

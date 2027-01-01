@@ -14,7 +14,7 @@ import { MAX_LIMIT } from './slots.js';
 import { grantLabel, grantValue, SCOPES } from './grants.js';
 import { KIND_LABELS, listedAt, STATUS_LABELS } from './db.js';
 import { isSnoozed, snoozeLabel, ukParts } from './snooze.js';
-import { delayChoices, holdAsked, isPaused, pauseLabel, pauseNote, ukWhen } from './pause.js';
+import { delayChoices, holdAsked, isPaused, pauseLabel, pauseNote, stopLine, stopOwed, ukWhen } from './pause.js';
 import { heldStep } from './workhold.js';
 import { whyLine } from './whydate.js';
 import { cronRunState } from './cronsync.js';
@@ -1206,7 +1206,9 @@ const snoozeForm = (t) =>
 // Pause / Delay on the task page. Paused: the line saying since or until when, what was going on
 // when it stopped, and Resume. Otherwise one quiet strip: Pause, and Delay with quick choices or a
 // date and time (UK). Either stops everything going on for the task at once.
-export function pauseForm(t, nowMs = Date.now()) {
+export function pauseForm(t, nowMs = Date.now(), { workers = [] } = {}) {
+  // Marked as done while work was going, and the stop hasn't got through: the one thing left to say on it.
+  if (t?.status === 'done' && stopOwed(t)?.tries) return `<p class="pause is-paused"><span class="pause-l">${I.clock}<span>${esc(stopLine(t, workers, { agent: names.assistant, nowMs }))}</span></span></p>`;
   if (!t || t.status === 'done' || t.status === 'chat') return '';
   const action = `/t/${esc(t.ref)}/pause`;
   if (t.global_held_since && !isPaused(t)) return `<form class="pause is-paused" method="post" action="${action}" data-ref="${esc(t.ref)}"><span class="pause-l">${I.clock}<span>${esc(heldStep(t, nowMs) || 'On hold · All work is on hold')}</span></span><button class="btn primary" name="pause" value="off">Resume this task</button></form>`;
@@ -1215,7 +1217,8 @@ export function pauseForm(t, nowMs = Date.now()) {
   if (isPaused(t)) {
     const n = pauseNote(t);
     const was = n.report || (n.step ? `Was: ${n.step}` : '');
-    const stopping = !n.stopped_at && n.active ? '<span class="pause-sub">Stopping what was running…</span>' : '';
+    const left = stopLine(t, workers, { agent: names.assistant, nowMs });
+    const stopping = left ? `<span class="pause-sub">${esc(left)}</span>` : '';
     return `<form class="pause is-paused" method="post" action="${action}" data-ref="${esc(t.ref)}"><span class="pause-l">${I.clock}<span>${esc(pauseLabel(t, nowMs))}${t.paused_until ? '. It carries on by itself then.' : holdAsked(t) ? '.' : `. Nothing will start until you resume it${t.hold_check_at ? `; back to you ${ukWhen(t.hold_check_at, nowMs)}` : ''}.`}</span></span>${n.fixed_by ? `<span class="pause-sub">${esc(noRefs(whyLine(n.fixed_by)))}</span>` : ''}${heldStep(t, nowMs) ? `<span class="pause-sub">${esc(heldStep(t, nowMs))}.</span>` : ''}${stopping}${was ? `<span class="pause-was" title="${esc(plainText(was))}">${esc(plainText(was).replace(/\s+/g, ' '))}</span>` : ''}<button class="btn primary" name="pause" value="off">${t.paused_until ? 'Resume now' : 'Resume'}</button></form>`;
   }
   const choices = delayChoices(nowMs).map((c) => `<button class="btn link" name="until" value="${esc(c.key)}">${esc(c.label)}</button>`).join('');
@@ -1670,7 +1673,7 @@ export function taskTop(t, { running, options, hasFiles = false, back = '/', usa
   ${peopleRow(t, people)}
   ${personMove(t, people)}
   ${progressPane(t)}
-  ${member ? '' : pauseForm(t)}
+  ${member ? '' : pauseForm(t, Date.now(), { workers })}
   ${grantsRow(t)}
   ${t.repeats_html || ''}
   ${gatedRow(t)}${keyAskRow(t)}

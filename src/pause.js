@@ -21,6 +21,29 @@ export function pauseNote(t) {
   }
 }
 
+// The stop its agent still has to take ({ since, tries, next_at, why }), or null: everything it was asked to
+// stop has been told. tries: how many times it didn't get through.
+export function stopOwed(t) {
+  try {
+    return JSON.parse(t?.stopping || 'null');
+  } catch {
+    return null;
+  }
+}
+
+// What the task page says of work a stop hasn't ended. workers: the task's own, each with its status now, so a
+// worker is only ever called stopped once it has ended. '' when there is nothing to say.
+export function stopLine(t, workers = [], { agent = 'the assistant', nowMs = Date.now() } = {}) {
+  const owed = stopOwed(t);
+  const going = workers.filter((w) => w.kind !== 'cron_job' && w.status === 'running').map((w) => `“${w.title}”`);
+  // Several are listed by name in the rows under it.
+  const left = going.length > 1 ? `${going.length} jobs are still running.` : going.length ? `Still running: ${going[0]}.` : '';
+  if (!owed) return left;
+  if (!owed.tries) return 'Stopping what was running…';
+  const again = owed.next_at > nowMs ? `Trying again at ${clock(owed.next_at)}.` : 'Trying again now.';
+  return `The message to stop hasn’t reached ${agent} yet. ${left || 'What it was doing may still be running.'} ${again}`;
+}
+
 const clock = (ms) => {
   const p = ukParts(ms);
   return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
