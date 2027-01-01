@@ -490,7 +490,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const row = url && kind !== 'disconnect' ? atUrl : sites.find(k, system) || atUrl;
     if (kind === 'disconnect') {
       if (!row) throw refusal(`${system} isn’t connected. Nothing was done.`);
-      if (by != null && by !== row.by_user && !gateOwner(person(db, by))) throw refusal(`Only an owner, or ${person(db, row.by_user)?.label || 'whoever connected it'}, can disconnect ${row.name}. Nothing was done.`);
+      // Those that share its sign-in go too, so each has to be theirs.
+      const notTheirs = by != null && !gateOwner(person(db, by)) ? [row, ...sites.sharing(row)].find((x) => x.by_user !== by) : null;
+      if (notTheirs) throw refusal(`Only an owner, or ${person(db, notTheirs.by_user)?.label || 'whoever connected it'}, can disconnect ${notTheirs.name}${notTheirs.id === row.id ? '' : `, which shares a sign-in with ${row.name}`}. Nothing was done.`);
       const { gone } = await sites.remove(row.id);
       for (const g of gone) siteLine(g, 'site disconnected', by);
       return { system: row.name, status: 'disconnected', next: `Disconnected: ${words(gone.map((g) => g.name))}${gone.length > 1 ? ', which share a sign-in' : ''}. Say so in a line.` };

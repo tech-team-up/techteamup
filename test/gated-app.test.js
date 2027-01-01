@@ -424,7 +424,7 @@ async function withGate(t, more = {}) {
       if (q.url === '/sign-in') return say(200, signs.shift() || { state: 'person', why: "1Password isn't connected.", filled: [] });
       if (q.url === '/never') return say(200, { never: /hsbc/.test(body.url), ...(old ? {} : { guests: true }) });
       if (q.url === '/connected-sites') return say(200, { sites: body.sites.map((s) => s.split('.').slice(-2).join('.')) });
-      if (q.url === '/forget-site') return noForget ? say(502, { error: 'The browser isn’t answering.' }) : say(200, noWord ? {} : { signed_out: 2 });
+      if (q.url === '/forget-site') return noForget ? say(502, { error: 'The browser isn’t answering.' }) : say(200, noWord ? {} : { signed_out: 2, ...(old ? {} : { sites: [body.site, ...(body.also || [])] }) });
       if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK', ...(old ? {} : { guest: !!body.guest }), filled: filled.splice(0) } : { person_driving: false, kept: !!body.keep, filled: filled.splice(0) });
       return say(200, { site_answered: 303 });
     });
@@ -887,6 +887,12 @@ test('sites that share a sign-in are disconnected together, and it says which', 
     x.signs(IN);
     assert.equal((await connect({ system, url })).status, 'connected');
   }
+  // Nobody takes a colleague's off with their own.
+  x.db.prepare("UPDATE connected_sites SET by_user = ? WHERE name = 'Outlook'").run(x.priya);
+  const forgets = () => x.asked.filter((a) => a[1] === '/forget-site').length;
+  const hers = await x.mcp('connection_request', { ref: x.task.ref, system: 'Outlook', do: 'disconnect', run: issueRunKey(x.db, x.priya, { taskId: getTask(x.db, x.task.ref).id }).token });
+  assert.match(JSON.stringify(hers), /Only an owner[^]*can disconnect Teams, which shares a sign-in with Outlook/);
+  assert.equal(forgets(), 0);
   // Named before it is pressed.
   const page = await (await (await x.login('owner@example.test')).get('/admin/connections')).text();
   assert.match(page, /signed out of Outlook and Teams, which share a sign-in\./);
@@ -905,6 +911,14 @@ test('sites that share a sign-in are disconnected together, and it says which', 
   assert.deepEqual(x.db.prepare('SELECT name FROM connected_sites').all().map((c) => c.name).sort(), ['Own Teams', 'Trello']);
   assert.deepEqual(x.asked.filter((a) => a[1] === '/connected-sites').at(-1)[2], { sites: ['trello.com'] });
   assert.deepEqual(record(x, 'site disconnected').map((l) => l.site).sort(), ['microsoft.com', 'office.com']);
+  // A gate from before: only what it really signed out comes off.
+  for (const [system, url] of [['Outlook', 'https://outlook.office.com/mail/'], ['Teams', 'https://teams.microsoft.com/']]) {
+    x.signs(IN);
+    await connect({ system, url });
+  }
+  x.oldGate(true);
+  assert.match((await connect({ system: 'Outlook', do: 'disconnect' })).next, /^Disconnected: Outlook\./);
+  assert.ok(x.db.prepare("SELECT 1 FROM connected_sites WHERE name = 'Teams'").get());
 });
 test('what only a person can do is one button, and it says what is left', async (t) => {
   const x = await withGate(t);
