@@ -6,6 +6,7 @@ It links as WhatsApp Web does, through [Baileys](https://github.com/WhiskeySocke
 
     whatsapp/setup.sh            # installs it here
     whatsapp/setup.sh --service  # the same, then makes the shared key and starts it as a service
+    TTU_NAME=mine whatsapp/setup.sh --service  # for an install under another name (install.sh --name mine)
 
 Then restart TechTeamUp. My settings has a WhatsApp card from then on.
 

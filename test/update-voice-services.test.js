@@ -88,6 +88,71 @@ esac
   assert.deepEqual([r.setup, r.restarted], [[], []], 'one that is switched off stays off');
 });
 
+test('an update puts the WhatsApp reader on the new code, and installs its packages again when they changed', linux, (t) => {
+  const m = machine(t);
+  const log = path.join(m.dir, 'log');
+  const dir = path.join(m.app, 'whatsapp');
+  m.put(path.join(m.bin, 'systemctl'), `#!/bin/bash
+echo "$*" >> '${log}'
+case "$*" in
+  *"is-enabled --quiet mine-whatsapp.service") exit \${READER_OFF:-0} ;;
+  *"show -p WorkingDirectory --value mine-whatsapp.service") echo '${dir}' ;;
+  *is-enabled*) exit 1 ;;
+esac
+`, 0o755);
+  m.put(path.join(m.bin, 'node'), '#!/bin/sh\necho "${NODE_IS:-v26.0.0}"\n', 0o755);
+  m.put(path.join(dir, 'setup.sh'), `echo "setup args=$*" >> '${log}'\n[ -z "\${FAIL:-}" ]\n`);
+  m.put(path.join(dir, 'package-lock.json'), '{"v":1}');
+  m.put(path.join(dir, 'node_modules/a'), '');
+  const update = (env) => {
+    fs.rmSync(log, { force: true });
+    const r = m.run(`NODE=node\n${updateExtra()}\nupdate_extra whatsapp 'WhatsApp reading'; echo over`, env);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /over\n$/);
+    const lines = m.read(log).split('\n');
+    return [lines.filter((l) => l.startsWith('setup')).length, lines.filter((l) => l.includes(' restart ')).length];
+  };
+  assert.deepEqual(update(), [1, 1], 'never noted: installed once');
+  assert.deepEqual(update(), [0, 1], 'only the new code');
+  m.put(path.join(dir, 'package-lock.json'), '{"v":2}');
+  assert.deepEqual(update({ FAIL: '1' }), [1, 0], 'packages that did not install: not restarted on half of them');
+  assert.deepEqual(update(), [1, 1], 'tried again next time');
+  assert.deepEqual(update({ NODE_IS: 'v28.0.0' }), [1, 1], 'a new Node.js needs its packages built for it');
+  assert.deepEqual(update({ READER_OFF: '1' }), [0, 0], 'off stays off');
+  assert.match(sh, /update_extra whatsapp "WhatsApp reading"; fi/);
+});
+
+test('the WhatsApp reader sets itself up for an install under another name, and keeps its packages when new ones fail', linux, (t) => {
+  const m = machine(t);
+  const root = path.join(m.dir, 'code');
+  const dir = path.join(root, 'whatsapp');
+  for (const f of ['whatsapp/setup.sh', 'whatsapp/package.json', 'whatsapp/package-lock.json', 'deploy/techteamup-whatsapp.service']) m.put(path.join(root, f), fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'));
+  m.put(path.join(m.bin, 'npm'), '#!/bin/sh\n[ -z "$FAIL" ] || exit 1\nmkdir node_modules; echo new > node_modules/a\n', 0o755);
+  m.put(path.join(m.bin, 'systemctl'), `#!/bin/sh\necho "$*" >> '${m.dir}/log'\n`, 0o755);
+  m.put(path.join(dir, 'node_modules/a'), 'old');
+  m.put(path.join(m.dir, '.config/mine/app.env'), 'PORT=3200\n');
+  const go = (env) => spawnSync('bash', [path.join(dir, 'setup.sh'), '--service'], { env: { PATH: `${m.bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: m.dir, TTU_NAME: 'mine', ...env }, encoding: 'utf8' });
+  assert.notEqual(go({ FAIL: '1' }).status, 0);
+  assert.equal(m.read(path.join(dir, 'node_modules/a')), 'old', 'the ones in use stay');
+  assert.equal(fs.existsSync(path.join(dir, '.new')), false);
+  for (let i = 0; i < 2; i += 1) {
+    const r = go();
+    assert.equal(r.status, 0, r.stderr);
+  }
+  assert.equal(m.read(path.join(dir, 'node_modules/a')), 'new\n');
+  const app = m.read(path.join(m.dir, '.config/mine/app.env'));
+  const own = m.read(path.join(m.dir, '.config/mine/whatsapp.env'));
+  const key = own.match(/^WHATSAPP_READER_KEY=([0-9a-f]{64})$/m)[1];
+  assert.equal(app.match(/^WHATSAPP_READER_KEY=.*$/gm).join(), `WHATSAPP_READER_KEY=${key}`);
+  assert.match(app, /^PORT=3200$/m);
+  assert.match(own, new RegExp(`^WHATSAPP_READER_DIR=${m.dir}/.local/share/mine-whatsapp$`, 'm'));
+  const unit = m.read(path.join(m.dir, '.config/systemd/user/mine-whatsapp.service'));
+  assert.match(unit, new RegExp(`^WorkingDirectory=${dir}$`, 'm'));
+  assert.match(unit, new RegExp(`^EnvironmentFile=${m.dir}/.config/mine/whatsapp.env$`, 'm'));
+  assert.match(m.read(path.join(m.dir, 'log')), /restart mine-whatsapp\.service/);
+  assert.equal(fs.existsSync(path.join(m.dir, '.config/techteamup')), false);
+});
+
 test('a fresh copy of the code keeps what the voice services installed, with git and without', linux, (t) => {
   const m = machine(t);
   const code = `${between('UPDATE=0\n# A fresh copy', '\nVERSION=')}\necho "update=$UPDATE"`;
@@ -114,13 +179,13 @@ test('a fresh copy of the code keeps what the voice services installed, with git
     fs.rmSync(path.join(m.app, '.git'), { recursive: true, force: true }); // as when it was downloaded without git
     m.put(path.join(m.app, 'voice/server.py'), 'old');
     m.put(path.join(m.app, 'voice/gone.py'), 'old');
-    for (const p of ['voice/.venv/a', 'voice/.venv-pocket/a', 'voice/models/a', 'transcribe/.venv/a']) m.put(path.join(m.app, p), 'kept');
+    for (const p of ['voice/.venv/a', 'voice/.venv-pocket/a', 'voice/models/a', 'transcribe/.venv/a', 'whatsapp/node_modules/a']) m.put(path.join(m.app, p), 'kept');
     r = m.run(code, env);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /update=1/, how);
     assert.equal(m.read(path.join(m.app, 'voice/server.py')), 'new', how);
     assert.equal(fs.existsSync(path.join(m.app, 'voice/gone.py')), false, 'old code goes');
-    for (const p of ['voice/.venv/a', 'voice/.venv-pocket/a', 'voice/models/a', 'transcribe/.venv/a']) assert.equal(m.read(path.join(m.app, p)), 'kept', `${how}: ${p}`);
+    for (const p of ['voice/.venv/a', 'voice/.venv-pocket/a', 'voice/models/a', 'transcribe/.venv/a', 'whatsapp/node_modules/a']) assert.equal(m.read(path.join(m.app, p)), 'kept', `${how}: ${p}`);
     assert.equal(fs.existsSync(`${m.app}.new`), false);
   }
 });
