@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createAsk } from '../src/ask.js';
+import * as K from '../src/knows.js';
 import { addPerson, createAuth, setOwner } from '../src/auth.js';
 import { ensureTag } from '../src/db.js';
 import { startKnows } from '../src/knowsrun.js';
 import { createLater } from '../src/later.js';
 import { createApp } from '../src/server.js';
+import { saveWorkspaceRule } from '../src/people.js';
 import * as T from '../src/teams.js';
 import { askTeam, askTeams } from '../src/teamsviews.js';
-import { quiet, setup } from './helpers.js';
+import { pageReady, quiet, setup, until } from './helpers.js';
 
 const PW = 'correct horse battery staple';
 // Alex owns the company. Work is everybody's, Personal the owners' own.
@@ -25,7 +29,7 @@ async function company(t, { on = true } = {}) {
     asked++; if (down) throw new Error('away');
     return JSON.stringify(typeof place === 'function' ? place(user) : place);
   };
-  const ask = { start: (text, o) => { sent.push({ text, team: o.team, own: o.own }); return o.id || 'x'; }, get: () => ({ status: 'running' }) };
+  const known = new Set(); const ask = { start: (text, o) => { sent.push({ text, team: o.team, own: o.own }); known.add(o.id || 'x'); return o.id || 'x'; }, get: (id) => (known.has(id) ? { id, status: 'running' } : null) };
   const knows = startKnows({ db, tasks, ask, adapter, complete, log: quiet });
   return { db, tasks, adapter, ask, knows, sam, work, home, sent, put, say: (p) => { place = p; }, fail: () => { down = true; }, asked: () => asked, at: (user, name) => Number(user.match(new RegExp(`(\\d+): ${name}\\.`))[1]) };
 }
@@ -84,3 +88,54 @@ test('it switches on when every agent answers through its add-on, and says which
   ready = { text: 'OK', in: 45, out: 4 }; await k.setOn(1, true); assert.equal(k.on(), true); // as the real add-on answers
   await k.setOn(1, false); delete agent.plain; await assert.rejects(k.setOn(1, true), /has no TechTeamUp add-on/); assert.equal(k.on(), false);
 });
+
+test('whoever a workspace is open to counts as reading it, and No, false or a late voice note never makes work shared', async (t) => {
+  const c = await company(t); const theo = Number(await addPerson(c.db, { email: 'theo@example.test', name: 'Theo', role: 'member', password: PW }));
+  T.saveTeam(c.db, c.work, { entry: 'closed' }, 1); assert.ok(!K.readersIn(c.db, c.work).includes(theo)); T.saveTeam(c.db, c.work, { entry: 'open' }, 1); assert.ok(K.readersIn(c.db, c.work).includes(theo)); assert.deepEqual(K.readersIn(c.db, c.home), [1]);
+  T.saveTeam(c.db, c.home, { entry: 'open' }, 1); c.say((u) => { assert.match(u, /Personal\. Read by 3 people, staff included/); return { n: 0, sure: false }; });
+  await c.ask.begin('Plan something', { userId: 1, own: false }); assert.equal(last(c).own, true, 'not sure: private whatever came with it');
+  // Typed up while the place is being worked out: never checked, so still its writer's alone.
+  const note = { id: 'n', kind: 'audio', name: 'a.m4a', transcript: null }; c.db.prepare("INSERT INTO files (id, source, path, name, mime, kind, size, status, uploaded_by, created_at) VALUES ('n', 'upload', '/x', 'a.m4a', 'x', 'audio', 1, 'ok', 1, 1)").run();
+  startKnows({ db: c.db, tasks: c.tasks, ask: c.ask, adapter: c.adapter, log: quiet, files: { row: () => note, transcriber: { wait: async () => {} } }, complete: async (s, u) => { note.transcript = 'Ellis is ill'; return /which workspace/.test(s) ? JSON.stringify({ n: c.at(u, T.team(c.db, c.work).name), sure: true }) : JSON.stringify({ facts: [], asks: [], clean: 'Order boxes', bare: 'Order boxes' }); } });
+  await c.ask.begin('Order boxes', { userId: 1, files: ['n'] }); assert.equal(last(c).own, true); assert.equal(c.db.prepare("SELECT 1 FROM info_files WHERE file_id = 'n'").get(), undefined, 'not marked as checked');
+});
+test('files with no words are shown only to who may have what they hold', async (t) => {
+  const c = await company(t); K.addKind(c.db, { name: 'Supplier bills', details: ['amount'] });
+  c.db.prepare("INSERT INTO files (id, source, path, name, mime, kind, size, status, uploaded_by, created_at) VALUES ('b', 'upload', '/x', 'bill.pdf', 'x', 'pdf', 1, 'ok', 1, 1)").run(); K.setFile(c.db, 'b', [{ kind: 'Supplier bills', details: ['amount'] }]);
+  const made = []; const tasks = { knowsBy: (_f, filed) => { made.filed = filed; } }; const ask = { start: (_t, o) => { made.push(o); return o.id; } };
+  startKnows({ db: c.db, tasks, ask, adapter: c.adapter, log: quiet, files: { row: (x) => c.db.prepare('SELECT * FROM files WHERE id = ?').get(x) }, complete: async () => '{}' });
+  await ask.begin('', { userId: 1, team: c.work, files: ['b'] }); assert.ok(made[0].id);
+  const id = Number(c.db.prepare("INSERT INTO tasks (ref, brand_id, title, brief, status, session_id, owner_id, created_at, updated_at) VALUES ('F-1', ?, 'x', 'x', 'working', 's', 1, 1, 1)").run(c.work).lastInsertRowid);
+  made.filed(id, made[0].id); assert.deepEqual(K.readersOfTask(c.db, id), [1], 'Sam has no supplier bills');
+});
+test('private work isn’t given to a colleague by the workspace’s own setting; shared work is', async (t) => {
+  const c = await company(t); saveWorkspaceRule(c.db, c.work, { default_worker: `user:${c.sam}` }); const name = T.team(c.db, c.work).name;
+  const mk = async (isPrivate) => c.db.prepare('SELECT * FROM tasks WHERE ref = ?').get((await c.tasks.create({ brand: name, title: 'Plan', brief: 'b', start: false, owner: '1', isPrivate })).ref);
+  const mine = await mk(true); assert.match(mine.worker || 'agent:1', /^agent:/); assert.equal(T.personSees(c.db, c.sam, mine.id), false); assert.equal((await mk(false)).worker, `user:${c.sam}`);
+});
+test('a number seen in the talk is never taken for the request’s own task', async (t) => {
+  const { db, adapter, tasks, work } = await company(t); const name = T.team(db, work).name;
+  const ask = createAsk({ db, adapter, tasks, baseUrl: 'https://app.test', log: quiet, pollMs: 20 }); t.after(() => ask.stop());
+  const id = ask.start('Plan something', { userId: 1, team: work, own: true }); const other = await tasks.create({ brand: name, title: 'Somebody else’s', brief: 'b', start: false });
+  await until(() => db.prepare('SELECT run_id FROM asks WHERE id = ?').get(id)?.run_id); adapter.status[db.prepare('SELECT run_id FROM asks WHERE id = ?').get(id).run_id] = { status: 'completed', output: `Filed as ${other.ref}` };
+  await until(() => db.prepare('SELECT status FROM asks WHERE id = ?').get(id).status === 'done'); assert.notEqual(db.prepare('SELECT ref FROM asks WHERE id = ?').get(id).ref, other.ref);
+});
+
+const CHROME = ['/usr/bin/google-chrome', '/usr/bin/chromium-browser'].find((p) => fs.existsSync(p));
+for (const [size, viewport] of [['computer', { width: 1280, height: 800 }], ['phone', { width: 390, height: 780 }]]) {
+  test(`the real box, ${size}: no question, and Private goes with the one request`, { skip: !CHROME && 'no Chrome', timeout: 120000 }, async (t) => {
+    const c = await company(t); c.say((u) => ({ n: c.at(u, T.team(c.db, c.work).name), sure: true }));
+    const later = createLater({ db: c.db, tasks: c.tasks, ask: c.ask, log: quiet, attachments: async () => null, claim() {}, discard() {} }); t.after(() => later.stop?.());
+    const server = createApp({ db: c.db, tasks: c.tasks, adapter: c.adapter, ask: c.ask, later, knows: c.knows, auth: createAuth({ db: c.db, log: quiet, secureCookies: false }), baseUrl: 'http://app.test', log: quiet }).listen(0, '127.0.0.1'); await new Promise((r) => server.once('listening', r)); t.after(() => (server.closeAllConnections(), server.close()));
+    const { chromium } = await import('playwright-core'); const browser = await chromium.launch({ executablePath: CHROME }); t.after(() => browser.close());
+    const page = await (await browser.newContext({ viewport })).newPage(); const base = `http://127.0.0.1:${server.address().port}`;
+    await page.goto(`${base}/login`); await page.fill('input[name=email]', 'alex@example.test'); await page.fill('input[name=password]', PW); await Promise.all([page.waitForURL((u) => !/login/.test(u.pathname)), page.click('form button[type=submit], form button.primary, form button:not([type=button])')]);
+    await page.goto(base); await pageReady(page);
+    assert.equal(await page.locator('form.ask .tm-tob').count(), 0); assert.equal(await page.locator('form.ask .tm-only').isVisible(), true);
+    if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/box-${size}.png` });
+    const send = async (words) => { const n = c.sent.length; await page.fill('form.ask textarea', words); await page.click('form.ask .send'); await until(() => c.sent.length > n); };
+    await send('Order boxes'); assert.deepEqual(last(c), { team: c.work, own: false });
+    await page.click('form.ask .tm-only'); await send('Order boxes'); assert.deepEqual(last(c), { team: c.work, own: true });
+    await until(async () => !(await page.isChecked('form.ask input[name=private]'))); await send('Order boxes'); assert.deepEqual(last(c), { team: c.work, own: false }, 'off again for the next one');
+  });
+}

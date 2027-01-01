@@ -7,7 +7,7 @@
 // person's job in a sentence; what stands is these rows, and every check below is code alone.
 //
 // Where several people read the same work, it carries only what every one of them may have.
-import { audience as audienceOf, isOutside, isOwner, isPrivate, startsIn, teamsOn } from './teams.js';
+import { audience as audienceOf, isOutside, isOwner, isPrivate, personReach, teamsOn } from './teams.js';
 
 import { getTaskById } from './db.js';
 
@@ -278,8 +278,8 @@ export function sayLevel(r) {
 export const readersOfTask = (db, taskId) => audienceOf(db, taskId);
 export const alone = (db, taskId) => readersOfTask(db, taskId).length === 1;
 export const privateWork = (db, taskId) => isPrivate(db, taskId) && alone(db, taskId);
-// Everyone who would read shared work in a workspace.
-export const readersIn = (db, teamId) => db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all().map((r) => r.id).filter((u) => startsIn(db, u).some((t) => t.brand_id === Number(teamId)));
+// Everyone who would read shared work in a workspace: its people, owners, and whoever it is open to or shared with.
+export const readersIn = (db, teamId) => db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all().map((r) => r.id).filter((u) => personReach(db, u).has(Number(teamId)));
 
 // --- What a task is about, and so who sees it
 // asks: [{ kind, details }] as sorted. Only what its own person may have counts, as they get no more than that.

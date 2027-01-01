@@ -326,8 +326,8 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
         if (!teamsOn(db)) throw say('Switch on workspace access first, in Admin settings, Workspaces.');
         const without = complete ? [] : db.prepare('SELECT id, name FROM agents').all().filter((a) => agentLive(a.id)).filter((a) => !adapterOf(a.id)?.plain);
         if (without.length) throw say(`${without.map((a) => a.name).join(' and ')} can’t keep to this, as it has no TechTeamUp add-on. Disconnect it in Admin settings, Agents, or use Hermes Agent for it, then switch this on.`);
-        for (const a of complete ? [] : db.prepare('SELECT id, name FROM agents').all().filter((x) => agentLive(x.id))) if (!/ok/i.test(await adapterOf(a.id).plain('Answer with the word OK.', 'Ready?').then((d) => d?.text, (e) => { log.error?.(`who gets what, ${a.name}: ${e.message}`); return ''; }))) throw say(`${a.name} didn’t answer, or its TechTeamUp add-on is an older one. Update it, then try again.`);
-        if (!/ok/i.test(await ai('Answer with the word OK.', 'Ready?'))) throw say('The agent didn’t answer. Try again shortly.');
+        for (const a of complete ? [] : db.prepare('SELECT id, name FROM agents').all().filter((x) => agentLive(x.id))) if (!/^\W*ok\b/i.test(await adapterOf(a.id).plain('Answer with the word OK.', 'Ready?').then((d) => d?.text, (e) => { log.error?.(`who gets what, ${a.name}: ${e.message}`); return ''; }))) throw say(`${a.name} didn’t answer, or its TechTeamUp add-on is an older one. Update it, then try again.`);
+        if (!/^\W*ok\b/i.test(await ai('Answer with the word OK.', 'Ready?'))) throw say('The agent didn’t answer. Try again shortly.');
       }
       db.prepare("INSERT INTO meta (key, value) VALUES ('knows_on', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(want ? '1' : '0');
       if (want) db.prepare('INSERT OR IGNORE INTO info_uncut (session_id) SELECT session_id FROM tasks WHERE session_id IS NOT NULL').run();
@@ -440,7 +440,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
   // belongs to; when that isn't plain it starts as its writer's alone, and they share it if they like.
   async function placeFor(uid, text, o) {
     const mine = startsIn(db, uid);
-    const as = (t, sure) => ({ team: t.brand_id, own: o.own ?? (!sure || t.new_tasks === 'private') });
+    const as = (t, sure) => ({ team: t.brand_id, own: o.own === true || !sure || (o.own == null && t.new_tasks === 'private') });
     if (mine.length === 1) return as(mine[0], true);
     const size = (t) => K.readersIn(db, t.brand_id).length;
     const narrow = [...mine].sort((a, b) => size(a) - size(b))[0];
@@ -467,22 +467,30 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       if (o.team === '') o = { ...o, team: null };
       if (o.team == null && !startsIn(db, uid).length) return ask.start(text, o); // in no workspace: refused there, in its words
       await files?.transcriber?.wait?.(o.files || []); // a voice note is read as its words
-      const spoken = (o.files || []).map((id) => files?.row(id)).filter((f) => f?.kind === 'audio').map((f) => f.transcript).filter(Boolean).join('\n\n');
+      // As they are at this moment: one typed up while this is being worked out was never checked.
+      const notes = (o.files || []).map((id) => files?.row(id)).filter((f) => f?.kind === 'audio').map((f) => ({ id: f.id, unheard: unheard(f), words: f.transcript }));
+      const spoken = notes.map((f) => f.words).filter(Boolean).join('\n\n');
       const whole = [typed, spoken].filter(Boolean).join('\n\n');
       // Nobody is asked who it is for: what it says and who wrote it settle that.
       if (o.team == null) o = { ...o, ...(await placeFor(uid, whole, o)) };
       // One that couldn't be typed up can't be checked, so nobody but its writer gets it.
-      if ((o.files || []).some((x) => unheard(files?.row(x)))) o = { ...o, own: true };
+      if (notes.some((f) => f.unheard)) o = { ...o, own: true };
       for (const id of o.files || []) await api.readFile(id, { own: !!o.own, by: uid });
       if (o.files?.length) o = { ...o, files: o.files.filter((id) => !K.sickFile(db, id)) };
-      if (!whole.trim()) return ask.start(text, o);
+      if (!whole.trim()) {
+        // Files and no words: who sees it follows from what they hold.
+        const id = o.id || crypto.randomUUID();
+        handed.set(id, wordsIn(o.files));
+        if (!o.own) filing.set(id, (o.files || []).flatMap((x) => K.fileAsks(db, x)));
+        return ask.start(text, { ...o, id });
+      }
       const r = await api.incoming({ text: whole, userId: uid, readers: K.readersIn(db, o.team), own: !!o.own });
       if (r.health && !r.bare.trim() && !r.words.trim()) throw say(K.HEALTH_LEFT);
       const id = o.id || crypto.randomUUID();
       const own = !!o.own || !r.words.trim();
       const words = r.words.trim() ? r.words : r.bare;
       // Who sees the task follows from what it is about, so there is nothing to choose.
-      if (words === whole) (o.files || []).filter((x) => files?.row(x)?.kind === 'audio').forEach((x) => K.setFile(db, x, []));
+      if (words === whole) notes.filter((f) => !f.unheard).forEach((f) => K.setFile(db, f.id, []));
       handed.set(id, wordsIn(o.files));
       if (!own) filing.set(id, [...r.asked, ...(o.files || []).filter((x) => files?.row(x)?.kind !== 'audio').flatMap((x) => K.fileAsks(db, x))]);
       return ask.start(words === whole ? text : words, { ...o, id, own, files: words === whole ? o.files : (o.files || []).filter((x) => files?.row(x)?.kind !== 'audio') });

@@ -39,13 +39,14 @@ import { answersText, cancelOpen, cleanQuestions, createSet, optionsRefusal, opt
 import { FULL_SYNC_MS } from './cronsync.js';
 import { cutRunTasks } from './runtasks.js';
 import { heldNote, heldWait, holdWait } from './heldwait.js';
-import { allWorkChat, ownTakesTask, walledFrom, accountOwnerId, addTaskMessage, findPerson, agentWorkspaces, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
+import { allWorkChat, ownTakesTask, walledFrom, accountOwnerId, addTaskMessage, findPerson, agentWorkspaces, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, teamAgent, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
 import { outsideScope } from './projectscope.js';
 import { viewer } from './viewer.js';
 import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantTap, SCOPES, useGrant } from './grants.js';
 import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeString, localeTime } from './clock.js';
 import { jobOfInput, jobsAhead } from './repeats.js';
+import { knowsOn } from './knows.js';
 import { memoryPlace, ownersOnly, runTeams, setPrivate, sharesByDefault, team as teamRow, teamsOn } from './teams.js';
 import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunNote, memberRunRules, noteRun, personOfRun, teamRunNote, teamRunRules, scopeOfRun } from './runscope.js';
 import { isNoAiAccount } from './aiready.js';
@@ -2267,6 +2268,8 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       if (!p) throw new Error(`No person called "${w}" to watch it.`);
       return p;
     });
+    // With Who gets what on, work that starts private isn't handed to a colleague by the workspace's setting: they'd read it.
+    if (knowsOn(db) && !worker && (isPrivate ?? teamRow(db, b.id)?.new_tasks === 'private') && String(roles.worker || '').startsWith('user:') && roles.worker !== `user:${roles.owner_id ?? accountOwnerId(db)}`) roles.worker = `agent:${(teamAgent(db, b.id) || mainAgent(db)).id}`;
     const byPerson = String(roles.worker || '').startsWith('user:');
     const full = String(title || '').replace(/\s+/g, ' ').trim();
     if (!full) throw new Error('title is required.');
