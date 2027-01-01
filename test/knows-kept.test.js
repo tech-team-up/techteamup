@@ -62,7 +62,7 @@ test('a page passes as it is only when two looks, to its end, find nothing anybo
     look([stock], [stock]); assert.deepEqual(await page(w), { ok: true, whole: true }, 'stock only: as it is, and never its picture');
     look([stock, bill], [stock, bill]); const r = await page(w); assert.match(r.text, /40 pans/); assert.doesNotMatch(r.text, /Corvane|900/); assert.equal(r.all, undefined);
     look([stock], [stock, bill]); assert.ok(!(await page(w)).whole, 'only the look at kinds saw it'); look([stock, bill], [stock]); assert.ok(!(await page(w)).whole, 'only the look at facts saw it');
-    look([stock], undefined); assert.ok(!(await page(w)).whole, 'no clear answer'); look([stock], [stock]); assert.ok(!(await page(w, 'x'.repeat(60_001))).whole, 'too long to read to its end');
+    look([stock], undefined); assert.ok(!(await page(w)).whole, 'no clear answer'); look(undefined, [stock]); assert.ok(!(await page(w)).whole, 'no clear answer from the other look'); look([stock], [stock]); assert.ok(!(await page(w, 'x'.repeat(60_001))).whole, 'too long to read to its end');
     look([], [{ kind: 'Refunds', kind_about: 'Money given back', details: ['amount'] }]); assert.ok(!(await page(w)).whole);
   }
   assert.ok(K.kindNamed(c.db, 'Refunds'), 'the owner is asked who gets it'); look([bill], [bill]); assert.deepEqual(await page('A-5'), { ok: true, whole: true, all: true }, 'an owner alone');
@@ -91,4 +91,12 @@ test('other owners are still told when an owner opens a private task, on or off'
     c.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('quiet_hours', '')").run(); const tell = n.tell.bind(n); n.tell = (task, line, ids, kind) => { asked.push(`${task.title} -> ${ids}`); return tell(task, line, ids, kind); }; await n.privateOpened({ ...c.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) }, { by: c.alex, why: 'Cover' });
     assert.ok(asked.some((x) => x.includes('A private task of Sam') && x.startsWith('{')), `on: ${on}: ${asked.join(' | ')}`);
   }
+});
+
+test('a kind everybody here has isn’t given to somebody from outside by way of a page', async (t) => {
+  const c = await company(t); const agent = c.db.prepare('SELECT * FROM agents ORDER BY id LIMIT 1').get(); K.addKind(c.db, { name: 'Shift times', details: ['start'], openAll: true });
+  const row = { text: 'Early starts at 6', kind: 'Shift times', details: ['start'] }; const k = startKnows({ db: c.db, tasks: c.tasks, adapter: {}, complete: async () => JSON.stringify({ facts: [row], holds: [row], asks: [], clean: '', open: true }), log: quiet }); k.pageOf = () => 0;
+  const id = c.task('G-1', c.work, c.sam, 500); T.setPrivate(c.db, id, true, c.sam); const page = () => k.cut(agent, 's-G-1', { tool: 'browser', text: 'page', page: true });
+  assert.deepEqual(await page(), { ok: true, whole: true }); T.setStanding(c.db, c.sam, 'outside', c.alex); assert.ok(T.isOutside(c.db, c.sam), 'he is from outside now');
+  const r = await page(); assert.ok(!r.whole); assert.doesNotMatch(r.text || '', /Early starts/);
 });

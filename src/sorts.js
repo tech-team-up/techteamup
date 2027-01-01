@@ -45,7 +45,7 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
   };
   async function sort(text, { by = '', outside = false, images = [] } = {}) {
     const d = await ask(SORT_PROMPT, `Today: ${today()}\nPeople here: ${people(db).map((p) => p.name).join(', ')}\n${outside ? `This came from outside, or is a file: ${by}` : `Written by: ${by}`}\n\nKinds so far:\n${kindList(db)}\n\nThe text, between the lines:\n-----\n${String(text).slice(0, 60_000)}\n-----`, { images });
-    return { facts: Array.isArray(d.facts) ? d.facts.slice(0, 80) : [], quiet: d.quiet === true, asks: Array.isArray(d.asks) ? d.asks.filter((a) => a && typeof a === 'object') : [], clean: typeof d.clean === 'string' ? d.clean : null, bare: typeof d.bare === 'string' ? d.bare : null };
+    return { read: Array.isArray(d.facts), facts: Array.isArray(d.facts) ? d.facts.slice(0, 80) : [], quiet: d.quiet === true, asks: Array.isArray(d.asks) ? d.asks.filter((a) => a && typeof a === 'object') : [], clean: typeof d.clean === 'string' ? d.clean : null, bare: typeof d.bare === 'string' ? d.bare : null };
   }
   // A kind that would be open to everybody working here is looked at once more, on its own, before it is. Either look
   // saying no keeps it closed, and an owner can open it (Who gets what, Everyone).

@@ -190,15 +190,17 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
       made.delete(k);
     },
     waitingToGo: () => going(db),
-    // Whose own browser the page that just came back is from, asked once for each. Steps can be going side by side, so it
-    // is somebody's own only when none of those still on their way is the company's or another person's. 0: the company's.
-    // null: it can't be told.
+    // Whose own browser the page that just came back is from, asked once for each. Steps can be going side by side and
+    // come back in any order, so once two different ones were on their way together, none of those is told apart: null.
+    // 0: the company's.
     pageOf(sessionId) {
       const l = (coming.get(sessionId) || []).filter((x) => now() - x.at < COMES);
-      if (l.length > 1) coming.set(sessionId, l.slice(1).concat(l[0].browser === COMPANY && l.some((x) => x.browser !== COMPANY) ? [l[0]] : []));
+      if (!l.length) { coming.delete(sessionId); return null; }
+      const [first, ...rest] = l;
+      const sure = l.every((x) => !x.mixed && x.browser === first.browser && (x.browser === COMPANY || x.who === first.who));
+      if (rest.length) coming.set(sessionId, sure ? rest : rest.map((x) => ({ ...x, mixed: true })));
       else coming.delete(sessionId);
-      if (!l.length) return null;
-      return l.every((x) => x.browser === COMPANY) ? 0 : l.every((x) => x.browser === keyOfPerson(l[0].who)) ? l[0].who : null;
+      return !sure ? null : first.browser === COMPANY ? 0 : first.browser === keyOfPerson(first.who) ? first.who : null;
     },
     // One step: { ok, pass, browser, person } or why not. url is given when the step opens an address.
     step(sessionId, url = null) {

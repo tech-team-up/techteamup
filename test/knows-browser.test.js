@@ -33,5 +33,10 @@ test('with Who gets what on, a company login opens for whoever may use it, and e
   // Two at once: neither is taken for his own, whichever is back first.
   for (const two of [[own, open], [open, own]]) { for (const f of two) f(); assert.deepEqual([b.pageOf('s-1'), b.pageOf('s-1') === sam], [null, false]); while (b.pageOf('s-1') != null); }
   own(); b.pageOf('s-1');
+  // Two people's own browsers in one conversation: whichever comes back first, neither is taken for the other's.
+  const kit = Number(await addPerson(db, { email: 'kit@example.test', name: 'Kit', role: 'member', password: PW })); T.setPeople(db, place.id, [sam, kit], 1); T.setPrivate(db, id, false, sam);
+  const asKit = () => { const stop = plantRunKey({ userId: kit, taskId: id }); const r = own(); stop(); return r; };
+  own(); end(); assert.equal(asKit(), `p${kit}`, 'her turn, her browser'); assert.deepEqual([b.pageOf('s-1'), b.pageOf('s-1'), b.pageOf('s-1')], [null, null, null]);
+  const back = plantRunKey({ userId: sam, taskId: id }); t.after(back);
   const shy = createPersonBrowsers({ db, sendKey: 'send', mayCompany: (id) => id !== sam }); assert.equal(shy.step('s-1', 'https://books.example.com/bills').browser, `p${sam}`, 'an owner’s choice of people still counts');
 });

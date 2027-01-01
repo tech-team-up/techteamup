@@ -14,7 +14,7 @@ import { ownerIdOf, workerOf } from './people.js';
 import { createRecords } from './records.js';
 import { createSorts } from './sorts.js';
 import { createSteer } from './steer.js';
-import { asksWho, isOwner, isPrivate, startsIn, teamsOn } from './teams.js';
+import { isOutside, asksWho, isOwner, isPrivate, startsIn, teamsOn } from './teams.js';
 import { workOf } from './teamuse.js';
 
 const TEXT = /\.(txt|md|eml|html?|json|log)$/i;
@@ -168,10 +168,10 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
   async function pageFor(uids, text, company) {
     if (!uids.length) return [];
     const [holds, got] = await Promise.all([sorts.holds(text), sorts.sort(text, { by: 'A page the agent opened', outside: true })]);
-    const ok = async (f) => !!f && typeof f === 'object' && !(f.health && !sorts.healthOn()) && (mayAllHave(uids, f) || await sorts.openToAll(f));
+    const ok = async (f) => !!f && typeof f === 'object' && !(f.health && !sorts.healthOn()) && (mayAllHave(uids, f) || (!K.kindNamed(db, f.kind) && !uids.some((u) => isOutside(db, u)) && await sorts.openToAll(f)));
     const may = [];
     for (const f of got.facts) if (await ok(f) && String(f.text || '').trim()) may.push(f.text);
-    let all = !!holds && text.length <= 60_000 && got.facts.length < 80 && may.length === got.facts.length;
+    let all = !!holds && got.read && text.length <= 60_000 && got.facts.length < 80 && may.length === got.facts.length;
     for (const h of holds || []) {
       if (await ok(h)) continue;
       all = false;
