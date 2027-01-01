@@ -299,7 +299,9 @@ const known = (t) => WCHAN.find(([re]) => re.test(t?.wchan || ''))?.[1] || null;
 // The words for what a waiting thread waited on: runnable means it wanted the CPU and did not get it.
 // Asleep on a futex, it waited for another thread: the words go on to a collection that filled the
 // freeze and to the thread that was held up for most of it.
-function waitWords(top, { others = [], samples = 0, gcShare = 0 } = {}) {
+function waitWords(top, { others = [], samples = 0, gcShare = 0, memoryShare = 0, cpuShare = 0 } = {}) {
+  // The app's own memory stall filled it, and it did get a processor: what one sample caught says less.
+  if (memoryShare >= WORK_SHARE && cpuShare < WORK_SHARE && (!top || top.state === 'R')) return ', while the server was short of memory';
   if (!top) return '';
   if (top.state === 'R') return ', runnable but not given the CPU';
   if (known(top)) return `, on ${known(top)}`;
@@ -436,7 +438,7 @@ export function createStallWatch({ record, thresholdMs = THRESHOLD_MS, everyMs =
     // A request that took part without filling it is named too, with its share, never left out.
     const part = !pages.length && filled[0] ? `${filled[0].page} ${filled[0].worked_ms ? `took ${(filled[0].worked_ms / 1000).toFixed(1)} s of it` : `was open for ${(filled[0].open_ms / 1000).toFixed(1)} s of it`}` : '';
     const message = idleThread
-      ? `Server froze for ${secs} s waiting, not working (${detail.cpu_ms} ms of CPU)${waitWords(thread[0], { others, samples: samples.length, gcShare: gcMs / lagMs })}${pages.length ? ` while answering ${pages[0]}` : part ? `; ${part}` : ', no page request open'}`
+      ? `Server froze for ${secs} s waiting, not working (${detail.cpu_ms} ms of CPU)${waitWords(thread[0], { others, samples: samples.length, gcShare: gcMs / lagMs, memoryShare: (detail.app_memory_stall_ms || 0) / lagMs, cpuShare: (detail.app_cpu_stall_ms || 0) / lagMs })}${pages.length ? ` while answering ${pages[0]}` : part ? `; ${part}` : ', no page request open'}`
       : pages.length
         ? `Server froze for ${secs} s while answering ${pages[0]}`
         : `Server froze for ${secs} s (background work, ${part || 'no page request open'})`;
