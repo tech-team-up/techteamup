@@ -6,6 +6,7 @@ const bad = (m) => Object.assign(new Error(m), { status: 400 });
 const NOT_ASKED = { none: 'Nothing was asked', fail: bad };
 export const SIGN_IN_WHY = textMax('why', 300, { rest: 'it is one line for the person, and more about it goes in the task', ...NOT_ASKED });
 export const SIGN_IN_URL = textMax('url', 500, { rest: 'give the plain address of the sign-in page, without the tracking after it', ...NOT_ASKED });
+export const SITE_SHOWS = textMax('shows', 160, { rest: 'it is a few words for the person', ...NOT_ASKED });
 export function createSignInAsks({ db, now = Date.now }) {
   db.exec(`CREATE TABLE IF NOT EXISTS sign_in_asks (
     id INTEGER PRIMARY KEY,
@@ -23,8 +24,10 @@ export function createSignInAsks({ db, now = Date.now }) {
   for (const c of ['name', 'left_to_do']) if (!has.includes(c)) db.exec(`ALTER TABLE sign_in_asks ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
   // allow: the workspace that hasn't got this browser yet, for an owner to give it to first.
   if (!has.includes('allow')) db.exec('ALTER TABLE sign_in_asks ADD COLUMN allow INTEGER');
-  const view = (r) => r && { id: r.id, taskId: r.task_id, agent: r.agent, url: r.url, site: new URL(r.url).hostname, why: r.why, name: r.name || new URL(r.url).hostname.replace(/^www\./, ''), left: r.left_to_do, allow: r.allow, askedAt: r.asked_at, open: r.ended_at == null };
-  function ask({ taskId, agent, url, why, name = '', left = '', allow = null }) {
+  // shows: what it would show that not everybody here should see, in the assistant's words.
+  if (!has.includes('shows')) db.exec("ALTER TABLE sign_in_asks ADD COLUMN shows TEXT NOT NULL DEFAULT ''");
+  const view = (r) => r && { id: r.id, taskId: r.task_id, agent: r.agent, url: r.url, site: new URL(r.url).hostname, why: r.why, name: r.name || new URL(r.url).hostname.replace(/^www\./, ''), left: r.left_to_do, shows: r.shows, allow: r.allow, askedAt: r.asked_at, open: r.ended_at == null };
+  function ask({ taskId, agent, url, why, name = '', left = '', allow = null, shows = '' }) {
     let u;
     try {
       u = new URL(/^[a-z]+:\/\//i.test(String(url)) ? url : `https://${url}`);
@@ -37,10 +40,12 @@ export function createSignInAsks({ db, now = Date.now }) {
     const w = String(why || '').replace(/\s+/g, ' ').trim();
     if (!w) throw bad(`why is required: one line (${SIGN_IN_WHY.most}) on what it is for.`);
     SIGN_IN_WHY.check(w);
+    const seen = String(shows || '').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
+    SITE_SHOWS.check(seen);
     // One at a time for a task and browser: a new one takes the last one's place.
     return db.transaction(() => {
       db.prepare('UPDATE sign_in_asks SET ended_at = ? WHERE task_id = ? AND agent = ? AND ended_at IS NULL').run(now(), taskId, agent);
-      return view(db.prepare('SELECT * FROM sign_in_asks WHERE id = ?').get(db.prepare('INSERT INTO sign_in_asks (task_id, agent, url, why, name, left_to_do, allow, asked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(taskId, agent, u.href, w, String(name).slice(0, 60), String(left).slice(0, 300), allow, now()).lastInsertRowid));
+      return view(db.prepare('SELECT * FROM sign_in_asks WHERE id = ?').get(db.prepare('INSERT INTO sign_in_asks (task_id, agent, url, why, name, left_to_do, allow, shows, asked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(taskId, agent, u.href, w, String(name).slice(0, 60), String(left).slice(0, 300), allow, seen, now()).lastInsertRowid));
     })();
   }
   const get = (id) => view(db.prepare('SELECT * FROM sign_in_asks WHERE id = ?').get(Number(id)));

@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -12,7 +15,8 @@ import { createHeldYes } from '../src/heldyes.js';
 import { codeAt } from '../src/secondstep.js';
 import { issueRunKey } from '../src/runscope.js';
 import * as T from '../src/teams.js';
-import { listConnections, sawConnections } from '../src/teamuse.js';
+import { createSystems } from '../src/clientsystems.js';
+import { listConnections, sawConnections, setConnection } from '../src/teamuse.js';
 import { pageReady, quiet, setup } from './helpers.js';
 
 // Approvals through the whole app: what the assistant holds, and who a person is, over HTTP.
@@ -397,7 +401,7 @@ test('a lost phone and a saved password together still can’t set the step up a
 });
 
 // ---- the assistant's browser ----
-async function withGate(t) {
+async function withGate(t, more = {}) {
   const asked = [];
   let free = [];
   let filled = [];
@@ -416,6 +420,7 @@ async function withGate(t) {
       }
       if (q.url === '/free-sites') return say(200, { sites: free });
       if (q.url === '/sign-in') return say(200, signs.shift() || { state: 'person', why: "1Password isn't connected.", filled: [] });
+      if (q.url === '/never') return say(200, { never: /hsbc/.test(body.url) });
       if (q.url === '/connected-sites') return say(200, { sites: body.sites.map((s) => s.split('.').slice(-2).join('.')) });
       if (q.url === '/forget-site') return noForget ? say(502, { error: 'The browser isn’t answering.' }) : say(200, { signed_out: 2 });
       if (q.url === '/person') return say(200, body.minutes ? { person_driving: true, until: Math.floor(Date.now() / 1000) + 600, live: '/browser-live/view?t=LIVE-LINK', filled: filled.splice(0) } : { person_driving: false, filled: filled.splice(0) });
@@ -423,7 +428,7 @@ async function withGate(t) {
     });
   }));
   t.after(() => { gate.closeAllConnections(); gate.close(); });
-  const x = await rig(t, { browserGate: { url: at(gate), key: 'SEND-KEY' } });
+  const x = await rig(t, { browserGate: { url: at(gate), key: 'SEND-KEY' }, ...more });
   return { ...x, asked, fills: (f) => (filled = f), signs: (...s) => signs.push(...s), failForget: (yes) => (noForget = yes) };
 }
 test('what the browser tried to send: asked, shown in full, sent once', async (t) => {
@@ -1013,4 +1018,67 @@ test('a workspace without the browser: an owner gives it in one press on the tas
   assert.equal((await call('connection_request', { ref: x.task.ref, system: 'Trello', url: 'https://trello.com/login' })).status, 'connected');
   assert.deepEqual(record(x, 'signed itself in').map((l) => l.by), [x.priya], 'on the record as hers');
   assert.match((await call('connections')).connections.find((c) => c.system === 'Trello').can_use, /Priya/);
+});
+
+test('a website that shows money waits for an owner, who reads who else would get it', async (t) => {
+  const x = await withGate(t);
+  const brand = x.db.prepare('SELECT brand_id FROM tasks WHERE ref = ?').get(x.task.ref).brand_id;
+  T.switchOn(x.db, 1);
+  T.saveTeam(x.db, brand, { entry: 'closed' }, 1);
+  T.setPeople(x.db, brand, [x.priya], 1);
+  T.setAgentOff(x.db, x.priya, false, 1);
+  const main = mainAgent(x.db).id;
+  sawConnections(x.db, main, ['web', 'web-browser', 'web-held']);
+  for (const n of ['web-browser', 'web-held']) setConnection(x.db, main, n, { used_by: 'teams', teams: [brand] }, 1);
+  x.set.setApprover(x.owner, 'set-up', x.priya, 'web', null); // she may sign the browser in to other sites
+  const connect = (a) => x.mcp('connection_request', { ref: x.task.ref, ...a, run: issueRunKey(x.db, 1, { taskId: getTask(x.db, x.task.ref).id }).token });
+  const tried = () => x.asked.filter((a) => a[1] === '/sign-in').length;
+  const cardOf = async (who) => /<section class="cc" id="sign-in-[^]*?<\/section>/.exec(await (await who.get(`/t/${x.task.ref}`)).text())[0];
+  const [me, her] = [await x.login('owner@example.test'), await x.login('priya@example.test')];
+  await x.setUpStep(me);
+  await x.setUpStep(her);
+  // One we know by its address, whatever the assistant calls it or leaves out, and one it says so about.
+  for (const [a, words] of [[{ system: 'Accounts', url: 'https://login.xero.com/' }, /Priya[^<]* could then ask about your profit, bank balances/], [{ system: 'Office 365', url: 'https://login.microsoftonline.com/' }, /could then ask about every email and file/], [{ system: 'Sage', url: 'https://sage.example/', shows: 'your <b>profit</b>.' }, /could then ask about your &lt;b&gt;profit&lt;\/b&gt;\. They share this browser with you, so Sage can’t/]]) {
+    const r = await connect(a);
+    assert.equal(r.status, 'waiting for an owner', JSON.stringify(r));
+    assert.equal(tried(), 0, 'not signed in to first, even with its login saved');
+    assert.match(await cardOf(me), words);
+    assert.match(await cardOf(me), /<button/);
+    assert.doesNotMatch(await cardOf(her), /<button/, 'hers to open on other sites, not this one');
+    const ask = x.db.prepare('SELECT id FROM sign_in_asks WHERE ended_at IS NULL').get().id;
+    assert.equal((await her.form('/assistant-browser', { ask })).status, 403);
+    assert.match(await (await me.get(`/assistant-browser?ask=${ask}`)).text(), words);
+  }
+  assert.match((await connect({ system: 'HSBC', url: 'https://www.hsbc.co.uk/', shows: 'bank balances' })).error, /never signed in to banks/);
+  // Anything else goes on as it did.
+  x.signs(IN);
+  assert.equal((await connect({ system: 'Trello', url: 'https://trello.com/login' })).status, 'connected');
+  // The owner said yes: it is theirs to use from then on, signed in again without asking.
+  await connect({ system: 'Sage', url: 'https://sage.example/', shows: 'your profit' });
+  const ask = x.db.prepare('SELECT id FROM sign_in_asks WHERE ended_at IS NULL').get().id;
+  assert.equal((await me.form('/assistant-browser', { ask })).status, 303);
+  await me.form('/assistant-browser/done', { ask });
+  x.signs(IN);
+  assert.equal((await connect({ system: 'Sage' })).status, 'connected');
+});
+
+test('a system an owner kept to owners isn’t handed to everyone by signing in to its website', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-narrow-'));
+  fs.writeFileSync(`${dir}/cmd.mjs`, "console.log(JSON.stringify({ ok: true, message: 'Connected.', connected: ['xero'], offered: ['xero'], prepared: [], settling: false }));");
+  const x = await withGate(t, { systems: createSystems({ command: `${process.execPath} ${dir}/cmd.mjs` }) });
+  const brand = x.db.prepare('SELECT brand_id FROM tasks WHERE ref = ?').get(x.task.ref).brand_id;
+  T.switchOn(x.db, 1);
+  T.saveTeam(x.db, brand, { entry: 'closed' }, 1);
+  T.setPeople(x.db, brand, [x.priya], 1);
+  T.setAgentOff(x.db, x.priya, false, 1);
+  const main = mainAgent(x.db).id;
+  sawConnections(x.db, main, ['web', 'web-browser', 'web-held', 'xero']);
+  for (const n of ['web-browser', 'web-held']) setConnection(x.db, main, n, { used_by: 'teams', teams: [brand] }, 1);
+  const go = (name, a) => x.mcp(name, { ref: x.task.ref, url: 'https://go.xero.com/', why: 'To read it', ...a, run: issueRunKey(x.db, 1, { taskId: getTask(x.db, x.task.ref).id }).token });
+  for (const [n, a] of [['connection_request', { system: 'The accounts' }], ['browser_sign_in', {}]]) assert.match((await go(n, a)).error, /isn’t on for everyone who shares this browser[^]*private task/, n);
+  assert.equal(x.db.prepare('SELECT COUNT(*) n FROM sign_in_asks').get().n, 0);
+  assert.equal(x.asked.filter((a) => a[1] === '/sign-in').length, 0);
+  // Given to that workspace by an owner, its website is an owner's to open like any other that shows money.
+  setConnection(x.db, main, 'xero', { used_by: 'teams', teams: [brand] }, 1);
+  assert.equal((await go('connection_request', { system: 'The accounts' })).status, 'waiting for an owner');
 });

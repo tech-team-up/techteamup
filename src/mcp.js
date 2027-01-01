@@ -8,7 +8,7 @@ import { WORKSPACE_ICONS, WORKSPACE_COLOURS } from './workspaces.js';
 import { FROM_MAX, MAX_WAIT_S, URGENT_OPTION, URGENT_QUESTION } from './urgent.js';
 import { KEY_LABEL, KEY_NAME, KEY_LINK, KEY_STEP, KEY_STEPS, KEY_WHY } from './keyasks.js';
 import { SITE_NAME } from './sites.js';
-import { SIGN_IN_URL, SIGN_IN_WHY } from './signinasks.js';
+import { SIGN_IN_URL, SIGN_IN_WHY, SITE_SHOWS } from './signinasks.js';
 import { EXPECTED_MAX_MINUTES, WORKER_TITLE_MAX } from './workers.js';
 import { NOTE_MAX } from './errors.js';
 import { REVIEW_NOTE_MAX } from './feedback.js';
@@ -912,12 +912,13 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
         ref: taskRef('The task it is for'),
         url: z.string().describe(`The https:// address of the page it signs in at, ${SIGN_IN_URL.says}`),
         why: z.string().describe(`One plain line for the person: what you will read there, ${SIGN_IN_WHY.says}`),
+        shows: z.string().optional().describe(`What it would show that not everyone should see, such as profit, pay or a mailbox, ${SITE_SHOWS.says}`),
       },
     }, wrap('browser_sign_in', (a, extra) => {
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
-      if (connect) return connect.request(t, { url: a.url, why: a.why, kind: 'connect' }, extra?.scope, keyAgent(extra));
-      const r = signIns.ask({ taskId: t.id, agent: signIns.whose ? signIns.whose(t, a.url, keyAgent(extra)) : keyAgent(extra), url: a.url, why: a.why });
+      if (connect) return connect.request(t, { url: a.url, why: a.why, shows: a.shows, kind: 'connect' }, extra?.scope, keyAgent(extra));
+      const r = signIns.ask({ taskId: t.id, agent: signIns.whose ? signIns.whose(t, a.url, keyAgent(extra)) : keyAgent(extra), url: a.url, why: a.why, shows: a.shows });
       signIns.asked?.(t, r);
       return { site: r.site, next: 'The task shows them a Sign in button. Send only a summary with task_update (no status, needs, context, options or action), say in your reply which site and why, then end your turn.' };
     }));
@@ -941,12 +942,13 @@ how: website (default). lookups is a separate read-only link that exists for a f
         login: z.string().optional().describe(`Which saved login, by its title, when you were told there are several. ${cutAt(120)}`),
         do: z.enum(['connect', 'who', 'login', 'disconnect']).optional().default('connect'),
         how: z.enum(['website', 'lookups']).optional().default('website'),
-        workspaces: z.array(z.string()).optional().describe('For a look-up system: who for, as workspace names, when they said. An owner can change it on the card'),
+        shows: z.string().optional().describe(`What it would show that not everyone at the company should see: profit, bank balances, pay, staff records, a mailbox. A few plain words that finish "they could then ask about ...", ${SITE_SHOWS.says}. Leave it out when there is nothing like that`),
+        workspaces: z.array(z.string()).optional().describe('With do who only: the workspaces they asked for it to be on in. A new connection always starts with company owners, and they add workspaces on the card'),
       },
     }, wrap('connection_request', async (a, extra) => {
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
-      return connect.request(t, { system: a.system, url: a.url, why: a.why, login: a.login, kind: a.do, how: a.how, who: a.workspaces }, extra?.scope, keyAgent(extra));
+      return connect.request(t, { system: a.system, url: a.url, why: a.why, login: a.login, shows: a.shows, kind: a.do, how: a.how, who: a.workspaces }, extra?.scope, keyAgent(extra));
     }));
   }
   if (urgent) {

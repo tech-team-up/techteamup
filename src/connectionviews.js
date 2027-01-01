@@ -68,9 +68,11 @@ export function myConnections({ mine, rest, owners, me, sites = null, error = ''
 
 const whoNames = (people) => (people.length ? words(people.map((p) => p.name)) : 'Nobody is in it yet');
 // Choosing who can use it: workspaces, each with the people it means. One possible answer isn't asked about.
-export function whoFields(list, chosen) {
-  const said = (c) => `${esc(whoNames(c.people))}${c.note ? `. ${esc(c.note)}.` : ''}${c.together ? '. They share an assistant, so it’s all of them or none.' : ''}`;
-  if (list.length === 1) return `<fieldset class="cx-pick"><legend>Who can use it</legend><p>${said(list[0])}</p></fieldset>`;
+// shows: what anybody given it could ask about, said for each workspace whose people aren't all owners.
+export function whoFields(list, chosen, shows = '') {
+  const sees = (c) => (shows && c.staff?.length ? `</small><small class="cx-sees">${esc(words(c.staff.map((p) => p.name)))} could then ask about ${esc(shows)}. So could anyone added later.` : '');
+  const said = (c) => `${esc(whoNames(c.people))}${c.note ? `. ${esc(c.note)}.` : ''}${c.together ? '. They share an assistant, so it’s all of them or none.' : ''}${sees(c)}`;
+  if (list.length === 1) return `<fieldset class="cx-pick"><legend>Who can use it</legend><p><small>${said(list[0])}</small></p></fieldset>`;
   return `<fieldset class="cx-pick"><legend>Who can use it?</legend><div class="cx-places">${list.map((c) => `<label class="cx-place"><input type="checkbox" name="place" value="${esc(c.value)}"${chosen.includes(c.value) ? ' checked' : ''}><span class="cx-lock">${c.key ? workspaceIcon(c.key) : c.value === 'owners' ? LOCK : PEOPLE}</span><span><b>${esc(c.label)}</b><small>${said(c)}</small></span></label>`).join('')}</div></fieldset>`;
 }
 
@@ -111,9 +113,9 @@ function connectForm({ svc, s, login = false, choices, chosen, people, body = nu
   const ask = askPart({ people, url, pick: body?.person || pick, open: !!(body?.person || pick), s });
   const vendor = stepsOf(svc, s, { body, certificate });
   vendor[0] = `<p class="cx-need">${esc(s.who)} does this part.</p>${vendor[0]}${login || one ? ask : ''}`;
-  const list = login || one ? vendor : [`${whoFields(choices, chosen)}${ask}`, ...vendor];
+  const list = login || one ? vendor : [`${whoFields(choices, chosen, s.shows)}${ask}`, ...vendor];
   const hidden = `${card ? `<input type="hidden" name="card" value="${card}">` : ''}${login ? chosen.map((p) => `<input type="hidden" name="place" value="${esc(p)}">`).join('') : ''}`;
-  const end = `${login || !one ? '' : whoFields(choices, chosen)}${warn(s)}${agreeBox(s, body)}<div class="set-acts"><button class="btn primary" data-wait="Testing it with ${esc(s.name)}…">Test and connect</button><span class="set-note">It’s kept only if it works.</span></div>`;
+  const end = `${login || !one ? '' : whoFields(choices, chosen, s.shows)}${warn(s)}${agreeBox(s, body)}<div class="set-acts"><button class="btn primary" data-wait="Testing it with ${esc(s.name)}…">Test and connect</button><span class="set-note">It’s kept only if it works.</span></div>`;
   return stepper({ list, action: `${url}/set`, at, end, hidden, error, id: card ? `cc-${card}-f` : `st-${svc}`, inline: !!card, stuck: !!card, track: card ? `/connect/card/${card}/step` : '' });
 }
 
@@ -138,7 +140,7 @@ export function connectCard(c, { ref = '', certificate = null } = {}) {
   if (!c.choices.length) return box('n', c.title, '<p>There’s no workspace to use it in yet. Add one in <a href="/admin/teams">Workspaces</a>.</p>');
   const wants = c.asker ? `<p>${esc(c.asker.name)} asked for this.</p>` : '';
   if (c.kind === 'disconnect') return box('d', c.title, `<form method="post" action="${url}/remove" class="st-one" data-keep data-inline="1"><input type="hidden" name="card" value="${c.id}"><p>${esc(words(c.uses.people.map((p) => p.name)) || 'Nobody')} can’t use it after this, and its login is deleted from this server.</p><p class="set-msg set-err st-err" role="alert" hidden></p><div class="set-acts"><button class="btn secondary danger" data-wait="Disconnecting…">Disconnect ${esc(c.s.name)}</button></div></form>`, cancel);
-  if (c.kind === 'who') return box('u', c.title, `${wants}<form method="post" action="${url}/use" class="st-one" data-keep data-inline="1"><input type="hidden" name="card" value="${c.id}">${whoFields(c.choices, c.chosen)}<p class="set-msg set-err st-err" role="alert" hidden></p><div class="set-acts"><button class="btn primary" data-wait="Saving…">Save</button></div></form>`, cancel);
+  if (c.kind === 'who') return box('u', c.title, `${wants}<form method="post" action="${url}/use" class="st-one" data-keep data-inline="1"><input type="hidden" name="card" value="${c.id}">${whoFields(c.choices, c.chosen, c.s.shows)}<p class="set-msg set-err st-err" role="alert" hidden></p><div class="set-acts"><button class="btn primary" data-wait="Saving…">Save</button></div></form>`, cancel);
   return box(`o${c.askedOf ? 'a' : ''}`, c.title, `${wants}${c.askedOf ? `<p>${esc(c.askedOf)} has been asked to add it. You can still do it yourself.</p>` : ''}${connectForm({ svc: c.svc, s: c.s, login: c.kind === 'login', choices: c.choices, chosen: c.chosen, people: c.people, certificate, pick: c.asker?.id, at: c.step, card: c.id })}`, cancel);
 }
 // What stands where the card was, once it's done.
@@ -154,7 +156,7 @@ export function connectPage({ svc, s, known, on, said, uses, choices, chosen, bo
   const wants = card?.asker ? `<p>${esc(card.asker.name)} asked for this.</p>` : '';
   if (!on || (error && body && fieldTyped(s, body))) return `<div class="cx-page">${head}${waiting}<section class="set-card">${wants}${connectForm({ svc, s, login: on, choices, chosen, people, body, certificate, pick: card?.asker?.id })}</section></div>`;
   const single = choices.length === 1;
-  return `<div class="cx-page">${head}${waiting}${wants}<form method="post" action="${url}/use" class="set-card cx-form">${single ? whoFields(choices, chosen) : `${whoFields(choices, chosen)}<div class="set-acts"><button class="btn primary" data-wait="Saving…">Save</button></div>`}</form>
+  return `<div class="cx-page">${head}${waiting}${wants}<form method="post" action="${url}/use" class="set-card cx-form">${single ? whoFields(choices, chosen, s.shows) : `${whoFields(choices, chosen, s.shows)}<div class="set-acts"><button class="btn primary" data-wait="Saving…">Save</button></div>`}</form>
   <section class="set-card cx-more"><div class="set-acts"><form method="post" action="${url}/check"><button class="btn secondary" data-wait="Testing…">Test it now</button></form><form method="post" action="${url}/start"><input type="hidden" name="kind" value="login"><button class="btn secondary">Change the login</button></form></div>
   <details class="svc-off"><summary class="btn link danger">Disconnect</summary><form method="post" action="${url}/remove"><span class="set-note">${esc(words(uses.people.map((p) => p.name)))} can’t use ${esc(s.name)} any more, and its login is deleted from this server.</span><button class="btn secondary danger">Disconnect ${esc(s.name)}</button></form></details></section></div>`;
 }
@@ -192,7 +194,7 @@ export function fillsPage({ svc, s, known, browsers, signers, body, error }) {
 }
 
 // Who can use one of the assistant's other connections.
-export const usePage = ({ c, choices, chosen, error = '' }) => `<div class="cx-page"><div class="cx-top"><a class="cx-back" href="/admin/connections">← All connections</a><h2 class="headline">${icon(c.name)}${esc(c.title)}</h2><p>${esc(c.looks)}</p></div>${alertBox(error)}<form method="post" action="/admin/connections/use/${encodeURIComponent(c.name)}" class="set-card cx-form">${whoFields(choices, chosen)}<div class="set-acts"><button class="btn primary">Save</button></div></form></div>`;
+export const usePage = ({ c, choices, chosen, error = '' }) => `<div class="cx-page"><div class="cx-top"><a class="cx-back" href="/admin/connections">← All connections</a><h2 class="headline">${icon(c.name)}${esc(c.title)}</h2><p>${esc(c.looks)}</p></div>${alertBox(error)}<form method="post" action="/admin/connections/use/${encodeURIComponent(c.name)}" class="set-card cx-form">${whoFields(choices, chosen, c.shows)}<div class="set-acts"><button class="btn primary">Save</button></div></form></div>`;
 
 // The colleague an owner asked: the steps and the boxes, and nothing of what the company has.
 const colleagueForm = ({ a, s, svc, body = null, error = '', certificate, card = null, at = 0 }) => stepper({ list: stepsOf(svc, s, { body, certificate }), action: `/connect/${a.id}`, at, error, id: card ? `cc-${card}-f` : `st-${svc}`, inline: !!card, stuck: !!card, track: card ? `/connect/card/${card}/step` : '', end: `<div class="set-acts"><button class="btn primary" data-wait="Testing it with ${esc(s.name)}…">Test and connect</button><button class="btn link" name="no" value="1" formnovalidate>I don’t have this login</button></div>` });

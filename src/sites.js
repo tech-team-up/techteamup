@@ -69,5 +69,8 @@ export function createSites({ db, call, now = Date.now }) {
     if (!signsItself(browser)) return { state: 'off', why: '', filled: [] };
     return call(browser)('POST', '/sign-in', { url, login }, 150_000);
   }
-  return { on, add, remove, find, signIn, signsItself, setSignsItself, tell };
+  // Whether it's one the browser is never signed in to (a bank), asked without signing in to anything. A gate from
+  // before it knew the question doesn't answer it, and then a person is asked.
+  const never = (browser, url) => call(browser)('POST', '/never', { url }).then((r) => !!r.never, () => false);
+  return { on, add, remove, find, never, signIn, signsItself, setSignsItself, tell };
 }

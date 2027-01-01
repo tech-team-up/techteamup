@@ -101,7 +101,9 @@ test('an owner is taken through it on the task, and the assistant hears only tha
   assert.match(card((await nina.get(`/t/${ref}`)).t), /set up a sign-in code/);
   await nina.step();
   const h = card((await nina.get(`/t/${ref}`)).t);
-  assert.match(h, new RegExp(`value="w${ids.sales}" checked`), 'this task’s workspace is ticked');
+  assert.match(h, new RegExp(`value="w${ids.own}" checked`), 'it starts with owners');
+  assert.doesNotMatch(h, new RegExp(`value="w${ids.sales}" checked`), 'never with the workspace it was asked from');
+  assert.match(h, /Kate and Sam could then ask about your profit, bank balances, total wages/, 'what ticking it would show them');
   assert.match(h, /developer\.xero\.com/, 'each page is a tap away');
   await nina.post(`/connect/card/${asked.d.id}/step`, JSON.stringify({ step: 6 }));
   assert.match((await tool(1, ref, 'connections')).d.cards_open[0].on_step, /Client secret/, 'it knows where they are');
@@ -300,4 +302,47 @@ test('checking one tells staff nothing an owner has kept from them', async (t) =
   assert.deepEqual([(await ask('xero')).d.check.card.task, (await ask('xero')).d.check.card.asking], [theirs, 'Connect Xero']);
   await nina.post('/admin/systems/xero/use', { place: `w${ids.sales}` });
   assert.equal((await ask('xero')).d.check.works, true, 'hers to test once it is set up for her work');
+});
+
+test('whatever the assistant says, a new connection starts with owners and a new login adds nobody', async (t) => {
+  const { db, login, task, tool, notes, ids } = await start(t);
+  const nina = await login('owner');
+  await nina.step();
+  // Workspaces only owners read are all theirs already, so what counts is whether the one with staff in it is among them.
+  const has = (h, re) => { const l = [...h.matchAll(re)].map((m) => m[1]); return [l.includes(`w${ids.own}`), l.includes(`w${ids.sales}`)]; };
+  const ticked = (h) => has(h, /name="place" value="(\w+)" checked/g);
+  const on = (h) => has(h, /type="hidden" name="place" value="(\w+)"/g);
+  for (const svc of ['xero', 'linnworks']) {
+    const ref = await task(1);
+    await tool(1, ref, 'connection_request', { system: svc, how: 'lookups', workspaces: ['Sales'] });
+    const h = card((await nina.get(`/t/${ref}`)).t);
+    assert.deepEqual(ticked(h), [true, false], svc);
+    assert.match(h, /Kate and Sam could then ask about/);
+  }
+  // A card from before this, with the workspace it was asked from already in it.
+  const old = await task(1);
+  const c = await tool(1, old, 'connection_request', { system: 'xero' });
+  db.prepare('UPDATE connect_cards SET place = ? WHERE id = ?').run(JSON.stringify([`w${ids.sales}`]), c.d.id);
+  assert.deepEqual(ticked(card((await nina.get(`/t/${old}`)).t)), [true, false]);
+  assert.deepEqual(ticked((await nina.get(`/admin/systems/xero?card=${c.d.id}`)).t), [true, false]);
+  assert.deepEqual(ticked((await nina.get('/admin/systems/xero')).t), [true, false], 'and on its own page');
+  // Left as it starts: owners have it, and the task others read is told it can't use it.
+  await nina.post('/admin/systems/xero/set', { ...XERO, place: `w${ids.own}`, card: c.d.id });
+  assert.equal(db.prepare("SELECT used_by FROM agent_connections WHERE name = 'xero'").get().used_by, 'owners');
+  assert.match((await notes(old))[0], /isn’t on for the people who can read this task[^]*private task/);
+  // A new login, with a workspace slipped in beside it.
+  const login2 = await task(1);
+  await tool(1, login2, 'connection_request', { system: 'xero', do: 'login', workspaces: ['Sales'] });
+  assert.deepEqual(on(card((await nina.get(`/t/${login2}`)).t)), [true, false]);
+  const again = await task(1);
+  await tool(1, again, 'connection_request', { system: 'xero', workspaces: ['Sales'] });
+  assert.deepEqual(ticked(card((await nina.get(`/t/${again}`)).t)), [true, false], 'asked to connect what is on already');
+  // Asked for in those words, it is there to agree to, with what it means beside it.
+  const who = await task(1);
+  await tool(1, who, 'connection_request', { system: 'xero', do: 'who', workspaces: ['Sales'] });
+  assert.deepEqual(ticked(card((await nina.get(`/t/${who}`)).t)), [false, true]);
+  // Started from settings: in the owners' own workspace, where it will work.
+  db.prepare("UPDATE connect_cards SET ended_at = 1 WHERE svc = 'linnworks'").run();
+  const to = (await nina.post('/admin/systems/linnworks/start', {}, { json: false })).to;
+  assert.notEqual(db.prepare('SELECT brand_id FROM tasks WHERE ref = ?').get(to.slice(3)).brand_id, ids.sales);
 });
