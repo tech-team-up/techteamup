@@ -1,5 +1,5 @@
 // Screens for who may have what: an owner's page, and each person's own.
-import { OWN, factsFor, jobOf, kinds, rowsOf, sayFact, sayLevel, sayNew, stamp, sickFiles } from './knows.js';
+import { OWN, factsListed, jobOf, kinds, rowsOf, sayFact, sayLevel, sayNew, stamp, sickFiles } from './knows.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const n = (k, one, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
@@ -83,6 +83,6 @@ export function minePage(db, uid, mayRemove = () => false) {
   const names = { get: (id) => byId.get(id) || OWN };
   const byId = new Map(kinds(db).map((k) => [k.id, k.name]));
   const by = new Map();
-  for (const f of factsFor(db, [uid]).slice(0, 400)) by.set(names.get(f.kind_id), [...(by.get(names.get(f.kind_id)) || []), f]);
+  for (const f of factsListed(db, uid).slice(0, 400)) by.set(names.get(f.kind_id), [...(by.get(names.get(f.kind_id)) || []), f]);
   return `${CSS}<div class="widepage"><h1 class="headline">What the company knows</h1>${by.size ? `<div class="kk">${[...by].sort((a, b) => a[0].localeCompare(b[0])).map(([k, list]) => `<section class="set-card"><h2>${esc(k)}</h2><ul>${list.map((f) => `<li><span>${esc(sayFact(db, f, [uid]))}</span>${mayRemove(f) ? `<form method="post" action="/knows/${f.id}/remove"><button class="x" aria-label="Remove: ${esc(f.text.slice(0, 60))}">Remove</button></form>` : ''}</li>`).join('')}</ul></section>`).join('')}</div>` : '<section class="set-card"><p>Nothing yet. It fills in as people work.</p></section>'}${held(db, uid)}</div>`;
 }

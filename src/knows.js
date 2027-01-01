@@ -7,7 +7,7 @@
 // person's job in a sentence; what stands is these rows, and every check below is code alone.
 //
 // Where several people read the same work, it carries only what every one of them may have.
-import { audience as audienceOf, isOutside, isOwner, isPrivate, startsIn, teamsOn } from './teams.js';
+import { audience as audienceOf, isOutside, isOwner, isPrivate, personReach, personSees, teamsOn } from './teams.js';
 
 import { getTaskById } from './db.js';
 
@@ -32,7 +32,9 @@ CREATE TABLE IF NOT EXISTS info_jobs (user_id INTEGER PRIMARY KEY REFERENCES use
 CREATE TABLE IF NOT EXISTS info_access (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind_id INTEGER NOT NULL REFERENCES info_kinds(id) ON DELETE CASCADE, level TEXT NOT NULL CHECK (level IN ('all','some','none')), whose TEXT NOT NULL DEFAULT 'everyone', leaves TEXT NOT NULL DEFAULT '[]', saw TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL CHECK (state IN ('suggested','on')), by_id INTEGER, at INTEGER NOT NULL, PRIMARY KEY (user_id, kind_id, state));
 -- One plain fact each. about_id: the person it is about. subject_ok: that person may be told it.
 -- outside: from a message or page from outside, so it is what somebody said and not confirmed.
-CREATE TABLE IF NOT EXISTS info_facts (id INTEGER PRIMARY KEY, kind_id INTEGER NOT NULL REFERENCES info_kinds(id) ON DELETE CASCADE, text TEXT NOT NULL, details TEXT NOT NULL DEFAULT '[]', about_id INTEGER, subject_ok INTEGER NOT NULL DEFAULT 0, said_by TEXT NOT NULL DEFAULT '', outside INTEGER NOT NULL DEFAULT 0, own_id INTEGER, task_id INTEGER, file_id TEXT, at INTEGER NOT NULL, said_id INTEGER);
+CREATE TABLE IF NOT EXISTS info_facts (id INTEGER PRIMARY KEY, kind_id INTEGER NOT NULL REFERENCES info_kinds(id) ON DELETE CASCADE, text TEXT NOT NULL, details TEXT NOT NULL DEFAULT '[]', about_id INTEGER, subject_ok INTEGER NOT NULL DEFAULT 0, said_by TEXT NOT NULL DEFAULT '', outside INTEGER NOT NULL DEFAULT 0, own_id INTEGER, task_id INTEGER, file_id TEXT, at INTEGER NOT NULL, said_id INTEGER, team_id INTEGER, apart INTEGER NOT NULL DEFAULT 0);
+-- Opened to somebody by a person, whatever the task is about.
+CREATE TABLE IF NOT EXISTS info_given (task_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY (task_id, user_id));
 CREATE INDEX IF NOT EXISTS info_facts_task ON info_facts(task_id);
 CREATE TABLE IF NOT EXISTS info_files (file_id TEXT PRIMARY KEY, kinds TEXT NOT NULL, at INTEGER NOT NULL);
 -- What the part with the full picture passed on for a task: slots, never free words (steer.js).
@@ -56,7 +58,13 @@ const SHUT = (who) => `INSERT INTO info_hidden (task_id, user_id) SELECT a.task_
   INSERT OR REPLACE INTO meta (key, value) SELECT 'knows_look', '1' WHERE EXISTS (SELECT 1 FROM info_about);`;
 const TRIGGERS = [['new', 'INSERT ON users', 'NEW.id'], ['back', 'UPDATE OF deleted_at ON users', 'NEW.id'], ['stands', 'INSERT ON team_standing', 'NEW.user_id'], ['changed', 'UPDATE ON team_standing', 'NEW.user_id'], ['stood', 'DELETE ON team_standing', 'OLD.user_id']]
   .map(([n, on, who]) => `DROP TRIGGER IF EXISTS info_${n}; CREATE TRIGGER info_${n} AFTER ${on} BEGIN ${SHUT(who)} END;`).join('\n');
-export const setupKnows = (db) => { db.exec(KNOWS_SCHEMA); if (!db.prepare('PRAGMA table_info(info_facts)').all().some((c) => c.name === 'said_id')) db.exec('ALTER TABLE info_facts ADD COLUMN said_id INTEGER'); db.exec(TRIGGERS); };
+// Somebody has gone: their job, what they could have and their private notes go, and their name comes off the rest.
+const GONE_ROWS = (who) => `DELETE FROM info_jobs WHERE user_id = ${who}; DELETE FROM info_access WHERE user_id = ${who}; DELETE FROM info_told WHERE user_id = ${who}; DELETE FROM info_given WHERE user_id = ${who}; DELETE FROM info_hidden WHERE user_id = ${who}; DELETE FROM info_log WHERE user_id = ${who}; UPDATE info_log SET by_id = NULL WHERE by_id = ${who}; DELETE FROM info_facts WHERE own_id = ${who}; UPDATE info_facts SET said_by = 'Somebody who has left', said_id = NULL WHERE said_id = ${who};`;
+const LEAVES = `DROP TRIGGER IF EXISTS info_left; CREATE TRIGGER info_left AFTER UPDATE OF deleted_at ON users WHEN NEW.deleted_at IS NOT NULL BEGIN ${GONE_ROWS('NEW.id')} END;
+DROP TRIGGER IF EXISTS info_gone; CREATE TRIGGER info_gone AFTER DELETE ON users BEGIN ${GONE_ROWS('OLD.id')} END;`;
+export const setupKnows = (db) => { db.exec(KNOWS_SCHEMA); if (!db.prepare('PRAGMA table_info(info_facts)').all().some((c) => c.name === 'said_id')) db.exec('ALTER TABLE info_facts ADD COLUMN said_id INTEGER');
+  for (const c of ['team_id INTEGER', 'apart INTEGER NOT NULL DEFAULT 0']) if (!db.prepare('PRAGMA table_info(info_facts)').all().some((x) => x.name === c.split(' ')[0])) db.exec(`ALTER TABLE info_facts ADD COLUMN ${c}`);
+  db.exec(TRIGGERS); db.exec(LEAVES); };
 export function settle(db) {
   if (db.prepare("SELECT value FROM meta WHERE key = 'knows_look'").get()?.value !== '1') return;
   db.transaction(() => { db.prepare("DELETE FROM meta WHERE key = 'knows_look'").run(); rehide(db); })();
@@ -142,24 +150,39 @@ export const mayHave = (db, uids, x) => { const a = allowedAll(db, uids, x); ret
 const factKind = (db, f) => kindRow(db.prepare('SELECT * FROM info_kinds WHERE id = ?').get(f.kind_id));
 const asX = (db, f, kind = factKind(db, f)) => ({ kind, details: list(f.details), aboutId: f.about_id, subjectOk: !!f.subject_ok, ownId: f.own_id });
 // A fact is one sentence, so a detail can't be cut out of it: one that holds a left-out detail isn't given.
-export function factFor(db, uids, f) {
+// Where it was said stays part of it: words from a closed workspace are for people who reach that workspace, and words
+// from a private task others follow for those who see that task. It goes by where the task is now, so making it private or
+// moving it moves what was learned from it. One said nowhere in particular (a connected system) has no place.
+const taskNow = (db, id) => (id == null ? null : db.prepare('SELECT id, brand_id, deleted_at FROM tasks WHERE id = ?').get(id));
+function reaches(db, uid, f, kept = new Map()) {
+  const t = taskNow(db, f.task_id);
+  if (t ? isPrivate(db, t.id) : f.apart) return t ? personSees(db, uid, t.id) : f.said_id === uid;
+  const team = t ? t.brand_id : f.team_id;
+  if (team == null) return true;
+  if (!kept.has(uid)) kept.set(uid, personReach(db, uid));
+  return kept.get(uid).has(team);
+}
+export function factFor(db, uids, f, kept = new Map()) {
   const x = asX(db, f);
   const a = allowedAll(db, uids, x);
-  return a.ok && !hits(x.details, a.leaves);
+  return a.ok && !hits(x.details, a.leaves) && (f.own_id != null || uids.every((u) => reaches(db, u, f, kept)));
 }
 export const facts = (db) => db.prepare('SELECT * FROM info_facts ORDER BY at DESC, id DESC').all();
-export const factsFor = (db, uids) => facts(db).filter((f) => factFor(db, uids, f));
-// The full picture: every fact except what was said in private work, and kinds never held (never).
-export const fullPicture = (db) => facts(db).filter((f) => f.own_id == null && !factKind(db, f).never);
+export const factsFor = (db, uids) => { const kept = new Map(); return facts(db).filter((f) => factFor(db, uids, f, kept)); };
+// What somebody can look over on their own page: what they may be told, and whatever they wrote or sent themselves.
+export const factsListed = (db, uid) => { const kept = new Map(); return facts(db).filter((f) => f.said_id === uid || factFor(db, [uid], f, kept)); };
+// Words from a request get their task once it has one.
+export const factsOfTask = (db, ids, taskId) => { for (const id of ids || []) db.prepare('UPDATE info_facts SET task_id = ? WHERE id = ? AND task_id IS NULL').run(taskId, id); };
+export const fullPicture = (db) => facts(db).filter((f) => f.own_id == null && !factKind(db, f).never && !(taskNow(db, f.task_id) ? isPrivate(db, f.task_id) : f.apart));
 export function addFact(db, f) {
   const kind = f.ownId != null ? ownKind(db) : addKind(db, { name: f.kind, about: f.kindAbout, details: f.details, openAll: !!f.openAll });
   if (kind.never) return null;
   const text = String(f.text || '').replace(/\s+/g, ' ').trim().slice(0, 500);
   if (!text) return null;
-  const same = db.prepare('SELECT id FROM info_facts WHERE kind_id = ? AND lower(text) = lower(?) AND own_id IS ?').get(kind.id, text, f.ownId ?? null);
+  const same = db.prepare('SELECT id FROM info_facts WHERE kind_id = ? AND lower(text) = lower(?) AND own_id IS ? AND team_id IS ? AND apart = ?').get(kind.id, text, f.ownId ?? null, f.teamId ?? null, f.apart ? 1 : 0);
   if (same) return same.id;
-  return db.prepare('INSERT INTO info_facts (kind_id, text, details, about_id, subject_ok, said_by, outside, own_id, task_id, file_id, at, said_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(kind.id, text, JSON.stringify(list(f.details)), f.aboutId ?? null, f.subjectOk ? 1 : 0, String(f.saidBy || '').slice(0, 80), f.outside ? 1 : 0, f.ownId ?? null, f.taskId ?? null, f.fileId ?? null, now(), f.saidId ?? null).lastInsertRowid;
+  return db.prepare('INSERT INTO info_facts (kind_id, text, details, about_id, subject_ok, said_by, outside, own_id, task_id, file_id, at, said_id, team_id, apart) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(kind.id, text, JSON.stringify(list(f.details)), f.aboutId ?? null, f.subjectOk ? 1 : 0, String(f.saidBy || '').slice(0, 80), f.outside ? 1 : 0, f.ownId ?? null, f.taskId ?? null, f.fileId ?? null, now(), f.saidId ?? null, f.teamId ?? null, f.apart ? 1 : 0).lastInsertRowid;
 }
 const STOP = new Set('the a an of to in on for and or is are was were be do does did what when who which how much many our we i you it its this that with from at by can have has had there any all my me us as if not no so about tell show find list'.split(' '));
 export const words = (s) => norm(s).split(' ').filter((w) => w && !STOP.has(w));
@@ -201,9 +224,16 @@ export function trimRecord(db, uids, rec) {
 }
 
 // --- Files: opened whole, so only by someone who may have all that is in it
+// When it was last switched on (0: never).
+export const sinceOf = (db) => Number(db.prepare("SELECT value FROM meta WHERE key = 'knows_since'").get()?.value || 0);
 export function mayFile(db, uid, fileId) {
   const r = db.prepare('SELECT kinds FROM info_files WHERE file_id = ?').get(fileId);
   if (isOwner(db, uid) || db.prepare('SELECT uploaded_by FROM files WHERE id = ?').get(fileId)?.uploaded_by === uid) return true;
+  const f = db.prepare('SELECT created_at, sent_with, task_id FROM files WHERE id = ?').get(fileId);
+  // What the agent hands over was made from what everybody on the task may have.
+  if (f?.sent_with === 'agent') return f.task_id != null && personSees(db, uid, f.task_id);
+  // From before it was switched on: whoever could open it still can.
+  if (!r && f && f.created_at < sinceOf(db)) return true;
   if (!r) return false; // not looked at yet, or it couldn't be read
   return JSON.parse(r.kinds).every((k) => {
     const kind = kindNamed(db, k.kind);
@@ -278,8 +308,8 @@ export function sayLevel(r) {
 export const readersOfTask = (db, taskId) => audienceOf(db, taskId);
 export const alone = (db, taskId) => readersOfTask(db, taskId).length === 1;
 export const privateWork = (db, taskId) => isPrivate(db, taskId) && alone(db, taskId);
-// Everyone who would read shared work in a workspace.
-export const readersIn = (db, teamId) => db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all().map((r) => r.id).filter((u) => startsIn(db, u).some((t) => t.brand_id === Number(teamId)));
+// Everyone who would read shared work in a workspace: its people, owners, and whoever it is open to or shared with.
+export const readersIn = (db, teamId) => db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all().map((r) => r.id).filter((u) => personReach(db, u).has(Number(teamId)));
 
 // --- What a task is about, and so who sees it
 // asks: [{ kind, details }] as sorted. Only what its own person may have counts, as they get no more than that.
@@ -307,12 +337,20 @@ export function setAbout(db, taskId, asked) {
   db.prepare('INSERT INTO info_about (task_id, asks) VALUES (?, ?) ON CONFLICT(task_id) DO UPDATE SET asks = excluded.asks').run(taskId, JSON.stringify(asked));
   hideFor(db, taskId, asked);
 }
+const given = (db, taskId, uid) => !!db.prepare('SELECT 1 FROM info_given WHERE task_id = ? AND user_id = ?').get(taskId, uid);
+// A person put them on the task (its lead, worker or a watcher), so it opens to them, and stays open. New answers there
+// are then cut to what they may have as well.
+export function give(db, taskId, uid) {
+  if (uid == null || !(knowsOn(db) || sinceOf(db))) return;
+  db.prepare('INSERT OR IGNORE INTO info_given (task_id, user_id) VALUES (?, ?)').run(taskId, uid);
+  db.prepare('DELETE FROM info_hidden WHERE task_id = ? AND user_id = ?').run(taskId, uid);
+}
 function hideFor(db, taskId, asked) {
   const t = getTaskById(db, taskId);
   if (!t) return;
   const lead = t.owner_id ?? db.prepare('SELECT owner_user_id AS id FROM accounts WHERE id = 1').get()?.id;
   db.prepare('DELETE FROM info_hidden WHERE task_id = ?').run(taskId);
-  for (const { id } of db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all()) if (id !== lead && !covers(db, id, asked)) db.prepare('INSERT INTO info_hidden (task_id, user_id) VALUES (?, ?)').run(taskId, id);
+  for (const { id } of db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all()) if (id !== lead && !given(db, taskId, id) && !covers(db, id, asked)) db.prepare('INSERT INTO info_hidden (task_id, user_id) VALUES (?, ?)').run(taskId, id);
 }
 // After anybody's access changes, every task is looked at again: a new job opens and closes work at once.
 export const rehide = (db) => db.transaction(() => { for (const r of db.prepare('SELECT * FROM info_about').all()) hideFor(db, r.task_id, JSON.parse(r.asks)); })();
@@ -355,6 +393,22 @@ export function without(text, cuts) {
   if (/^\s*[[{]/.test(text)) { try { JSON.parse(text); } catch { return out; } try { JSON.parse(out); } catch { return null; } }
   return out;
 }
+// The tasks with any of these words in anything kept about them.
+export function tasksSaying(db, near) {
+  const like = near.slice().sort((a, b) => b.length - a.length).slice(0, 6).map((w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+  const out = new Set();
+  if (!like.length) return [];
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%'").all()) {
+    if (/^(search_docs|tasks_text|tasks_words|info_|sessions$)/.test(name)) continue;
+    const cols = db.prepare(`PRAGMA table_info(${q(name)})`).all();
+    const id = name === 'tasks' ? 'id' : cols.some((c) => c.name === 'task_id') ? 'task_id' : name === 'asks' ? "(SELECT t.id FROM tasks t WHERE t.ref = asks.filed_ref)" : null;
+    const text = cols.filter((c) => /TEXT/i.test(c.type)).map((c) => c.name);
+    if (!id || !text.length) continue;
+    const any = text.flatMap((c) => like.map(() => `${q(c)} LIKE ? ESCAPE '\\'`)).join(' OR ');
+    for (const r of db.prepare(`SELECT DISTINCT ${id} AS id FROM ${q(name)} WHERE ${any}`).all(...text.flatMap(() => like))) if (r.id != null) out.add(r.id);
+  }
+  return [...out].filter((id) => db.prepare('SELECT 1 FROM tasks WHERE id = ?').get(id));
+}
 export const putCell = (db, c, text) => db.prepare(`UPDATE ${q(c.table)} SET ${q(c.col)} = ? WHERE rowid = ?`).run(text, c.row);
 
 export const HEALTH_LEFT = 'Health details aren’t kept here, so that part wasn’t saved or passed on. If somebody needs to know it, tell them another way.';
@@ -363,9 +417,6 @@ export const tellOnce = (db, uid, text, href = '') => { if (!db.prepare('SELECT 
 export const toldTo = (db, uid) => db.prepare('SELECT id, text, href FROM info_told WHERE user_id = ? ORDER BY id').all(uid);
 export const read = (db, uid, id) => db.prepare('DELETE FROM info_told WHERE id = ? AND user_id = ?').run(id, uid);
 export const owners = (db) => db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all().map((r) => r.id).filter((u) => isOwner(db, u));
-// Using a website the agent's browser is signed in to can't be split by kind: whoever has it may see all of it.
-export const SITES = 'Websites the agent is signed in to';
-export const mayAll = (db, uids, name) => { const kind = kindNamed(db, name); return !!kind && uids.length > 0 && uids.every((u) => accessTo(db, u, kind).level === 'all'); };
 // Kinds nobody has decided on for this person, and those that have gained a detail since somebody did.
 export const undecided = (db, uid) => kinds(db).filter((k) => {
   if (k.never || k.open_all || db.prepare("SELECT 1 FROM info_access WHERE user_id = ? AND kind_id = ? AND state = 'suggested'").get(uid, k.id)) return false;
@@ -389,7 +440,8 @@ export function setOpen(db, by, open, close) {
   return done;
 }
 // Whether nobody but its lead has written on a task or been asked to follow it.
-export const onlyLead = (db, taskId, uid) => !db.prepare('SELECT 1 FROM task_messages WHERE task_id = ? AND user_id IS NOT NULL AND user_id != ?').get(taskId, uid) && !db.prepare('SELECT 1 FROM task_watchers WHERE task_id = ? AND user_id != ?').get(taskId, uid);
+// Work from before it was switched on was everybody's already, so it never closes to them: answers there are cut instead.
+export const onlyLead = (db, taskId, uid) => Number(db.prepare('SELECT created_at FROM tasks WHERE id = ?').get(taskId)?.created_at || 0) >= sinceOf(db) && !db.prepare('SELECT 1 FROM task_messages WHERE task_id = ? AND user_id IS NOT NULL AND user_id != ?').get(taskId, uid) && !db.prepare('SELECT 1 FROM task_watchers WHERE task_id = ? AND user_id != ?').get(taskId, uid);
 export const readHref = (db, uid, href) => db.prepare('DELETE FROM info_told WHERE user_id = ? AND href = ?').run(uid, href);
 // A file with something in it that is never kept (health details, unless an owner says so): no assistant opens it.
 // Files of theirs (an owner: anybody's) no assistant opens, for the page where they can be removed.

@@ -45,7 +45,7 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
   };
   async function sort(text, { by = '', outside = false, images = [] } = {}) {
     const d = await ask(SORT_PROMPT, `Today: ${today()}\nPeople here: ${people(db).map((p) => p.name).join(', ')}\n${outside ? `This came from outside, or is a file: ${by}` : `Written by: ${by}`}\n\nKinds so far:\n${kindList(db)}\n\nThe text, between the lines:\n-----\n${String(text).slice(0, 60_000)}\n-----`, { images });
-    return { facts: Array.isArray(d.facts) ? d.facts.slice(0, 80) : [], quiet: d.quiet === true, asks: Array.isArray(d.asks) ? d.asks.filter((a) => a && typeof a === 'object') : [], clean: typeof d.clean === 'string' ? d.clean : null, bare: typeof d.bare === 'string' ? d.bare : null };
+    return { read: Array.isArray(d.facts), facts: Array.isArray(d.facts) ? d.facts.slice(0, 80) : [], quiet: d.quiet === true, asks: Array.isArray(d.asks) ? d.asks.filter((a) => a && typeof a === 'object') : [], clean: typeof d.clean === 'string' ? d.clean : null, bare: typeof d.bare === 'string' ? d.bare : null };
   }
   // A kind that would be open to everybody working here is looked at once more, on its own, before it is. Either look
   // saying no keeps it closed, and an owner can open it (Who gets what, Everyone).
@@ -58,32 +58,40 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
     if (!looked.has(norm(name))) looked.set(norm(name), ask(`You decide whether a kind of information may be open to every person who works at a company, the newest and most junior included, for good and without anybody checking each record. Say no if any ordinary record of this kind could hold money the company owes, is owed, earns or has; prices paid or profit; anybody's pay, conduct, health or private life; a plan not told to all staff; or something a customer or supplier would not expect junior staff to read. Say yes only for how the work is done and what everybody needs to do it. When unsure, no.\nAnswer ONLY with JSON: {"open":true|false}`, `Kind: ${name}\nWhat it holds: ${f.kind_about || ''}\nDetails: ${[].concat(f.details || []).join(', ')}\nFor example: ${f.text}`).then((d) => d.open === true, () => false));
     return looked.get(norm(name));
   }
+  // Every kind of information anywhere in a text, as with a file. null when that couldn't be told.
+  async function holds(text) {
+    const d = await ask(FILE_PROMPT, `Today: ${today()}\nPeople here: ${people(db).map((p) => p.name).join(', ')}\nThis is a web page somebody here opened\n\nKinds so far:\n${kindList(db)}\n\nWhat it says, between the lines:\n-----\n${String(text).slice(0, 60_000)}\n-----`);
+    return Array.isArray(d.holds) ? d.holds : null;
+  }
   const keepable = (f) => f && String(f.text || '').trim() && String(f.kind || '').trim() && (!f.health || health());
   const asFact = (f, extra) => ({ text: f.text, kind: f.kind, kindAbout: f.kind_about, details: f.details, openAll: f.open === true, aboutId: personNamed(db, f.about), subjectOk: f.subject_ok !== false, ...extra });
 
   return {
     sort,
+    holds,
+    openToAll,
     // Somebody's words on a piece of work, before anyone or the assistant gets them.
     // readers: who reads the work. Returns { words: what goes to the work, kept: how much was held back, health, more }.
     // more: kinds they asked about that they may have and somebody else reading may not.
-    async takeIn({ text, userId, readers, taskId = null, own = false }) {
+    async takeIn({ text, userId, readers, taskId = null, teamId = null, apart = false, own = false }) {
       const who = people(db).find((p) => p.id === userId)?.name || 'someone';
       let d;
       try { d = await sort(text, { by: who }); } catch (e) {
         // Some words a model won't touch however they are put (asking for somebody's password is one). Nothing is filed
         // from them and nobody else sees them: they go on as their writer's private work. On work others read they stop.
         if (!e.declined || !/^no\b/i.test(String(await complete(SICK_PROMPT, text)).trim())) throw e;
-        return { bare: text, words: own ? text : '', kept: 0, health: 0, more: [], asked: [], unsure: !own };
+        return { bare: text, words: own ? text : '', kept: 0, health: 0, more: [], asked: [], held: [], facts: [], unsure: !own };
       }
       let kept = 0;
+      const ids = [];
       const held = [];
       let sick = 0;
       for (const f of d.facts) {
         if (f?.health && !health()) { sick++; continue; }
         if (f && !own) f.open = await openToAll(f);
         if (!keepable(f)) continue;
-        const x = asFact(f, { saidBy: who, saidId: userId, taskId, ownId: own ? userId : null });
-        addFact(db, x);
+        const x = asFact(f, { saidBy: who, saidId: userId, taskId, teamId, apart, ownId: own ? userId : null });
+        ids.push(addFact(db, x));
         if (!own && !mayHave(db, readers, { kind: kindNamed(db, x.kind), details: x.details, aboutId: x.aboutId, subjectOk: x.subjectOk })) { kept++; held.push({ kind: x.kind, details: x.details }); }
       }
       const cut = !own && readers.length > 1 && (kept || sick);
@@ -101,10 +109,10 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
       // sorting couldn't take them out of aren't kept at all, and their writer is told.
       const bare = !sick ? text : d.bare != null && d.bare !== text ? d.bare : '';
       const shared = sick && d.clean === text ? '' : (d.clean ?? '');
-      return { bare, words: !cut ? bare : stuck && !stays.length ? '' : shared, kept: cut && (d.clean !== text || !stays.length) ? kept : 0, health: sick, more, asked, stays, stuck: stuck && !stays.length };
+      return { bare, words: !cut ? bare : stuck && !stays.length ? '' : shared, kept: cut && (d.clean !== text || !stays.length) ? kept : 0, health: sick, more, asked, stays, held, facts: ids.filter(Boolean), stuck: stuck && !stays.length };
     },
     // What a file holds, read to its end in parts. fileId: who may open it follows. Without one nothing is kept.
-    async readDoc({ parts, from, taskId = null, fileId = null, ownId = null }) {
+    async readDoc({ parts, from, taskId = null, fileId = null, ownId = null, teamId = null, apart = false, saidId = null }) {
       const held = [];
       let sick = 0;
       const one = async (p) => {
@@ -120,7 +128,7 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
           }
           if (!String(f.kind || '').trim()) continue;
           if (ownId == null) f.open = await openToAll(f);
-          const x = asFact(f, { saidBy: from, outside: true, taskId, fileId, ownId });
+          const x = asFact(f, { saidBy: from, outside: true, taskId, fileId, ownId, teamId, apart, saidId });
           if (fileId != null) {
             if (keepable(f)) addFact(db, x);
             else if (ownId == null) addKind(db, { name: x.kind, about: x.kindAbout, details: x.details, openAll: x.openAll });

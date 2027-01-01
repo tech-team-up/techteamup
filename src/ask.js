@@ -373,7 +373,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
         }
         if (r.status !== 'completed') throw new Error(runFailure(r) || `run ${r.status}`);
         cool.clear();
-        const ref = findFiledRef(db, r.output, ask.started) || filedRef(ask.id);
+        const ref = knowsOn(db) ? filedRef(ask.id) : findFiledRef(db, r.output, ask.started) || filedRef(ask.id);
         if (ref) {
           // Keep the owner's own words on the task so it opens with "Your request".
           await settle(ask, ref, att);
@@ -457,7 +457,7 @@ export function createAsk({ db, adapter, baseUrl, tasks = null, attachments = as
   async function filedBefore(ask) {
     const linked = filedRef(ask.id);
     if (linked) return linked;
-    if (!ask.session_id) return null;
+    if (!ask.session_id || knowsOn(db)) return null; // a number seen in the talk may be somebody else's task
     const msgs = await adapter.messages(ask.session_id).catch(() => []);
     const text = msgs.map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''))).join('\n');
     return findFiledRef(db, text, ask.started);

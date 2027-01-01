@@ -103,7 +103,7 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
     }
     const due = sendAt(at, nowMs);
     const id = crypto.randomUUID();
-    db.prepare('INSERT INTO later (id, kind, task_id, text, files, due_at, created_at, user_id, team_id, own, card) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, kind, taskId, body, JSON.stringify(list), due, nowMs, userId, place?.team ?? null, place ? (place.own ? 1 : 0) : null, card);
+    db.prepare('INSERT INTO later (id, kind, task_id, text, files, due_at, created_at, user_id, team_id, own, card) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, kind, taskId, body, JSON.stringify(list), due, nowMs, userId, place?.team ?? null, place?.own == null ? null : place.own ? 1 : 0, card);
     const r = row(id);
     log.log?.(`send later: ${kind}${ref ? ` ${ref}` : ''} held until ${new Date(due).toISOString()}`);
     changed(r);

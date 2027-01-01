@@ -288,6 +288,11 @@ export function memberGate(db, name, scope, a = {}) {
     if (a.worker != null && a.worker !== '') throw new Error(`Private work isn't handed on from a run. Nothing was done; ${who} can do it on the task.`);
     if (a.project && !db.prepare('SELECT 1 FROM projects WHERE lower(name) = lower(?)').get(String(a.project))) throw new Error("A project can't be made from private work, as others would see its name. Nothing was done.");
   }
+  // A private request being filed: nobody is handed it and no project is made for it. Both are left out, so it still goes in.
+  if (teams && knowsOn(db) && name === 'task_create' && runAt(scope)?.own) {
+    delete a.worker;
+    if (a.project && !db.prepare('SELECT 1 FROM projects WHERE lower(name) = lower(?)').get(String(a.project))) delete a.project;
+  }
   if (name === 'task_create') {
     const others = [].concat(a.watchers || []).filter((w) => String(w).trim() && findPerson(db, w)?.id !== viewer.id);
     if (others.length) throw new Error(`In a run for ${who}, a new task is theirs alone: leave watchers out (its owner adds them in the app). Nothing was done.`);

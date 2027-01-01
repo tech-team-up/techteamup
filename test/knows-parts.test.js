@@ -57,7 +57,7 @@ test('the add-on gets a cut answer for the work it is in, whole when off, nothin
   assert.equal(workOf(c.db, agent, 's-W-1').uid, c.sam);
   assert.deepEqual(await k.cut(agent, 's-W-1', body), { ok: true, whole: true }); c.on();
   assert.doesNotMatch((await k.cut(agent, 's-W-1', body)).text, /Lowe|Corvane/);
-  assert.deepEqual(await k.cut(agent, 's-W-2', body), { ok: true, whole: true });
+  assert.deepEqual(await k.cut(agent, 's-W-2', body), { ok: true, whole: true, all: true });
   assert.deepEqual(await k.cut(agent, 'made-up', body), { ok: false });
 });
 test('memory: shared work is recalled in that work alone, a person’s own only where nobody else reads', () => {
@@ -70,12 +70,12 @@ test('memory: shared work is recalled in that work alone, a person’s own only 
   c.db.prepare('UPDATE tasks SET created_at = 99 WHERE id = ?').run(w); assert.deepEqual(T.memoryScopes(c.db, c.bea, w).read, [`task-${w}-2r`]); // another task under the same number
   assert.deepEqual(T.memoryScopes(c.db, c.sam, p), { keep: T.ownScope(c.sam), read: [T.ownScope(c.sam)] }); assert.equal(T.memoryPlace(c.db, c.sam, p), null);
 });
-test('the signed-in browser opens only where every reader was given its websites', () => {
+test('the signed-in browser opens for anybody’s work, as its pages are cut, and for nobody’s work it stays shut', () => {
   const c = company(); const agent = c.db.prepare('SELECT * FROM agents ORDER BY id LIMIT 1').get(); c.task('W-1', c.sam); c.task('W-2', c.sam, true);
-  c.db.prepare("INSERT INTO agent_connections (agent_id, name, used_by, seen_at) VALUES (?, 'web-browser', 'everyone', 1)").run(agent.id);
-  assert.equal(mayUse(c.db, agent, 's-W-1', 'web-browser').ok, true); c.on(); K.addKind(c.db, { name: K.SITES });
-  assert.equal(mayUse(c.db, agent, 's-W-1', 'web-browser').ok, false); assert.equal(mayUse(c.db, agent, 's-W-2', 'web-browser').ok, false); assert.equal(mayUse(c.db, agent, 's-W-1', 'web').ok, true);
-  give(c, c.sam, [{ kind: K.SITES, level: 'all' }]); assert.equal(mayUse(c.db, agent, 's-W-2', 'web-browser').ok, true); assert.equal(mayUse(c.db, agent, 's-W-1', 'web-browser').ok, false);
+  c.db.prepare("INSERT INTO agent_connections (agent_id, name, used_by, seen_at) VALUES (?, 'web-browser', 'everyone', 1)").run(agent.id); c.on();
+  for (const w of ['s-W-1', 's-W-2']) assert.equal(mayUse(c.db, agent, w, 'web-browser').ok, true);
+  assert.equal(mayUse(c.db, agent, 's-unknown', 'web-browser').ok, false);
+  c.db.prepare("UPDATE agent_connections SET used_by = 'owners'").run(); assert.equal(mayUse(c.db, agent, 's-W-1', 'web-browser').ok, false, 'an owner’s choice of who uses it still counts');
 });
 test('every way in is sorted: a message, a task somebody adds and an ask; taps and everything while off are not', async () => {
   const c = company(); const w = c.task('W-1', c.bea); const sent = []; const cut = JSON.stringify({ facts: [{ text: 'Jude is on 16', kind: 'Pay', details: ['rate'] }], asks: [], clean: 'Rota is done.', bare: 'Rota is done. Jude is on 16' });
@@ -148,7 +148,9 @@ test('a page read for one person in work others read carries only what all of th
   const got = (await k.cut(agent, 's-W-1', { tool: 'browser', text: 'page words 18,400', page: true })).text;
   assert.match(got, /Doors open/);
   assert.doesNotMatch(got, /18,400/);
-  assert.deepEqual(await k.cut(agent, 's-W-2', { tool: 'browser', text: 'x', page: true }), { ok: true, whole: true });
+  assert.doesNotMatch((await k.cut(agent, 's-W-2', { tool: 'browser', text: 'x', page: true })).text, /18,400/, 'alone, and it is the company’s: cut as well');
+  k.pageOf = () => c.bea; assert.deepEqual(await k.cut(agent, 's-W-2', { tool: 'browser', text: 'x', page: true }), { ok: true, whole: true, all: true }, 'her own browser, and only she reads it');
+  assert.doesNotMatch((await k.cut(agent, 's-W-1', { tool: 'browser', text: 'x', page: true })).text, /18,400/, 'her own browser, in work others read');
 });
 
 test('a total kept back doesn’t take the records inside it with it', async () => {
