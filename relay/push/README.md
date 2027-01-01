@@ -8,8 +8,9 @@ Cloudflare Pages function at https://push.techteamup.com (the free plan is enoug
 
 ## Privacy
 
-- **Nothing is stored.** The relay keeps no devices, no tokens and no messages. A notification is
-  forwarded and forgotten; message text is never logged.
+- **No message, token or name is stored.** A notification is forwarded and forgotten; message text is
+  never logged. What is kept, for up to 400 days and only as keyed hashes that can't be turned back:
+  that a phone makes its own keys (below), and which of those keys are switched off.
 - **A pushKey is sealed.** When the app gives your server its device token, your server registers it
   here and gets back a pushKey: the token sealed (AES-GCM) under a key only the relay holds. The token
   is never handed back, and a pushKey can't be made, altered or moved to another device without that
@@ -17,6 +18,21 @@ Cloudflare Pages function at https://push.techteamup.com (the free plan is enoug
 - **Limits.** 120 notifications an hour per device and 3,000 requests an hour per sending address.
   The counts live in memory and in Cloudflare's cache, keyed by a keyed hash (never the token or your
   address), and expire after the hour.
+
+## One app, several servers
+
+A phone app that holds several servers makes a pushKey for each one itself (`/v1/bind`) and gives the
+server that key where an older app gave it the phone's token. The server registers and sends as always,
+so installs of any version work with it. The key names the server, so:
+
+- the relay marks each alert with the server it is from (`srv`), and a server can't say it is another;
+- a server never holds the phone's token;
+- removing a server from the phone switches its key off (`/v1/revoke`), and the next send answers `410`;
+- each server on a phone has its own hourly limit.
+
+Once a phone makes its own keys, keys made from its token stop working (`410`), or every alert would
+come twice. `claim` is a secret the app makes and keeps: whoever binds a phone first is the only one who
+can bind it again, so a server that was given the token by an older app can't.
 
 ## API
 
@@ -27,6 +43,8 @@ All requests are `POST` with a JSON body; answers are JSON.
 | `/v1/register` | `{"app": "com.techteamup.app", "platform": "android" or "ios", "token": "<device token>"}` | `200 {"pushKey"}`. The same token always gets the same pushKey. |
 | `/v1/send` | `{"pushKey", "title", "body", "url", "tag", "badge"?, "data"?, "actions"?, "action_token"?}` | `202 {"ok": true}` sent; `410 {"error": "gone", "reason"}` the device is gone, delete it; `429` over a limit (`Retry-After`); `400` a bad request or a pushKey this relay didn't issue; `502`/`503` Firebase or Apple couldn't be reached or refused, try again later. |
 | `/v1/unregister` | `{"pushKey"}` | `200 {"ok": true}` (nothing is stored, so this only checks the pushKey). |
+| `/v1/bind` (the app) | `{"app", "platform", "token", "claim": 43 characters, "srv": 16 hex characters, "label"?, "several"?}` | `200 {"pushKey"}`. `label` (up to 60 characters) is shown on iPhone alerts under the title; `several` leaves the icon number alone. `403` another copy of the app holds this phone; `503` the relay has no store. |
+| `/v1/revoke` (the app) | `{"pushKey"}` | `200 {"ok": true}`: this key no longer sends. |
 | `GET /healthz` | | `200 {"ok": true, "fcm", "apns", "apps"}` |
 
 - `title` is required (up to 200 characters), `body` up to 1,000.
@@ -51,6 +69,9 @@ the phone is offline, and data `{url, tag, ...data}`.
 
 iPhone (APNs, topic = the app id): `aps.alert {title, body}`, `sound: default`, `thread-id` and the
 collapse id set to `tag`, `badge`, plus `url`, `tag` and `data` beside `aps`.
+
+With a key made by `/v1/bind`, the phone also gets `srv`, the collapse id is `<srv>:<tag>` so two servers'
+alerts for the same task stay apart, and Android always gets the data-only message below.
 
 With `actions`, Android gets a data-only message (`shell`, `title`, `body`, `url`, `tag`, `badge`,
 `actions`, `action_token`) and the app draws the notification. A pressed button posts the token to the
@@ -81,7 +102,10 @@ A fork that publishes its own app runs its own relay and points its installs at 
    npx wrangler pages deploy public --project-name my-push-relay --branch main
    ```
 
-4. Add your own domain to the project in the Cloudflare dashboard (Workers & Pages > the project >
+4. Make a Workers KV namespace (`npx wrangler kv namespace create push-keys`) and bind it to the project as
+   `KEYS` (Workers & Pages > the project > Settings > Bindings), then deploy again. Without it everything else
+   works, but an app that holds several servers gets no notifications.
+5. Add your own domain to the project in the Cloudflare dashboard (Workers & Pages > the project >
    Custom domains) and check `https://<your domain>/healthz` says `"fcm": true, "apns": true`.
 
 Keep `RELAY_SECRET` safe and don't change it: every pushKey is sealed with it, so a new one means
