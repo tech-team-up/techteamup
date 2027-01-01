@@ -4,6 +4,7 @@ import { ensureTag } from '../src/db.js';
 import * as K from '../src/knows.js';
 import { startKnows } from '../src/knowsrun.js';
 import { createNotifier } from '../src/notify.js';
+import { ensureProject } from '../src/projects.js';
 import { setStrategy } from '../src/strategy.js';
 import { deleteOwnAccount, insertPerson, removePerson } from '../src/people.js';
 import * as T from '../src/teams.js';
@@ -111,6 +112,8 @@ test('what an agent saves for everybody’s work to read holds only what is for 
   // A line that stands in the owners' part of a strategy is no reason to let it into the part everybody's work reads.
   setStrategy(c.db, { brand: name, vision: c.SAY }); assert.match(await k.mayStand('strategy_set', { brand: name, values: c.SAY }), no); assert.match(await k.mayStand('strategy_set', { brand: name, rules: c.SAY }), no);
   assert.match(await k.mayStand('task_create', { brand: name, title: 'x', project: c.SAY }), no); assert.match(await k.mayStand('task_update', { ref: 'x', add_tags: [c.SAY] }), no);
+  const made = (brand) => ensureProject(c.db, c.SAY, brand); made(c.fin); assert.match(await k.mayStand('task_create', { brand: name, title: 'x', project: c.SAY }), no, 'one of that name in a workspace they can’t open');
+  made(c.work); looks = 0; assert.equal(await k.mayStand('task_create', { brand: name, title: 'x', project: c.SAY }), null, 'already here'); assert.equal(looks, 0);
   looks = 0; assert.equal(await k.mayStand('task_create', { brand: name, title: c.SAY, tags: [name] }), null); assert.equal(await rule(c.SAY, { id: 1, remove: true }), null); assert.equal(looks, 0, 'no new name, or something going: nothing to look at');
   holds = null; assert.match(await rule('Be polite'), no, 'no clear answer'); holds = undefined;
   c.give(c.sam); c.give(c.bea); assert.match(await rule(c.SAY), no, 'all of them may have it today, and whoever joins may not'); c.db.prepare("UPDATE info_kinds SET open_all = 1 WHERE name = 'Supplier bills'").run(); assert.equal(await rule(c.SAY), null, 'for everybody');

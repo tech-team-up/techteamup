@@ -75,7 +75,7 @@ test('the signed-in browser opens for anybody’s work, as its pages are cut, an
   c.db.prepare("INSERT INTO agent_connections (agent_id, name, used_by, seen_at) VALUES (?, 'web-browser', 'everyone', 1)").run(agent.id); c.on();
   for (const w of ['s-W-1', 's-W-2']) assert.equal(mayUse(c.db, agent, w, 'web-browser').ok, true);
   assert.equal(mayUse(c.db, agent, 's-unknown', 'web-browser').ok, false);
-  c.db.prepare("INSERT INTO agent_connections (agent_id, name, used_by, seen_at) VALUES (?, 'books', 'everyone', 1)").run(agent.id); assert.equal(mayUse(c.db, agent, 's-W-1', 'books').ok, true); assert.equal(mayUse(c.db, agent, 's-unknown', 'books').ok, false, 'nobody’s work: not called at all');
+  c.db.prepare("INSERT INTO agent_connections (agent_id, name, used_by, seen_at) VALUES (?, 'books', 'everyone', 1)").run(agent.id); assert.equal(mayUse(c.db, agent, 's-W-1', 'books').ok, true); assert.equal(mayUse(c.db, agent, 's-unknown', 'books').ok, false, 'nobody’s work: not called at all'); for (let i = 0; i < 2; i++) assert.equal(mayUse(c.db, agent, 's-unknown', 'web').ok, true, 'public pages stay open');
   c.db.prepare("UPDATE meta SET value = '0' WHERE key = 'knows_on'").run(); assert.equal(mayUse(c.db, agent, 's-unknown', 'books').ok, true, 'off: as before'); c.on();
   c.db.prepare("UPDATE agent_connections SET used_by = 'owners'").run(); assert.equal(mayUse(c.db, agent, 's-W-1', 'web-browser').ok, false, 'an owner’s choice of who uses it still counts');
 });

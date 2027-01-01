@@ -250,7 +250,9 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       if (!on() || a.remove === true) return null;
       if (!db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all().some((u) => !isOwner(db, u.id))) return null;
       const NAMES = ['task_create', 'task_update'].includes(name);
-      const isNew = (n) => String(n || '').trim() && !['projects', 'tags', 'brands'].some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE lower(name) = lower(?)`).get(String(n).trim()));
+      // A project of that name somewhere else is new here: its name would show to people who can't see the other one.
+      const here = NAMES && (a.brand ? db.prepare('SELECT id FROM brands WHERE lower(name) = lower(?) OR lower(key) = lower(?)').get(String(a.brand), String(a.brand))?.id : a.ref ? db.prepare('SELECT brand_id AS id FROM tasks WHERE ref = ?').get(String(a.ref))?.id : null);
+      const isNew = (n) => String(n || '').trim() && !['tags', 'brands'].some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE lower(name) = lower(?)`).get(String(n).trim())) && !db.prepare('SELECT 1 FROM projects WHERE lower(name) = lower(?) AND brand_id IS ?').get(String(n).trim(), here ?? null);
       // The rest of a strategy is for owners only.
       const SKIP = new Set(['brand', 'via', 'owner_words', 'id', 'ref', 'run', 'cron_job_id', 'lines_going', 'files', ...(name === 'strategy_set' ? ['vision', 'strategy', 'text'] : [])]);
       const all = (v, k) => (SKIP.has(k) ? [] : typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap((x) => all(x, k)) : v && typeof v === 'object' ? Object.entries(v).flatMap(([n, x]) => all(x, n)) : []);
