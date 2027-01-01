@@ -1,4 +1,4 @@
-import { memoryWithout } from './aiaccounts.js';
+import { memoryId, memoryWithout } from './aiaccounts.js';
 import { answeredWords } from './urgent.js';
 import { signInRows, skillRows, waitingRows } from './gatedroutes.js';
 import { cardDone, connectCard, goBtn, stepper } from './connectionviews.js';
@@ -2975,13 +2975,13 @@ function aiStands(a) {
   if (a.resting) return a.limit ? 'Resting after hitting a limit.' : 'Resting after an error.';
   return '';
 }
-function aiRows(provider, rows, { memory = null, agent = 'main', nameOf } = {}) {
+function aiRows(provider, rows, { memory = null, agent = 'main', nameOf, typed = [] } = {}) {
   if (!rows.length) return '';
   return `<ul class="key-list">${rows.map((a) => {
     const what = a.kind === 'api_key' ? (a.fromSettings ? 'API key, from the server\'s settings' : 'API key') : a.signedOut ? 'Signed out' : 'Signed in';
     const shown = a.kind === 'api_key' && /^(api key|api-key-\d+)$/i.test(a.label) ? '' : a.label;
-    const m = provider === 'anthropic' && a.kind === 'api_key' ? memoryWithout(memory, agent, a.id) : null;
-    const ask = `Disconnect this ${a.kind === 'api_key' ? 'API key' : 'account'}${m && !m.next ? ' and switch memory off' : ''}? ${names.assistant} stops using it at once.${m ? ` ${memoryAfter(m, { nameOf, agent, asks: true })}` : ''}`;
+    const m = provider === 'anthropic' && a.kind === 'api_key' ? memoryWithout(memory, agent, memoryId(a)) : null;
+    const ask = `Disconnect this ${a.kind === 'api_key' ? 'API key' : 'account'}${m && !m.next ? ' and switch memory off' : ''}? ${names.assistant} stops using it at once.${a.fromSettings && typed.includes(a.label) ? ' It is taken off Agent keys too.' : ''}${m ? ` ${memoryAfter(m, { nameOf, agent, asks: true })}` : ''}`;
     return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="${esc(ask)}"><span><b>${esc(what)}</b>${m ? ' · memory runs on this key' : ''}${shown ? ` · ${esc(shown)}` : ''}${aiStands(a) ? `<span class="set-note">${aiStands(a)}</span>` : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}"><button class="btn link">Disconnect</button></form></li>`;
   }).join('')}</ul>`;
 }
@@ -3061,7 +3061,7 @@ export function aiAccountsPage({ agent = 'main', agents = [], ...opts }) {
   const note = other ? `<p class="set-note admin-lead">${esc(names.assistant)} signs in for itself, so it never shares ${esc(other.name)}'s sign-in. A Claude account can be signed in to both. A ChatGPT account signed in here is signed out of ${esc(other.name)}, so use a different ChatGPT account or an OpenAI API key.</p>` : '';
   return agentTabs(agents, agent, '/admin/ai-accounts') + note + (agent === 'main' ? body : body.replace(/action="(\/admin\/ai-accounts[^"?]*)"/g, `action="$1?agent=${esc(agent)}"`));
 }
-function aiAccountsBody({ configured, accounts = null, error = '', signIn = null, memory = null, providers, agent, agents, nameOf }) {
+function aiAccountsBody({ configured, accounts = null, error = '', signIn = null, memory = null, providers, agent, agents, nameOf, typed = [] }) {
   if (!configured) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-note">Connect ${esc(names.assistant)}'s own Claude and ChatGPT accounts here, by signing in on their own pages. This install isn't set up for that yet: set AI_ACCOUNTS_COMMAND to the command that connects accounts for your agent (see the security notes in the TechTeamUp docs).</p></section>`;
   if (!accounts) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-msg set-err" role="alert">${esc(error || `Couldn't read ${names.assistant}'s accounts.`)}</p></section>`;
   const claude = accounts.anthropic || [];
@@ -3069,24 +3069,28 @@ function aiAccountsBody({ configured, accounts = null, error = '', signIn = null
   const busy = signIn && ['starting', 'waiting', 'checking'].includes(signIn.state) ? signIn.provider : null;
   const start = (provider, label) => (busy === provider ? aiSignIn(signIn) : `<form method="post" action="/admin/ai-accounts/connect" class="set-acts"><input type="hidden" name="provider" value="${esc(provider)}"><button class="btn ${(provider === 'anthropic' ? claude : chatgpt).length ? 'secondary' : 'primary'}">${esc(label)}</button></form>`);
   return `<section class="set-card"><div class="ai-head"><h2 class="sec-h">Claude</h2>${aiPill(claude)}</div>
-    ${aiRows('anthropic', claude, { memory, agent, nameOf })}${start('anthropic', providers.anthropic.signIn)}
+    ${aiRows('anthropic', claude, { memory, agent, nameOf, typed })}${start('anthropic', providers.anthropic.signIn)}
     <p class="set-note">Signing in uses your Claude plan. Anthropic's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from console.anthropic.com avoids that.</p>
     <p class="set-note">On a personal plan (Free, Pro or Max), Anthropic may train on this work unless model training is switched off in <a href="https://claude.ai/settings/data-privacy-controls" target="_blank" rel="noopener noreferrer">Claude's privacy settings</a>. It doesn't by default on Team, Enterprise or an API key.</p>
     ${aiKeyForm('anthropic', providers.anthropic, claude)}</section>
   <section class="set-card"><div class="ai-head"><h2 class="sec-h">ChatGPT</h2>${aiPill(chatgpt)}</div>
-    ${aiRows('openai-codex', accounts['openai-codex'] || [])}${aiRows('openai-api', accounts['openai-api'] || [])}${start('openai-codex', providers['openai-codex'].signIn)}
+    ${aiRows('openai-codex', accounts['openai-codex'] || [])}${aiRows('openai-api', accounts['openai-api'] || [], { typed })}${start('openai-codex', providers['openai-codex'].signIn)}
     <p class="set-note">Signing in uses your ChatGPT plan. OpenAI's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from platform.openai.com avoids that.</p>
     <p class="set-note">On a personal plan (Free, Go, Plus or Pro), OpenAI may train on this work unless Improve the model for everyone is switched off in <a href="https://chatgpt.com/settings/data-controls" target="_blank" rel="noopener noreferrer">ChatGPT's data controls</a>. It doesn't by default on Business, Enterprise or an API key.</p>
     ${aiKeyForm('openai-api', providers['openai-api'], accounts['openai-api'] || [])}</section>
   ${aiMemory(memory, { claude: claude.length > 0, codex: (accounts['openai-codex'] || []).length > 0, agent, agents, nameOf })}
   <script type="module" src="${asset('aiaccounts.js')}"></script>`;
 }
+// Settings only a company owner can change (server.js refuses the rest): anyone else who can open one reads it, with
+// nothing on it to press.
+const OWNERS_TABS = ['agents', 'keys', 'ai-accounts'];
 export function adminShell(active, body, { error = '', ok = '' } = {}) {
+  const locked = OWNERS_TABS.includes(active) && !!viewer()?.runsSettings;
   const tabs = ADMIN_TABS.filter(([k]) => k !== 'new-tasks' || !viewer()?.teams).map(([k, l, href]) => `<a class="tab" href="${href}"${k === active ? ' aria-selected="true" aria-current="page"' : ''}><span class="tab-l" data-l="${esc(l)}">${esc(l)}</span></a>`).join('');
   const msg = error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ok ? `<p class="set-msg set-ok" role="status">${esc(ok)}</p>` : '';
   return `<div class="widepage admin-page"><h1 class="headline">Admin settings</h1>
   <div class="tabs-fit"><nav class="tabs admin-tabs" aria-label="Admin settings">${tabs}</nav></div>${msg}
-  <div class="set-form ppl-wrap">${body}</div></div>`;
+  ${locked ? `<p class="set-note admin-lead">Only a company owner can change these.</p><fieldset disabled class="set-form ppl-wrap admin-locked">${body}</fieldset>` : `<div class="set-form ppl-wrap">${body}</div>`}</div>`;
 }
 
 const ago = (ms) => (ms ? clock(ms) : '');

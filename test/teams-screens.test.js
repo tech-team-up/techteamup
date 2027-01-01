@@ -209,3 +209,16 @@ test('the Feedback tab shows only to people whose send is taken', async (t) => {
     }
   }
 });
+
+test("settings only a company owner can change have nothing to press for an admin who isn't one", async (t) => {
+  const { as } = await start(t);
+  const [settings, owner] = [await as('settings'), await as('owner')];
+  for (const tab of ['agents', 'keys', 'ai-accounts']) {
+    const { status, text } = await settings(`/admin/${tab}`);
+    assert.equal(status, 200);
+    assert.match(text, /Only a company owner can change these\.<\/p><fieldset disabled class="set-form ppl-wrap admin-locked">/);
+    assert.doesNotMatch((await owner(`/admin/${tab}`)).text, /admin-locked|Only a company owner can change/);
+    assert.equal((await settings(`/admin/${tab}`, {})).status, 403);
+  }
+  assert.doesNotMatch((await settings('/admin/people')).text, /admin-locked/);
+});

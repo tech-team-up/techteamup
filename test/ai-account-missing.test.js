@@ -231,3 +231,27 @@ test("The app files an ask in the first workspace when none is chosen, never jus
   await until(() => ask.get(id).status === 'done');
   assert.equal(db.prepare('SELECT b.name FROM tasks t JOIN brands b ON b.id = t.brand_id WHERE t.ref = ?').get(ask.get(id).ref).name, 'Work');
 });
+
+test('No AI account: one signed out of, or refused last time, does not start the waiting work over and over', async (t) => {
+  for (const [stands, starts] of [[{ signedOut: true }, 0], [{ refused: true }, 0], [{ resting: true, limit: true }, 1], [{}, 1]]) {
+    const accounts = fakeAccounts();
+    accounts.connect();
+    Object.assign((await accounts.status()).anthropic[0], stands);
+    let n = 0;
+    const ai = createAiReady({ accounts, log: quiet, checkMs: 15, retryMs: 60_000 });
+    t.after(() => ai.stop());
+    ai.start();
+    await ai.check();
+    ai.onConnected(() => n++);
+    ai.mark('no credentials');
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(n, starts, JSON.stringify(stands));
+    assert.equal(ai.missing(), !starts);
+    assert.equal(ai.prompt(), !starts);
+    // Signing in again beside it is an account to use.
+    (await accounts.status()).anthropic.push({ id: 'b2', label: 'again', kind: 'sign_in' });
+    await ai.check();
+    assert.equal(ai.missing(), false);
+    ai.stop();
+  }
+});

@@ -40,6 +40,12 @@ export const MEMORY_RETURN = /^http:\/\/(127\.0\.0\.1|localhost):1455\/auth\/cal
 export const MEMORY_STATES = ['chatgpt', 'anthropic', 'none'];
 // What disconnecting an agent's Claude key does to memory: null when memory doesn't run on it, else the key memory
 // moves to ({ agent, id }), or next: null when none is left and memory goes off.
+// An account row's id as memory's list of keys names it: '' for the one key in the agent's settings (typed on Agent keys),
+// which both pages show.
+export const SETTINGS_KEY = 'ANTHROPIC_API_KEY';
+export const memoryId = (a) => (a.fromSettings && a.label === SETTINGS_KEY ? '' : a.id);
+// For a command that doesn't list the keys memory can run on: the main agent's own.
+export const keysFrom = (accounts) => (accounts?.anthropic || []).filter((a) => a.kind === 'api_key').map((a) => ({ agent: 'main', id: memoryId(a) }));
 export function memoryWithout(memory, agent, id) {
   if (memory?.state !== 'anthropic') return null;
   const [now, next = null] = memory.keys || [];
