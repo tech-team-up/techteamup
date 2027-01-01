@@ -1643,7 +1643,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
       // two people's words wait together, the first one's go now and the next one's in the next turn
       // (startQueued runs again when this one ends). A routine's note goes with whoever's words it waits
       // beside; notes alone are the app's own words.
-      const whose = (q) => q.author_id ?? (q.note ? null : ownerIdOf(db, pre || task));
+      const whose = (q) => q.edited_by ?? q.author_id ?? (q.note ? null : ownerIdOf(db, pre || task));
       const first = rows.map(whose).find((id) => id != null) ?? null;
       const next = first == null ? -1 : rows.findIndex((q) => whose(q) != null && whose(q) !== first);
       if (next > 0) rows.splice(next);
@@ -4383,7 +4383,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const { task, row } = ownQueued(ref, id);
     const { pre, tail } = queuedParts(row.text);
     if (!words && !tail.trim()) throw Object.assign(new Error('Write the message, or cancel it.'), { status: 400 });
-    db.prepare('UPDATE queued SET text = ?, author_id = ? WHERE id = ?').run(`${pre}${words}${tail}`, by != null && by !== (row.author_id ?? ownerIdOf(db, task)) ? by : row.author_id, row.id);
+    db.prepare('UPDATE queued SET text = ?, edited_by = COALESCE(?, edited_by) WHERE id = ?').run(`${pre}${words}${tail}`, by, row.id);
     touch(task.id);
     emit(task.id, { type: 'queued' });
     return { ref: task.ref, id: row.id };
@@ -4408,9 +4408,10 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     const going = activeRun(task.id);
     const record = (how, runId = null) => db.prepare('INSERT INTO sent_now (task_id, queued_id, text, sent_at, run_id, how) VALUES (?, ?, ?, ?, ?, ?)').run(task.id, row.id, row.text, now(), runId, how);
     // A member's words go only into a run that is theirs: never into one with the account's key.
-    const foreign = going && memberOf(db, row.author_id) && scopeOfRun(going.run_id)?.userId !== row.author_id;
+    const whose = row.edited_by ?? row.author_id;
+    const foreign = going && memberOf(db, whose) && scopeOfRun(going.run_id)?.userId !== whose;
     // Nor anybody's into a run using somebody else's sign-ins (a browser for each person).
-    const others = going && row.author_id != null && personOfRun(going.run_id) != null && personOfRun(going.run_id) !== row.author_id;
+    const others = going && whose != null && personOfRun(going.run_id) != null && personOfRun(going.run_id) !== whose;
     if (!going || going.kind === 'pause' || !adapter.steerRun || foreign || others) {
       record('new_run');
       enqueueStart(task);

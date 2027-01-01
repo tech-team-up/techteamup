@@ -381,6 +381,7 @@ export function openDb(file, { checkpoints = true } = {}) {
   // Who wrote it in the app (a person's id), so only they, the task's owner or an admin change it.
   // NULL: written by the agent, a routine or before this was kept.
   addColumn('queued', 'author_id', 'INTEGER');
+  addColumn('queued', 'edited_by', 'INTEGER'); // somebody else changed the words: they are theirs from then on
   // What a person pressed (Approve, Mark as done) while words on the task had not been read yet, and when:
   // told to the agent with those words (tasks.js wordsFirst), then cleared.
   addColumn('tasks', 'pressed_over', 'TEXT');

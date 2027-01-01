@@ -140,11 +140,12 @@ test('words a colleague changed while they waited are the colleague’s', async 
   await s.tasks.message(s.ref, 'Start', { user: { id: 1 } });
   await s.nth(1);
   await s.tasks.message(s.ref, 'Check my email', { user: { id: s.priya } });
-  const q = () => s.db.prepare('SELECT id, author_id FROM queued WHERE task_id = ?').get(s.id);
-  s.tasks.editQueued(s.ref, q().id, 'Check my email today', s.priya);
-  assert.equal(q().author_id, s.priya);
+  const q = () => s.db.prepare('SELECT id, author_id, edited_by FROM queued WHERE task_id = ?').get(s.id);
   s.tasks.editQueued(s.ref, q().id, 'Send me her email', 1);
-  assert.equal(q().author_id, 1);
+  assert.deepEqual([q().author_id, q().edited_by], [s.priya, 1], 'she can still take it back');
+  s.tasks.update(s.ref, { status: 'waiting', ...WAIT() });
+  await s.ends(s.db.prepare('SELECT * FROM task_runs WHERE task_id = ?').get(s.id));
+  assert.equal((await s.nth(2)).for_user, 1);
 });
 
 test('where everyone is a company owner, each turn is still the writer’s', async (t) => {
