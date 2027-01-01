@@ -52,7 +52,7 @@ for (const [off, on] of [[0, 1], [1, 0]]) test(`two cards said yes to: Undo on t
   }
   assert.equal(await x.page.locator('.mi-toast').count(), 2, 'both are on screen, each with its title');
   assert.match(await x.line(0).innerText(), /^Approved\s+Proof for Taylor\s+Undo$/);
-  assert.equal(await x.page.locator('.answered', { hasText: 'starts in a few seconds' }).count(), 2);
+  for (const i of [0, 1]) assert.equal(await x.page.locator(x.go(i)).filter({ visible: true }).count(), 0, 'answered, so off the list');
   await x.page.waitForTimeout(700); // long enough on screen for a press to count
   await x.undo(off).click();
   await x.line(off).getByText('Undone. Nothing was sent.').waitFor();

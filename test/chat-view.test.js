@@ -61,10 +61,10 @@ test("a project's chat shows its open cards at the foot, answerable by the task'
   const page = await html(ctx.base, '/projects/spring-shoot');
   const th = thread(page);
   // The question's card, with its own answers posting to its own task, never to the chat.
-  assert.match(th, /<li class="t-chat-card" data-card-of="HC-1">/);
+  assert.match(th, /<li class="t-chat-card" data-card-of="HC-1" /);
   assert.match(th, /<form class="answer" method="post" action="\/t\/HC-1\/message" data-ref="HC-1"><input type="hidden" name="tap" value="1"><button[^>]*value="Monday">Monday<\/button>/);
   // Work to review, with Approve on its own task.
-  assert.match(th, /<li class="t-chat-card" data-card-of="HC-2">.*action="\/t\/HC-2\/approve" data-ref="HC-2"/s);
+  assert.match(th, /<li class="t-chat-card" data-card-of="HC-2" .*action="\/t\/HC-2\/approve" data-ref="HC-2"/s);
   // Finished work comes back as one line with its link.
   assert.match(th, /<li class="t-sys t-chat-done">.*<a class="chat-task" href="\/t\/HC-3" data-task="HC-3">Book the studio<\/a> is done/s);
   assert.match(th, /Studio booked for the 4th/);

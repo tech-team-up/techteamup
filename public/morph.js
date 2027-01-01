@@ -12,11 +12,13 @@
 // acting: a decision form whose tap is on its way: it keeps the state the page gave it
 // (buttons off) until the answer is back, so a refresh can't hand the same buttons back meanwhile.
 // more-below: a card's "More to read" hint, measured on the page (moreBelow in app.js).
-const OWN_CLASSES = ['more-below', 'sel', 'all', 'up', 'more', 'long', 'can-send', 'has-files', 'dropping', 'sending', 'recording', 'has-mic', 'uploading', 'acting', 'resizing'];
+// away: a card that left as it was answered (answer.js), until the server's list has caught up.
+const OWN_CLASSES = ['more-below', 'sel', 'all', 'up', 'more', 'long', 'can-send', 'has-files', 'dropping', 'sending', 'recording', 'has-mic', 'uploading', 'acting', 'resizing', 'away'];
 // Attributes the page adds itself (the server never sends inline styles; the page sizes decision boxes).
 // data-fit: the status tabs on two rows (tabsfit.js). Wiped, the row went back to one that scrolls until a count changed.
+// data-away: which card it was that left (answer.js).
 // data-hold: a part someone is typing in, which stays until they leave it (an urgent request's card, app.js).
-const OWN_ATTRS = ['data-fit', 'data-fade', 'data-hold', 'style', 'aria-expanded'];
+const OWN_ATTRS = ['data-fit', 'data-fade', 'data-hold', 'data-away', 'style', 'aria-expanded'];
 
 // Task rows and cards are matched by their task, so a row that moves keeps its node.
 // data-key names a part that can't have an id (the same card shown in two places).
@@ -60,7 +62,7 @@ function patchAttrs(a, b) {
   }
 }
 
-function patchNode(a, b) {
+export function patchNode(a, b) {
   if (a.nodeType !== 1) {
     if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue;
     return;
@@ -69,6 +71,11 @@ function patchNode(a, b) {
   if (a.hasAttribute('data-keep') && b.hasAttribute?.('data-keep')) return;
   // A decision form whose tap is on its way stays as it is (see OWN_CLASSES).
   if (a.classList.contains('acting')) return;
+  // A card that left as it was answered asks something else now: it is back.
+  if (a.hasAttribute('data-away') && (b.querySelector?.('input[name="card"]')?.value || '') !== a.dataset.away) {
+    a.classList.remove('away');
+    a.removeAttribute('data-away');
+  }
   patchAttrs(a, b);
   // A text box keeps what is typed; a toggle the owner has opened keeps its own label.
   if (a.tagName === 'TEXTAREA' || a.classList.contains('up')) return;
@@ -77,9 +84,11 @@ function patchNode(a, b) {
 
 // Nodes the page adds itself (data-own, e.g. a voice note's recording bar) stay where they are.
 const own = (n) => n.nodeType === 1 && n.hasAttribute('data-own');
-const held = (n) => n.nodeType === 1 && (n.hasAttribute('data-hold') || !!n.querySelector('[data-hold]'));
+const held = (n) => n.nodeType === 1 && (n.hasAttribute('data-hold') || n.hasAttribute('data-away') || !!n.querySelector('[data-hold]'));
 
 function patchChildren(a, b) {
+  // Why an answer didn't go (answer.js) belongs to the card it was for.
+  for (const x of [...a.children]) if (x.dataset.for != null && x.dataset.for !== (b.querySelector('input[name="card"]')?.value || '')) x.remove();
   // A keyed node the new html no longer has goes first, so it never stands in the way of the
   // nodes after it (they would be built again instead of patched, losing what the page holds).
   const key = keysFor(a, b);
@@ -118,7 +127,7 @@ function keepFocus(fn) {
 
 // Keep the task rows on screen where they were. A changed task can move to a new place in
 // the list; the rows around it stay put, rather than the view following the one that moved.
-const scrollerOf = (el) => {
+export const scrollerOf = (el) => {
   for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) {
     const o = getComputedStyle(e).overflowY;
     if ((o === 'auto' || o === 'scroll') && e.scrollHeight > e.clientHeight) return e;
@@ -147,8 +156,9 @@ export function holdRows(container, fn) {
 export function morph(el, html) {
   const t = document.createElement('template');
   t.innerHTML = html;
-  keepFocus(() => patchChildren(el, t.content));
+  morphTo(el, t.content);
 }
+export const morphTo = (el, fresh) => keepFocus(() => patchChildren(el, fresh));
 
 // Make el itself match html (one element).
 export function morphOuter(el, html) {
