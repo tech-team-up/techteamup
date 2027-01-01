@@ -97,12 +97,14 @@ for (const [size, opts] of Object.entries({ phone: PHONE, computer: DESKTOP })) 
     });
     await x.page.evaluate(() => {
       document.addEventListener('click', () => (window.__tap = performance.now()), { once: true, capture: true });
+      new window.MutationObserver(() => document.querySelector('.card.away') && (window.__gone ??= performance.now())).observe(document.body, { childList: true, subtree: true, attributes: true });
       new window.MutationObserver(() => document.querySelector('.mi-toast button') && document.querySelector('.card.away') && (window.__shown ??= performance.now())).observe(document.body, { childList: true, subtree: true, attributes: true });
     });
     await tapSettled(x.page, x.yes(first));
     await x.page.waitForFunction(() => window.__shown);
-    const took = await x.page.evaluate(() => window.__shown - window.__tap);
-    assert.ok(took < 100, `${Math.round(took)} ms from the tap`);
+    // The card first, in the same step as the tap; its line a frame after.
+    const { took, line } = await x.page.evaluate(() => ({ took: window.__gone - window.__tap, line: window.__shown - window.__tap }));
+    assert.ok(took < 100 && line < 400, `card ${Math.round(took)} ms, line ${Math.round(line)} ms from the tap`);
     assert.equal(await x.card(first).isVisible(), false);
     assert.equal(await x.page.locator('#tab-needs_you .tab-n').innerText(), '3');
     assert.match(await x.page.locator('.mi-toast').innerText(), /^Approved\s+Card 4\s+Undo$/);
@@ -165,6 +167,24 @@ test('on a card\'s own page the answer shows at once too, and a send that never 
   await x.page.locator('.decide-box').getByText('Not sent. Signed out').waitFor();
   assert.equal(await x.page.locator(x.yes(ref)).isVisible(), true);
   assert.equal(x.adapter.runs.length, 0);
+});
+
+test('closed while an answer is still on its way: the card says at the next visit that it did not go, and one that went says nothing', { timeout: 120_000 }, async (t) => {
+  const x = await start(t, PHONE);
+  const [lost, went] = x.cards;
+  await x.page.route('**/message', (r) => r.fulfill({ status: 503, body: '' }));
+  await tapSettled(x.page, x.yes(lost));
+  await x.page.locator('.mi-toast', { hasText: 'Still sending' }).waitFor();
+  await x.page.reload();
+  await x.card(lost).getByText('Not sent. The app closed before “Email Card 4” went.').waitFor();
+  await x.page.unroute('**/message');
+  assert.equal(x.adapter.runs.length, 0, 'nothing goes by itself');
+  await tapSettled(x.page, x.yes(went));
+  await until(() => x.held.pending(`t${getTask(x.db, went).id}`));
+  await x.page.waitForFunction(() => !localStorage.getItem('answers:going'));
+  await x.page.reload();
+  await x.page.waitForTimeout(4000);
+  assert.equal(await x.page.locator('.warn', { hasText: 'Not sent' }).count(), 0);
 });
 
 test('with less motion asked for, an answered card goes with no movement', { timeout: 120_000 }, async (t) => {

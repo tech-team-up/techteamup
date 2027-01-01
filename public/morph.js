@@ -77,6 +77,7 @@ export function patchNode(a, b) {
     a.removeAttribute('data-away');
   }
   patchAttrs(a, b);
+  if (b.__same) return; // came just as it was last time (steady.js)
   // A text box keeps what is typed; a toggle the owner has opened keeps its own label.
   if (a.tagName === 'TEXTAREA' || a.classList.contains('up')) return;
   patchChildren(a, b);
