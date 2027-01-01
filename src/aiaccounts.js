@@ -154,7 +154,7 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
 
   return {
     configured,
-    // The accounts the agent holds now: { provider: [{ id, label, kind, from_settings, resting }] }.
+    // The accounts the agent holds now: { provider: [{ id, label, kind, fromSettings, resting, signedOut }] }.
     async status() {
       if (!configured()) throw notReady();
       const r = await runCommand(argv, ['status'], { timeoutMs: t.status }).done;
@@ -164,7 +164,7 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
       for (const p of Object.keys(AI_PROVIDERS)) {
         out[p] = (Array.isArray(ev.accounts[p]) ? ev.accounts[p] : [])
           .filter((a) => a && /^[A-Za-z0-9]{1,32}$/.test(String(a.id)))
-          .map((a) => ({ id: String(a.id), label: String(a.label || '').slice(0, 80), kind: a.kind === 'api_key' ? 'api_key' : 'sign_in', fromSettings: !!a.from_settings, resting: !!a.resting }));
+          .map((a) => ({ id: String(a.id), label: String(a.label || '').slice(0, 80), kind: a.kind === 'api_key' ? 'api_key' : 'sign_in', fromSettings: !!a.from_settings, resting: !!a.resting, signedOut: !!a.signed_out }));
       }
       return out;
     },
