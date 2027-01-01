@@ -36,22 +36,28 @@ const unitCommand = (u) => `systemctl --user show ${u} -p MainPID --value`;
 // ends when the remote process ends.
 export const REMOTE_FOLLOWER = 'A process running on another host (e.g. a build server) can\'t be attached by its own PID or unit: its PID means nothing on the agent\'s host. Start a local follower on the agent\'s host as a background command, `ssh <host> \'tail --pid=<remote pid> -n +1 -f <remote log>\' > ~/.hermes/tmp/<task>/<name>.log 2>&1` (make the folder first, in its own command), and attach the follower\'s PID with kind process: it shows the remote output and ends when the remote process ends.';
 const unitRefusal = (u, why) =>
-  new Error(`${why} If the unit runs on the agent's host, run \`${unitCommand(u)}\` there and attach again with kind process and id = that number (the unit's main process; its page shows the unit's journal). ${REMOTE_FOLLOWER} For a remote unit, <remote pid> is \`ssh <host> ${unitCommand(u)}\`. Send it changed, not the same id.`);
+  // Logged without the unit's name, so the same fault with another unit is the same error.
+  Object.assign(new Error(`${why} If the unit runs on the agent's host, run \`${unitCommand(u)}\` there and attach again with kind process and id = that number (the unit's main process; its page shows the unit's journal). ${REMOTE_FOLLOWER} For a remote unit, <remote pid> is \`ssh <host> ${unitCommand(u)}\`. Send it changed, not the same id.`), { logged: why });
 // An id naming another host ("buildhost:release.mjs ship x", "buildhost:4242", "alex@buildhost:4242").
 const REMOTE_ID = /^(?:[\w.-]+@)?[a-z][\w.-]*:/i;
 // A unit name given without its suffix ("nightly-ship-r1" for `systemd-run --user --unit=nightly-ship-r1`).
 const BARE_UNIT = /^[A-Za-z0-9][A-Za-z0-9@_.-]*$/;
-// Nothing with that name is running. Nearly always the attach went out in the same step as the start
-// command, which failed or was slow, or the unit ended at once and `--collect` cleared it away, so
-// those come first; another name, user or host comes last. The same id is right once it runs.
+// An attach sent along with the start of its unit can be read before the unit is up, so the unit is
+// looked for again after each of these waits (5 seconds in all) before it counts as not running.
+const UNIT_WAITS_MS = [500, 1000, 1500, 2000];
+// Nothing with that name is running. Nearly always the start failed, or the unit ended at once and
+// `--collect` cleared it away, so those come first; another name, user or host comes last. The same
+// id is right once it runs.
 const notRunning = (unit) =>
-  `either it hasn't started yet, or it has already ended (a unit started with systemd-run --collect is removed as soon as it ends). Read the output of the command that starts it, and \`journalctl --user -u ${unit} -n 30 --no-pager\` on the agent's host. If the start failed, start it again; if its work is already done, say so in the task and attach nothing. Attach it in a later step, once that output shows it running, never in the same step as the start.`;
+  `either it hasn't started yet, or it has already ended (a unit started with systemd-run --collect is removed as soon as it ends). Read the output of the command that starts it, and \`journalctl --user -u ${unit} -n 30 --no-pager\` on the agent's host. If the start failed, start it again; if its work is already done, say so in the task and attach nothing.`;
 const REMOTE_SHORT = 'For a process on another host, start a local follower as a background command, `ssh <host> \'tail --pid=<remote pid> -n +1 -f <remote log>\' > ~/.hermes/tmp/<task>/<name>.log 2>&1` (make the folder first), and attach the follower\'s PID.';
 const NOT_YET = 'Don\'t send this again until it runs.';
+// The host looked and has no such job running: the right answer to the agent, never a fault in the app.
+const nothingRunning = (message) => Object.assign(new Error(message), { answer: true });
 const unitNotFound = (u) =>
-  new Error(`"${u}" isn't running on the agent's host: ${notRunning(u)} ${NOT_YET} If it is running, its name differs or it belongs to another user: run \`${unitCommand(u)}\` as that user and attach the number it gives. ${REMOTE_SHORT} <remote pid> of a unit there is \`ssh <host> ${unitCommand(u)}\`.`);
+  nothingRunning(`"${u}" isn't running on the agent's host: ${notRunning(u)} ${NOT_YET} If it is running, its name differs or it belongs to another user: run \`${unitCommand(u)}\` as that user and attach the number it gives. ${REMOTE_SHORT} <remote pid> of a unit there is \`ssh <host> ${unitCommand(u)}\`.`);
 const unitEnded = (u, active) =>
-  new Error(`"${u}" has no running main process (it is ${active || 'not running'}), so there is nothing to attach: ${notRunning(u)} ${NOT_YET}`);
+  nothingRunning(`"${u}" has no running main process (it is ${active || 'not running'}), so there is nothing to attach: ${notRunning(u)} ${NOT_YET}`);
 // An id that is neither a PID nor a running unit: agents attached before the process existed
 // ("PLACEHOLDER", "TBD") or gave a background command a name of their own.
 const notRunningRefusal = (sid) =>
@@ -540,7 +546,7 @@ export async function findCodexTranscript(dir, id, depth = 4) {
   return null;
 }
 
-export function createWorkers({ db, adapter, cronWaiting = () => false, procs = null, procShow = null, procUnit = null, turns = null, progressFiles = null, stateTtlMs = TURN_FRESH_MS, onChange = () => {}, onSettle = null, wakeWaitMs = WAKE_WAIT_MS, log = console, claudeDir = path.join(os.homedir(), '.claude', 'projects'), codexDir = path.join(os.homedir(), '.codex', 'sessions') }) {
+export function createWorkers({ db, adapter, cronWaiting = () => false, procs = null, procShow = null, procUnit = null, turns = null, progressFiles = null, stateTtlMs = TURN_FRESH_MS, onChange = () => {}, onSettle = null, wakeWaitMs = WAKE_WAIT_MS, unitWaitsMs = UNIT_WAITS_MS, log = console, claudeDir = path.join(os.homedir(), '.claude', 'projects'), codexDir = path.join(os.homedir(), '.codex', 'sessions') }) {
   const readClaude = jsonlReader(parseClaudeLine);
   const readCodex = jsonlReader(parseCodexLine);
   const files = new Map();
@@ -824,6 +830,17 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
     return { worker: `${task.ref}/${n}`, n, ...(held ? { task_status: 'working' } : {}), ...(notes ? { note: notes } : {}) };
   }
 
+  // A unit as the host has it, looked for again while it may still be starting.
+  async function unitNow(unit) {
+    let u = await procUnit(unit);
+    for (const ms of unitWaitsMs) {
+      if (Number(u?.pid) > 0 || !['inactive', 'activating'].includes(u?.active)) break;
+      await new Promise((r) => setTimeout(r, ms));
+      u = await procUnit(unit);
+    }
+    return u;
+  }
+
   // worker_attach as the tool calls it: a process given as its systemd --user unit
   // ("ae1-resume-1.service", as `systemd-run --user` lanes are named) is attached by the unit's main
   // process, read from the host's process bridge. When that can't be read, the refusal names the
@@ -843,7 +860,7 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
     // A bare name: attached as <name>.service when that unit runs; otherwise it names nothing running.
     if (args.kind === 'process' && procUnit && !PROCESS_ID.test(sid) && !REMOTE_ID.test(sid) && !UNIT_ID.test(sid) && BARE_UNIT.test(sid) && !sid.includes('..') && getTask(db, ref)) {
       const unit = `${sid}.service`;
-      const u = await procUnit(unit).catch(() => null);
+      const u = await unitNow(unit).catch(() => null);
       if (!(u?.found && Number(u.pid) > 0)) throw notRunningRefusal(sid);
       const pid = String(Math.trunc(Number(u.pid)));
       const r = attach(ref, { ...args, id: pid });
@@ -853,7 +870,9 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
     if (!getTask(db, ref)) throw noTask(ref);
     let u;
     try {
-      u = await procUnit(sid);
+      u = await unitNow(sid);
+      // No state at all: the host's own look-up failed (a unit it doesn't know reads inactive).
+      if (!u?.found && !u?.active) throw new Error('its service manager did not answer');
     } catch (e) {
       throw unitRefusal(sid, `The agent's host couldn't be asked about "${sid}" just now (${String(e?.message || e).slice(0, 120)}).`);
     }

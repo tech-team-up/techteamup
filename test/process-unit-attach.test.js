@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createErrorLog } from '../src/errors.js';
+import { createApp } from '../src/server.js';
 import { createWorkers, UNIT_ID } from '../src/workers.js';
 import { setup } from './helpers.js';
 
@@ -69,9 +71,9 @@ test('a unit that is not running is refused with what it is, never attached', as
   const { db, adapter, tasks } = setup();
   t.after(() => tasks.stop());
   await parent(tasks);
-  const workers = createWorkers({ db, adapter, log: quiet, procs: procHost({}), procUnit: unitHost({ [UNIT]: { unit: UNIT, found: true, active: 'inactive', pid: 0 } }) });
+  const workers = createWorkers({ db, adapter, log: quiet, procs: procHost({}), procUnit: unitHost({ [UNIT]: { unit: UNIT, found: true, active: 'inactive', pid: 0 } }), unitWaitsMs: [] });
   await assert.rejects(workers.attachTool('SYS-1', { kind: 'process', id: UNIT, title: 'x' }), (e) => /has no running main process/.test(e.message) && /inactive/.test(e.message));
-  const missing = createWorkers({ db, adapter, log: quiet, procs: procHost({}), procUnit: unitHost({}) });
+  const missing = createWorkers({ db, adapter, log: quiet, procs: procHost({}), procUnit: unitHost({}), unitWaitsMs: [] });
   await assert.rejects(missing.attachTool('SYS-1', { kind: 'process', id: 'other.service', title: 'x' }), (e) => e.message.includes('systemctl --user show other.service -p MainPID --value'));
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM workers').get().n, 0);
 });
@@ -96,4 +98,89 @@ test('any other non-PID id says both accepted shapes', async (t) => {
   await parent(tasks);
   const workers = createWorkers({ db, adapter, log: quiet, procs: null });
   await assert.rejects(workers.attachTool('SYS-1', { kind: 'process', id: 'PLACEHOLDER', title: 'x' }), (e) => /PID/.test(e.message) && /\.service/.test(e.message));
+});
+
+// A start and its attach sent together: the attach can be read before the unit is up, or the start
+// can fail. The app looks for the unit a few times, then says it isn't running.
+const up = (pid) => ({ unit: UNIT, found: true, active: 'active', pid, started_at: Date.now() / 1000 });
+const answers = (...list) => {
+  const read = async () => {
+    read.calls += 1;
+    return list[Math.min(read.calls, list.length) - 1];
+  };
+  read.calls = 0;
+  return read;
+};
+const NONE = { unit: UNIT, found: false, active: 'inactive', pid: 0 };
+
+test('a unit that starts just after its attach is attached', async (t) => {
+  const { db, adapter, tasks } = setup();
+  t.after(() => tasks.stop());
+  await parent(tasks);
+  const starting = { unit: UNIT, found: true, active: 'activating', pid: 0 };
+  for (const [id, title] of [[UNIT, 'full name'], [UNIT.replace('.service', ''), 'bare name']]) {
+    const procUnit = answers(NONE, starting, up(title === 'full name' ? 4242 : 4243));
+    const workers = createWorkers({ db, adapter, log: quiet, procs: procHost({}), procUnit, unitWaitsMs: [1, 1, 1] });
+    const r = await workers.attachTool('SYS-1', { kind: 'process', id, title });
+    assert.equal(r.pid, title === 'full name' ? 4242 : 4243);
+    assert.equal(procUnit.calls, 3);
+  }
+});
+
+test('a unit the host knows has ended is answered at once', async (t) => {
+  const { db, adapter, tasks } = setup();
+  t.after(() => tasks.stop());
+  await parent(tasks);
+  for (const active of ['failed', 'active']) {
+    const procUnit = answers({ unit: UNIT, found: true, active, pid: 0 });
+    const workers = createWorkers({ db, adapter, log: quiet, procs: procHost({}), procUnit });
+    await assert.rejects(workers.attachTool('SYS-1', { kind: 'process', id: UNIT, title: 'x' }), /no running main process/);
+    assert.equal(procUnit.calls, 1, active);
+  }
+});
+
+// The tool's own call, with the error log it writes to.
+async function served(t, procUnit) {
+  const ctx = setup();
+  const errors = createErrorLog({ db: ctx.db });
+  const workers = createWorkers({ db: ctx.db, adapter: ctx.adapter, log: quiet, procs: procHost({}), procUnit, unitWaitsMs: [] });
+  const app = createApp({ db: ctx.db, tasks: ctx.tasks, adapter: ctx.adapter, workers, errors, mcpToken: 'secret', log: quiet });
+  const server = await new Promise((r) => {
+    const s = app.listen(0, '127.0.0.1', () => r(s));
+  });
+  t.after(() => {
+    ctx.tasks.stop();
+    server.closeAllConnections();
+    server.close();
+  });
+  await parent(ctx.tasks);
+  const attach = async (id) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: 'Bearer secret' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'worker_attach', arguments: { ref: 'SYS-1', kind: 'process', id, title: 'x' } } }),
+    });
+    return (await res.json()).result;
+  };
+  return { attach, logged: () => errors.groups() };
+}
+
+test('a unit that never started, or has ended, is told to the agent and is no app error', async (t) => {
+  const { attach, logged } = await served(t, unitHost({ 'done.service': { unit: 'done.service', found: true, active: 'failed', pid: 0 } }));
+  for (const id of ['lane2613-readers.service', 'weekly-sweep.service', 'done.service']) {
+    const r = await attach(id);
+    assert.match(JSON.parse(r.content[0].text).refused, /hasn't started yet, or it has already ended/, id);
+  }
+  assert.deepEqual(logged().map((g) => g.message), []);
+});
+
+test('a host that could not read the unit is not taken as "not running", and is one error whatever the unit', async (t) => {
+  const { attach, logged } = await served(t, async (unit) => ({ unit, found: false, active: null, pid: 0 }));
+  for (const id of ['lane2613-readers.service', 'weekly-sweep.service', 'check@4.service']) {
+    const r = await attach(id);
+    assert.match(r.content[0].text, /couldn't be asked/);
+    assert.doesNotMatch(r.content[0].text, /hasn't started/);
+  }
+  assert.equal(logged().length, 1);
+  assert.equal(logged()[0].count, 3);
 });
