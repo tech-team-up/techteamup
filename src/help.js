@@ -274,6 +274,14 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
   const hasPicture = (id) => !!db.prepare('SELECT 1 FROM help_pictures WHERE report_id = ?').get(id);
   const pictureOf = (id) => db.prepare('SELECT jpeg FROM help_pictures WHERE report_id = ?').pluck().get(id) || null;
 
+  // A voice note that will never give any words, so trying the report again can only send what was typed.
+  // One still being typed up isn't lost: trying again waits for it.
+  const noteLost = (r) => {
+    if (!r.voice_file || r.title) return false;
+    const f = files?.row(r.voice_file);
+    return !f || f.transcript_status === 'off' || f.transcript_status === 'failed' || (f.transcript_status === 'done' && !strip(f.transcript));
+  };
+
   // A report for the panel: never the words or write-up of someone else's.
   const shown = (r) =>
     r && {
@@ -285,6 +293,7 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
       url: r.url,
       number: r.number,
       error: r.error,
+      ...(r.status === 'failed' && noteLost(r) ? { note_lost: true, typed: strip(r.words).length >= 3 } : {}),
       created_at: r.created_at,
       posted_at: r.posted_at,
       ...(keepPrivate ? { words: r.words, answer: r.answer, answered_at: r.answered_at, picture: hasPicture(r.id) } : {}),
@@ -449,8 +458,8 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     const r = get(id);
     if (!r || (userId != null && r.user_id != null && r.user_id !== userId)) throw new HelpError(404, 'not found');
     if (r.status === 'failed') {
-      // a voice note that failed to type up is asked for again in words, so start over from the words
-      if (r.voice_file && !r.title) set(id, { voice_file: null });
+      // the panel's button says "Send without the voice note" here
+      if (noteLost(r)) set(id, { voice_file: null });
       work(id);
     }
     return shown(get(id));
