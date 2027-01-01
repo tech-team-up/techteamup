@@ -235,3 +235,17 @@ test('the agent is pointed at a login its commands have, before anybody is asked
   assert.doesNotMatch((await tool(1, ref, 'connection_request', { system: 'Trello', url: 'https://trello.com/login' })).text, /your own commands/);
   assert.ok(cmd);
 });
+
+test('a key whose save was called failed is usable once an owner connects it', async (t) => {
+  const { db, may, login, task, row, tool } = await start(t);
+  const ref = await task(1, 'Private');
+  talk(db, ref, 's5');
+  const nina = await login('owner');
+  await nina.step();
+  const has = async () => read((await may({ session: 's5', out: true })).pass).keys.includes('ACME_TOKEN');
+  assert.equal(await has(), false);
+  await tool(1, ref, 'action_request', { system: 'Commands', action: 'connect', details: waits('connect', { id: `t${row(ref).id}-ac`, what: 'Connects Acme', site: 'api.acme.test', keys: 'ACME_TOKEN' }) });
+  const c = cards((await nina.get(`/t/${ref}`)).t);
+  await nina.post(/action="(\/approve\/\d+)"/.exec(c)[1], { ...press(c), answer: 'yes', back: '1' }, { json: false });
+  assert.equal(await has(), true);
+});

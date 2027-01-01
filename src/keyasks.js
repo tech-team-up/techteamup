@@ -201,6 +201,8 @@ export function createKeyAsks({ db, deliver = null, agents = [], log = console, 
     openFor: (taskId) => db.prepare("SELECT * FROM key_asks WHERE status = 'open' AND task_id = ? ORDER BY id").all(taskId),
     openAll: (agent = null) => db.prepare("SELECT * FROM key_asks WHERE status = 'open' AND (? IS NULL OR agent = ?) ORDER BY id").all(agent, agent),
     names: named,
+    // A key found to be in the agent's settings with no record of it here.
+    saved: (name, by = null, agent = 'main') => { if (!named(agent).some((k) => k.name === name)) remember(name, '', by, agent); },
     // A person gives the key asked for. Returns the closed request; the value is not kept.
     async give(id, value, { by = null } = {}) {
       const r = row(id);

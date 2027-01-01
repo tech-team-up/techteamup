@@ -97,6 +97,9 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
   }
   function connected(task, r, agentKey = 'main') {
     const a = byKey(agentKey);
+    // The gate has just used these, so they are saved, whatever became of the save here (one that outlasted its time limit
+    // was called failed). Without a record the pass would go on leaving them out.
+    if (a && keyAsks) for (const n of names(r).filter((x) => !/_SIGNIN$/.test(x) && !Object.values(GIVEN).flat().includes(x))) keyAsks.saved(n, r.answeredBy, agentKey);
     if (!a || !teamsOn(db) || !isOwner(db, r.answeredBy)) return;
     for (const n of new Set(names(r).map(connectionOf))) {
       sawConnections(db, a.id, n);
