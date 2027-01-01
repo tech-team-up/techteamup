@@ -73,7 +73,7 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
         // Some words a model won't touch however they are put (asking for somebody's password is one). Nothing is filed
         // from them and nobody else sees them: they go on as their writer's private work. On work others read they stop.
         if (!e.declined || !/^no\b/i.test(String(await complete(SICK_PROMPT, text)).trim())) throw e;
-        return { bare: text, words: own ? text : '', kept: 0, health: 0, more: [], asked: [], unsure: !own };
+        return { bare: text, words: own ? text : '', kept: 0, health: 0, more: [], asked: [], held: [], facts: [], unsure: !own };
       }
       let kept = 0;
       const ids = [];

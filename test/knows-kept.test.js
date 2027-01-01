@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ensureTag } from '../src/db.js';
 import * as K from '../src/knows.js';
 import { startKnows } from '../src/knowsrun.js';
+import { createNotifier } from '../src/notify.js';
 import { deleteOwnAccount, insertPerson, removePerson } from '../src/people.js';
 import * as T from '../src/teams.js';
 import { quiet, setup } from './helpers.js';
@@ -60,4 +61,22 @@ test('a file from a connected account passes only where everybody reading is an 
   const LAY = JSON.stringify({ records: [{ at: '', kind: 'Supplier bills', about: '', fields: { Total: 'amount' } }], plain: [] }); const k = startKnows({ db: c.db, tasks: c.tasks, adapter: {}, complete: async () => LAY, log: quiet });
   const a = c.task('A-1', c.work, c.alex, 500); T.setPrivate(c.db, a, true, c.alex); const s = c.task('A-2', c.work, c.sam, 500); T.setPrivate(c.db, s, true, c.sam); const body = { tool: 'x', text: JSON.stringify({ Total: 5 }) };
   await k.cut(agent, 's-A-1', body); await new Promise((r) => setTimeout(r, 50)); assert.equal((await k.cut(agent, 's-A-1', body)).all, true); const sam = await k.cut(agent, 's-A-2', body); assert.equal(sam.ok, true); assert.equal(sam.all, undefined);
+});
+test('work that grows out of a closed task stays closed, and what a routine makes that can’t be sorted starts private', async (t) => {
+  const c = await company(t); c.give(c.bea); const from = c.task('B-1', c.work, c.bea, 500); K.setAbout(c.db, from, [{ kind: 'Supplier bills', details: ['amount'] }]); const name = T.team(c.db, c.work).name;
+  const { ref } = await c.tasks.create({ brand: name, title: 'Chase it', brief: 'Chase it', start: false, onSaved: (id) => K.sameAbout(c.db, from, id) });
+  const see = K.readersOfTask(c.db, c.db.prepare('SELECT id FROM tasks WHERE ref = ?').get(ref).id); assert.deepEqual([see.includes(c.bea), see.includes(c.sam)], [true, false]);
+  let n = 0; const e = await company(t); const no = async () => { if (!n++) throw Object.assign(new Error('declined'), { declined: true }); return 'no'; };
+  startKnows({ db: e.db, tasks: e.tasks, adapter: {}, complete: no, log: quiet });
+  const made = await e.tasks.create({ brand: T.team(e.db, e.work).name, title: 'The password', brief: 'The password', start: false }); const id = e.db.prepare('SELECT id FROM tasks WHERE ref = ?').get(made.ref).id; assert.equal(T.isPrivate(e.db, id), true);
+});
+test('other owners are still told when an owner opens a private task, on or off', async (t) => {
+  for (const on of [false, true]) {
+    const c = await company(t); if (!on) c.db.prepare("DELETE FROM meta WHERE key IN ('knows_on', 'knows_since')").run();
+    const kay = insertPerson(c.db, { email: 'kay@x.test', name: 'Kay', role: 'admin', passHash: 'x' }); const kid = Number(kay.id ?? kay); T.setStanding(c.db, kid, 'owner', c.alex);
+    const id = c.task('Z-1', c.work, c.sam, 500); T.setPrivate(c.db, id, true, c.sam); const asked = [];
+    const n = createNotifier({ db: c.db, telegram: { on: false, send: async () => false }, mailer: { on: true, send: async (m) => (asked.push(JSON.stringify(m)), true) }, baseUrl: 'https://app.test', vapid: {}, log: quiet, quietEveryMs: 0 });
+    c.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('quiet_hours', '')").run(); const tell = n.tell.bind(n); n.tell = (task, line, ids, kind) => { asked.push(`${task.title} -> ${ids}`); return tell(task, line, ids, kind); }; await n.privateOpened({ ...c.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) }, { by: c.alex, why: 'Cover' });
+    assert.ok(asked.some((x) => x.includes('A private task of Sam') && x.startsWith('{')), `on: ${on}: ${asked.join(' | ')}`);
+  }
 });

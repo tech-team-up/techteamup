@@ -437,7 +437,8 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       if (by == null) {
         const team = db.prepare('SELECT id FROM brands WHERE name = ? OR key = ?').get(a.brand, a.brand)?.id;
         const r = await sorts.takeIn({ text: [a.title, a.brief].filter(Boolean).join('\n'), userId: first(), readers: K.readersIn(db, team), teamId: team });
-        const out = await make({ ...a, about: [...(a.about || []), ...r.asked, ...r.held.map((h) => ({ kind: h.kind, details: [].concat(h.details || []) }))] });
+        // What couldn't be sorted starts with whoever it is for alone.
+        const out = await make({ ...a, ...(r.unsure ? { isPrivate: true } : {}), about: [...(a.about || []), ...r.asked, ...r.held.map((h) => ({ kind: h.kind, details: [].concat(h.details || []) }))] });
         K.factsOfTask(db, r.facts, getTask(db, out.ref)?.id);
         return out;
       }

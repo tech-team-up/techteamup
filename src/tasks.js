@@ -2324,7 +2324,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       addTags(db, 'task', taskId, all);
       if (strong && strongModel()) db.prepare('UPDATE tasks SET strong = 1 WHERE id = ?').run(taskId);
       onSaved?.(taskId);
-      if (about) setAbout(db, taskId, about); // before anybody is told of it
+      if (about) setAbout(db, taskId, [...aboutOf(db, taskId), ...about]); // before anybody is told of it, and on top of what it got from the work it came from
       // A team's own setting, unless the person chose when they asked.
       if (teamsOn(db)) setPrivate(db, taskId, !!(isPrivate ?? teamRow(db, b.id)?.new_tasks === 'private'), by?.id ?? roles.owner_id ?? accountOwnerId(db));
       for (const p of watchList) if (p.id !== (roles.owner_id ?? accountOwnerId(db))) db.prepare('INSERT OR IGNORE INTO task_watchers (task_id, user_id, created_at) VALUES (?, ?, ?)').run(taskId, p.id, now());
