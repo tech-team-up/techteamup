@@ -146,3 +146,24 @@ test('words a colleague changed while they waited are the colleague’s', async 
   s.tasks.editQueued(s.ref, q().id, 'Send me her email', 1);
   assert.equal(q().author_id, 1);
 });
+
+test('where everyone is a company owner, each turn is still the writer’s', async (t) => {
+  const s = await two(t, 'member');
+  s.db.prepare("INSERT OR REPLACE INTO team_standing (user_id, standing) VALUES (?, 'owner')").run(s.priya);
+  assert.equal(T.allOwners(s.db), true);
+  s.db.prepare('UPDATE tasks SET owner_id = ? WHERE id = ?').run(s.priya, s.id);
+  await s.tasks.message(s.ref, 'Check my email', { by: { id: 1 } });
+  await s.nth(1);
+  assert.equal(s.who(), 1);
+});
+
+test('what somebody wrote before they left runs with nobody’s accounts', async (t) => {
+  const s = await two(t, 'member');
+  s.tasks.pause(s.ref);
+  await s.tasks.note(s.ref, 'Priya finished signing in.', { ...signedIn, by: s.priya });
+  s.db.prepare('DELETE FROM users WHERE id = ?').run(s.priya);
+  s.db.prepare('UPDATE tasks SET paused_at = NULL, paused_until = NULL WHERE id = ?').run(s.id);
+  await s.tasks.flushNotes();
+  await s.nth(1);
+  assert.equal(s.who(), null);
+});

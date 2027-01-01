@@ -108,7 +108,8 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
   setMeta(db, USED, '1');
   const made = new Map(); // browser -> it being made, or made: asked for once
   const at = new Map(); // conversation -> the browser its last page was opened in
-  const picked = new Map(); // conversation -> { who, sites: { host: browser } }
+  const picked = new Map(); // conversation and person -> { host: browser }
+  const turnOf = (sessionId, who) => `${who} ${sessionId}`;
   const no = (why) => ({ ok: false, why });
   // Only while they can still open that task, asked at every step.
   const whoseWork = (work) => {
@@ -149,9 +150,10 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
       if (!r.ok) return r;
       const host = siteOf(url);
       if (!accounts(sessionId, workAt(db, sessionId), r.person, host).includes(r.browser)) return no('That account isn’t connected. Nothing was changed.');
-      const was = picked.get(sessionId);
+      const turn = turnOf(sessionId, r.person);
+      const was = picked.get(turn);
       if (picked.size > 2000) picked.delete(picked.keys().next().value);
-      picked.set(sessionId, { who: r.person, sites: { ...(was?.who === r.person ? was.sites : {}), [siteIn(r.browser, host)]: r.browser } });
+      picked.set(turn, { ...was, [siteIn(r.browser, host)]: r.browser });
       return r;
     },
     // The browsers whose signed-in sites this work may use: those of the person it is for, and the company's.
@@ -198,8 +200,8 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
       if (url != null) {
         const host = siteOf(url);
         const has = host ? accounts(sessionId, work, who, host) : [];
-        const p = picked.get(sessionId);
-        const said = has.length > 1 && p?.who === who ? has.find((k) => p.sites[siteIn(k, host)] === k) : null;
+        const p = picked.get(turnOf(sessionId, who));
+        const said = has.length > 1 && p ? has.find((k) => p[siteIn(k, host)] === k) : null;
         if (has.length > 1 && !said) return no(BOTH(host));
         browser = said || has[0] || own;
       } else if (browser === COMPANY && !canUseCompany(sessionId, work, who)) browser = own;

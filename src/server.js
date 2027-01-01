@@ -571,7 +571,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       // With a browser each, the account is that of whoever this task's turn is for. A turn for somebody else, on another
       // task, can't ask in their name.
       const turn = personBrowsers && agent === 'main' ? personBrowsers.workOf(getTaskById(db, task.id)?.session_id) : null;
-      if (turn != null && scope?.userId != null && turn !== scope.userId) throw refusal(`${task.ref} is being worked on for somebody else just now. Ask on the task you are working on. Nothing was done.`);
+      if (turn != null && turn !== scope?.userId) throw refusal(`${task.ref} is being worked on for somebody else just now. Ask on the task you are working on. Nothing was done.`);
       const by = scope?.userId ?? turn ?? ownerIdOf(db, task) ?? null;
       const site = hasGate && browsers.has(agent) && svc !== 'onepassword' && how !== 'lookups' && kind !== 'who';
       // Its look-ups are what is connected, so changing or ending "it" means those.

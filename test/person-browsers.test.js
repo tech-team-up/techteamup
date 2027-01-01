@@ -145,6 +145,9 @@ test('a site with two accounts: the assistant says which, and it is never guesse
   assert.equal(b.step(x.sid, shop).browser, 'main');
   assert.equal(b.use(x.sid, shop, 'person').ok, false);
   end();
+  end = plantRunKey({ userId: priya, taskId: x.id });
+  assert.equal(b.step(x.sid, shop).browser, `p${priya}`, 'hers is still chosen when she is back');
+  end();
   // The company's is used only while every reader's job has it.
   const mine = await task(priya, true);
   end = plantRunKey({ userId: priya, taskId: mine.id });

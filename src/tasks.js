@@ -1060,7 +1060,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
       // A team with its own agent never has its words given to another one, whatever led here.
       if (teamsOn(db) && workerOf(db, nowTask).type === 'agent' && !allWorkChat(db, nowTask) && walledFrom(db, nowTask.brand_id, agent)) throw new Error(`${teamRow(db, nowTask.brand_id).name} has its own assistant, which isn't ready: a company owner connects it in Admin settings, Agents.`);
       if (reach && !isChat(nowTask) && !reach.has(nowTask.brand_id)) throw new Error(`${agent.name} is limited to other workspaces: hand the task to another agent.`);
-      runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null }) : null;
+      runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null, nobody: forId != null && !person(db, forId) }) : null;
       if (!runKey) noted = noteRun(forId ?? ownerIdOf(db, nowTask), { taskId: task.id });
       const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${teamsOn(db) ? teamRunRules({ sharing: sharesByDefault(db) }) : memberRunRules(names.owner)}` : ''}`;
       const forWhom = runKey ? (teamsOn(db) ? teamRunNote(db, runKey.token, member, task.id) : memberRunNote(runKey.token, member.label, names.owner)) : '';
