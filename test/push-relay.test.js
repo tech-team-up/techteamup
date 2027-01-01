@@ -263,3 +263,92 @@ test('unknown paths are 404 and wrong methods 405', async () => {
   assert.equal((await handle(new Request('https://push.example/v1/send'), ENV, { now: NOW })).status, 405);
   assert.equal((await handle(post('/v1/send', {}), {}, { now: NOW })).status, 503, 'no RELAY_SECRET');
 });
+
+// ---- apps that hold several servers: the app binds each server itself (v2 keys) -------------------------------------
+const kv = () => { const m = new Map(); return { m, get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); } }; };
+const CLAIM = 'c'.repeat(43);
+const SRV = { mine: '0123456789abcdef', nick: 'fedcba9876543210' };
+const bindBody = (o = {}) => ({ app: APP, platform: 'android', token: FCM_TOKEN, claim: CLAIM, srv: SRV.mine, label: '', several: false, ...o });
+const sent = (up) => JSON.parse(up.calls.filter((c) => isFcm(c.url) || isApple(c.url)).at(-1).init.body);
+
+test('a bound key works as the token an older server registers, and never shows the token, name or server', async () => {
+  const env = { ...ENV, KEYS: kv() };
+  const key = (await call('/v1/bind', bindBody({ label: 'Nick\'s', srv: SRV.nick }), { env })).body.pushKey;
+  assert.match(key, /^v2\./);
+  assert.match(key, /^[A-Za-z0-9_:\-.]{16,4096}$/); // what nativeapp.js takes as a device token
+  const open = Buffer.from(key.slice(3), 'base64url').toString('latin1');
+  for (const secret of [FCM_TOKEN.slice(0, 20), 'Nick', SRV.nick]) assert.ok(!open.includes(secret));
+  assert.deepEqual(await call('/v1/register', { app: APP, platform: 'android', token: key }, { env }), { status: 200, body: { pushKey: key } });
+  assert.equal((await call('/v1/register', { app: APP, platform: 'ios', token: key }, { env })).status, 400);
+  assert.equal((await call('/v1/register', { app: APP, platform: 'android', token: `${key.slice(0, -2)}AA` }, { env })).status, 400);
+  assert.ok(![...env.KEYS.m].flat().join().includes(FCM_TOKEN.slice(0, 20)));
+});
+
+test('the relay says which server an Android alert is from, whatever the server sends, and the app always draws it', async () => {
+  const env = { ...ENV, KEYS: kv() };
+  const up = upstream();
+  const key = (await call('/v1/bind', bindBody(), { env })).body.pushKey;
+  for (const data of [{ srv: SRV.nick }, { shell_server: 'https://other.example' }, { shell: '1' }]) assert.equal((await call('/v1/send', { pushKey: key, title: 'x', data }, { env, fetch: up.fetch })).status, 400);
+  assert.equal((await call('/v1/send', { pushKey: key, title: 'Hello', body: 'There', url: '/t/A-1', tag: 'A-1', badge: 2 }, { env, fetch: up.fetch })).status, 202);
+  const { message } = sent(up);
+  assert.equal(message.notification, undefined);
+  assert.equal(message.android.notification, undefined);
+  assert.deepEqual(message.data, { url: '/t/A-1', tag: 'A-1', shell: '1', title: 'Hello', body: 'There', srv: SRV.mine, badge: '2' });
+  assert.equal(message.android.collapse_key, `${SRV.mine}:A-1`);
+});
+
+test('an iPhone alert carries the name the phone gave the server, apart from another server\'s alert for the same task', async () => {
+  const env = { ...ENV, KEYS: kv() };
+  const up = upstream();
+  const bind = async (o) => (await call('/v1/bind', bindBody({ platform: 'ios', token: APNS_TOKEN, ...o }), { env })).body.pushKey;
+  const send = async (pushKey) => { assert.equal((await call('/v1/send', { pushKey, title: 'Hi', body: 'b', url: '/t/A-1', tag: 'A-1', badge: 3 }, { env, fetch: up.fetch })).status, 202); return { ...sent(up), id: up.calls.at(-1).init.headers['apns-collapse-id'] }; };
+  const one = await send(await bind({}));
+  assert.deepEqual(one.aps.alert, { title: 'Hi', body: 'b' });
+  assert.equal(one.aps.badge, 3);
+  const nick = await send(await bind({ srv: SRV.nick, label: 'Nick\'s', several: true }));
+  assert.equal(nick.aps.alert.subtitle, 'Nick\'s');
+  assert.equal(nick.aps.badge, undefined);
+  assert.equal(nick.srv, SRV.nick);
+  assert.equal(nick.tag, 'A-1');
+  assert.notEqual(one.id, nick.id);
+  const long = await bind({ srv: SRV.nick });
+  await call('/v1/send', { pushKey: long, title: 'x', tag: 'é'.repeat(60) }, { env, fetch: up.fetch });
+  assert.ok(Buffer.byteLength(up.calls.at(-1).init.headers['apns-collapse-id']) <= 64);
+});
+
+test('binding a phone ends alerts through its token, and only the same copy of the app can bind it again', async () => {
+  const env = { ...ENV, KEYS: kv() };
+  const up = upstream();
+  const old = await register();
+  assert.equal((await call('/v1/send', { pushKey: old, title: 'x' }, { env, fetch: up.fetch })).status, 202);
+  assert.equal((await call('/v1/bind', bindBody(), { env })).status, 200);
+  assert.deepEqual(await call('/v1/send', { pushKey: old, title: 'x' }, { env, fetch: up.fetch }), { status: 410, body: { error: 'gone', reason: 'switched off' } });
+  // a server an older app gave the token to can't bind with it
+  assert.equal((await call('/v1/bind', bindBody({ claim: 'd'.repeat(43), label: 'Your bank' }), { env })).status, 403);
+  assert.equal((await call('/v1/bind', bindBody({ srv: SRV.nick }), { env })).status, 200);
+});
+
+test('switching off one server leaves the other, and each has its own hourly limit', async () => {
+  const env = { ...ENV, KEYS: kv() };
+  const up = upstream();
+  const cache = memoryCache();
+  const mine = (await call('/v1/bind', bindBody(), { env })).body.pushKey;
+  const nick = (await call('/v1/bind', bindBody({ srv: SRV.nick }), { env })).body.pushKey;
+  const send = async (pushKey) => (await call('/v1/send', { pushKey, title: 'x' }, { env, cache, fetch: up.fetch })).status;
+  for (let i = 0; i < LIMITS.perKeyHour; i++) await send(nick);
+  assert.equal(await send(nick), 429);
+  assert.equal(await send(mine), 202);
+  resetCaches();
+  const fresh = memoryCache();
+  assert.equal((await call('/v1/revoke', { pushKey: nick }, { env })).status, 200);
+  assert.equal((await call('/v1/send', { pushKey: nick, title: 'x' }, { env, cache: fresh, fetch: up.fetch })).status, 410);
+  assert.equal((await call('/v1/send', { pushKey: mine, title: 'x' }, { env, cache: fresh, fetch: up.fetch })).status, 202);
+  assert.equal((await call('/v1/revoke', { pushKey: await register() }, { env })).status, 400);
+});
+
+test('bind refuses anything out of shape, and says so when the relay has no store', async () => {
+  const env = { ...ENV, KEYS: kv() };
+  for (const o of [{ app: 'com.other' }, { platform: 'web' }, { token: 'short' }, { claim: 'x' }, { srv: 'ZZ' }, { srv: `${SRV.mine}0` }, { label: 'x'.repeat(61) }, { label: 7 }]) assert.equal((await call('/v1/bind', bindBody(o), { env })).status, 400, JSON.stringify(o));
+  assert.equal((await call('/v1/bind', bindBody())).status, 503);
+  assert.equal(env.KEYS.m.size, 0);
+});
