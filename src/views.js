@@ -2953,7 +2953,7 @@ export function agentKeysPage({ configured, keys = [], open = [], agent = { key:
 
 // Admin settings > AI accounts (aiaccounts.js): the agent's own Claude and ChatGPT accounts, each
 // connected by signing in on the provider's own page or with an API key typed on a masked form.
-const aiPill = (rows) => (rows.length && rows.every((a) => a.signedOut) ? '<span class="pill h-needs"><i></i>Signed out</span>' : rows.length ? '<span class="pill h-ok"><i></i>Connected</span>' : '<span class="pill h-none"><i></i>Not connected</span>');
+const aiPill = (rows) => (rows.length && rows.every((a) => a.signedOut) ? '<span class="pill h-needs"><i></i>Signed out</span>' : rows.length && rows.every((a) => a.signedOut || a.refused) ? '<span class="pill h-needs"><i></i>Check sign-in</span>' : rows.length ? '<span class="pill h-ok"><i></i>Connected</span>' : '<span class="pill h-none"><i></i>Not connected</span>');
 // What taking out the key memory runs on does, said before (`asks`) and after. Memory is one for every agent here.
 // where: whose page the button is on, in words, when it isn't this one.
 export function memoryAfter({ next }, { nameOf, agent, asks = false, where = agent === 'main' ? '' : ` on ${nameOf('main')}'s page` }) {
@@ -2966,7 +2966,7 @@ function aiStands(a) {
   const key = a.kind === 'api_key';
   if (a.signedOut) return `${key ? 'This key was refused. Add a new one' : 'Sign in again below'}, then disconnect this one.`;
   if (a.refused) return key ? 'This key was refused last time. It may need replacing.' : 'Refused last time. It may need signing in again.';
-  if (a.resting) return a.limit ? 'Resting after hitting its limit. It comes back by itself.' : 'Resting after an error. It is tried again by itself.';
+  if (a.resting) return a.limit ? 'Resting after hitting a limit.' : 'Resting after an error.';
   return '';
 }
 function aiRows(provider, rows, { memory = null, agent = 'main', nameOf } = {}) {
