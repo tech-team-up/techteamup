@@ -1113,7 +1113,7 @@ test('staff sign in to an ordinary website themselves, and to nothing else', asy
   assert.match(await (await her.get('/assistant-browser')).text(), /LIVE-LINK/);
   assert.equal((await her.form('/assistant-browser', { url: 'https://elsewhere.example/' })).status, 403, 'nor anywhere else while she is in');
   assert.equal((await her.form('/assistant-browser/done', {})).headers.get('location'), `/t/${x.task.ref}`);
-  assert.deepEqual(x.asked.filter((a) => a[1] === '/person').at(-1)[2], { minutes: 0, keep: true }, 'hers comes across');
+  assert.deepEqual(x.asked.filter((a) => a[1] === '/person').at(-1)[2], { minutes: 0, keep: 'LIVE-LINK' }, 'hers comes across');
   assert.equal(x.db.prepare("SELECT by_user FROM connected_sites WHERE site = 'parcels.example'").get().by_user, x.priya);
   assert.equal((await her.get('/assistant-browser/ok')).status, 403, 'shut once she has finished');
   // Nothing without a task asking, nothing in settings, and no yes of hers.

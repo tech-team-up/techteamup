@@ -464,9 +464,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const t = getTaskById(db, a.taskId);
     const p = person(db, u.id);
     if (!t || !p || p.role === 'system' || !canSee(db, p, t) || !usersOf(a.agent).some((x) => x.id === p.id) || !browserPeople(a.agent).places.some((w) => w.id === t.brand_id)) return false;
-    return !sites.on(a.agent).some((r) => (at === r.site || at.endsWith(`.${r.site}`)) && r.by_user !== p.id);
+    return !sites.on(a.agent).some((r) => (at === r.site || at.endsWith(`.${r.site}`) || r.site.endsWith(`.${at}`)) && r.by_user !== p.id);
   };
-  const mayStopAsk = (a, t, u) => gateOwner(u) || ownerIdOf(db, t) === u.id || (personOfKey(a.agent) != null ? personOfKey(a.agent) === u.id : maySign(a, u));
+  const mayStopAsk = (a, t, u) => gateOwner(u) || ownerIdOf(db, t) === u.id || (!a.allow && (personOfKey(a.agent) != null ? personOfKey(a.agent) === u.id : maySign(a, u)));
   const maySign = (a, u) => (gate.mayKind(u, 'web') && (!ownersFirst(a) || gateOwner(u))) || staffMaySign(a, u);
   // Whether a task's work may use one of the look-up systems: the answer its guard would get.
   const worksOn = (svc, t) => {
@@ -520,7 +520,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       return { system: c.name, site: c.site, status: r.state === 'in' ? 'connected' : 'open', next: r.state === 'in' ? `You’re signed in. Open it in your browser now, make one small real look-up, and tell them it works with what you saw. Then carry on with what they wanted, setting up there yourself whatever it needs. ${peopleOf(k)} can have you use it.` : 'There was no sign-in form on that page, so you may be signed in already. Open it and look. If you are signed out, find the page that has the form and call this again with its address.' };
     }
     const saved = /1Password isn't connected|no login saved/.test(r.why || '') || ['off', 'none'].includes(r.state);
-    const a = signIns.ask({ taskId: task.id, agent: k, url: u.href, name, why: why || 'The assistant needs it for this task.', left: saved ? '' : r.why || '', shows, own: !first && (saved || r.state === 'off') });
+    const a = signIns.ask({ taskId: task.id, agent: k, url: u.href, name, why: why || 'The assistant needs it for this task.', left: saved ? '' : r.why || '', shows, own: !first && saved && r.state !== 'off' });
     signIns.asked?.(task, a);
     const offer = /1Password isn't connected/.test(r.why || '') && here?.offered.includes('onepassword') && by != null && gateOwner(person(db, by));
     if (first) return { system: name, site: u.hostname, status: 'waiting for an owner', next: `The task shows a company owner one button, Open ${name}, and says that ${first.names} could then ask about ${first.shows}, because they share this browser. Send only a summary with task_update (no status, needs, context, options or action), say in a line that an owner decides, then end your turn.${svc && here?.offered.includes(svc) ? ` If they would rather keep it to owners, call this again with system ${SYSTEMS[svc].name} and how lookups: that link can be kept to them.` : ''}` };
@@ -4487,6 +4487,11 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     browsers,
     signIns,
     othersOn, ownersFirst, staffMaySign, takesGuests: (k, url) => sites.takesGuests(k, url),
+    signedInStill: (hash) => !!db.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?').get(String(hash), Date.now()),
+    notKept: (task, a, who) => {
+      freeTask(task.id);
+      Promise.resolve(tasks.note(task.ref, `${who} finished in ${a.name}, but there was no sign-in there to keep. Say so in a line. If they still want it, call connection_request again, or an owner can sign in to it.`, { source: 'Browser sign-in', act: true })).catch((e) => log.error(`sign-in note: ${e.message}`));
+    },
     staffSignIn: { on: () => sites.staffSignIn(), set: (yes) => sites.setStaffSignIn(yes), applies: () => teamsOn(db) && !personBrowsers },
     signsItself: (k) => sites.signsItself(k),
     signedIn: async (task, a, who, by) => {
