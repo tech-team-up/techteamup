@@ -112,7 +112,7 @@ import { endedCards, shownHistory } from './shown.js';
 import { names, readNamesFrom, refsToTitles, setNames, withAgentName } from './names.js';
 import { cookieName, secureAttr } from './cookies.js';
 import { withViewer, viewer } from './viewer.js';
-import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, ownTakesTask, teamAgent, walledFrom } from './people.js';
+import { ASSIGN, accountOwnerId, addAgent, agentById, agentCanSee, agentConnected, agentReady, agentWorkspaces, isLimited, saveAgentAccess, canSee, cleanName, scopeFor, isAdmin, isMainAgent, listAgents, listPeople, mainAgent, mayUseAgent, migrateNames, ownerIdOf, ownerName, pauseAgent, person, readyAgents, removeAgent, saveAgentAbout, setMainAgentKind, removePerson, savePerson, saveWorkspaceRule, severalAgents, taskMessages, taskPeople, tasksWorkedBy, visibleWorkspaces, workerOf, deleteBlockOf, deleteOwnAccount, workspaceRule, ownTakesTask, teamAgent, walledFrom, waitsFor } from './people.js';
 import { captureConsole, createErrorLog, logPath } from './errors.js';
 import { operatorSocket } from './operator.js';
 import { agentsHeard } from './heard.js';
@@ -911,7 +911,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
     // Help & feedback: anyone signed in can tell the TechTeamUp team (src/help.js).
-    ['GET', /^\/api\/help(\/\d+)?$/], ['POST', /^\/api\/help(\/\d+\/retry|\/seen)?$/],
+    ['GET', /^\/api\/help(\/\d+(\/picture)?)?$/], ['POST', /^\/api\/help(\/\d+\/retry|\/seen)?$/],
     // My settings: every person's own.
     ['GET', /^\/settings$/], ['POST', /^\/settings(\/test-alert)?$/], ['GET', /^\/settings\/delete-account$/], ['POST', /^\/settings\/delete-account$/],
     // Their own WhatsApp (whatsapp.js).
@@ -2049,6 +2049,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   }
   // The answer to the tap: the line to show, with this yes's own Undo for as long as it stands.
   const yesSaid = (req, h, name, text, ref = '') => ({ yes: h, ...(h.status === 'pending' && heldYes.row(h.id).user_id === (req.user?.id ?? null) ? { said: { text, name, ...(ref ? { ref } : {}), undo: h.id, ms: h.left_ms } } : {}) });
+  v.setWaitsFor((t) => waitsFor(db, t));
   v.setHeldYes((taskId) => heldYes?.on(`t${taskId}`) || null);
   app.get('/archive', (req, res) => page(res, { title: 'Archived and deleted', page: 'wide', active: 'archive', wide: putAwayPage(putAway(db, req.user), { when: v.when, days: DELETED_DAYS }) }));
 
@@ -3703,10 +3704,19 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const r = help.one(Number(req.params.id), req.user?.id ?? null);
     return r ? res.set('Cache-Control', 'no-store').json(r) : res.status(404).json({ error: 'not found' });
   });
-  app.post('/api/help', express.json({ limit: '64kb' }), (req, res) => {
+  // The picture on one of your own reports, as it was sent.
+  app.get('/api/help/:id/picture', (req, res) => {
+    if (!helpOn(res)) return;
+    const jpeg = help.picture(Number(req.params.id), req.user?.id ?? null);
+    return jpeg ? res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }).type('jpeg').send(jpeg) : res.status(404).json({ error: 'not found' });
+  });
+  // Only a private report can carry a picture, so only there is a big body read.
+  app.post('/api/help', express.json({ limit: help?.private ? '6mb' : '64kb' }), async (req, res) => {
     if (!helpOn(res)) return;
     try {
-      res.status(201).json(help.submit(req.body || {}, { userId: req.user?.id ?? null, userAgent: req.get('user-agent') || '' }));
+      const who = { userId: req.user?.id ?? null, userAgent: req.get('user-agent') || '' };
+      const b = req.body || {};
+      res.status(201).json(help.private && b.picture ? await help.submitWith(b.picture, b, who) : help.submit(b, who));
     } catch (e) {
       helpErr(req, res, e);
     }

@@ -13,8 +13,11 @@
 //     sees their earlier ones and a report that could not be posted can be sent again.
 // HELP_PRIVATE=on, for a server someone else looks after: nothing goes to GitHub or the relay. The words stay in
 // help_reports as they were sent, the people who run the server read them through the operator's socket
-// (src/operator.js, which it needs), and their answer shows in the same panel.
-// HELP_RELAY_URL=off turns it off (no button). Screenshots are never sent: they would show private work.
+// (src/operator.js, which it needs), and their answer shows in the same panel. They may add one picture, of the page
+// or one they choose, and see it before it goes. It is kept with the report (help_pictures), not among the install's
+// files, so only the person who sent it and the people who run the server can open it.
+// HELP_RELAY_URL=off turns it off (no button). A report for GitHub is public, so it never takes a picture.
+import sharp from 'sharp';
 import { scrub, scrubbedKinds } from './scrub.js';
 import { dropEndSlashes } from './slashes.js';
 import { refPattern } from './refs.js';
@@ -40,7 +43,12 @@ CREATE TABLE IF NOT EXISTS help_reports (
   posted_at INTEGER,
   answer TEXT,                    -- private reports: what the people who run the server said back
   answered_at INTEGER,
-  answer_seen_at INTEGER
+  answer_seen_at INTEGER,
+  private INTEGER                 -- 1: sent where help is private, so it never goes to GitHub, whatever is set later
+);
+CREATE TABLE IF NOT EXISTS help_pictures (
+  report_id INTEGER PRIMARY KEY REFERENCES help_reports(id) ON DELETE CASCADE,
+  jpeg BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS help_reports_user ON help_reports(user_id, created_at);
 CREATE INDEX IF NOT EXISTS help_reports_created ON help_reports(created_at);
@@ -55,11 +63,30 @@ export const KINDS = {
 const UUID = /^[0-9a-f-]{36}$/i;
 const HOUR = 60 * 60_000;
 const MAX_WORDS = 5000;
+// The panel draws every picture again at 2,000px at most, so anything near these didn't come from it.
+const PICTURE_BYTES = 4 * 1024 * 1024;
+const PICTURE_PIXELS = 12_000_000;
 
 export class HelpError extends Error {
   constructor(status, message) {
     super(message);
     this.status = status;
+  }
+}
+
+// The picture sent with a private report, drawn again as a plain JPEG: what isn't a picture is refused, and nothing
+// that came inside the file (a phone photo's place and time) is kept.
+export async function readPicture(dataUrl) {
+  const m = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl));
+  const buf = m && Buffer.from(m[1], 'base64');
+  if (!buf?.length) throw new HelpError(422, 'Choose a PNG, JPG or WebP picture.');
+  if (buf.length > PICTURE_BYTES) throw new HelpError(422, 'That picture is too big. Choose one under 4 MB.');
+  try {
+    const open = () => sharp(buf, { limitInputPixels: PICTURE_PIXELS });
+    if (!['png', 'jpeg', 'webp'].includes((await open().metadata()).format)) throw new Error('not one of ours');
+    return await open().rotate().flatten({ background: '#ffffff' }).resize(2400, 2400, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
+  } catch {
+    throw new HelpError(422, "That picture couldn't be read. Try another one.");
   }
 }
 
@@ -227,7 +254,8 @@ export const wantsPrivate = (v) => !/^(off|false|no|0)?$/i.test(String(v ?? '').
 export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAULT_RELAY, version = 'dev', baseUrl = '', names = null, fetchImpl = fetch, now = Date.now, log = console, typingWaitMs = 20 * 60_000, pollMs = 3000, retryMs = 60_000, keepPrivate = false }) {
   db.exec(HELP_SCHEMA);
   const have = new Set(db.prepare('PRAGMA table_info(help_reports)').all().map((c) => c.name));
-  for (const [c, type] of [['answer', 'TEXT'], ['answered_at', 'INTEGER'], ['answer_seen_at', 'INTEGER']]) if (!have.has(c)) db.exec(`ALTER TABLE help_reports ADD COLUMN ${c} ${type}`);
+  for (const [c, type] of [['answer', 'TEXT'], ['answered_at', 'INTEGER'], ['answer_seen_at', 'INTEGER'], ['private', 'INTEGER']]) if (!have.has(c)) db.exec(`ALTER TABLE help_reports ADD COLUMN ${c} ${type}`);
+  if (keepPrivate) db.exec("UPDATE help_reports SET private = 1 WHERE private IS NULL AND status NOT IN ('posted')");
   const RETRIES = 12;
   const tries = new Map();
   const relay = String(relayUrl ?? DEFAULT_RELAY).trim();
@@ -243,6 +271,9 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
   };
   const scrubNames = () => knownNames(db, { owner: names?.owner || '', assistant: names?.assistant || '', baseUrl: baseOf() });
 
+  const hasPicture = (id) => !!db.prepare('SELECT 1 FROM help_pictures WHERE report_id = ?').get(id);
+  const pictureOf = (id) => db.prepare('SELECT jpeg FROM help_pictures WHERE report_id = ?').pluck().get(id) || null;
+
   // A report for the panel: never the words or write-up of someone else's.
   const shown = (r) =>
     r && {
@@ -256,7 +287,7 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
       error: r.error,
       created_at: r.created_at,
       posted_at: r.posted_at,
-      ...(keepPrivate ? { words: r.words, answer: r.answer, answered_at: r.answered_at } : {}),
+      ...(keepPrivate ? { words: r.words, answer: r.answer, answered_at: r.answered_at, picture: hasPicture(r.id) } : {}),
     };
 
   async function typedUp(r) {
@@ -303,6 +334,7 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     try {
       let r = get(id);
       if (!r || r.status === 'posted' || r.status === 'sent') return;
+      if (r.private && !keepPrivate) throw new Error('It was written when help here was private, so it was not posted in public. Send it again if you want to.');
       // Written up for GitHub before this install went private, and not posted yet: it stays here too.
       if (keepPrivate && r.title) return set(id, { status: 'sent', body: null, posted_at: now(), error: null });
       if (!r.title) {
@@ -353,11 +385,29 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     }
   }
 
-  function submit(b = {}, { userId = null, userAgent = '' } = {}) {
+  // A report with a picture. Drawing one again is work, so what would be refused anyway is refused before it is opened,
+  // and ten an hour are opened at most.
+  let opened = []; // when each picture was opened this hour, whatever became of its report
+  async function submitWith(raw, b, who) {
+    const had = ready(b, who);
+    if (had) return shown(had);
+    opened = opened.filter((at) => at > now() - HOUR);
+    if (opened.length >= 10) throw new HelpError(429, "That's a lot of pictures in an hour. Send your words without one, or try again later.");
+    opened.push(now());
+    return submit(b, { ...who, picture: await readPicture(raw) });
+  }
+
+  const idOf = (b) => (UUID.test(String(b.client_id || '')) ? String(b.client_id).toLowerCase() : null);
+  // Whether it can be taken: refused with the reason, or the same report if this person's device sent it already.
+  function ready(b, { userId = null, picture = null } = {}) {
     if (!enabled) throw new HelpError(404, 'Help & feedback is turned off on this install.');
-    const kind = KINDS[b.kind] ? String(b.kind) : 'problem';
+    // Someone who left while their picture was being read has no report to leave behind.
+    if (picture && userId != null && !db.prepare('SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL').get(userId)) throw new HelpError(401, 'Sign in again, then send it.');
+    // The panel says what it told them. Help changed between private and public since that page opened: nothing goes.
+    if (b.private != null && !!b.private !== keepPrivate) throw new HelpError(409, `Help & feedback ${keepPrivate ? 'is private here now' : 'is now posted in public on GitHub'}, and this page was opened before that changed. Copy your words, reload the page and send them again if you still want to.`);
     const words = strip(b.message);
     const voice = b.voice ? String(b.voice).slice(0, 64) : null;
+    if ((picture || b.picture) && !keepPrivate) throw new HelpError(422, 'This report is posted in public, so it goes without a picture.');
     if (!voice && words.length < 3) throw new HelpError(422, 'Tell us a little more first.');
     if (words.length > MAX_WORDS) throw new HelpError(422, "That's very long. Keep it under 5,000 characters.");
     // The note must be the sender's own recording, not yet on any task: an upload id from anyone else
@@ -366,16 +416,31 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
       const f = files.row(voice);
       if (!f || f.source !== 'upload' || f.task_id != null || (userId != null && f.uploaded_by !== userId)) throw new HelpError(422, 'The voice note was not found. Record it again.');
     }
-    const cid = UUID.test(String(b.client_id || '')) ? String(b.client_id).toLowerCase() : null;
-    const dup = cid && db.prepare('SELECT * FROM help_reports WHERE client_id = ?').get(cid);
-    if (dup) return shown(dup);
+    const dup = idOf(b) && db.prepare('SELECT * FROM help_reports WHERE client_id = ? AND user_id IS ?').get(idOf(b), userId);
+    if (dup) return dup;
     const recent = db.prepare('SELECT count(*) n FROM help_reports WHERE created_at > ?').get(now() - HOUR).n;
     if (recent >= 10) throw new HelpError(429, "That's a lot of reports in an hour. Try again later.");
+    return null;
+  }
+
+  // picture: what readPicture made of the one they added (private reports only).
+  function submit(b = {}, { userId = null, userAgent = '', picture = null } = {}) {
+    const had = ready(b, { userId, picture });
+    if (had) return shown(had);
+    const kind = KINDS[b.kind] ? String(b.kind) : 'problem';
+    const words = strip(b.message);
+    const voice = b.voice ? String(b.voice).slice(0, 64) : null;
+    // Made on a device, so another person's can only be the same by being copied: kept, without that number.
+    const cid = idOf(b) && !db.prepare('SELECT 1 FROM help_reports WHERE client_id = ?').get(idOf(b)) ? idOf(b) : null;
     const page = keepPrivate ? screenOf(b.page) : pagePattern(b.page);
     const device = deviceOf(userAgent, String(b.viewport || '').slice(0, 20));
-    const { lastInsertRowid: id } = db
-      .prepare('INSERT INTO help_reports (client_id, user_id, kind, words, voice_file, page, device, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(cid, userId, kind, words, voice, page, device, voice ? 'typing' : 'writing', now());
+    const id = db.transaction(() => {
+      const { lastInsertRowid } = db
+        .prepare('INSERT INTO help_reports (client_id, user_id, kind, words, voice_file, page, device, status, created_at, private) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(cid, userId, kind, words, voice, page, device, voice ? 'typing' : 'writing', now(), keepPrivate ? 1 : 0);
+      if (picture) db.prepare('INSERT INTO help_pictures (report_id, jpeg) VALUES (?, ?)').run(lastInsertRowid, picture);
+      return lastInsertRowid;
+    })();
     work(Number(id));
     return shown(get(Number(id)));
   }
@@ -395,6 +460,11 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     const r = get(id);
     return r && (userId == null || r.user_id == null || r.user_id === userId) ? shown(r) : null;
   };
+  // The picture on a report: for the person who sent it, and nobody else signed in.
+  const picture = (id, userId) => {
+    const r = get(id);
+    return keepPrivate && r && r.user_id === userId ? pictureOf(r.id) : null;
+  };
   // The newest few, and every one with an answer not read yet, however old: the dot must lead to it.
   const mine = (userId, limit = 5) =>
     db
@@ -405,9 +475,11 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
   // Private reports, for the people who run the server (the operator's socket).
   const inbox = () =>
     db
-      .prepare("SELECT h.id, h.kind, h.words, h.page, h.device, h.posted_at AS at, u.name, u.email FROM help_reports h LEFT JOIN users u ON u.id = h.user_id WHERE h.status = 'sent' AND h.answer IS NULL ORDER BY h.id")
+      .prepare("SELECT h.id, h.kind, h.words, h.page, h.device, h.posted_at AS at, u.name, u.email, EXISTS (SELECT 1 FROM help_pictures p WHERE p.report_id = h.id) AS picture FROM help_reports h LEFT JOIN users u ON u.id = h.user_id WHERE h.status = 'sent' AND h.answer IS NULL ORDER BY h.id")
       .all()
-      .map((r) => ({ ...r, version }));
+      .map((r) => ({ ...r, picture: !!r.picture, version }));
+  // Any private report's picture, answered or not.
+  const inboxPicture = (id) => (keepPrivate ? pictureOf(Number(id)) : null);
   function answer(id, text) {
     const said = strip(text);
     const r = get(Number(id));
@@ -426,5 +498,5 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     return open.length;
   }
 
-  return { enabled, private: keepPrivate, inbox, answer, unread, seen, relay, submit, retry, one, mine, resume, work, onChange: (fn) => listeners.add(fn) };
+  return { enabled, private: keepPrivate, inbox, inboxPicture, picture, answer, unread, seen, relay, submit, submitWith, retry, one, mine, resume, work, onChange: (fn) => listeners.add(fn) };
 }

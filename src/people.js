@@ -18,6 +18,7 @@
 //
 // Once an owner switches teams on (teams.js), who sees what is decided there; the functions below stay
 // the one place everything asks.
+import { viewer } from './viewer.js';
 import { agentOff, openTeams, personReach, team, teamScope, teamsOf, teamsOn, viaProcess } from './teams.js';
 
 export const ROLES = ['admin', 'member'];
@@ -317,6 +318,14 @@ export const validEmail = (e) => /^[^@\s]+@[^@\s]+$/.test(cleanEmail(e));
 export const cleanName = (n) => String(n ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069\s[\]]+/gu, ' ').trim().slice(0, 60).trim();
 const displayName = (u, fallback) => (u ? cleanName(u.name) || fallback || u.email.split('@')[0] : '');
 
+// Who a question or a review is waiting for, when that isn't the person looking: the name of the one leading the task.
+// '' when it is theirs, when nobody is signed in to look, and for a task that isn't waiting on a person.
+export function waitsFor(db, t, me = viewer()) {
+  if (!me?.id || !t || t.at_work || (t.status !== 'needs_you' && t.status !== 'review')) return '';
+  const lead = t.owner_id ?? accountOwnerId(db);
+  return lead == null || lead === me.id ? '' : person(db, lead)?.label || 'the lead';
+}
+
 export function person(db, id) {
   const u = id == null ? null : db.prepare('SELECT id, email, name, role, account_id, created_at FROM users WHERE id = ?').get(id);
   if (!u) return null;
@@ -411,6 +420,11 @@ export function savePerson(db, id, { name, role, access, agents } = {}) {
   return person(db, id);
 }
 
+// Pictures they sent with private help reports (help.js) go when they leave, where this install keeps any.
+function dropHelpPictures(db, id) {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'help_pictures'").get()) db.prepare('DELETE FROM help_pictures WHERE report_id IN (SELECT id FROM help_reports WHERE user_id = ?)').run(id);
+}
+
 // Removing a person: never the account's owner. Their tasks go to the account's owner (owned) or
 // to each task's owner (worked); their watching ends with them.
 export function removePerson(db, id) {
@@ -427,6 +441,7 @@ export function removePerson(db, id) {
     // Their own settings (My settings) and anything held for their quiet hours.
     db.prepare('DELETE FROM user_prefs WHERE user_id = ?').run(id);
     db.prepare('DELETE FROM meta WHERE key IN (?, ?)').run(`quiet_held:${id}`, `quiet_summary:${id}`);
+    dropHelpPictures(db, id);
     db.prepare('DELETE FROM users WHERE id = ?').run(id); // sessions, access, agents and watching go with it
   })();
 }
@@ -463,6 +478,7 @@ export function deleteOwnAccount(db, id, at = now()) {
     db.prepare('DELETE FROM user_prefs WHERE user_id = ?').run(id);
     db.prepare('DELETE FROM meta WHERE key IN (?, ?)').run(`quiet_held:${id}`, `quiet_summary:${id}`);
     for (const t of ['sessions', 'password_links', 'access', 'user_agents', 'task_watchers']) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(id);
+    dropHelpPictures(db, id);
     db.prepare('UPDATE task_messages SET author = ? WHERE user_id = ?').run(FORMER_NAME, id);
     db.prepare("UPDATE users SET email = ?, name = ?, pass_hash = '!deleted', role = 'member', deleted_at = ? WHERE id = ?").run(`deleted-${id}@deleted.invalid`, FORMER_NAME, at, id);
   })();

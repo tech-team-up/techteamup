@@ -3,15 +3,20 @@
    What someone types or says goes to the TechTeamUp team on GitHub: their agent writes it up, the
    app takes out anything private and the project's relay posts it (src/help.js). The panel follows
    the report until it is posted and shows the link; it keeps their earlier reports below.
+   Where help is private they may add one picture: of the page behind the panel, or one they choose or paste. It is taken
+   only when they ask, shown before it goes, and can be taken off again.
    A device-made id means a retried send never makes a second report; a failed send keeps the words. */
 import { timed } from './net.js';
 
 const me = document.querySelector('script[src*="help.js"]');
 const voiceOn = me?.dataset.voice === '1';
 const priv = me?.dataset.private === '1'; // it goes to the people who run this server, not to GitHub
+const ME = document.documentElement.dataset.me || ''; // whose page this is: nothing goes under anyone who signs in here after
 const agent = document.documentElement.dataset.assistant || 'Your agent';
 const MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
 const STOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></svg>';
+const CAM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.6-2.5h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.2" r="3.4"/></svg>';
+const PIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m5 17 4.5-4.5 3 3L16 12l4 4"/></svg>';
 const EXT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
 const PLACE = { problem: 'What did you do, and what went wrong?', idea: 'What were you trying to get done, and what would help?', question: 'What would you like to know?' };
 const LABEL = { problem: 'What happened?', idea: 'What would help?', question: 'Your question' };
@@ -23,7 +28,7 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const api = async (method, url, body) => {
   // Reads give up after a short wait (net.js), so a stalled phone connection never freezes the panel.
-  const r = await (method === 'GET' ? timed : fetch)(url, { method, credentials: 'same-origin', headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const r = await (method === 'GET' ? timed : fetch)(url, { method, credentials: 'same-origin', headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json', ...(ME ? { 'x-for-person': ME } : {}) } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `Couldn't send (${r.status}). Try again.`);
   return j;
@@ -31,16 +36,17 @@ const api = async (method, url, body) => {
 const postLink = (r) => `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.post)}${r.number ? ` #${r.number}` : ''} on GitHub${EXT}</a>`;
 
 let dlg = null;
-let state = { cid: uid(), voice: null, rec: null, following: null };
+let state = { cid: uid(), pic: null, voice: null, rec: null, following: null };
 
 function build() {
   dlg = document.createElement('dialog');
   dlg.className = 'help-dlg';
   dlg.setAttribute('aria-labelledby', 'help-h');
+  dlg.setAttribute('data-help-capture-exclude', ''); // a picture of the page is of what is behind this
   dlg.innerHTML = `<div class="help-in">
     <div class="help-head"><h2 id="help-h">Help &amp; feedback</h2><button type="button" class="help-x" data-help-close aria-label="Close">×</button></div>
     <form class="help-form" novalidate>
-      <p class="help-lead">${priv ? 'Ask for help, or tell us about a problem or an idea. It goes straight to TechTeamUp support.' : `Tell the TechTeamUp team about a problem, an idea or a question. ${esc(agent)} writes it up and posts it for you on GitHub.`}</p>
+      <p class="help-lead">${priv ? 'Ask for help, or tell us about a problem or an idea. It goes straight to TechTeamUp support.' : `Tell the TechTeamUp team about a problem, an idea or a question. It's posted for you on GitHub.`}</p>
       <div class="help-kinds" role="radiogroup" aria-label="What is it?">
         <label><input type="radio" name="kind" value="problem" checked><span>Problem</span></label>
         <label><input type="radio" name="kind" value="idea"><span>Idea</span></label>
@@ -49,7 +55,9 @@ function build() {
       <label class="help-l" for="help-words">${LABEL.problem}</label>
       <div class="help-box"><textarea id="help-words" name="message" rows="5" maxlength="5000" placeholder="${esc(PLACE.problem)}"></textarea>${voiceOn ? `<button type="button" class="help-mic" aria-label="Record a voice note" title="Record a voice note">${MIC}</button>` : ''}</div>
       <p class="help-voice" hidden><span></span> <button type="button" class="help-linkbtn" data-voice-remove>Remove</button></p>
-      <p class="help-note">${priv ? 'This is private. Support sees your words, your name and email, which page you were on, and your browser and screen size. No picture of your screen is sent. Leave out passwords and keys.' : "It's posted in public on GitHub. Names, emails, links and anything about your tasks are left out, and no screenshot is sent."}</p>
+      ${priv ? `<div class="help-pic"><div class="help-pic-acts"><button type="button" class="btn secondary" data-pic-page>${CAM}<span>Add a screenshot</span></button><label class="btn secondary">${PIC}<span>Choose a picture</span><input type="file" accept="image/png,image/jpeg,image/webp" aria-label="Choose a picture"></label></div>
+        <div class="help-pic-on" hidden><a target="_blank" rel="noopener" title="See it full size"><img alt="The picture that will be sent"></a><div><p>This picture goes with your message. Check it shows only what you want support to see.</p><button type="button" class="help-linkbtn" data-pic-remove>Remove picture</button></div></div></div>` : ''}
+      <p class="help-note">${priv ? 'This is private. Support sees your words, any picture you add, your name and email, which page you were on, and your browser and screen size. Leave out passwords and keys.' : "It's posted in public on GitHub. Names, emails, links and anything about your tasks are left out, and no screenshot is sent."}</p>
       <p class="help-err" role="alert" hidden></p>
       <div class="help-acts"><button type="button" class="btn secondary" data-help-close>Cancel</button><button type="submit" class="btn primary" data-help-send>Send</button></div>
     </form>
@@ -63,12 +71,25 @@ function build() {
     if (e.target === dlg || e.target.closest('[data-help-close]')) close();
     if (e.target.closest('[data-help-again]')) showForm(true);
     if (e.target.closest('[data-voice-remove]')) dropVoice();
+    if (e.target.closest('[data-pic-page]')) takePicture();
+    if (e.target.closest('[data-pic-remove]')) dropPicture();
   });
   dlg.addEventListener('close', () => stopRec(true));
   form.addEventListener('change', (e) => {
+    if (e.target.type === 'file') {
+      const f = e.target.files[0];
+      e.target.value = '';
+      return f && usePicture(() => f);
+    }
     if (e.target.name !== 'kind') return;
     ta.placeholder = PLACE[e.target.value];
     form.querySelector('.help-l').textContent = LABEL[e.target.value];
+  });
+  if (priv) ta.addEventListener('paste', (e) => {
+    const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/'));
+    if (!f) return;
+    e.preventDefault();
+    usePicture(() => f);
   });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -99,6 +120,7 @@ function showForm(fresh) {
     state.cid = uid();
     state.shown = null;
     dropVoice();
+    dropPicture();
   }
   form.hidden = false;
   dlg.querySelector('.help-state').hidden = true;
@@ -113,9 +135,12 @@ function err(text) {
 
 async function send() {
   const form = dlg.querySelector('form');
+  const pic = state.pic;
+  if (pic && !pic.url) return; // still being drawn: Send is off until they can see it
   const fd = new FormData(form);
   const message = String(fd.get('message') || '').trim();
   if (state.rec) await stopRec();
+  if (state.pic !== pic) return err('Your picture changed while the voice note was saving. Check it, then press Send.'); // only what they had in front of them goes
   if (message.length < 3 && !state.voice) {
     err('Tell us a little more first.');
     form.querySelector('textarea').focus();
@@ -125,8 +150,9 @@ async function send() {
   const btn = form.querySelector('[data-help-send]');
   btn.disabled = true;
   try {
-    const r = await api('POST', '/api/help', { kind: fd.get('kind'), message, voice: state.voice?.id || null, client_id: state.cid, page: location.href, viewport: `${innerWidth}x${innerHeight}` });
+    const r = await api('POST', '/api/help', { kind: fd.get('kind'), message, voice: state.voice?.id || null, client_id: state.cid, private: priv, ...(pic ? { picture: pic.url } : {}), page: location.href, viewport: `${innerWidth}x${innerHeight}` });
     state.voice = null;
+    if (pic) pic.sent = r.id;
     follow(r.id, r);
   } catch (e) {
     err(navigator.onLine ? e.message : "You're offline. Nothing was lost: press Send again when you're back.");
@@ -161,6 +187,8 @@ function render(r) {
   const box = dlg.querySelector('.help-state');
   const form = dlg.querySelector('form');
   if (r.status === 'failed') {
+    state.cid = uid(); // Send makes a new report of what shows here now. This one stays in the list, with Try again
+    if (!state.voice && !state.rec) dlg.querySelector('.help-voice').hidden = true; // the note that went with it
     form.hidden = false;
     box.hidden = true;
     err(`It wasn't ${priv ? 'sent' : 'posted'}: ${r.error || 'something went wrong'} Your words are still here.`);
@@ -169,6 +197,7 @@ function render(r) {
   }
   form.hidden = true;
   box.hidden = false;
+  if (FINAL.has(r.status) && state.pic?.sent === r.id) dropPicture(); // gone with it, and only its own. One that failed keeps its picture showing
   if (r.status === 'sent') {
     state.cid = uid();
     state.shown = r.id;
@@ -192,7 +221,7 @@ async function loadMine() {
     const list = (reports || []).filter((r) => r.id !== state.following && r.id !== state.shown);
     wrap.hidden = !list.length;
     wrap.querySelector('ul').innerHTML = list
-      .map((r) => priv && r.status === 'sent' ? `<li class="help-qa"><span class="help-t">${esc(r.words || r.title)}</span>${r.answer ? `<p class="help-answer"><b>Support${r.answered_at ? `, ${esc(new Date(r.answered_at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}` : ''}</b>${esc(r.answer)}</p>` : '<span class="help-st">Waiting for an answer</span>'}</li>` : `<li>${r.status === 'posted' ? postLink(r) : `<span class="help-st">${r.status === 'failed' ? (priv ? 'Not sent' : 'Not posted') : 'Sending'}</span>`}<span class="help-t">${esc(r.title)}</span>${r.status === 'failed' ? `<button type="button" class="help-linkbtn" data-help-retry="${r.id}">Try again</button>` : ''}</li>`)
+      .map((r) => priv && r.status === 'sent' ? `<li class="help-qa"><span class="help-t">${esc(r.words || r.title)}</span>${r.picture ? `<a class="help-sent-pic" href="/api/help/${r.id}/picture" target="_blank" rel="noopener">${PIC}Picture you sent</a>` : ''}${r.answer ? `<p class="help-answer"><b>Support${r.answered_at ? `, ${esc(new Date(r.answered_at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}` : ''}</b>${esc(r.answer)}</p>` : '<span class="help-st">Waiting for an answer</span>'}</li>` : `<li>${r.status === 'posted' ? postLink(r) : `<span class="help-st">${r.status === 'failed' ? (priv ? 'Not sent' : 'Not posted') : 'Sending'}</span>`}<span class="help-t">${esc(r.title)}</span>${r.picture ? `<a class="help-sent-pic" href="/api/help/${r.id}/picture" target="_blank" rel="noopener">${PIC}Its picture</a>` : ''}${r.status === 'failed' && r.error ? `<span class="help-st">${esc(r.error)}</span>` : ''}${r.status === 'failed' ? `<button type="button" class="help-linkbtn" data-help-retry="${r.id}">Try again</button>` : ''}</li>`)
       .join('');
     if (priv && list.some((r) => r.answer) && document.querySelector('.help-dot')) api('POST', '/api/help/seen').then(() => document.querySelectorAll('.help-dot').forEach((d) => d.remove())).catch(() => {});
     wrap.querySelectorAll('[data-help-retry]').forEach((b) =>
@@ -218,6 +247,68 @@ function toast(text, href = '') {
   t.innerHTML = href ? `${esc(text)} <a href="${esc(href)}" target="_blank" rel="noopener">Open</a>` : esc(text);
   document.body.append(t);
   setTimeout(() => t.remove(), 8000);
+}
+
+// A picture for a private report. Drawn again here at most 2,000px across as a JPEG, so what they see is what is sent.
+// get: where it comes from (the page behind the panel, or a file they chose).
+function usePicture(get) {
+  dropPicture(); // the one before is no longer what goes, whatever becomes of this one
+  const pic = (state.pic = { url: '' });
+  const box = dlg.querySelector('.help-pic');
+  const sendBtn = dlg.querySelector('[data-help-send]');
+  sendBtn.disabled = true;
+  const acts = box.querySelectorAll('.help-pic-acts > *');
+  err('');
+  box.setAttribute('aria-busy', 'true');
+  acts.forEach((b) => b.classList.add('is-off'));
+  (async () => {
+    try {
+      const src = await get();
+      const blob = typeof src === 'string' ? await (await timed(src)).blob() : src;
+      const bmp = await createImageBitmap(blob);
+      const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+      const c = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(bmp.width * k)), height: Math.max(1, Math.round(bmp.height * k)) });
+      const x = c.getContext('2d');
+      x.fillStyle = '#fff';
+      x.fillRect(0, 0, c.width, c.height);
+      x.drawImage(bmp, 0, 0, c.width, c.height);
+      const out = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.88));
+      const url = await new Promise((ok, no) => Object.assign(new FileReader(), { onload: (e) => ok(e.target.result), onerror: no }).readAsDataURL(out));
+      const see = URL.createObjectURL(out);
+      const img = box.querySelector('img');
+      if (state.pic === pic) {
+        pic.see = see;
+        img.src = see;
+        await img.decode();
+      }
+      if (state.pic !== pic) return URL.revokeObjectURL(see);
+      pic.url = url;
+      box.querySelector('a').href = see;
+      box.querySelector('.help-pic-acts').hidden = true;
+      box.querySelector('.help-pic-on').hidden = false;
+    } catch {
+      if (state.pic !== pic) return;
+      dropPicture();
+      err("That picture couldn't be added. Choose another one, or send your words without it.");
+    } finally {
+      if (!state.pic || state.pic === pic) {
+        box.removeAttribute('aria-busy');
+        acts.forEach((b) => b.classList.remove('is-off'));
+        sendBtn.disabled = false;
+      }
+    }
+  })();
+}
+const takePicture = () => usePicture(async () => (await import('./feedback/feedback-tab.js')).capture());
+function dropPicture() {
+  if (state.pic?.see) URL.revokeObjectURL(state.pic.see);
+  state.pic = null;
+  state.cid = uid(); // with another picture, or none, it is another report: never answered with one the server already has
+  const box = dlg?.querySelector('.help-pic');
+  if (!box) return;
+  box.querySelector('.help-pic-on').hidden = true;
+  box.querySelector('.help-pic-acts').hidden = false;
+  box.querySelector('img').removeAttribute('src');
 }
 
 // Voice note: recorded here, uploaded like any file, typed up by the install, then written up.
