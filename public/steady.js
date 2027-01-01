@@ -133,12 +133,19 @@ export function countAway(holder, fresh = null) {
   if (n.textContent !== words) n.textContent = words;
 }
 
+// Each tab's own html. One that is out of sight and came the same as last time is left as it is (morph.js __same):
+// five lists of hundreds of tasks are in the page, and mostly one has changed.
+const byPanel = (html) => new Map(html.split('<section class="tabpanel"').slice(1).map((s) => [/data-panel="(\w+)"/.exec(s)?.[1], s]));
+
 // Draws the list as the server now has it. free: whole, whatever is on screen.
 export function steady(holder, html, { free = false } = {}) {
   const t = document.createElement('template');
   t.innerHTML = html;
   const fresh = t.content;
   const panel = shownPanel(holder);
+  const parts = byPanel(html);
+  for (const p of fresh.querySelectorAll('[data-inbox] > [data-panel]')) p.__same = p.dataset.panel !== panel?.dataset.panel && holder.__parts?.get(p.dataset.panel) === parts.get(p.dataset.panel);
+  holder.__parts = parts;
   const next = panel && fresh.querySelector(`[data-panel="${panel.dataset.panel}"]`);
   settleAway(holder, fresh);
   if (fresh.querySelector('#tab-needs_you')) countAway(holder, fresh);
@@ -170,6 +177,7 @@ export function steady(holder, html, { free = false } = {}) {
   morphTo(holder, fresh);
   const full = held.filter((x) => x.el.isConnected).map(keepHeight).every(Boolean);
   holder.__behind = !same || !full;
+  if (holder.__behind) parts.delete(panel.dataset.panel); // not as it came
   const moved = held[0].el.isConnected ? held[0].el.getBoundingClientRect().top - held[0].top : 0;
   if (Math.abs(moved) >= 1) v.area.scrollTop += moved;
   countAway(holder);
@@ -185,22 +193,20 @@ export function steady(holder, html, { free = false } = {}) {
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
 const MS = 240;
-// What is around a card slides to its new place instead of jumping there.
-function slide(card, change) {
+// What is around a card slides to its new place instead of jumping there: where each was, then from there to where it is.
+// Everything is measured before anything changes and once after, as on a page of hundreds of tasks every measuring in
+// between costs the tap tens of milliseconds.
+function around(card) {
   const panel = card.closest('[data-panel]');
-  const near = (panel ? itemsOf(panel) : [...card.parentElement.children]).filter((n) => n !== card && n.offsetParent);
-  const was = new Map(near.map((n) => [n, n.getBoundingClientRect().top]).filter(([, y]) => y > -innerHeight && y < innerHeight * 2));
-  change(panel);
-  if (calm()) return;
-  for (const [n, y] of was) {
-    const d = y - n.getBoundingClientRect().top;
-    if (Math.abs(d) > 1) n.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: MS, easing: EASE });
-  }
+  const was = (panel ? itemsOf(panel) : [...card.parentElement.children]).filter((n) => n !== card).map((n) => [n, n.getBoundingClientRect()]).filter(([, r]) => r.height && r.top > -innerHeight && r.top < innerHeight * 2);
+  return () => {
+    if (calm()) return;
+    for (const [n, d] of was.map(([n, r]) => [n, r.top - n.getBoundingClientRect().top])) if (Math.abs(d) > 1) n.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: MS, easing: EASE });
+  };
 }
-// Its outline runs into the line that says it was taken (to), which is up already with its Undo.
-function runInto(from, card, to) {
-  if (calm() || !to?.isConnected || !from.height) return;
-  const end = to.getBoundingClientRect();
+// A picture of it stays in its place as it goes, then runs into the line that says it was taken, once that is up.
+function picture(from, card) {
+  if (calm() || !from.height) return () => {};
   const look = getComputedStyle(card);
   const g = document.createElement('div');
   g.className = 'answer-ghost';
@@ -224,33 +230,41 @@ function runInto(from, card, to) {
   inside.inert = true;
   g.append(inside);
   document.body.append(g);
+  const at = (r) => Object.assign(g.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  at(from);
   const box = (r, opacity) => ({ left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, opacity });
-  inside.animate([{ opacity: 1 }, { opacity: 0 }], { duration: MS / 2, easing: 'ease-out', fill: 'forwards' });
-  const done = () => g.remove();
-  g.animate([box(from, 1), { ...box(end, 1), offset: 0.85 }, box(end, 0)], { duration: MS, easing: EASE, fill: 'forwards' }).finished.then(done, done);
+  return (to) => {
+    if (!to?.isConnected) return g.remove();
+    const end = to.getBoundingClientRect();
+    inside.animate([{ opacity: 1 }, { opacity: 0 }], { duration: MS / 2, easing: 'ease-out', fill: 'forwards' });
+    const done = () => g.remove();
+    g.animate([box(from, 1), { ...box(end, 1), offset: 0.85 }, box(end, 0)], { duration: MS, easing: EASE, fill: 'forwards' }).finished.then(done, done);
+  };
 }
-export function leave(card, to) {
+// Takes the card away; what it gives back is called with the line its outline runs into, once that is up.
+export function leave(card) {
+  const panel = card.closest('[data-panel]');
   const from = card.getBoundingClientRect();
-  slide(card, (panel) => {
-    card.dataset.away = cardOf(card);
-    card.classList.add('away');
-    // Answered at the foot of a tall card: the next one starts where this one would be read from, not above the screen.
-    if (!panel) return;
-    const v = viewOf(panel);
-    if (from.top < v.top) v.area.scrollTop += from.top - v.top - 8;
-  });
+  const v = panel && viewOf(panel);
+  const slide = around(card);
+  const into = picture(from, card);
+  card.dataset.away = cardOf(card);
+  card.classList.add('away');
+  // Answered at the foot of a tall card: the next one starts where this one would be read from, not above the screen.
+  if (v && from.top < v.top) v.area.scrollTop += from.top - v.top - 8;
   const holder = card.closest('[data-live-list]');
   if (holder) countAway(holder);
-  runInto(from, card, to);
+  slide();
+  return into;
 }
 export function back(card) {
   if (!card.isConnected || !card.classList.contains('away')) return;
-  slide(card, () => {
-    card.classList.remove('away');
-    card.removeAttribute('data-away');
-  });
+  const slide = around(card);
+  card.classList.remove('away');
+  card.removeAttribute('data-away');
   card.__told = false;
   const holder = card.closest('[data-live-list]');
   if (holder) countAway(holder);
+  slide();
   if (!calm()) card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MS });
 }
