@@ -219,8 +219,8 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     // A connected system's answer, for the conversation that asked. { whole: true } or { text }.
     // A page (page: true) is whole only because of who reads the work, which all: true says, so its picture may pass too.
     async cut(agent, session, { tool, text, args = {}, page = false }) {
+      if (!on()) return { ok: true, whole: true };
       const whole = page ? { ok: true, whole: true, all: true } : { ok: true, whole: true };
-      if (!on()) return whole;
       const w = workOf(db, agent, session);
       if (!w) return { ok: false };
       const place = w.at != null && typeof w.at === 'object' ? w.at : null;
@@ -444,16 +444,19 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     if (mine.length === 1) return as(mine[0], true);
     const size = (t) => K.readersIn(db, t.brand_id).length;
     const narrow = [...mine].sort((a, b) => size(a) - size(b))[0];
-    if (!text.trim()) return as(narrow, false);
+    if (!text.trim() || text.length > 60_000) return as(narrow, false); // too long to be read whole: nobody else sees it
+    const seen = new Map(mine.map((t) => [t.brand_id, String(K.readersIn(db, t.brand_id))]));
     const line = (t, i) => {
       const who = K.readersIn(db, t.brand_id);
       const jobs = db.prepare('SELECT name FROM projects WHERE brand_id = ? ORDER BY id DESC LIMIT 12').all(t.brand_id).map((x) => x.name);
       return `${i}: ${t.name}. Read by ${who.every((u) => u === uid) ? 'its writer alone' : who.every((u) => isOwner(db, u)) ? 'company owners only' : `${who.length} people, staff included`}.${jobs.length ? ` Projects: ${jobs.join('; ')}` : ''}`;
     };
     try {
-      const d = JSON.parse((await ai(PLACE_PROMPT, `Written by ${isOwner(db, uid) ? 'a company owner' : 'a member of staff'}.\n\nWorkspaces:\n${mine.map(line).join('\n')}\n\nRequest:\n${text.slice(0, 6000)}`)).match(/\{[\s\S]*\}/)[0]);
+      const d = JSON.parse((await ai(PLACE_PROMPT, `Written by ${isOwner(db, uid) ? 'a company owner' : 'a member of staff'}.\n\nWorkspaces:\n${mine.map(line).join('\n')}\n\nRequest:\n${text}`)).match(/\{[\s\S]*\}/)[0]);
       const t = Number.isInteger(d.n) ? mine[d.n] : null;
-      return t ? as(t, d.sure === true) : as(narrow, false);
+      // Opened to more people, or made private by default, while it was being worked out: judged on the old answer, so not sure.
+      const now = t && startsIn(db, uid).find((x) => x.brand_id === t.brand_id);
+      return t ? as(now || t, d.sure === true && !!now && String(K.readersIn(db, t.brand_id)) === seen.get(t.brand_id)) : as(narrow, false);
     } catch (e) {
       log.error?.(`who gets what, where it goes: ${e.message}`);
       return as(narrow, false); // not worked out: nobody else sees it

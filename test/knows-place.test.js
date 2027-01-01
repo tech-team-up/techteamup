@@ -139,3 +139,19 @@ for (const [size, viewport] of [['computer', { width: 1280, height: 800 }], ['ph
     await until(async () => !(await page.isChecked('form.ask input[name=private]'))); await send('Order boxes'); assert.deepEqual(last(c), { team: c.work, own: false }, 'off again for the next one');
   });
 }
+
+test('the whole request is read, and a workspace opened meanwhile isn’t trusted', async (t) => {
+  const c = await company(t); T.saveTeam(c.db, c.work, { entry: 'closed' }, 1); const long = `Order boxes. ${'Plain words about boxes. '.repeat(900)} Keep this from the team.`;
+  c.say((u) => { assert.match(u, /Keep this from the team/); return { n: c.at(u, 'Personal'), sure: true }; }); await c.ask.begin(long, { userId: 1 }); assert.deepEqual(last(c), { team: c.home, own: false });
+  c.say((u) => { T.saveTeam(c.db, c.home, { entry: 'open' }, 1); return { n: c.at(u, 'Personal'), sure: true }; }); await c.ask.begin('Plan something', { userId: 1 }); assert.deepEqual(last(c), { team: c.home, own: true }, 'staff can read it now');
+  c.say((u) => { T.saveTeam(c.db, c.work, { new_tasks: 'private' }, 1); return { n: c.at(u, T.team(c.db, c.work).name), sure: true }; }); await c.ask.begin('Order boxes', { userId: 1 }); assert.equal(last(c).own, true, 'private by default since');
+  c.say({ n: 0, sure: true }); await c.ask.begin('x '.repeat(40_000), { userId: 1 }); assert.equal(last(c).own, true, 'too long to be read');
+});
+test('a private request being filed stays out of work other owners read', async (t) => {
+  const c = await company(t); const name = T.team(c.db, c.work).name; T.saveTeam(c.db, c.home, { owner_view: 'none' }, 1);
+  const two = Number(await addPerson(c.db, { email: 'dee@example.test', name: 'Dee', role: 'admin', password: PW })); T.setStanding(c.db, two, 'owner', 1);
+  const mk = async (isPrivate) => c.db.prepare('SELECT * FROM tasks WHERE ref = ?').get((await c.tasks.create({ brand: name, title: 'Plan', brief: 'b', start: false, owner: '1', isPrivate })).ref).id;
+  const [shared, mine] = [await mk(false), await mk(true)]; const at = { team: c.work, own: true };
+  assert.equal(T.runWrites(c.db, 1, at, shared), false); assert.equal(T.runWrites(c.db, 1, at, mine), true); assert.equal(T.runWrites(c.db, 1, { team: c.work, own: false }, shared), true);
+  c.db.prepare("UPDATE meta SET value = '0' WHERE key = 'knows_on'").run(); assert.equal(typeof T.runWrites(c.db, 1, at, shared), 'boolean');
+});
