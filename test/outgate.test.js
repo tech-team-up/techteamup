@@ -214,3 +214,18 @@ test('people who lost a login since it was asked can’t have a yes use it', asy
   assert.match(db.prepare('SELECT outcome FROM gated_requests').get().outcome, /can’t use that login any more/);
   assert.ok(r.s >= 300);
 });
+
+test('the agent is pointed at a login its commands have, before anybody is asked to sign in', async (t) => {
+  const { db, cmd, login, task, tool } = await start(t);
+  const nina = await login('owner');
+  await nina.step();
+  const ref = await task(1, 'Private');
+  talk(db, ref, 's4');
+  const asked = await tool(1, ref, 'connection_request', { system: 'Shopify', url: 'https://admin.shopify.com/' });
+  assert.match(asked.text, /SHOPIFY_CLIENT_ID/);
+  assert.match(asked.text, /nobody was asked/);
+  assert.match((await tool(1, ref, 'connection_request', { system: 'Outlook', url: 'https://outlook.office.com/' })).text, /sign-in by code/);
+  assert.match((await tool(1, ref, 'keys_list')).text, /your_commands_have[\s\S]*SHOPIFY_CLIENT_SECRET/);
+  assert.doesNotMatch((await tool(1, ref, 'connection_request', { system: 'Trello', url: 'https://trello.com/login' })).text, /your own commands/);
+  assert.ok(cmd);
+});

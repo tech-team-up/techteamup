@@ -34,18 +34,34 @@ export const ACTIONS = {
 const GIVEN = { linnworks: ['LINNWORKS_APPLICATION_ID', 'LINNWORKS_APPLICATION_SECRET', 'LINNWORKS_TOKEN'], xero: ['XERO_CLIENT_ID', 'XERO_CLIENT_SECRET'] };
 export const connectionOf = (name) => Object.keys(GIVEN).find((k) => GIVEN[k].includes(name)) || (/^[A-Z]+_SIGNIN$/.test(name) ? name.toLowerCase().replace('_', '-') : `${name.split('_')[0].toLowerCase()}-key`);
 
+// What people call the systems a sign-in by code opens.
+const BY_CODE = /\b(office ?365|microsoft|outlook|teams|sharepoint|onedrive|exchange)\b/i;
+
 export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
   const of = (agent) => gates.find((g) => g.agent === (isMainAgent(agent) ? 'main' : agent.key)) || null;
   const byKey = (key) => (key === 'main' ? mainAgent(db) : listAgents(db).find((a) => a.key === key));
+  const held = (agent) => (keyAsks?.names(isMainAgent(agent) ? 'main' : agent.key) || []).map((k) => k.name || k);
+  // The keys this work's people may use, by name.
+  function usable(agent, session) {
+    const given = listConnections(db, agent.id).filter((c) => Object.hasOwn(GIVEN, c.name)).flatMap((c) => GIVEN[c.name]);
+    // A person's own sign-in (Microsoft 365) has no key to save: once connected it is microsoft-signin.
+    const signedIn = listConnections(db, agent.id).filter((c) => /^[a-z]+-signin$/.test(c.name)).map((c) => c.name.toUpperCase().replace('-', '_'));
+    return [...new Set([...held(agent), ...given, ...signedIn])].filter((n) => mayUse(db, agent, session, connectionOf(n)).ok);
+  }
+  // What its own commands have for a system somebody names, or null: a login given under Connections, a key saved for it,
+  // or a sign-in by code. Said before anybody is asked to sign a browser in to the same thing.
+  function instead(agent, session, system) {
+    if (!agent || !of(agent)) return null;
+    const first = String(system || '').trim().toLowerCase().split(/[^a-z0-9]+/)[0];
+    const own = first ? [...new Set([...usable(agent, session), ...held(agent)])].filter((n) => n.toLowerCase().split('_')[0] === first && !/_SIGNIN$/.test(n)) : [];
+    if (own.length) return `There is a login for it here already, and your own commands can use it: ${own.join(', ')}. That reaches everything its API has, well beyond any look-up tools. Write the command yourself from its current guide. keys_list says how.`;
+    return BY_CODE.test(String(system || '')) ? 'Your own commands can use it through its API (Microsoft Graph) after a sign-in by code, which you start yourself. keys_list says how.' : null;
+  }
   function pass(agent, session) {
     const g = of(agent);
     if (!g) return { ok: false };
     const w = workOf(db, agent, session);
-    const held = (keyAsks?.names(isMainAgent(agent) ? 'main' : agent.key) || []).map((k) => k.name || k);
-    const given = listConnections(db, agent.id).filter((c) => Object.hasOwn(GIVEN, c.name)).flatMap((c) => GIVEN[c.name]);
-    // A person's own sign-in (Microsoft 365) has no key to save: once connected it is microsoft-signin.
-    const signedIn = listConnections(db, agent.id).filter((c) => /^[a-z]+-signin$/.test(c.name)).map((c) => c.name.toUpperCase().replace('-', '_'));
-    const keys = [...new Set([...held, ...given, ...signedIn])].filter((n) => mayUse(db, agent, session, connectionOf(n)).ok);
+    const keys = usable(agent, session);
     const body = Buffer.from(JSON.stringify({ task: typeof w?.at === 'number' ? w.at : 0, keys, ends: Math.floor(now() / 1000) + LASTS })).toString('base64url');
     return { ok: true, pass: `${body}.${crypto.createHmac('sha256', g.key).update(`out.${body}`).digest('hex')}` };
   }
@@ -75,5 +91,5 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
       if (gains(task, agentKey).length) setConnection(db, a.id, n, { used_by: 'teams', teams: [...new Set([...(c?.teams || []), task.brand_id])] }, r.answeredBy);
     }
   }
-  return { has: (agent) => !!of(agent), pass, refuses, still, gains, connected, gates };
+  return { has: (agent) => !!of(agent), pass, instead, usable, refuses, still, gains, connected, gates };
 }

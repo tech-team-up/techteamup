@@ -535,6 +535,9 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     async list(scope, check, agent = 'main', sees = undefined) {
       const uid = scope?.userId ?? null;
       const said = cards ? await cards.list({ userId: uid, at: scope ? scope.taskId ?? scope.place ?? null : null, taskId: scope?.taskId ?? null, sees }) : { connections: [], cards_open: [] };
+      const me = agent === 'main' ? mainAgent(db) : listAgents(db).find((a) => a.key === agent);
+      const session = scope?.taskId ? getTaskById(db, scope.taskId)?.session_id : null;
+      for (const r of said.connections) { const more = r.status === 'connected' ? out.instead(me, session, r.system) : null; if (more) r.beyond_the_look_ups = more; }
       const on = scope?.taskId ? getTaskById(db, scope.taskId) : null;
       // With a browser each: the sites of the person this work is for, and the company's.
       const each = personBrowsers && agent === 'main';
@@ -551,7 +554,10 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       const works = await systems.run(has.on[it.system]?.[0], 'check', it.system).then((x) => ({ works: true, said: x.message }), (e) => ({ works: false, said: e.message }));
       return { ...said, check: { system: it.name, status: it.status, tested: true, ...works } };
     },
-    async request(task, { system = '', kind = 'connect', who, how = 'website', ...rest }, scope, agent = 'main') {
+    async request(task, { system = '', kind = 'connect', who, how: asked = '', ...rest }, scope, agent = 'main') {
+      const how = asked || 'website';
+      const other = kind === 'connect' && !asked ? out.instead(agent === 'main' ? mainAgent(db) : listAgents(db).find((a) => a.key === agent), task.session_id, system) : null;
+      if (other) return { system, status: 'nobody was asked', next: `${other} If that can’t give what the work needs, call this again with how website.` };
       const svc = Object.keys(SYSTEMS).find((x) => x === String(system).trim().toLowerCase() || SYSTEMS[x].name.toLowerCase() === String(system).trim().toLowerCase()) || (how === 'lookups' ? systemAt(system, hostOf(rest.url)) : null);
       const by = scope?.userId ?? ownerIdOf(db, task) ?? null;
       const site = hasGate && browsers.has(agent) && svc !== 'onepassword' && how !== 'lookups' && kind !== 'who';

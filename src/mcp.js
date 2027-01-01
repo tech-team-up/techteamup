@@ -855,10 +855,10 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       return keyAsks.pub(keyAsks.ask({ taskId: t.id, name: a.name, label: a.label, why: a.why, steps: a.steps, agent: keyAgent(extra) }), t.ref);
     }));
     server.registerTool('keys_list', {
-      description: 'The keys already in your settings (names, what each is, when it was saved: never the values), and the key requests still waiting for someone. configured false means this install cannot hand keys to you yet.',
+      description: 'How your own commands reach a system and use its login, and the keys already in your settings (names, what each is, when it was saved: never the values). Look here before you say you can\'t get at something, when the look-up tools for a connected system don\'t give what the work needs, and before asking for any key or sign-in. Also the key requests still waiting for someone. configured false means this install cannot hand keys to you yet.',
       inputSchema: {},
     }, wrap('keys_list', (a, extra) => ({
-      ...(out?.has(extra?.agent || mainAgent(db)) ? { how: OUT_HOW } : {}),
+      ...(out?.has(extra?.agent || mainAgent(db)) ? { how: OUT_HOW, your_commands_have: out.usable(extra?.agent || mainAgent(db), extra?.scope?.taskId ? getTaskById(db, extra.scope.taskId)?.session_id : null) } : {}),
       configured: keyAsks.configured(keyAgent(extra)),
       keys: keyAsks.names(keyAgent(extra)).map((n) => ({ name: n.name, label: n.label, saved_at: new Date(n.set_at).toISOString() })),
       waiting: keyAsks.openAll(keyAgent(extra)).map((k) => keyAsks.pub(k, k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null)),
@@ -935,7 +935,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
 What happens: your browser signs itself in with a login saved in the company's 1Password. If that works, nobody has to do anything and you carry on in the same turn. If the site needs a person (no saved login, a code on their phone, a puzzle), they get one button on the task that opens the site for them, and you get a turn when they have finished. You never see a password, and never ask for one in the chat.
 Then use it like anyone would: open it in your browser, read, and do the set-up there yourself. What you send there waits for a person's yes as usual. If you find yourself signed out later, call this again.
 do: connect (default); login = sign in again; disconnect = sign out of it and forget it; who = change who can use a look-up system.
-how: website (default). lookups is a separate read-only link that exists for a few systems only (connections lists them). It takes the person several steps, so use it only when they ask for it or the website can't give what the work needs.`,
+how: website. lookups is a separate read-only link that exists for a few systems only (connections lists them). It takes the person several steps, so use it only when they ask for it or the website can't give what the work needs.`,
       inputSchema: {
         ref: taskRef('The task it is for'),
         system: z.string().describe(`What people call it (e.g. Trello), ${SITE_NAME.says}`),
@@ -943,7 +943,7 @@ how: website (default). lookups is a separate read-only link that exists for a f
         why: z.string().optional().describe(`One plain line for the person, in case they have to sign in: what you will do there, ${SIGN_IN_WHY.says}`),
         login: z.string().optional().describe(`Which saved login, by its title, when you were told there are several. ${cutAt(120)}`),
         do: z.enum(['connect', 'who', 'login', 'disconnect']).optional().default('connect'),
-        how: z.enum(['website', 'lookups']).optional().default('website'),
+        how: z.enum(['website', 'lookups']).optional().describe('Leave it out the first time. website = its website in your browser, even where you were told your own commands can use it'),
         shows: z.string().optional().describe(`What it would show that not everyone at the company should see: profit, bank balances, pay, staff records, a mailbox. A few plain words that finish "they could then ask about ...", ${SITE_SHOWS.says}. Leave it out when there is nothing like that`),
         workspaces: z.array(z.string()).optional().describe('With do who only: the workspaces they asked for it to be on in. A new connection always starts with company owners, and they add workspaces on the card'),
       },
