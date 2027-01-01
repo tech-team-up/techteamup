@@ -530,9 +530,9 @@ function sayWhy(form, why) {
 // Opened again later, a form starts without the last reason.
 document.addEventListener('toggle', (e) => e.target.matches?.('.rep-edit[open]') && unsaid(e.target), true);
 
-// Why a tap on an answer or an approval didn't go. An open task keeps it by its buttons until something is
-// answered (__refused, task.js). A card in the list is drawn again at once, so there it is said in the lines
-// at the foot of the screen, which no redraw touches, until the next press.
+// Why an answer to one of the earlier questions of a set didn't go (every other answer and Approve: answer.js). An
+// open task keeps it by its buttons until something is answered (__refused, task.js). From a list it is said in the
+// lines at the foot of the screen, until the next press.
 let unsayWhy = null;
 const notSent = (root, why) => (root?.__refused ? root.__refused(why) : (unsayWhy = say({ text: why, ms: 10_000 }, { bad: true })));
 document.addEventListener('submit', () => (unsayWhy?.(), (unsayWhy = null)), true);

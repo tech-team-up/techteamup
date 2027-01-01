@@ -169,6 +169,24 @@ test('on a card\'s own page the answer shows at once too, and a send that never 
   assert.equal(x.adapter.runs.length, 0);
 });
 
+test('closed while an answer is still on its way: the card says at the next visit that it did not go, and one that went says nothing', { timeout: 120_000 }, async (t) => {
+  const x = await start(t, PHONE);
+  const [lost, went] = x.cards;
+  await x.page.route('**/message', (r) => r.fulfill({ status: 503, body: '' }));
+  await tapSettled(x.page, x.yes(lost));
+  await x.page.locator('.mi-toast', { hasText: 'Still sending' }).waitFor();
+  await x.page.reload();
+  await x.card(lost).getByText('Not sent. The app closed before “Email Card 4” went.').waitFor();
+  await x.page.unroute('**/message');
+  assert.equal(x.adapter.runs.length, 0, 'nothing goes by itself');
+  await tapSettled(x.page, x.yes(went));
+  await until(() => x.held.pending(`t${getTask(x.db, went).id}`));
+  await x.page.waitForFunction(() => !localStorage.getItem('answers:going'));
+  await x.page.reload();
+  await x.page.waitForTimeout(4000);
+  assert.equal(await x.page.locator('.warn', { hasText: 'Not sent' }).count(), 0);
+});
+
 test('with less motion asked for, an answered card goes with no movement', { timeout: 120_000 }, async (t) => {
   const x = await start(t, { ...PHONE, reducedMotion: 'reduce' });
   await x.page.evaluate(() => new window.MutationObserver(() => (document.querySelector('.answer-ghost') || document.getAnimations().some((a) => a.effect?.target?.closest?.('.card'))) && (window.__flew = true)).observe(document.body, { childList: true, subtree: true, attributes: true }));
