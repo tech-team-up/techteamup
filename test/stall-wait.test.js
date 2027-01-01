@@ -26,12 +26,27 @@ test('the watchdog names a futex wait the main thread is blocked in', { skip: !l
   const top = describeWait(samples);
   assert.equal(top.state, 'S', JSON.stringify(top));
   assert.equal(top.syscall, 'futex', JSON.stringify(top));
-  // Nothing is sampled while the loop runs on time.
-  for (let i = 0; i < 6; i++) {
+  // Nothing is sampled while the loop runs on time. On a busy machine it may not, and a sample is then right,
+  // so only a stretch that really was on time is judged.
+  let onTime = false;
+  for (let go = 0; go < 40 && !onTime; go++) {
     s.beat();
-    await settle(50);
+    await settle(50); // a sample already being taken lands before the count starts
+    s.drain();
+    let last = performance.now();
+    let longest = 0;
+    s.beat();
+    for (let i = 0; i < 6; i++) {
+      await settle(50);
+      longest = Math.max(longest, performance.now() - last);
+      last = performance.now();
+      s.beat();
+    }
+    const taken = s.drain().length;
+    onTime = longest < 200;
+    if (onTime) assert.equal(taken, 0);
   }
-  assert.equal(s.drain().length, 0);
+  assert.ok(onTime, 'the loop was never on time, so nothing was judged');
 });
 
 test('the watchdog names a blocking child process and a file the thread is held on', { skip: !linux }, async (t) => {
