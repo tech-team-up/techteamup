@@ -41,6 +41,9 @@ export function createSites({ db, call, now = Date.now }) {
   // The switch an owner has. On unless they turned it off.
   const signsItself = (browser) => getMeta(db, `browser_no_self_sign_in:${browser}`) !== '1';
   const setSignsItself = (browser, yes) => setMeta(db, `browser_no_self_sign_in:${browser}`, yes ? '' : '1');
+  // Whether staff may sign in to an ordinary website themselves. An owner's switch too, and on unless turned off.
+  const staffSignIn = () => getMeta(db, 'browser_no_staff_sign_in') !== '1';
+  const setStaffSignIn = (yes) => setMeta(db, 'browser_no_staff_sign_in', yes ? '' : '1');
   async function add(browser, { url, name = '', by = null }) {
     const h = host(url);
     const before = on(browser).map((r) => r.site);
@@ -72,5 +75,5 @@ export function createSites({ db, call, now = Date.now }) {
   // Whether it's one the browser is never signed in to (a bank), asked without signing in to anything. A gate from
   // before it knew the question doesn't answer it, and then a person is asked.
   const never = (browser, url) => call(browser)('POST', '/never', { url }).then((r) => !!r.never, () => false);
-  return { on, add, remove, find, never, signIn, signsItself, setSignsItself, tell };
+  return { on, add, remove, find, never, signIn, signsItself, setSignsItself, staffSignIn, setStaffSignIn, tell };
 }

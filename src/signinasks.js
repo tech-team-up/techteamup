@@ -26,8 +26,10 @@ export function createSignInAsks({ db, now = Date.now }) {
   if (!has.includes('allow')) db.exec('ALTER TABLE sign_in_asks ADD COLUMN allow INTEGER');
   // shows: what it would show that not everybody here should see, in the assistant's words.
   if (!has.includes('shows')) db.exec("ALTER TABLE sign_in_asks ADD COLUMN shows TEXT NOT NULL DEFAULT ''");
-  const view = (r) => r && { id: r.id, taskId: r.task_id, agent: r.agent, url: r.url, site: new URL(r.url).hostname, why: r.why, name: r.name || new URL(r.url).hostname.replace(/^www\./, ''), left: r.left_to_do, shows: r.shows, allow: r.allow, askedAt: r.asked_at, open: r.ended_at == null };
-  function ask({ taskId, agent, url, why, name = '', left = '', allow = null, shows = '' }) {
+  // own: nobody has saved a login for it, so whoever signs in there uses one of their own.
+  if (!has.includes('own')) db.exec('ALTER TABLE sign_in_asks ADD COLUMN own INTEGER NOT NULL DEFAULT 0');
+  const view = (r) => r && { id: r.id, taskId: r.task_id, agent: r.agent, url: r.url, site: new URL(r.url).hostname, why: r.why, name: r.name || new URL(r.url).hostname.replace(/^www\./, ''), left: r.left_to_do, shows: r.shows, own: !!r.own, allow: r.allow, askedAt: r.asked_at, open: r.ended_at == null };
+  function ask({ taskId, agent, url, why, name = '', left = '', allow = null, shows = '', own = false }) {
     let u;
     try {
       u = new URL(/^[a-z]+:\/\//i.test(String(url)) ? url : `https://${url}`);
@@ -45,7 +47,7 @@ export function createSignInAsks({ db, now = Date.now }) {
     // One at a time for a task and browser: a new one takes the last one's place.
     return db.transaction(() => {
       db.prepare('UPDATE sign_in_asks SET ended_at = ? WHERE task_id = ? AND agent = ? AND ended_at IS NULL').run(now(), taskId, agent);
-      return view(db.prepare('SELECT * FROM sign_in_asks WHERE id = ?').get(db.prepare('INSERT INTO sign_in_asks (task_id, agent, url, why, name, left_to_do, allow, shows, asked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(taskId, agent, u.href, w, String(name).slice(0, 60), String(left).slice(0, 300), allow, seen, now()).lastInsertRowid));
+      return view(db.prepare('SELECT * FROM sign_in_asks WHERE id = ?').get(db.prepare('INSERT INTO sign_in_asks (task_id, agent, url, why, name, left_to_do, allow, shows, own, asked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(taskId, agent, u.href, w, String(name).slice(0, 60), String(left).slice(0, 300), allow, seen, own ? 1 : 0, now()).lastInsertRowid));
     })();
   }
   const get = (id) => view(db.prepare('SELECT * FROM sign_in_asks WHERE id = ?').get(Number(id)));

@@ -454,6 +454,19 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const staff = usersOf(a.agent).filter((p) => !gateOwner(person(db, p.id)));
     return staff.length ? { names: words(staff.map((p) => p.name)), shows } : null;
   };
+  // Who may sign the browser in for what was asked on a task. Anybody an owner lets approve sending on websites, as
+  // before. And somebody on the staff, for an ordinary website with a login of their own, where the browser is one their
+  // work uses anyway: they are let in to that site alone (guest, the gate holds them to it). Never where it shows money
+  // or the like, where a login is saved for it, or where somebody else has connected it.
+  const staffMaySign = (a, u) => {
+    if (!u || !a?.open || a.allow || !a.own || !teamsOn(db) || personBrowsers || !sites?.staffSignIn() || ownersFirst(a)) return false;
+    const t = getTaskById(db, a.taskId);
+    const p = person(db, u.id);
+    if (!t || !p || p.role === 'system' || !canSee(db, p, t) || !usersOf(a.agent).some((x) => x.id === p.id)) return false;
+    return !sites.on(a.agent).some((r) => (a.site === r.site || a.site.endsWith(`.${r.site}`)) && r.by_user !== p.id);
+  };
+  const mayStopAsk = (a, t, u) => gateOwner(u) || ownerIdOf(db, t) === u.id || (personOfKey(a.agent) != null ? personOfKey(a.agent) === u.id : maySign(a, u));
+  const maySign = (a, u) => (gate.mayKind(u, 'web') && (!ownersFirst(a) || gateOwner(u))) || staffMaySign(a, u);
   // Whether a task's work may use one of the look-up systems: the answer its guard would get.
   const worksOn = (svc, t) => {
     if (!teamsOn(db)) return true;
@@ -504,7 +517,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
       return { system: c.name, site: c.site, status: r.state === 'in' ? 'connected' : 'open', next: r.state === 'in' ? `You’re signed in. Open it in your browser now, make one small real look-up, and tell them it works with what you saw. Then carry on with what they wanted, setting up there yourself whatever it needs. ${peopleOf(k)} can have you use it.` : 'There was no sign-in form on that page, so you may be signed in already. Open it and look. If you are signed out, find the page that has the form and call this again with its address.' };
     }
     const saved = /1Password isn't connected|no login saved/.test(r.why || '') || ['off', 'none'].includes(r.state);
-    const a = signIns.ask({ taskId: task.id, agent: k, url: u.href, name, why: why || 'The assistant needs it for this task.', left: saved ? '' : r.why || '', shows });
+    const a = signIns.ask({ taskId: task.id, agent: k, url: u.href, name, why: why || 'The assistant needs it for this task.', left: saved ? '' : r.why || '', shows, own: !first && (saved || r.state === 'off') });
     signIns.asked?.(task, a);
     const offer = /1Password isn't connected/.test(r.why || '') && by != null && gateOwner(person(db, by));
     if (first) return { system: name, site: u.hostname, status: 'waiting for an owner', next: `The task shows a company owner one button, Open ${name}, and says that ${first.names} could then ask about ${first.shows}, because they share this browser. Send only a summary with task_update (no status, needs, context, options or action), say in a line that an owner decides, then end your turn.${svc && cards ? ' If they would rather keep it to owners, call this again with how lookups: that link can be kept to them.' : ''}` };
@@ -2417,10 +2430,11 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (update) kept.push({ ts: Date.now(), html: v.sortingHtml(update) });
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
     task.gated = gate.waiting(task.id);
+    const stops = (a) => !!viewer() && mayStopAsk(a, task, viewer());
     task.signIns = signIns.openOn(task.id).map((a) => {
-      if (!a.allow) return { ...a, first: ownersFirst(a), can: !viewer() || (gate.mayKind(viewer(), 'web') && (!ownersFirst(a) || gateOwner(viewer()))), others: viewer() ? othersOn(a.agent, viewer().id) : '', who: orWords(mayDrive().filter((p) => !ownersFirst(a) || gateOwner(p)).map((p) => p.label)) };
+      if (!a.allow) return { ...a, mayStop: stops(a), first: ownersFirst(a), can: !viewer() || maySign(a, viewer()), others: viewer() ? othersOn(a.agent, viewer().id) : '', who: orWords(maySignIn(a).map((p) => p.label)) };
       const place = placeOfWork(a.allow);
-      return { ...a, mine: !!viewer() && gateOwner(viewer()), place: place.name, people: words(place.people.map((p) => p.name)), open: words(sites.on(a.agent).map((x) => x.name)), owners: words(listPeople(db).filter(gateOwner).map((p) => p.label)) };
+      return { ...a, mayStop: stops(a), mine: !!viewer() && gateOwner(viewer()), place: place.name, people: words(place.people.map((p) => p.name)), open: words(sites.on(a.agent).map((x) => x.name)), owners: words(listPeople(db).filter(gateOwner).map((p) => p.label)) };
     });
     // One for somebody's own browser has its button for them alone, and needs no right to approve.
     task.signIns = task.signIns.map((a) => (personOfKey(a.agent) == null ? a : personOfKey(a.agent) === viewer()?.id ? { ...a, can: true } : { ...a, waitsFor: someone(personOfKey(a.agent)) }));
@@ -4399,18 +4413,19 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     if (!r.ok) throw new Error(r.why.replace('so no browser was opened', 'so nobody was asked'));
     return r.browser;
   };
-  const mayDrive = () => listPeople(db).filter((p) => p.role !== 'system' && gate.mayKind(p, 'web'));
+  const maySignIn = (a) => listPeople(db).filter((p) => p.role !== 'system' && maySign(a, p));
   signIns.asked = (task, a) => {
     const what = `Sign in to ${a.name}`;
     const worker = workerOf(db, task);
     const who = worker.type === 'agent' ? worker.name : names.assistant;
     const theirs = personOfKey(a.agent);
-    const may = theirs != null ? listPeople(db).filter((p) => p.id === theirs) : mayDrive().filter((p) => !ownersFirst(a) || gateOwner(p));
+    const may = theirs != null ? listPeople(db).filter((p) => p.id === theirs) : maySignIn(a);
     const can = may.map((p) => p.id);
     const mine = can.includes(task.owner_id ?? accountOwnerId(db));
     tasks.update(task.ref, { status: 'needs_you', needs: mine ? what : `${orWords(may.map((p) => p.label))} needs to sign in to ${a.name}`.slice(0, 290), context: '', system: true });
-    const told = notifier?.tell?.({ ...task, title: `Sign in for ${who}`, url: `/assistant-browser?ask=${a.id}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
-    told?.catch?.((e) => log.error(`sign-in alert: ${e.message}`));
+    // Whose task it is hears of it with the task. The others only when it needs one of them.
+    const told = !mine && notifier?.tell?.({ ...task, title: `Sign in for ${who}`, url: `/assistant-browser?ask=${a.id}` }, what, can.filter((id) => id !== (task.owner_id ?? accountOwnerId(db))));
+    if (told) told.catch?.((e) => log.error(`sign-in alert: ${e.message}`));
   };
   // What waits in a person's browser is asked for only in that person's work, and goes with their login.
   gate.refuses = (task, a, agent) => {
@@ -4427,6 +4442,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   // An agent's own browser, on a server that has one: its web gate holds what a page would send. One each, so
   // no agent sees another's pages or sign-ins, and each asks only for what its own is holding.
   const browsers = new Map();
+  // Signed in from settings, with no task asking: on the list too, or nobody would know it is open to this browser.
+  browsers.signed = (k, url, by) => sites.add(k, { url, by }).then((c) => c.fresh && siteLine(c, 'site connected', by), (e) => log.error(`connected site: ${e.message}`));
   for (const g of [].concat(browserGate || [])) {
     const agent = g.agent || 'main';
     const callFor = (to) => async (method, path, body, ms = 40_000) => {
@@ -4442,7 +4459,6 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
         const id = personOfKey(k);
         return id != null && person(db, id) ? { call: async (...a) => (await personBrowsers.ready(k, systems?.makeBrowser, systems?.dropBrowser), callFor(k)(...a)), name: () => null, person: id } : null;
       };
-      browsers.signed = (k, url, by) => sites.add(k, { url, by }).then((c) => c.fresh && siteLine(c, 'site connected', by), (e) => log.error(`connected site: ${e.message}`));
       browsers.sitesOf = (k) => sites.on(k).map((r) => r.name);
       browsers.companyOn = () => sites.on('main').map((r) => r.name);
       browsers.companyWho = companyWho;
@@ -4462,7 +4478,8 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   gatedRoutes(app, {
     browsers,
     signIns,
-    othersOn, ownersFirst,
+    othersOn, ownersFirst, staffMaySign,
+    staffSignIn: { on: () => sites.staffSignIn(), set: (yes) => sites.setStaffSignIn(yes), applies: () => teamsOn(db) && !personBrowsers },
     signsItself: (k) => sites.signsItself(k),
     signedIn: async (task, a, who, by) => {
       await sites.add(a.agent, { url: a.url, name: a.name, by }).then((c) => c.fresh && siteLine(c, 'site connected', by), (e) => log.error(`connected site: ${e.message}`));
@@ -5123,6 +5140,19 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
   };
   useCopyBox(v.copyBox);
   if (systems?.on) setupSystems(db);
+  // Not now: what was asked for goes, for anybody who could have signed in, an owner, or whose task it is.
+  app.post('/assistant-browser/not-now', express.urlencoded({ extended: false }), (req, res) => {
+    const a = signIns?.get(Number(req.body?.ask) || 0);
+    const t = a && getTaskById(db, a.taskId);
+    if (!t || !req.user || !canSee(db, req.user, t)) return refuse(req, res, 'Not found.', 404);
+    if (!sameSite(req) || !mayStopAsk(a, t, req.user)) return refuse(req, res, 'Forbidden.');
+    if (signIns.end(a.id, req.user.id)) {
+      freeTask(t.id);
+      Promise.resolve(tasks.note(t.ref, `${person(db, req.user.id).label} pressed Not now on signing in to ${a.name}, so nobody is asked any more. Don’t ask for it again unless they bring it up. If the work can go on without it, carry on.`, { source: 'Browser sign-in', act: true })).catch((e) => log.error(`sign-in note: ${e.message}`));
+      tasks.hub?.emit('any', { type: 'task', ref: t.ref });
+    }
+    res.redirect(303, `/t/${t.ref}`);
+  });
   // An owner's one press on the task: that workspace gets the assistant's browser, and the assistant goes on.
   app.post('/assistant-browser/allow', express.urlencoded({ extended: false }), (req, res) => {
     const a = signIns.get(Number(req.body?.ask) || 0);
