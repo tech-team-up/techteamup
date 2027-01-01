@@ -1,6 +1,7 @@
 // The teams screens (teams.js holds the rule): who can see a task, an owner opening a private one, the
 // team chosen in the Ask box, and Admin settings > Teams.
 import { markHidden } from './hidden.js';
+import { knowsOn } from './knows.js';
 import * as T from './teams.js';
 import { appClock, formatter } from './clock.js';
 import { listAgents, mainAgent, teamAgent } from './people.js';
@@ -64,13 +65,15 @@ export function askTeam(db, me) {
   const mine = T.startsIn(db, me.id);
   if (!mine.length) return '';
   const people = peopleOf(db);
+  // With Who gets what on nobody says who it is for. Private stays, to use or not, where somebody else could read it.
+  if (knowsOn(db)) return mine.some((t) => readers(db, t.brand_id, people).length > 1) ? `<div class="tm-to tm-auto" data-chosen><label class="tm-only"><input type="checkbox" name="private" value="1">${IC.lock}<b>Private</b><em class="tm-sw"></em></label></div>` : '';
   const one = mine.length === 1 ? mine[0] : null;
   const row = (t) => `<label class="tm-to-o"><input type="radio" name="team" value="${t.brand_id}"${one ? ' checked' : ''}${t.new_tasks === 'private' ? ' data-own' : ''}${readers(db, t.brand_id, people).length > 1 ? '' : ' data-alone'}>${tile(db, t.brand_id)}<span><b>${esc(t.name)}</b><small>${seenLine(db, t, people)}</small></span><i>${IC.tick}</i></label>`;
   return `<div class="tm-to"${one ? ' data-chosen' : ''}><button type="button" class="tm-tob" popovertarget="tm-to-pop"><span class="tm-to-l">${one ? `${tile(db, one.brand_id)}<b>${esc(one.name)}</b><small>${one.new_tasks === 'private' ? 'Only you' : seenLine(db, one, people)}</small>` : '<b>Who is this for?</b>'}</span>${IC.down}</button><label class="tm-only"${one && readers(db, one.brand_id, people).length < 2 ? ' hidden' : ''}><input type="checkbox" name="private" value="1"${one?.new_tasks === 'private' ? ' checked' : ''}>${IC.lock}<b>Private</b><em class="tm-sw"></em></label>
   <div class="tm-to-menu" id="tm-to-pop" popover role="group" aria-label="Who is this for"><h2 class="tm-to-h">Who is this for?</h2><div class="tm-to-list">${mine.map(row).join('')}</div></div></div>`;
 }
 // The Share page's choices of a team for a new ask: [{ id, name }].
-export const askTeams = (db, me) => (me && T.asksWho(db) ? T.startsIn(db, me.id).map((t) => ({ id: t.brand_id, name: t.name })) : []);
+export const askTeams = (db, me) => (me && T.asksWho(db) && !knowsOn(db) ? T.startsIn(db, me.id).map((t) => ({ id: t.brand_id, name: t.name })) : []);
 
 // --- First time: how the company is set up ----------------------------------------------------------
 const pic = (rows) => {

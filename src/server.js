@@ -3540,7 +3540,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     try {
       const b = req.body || {};
       if (b.kind === 'message' && !canSee(db, req.user, getTask(db, b.ref))) return res.status(404).json({ error: `No task ${b.ref}.` });
-      const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: (Array.isArray(b.files) ? b.files : []).filter((f) => typeof f?.id === 'string' && ownUploads(req, [f.id]).length), at: b.at, userId: req.user?.id ?? null, place: b.kind !== 'message' && req.user && asksWho(db) ? askPlace(db, req.user.id, teamAsked(b)) : null });
+      const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: (Array.isArray(b.files) ? b.files : []).filter((f) => typeof f?.id === 'string' && ownUploads(req, [f.id]).length), at: b.at, userId: req.user?.id ?? null, place: b.kind !== 'message' && req.user && asksWho(db) ? (knows?.on() && !b.team ? { team: null, own: teamAsked(b).own } : askPlace(db, req.user.id, teamAsked(b))) : null });
       const t = item.ref ? getTask(db, item.ref) : null;
       res.json({ item, ...(t ? { later: v.laterHtml(later.forTask(t.id, holder())) } : {}) });
     } catch (e) {
