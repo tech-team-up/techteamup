@@ -2627,6 +2627,7 @@ html.pal-open { overflow: hidden; }
 .pm-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .avatar-person { box-shadow: inset 0 0 0 2px var(--line-strong); }
 .t-person .bubble .who { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }
+.admin-locked { border: 0; margin: 0; padding: 0; min-width: 0; }
 .ppl-wrap { max-width: 760px; display: flex; flex-direction: column; gap: 16px; }
 .ppl-email { font-weight: 400; font-size: 14px; color: var(--muted); margin-left: 6px; }
 .ppl-line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
