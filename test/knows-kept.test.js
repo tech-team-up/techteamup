@@ -4,6 +4,7 @@ import { ensureTag } from '../src/db.js';
 import * as K from '../src/knows.js';
 import { startKnows } from '../src/knowsrun.js';
 import { createNotifier } from '../src/notify.js';
+import { setStrategy } from '../src/strategy.js';
 import { deleteOwnAccount, insertPerson, removePerson } from '../src/people.js';
 import * as T from '../src/teams.js';
 import { quiet, setup } from './helpers.js';
@@ -101,16 +102,19 @@ test('a kind everybody here has isn’t given to somebody from outside by way of
   const r = await page(); assert.ok(!r.whole); assert.doesNotMatch(r.text || '', /Early starts/);
 });
 
-test('what an agent saves for everybody’s work to read holds nothing that isn’t for all of them', async (t) => {
-  const c = await company(t); const bill = { text: c.SAY, kind: 'Supplier bills', details: ['amount'] }; let looks = 0;
-  const k = startKnows({ db: c.db, tasks: c.tasks, adapter: {}, complete: async (_s, u) => { looks++; const f = u.includes(c.SAY) ? [bill] : []; return JSON.stringify({ facts: f, holds: f, asks: [], clean: '' }); }, log: quiet });
-  const name = T.team(c.db, c.work).name; const no = /wasn’t saved/;
-  assert.match(await k.mayStand('rule_set', { brand: name, step: 'Bills > Pay', text: c.SAY }), no); assert.match(await k.mayStand('team_skill_save', { name: 'Bills', files: [{ path: 'a.md', text: `One\n${c.SAY}` }] }), no);
-  assert.equal(await k.mayStand('rule_set', { brand: name, text: 'Be polite', owner_words: c.SAY }), null, 'his own words are kept for owners'); assert.match(await k.mayStand('process_set', { brand: 'group', steps: [{ name: c.SAY }] }), no);
-  assert.equal(await k.mayStand('strategy_set', { brand: name, vision: c.SAY }), null, 'only owners read that'); assert.match(await k.mayStand('strategy_set', { brand: name, rules: c.SAY }), no);
-  looks = 0; assert.equal(await k.mayStand('rule_set', { brand: name, id: 1, remove: true, text: c.SAY }), null);
-  c.give(c.sam); c.give(c.bea); assert.equal(await k.mayStand('rule_set', { brand: name, text: c.SAY }), null, 'everybody there may have it');
-  c.db.prepare("DELETE FROM meta WHERE key = 'knows_on'").run(); looks = 0; assert.equal(await k.mayStand('rule_set', { brand: name, text: 'x' }), null); assert.equal(looks, 0, 'off: nothing is looked at');
+test('what an agent saves for everybody’s work to read holds only what is for everybody, whoever may have it today', async (t) => {
+  const c = await company(t); const bill = { text: c.SAY, kind: 'Supplier bills', details: ['amount'] }; let looks = 0; let holds;
+  const k = startKnows({ db: c.db, tasks: c.tasks, adapter: {}, complete: async (_s, u) => { looks++; const f = u.includes(c.SAY) ? [bill] : []; return JSON.stringify({ facts: f, holds: holds === undefined ? f : holds, asks: [], clean: '' }); }, log: quiet });
+  const name = T.team(c.db, c.work).name; const no = /wasn’t saved/; const rule = (text, x = {}) => k.mayStand('rule_set', { brand: name, step: 'Bills > Pay', text, ...x });
+  assert.match(await rule(c.SAY), no); assert.match(await k.mayStand('team_skill_save', { name: 'Bills', body: `One\n${c.SAY}` }), no); assert.match(await k.mayStand('process_set', { brand: 'group', steps: [{ name: c.SAY }] }), no);
+  assert.equal(await rule('Be polite', { owner_words: c.SAY }), null, 'his own words are kept for owners'); assert.equal(await k.mayStand('strategy_set', { brand: name, vision: c.SAY }), null, 'only owners read that');
+  // A line that stands in the owners' part of a strategy is no reason to let it into the part everybody's work reads.
+  setStrategy(c.db, { brand: name, vision: c.SAY }); assert.match(await k.mayStand('strategy_set', { brand: name, values: c.SAY }), no); assert.match(await k.mayStand('strategy_set', { brand: name, rules: c.SAY }), no);
+  assert.match(await k.mayStand('task_create', { brand: name, title: 'x', project: c.SAY }), no); assert.match(await k.mayStand('task_update', { ref: 'x', add_tags: [c.SAY] }), no);
+  looks = 0; assert.equal(await k.mayStand('task_create', { brand: name, title: c.SAY, tags: [name] }), null); assert.equal(await rule(c.SAY, { id: 1, remove: true }), null); assert.equal(looks, 0, 'no new name, or something going: nothing to look at');
+  holds = null; assert.match(await rule('Be polite'), no, 'no clear answer'); holds = undefined;
+  c.give(c.sam); c.give(c.bea); assert.match(await rule(c.SAY), no, 'all of them may have it today, and whoever joins may not'); c.db.prepare("UPDATE info_kinds SET open_all = 1 WHERE name = 'Supplier bills'").run(); assert.equal(await rule(c.SAY), null, 'for everybody');
+  c.db.prepare("DELETE FROM meta WHERE key = 'knows_on'").run(); looks = 0; assert.equal(await rule('x'), null); assert.equal(looks, 0, 'off: nothing is looked at');
 });
 
 test('what an owner says for some people reaches them, though the app made the task itself private', async (t) => {
