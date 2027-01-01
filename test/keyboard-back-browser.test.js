@@ -58,13 +58,16 @@ test('keyboard comes back after the spelling pop-up closes it; a close after typ
   await tab.goto(`http://127.0.0.1:${srv.address().port}/`);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const state = () => tab.evaluate(() => ({ focused: document.activeElement.id, start: document.getElementById('box').selectionStart, end: document.getElementById('box').selectionEnd, focuses: window.__focuses }));
-  const open = async () => { await tab.tap('#box'); await tab.evaluate(() => window.__kb(true)); };
+  // One tap at a time, as a person taps. Three within half a second are a triple tap to Chrome: it selects the
+  // whole message, the next typing replaces it, and the cursor has nowhere left to go.
+  const tap = async () => { await wait(700); await tab.tap('#box'); };
+  const open = async () => { await tap(); await tab.evaluate(() => window.__kb(true)); };
 
   // 1. The keyboard is up; a tap on a misspelt word (Chrome opens its pop-up); the next tap
   //    closes the pop-up and Chrome closes the keyboard with it, the box still focused.
   await open();
   await tab.evaluate(() => document.getElementById('box').setSelectionRange(10, 10));
-  await tab.tap('#box');
+  await tap();
   await tab.evaluate(() => document.getElementById('box').setSelectionRange(10, 10));
   let before = await state();
   await tab.evaluate(() => window.__kb(false));
@@ -81,17 +84,19 @@ test('keyboard comes back after the spelling pop-up closes it; a close after typ
 
   // 3. Typing after the tap, then closing the keyboard (Back, the down arrow): the owner's choice.
   await open();
-  await tab.tap('#box');
+  await tap();
   await tab.keyboard.type(' ok');
   before = await state();
   await tab.evaluate(() => window.__kb(false));
   assert.equal((await state()).focuses, before.focuses, 'a close after typing is left alone');
 
+  assert.match(await tab.evaluate(() => document.getElementById('box').value), /^We have recieve and more/, 'the message is still there');
+
   // 4. On an Android phone: the keyboard down, a tap on a word in the box
   //    brings it up and opens the pop-up, the next tap closes both. Given back, once.
   await tab.evaluate(() => window.__kb(false));
   await wait(50);
-  await tab.tap('#box');
+  await tap();
   await tab.evaluate(() => document.getElementById('box').setSelectionRange(5, 5));
   before = await state();
   await tab.evaluate(() => { window.__kb(true); window.__kb(false); });
