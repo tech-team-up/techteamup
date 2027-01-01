@@ -876,13 +876,18 @@ echo Y > /sys/module/zswap/parameters/enabled
 
 and the same as `w /sys/module/zswap/parameters/...` lines in `/etc/tmpfiles.d/zswap.conf` so they survive a restart. The shrinker stays off because it writes pool pages back to the disk from inside reclaim, on whichever thread is reclaiming; with the pool limit (`max_pool_percent`, 20% of memory) larger than the swap file, nothing needs writing back.
 
-zswap has one gap: a page it can't make smaller (a zip, a video, encrypted or random data, often in a test's folder on a tmpfs) is refused and written to the disk after all, by the same thread, with the same wait. On a shared host such pages were practically all that ever reached the swap disk, and the app froze for 1.3 to 1.7 s. `memory.zswap.writeback` (kernel 6.8 or later) set to 0 keeps those pages in memory instead. Setting it on a top-level cgroup covers everything inside. In three alternating rounds on a copy, a thread that only needed a little fresh memory waited up to 29 s with it at 1 and 0.11 s at most with it at 0. What it costs: memory that won't compress takes up RAM until its program lets go of it, so a program held to a memory limit is ended at the limit rather than growing on into the swap file. As root, after every start of the machine (a oneshot unit ordered `After=user.slice system.slice`):
+zswap has one gap: a page it can't make smaller (a zip, a photo, a video, random data, often in a test's folder on a tmpfs) is refused and goes on to the swap device, written by the same thread. If that is a disk, the wait is back: on a shared host such pages were practically all that reached the swap disk, and the app froze for 1.3 to 1.7 s. So make the swap device memory as well, with zram, which stores such a page once, as it is. As root, at every start of the machine, before anything uses much memory:
 
 ```
-for f in /sys/fs/cgroup/*/memory.zswap.writeback; do echo 0 > "$f"; done
+modprobe zram num_devices=0
+n=$(cat /sys/class/zram-control/hot_add)
+echo zstd > /sys/block/zram$n/comp_algorithm
+echo 32G > /sys/block/zram$n/disksize      # how much swap there is
+echo 4G > /sys/block/zram$n/mem_limit      # the most memory it may take for what won't compress
+mkswap /dev/zram$n && swapon -p 100 /dev/zram$n
 ```
 
-systemd 256 and later has its own setting for it: `MemoryZSwapWriteback=no` on `user.slice` and `system.slice`. To check, `pswpout` in `/proc/vmstat` counts only what really went to the disk, and should stand still.
+Then take the swap files and partitions out of use (`swapoff`, and `noauto` in `/etc/fstab`), one at a time and with memory to spare, because what they hold comes back into memory first. `/proc/swaps` should list only zram. Don't keep those pages out of swap with `memory.zswap.writeback=0` instead: the kernel then tries the same ones again every time it frees memory, and the app froze for up to 2.2 s on processor time. In three alternating rounds on a copy, a thread that needed a little fresh memory waited up to 0.5 s that way and 0.11 s at most with zram.
 
 Programs that ask for huge pages (2 MB of memory in one piece: browsers, builds, emulators, some language runtimes) can hold the app up too. To make one, the kernel moves other programs' pages out of the way, and while a page is on the move every thread that touches it waits. With the kernel's default (`madvise` in `/sys/kernel/mm/transparent_hugepage/defrag`) the asking program does the moving itself, in batches, on its own priority. On a busy host a low-priority one is put off the processor halfway and the app waits until it runs again: `MemoryMin=` doesn't stop pages being moved, and it doesn't count as a memory stall. Traced on a shared host, a test program held a batch for 2.25 s, 2.24 s of it off the processor, and a garbage collection in a stand-in for the app took 2.17 s; the app itself froze for 1.0 s in the same second. In under two days, programs there had done this 609,000 times, nine in ten without getting the page. `defer` leaves it to the kernel's own thread (`kcompactd`), whose batches took 20 ms at most under the same load. In four alternating rounds, collections over 100 ms went from 25 (longest 0.9 s) to 1 (0.18 s). Once per machine, as root:
 
