@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/server.js';
 import { addPerson, createAuth, setOwner } from '../src/auth.js';
-import { createAiAccounts, commandArgv } from '../src/aiaccounts.js';
+import { AI_PROVIDERS, createAiAccounts, commandArgv } from '../src/aiaccounts.js';
+import { aiAccountsPage } from '../src/views.js';
 import { quiet, setup } from './helpers.js';
 
 // AI accounts (src/aiaccounts.js): the agent's own Claude and ChatGPT accounts, connected through the
@@ -228,4 +229,48 @@ test('a sign-in nobody finished says it ran out of time', async () => {
   assert.equal(ai.get(s.id).state, 'failed');
   assert.equal(ai.get(s.id).why, 'The sign-in ran out of time. Start again.');
   assert.ok(lines.includes('AI accounts: Claude sign-in ran out of time'), lines.join(', '));
+});
+
+// What Hermes prints: how an account stands is on its own line, a model it can't use for now is on the next.
+const LISTING = `anthropic (5 credentials):
+  #1  one@example.com      oauth   id=aa1111 priority=0 hermes_pkce
+        cooling down for claude-example (6d 11h left)
+  #2  two@example.com      oauth   id=bb2222 priority=1 hermes_pkce ←
+  #3  a.much.longer.name@example.com oauth   id=cc3333 priority=2 hermes_pkce rate-limited rate_limit_error (429) (8h 23m left)
+  #4  four@example.com     oauth   id=dd4444 priority=3 hermes_pkce signed out invalid_grant (left rotation; sign in again)
+  #5  five@example.com     oauth   id=ee5555 priority=4 hermes_pkce rate-limited (429) (ready to retry)
+  Model cooldowns expire on their own.
+
+openai-codex (1 credentials):
+  #1  codex                oauth   id=ff6666 priority=0 device_code ←
+
+zai (1 credentials):
+  #1  ZAI_API_KEY          api_key id=ab7777 priority=0 env:ZAI_API_KEY ←
+`;
+
+test('the real command reads every provider at once, and says which accounts are resting or signed out', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ttu-hermes-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'hermes');
+  const calls = path.join(dir, 'calls');
+  fs.writeFileSync(path.join(dir, 'out'), LISTING);
+  fs.writeFileSync(bin, `#!/bin/sh\necho "$*" >> ${calls}\ncat ${dir}/out\n`, { mode: 0o755 });
+  const ask = (...args) => spawnSync('python3', [path.join(import.meta.dirname, '../scripts/hermes-ai-accounts.py'), ...args], { env: { ...process.env, HERMES_BIN: bin }, encoding: 'utf8', timeout: 60_000 });
+  const { accounts } = JSON.parse(ask('status').stdout);
+  const stands = (rows) => rows.map((a) => `${a.label}${a.resting ? ' resting' : ''}${a.signed_out ? ' signed out' : ''}`);
+  assert.deepEqual(stands(accounts.anthropic), ['one@example.com', 'two@example.com', 'a.much.longer.name@example.com resting', 'four@example.com signed out', 'five@example.com']);
+  assert.deepEqual(stands(accounts['openai-codex']), ['codex']);
+  assert.deepEqual(accounts['openai-api'], []);
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'auth list\n');
+  // Removing goes by the provider's own numbering, and never by another provider's id.
+  assert.equal(ask('remove', 'openai-codex', 'ff6666').status, 0);
+  assert.equal(fs.readFileSync(calls, 'utf8').trim().split('\n').at(-1), 'auth remove openai-codex 1');
+  assert.equal(ask('remove', 'openai-codex', 'aa1111').status, 4);
+});
+
+test('an account Hermes has signed out of is never shown as connected', () => {
+  const row = (x) => ({ id: 'aa1111', label: 'one@example.com', kind: 'sign_in', fromSettings: false, resting: false, signedOut: false, ...x });
+  const show = (rows) => aiAccountsPage({ configured: true, accounts: { anthropic: rows, 'openai-codex': [row()], 'openai-api': [] }, providers: AI_PROVIDERS }).split('<h2 class="sec-h">ChatGPT')[0];
+  assert.match(show([row({ signedOut: true })]), /<\/i>Signed out<[\s\S]*<b>Signed out<\/b> · one@example\.com[\s\S]*sign in again below/);
+  assert.match(show([row({ signedOut: true }), row({ id: 'bb2222', label: 'two@example.com' })]), /<\/i>Connected</);
 });

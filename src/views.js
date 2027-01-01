@@ -2953,7 +2953,7 @@ export function agentKeysPage({ configured, keys = [], open = [], agent = { key:
 
 // Admin settings > AI accounts (aiaccounts.js): the agent's own Claude and ChatGPT accounts, each
 // connected by signing in on the provider's own page or with an API key typed on a masked form.
-const aiPill = (rows) => (rows.length ? '<span class="pill h-ok"><i></i>Connected</span>' : '<span class="pill h-none"><i></i>Not connected</span>');
+const aiPill = (rows) => (rows.length && rows.every((a) => a.signedOut) ? '<span class="pill h-needs"><i></i>Signed out</span>' : rows.length ? '<span class="pill h-ok"><i></i>Connected</span>' : '<span class="pill h-none"><i></i>Not connected</span>');
 // What taking out the key memory runs on does, said before (`asks`) and after. Memory is one for every agent here.
 // where: whose page the button is on, in words, when it isn't this one.
 export function memoryAfter({ next }, { nameOf, agent, asks = false, where = agent === 'main' ? '' : ` on ${nameOf('main')}'s page` }) {
@@ -2964,11 +2964,11 @@ export function memoryAfter({ next }, { nameOf, agent, asks = false, where = age
 function aiRows(provider, rows, { memory = null, agent = 'main', nameOf } = {}) {
   if (!rows.length) return '';
   return `<ul class="key-list">${rows.map((a) => {
-    const what = a.kind === 'api_key' ? (a.fromSettings ? 'API key, from the server\'s settings' : 'API key') : 'Signed in';
+    const what = a.kind === 'api_key' ? (a.fromSettings ? 'API key, from the server\'s settings' : 'API key') : a.signedOut ? 'Signed out' : 'Signed in';
     const shown = a.kind === 'api_key' && /^(api key|api-key-\d+)$/i.test(a.label) ? '' : a.label;
     const m = provider === 'anthropic' && a.kind === 'api_key' ? memoryWithout(memory, agent, a.id) : null;
     const ask = `Disconnect this ${a.kind === 'api_key' ? 'API key' : 'account'}${m && !m.next ? ' and switch memory off' : ''}? ${names.assistant} stops using it at once.${m ? ` ${memoryAfter(m, { nameOf, agent, asks: true })}` : ''}`;
-    return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="${esc(ask)}"><span><b>${esc(what)}</b>${m ? ' · memory runs on this key' : ''}${shown ? ` · ${esc(shown)}` : ''}${a.resting ? '<span class="set-note"> · resting after hitting its limit</span>' : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}"><button class="btn link">Disconnect</button></form></li>`;
+    return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="${esc(ask)}"><span><b>${esc(what)}</b>${m ? ' · memory runs on this key' : ''}${shown ? ` · ${esc(shown)}` : ''}${a.resting ? '<span class="set-note"> · resting after hitting its limit</span>' : a.signedOut ? `<span class="set-note"> · ${a.kind === 'api_key' ? 'this key was refused. Add a new one' : 'sign in again below'}, then disconnect this one</span>` : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}"><button class="btn link">Disconnect</button></form></li>`;
   }).join('')}</ul>`;
 }
 function aiKeyForm(provider, p, rows = []) {
