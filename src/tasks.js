@@ -12,7 +12,7 @@ import { APP_AUTHOR, isSessionGone, isUnreachable } from './agents/shared.js';
 import { addTags, brandTag, cleanTagName, defaultBrand, findBrand, findTag, genericName, getMeta, getTask, getTaskById, nextRef, normaliseStatus, removeTags, resolveTags, setMeta, STATUS_LABELS, taskOptions, watchLine } from './db.js';
 import { isSnoozed, snoozeEnd, SNOOZABLE } from './snooze.js';
 import { wordsOnWay } from './voicesend.js';
-import { HOLD_KEEP, HOLD_OPTIONS, asksToPause, holdAsked, holdCheckAt, isPaused, parseUntil, pauseLabel, pauseNote, ukWhen } from './pause.js';
+import { HOLD_KEEP, HOLD_OPTIONS, asksToPause, holdAsked, holdCheckAt, isPaused, parseUntil, pauseLabel, pauseNote, stopOwed, ukWhen } from './pause.js';
 import { DATE_RULE, reasonIn, whatFixes } from './whydate.js';
 import { fileInto, fileTask, fileType, findProject, otherProject, projectOf, resolveProject, splitTagNames } from './projects.js';
 import { argsFromPreview, describeCall, groupKey } from '../public/describe.js';
@@ -97,6 +97,10 @@ const reviewEnding = ({ status, error }) => {
 // from under a minute to 1 min 53 s (Dec 2026), and a routine stop of the agent up to 562 s
 // (LONG_OUTAGE_MS), so past these 15 and a half minutes it won't come back by itself.
 export const FAULT_WAITS_MS = [0.5, 1, 2, 4, 8].map((m) => m * 60_000);
+// A stop-only turn that failed never told the agent to stop, so it goes again after each of these, the last
+// one over and over for as long as the stop is wanted. Short at first: the two that were lost on 1 Jan 2027
+// had failed on 42 turns starting at once, which was over in seconds.
+export const STOP_WAITS_MS = [15, 30, 60, 120, 300, 900].map((s) => s * 1000);
 const STALL_NEEDS = 'Nothing is running on this. Carry on, or close it?';
 const FAULT_NEEDS = / kept breaking for .+, so this has stopped\. Try again now, or close it\?$/;
 // The app's own cards whose "Close it" closes the task without a turn.
@@ -550,7 +554,7 @@ export async function helpersActiveAt({ db, adapter, taskId, sid }) {
   return unread && !newest ? undefined : newest;
 }
 
-export function createTaskService({ updating = () => false, db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null, faultWaits = FAULT_WAITS_MS, faultPollMs = 5000, estimateSweepOn = false, aiReady = null, aiReadyOf = null }) {
+export function createTaskService({ updating = () => false, db, adapter, telegram, notifier = null, baseUrl, log = console, pollMs = 5000, progressMs = 10_000, steerHoldMs = 20_000, steerCheckMs = 400, fillFirstMs = 300, fillEveryMs = 1500, fillTries = 20, quickMs = 2500, hungMs = HUNG_MS, hungQueuedMs = HUNG_QUEUED_MS, onRunEnd = () => {}, onRunEvent = () => {}, workersRunning = null, images = null, errors = null, slotsOn = false, usage = () => null, claudeBackoff = null, faultWaits = FAULT_WAITS_MS, faultPollMs = 5000, stopWaits = STOP_WAITS_MS, estimateSweepOn = false, aiReady = null, aiReadyOf = null }) {
   const estimates = createEstimates(db, { now });
   // How the agent's recent estimates ran, for its run rules (cached in estimates.js).
   const runRules = createRunRules(db);
@@ -687,7 +691,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
     try {
       while (claudeHeld() && !exempt(task.id)) {
         // A stop-only turn for a pause the owner has since lifted has nothing left to stop.
-        if (kind === 'pause' && !isPaused(getTaskById(db, task.id))) return;
+        if (kind === 'pause' && !stopOwed(getTaskById(db, task.id))) return;
         const left = claude.cooling() ? Math.max(1, claude.until() - now()) : 5000;
         await sleepFor(Math.min(left + 5, 5000), undefined, { signal });
       }
@@ -974,7 +978,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
           await sleepFor(1000, undefined, { signal });
         }
       }
-      if (kind === 'pause' && !isPaused(getTaskById(db, task.id))) {
+      if (kind === 'pause' && !stopOwed(getTaskById(db, task.id))) {
         db.prepare('UPDATE tasks SET turn_pending = NULL WHERE id = ?').run(task.id);
         return null;
       }
@@ -1099,6 +1103,9 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
     const startedAt = now();
     const busyBefore = !!activeRun(task.id);
     db.prepare('INSERT OR IGNORE INTO task_runs (run_id, task_id, kind, input, created_at) VALUES (?, ?, ?, ?, ?)').run(runId, task.id, kind, inputText, startedAt);
+    // The task is going again, so nothing on it is to be stopped any more (a turn already on its way when the
+    // stop was asked for is no such thing: it is cut below).
+    if (kind !== 'pause' && !cutOnStart.has(task.id) && !isPaused(getTaskById(db, task.id))) oweStop(task.id, null);
     if (ranStrong) db.prepare('UPDATE task_runs SET strong = 1 WHERE run_id = ?').run(runId);
     db.prepare('UPDATE tasks SET strong_go = 0 WHERE id = ? AND strong_go = 1').run(task.id);
     // The owner picking up a Working task that had gone quiet starts a new stretch to estimate.
@@ -1174,8 +1181,9 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
       onRunEnd(taskId);
       // A run the assistant could not finish is an error worth fixing (the app carries on regardless).
       const deliberate = stopped.delete(runId);
-      // A limited stop-only turn's reply is Hermes' "not processed", not the note of what was going on.
-      if (kind === 'pause' && !limited) pauseReported(taskId).catch((e) => log.error(`pause report ${runId}: ${e.message}`));
+      // Only a stop-only turn that ran says what was going on; a failed one's last message is its error.
+      if (kind === 'pause' && !limited) stopEnded(taskId, status, error);
+      if (kind === 'pause' && status === 'completed') pauseReported(taskId).catch((e) => log.error(`pause report ${runId}: ${e.message}`));
       // A rate limit is Claude being busy, handled here (the turn goes again), not a fault to fix.
       if (limited) log.log?.(`run ${runId} (${kind}) hit a Claude rate limit; it goes again when Claude is free`);
       let errorId = null;
@@ -1790,11 +1798,13 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
       }
     }
     // The pause's stop-only turn did not run: it goes again, so the pause still stops the helpers.
-    if (limited && kind === 'pause' && isPaused(task)) {
+    if (limited && kind === 'pause' && stopOwed(task)) {
       try {
         await startRun(task, 'pause', runInputOf(runId) || pauseText(task, pauseNote(task)));
       } catch (e) {
-        if (!stopping.signal.aborted && !e.paused) log.error(`pause stop-only turn for ${task.ref}: ${e.message}`);
+        if (stopping.signal.aborted || e.paused) return;
+        log.error(`pause stop-only turn for ${task.ref}: ${e.message}`);
+        stopFailed(taskId, e.message);
       }
       return;
     }
@@ -3485,7 +3495,6 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       run: run ? run.kind : prev.run || null,
       workers: [...(prev.workers || []), ...workers.filter((w) => !(prev.workers || []).some((p) => p.n === w.n))],
       checks: prev.checks || [],
-      stopped_at: null,
       ...(via === HOLD_VIA ? { hold: holdSince } : {}),
     };
     if (via !== HOLD_VIA) delete info.hold;
@@ -3497,6 +3506,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     dropWaitingTurn(task.id, 'paused');
     info.since = prev.since || at;
     setNote(task.id, info);
+    oweStop(task.id, info.active ? { since: at } : null);
     emit(task.id, { type: 'task' });
     const job = new Promise((r) => setTimeout(r, PAUSE_ANSWER_MS).unref?.()).then(() => stopAll(task.id, { run, checks })).catch((e) => log.error(`pause ${task.ref}: ${e.message}`));
     pausing.set(task.id, job);
@@ -3515,13 +3525,14 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   async function stopAll(taskId, { run, checks }) {
     let cut = true;
     if (run) {
-      const stop = { still: () => isPaused(getTaskById(db, taskId)), then: () => stopAll(taskId, { run: null, checks: [] }) };
+      const stop = { still: () => stopWanted(getTaskById(db, taskId)), then: () => stopAll(taskId, { run: null, checks: [] }) };
       cut = await cutShort(run.run_id, 'the task was paused', stop);
     }
     const t0 = getTaskById(db, taskId);
-    if (!isPaused(t0)) return;
+    if (!stopWanted(t0)) return;
     const info = pauseNote(t0);
-    for (const c of checks) {
+    // A job attached to a task that is now Done may be a routine with a life of its own: it is left on.
+    for (const c of isPaused(t0) ? checks : []) {
       if (info.checks.includes(c.source_id)) continue;
       try {
         await adapter.pauseJob?.(c.source_id);
@@ -3531,37 +3542,87 @@ If the answer/question is unchanged, preserve it and any open multi-question set
         log.error(`pause check ${c.source_id}: ${e.message}`);
       }
     }
-    setNote(taskId, info);
+    if (isPaused(t0)) setNote(taskId, info);
     if (!cut) return; // the rest follows once its agent has taken the stop
     // The interrupted turn ends within seconds; the stop-only run goes after it in the session.
     const end = now() + PAUSE_RUN_WAIT_MS;
     while ((activeRun(taskId) || starting.has(taskId)) && now() < end) await new Promise((r) => setTimeout(r, Math.min(250, pollMs)));
     const t = getTaskById(db, taskId);
-    if (!isPaused(t) || !t.session_id) return;
-    const fresh = pauseNote(t);
-    if (fresh.active || liveWorkers(taskId).length) {
-      await serial(taskId, async () => {
-        const again = getTaskById(db, taskId);
-        if (!isPaused(again) || activeRun(taskId)) return;
-        await startRun(again, 'pause', pauseText(again, pauseNote(again)));
-      });
-    }
-    const after = getTaskById(db, taskId);
-    if (isPaused(after)) setNote(taskId, { ...pauseNote(after), stopped_at: now() });
+    if (isPaused(t) && !stopOwed(t) && liveWorkers(taskId).length) oweStop(taskId, { since: now() });
+    await sendStop(taskId);
     emit(taskId, { type: 'task' });
   }
 
+  // --- The stop a task's work is owed ---
+  // Written down on the task (tasks.stopping) from the moment it is asked for until the agent has taken it: a
+  // stop-only turn that completed. Whatever loses that turn on the way (it failed, it was refused, a restart
+  // came between), the stop is still there to be sent again, here and after a restart.
+  const oweStop = (taskId, stop) => db.prepare('UPDATE tasks SET stopping = ? WHERE id = ? AND stopping IS NOT ?').run(stop && JSON.stringify(stop), taskId, stop && JSON.stringify(stop));
+  const stopWanted = (t) => isPaused(t) || !!stopOwed(t);
+
+  async function sendStop(taskId) {
+    await serial(taskId, async () => {
+      const t = getTaskById(db, taskId);
+      const owed = stopOwed(t);
+      if (!owed || owed.next_at > now() || stopping.signal.aborted) return;
+      // It never had a conversation, so nothing was started; or it was opened again by another way in.
+      if (!t.session_id || !(isPaused(t) || t.status === 'done' || t.deleted_at)) return void oweStop(taskId, null);
+      // Something is going: looked at again on the minute. Words waiting on a Done task reopen it instead.
+      if (activeRun(taskId) || starting.has(taskId) || (!isPaused(t) && queuedFor(taskId).length)) return;
+      try {
+        await startRun(t, 'pause', pauseText(t, pauseNote(t)));
+      } catch (e) {
+        if (stopping.signal.aborted) return;
+        log.error(`pause stop-only turn for ${t.ref}: ${e.message}`);
+        stopFailed(taskId, e.message);
+      }
+    });
+  }
+
+  function stopFailed(taskId, why) {
+    const t = getTaskById(db, taskId);
+    const owed = stopOwed(t);
+    if (!owed) return;
+    const tries = (owed.tries || 0) + 1;
+    const wait = stopWaits[Math.min(tries, stopWaits.length) - 1];
+    oweStop(taskId, { since: owed.since, tries, next_at: now() + wait, why: String(why || '').replace(/\s+/g, ' ').slice(0, 300) });
+    log.log?.(`${t.ref}: the stop didn't get through (${tries} in a row); it goes again by ${ukClock(now() + wait)}`);
+    setTimeout(() => sendStop(taskId).catch((e) => log.error(`stop ${t.ref}: ${e.message}`)), wait + 20).unref?.();
+    emit(taskId, { type: 'task' });
+  }
+
+  function stopEnded(taskId, status, error) {
+    if (status !== 'completed') {
+      // Resumed while it was still going: the turn that carries on is told the stop never landed.
+      const later = carryOnAfter.get(taskId);
+      if (later) later.info.unstopped = true;
+      return stopFailed(taskId, error || `the run was ${status}`);
+    }
+    oweStop(taskId, null);
+    // A task its person has just marked as done isn't news to them because its work has now stopped.
+    db.prepare("UPDATE tasks SET seen_at = ? WHERE id = ? AND status = 'done'").run(now() + 1, taskId);
+    emit(taskId, { type: 'task' });
+  }
+
+  // Every stop still owed whose time has come: on the minute, and at start-up (a timer dies with the app).
+  async function sweepStops() {
+    const due = db.prepare('SELECT id FROM tasks WHERE stopping IS NOT NULL').all().filter(({ id }) => !pausing.has(id) && !waitingTurns.has(id));
+    await Promise.all(due.map(({ id }) => sendStop(id).catch((e) => log.error(`stop ${id}: ${e.message}`))));
+    return due.length;
+  }
+
   function pauseText(task, info) {
-    const until = task.paused_until ? ` until ${ukWhen(task.paused_until)} ${appClock.label}` : ' until they resume it';
+    const over = task.status === 'done' && !isPaused(task) ? 'Marked as done' : task.deleted_at ? 'Deleted' : '';
+    const until = over ? '' : task.paused_until ? ` until ${ukWhen(task.paused_until)} ${appClock.label}` : ' until they resume it';
     const ws = liveWorkers(task.id);
     const list = ws.length ? ws.map((w) => `- ${task.ref}/${w.n} "${w.title}" (${w.kind === 'process' ? `background process, PID ${w.source_id} on the agent's host: kill it` : `${w.kind}, id ${w.source_id}`})`).join('\n') : '- none listed';
-    return `[TechTeamUp] Paused by ${info.via === 'TechTeamUp' ? 'TechTeamUp' : names.owner}${until}.${info.note ? (info.via === 'TechTeamUp' ? ` ${info.note}.` : ` Their words: "${info.note}".`) : ''} STOP ALL WORK ON THIS TASK NOW. This run is only for stopping; do not carry on with the task, start anything new, send anything, or change its status.
+    return `[TechTeamUp] ${over || 'Paused'} by ${info.via === 'TechTeamUp' ? 'TechTeamUp' : names.owner}${until}.${info.note && !over ? (info.via === 'TechTeamUp' ? ` ${info.note}.` : ` Their words: "${info.note}".`) : ''} STOP ALL WORK ON THIS TASK NOW. This run is only for stopping; do not carry on with the task, start anything new, send anything, or change its status.
 1. delegate_task action="list", then action="stop" for every live helper this session started.
 2. Background processes you started for this task (process_manage list): kill each one still running.
-3. Every other worker still running for it (below): stop it. Claude Code or Codex on another host: find its process there (ps, by its session id or the command you launched) and kill it; a background process (a hermes -z run or any other): kill the PID listed with it; another session: kill its process the same way. Its scheduled checks are already paused by the app.
+3. Every other worker still running for it (below): stop it. Claude Code or Codex on another host: find its process there (ps, by its session id or the command you launched) and kill it; a background process (a hermes -z run or any other): kill the PID listed with it; another session: kill its process the same way. ${over ? 'Leave its scheduled checks as they are.' : 'Its scheduled checks are already paused by the app.'}
 Workers still running:
 ${list}
-Then reply with two or three plain lines for ${names.owner}: what was in progress when it was paused, what you stopped, and anything that could not be stopped. No task_update call. When it carries on you will get a message to pick up from there.`;
+Then reply with two or three plain lines for ${names.owner}: what was in progress${over ? '' : ' when it was paused'}, what you stopped, and anything that could not be stopped. No task_update call.${over ? '' : ' When it carries on you will get a message to pick up from there.'}`;
   }
 
   // The stop-only run ended: its reply is the note of what was in progress, shown on the task.
@@ -3580,7 +3641,9 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
   // back on, then the work carries on where it stopped: the first run if it had not started, the
   // owner's waiting messages, or a turn telling the session it is back on.
   async function unpause(task, { via = 'owner', run = true } = {}) {
-    const paused = pauseNote(task);
+    const going = activeRun(task.id)?.kind === 'pause'; // its stop is being taken now: stopEnded says how that went
+    const paused = { ...pauseNote(task), unstopped: !going && !!stopOwed(task) };
+    oweStop(task.id, null);
     // resumed_at: helpers' results and workers ending while it was held never wake it afterwards
     // (workers.js pending); what was going on is in the pause note and the carry-on turn.
     const at = now();
@@ -3664,8 +3727,27 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     // check that did not come back on (missed while paused, or refused) is something to act on too.
     if (!(info.active || info.checksAlert) || !t.session_id || !['working', 'waiting'].includes(t.status)) return;
     const why = via === 'delay' ? `The delay ${names.owner} set has ended` : via === HOLD_VIA ? `${names.owner}'s Hold all work has ended (${info.holdEnd || 'switched off'})` : `${names.owner} resumed this task`;
-    const was = [info.step ? `When it was paused you were: ${String(info.step).replace(/[.\s]+$/, '')}.` : '', info.report ? `Your note at the pause: ${info.report}` : '', (info.workers || []).length ? `Workers that were running and were stopped: ${info.workers.map((w) => `"${w.title}"`).join(', ')}.` : '', info.checksLine || ''].filter(Boolean).join('\n');
+    const was = [info.step ? `When it was paused you were: ${String(info.step).replace(/[.\s]+$/, '')}.` : '', info.report ? `Your note at the pause: ${info.report}` : '', info.unstopped ? 'The message to stop never got through to you, so helpers and background processes you had started may have carried on all along: see what each has done before starting anything again.' : '', await pausedWorkers(t, info.workers), info.checksLine || ''].filter(Boolean).join('\n');
     await startRun(t, 'resume', `[TechTeamUp] Resumed: ${why}, so carry on with it from where it stopped.\n${was}\n${workHold(db) ? 'All other work is still on hold: restart only the work of this task that is still needed.' : 'Restart anything that was stopped and is still needed.'} Then set the right status with task_update as usual.`);
+  }
+
+  // The workers that were going when the task was paused, each by what it is now: one is only said to have
+  // ended when it has.
+  async function pausedWorkers(task, list = []) {
+    if (!list.length) return '';
+    await workerGoing(task.id); // reads them again
+    const row = db.prepare('SELECT status, ended_at, note FROM workers WHERE task_id = ? AND n = ?');
+    const [going, ended] = [[], []];
+    for (const w of list) {
+      const is = row.get(task.id, w.n);
+      if (!is) continue;
+      if (is.status === 'running') going.push(`"${w.title}" (${task.ref}/${w.n})`);
+      else ended.push(`"${w.title}"${is.ended_at ? ` at ${ukWhen(is.ended_at)}` : ''}`);
+    }
+    return [
+      ended.length ? `Workers that were running when it was paused and have ended: ${ended.join(', ')}.` : '',
+      going.length ? `STILL RUNNING, the pause did not stop ${going.length === 1 ? 'it' : 'them'}: ${going.join(', ')}. Don't start ${going.length === 1 ? 'it' : 'them'} a second time.` : '',
+    ].filter(Boolean).join('\n');
   }
 
   async function resumeTask(ref, { via = 'owner' } = {}) {
@@ -4406,7 +4488,7 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
         return h ? { wait_kept: { on: h.waiting_on, since: h.waiting_since ? new Date(h.waiting_since).toISOString() : null, give_up_at: h.give_up_at ? new Date(h.give_up_at).toISOString() : null, done_except: h.done_except || '', note: 'Working while its own worker runs; once it has ended and only this step is left, status "waiting" alone puts it back.' } } : {};
       })(),
       ...(isSnoozed(t) ? { snoozed_until: new Date(t.snoozed_until).toISOString() } : {}),
-      ...(isPaused(t) ? { paused: { since: new Date(t.paused_at).toISOString(), until: t.paused_until ? new Date(t.paused_until).toISOString() : null, label: pauseLabel(t), ...(pauseNote(t).fixed_by ? { fixed_by: pauseNote(t).fixed_by } : {}), ...(pauseNote(t).report ? { report: pauseNote(t).report } : {}) } } : {}),
+      ...(isPaused(t) ? { paused: { since: new Date(t.paused_at).toISOString(), until: t.paused_until ? new Date(t.paused_until).toISOString() : null, label: pauseLabel(t), ...(pauseNote(t).fixed_by ? { fixed_by: pauseNote(t).fixed_by } : {}), ...(pauseNote(t).report ? { report: pauseNote(t).report } : {}), ...(stopOwed(t) ? { stopping: stopOwed(t).tries ? `not stopped yet: the stop didn't get through (${stopOwed(t).why}); it goes again at ${new Date(stopOwed(t).next_at).toISOString()}` : 'the stop is on its way' } : {}) } } : {}),
       last_review: lastReview(db, t.id),
       priority: taskPriority(t),
       ...(strongModel() ? { strong: onStrongModel(db, t), ...(t.strong_miss ? { last_turn_ran_on: t.strong_miss } : {}) } : {}),
@@ -4483,13 +4565,15 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     if (task.status === 'done') return () => {};
     if (wordsFirst(task, 'Mark as done')) return null;
     const stop = !isPaused(task) && (task.status === 'working' || activeRun(task.id) || liveWorkers(task.id).length || liveChecks(task.id).length);
+    const working = !!activeRun(task.id) || starting.has(task.id) || liveWorkers(task.id).length > 0;
     if (stop) pause(ref, { note: 'Marked as done' });
+    // Nothing going that is known of: no turn is spent looking on a task that is over.
+    if (stop && !working) oweStop(task.id, null);
     const back = standing(task.id);
     close(getTask(db, ref));
-    const tidy = () => db.prepare("UPDATE tasks SET paused_at = NULL, paused_until = NULL, paused_note = NULL, hold_check_at = NULL, hold_asked_at = NULL WHERE id = ? AND status = 'done' AND deleted_at IS NULL").run(task.id);
-    const job = pausing.get(task.id);
-    if (job) job.finally(tidy);
-    else tidy();
+    // The stop goes on by itself (tasks.stopping), so the pause comes off now: opened again a moment later, the
+    // task isn't found paused.
+    db.prepare("UPDATE tasks SET paused_at = NULL, paused_until = NULL, paused_note = NULL, hold_check_at = NULL, hold_asked_at = NULL WHERE id = ? AND status = 'done' AND deleted_at IS NULL").run(task.id);
     const undo = notMovedOn(task.id, back);
     return async () => {
       undo();
@@ -4699,12 +4783,19 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
         } catch {
           // unreadable: dropped below
         }
-        // A pause's stop-only turn goes again only while the task is still paused.
-        if (was?.kind === 'pause' && isPaused(fresh) && !activeRun(t.id)) {
+        // One written down before the app kept what it owes (tasks.stopping) is owed too.
+        if (was?.kind === 'pause' && isPaused(fresh) && !stopOwed(fresh)) {
+          oweStop(t.id, { since: fresh.paused_at });
+          fresh.stopping = getTaskById(db, t.id).stopping;
+        }
+        // A pause's stop-only turn goes again only while the stop is still wanted.
+        if (was?.kind === 'pause' && stopOwed(fresh) && !activeRun(t.id)) {
           try {
             await startRun(fresh, 'pause', was.input, { idempotencyKey: was.key, sent: sentOf(fresh) });
           } catch (e) {
-            if (!stopping.signal.aborted && !e.paused) log.error(`pause stop-only turn for ${t.ref}: ${e.message}`);
+            if (stopping.signal.aborted || e.paused) return;
+            log.error(`pause stop-only turn for ${t.ref}: ${e.message}`);
+            stopFailed(t.id, e.message);
           }
           return;
         }
@@ -5030,5 +5121,5 @@ Then reply with two or three plain lines for ${names.owner}: what was in progres
     return out.ref;
   }
 
-  return { updating, updateLine, startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold, holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, setStrong, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, wordsComing, wordsLost, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, faultLine, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
+  return { updating, updateLine, startRepeat, askFiles, askFilesBy: (f) => (askFilesOf = f), repeatsBy: (r) => (repeats = r), heldYesBy: (h) => (heldYes = h), startsWork, tellOwner: (task, line) => tell(task, line, [ownerIdOf(db, task)]), aiReady, aiReadyOf, aiMissing, onMain, aiConnected, aiRetry, aiAdminCard, fileAsk, holdAsk, askHeld, askTask, landAsk, dropAsk, keepAsk, estimates, estimateSweep, onHold, holdState, holdOn, holdOff, wakeHold, holding, letRoutineThrough, startAttached, slots, claude, carryOnCutRuns, setPriority, setStrong, rename, touched, finish, remove, restore, purge, moveInLine, runNow, priorityLabel: (t) => PRIORITY_LABELS[taskPriority(t)], pause, resumeTask, wakePaused, wakeHolds, sweepStops, note, flushNotes, keptNotes, requestReviews, create, settled, update, giveUp, approve, stopGrant, snooze, wakeSnoozed, message, wordsComing, wordsLost, linkAskMessage, questionMove, voiceTyped, voiceSweep, voiceFollow, queuedFor, editQueued, cancelQueued, sendQueuedNow, serial, publicTask, assign, personStatus, activeRun, resume, resumeForWorkers, liveEvents, currentStep, faultLine, markSeen, changed, routinesChanged, broadcast, projectAlert, ensureChat, ensureAgentChat, ensureRoutineChat, ensureProcessChat, ensureWorkspaceChat, hub, stop, startRun, review, feedback };
 }

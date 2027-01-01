@@ -223,6 +223,7 @@ export function appNudge(content) {
   if (/^Results from background helpers you started on \S+ came back/.test(s)) return `Helpers' results came back, so asked ${names.assistant} to pick them up`;
   const ended = s.match(/^(A worker|Workers) on \S+ ended(?: and nothing else is running for it)?: /);
   if (ended) return `${ended[1] === 'A worker' ? 'A worker' : 'Workers'} finished, so asked ${names.assistant} to pick up the result`;
+  if (/^(?:Marked as done|Deleted) by /.test(s)) return `Asked ${names.assistant} to stop everything going on for it`;
   if (/^Paused by /.test(s)) return `Paused: asked ${names.assistant} to stop everything going on for it`;
   const resumed = s.match(/^Resumed: (The delay .* has ended|.* resumed this task)/);
   if (resumed) return /^The delay/.test(resumed[1]) ? `The delay ended, so asked ${names.assistant} to carry on` : `Resumed, so asked ${names.assistant} to carry on`;
