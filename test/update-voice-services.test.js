@@ -162,13 +162,17 @@ function firstReader(t) {
   m.put(path.join(m.bin, 'npm'), '#!/bin/sh\nmkdir node_modules\n', 0o755);
   m.put(path.join(m.bin, 'systemctl'), `#!/bin/sh
 echo "$*" >> '${at('log')}'
+U='${at('.config/systemd/user/techteamup-whatsapp.service')}'
 case "$*" in
   *"is-active"*) exit 1 ;;
-  *"show -p WorkingDirectory"*) u=; for a in "$@"; do u="$a"; done; sed -n 's/^WorkingDirectory=//p' '${at('.config/systemd/user')}'/"$u" 2>/dev/null ;;
+  *"show -p WorkingDirectory --value techteamup-whatsapp"*) sed -n 's/^WorkingDirectory=//p' "$U" 2>/dev/null ;;
+  *"show -p FragmentPath"*) [ ! -f "$U" ] || echo "$U" ;;
+  *"show -p EnvironmentFiles"*) [ ! -f "$U" ] || echo "$(sed -n 's/^EnvironmentFile=//p' "$U") (ignore_errors=no)" ;;
   *"disable --now techteamup-whatsapp"*) [ -z "$CUT" ] || exit 1 ;;
 esac
 exit 0
 `, 0o755);
+  m.put(path.join(m.bin, 'curl'), `#!/bin/sh\n[ -z "$DEAD" ] && grep -q "Bearer $(sed -n 's/^WHATSAPP_READER_KEY=//p' '${at('.config/mine/whatsapp.env')}')"\n`, 0o755);
   const oldKey = 'a'.repeat(64);
   const f = {
     unit: at('.config/systemd/user/techteamup-whatsapp.service'),
@@ -180,12 +184,12 @@ exit 0
     app: at('.config/mine/app.env'),
     data: at('.local/share/mine-whatsapp'),
   };
-  m.put(f.unit, `[Service]\nWorkingDirectory=${dir}\n`);
+  m.put(f.unit, `[Service]\nWorkingDirectory=${dir}\nEnvironmentFile=${f.oldEnv}\n`);
   m.put(f.oldEnv, `WHATSAPP_READER_KEY=${oldKey}\nWHATSAPP_READER_PORT=3155\n`);
   m.put(f.oldApp, `\nWHATSAPP_READER_URL=http://127.0.0.1:3155\nWHATSAPP_READER_KEY=${oldKey}\n`);
   m.put(path.join(f.oldData, 'person-1/words'), 'kept');
   m.put(f.app, `PORT=3200\nWHATSAPP_READER_URL=http://127.0.0.1:3155\nWHATSAPP_READER_KEY=${oldKey}\n`);
-  const env = { PATH: `${m.bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: m.dir, TTU_NAME: 'mine' };
+  const env = { PATH: `${m.bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: m.dir, TTU_NAME: 'mine', WAIT: '0' };
   const go = (more) => spawnSync('bash', [path.join(dir, 'setup.sh'), '--service'], { env: { ...env, ...more }, encoding: 'utf8' });
   const keyIn = (file) => (m.read(file).match(/^WHATSAPP_READER_KEY=.*$/gm) || []).map((l) => l.split('=')[1]).join();
   const moved = () => {
@@ -205,13 +209,15 @@ test('a reader the first release set up for an install under another name moves 
   const r = firstReader(t);
   assert.notEqual(r.go({ CUT: '1' }).status, 0);
   assert.equal(r.m.read(path.join(r.f.oldData, 'person-1/words')), 'kept', 'one that could not be stopped is left alone');
+  assert.equal(r.go({ DEAD: '1' }).status, 1, 'the new one does not answer');
+  assert.ok(fs.existsSync(r.f.unit) && fs.existsSync(r.f.oldEnv), 'so the next run can still finish it');
   for (let i = 0; i < 2; i += 1) {
     const out = r.go();
     assert.equal(out.status, 0, out.stderr);
     r.moved();
   }
   const log = r.m.read(path.join(r.m.dir, 'log'));
-  assert.ok(log.lastIndexOf('disable --now techteamup-whatsapp') < log.indexOf('restart mine-whatsapp'), 'the old one stops first');
+  assert.ok(log.indexOf('disable --now techteamup-whatsapp') < log.indexOf('restart mine-whatsapp'), 'the old one stops first');
 });
 
 test('the move is right when the key was never copied, when a second reader was started, and when it was cut short', linux, (t) => {
@@ -225,30 +231,62 @@ test('the move is right when the key was never copied, when a second reader was 
   second.m.put(path.join(second.f.data, 'empty'), '');
   assert.equal(second.go().status, 0);
   second.moved();
-  assert.equal(fs.readdirSync(path.dirname(second.f.data)).filter((n) => n.startsWith('mine-whatsapp.unused-')).length, 1);
+  assert.equal(fs.readdirSync(path.dirname(second.f.data)).filter((n) => n.startsWith('mine-whatsapp.before-')).length, 1);
 
   const cut = firstReader(t);
   fs.renameSync(cut.f.oldData, cut.f.data);
   assert.equal(cut.go().status, 0);
   cut.moved();
+
+  // Cut short at each step that changes something, then run again.
+  for (let n = 1; ; n += 1) {
+    const c = firstReader(t);
+    c.m.put(c.f.app, 'PORT=3200\n');
+    const real = c.m.read(path.join(c.dir, 'setup.sh'));
+    const lines = real.split('\n');
+    const steps = lines.map((l, i) => [l, i]).filter(([l, i]) => i > lines.findIndex((x) => x.startsWith('if [ -n "$old" ]')) && /^ *(mv|rm|systemctl|sed -e|printf|spent|.*>> ?"\$conf)|; mv "\$mine"/.test(l));
+    if (n > steps.length) { assert.ok(n > 9, 'steps were found'); break; }
+    const at = steps[n - 1][1];
+    c.m.put(path.join(c.dir, 'setup.sh'), [...lines.slice(0, at), 'kill -9 $$', ...lines.slice(at)].join('\n'));
+    c.go();
+    c.m.put(path.join(c.dir, 'setup.sh'), real);
+    assert.equal(c.go().status, 0, steps[n - 1][0]);
+    c.moved();
+  }
+
+  const url = firstReader(t);
+  url.m.put(url.f.app, `PORT=3200\nWHATSAPP_READER_URL=http://127.0.0.1:3147\nWHATSAPP_READER_KEY=${url.oldKey}\n`);
+  assert.equal(url.go().status, 0);
+  url.moved();
+
+  const chosen = firstReader(t);
+  const there = path.join(chosen.m.dir, 'chosen');
+  fs.renameSync(chosen.f.oldData, there);
+  chosen.m.put(chosen.f.oldEnv, `${chosen.m.read(chosen.f.oldEnv)}WHATSAPP_READER_DIR=${there}\n`);
+  assert.equal(chosen.go().status, 0);
+  assert.equal(chosen.m.read(path.join(there, 'person-1/words')), 'kept');
+  assert.match(chosen.m.read(chosen.f.env), new RegExp(`^WHATSAPP_READER_DIR=${there}$`, 'm'));
 });
 
 test("the move never takes another install's reader, or one that is already working", linux, (t) => {
   const other = firstReader(t);
-  other.m.put(other.f.unit, `[Service]\nWorkingDirectory=${other.m.dir}\n`);
+  other.m.put(other.f.unit, `[Service]\nWorkingDirectory=${other.m.dir}\nEnvironmentFile=${other.f.oldEnv}\n`);
   assert.equal(other.go().status, 0);
   assert.equal(other.m.read(path.join(other.f.oldData, 'person-1/words')), 'kept');
   assert.equal(other.keyIn(other.f.oldEnv), other.oldKey);
   assert.ok(fs.existsSync(other.f.unit));
 
-  const shared = firstReader(t);
-  shared.m.put(shared.f.oldApp, `PORT=3140\nWHATSAPP_READER_KEY=${shared.oldKey}\n`);
-  const said = shared.go();
-  assert.equal(said.status, 1);
-  assert.match(said.stdout, /^Nothing was changed\./m);
-  assert.equal(shared.m.read(path.join(shared.f.oldData, 'person-1/words')), 'kept');
-  assert.equal(fs.existsSync(shared.f.newUnit), false);
-  assert.doesNotMatch(shared.m.read(path.join(shared.m.dir, 'log')), /disable/);
+  // The key is in another install's settings too, whatever that install is called.
+  for (const name of ['techteamup', 'yours']) {
+    const shared = firstReader(t);
+    shared.m.put(path.join(shared.m.dir, `.config/${name}/app.env`), `PORT=3140\nWHATSAPP_READER_KEY=${shared.oldKey}\n`);
+    const said = shared.go();
+    assert.equal(said.status, 1);
+    assert.match(said.stdout, /^Nothing was moved\./m);
+    assert.equal(shared.m.read(path.join(shared.f.oldData, 'person-1/words')), 'kept');
+    assert.equal(fs.existsSync(shared.f.newUnit), false);
+    assert.doesNotMatch(shared.m.read(path.join(shared.m.dir, 'log')), /disable/);
+  }
 
   const own = firstReader(t);
   const key = 'c'.repeat(64);

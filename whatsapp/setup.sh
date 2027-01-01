@@ -22,50 +22,44 @@ mkdir -p "$conf" "$units"
 get() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -1 || true; }
 
 # The first release knew no other name, so an install made with --name got its reader as techteamup-whatsapp.
-# One that runs from this folder is this install's own, and becomes $name-whatsapp with its key, links and
-# messages. Its unit file goes last, so a move cut short is finished by the next run.
-was="$base/techteamup"
-old=""
+# One that runs from this folder becomes $name-whatsapp, with its key, links and messages. What the old one ran
+# on is removed last, once the new one answers, so a move cut short is finished by the next run.
+of() { systemctl --user show -p "$1" --value techteamup-whatsapp.service 2>/dev/null || true; }
+old="" spent=()
 if [ "$name" != techteamup ]; then
-  for f in "$HOME/.config/systemd/user/techteamup-whatsapp.service" "$units/techteamup-whatsapp.service"; do
-    dir="$(sed -n 's/^WorkingDirectory=//p' "$f" 2>/dev/null | tail -1 || true)"
-    if [ -n "$dir" ] && [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then old="$f"; break; fi
-  done
+  dir="$(of WorkingDirectory)"
+  [ -z "$dir" ] || [ "$(cd "$dir" 2>/dev/null && pwd -P)" != "$(pwd -P)" ] || old="$(of FragmentPath)"
 fi
 if [ -n "$old" ]; then
-  if grep -qsvE '^[[:space:]]*(#|$)|^WHATSAPP_READER_(URL|KEY)=' "$was/app.env"; then
-    echo "Nothing was changed. The WhatsApp reader here is called techteamup-whatsapp, and another TechTeamUp has its settings in $was, so this can't tell whose WhatsApp links it holds."
-    echo "To start this install's own reader, where people link WhatsApp again: move $old out of the way, run systemctl --user daemon-reload, then TTU_NAME=$name WHATSAPP_READER_PORT=3148 whatsapp/setup.sh --service"
-    exit 1
-  fi
+  was="$(of EnvironmentFiles | head -1)"; was="${was% (*}"
+  key="$(get WHATSAPP_READER_KEY "$was")"
+  # Its first setup gave the key to the install called techteamup, real or not, and others could copy it.
+  for f in "$base"/*/app.env; do
+    [ "$f" != "$conf/app.env" ] && [ -n "$key" ] && grep -qsxF "WHATSAPP_READER_KEY=$key" "$f" || continue
+    if grep -qvE '^[[:space:]]*(#|$)|^WHATSAPP_READER_(URL|KEY)=' "$f"; then
+      echo "Nothing was moved. The WhatsApp reader here is called techteamup-whatsapp, and another TechTeamUp uses it too ($f), so this can't tell whose WhatsApp links it holds. Ask for help at https://github.com/tech-team-up/techteamup/issues"
+      exit 1
+    fi
+    spent+=("$f") # only the reader's own lines: a later install of that name would take it for its own
+  done
   systemctl --user disable --now techteamup-whatsapp.service
   ! systemctl --user is-active --quiet "$unit" || systemctl --user stop "$unit"
-  mine="$HOME/.local/share/$name-whatsapp"
-  from="$(get WHATSAPP_READER_DIR "$was/whatsapp.env")"
-  from="${from:-$HOME/.local/share/techteamup-whatsapp}"
-  key="$(get WHATSAPP_READER_KEY "$conf/whatsapp.env")"
-  if [ -n "$key" ] && [ "$key" = "$(get WHATSAPP_READER_KEY "$conf/app.env")" ] && [ "$key" != "$(get WHATSAPP_READER_KEY "$was/whatsapp.env")" ]; then
-    # The app already works with one of its own, so that one stays.
-    [ ! -d "$from" ] || echo "The reader that ran as techteamup-whatsapp is switched off. What it kept is in $from and $was/whatsapp.env: delete both if nobody needs them."
+  mine="$HOME/.local/share/$name-whatsapp" first="$HOME/.local/share/techteamup-whatsapp"
+  from="$(get WHATSAPP_READER_DIR "$was")"; from="${from:-$first}"
+  own="$(get WHATSAPP_READER_KEY "$conf/whatsapp.env")"
+  if [ -n "$own" ] && [ "$own" != "$key" ] && [ "$own" = "$(get WHATSAPP_READER_KEY "$conf/app.env")" ]; then
+    echo "TechTeamUp already uses a reader called $name-whatsapp, so the older one is switched off. What it kept is in $from and $was: delete both if nobody needs them."
   else
-    if [ -d "$from" ] && [ "$from" != "$mine" ]; then
-      # A second reader started under the new name took the folder, but the app never had its key.
-      if [ -e "$mine" ]; then aside="$mine.unused-$(date +%s)"; mv "$mine" "$aside"; echo "A second reader had started and was never used. Its folder is now $aside, and can be deleted."; fi
+    if [ "$from" != "$first" ]; then mine="$from" # a folder somebody chose stays where it is
+    elif [ -d "$from" ]; then
+      if [ -e "$mine" ]; then aside="$mine.before-$(date +%s)"; mv "$mine" "$aside"; echo "A second reader had been started. What it kept is now in $aside: delete it if nobody needs it."; fi
       mv "$from" "$mine"
     fi
-    if [ -f "$was/whatsapp.env" ]; then
-      { grep -v '^WHATSAPP_READER_DIR=' "$was/whatsapp.env" || true; echo "WHATSAPP_READER_DIR=$mine"; } > "$conf/whatsapp.env.new"
+    if [ -n "$key" ]; then
+      { grep -v '^WHATSAPP_READER_DIR=' "$was"; echo "WHATSAPP_READER_DIR=$mine"; } > "$conf/whatsapp.env.new"
       mv "$conf/whatsapp.env.new" "$conf/whatsapp.env"
-      rm "$was/whatsapp.env"
+      spent+=("$was")
     fi
-    if [ "$(get WHATSAPP_READER_KEY "$conf/app.env")" != "$(get WHATSAPP_READER_KEY "$conf/whatsapp.env")" ]; then
-      { grep -vE '^WHATSAPP_READER_(URL|KEY)=' "$conf/app.env" || true; } > "$conf/app.env.new"
-      mv "$conf/app.env.new" "$conf/app.env"
-    fi
-    # Only the reader's own lines are in it, and a later install called techteamup would take it for its own.
-    rm -f "$was/app.env"
-    rmdir "$was" 2>/dev/null || true
-    echo "The WhatsApp reader was called techteamup-whatsapp. It is now $name-whatsapp, with everything it had."
   fi
 fi
 if [ -z "$(get WHATSAPP_READER_KEY "$conf/whatsapp.env")" ]; then
@@ -77,10 +71,25 @@ fi
 key="$(get WHATSAPP_READER_KEY "$conf/whatsapp.env")"
 port="$(get WHATSAPP_READER_PORT "$conf/whatsapp.env")"
 touch "$conf/app.env"
+if [ -n "$old" ] && { [ "$(get WHATSAPP_READER_KEY "$conf/app.env")" != "$key" ] || [ "$(get WHATSAPP_READER_URL "$conf/app.env")" != "http://127.0.0.1:${port:-3147}" ]; }; then
+  { grep -vE '^WHATSAPP_READER_(URL|KEY)=' "$conf/app.env" || true; } > "$conf/app.env.new"
+  mv "$conf/app.env.new" "$conf/app.env"
+fi
 grep -q '^WHATSAPP_READER_KEY=' "$conf/app.env" || printf '\nWHATSAPP_READER_URL=http://127.0.0.1:%s\nWHATSAPP_READER_KEY=%s\n' "${port:-3147}" "$key" >> "$conf/app.env"
 sed -e "s|%h/projects/techteamup/whatsapp|$PWD|" -e "s|%h/.config/techteamup/|$conf/|" -e "s|/usr/bin/node|$(command -v node)|" ../deploy/techteamup-whatsapp.service > "$units/$unit"
-[ -z "$old" ] || rm -f "$old"
 systemctl --user daemon-reload
 systemctl --user enable "$unit"
 systemctl --user restart "$unit"
+if [ -n "$old" ]; then
+  ok=""
+  for _ in $(seq 1 60); do
+    if printf 'header = "Authorization: Bearer %s"\n' "$key" | curl -fsS -m 2 -o /dev/null -K - "http://127.0.0.1:${port:-3147}/person-1" 2>/dev/null; then ok=1; break; fi
+    sleep "${WAIT:-1}"
+  done
+  [ -n "$ok" ] || { echo "$unit doesn't answer yet (journalctl --user -u $unit). Run this again to finish the move."; exit 1; }
+  rm -f "$old" ${spent[@]+"${spent[@]}"}
+  [ "${#spent[@]}" = 0 ] || rmdir "$(dirname "$was")" 2>/dev/null || true
+  systemctl --user daemon-reload
+  echo "The WhatsApp reader was called techteamup-whatsapp. It is now $unit."
+fi
 echo "The WhatsApp reader is running. Restart TechTeamUp, then open My settings > WhatsApp."
