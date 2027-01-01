@@ -64,7 +64,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // done (SIGUSR2, a message, or by ending): ended by the signal, the last commits would not be on disk.
 for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => {});
 let stopping = false;
-let stop = () => process.exit(0); // nothing begun yet
+// The end, once everything is on disk. Not process.exit: that waits for Node's own threads, and one compiling a
+// piece of this file can itself be waiting for this thread to collect garbage. Then the process never ends and
+// keeps its lock, so the next one waits for it and nothing new reaches the disk. The kernel frees all there is.
+const leave = () => process.kill(process.pid, 'SIGKILL');
+let stop = leave; // nothing begun yet
 process.on('SIGUSR2', () => stop());
 process.on('disconnect', () => stop());
 
@@ -82,7 +86,7 @@ if (durable) {
     }
     if (!told) send({ type: 'state', ready: false, why: 'the copier of the app before this one is still finishing' });
     await sleep(100);
-    if (!process.connected) process.exit(0); // the app went before this was listening
+    if (!process.connected) leave(); // the app went before this was listening
   }
   process.on('exit', () => only.open); // kept: collected, it would close and let the lock go
 }
@@ -636,11 +640,11 @@ stop = async () => {
     await tick();
     for (const fd of [walFd, shmFd]) if (fd !== null) fs.closeSync(fd);
     db.close();
-    process.exit(0);
+    leave();
   }
   // Again when a commit was being written just as its index was read.
   for (let i = 0; i < 20 && gen && !(await tick()); i++) await sleep(20);
-  process.exit(0);
+  leave();
 };
 
 process.on('message', async (m) => {
