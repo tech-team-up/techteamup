@@ -162,8 +162,11 @@ class Session:
         return -1
 
 
-def added(out, provider):
-    return re.search(rf"^Added {re.escape(provider)} (OAuth )?credential #\d+: \"(.*)\"", out, re.M)
+def label_of(out, provider):
+    """The name Hermes gave the account, for the page. Whether it was saved is Hermes' exit code, never these words: with
+    echo off they follow the prompt on its own line, and a search from the start of a line once called a saved one failed."""
+    m = re.search(rf"Added {re.escape(provider)} (?:OAuth )?credential #\d+: \"(.*)\"", out)
+    return m.group(1)[:80] if m else ""
 
 
 def connect(provider):
@@ -188,9 +191,8 @@ def connect(provider):
             fail("Hermes didn't start the ChatGPT sign-in.")
         say(event="link", url=OPENAI_LINK.search(s.out).group(0), code=DEVICE_CODE.search(s.out.split("Enter this code", 1)[-1]).group(1), needs_code=False)
         code = s.finish(SIGN_IN_WAIT)
-    m = added(s.out, provider)
-    if code == 0 and m:
-        say(event="done", label=m.group(2)[:80], same_account="same OpenAI account" in s.out)
+    if code == 0:
+        say(event="done", label=label_of(s.out, provider), same_account="same OpenAI account" in s.out)
         return
     if "state mismatch" in s.out.lower() or "did not return credentials" in s.out:
         fail("Claude didn't accept that code. Start again and paste the code from the page that sign-in opened.")
@@ -213,7 +215,7 @@ def key(provider):
     s.type(value)
     value = None
     code = s.finish(60)
-    if code == 0 and added(s.out, provider):
+    if code == 0:
         say(event="done")
         return
     fail("Hermes didn't save the key.")

@@ -902,6 +902,18 @@ test('the switch on the 1Password page works, and only whoever may sign in gets 
   x.set.setApprover(x.owner, 'set-up', x.priya, 'web', null);
   assert.match(await card(), /<button[^>]*>Open Trello</);
 });
+test('checking a website it is signed in to is an answer: open it and look', async (t) => {
+  const x = await withGate(t);
+  x.signs(IN);
+  await x.mcp('connection_request', { ref: x.task.ref, system: 'Trello', url: 'https://trello.com/login' });
+  for (const name of ['Trello', 'trello.com', 'https://www.trello.com/b/1']) {
+    const { check } = await x.mcp('connections', { check: name });
+    assert.deepEqual([check?.system, check?.status, check?.tested], ['Trello', 'connected', false], name);
+    assert.match(check.said, /[Oo]pen it in your browser/);
+    assert.equal(check.open_at, 'https://trello.com/login');
+  }
+  assert.equal((await x.mcp('connections', { check: 'xero' })).check.status, 'not switched on here');
+});
 test('a website stays on the list until the browser has really signed out', async (t) => {
   const x = await withGate(t);
   x.signs(IN);
