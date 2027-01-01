@@ -159,8 +159,25 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     if (uids.length === 1 || (uids.length && uids.every((u) => isOwner(db, u)))) return null;
     if (!uids.length) return [];
     const got = await sorts.sort(text, { by: from, outside: true });
-    const ok = (f) => { const kind = K.kindNamed(db, f.kind); return !!kind && K.mayHave(db, uids, { kind, details: [].concat(f.details || []), aboutId: null, subjectOk: false }); };
-    return got.facts.filter((f) => f && String(f.text || '').trim() && !(f.health && !sorts.healthOn()) && ok(f)).map((f) => f.text);
+    return got.facts.filter((f) => f && String(f.text || '').trim() && !(f.health && !sorts.healthOn()) && mayAllHave(uids, f)).map((f) => f.text);
+  }
+  const mayAllHave = (uids, f) => { const kind = K.kindNamed(db, f.kind); return !!kind && K.mayHave(db, uids, { kind, details: [].concat(f.details || []), aboutId: null, subjectOk: false }); };
+  // A page, for work somebody other than an owner reads. null, as it is, only when it was read to its end and two looks
+  // at it, one for every kind on it and one for each fact, both find nothing anybody reading may not have. Otherwise the
+  // facts all of them may have. A kind nobody has met yet on a company site is put to the owner, as with other systems.
+  async function pageFor(uids, text, company) {
+    if (!uids.length) return [];
+    const [holds, got] = await Promise.all([sorts.holds(text), sorts.sort(text, { by: 'A page the agent opened', outside: true })]);
+    const ok = async (f) => !!f && typeof f === 'object' && !(f.health && !sorts.healthOn()) && (mayAllHave(uids, f) || await sorts.openToAll(f));
+    const may = [];
+    for (const f of got.facts) if (await ok(f) && String(f.text || '').trim()) may.push(f.text);
+    let all = !!holds && text.length <= 60_000 && got.facts.length < 80 && may.length === got.facts.length;
+    for (const h of holds || []) {
+      if (await ok(h)) continue;
+      all = false;
+      if (company && h && !h.health && String(h.kind || '').trim() && !K.kindNamed(db, h.kind)) { K.addKind(db, { name: String(h.kind).slice(0, 80), about: String(h.kind_about || ''), details: [].concat(h.details || []).map(String) }); news(1000); }
+    }
+    return all ? null : may;
   }
   const readersOf = (scope, at) => (at == null ? [scope.userId] : typeof at === 'object' ? (at.own ? [scope.userId] : K.readersIn(db, at.team)) : K.readersOfTask(db, at));
 
@@ -181,11 +198,11 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     try { await adapter.deleteSession(old); return all; } catch (e) { log.error?.(`removing a chat: ${e.message}`); return false; }
   }
 
-  // The agent's own browser, whenever it was connected.
-  const sites = () => { if (!K.kindNamed(db, K.SITES) && db.prepare("SELECT 1 FROM agent_connections WHERE name IN ('web-browser', 'web-held')").get()) K.addKind(db, { name: K.SITES, about: 'Anything on a website the agent’s own browser is signed in to, whoever signed it in' }); };
 
   const first = () => db.prepare('SELECT owner_user_id AS id FROM accounts WHERE id = 1').get()?.id ?? null;
   const api = {
+    // Whose browser a page came from: a person's id, 0 for the company's, null when that can't be told.
+    pageOf: () => null,
     ...K, sorts, steer, spent, filing, on, news,
     // Sorted before it is attached. Until then, and when it can't be read, it opens for owners and whoever sent it.
     async readFile(id, { taskId = null, teamId = null, apart = false, own = false, by = null } = {}) {
@@ -223,18 +240,21 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     begin(t, text) { early.set(t.id, { text, got: steer.forTurn({ taskId: t.id, title: t.title, asked: text, later: true }).catch(() => null) }); },
 
     // A connected system's answer, for the conversation that asked. { whole: true } or { text }.
-    // A page (page: true) is whole only because of who reads the work, which all: true says, so its picture may pass too.
+    // A page (page: true) is gone through for what it holds, whichever site it is on, for one reader as for several. Only
+    // owners, and somebody alone with their own browser, have it as it is: all: true says so, and its picture may pass.
     async cut(agent, session, { tool, text, args = {}, page = false }) {
       if (!on()) return { ok: true, whole: true };
-      const whole = page ? { ok: true, whole: true, all: true } : { ok: true, whole: true };
+      const whole = { ok: true, whole: true };
+      const whose = page ? api.pageOf(session) : null; // asked once for every page, so it knows which are still on their way
       const w = workOf(db, agent, session);
       if (!w) return { ok: false };
       const place = w.at != null && typeof w.at === 'object' ? w.at : null;
       const uids = w.at == null ? [w.uid] : place ? (place.own ? [w.uid] : K.readersIn(db, place.team)) : K.readersOfTask(db, w.at);
       if (page) {
-        if (K.mayAll(db, uids, K.SITES)) return whole;
-        const got = await allMay(uids, text, 'A page the agent opened');
-        return got ? { ok: true, text: JSON.stringify({ page: got, note: `${ONLY} Nothing can be pressed or typed on this page here, as other people read this work. If the job needs that, offer to do it in a private task.` }) } : whole;
+        if (uids.length && (uids.every((u) => isOwner(db, u)) || (uids.length === 1 && uids[0] === whose))) return { ...whole, all: true };
+        const got = await pageFor(uids, text, whose === 0);
+        // With nothing to keep back it can be used like any other page. Otherwise they get what they may have from it.
+        return got ? { ok: true, text: JSON.stringify({ page: got, note: `${ONLY} Nothing can be pressed or typed on this page here, because part of it isn’t for everyone reading this work. Opening the exact page for the record they need may avoid that. If it doesn’t, say that step is one for an owner.` }) } : whole;
       }
       let r = await layouts.trim({ tool, text, uids, args });
       // Work only its lead has written on follows what it turns out to hold: people who may not have that stop seeing
@@ -339,7 +359,6 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       db.prepare("INSERT INTO meta (key, value) VALUES ('knows_on', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(want ? '1' : '0');
       if (want) db.prepare('INSERT OR IGNORE INTO info_uncut (session_id) SELECT session_id FROM tasks WHERE session_id IS NOT NULL').run();
       if (want) db.prepare("INSERT INTO meta (key, value) VALUES ('knows_since', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(Date.now()));
-      if (want) sites();
       K.note(db, by, null, `switched Who gets what ${want ? 'on' : 'off'}`);
       if (want) await api.meet(by);
     },
@@ -524,7 +543,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
   }
   // However a system came to be connected or shared, it is met within a minute or two.
   const lead = () => db.prepare("SELECT owner_user_id AS id FROM accounts WHERE id = 1").get()?.id;
-  if (tasks?.create) setInterval(() => { if (on()) sites(); return api.meet(lead()).catch((e) => log.error?.(`who gets what, meeting systems: ${e.message}`)); }, 90_000).unref();
+  if (tasks?.create) setInterval(() => api.meet(lead()).catch((e) => log.error?.(`who gets what, meeting systems: ${e.message}`)), 90_000).unref();
   return api;
 }
 

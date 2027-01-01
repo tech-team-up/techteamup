@@ -58,11 +58,18 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
     if (!looked.has(norm(name))) looked.set(norm(name), ask(`You decide whether a kind of information may be open to every person who works at a company, the newest and most junior included, for good and without anybody checking each record. Say no if any ordinary record of this kind could hold money the company owes, is owed, earns or has; prices paid or profit; anybody's pay, conduct, health or private life; a plan not told to all staff; or something a customer or supplier would not expect junior staff to read. Say yes only for how the work is done and what everybody needs to do it. When unsure, no.\nAnswer ONLY with JSON: {"open":true|false}`, `Kind: ${name}\nWhat it holds: ${f.kind_about || ''}\nDetails: ${[].concat(f.details || []).join(', ')}\nFor example: ${f.text}`).then((d) => d.open === true, () => false));
     return looked.get(norm(name));
   }
+  // Every kind of information anywhere in a text, as with a file. null when that couldn't be told.
+  async function holds(text) {
+    const d = await ask(FILE_PROMPT, `Today: ${today()}\nPeople here: ${people(db).map((p) => p.name).join(', ')}\nThis is a web page somebody here opened\n\nKinds so far:\n${kindList(db)}\n\nWhat it says, between the lines:\n-----\n${String(text).slice(0, 60_000)}\n-----`);
+    return Array.isArray(d.holds) ? d.holds : null;
+  }
   const keepable = (f) => f && String(f.text || '').trim() && String(f.kind || '').trim() && (!f.health || health());
   const asFact = (f, extra) => ({ text: f.text, kind: f.kind, kindAbout: f.kind_about, details: f.details, openAll: f.open === true, aboutId: personNamed(db, f.about), subjectOk: f.subject_ok !== false, ...extra });
 
   return {
     sort,
+    holds,
+    openToAll,
     // Somebody's words on a piece of work, before anyone or the assistant gets them.
     // readers: who reads the work. Returns { words: what goes to the work, kept: how much was held back, health, more }.
     // more: kinds they asked about that they may have and somebody else reading may not.

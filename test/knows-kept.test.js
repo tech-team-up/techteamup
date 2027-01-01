@@ -52,8 +52,20 @@ test('somebody can find and remove what they wrote whatever its kind, and leavin
     assert.equal(c.db.prepare("SELECT count(*) n FROM info_facts WHERE said_by = 'Sam' OR own_id = ?").get(c.sam).n, 0);
   }
 });
-test('the signed-in browser opens for owners whenever it was connected', async (t) => {
-  const c = await company(t); assert.equal(K.kindNamed(c.db, K.SITES), null); assert.equal(K.mayAll(c.db, [c.alex], K.SITES), true); assert.equal(K.mayAll(c.db, [c.alex, c.sam], K.SITES), false); assert.equal(K.mayAll(c.db, [], K.SITES), false);
+test('a page passes as it is only when two looks, to its end, find nothing anybody reading may not have', async (t) => {
+  const c = await company(t); const agent = c.db.prepare('SELECT * FROM agents ORDER BY id LIMIT 1').get(); K.addKind(c.db, { name: 'Stock', details: ['quantity'] });
+  for (const u of [c.sam, c.bea]) { K.suggest(c.db, u, [{ kind: 'Stock', level: 'all' }]); K.confirm(c.db, c.alex, u, K.stamp(K.rowsOf(c.db, u, 'suggested'))); }
+  const s = c.task('A-3', c.work, c.sam, 500); T.setPrivate(c.db, s, true, c.sam); c.task('A-4', c.work, c.sam, 500); c.task('A-5', c.work, c.alex, 500); T.setPrivate(c.db, c.db.prepare("SELECT id FROM tasks WHERE ref = 'A-5'").get().id, true, c.alex);
+  const stock = { text: '40 pans', kind: 'Stock', details: ['quantity'] }; const bill = { text: 'Corvane are owed 900', kind: 'Supplier bills', details: ['amount'] }; let says; const look = (facts, holds) => { says = { facts, holds, asks: [], clean: '' }; };
+  const k = startKnows({ db: c.db, tasks: c.tasks, adapter: {}, complete: async () => JSON.stringify(says), log: quiet }); k.pageOf = () => 0; const page = (w, text = 'page') => k.cut(agent, `s-${w}`, { tool: 'browser', text, page: true });
+  for (const w of ['A-3', 'A-4']) {
+    look([stock], [stock]); assert.deepEqual(await page(w), { ok: true, whole: true }, 'stock only: as it is, and never its picture');
+    look([stock, bill], [stock, bill]); const r = await page(w); assert.match(r.text, /40 pans/); assert.doesNotMatch(r.text, /Corvane|900/); assert.equal(r.all, undefined);
+    look([stock], [stock, bill]); assert.ok(!(await page(w)).whole, 'only the look at kinds saw it'); look([stock, bill], [stock]); assert.ok(!(await page(w)).whole, 'only the look at facts saw it');
+    look([stock], undefined); assert.ok(!(await page(w)).whole, 'no clear answer'); look([stock], [stock]); assert.ok(!(await page(w, 'x'.repeat(60_001))).whole, 'too long to read to its end');
+    look([], [{ kind: 'Refunds', kind_about: 'Money given back', details: ['amount'] }]); assert.ok(!(await page(w)).whole);
+  }
+  assert.ok(K.kindNamed(c.db, 'Refunds'), 'the owner is asked who gets it'); look([bill], [bill]); assert.deepEqual(await page('A-5'), { ok: true, whole: true, all: true }, 'an owner alone');
 });
 
 test('a file from a connected account passes only where everybody reading is an owner', async (t) => {

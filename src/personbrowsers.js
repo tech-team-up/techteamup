@@ -4,7 +4,7 @@
 // only on a pass signed here (template: lib/browser/webgate.py), so nothing the assistant writes can choose.
 import crypto from 'node:crypto';
 import { getMeta, getTaskById, setMeta } from './db.js';
-import { knowsOn, mayAll, SITES } from './knows.js';
+import { knowsOn } from './knows.js';
 import { canSee, person } from './people.js';
 import { personOfWork } from './runscope.js';
 import { readers, teamsOn } from './teams.js';
@@ -74,6 +74,7 @@ export function companyPeople(db) {
 }
 export const setCompanyPeople = (db, ids) => setMeta(db, PEOPLE, JSON.stringify(ids == null ? null : [...new Set(ids.map(Number))]));
 
+const COMES = 10 * 60_000; // longer than any step is waited for
 const NOT_KNOWN = 'TechTeamUp can’t tell whose work this is, so no browser was opened. Nothing was done.';
 // Without workspaces nobody's work is kept from anybody, so there is no telling people apart.
 const NO_TEAMS = 'Each person having their own browser needs workspace access switched on, in Admin settings, Workspaces. No browser was opened. Nothing was done.';
@@ -108,6 +109,7 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
   setMeta(db, USED, '1');
   const made = new Map(); // browser -> it being made, or made: asked for once
   const at = new Map(); // conversation -> the browser its last page was opened in
+  const coming = new Map(); // conversation -> [{ browser, at }] steps whose page hasn't been gone through yet
   const picked = new Map(); // conversation and person -> { host: browser }
   const turnOf = (sessionId, who) => `${who} ${sessionId}`;
   const no = (why) => ({ ok: false, why });
@@ -121,8 +123,9 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
   const canUseCompany = (sessionId, work, who) => {
     const at = work.taskId ?? work.place;
     const all = at == null ? [who] : readers(db, who, at);
-    // With Who gets what on, what those sites hold is a kind of information too, and everyone reading has to have it.
-    return mayCompany(who) && mayCompanyHere(sessionId) && all.every(mayCompany) && (!knowsOn(db) || mayAll(db, [...new Set([who, ...all])], SITES));
+    // With Who gets what on, what comes off those sites is cut to what everyone reading may have (knowsrun.js cut), so it
+    // goes by who asked. Without it, everyone reading needs those logins.
+    return mayCompany(who) && mayCompanyHere(sessionId) && (knowsOn(db) || all.every(mayCompany));
   };
   const siteIn = (k, host) => sitesOf(db, k).find((s) => within(host, s)) || host;
   // The connected accounts for a site that this work may use.
@@ -187,6 +190,16 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
       made.delete(k);
     },
     waitingToGo: () => going(db),
+    // Whose own browser the page that just came back is from, asked once for each. Steps can be going side by side, so it
+    // is somebody's own only when none of those still on their way is the company's or another person's. 0: the company's.
+    // null: it can't be told.
+    pageOf(sessionId) {
+      const l = (coming.get(sessionId) || []).filter((x) => now() - x.at < COMES);
+      if (l.length > 1) coming.set(sessionId, l.slice(1).concat(l[0].browser === COMPANY && l.some((x) => x.browser !== COMPANY) ? [l[0]] : []));
+      else coming.delete(sessionId);
+      if (!l.length) return null;
+      return l.every((x) => x.browser === COMPANY) ? 0 : l.every((x) => x.browser === keyOfPerson(l[0].who)) ? l[0].who : null;
+    },
     // One step: { ok, pass, browser, person } or why not. url is given when the step opens an address.
     step(sessionId, url = null) {
       const work = workAt(db, sessionId);
@@ -208,6 +221,8 @@ export function createPersonBrowsers({ db, sendKey, mayCompany = (id) => company
       if (at.size > 2000) at.delete(at.keys().next().value);
       at.delete(sessionId);
       at.set(sessionId, { who, browser });
+      if (coming.size > 2000) coming.delete(coming.keys().next().value);
+      coming.set(sessionId, [...(coming.get(sessionId) || []).filter((x) => now() - x.at < COMES), { browser, who, at: now() }]);
       return { ok: true, browser, person: who, pass: signPass(browser, sendKey, now()) };
     },
   };

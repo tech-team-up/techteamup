@@ -417,9 +417,6 @@ export const tellOnce = (db, uid, text, href = '') => { if (!db.prepare('SELECT 
 export const toldTo = (db, uid) => db.prepare('SELECT id, text, href FROM info_told WHERE user_id = ? ORDER BY id').all(uid);
 export const read = (db, uid, id) => db.prepare('DELETE FROM info_told WHERE id = ? AND user_id = ?').run(id, uid);
 export const owners = (db) => db.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all().map((r) => r.id).filter((u) => isOwner(db, u));
-// Using a website the agent's browser is signed in to can't be split by kind: whoever has it may see all of it.
-export const SITES = 'Websites the agent is signed in to';
-export const mayAll = (db, uids, name) => { const kind = kindNamed(db, name); return uids.length > 0 && uids.every((u) => isOwner(db, u) || (!!kind && accessTo(db, u, kind).level === 'all')); };
 // Kinds nobody has decided on for this person, and those that have gained a detail since somebody did.
 export const undecided = (db, uid) => kinds(db).filter((k) => {
   if (k.never || k.open_all || db.prepare("SELECT 1 FROM info_access WHERE user_id = ? AND kind_id = ? AND state = 'suggested'").get(uid, k.id)) return false;

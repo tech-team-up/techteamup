@@ -379,6 +379,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     db, sendKey: peopleGate.key, mayCompany: (id) => companyWho().includes(id),
     mayCompanyHere: (session) => mayUse(db, mainAgent(db), session, 'web-browser').ok,
   }) : null;
+  if (knows && personBrowsers) knows.pageOf = (session) => personBrowsers.pageOf(session);
   nameRuns(personBrowsers ? () => teamsOn(db) : false);
   // Somebody has left: their own browser goes, with every site they signed in to and their vault's token.
   const browserGoes = (id) => {

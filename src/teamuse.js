@@ -10,7 +10,7 @@ import { textMax } from './limits.js';
 import { POOL_SCHEMA } from './agents/pool.js';
 import { getTaskById } from './db.js';
 import { agentWorkspaces, isMainAgent, mainAgent, ownerIdOf, person } from './people.js';
-import { knowsOn, mayAll, readersOfTask, SITES } from './knows.js';
+import { knowsOn } from './knows.js';
 import { allOwners, isOutside, memoryScopes, mustBeOwner, openTeams, sharesByDefault, noteChange, ownersOnly, runTeams, startsIn, team, teachesTeam, teamsOn } from './teams.js';
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -187,8 +187,8 @@ export function mayUse(db, agent, sessionId, name) {
   const signedIn = knowsOn(db) && ['web-browser', 'web-held'].includes(name);
   if (c?.used_by === 'everyone' && !signedIn) return { ok: true };
   const w = workOf(db, agent, sessionId);
-  // One browser serves everybody's work and stays signed in, so it opens only where every reader was given its sites.
-  if (signedIn && !(w && w.at != null && (typeof w.at === 'object' ? w.at.own && mayAll(db, [w.uid], SITES) : mayAll(db, readersOfTask(db, w.at), SITES)))) return { ok: false, why: 'The browser is signed in to websites not everyone reading this work may see, so it stays shut here. Read public pages with web_extract, or say it is one for an owner. Nothing was done.' };
+  // The signed-in browser's pages are cut to what everyone reading may have, so there has to be somebody reading.
+  if (signedIn && !(w && w.at != null)) return { ok: false, why: 'TechTeamUp can’t tell whose work this is, so the signed-in browser stays shut. Read public pages with web_extract. Nothing was done.' };
   // Someone who left the team keeps the tasks they own, not the use of its accounts, even in a turn already going.
   if (w && !startsIn(db, w.uid).some((t) => t.brand_id === w.home)) return { ok: false, why: `${name} is for people in this workspace, and the person this work is for isn't in it. Nothing was done; don't look for another way to reach it.` };
   if (c?.used_by === 'everyone') return { ok: true };
