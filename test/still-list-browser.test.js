@@ -13,7 +13,7 @@ import { pageSettled, quiet, setup, tapSettled, until, untilSettled, WAIT } from
 const PHONE = { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true };
 const DESKTOP = { viewport: { width: 1440, height: 900 } };
 
-async function start(t, opts, { needs = 4, working = 10, tab = 'needs_you', path = '' } = {}) {
+async function start(t, opts, { needs = 4, working = 10, tab = 'needs_you', path = '', worker = false } = {}) {
   const { db, tasks, adapter } = setup();
   const add = async (title, set) => {
     const { ref } = await tasks.create({ brand: 'Harbour Coffee', title, brief: 'b', start: false });
@@ -40,7 +40,8 @@ async function start(t, opts, { needs = 4, working = 10, tab = 'needs_you', path
   });
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', timeout: 30_000 });
   t.after(() => browser.close());
-  const page = await (await browser.newContext({ ...opts, serviceWorkers: 'block' })).newPage();
+  const context = await browser.newContext({ ...opts, serviceWorkers: worker ? 'allow' : 'block' });
+  const page = await context.newPage();
   await page.addInitScript(() => {
     window.__moved = [];
     new PerformanceObserver((l) => window.__moved.push(...l.getEntries().map((e) => ({ v: e.value, what: e.sources.map((s) => s.node?.className || s.node?.nodeName) })))).observe({ type: 'layout-shift', buffered: true });
@@ -52,7 +53,7 @@ async function start(t, opts, { needs = 4, working = 10, tab = 'needs_you', path
   const drawn = async (words) => page.waitForFunction((w) => document.querySelector('[data-live-list]').__html?.includes(w), words, { timeout: 15_000 });
   const card = (ref) => page.locator(`[data-key="card-${ref}"]`);
   const yes = (ref) => `form.answer[action="/t/${ref}/message"] .primary`;
-  return { db, tasks, adapter, held, page, cards, jobs, ask, job, moved, drawn, card, yes };
+  return { db, tasks, adapter, held, context, page, cards, jobs, ask, job, moved, drawn, card, yes };
 }
 
 for (const [size, opts] of Object.entries({ phone: PHONE, computer: DESKTOP })) {
@@ -185,6 +186,47 @@ test('closed while an answer is still on its way: the card says at the next visi
   await x.page.reload();
   await x.page.waitForTimeout(4000);
   assert.equal(await x.page.locator('.warn', { hasText: 'Not sent' }).count(), 0);
+});
+
+test('an answer that arrived is never called unsent: not from the copy kept for opening offline, nor by a second window', { timeout: 180_000 }, async (t) => {
+  const x = await start(t, PHONE, { worker: true });
+  const [first, second] = x.cards;
+  const url = x.page.url();
+  const said = (p) => p.locator('.warn, .mi-toast', { hasText: 'The app closed before' }).count();
+  const noted = (p) => p.evaluate(() => !!localStorage.getItem('answers:going'));
+  await x.page.waitForFunction(() => navigator.serviceWorker.controller);
+  await x.page.goto(url); // the copy it keeps
+  await pageSettled(x.page);
+  // A second window, opened while the first is still trying.
+  await x.page.route('**/message', (r) => r.fulfill({ status: 503, body: '' }));
+  await tapSettled(x.page, x.yes(second));
+  await x.page.locator('.mi-toast', { hasText: 'Still sending' }).waitFor();
+  const two = await x.page.context().newPage();
+  await two.goto(url);
+  await two.waitForTimeout(4500);
+  assert.equal(await said(two), 0, 'the first window is still sending it');
+  await x.page.unroute('**/message');
+  await until(() => x.held.pending(`t${getTask(x.db, second).id}`));
+  await x.page.waitForFunction(() => !localStorage.getItem('answers:going'));
+  await x.page.close();
+  // Taken by the server, the reply lost, the page closed, and then no server to ask.
+  await two.route('**/message', async (r) => {
+    await r.fetch();
+    await r.abort();
+  });
+  await tapSettled(two, x.yes(first));
+  await until(() => x.held.pending(`t${getTask(x.db, first).id}`));
+  await two.close();
+  const three = await x.context.newPage();
+  await x.context.setOffline(true);
+  await three.goto(url);
+  await three.waitForTimeout(4500);
+  assert.equal(await said(three), 0, 'nothing is said that the server has not said');
+  assert.equal(await noted(three), true, 'it is looked at again');
+  await x.context.setOffline(false);
+  await three.reload();
+  await three.waitForFunction(() => !localStorage.getItem('answers:going'), null, { timeout: 15_000 });
+  assert.equal(await said(three), 0);
 });
 
 test('with less motion asked for, an answered card goes with no movement', { timeout: 120_000 }, async (t) => {

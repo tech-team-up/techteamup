@@ -37,7 +37,7 @@ else { if (act === 'set') keep([...new Set([...on, svc])]); if (act === 'remove'
 `);
   return { command: `${process.execPath} ${dir}/cmd.mjs`, on: () => (fs.existsSync(`${dir}/state`) ? JSON.parse(fs.readFileSync(`${dir}/state`)) : []), settle: (yes) => (yes ? fs.writeFileSync(`${dir}/settling`, '') : fs.rmSync(`${dir}/settling`)), refuse: (yes) => (yes ? fs.writeFileSync(`${dir}/refuse`, '') : fs.rmSync(`${dir}/refuse`)) };
 }
-async function start(t) {
+async function start(t, more = {}) {
   const { db, tasks, adapter } = setup();
   await setOwner(db, 'owner@example.test', PW);
   db.prepare("UPDATE users SET name = 'Nina' WHERE id = 1").run();
@@ -59,7 +59,7 @@ async function start(t) {
   const gateServer = await new Promise((r) => { const s = http.createServer((q, res) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => { const d = JSON.parse(b); if (q.url === '/held') { const h = HELD.get(d.id); res.statusCode = h && q.headers.authorization === 'Bearer GATE-KEY' ? 200 : 404; return res.end(JSON.stringify(h || {})); } sent.push({ url: q.url, key: q.headers.authorization, ...d }); res.end('{"site_answered":200}'); }); }); s.listen(0, '127.0.0.1', () => r(s)); });
   t.after(() => (gateServer.closeAllConnections(), gateServer.close()));
   const auth = createAuth({ db, log: quiet, delayMs: 1, bearer: MCP });
-  const app = createApp({ db, tasks, adapter, keyAsks: keys, outGate: [{ agent: 'main', url: `http://127.0.0.1:${gateServer.address().port}`, key: 'GATE-KEY' }], mcpToken: MCP, systems: createSystems({ command: cmd.command }), auth, gateBox: createSecretBox(Buffer.alloc(32, 3)), log: quiet });
+  const app = createApp({ db, tasks, adapter, keyAsks: keys, outGate: [{ agent: 'main', url: `http://127.0.0.1:${gateServer.address().port}`, key: 'GATE-KEY' }], mcpToken: MCP, systems: createSystems({ command: cmd.command }), auth, gateBox: createSecretBox(Buffer.alloc(32, 3)), log: quiet, ...more });
   const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   t.after(() => (srv.closeAllConnections(), srv.close(), tasks.stop()));
   const base = `http://127.0.0.1:${srv.address().port}`;
@@ -248,4 +248,40 @@ test('a key whose save was called failed is usable once an owner connects it', a
   const c = cards((await nina.get(`/t/${ref}`)).t);
   await nina.post(/action="(\/approve\/\d+)"/.exec(c)[1], { ...press(c), answer: 'yes', back: '1' }, { json: false });
   assert.equal(await has(), true);
+});
+
+test('a yes to connect is for the people named on it, and nobody who joined since', async (t) => {
+  const { db, sent, login, task, row, tool, ids } = await start(t);
+  const ref = await task(1);
+  await tool(1, ref, 'action_request', { system: 'Commands', action: 'connect', details: { ...CONNECT(`t${row(ref).id}-w`), who: 'Nobody at all' } });
+  const nina = await login('owner');
+  await nina.step();
+  const c = cards((await nina.get(`/t/${ref}`)).t);
+  const link = /action="(\/approve\/\d+)"/.exec(c)[1];
+  const full = (await nina.get(link)).t;
+  assert.match(full, /Who can then ask about what it reads there[\s\S]{0,40}Kate, Sam/);
+  assert.ok(!full.includes('Nobody at all'), 'the assistant can’t say who');
+  const lee = Number(await addPerson(db, { email: 'lee@example.test', name: 'Lee', role: 'member', password: PW }));
+  T.setAgentOff(db, lee, false, 1);
+  T.setPeople(db, ids.sales, [...T.peopleIn(db, ids.sales), lee], 1);
+  await nina.post(link, { ...press(c), answer: 'yes', back: '1' }, { json: false });
+  assert.equal(sent.length, 0);
+  assert.match(db.prepare('SELECT outcome FROM gated_requests').get().outcome, /have changed since it was asked/);
+});
+
+test('what a site answered reaches the task only as its readers may have it', async (t) => {
+  let asked = null;
+  let on = false; // from the tap on, as the rest of the app reads these limits for itself
+  const limits = { on: () => on, tools: () => [], cut: async (_a, _s, o) => { asked = o; return { ok: true, text: '{"printed":"trimmed"}' }; }, readersOfTask: () => [1], mayFile: () => true };
+  const { login, task, row, tool, notes } = await start(t, { knows: limits });
+  const ref = await task(1, 'Private');
+  await tool(1, ref, 'action_request', { system: 'Commands', action: 'send', details: SEND(`t${row(ref).id}-r`) });
+  const nina = await login('owner');
+  await nina.step();
+  const c = cards((await nina.get(`/t/${ref}`)).t);
+  on = true;
+  await nina.post(/action="(\/approve\/\d+)"/.exec(c)[1], { ...press(c), answer: 'yes', back: '1' }, { json: false });
+  const said = (await notes(ref)).join();
+  assert.match(said, /Result: done[\s\S]*trimmed/);
+  assert.ok(asked.command && asked.text.includes('site_answered') && !said.includes('site_answered'));
 });

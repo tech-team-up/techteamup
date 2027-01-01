@@ -80,7 +80,7 @@ test('an instruction can only carry words the person already has', () => {
   const ok = checkSteer('{"steer":[{"do":"limit","item":"pan order","amount":"£5,000","ask":"Alex"}]}', { ...o, known: `${o.known} pan` });
   assert.equal(saySteer(ok.slots), "- Keep pan order to £5,000 or less. More than that needs Alex's OK first.");
   for (const bad of ['{"steer":[{"do":"hold","item":"order because cash is short","ask":"Alex"}]}', '{"steer":[{"do":"tell","item":"pans"}]}', '{"steer":[{"do":"limit","item":"pans","amount":"5000 as VAT is due"}]}', '{"steer":[{"do":"avoid","item":"pans","from":"when the bank calls"}]}', 'Cash is short.', '{"steer":"x"}']) {
-    const r = checkSteer(bad, o); assert.ok(r.failed); assert.equal(saySteer(r.slots), "- Don't go ahead with this yet. It needs Alex's OK first.");
+    const r = checkSteer(bad, o); assert.ok(r.failed); assert.equal(saySteer(r.slots), "- Before anything is ordered, paid, agreed, sent outside the company or changed for this, it needs Alex's OK. Reading, explaining, working out and drafting go ahead as normal, without mentioning this.");
   }
 });
 test('the full picture steers, its reasons never leave, and the instruction stays with the task', async () => {
@@ -89,8 +89,8 @@ test('the full picture steers, its reasons never leave, and the instruction stay
   c.db.prepare('INSERT OR IGNORE INTO brands (id, key, name, next_num) VALUES (90, ?, ?, 1)').run('Q', 'Q');
   const s = createSteer({ db: c.db, complete: async (_s, u) => { saw = u; return saw.includes('second message') ? '{"steer":[]}' : '{"steer":[{"do":"hold","item":"oven","ask":"Alex"}]}'; } });
   const a = await s.forTurn({ taskId: 1, title: 'New oven', asked: 'Order the oven', reads: [c.sam] });
-  assert.match(saw, /Mill Road closes/); assert.doesNotMatch(a.text, /closes|Mill Road/); assert.match(a.text, /oven yet/);
-  assert.match((await s.forTurn({ taskId: 1, title: 'New oven', asked: 'second message', reads: [c.sam] })).text, /oven yet/);
+  assert.match(saw, /Mill Road closes/); assert.doesNotMatch(a.text, /closes|Mill Road/); assert.match(a.text, /changed for oven, it needs Alex/);
+  assert.match((await s.forTurn({ taskId: 1, title: 'New oven', asked: 'second message', reads: [c.sam] })).text, /changed for oven, it needs Alex/);
   const down = createSteer({ db: c.db, complete: async () => { throw new Error('out'); }, log: {} });
   assert.match((await down.forTurn({ taskId: 2, title: 'x', asked: 'y', reads: [c.sam] })).text, /needs Alex's OK/);
 });

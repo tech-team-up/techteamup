@@ -112,7 +112,7 @@ test('question mode: a voice note or typed answer shows as saved on its question
     await saved.waitFor();
     assert.equal(await text(saved.locator('.ftext')), 'Typing it up…');
     assert.match(await text(saved.locator('.fname')), /^Voice note · 0:0[3-6]$/, 'its length shows at once');
-    if (!sc.context.isMobile) assert.match(await text(page.locator(`a.row[data-task="${ref}"] .row-line`)), /^2 of 3/, 'the list row moves with it');
+    if (!sc.context.isMobile) await until(async () => /^2 of 3/.test(await text(page.locator(`a.row[data-task="${ref}"] .row-line`))), 10000, 'the list row moves with it');
     await shot('2b-saved-typing-up');
     assert.equal(await text(saved.locator('.qsaved-h')), 'Saved as your answer to question 1');
     assert.equal(await text(saved.locator('.qsaved-q')), QS[0].question);

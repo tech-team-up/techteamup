@@ -380,6 +380,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     db, sendKey: peopleGate.key, mayCompany: (id) => companyWho().includes(id),
     mayCompanyHere: (session) => mayUse(db, mainAgent(db), session, 'web-browser').ok,
   }) : null;
+  if (knows && personBrowsers) knows.pageOf = (session) => personBrowsers.pageOf(session);
   nameRuns(personBrowsers ? () => teamsOn(db) : false);
   // Somebody has left: their own browser goes, with every site they signed in to and their vault's token.
   const browserGoes = (id) => {
@@ -1089,8 +1090,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       if (req.user?.id && req.method === 'GET' && String(req.headers.accept || '').includes('text/html')) personBrowsers.ready(keyOfPerson(req.user.id), systems?.makeBrowser, systems?.dropBrowser).catch((e) => log.error(`browser for ${keyOfPerson(req.user.id)}: ${e.message}`));
       next();
     });
-    if (knows) app.use((req, res, next) => { if (knows.on()) knows.settle?.(db); next(); });
-    app.use((req, res, next) => withViewer(req.user && knows?.on() ? { ...req.user, knows: true } : req.user || null, next, req.user ? auth?.session?.(req)?.token_hash : null));
+    if (knows) app.use((req, res, next) => { knows.settle?.(db); next(); });
+    app.use((req, res, next) => withViewer(req.user && (knows?.on() || knows?.sinceOf?.(db)) ? { ...req.user, knows: true } : req.user || null, next, req.user ? auth?.session?.(req)?.token_hash : null));
     // A member who may use one agent of several: the app names that agent for them (the Ask box goes to it).
     app.use((req, res, next) => {
       if (req.user?.role !== 'member' || !severalAgents(db)) return next();
@@ -1310,7 +1311,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     if (!w || (typeof w.at !== 'number' && askId == null)) return void res.status(404).json({ error: 'This conversation has no task, so it has no files.' });
     return { agent, uid: w.uid, at: w.at, taskId: typeof w.at === 'number' ? w.at : null, askId };
   };
-  const boxFiles = (w) => (w.taskId != null
+  const boxFiles = (w) => boxAll(w).filter((f) => !knows || (!knows.sickFile?.(db, f.id) && (!knows.on() || (w.taskId != null ? knows.readersOfTask(db, w.taskId) : [w.uid]).every((u) => knows.mayFile(db, u, f.id)))));
+  const boxAll = (w) => (w.taskId != null
     ? db.prepare("SELECT * FROM files WHERE source = 'upload' AND task_id = ? ORDER BY created_at, rowid").all(w.taskId)
     : filesOfAsk(w.askId).map((id) => files.row(id)).filter((f) => f?.source === 'upload'));
   // Its team skills' files come first, so a name both have means the task's own.
@@ -2494,7 +2496,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       if (!r.system.startsWith(OUT)) return r;
       const me = viewer();
       // The button itself where this person, on this device, could say yes on the next page with one press.
-      return { ...r, tap: !!me && !gate.whyNot(me, r.id) && second.passed(me.id, viewerSession()), gains: r.action === 'connect' ? out.gains(task, r.system.split(' ')[1] || 'main') : [] };
+      return { ...r, tap: !!me && !gate.whyNot(me, r.id) && second.passed(me.id, viewerSession()) };
     });
     // With a card for somebody's own account or the company's, a tap says it is the other one.
     const account = (a) => (personBrowsers && (a.agent === 'main' || personOfKey(a.agent) != null) ? { mine: personOfKey(a.agent) != null, seen: listPeople(db).some((p) => p.role !== 'system' && p.id !== viewer()?.id && canSee(db, p, task)), flip: !!viewer() && maySignAs(a, viewer()) } : null);
@@ -2860,7 +2862,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     const refs = ['needs_you', 'review'].flatMap((s) => listTasks(db, { tags, status: s, listed: true, snoozed: false, ...(viewer() ? { mine: viewer() } : {}) }).map((t) => t.ref));
     const asked = req.query.cur ? getTask(db, String(req.query.cur)) : null;
     const cur = asked && canSee(db, viewer(), asked) ? asked : null;
-    res.json({ refs, status: cur?.status || null, snoozed: isSnoozed(cur) || isPaused(cur) });
+    res.json({ refs, status: cur?.status || null, card: cur ? cardKey(cur) : null, snoozed: isSnoozed(cur) || isPaused(cur) });
   });
 
   // Stop a standing approval: the next ask for that action comes to the owner again.
@@ -3290,7 +3292,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
       if (s.askId != null && f.source === 'upload' && filesOfAsk(s.askId).includes(f.id)) return true;
       if (!t) return false;
-      if (knows?.on() && f.source === 'upload' && knows.sickFile(db, f.id)) return false;
+      if (knows && f.source === 'upload' && knows.sickFile?.(db, f.id)) return false;
       if (knows?.on() && f.source === 'upload' && !(s.taskId != null ? knows.readersOfTask(db, s.taskId) : [s.userId]).every((u) => knows.mayFile(db, u, f.id))) return false;
       if (s.agentId != null && !agentCanSee(db, agentById(db, s.agentId), t)) return false;
       return teamsOn(db) ? runSees(db, s.userId, s.taskId ?? s.place ?? null, t.id) : canSee(db, person(db, s.userId), t);
@@ -3304,6 +3306,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     if (isAdmin(req.user) && !(req.user && teamsOn(db))) return true;
     if (f.source === 'upload' && f.uploaded_by != null && f.uploaded_by === req.user.id) return true;
     const t = f.task_id != null ? getTaskById(db, f.task_id) : null;
+    // One with health details stays shut after switching off as well.
+    if (knows && f.source === 'upload' && knows.sickFile?.(db, f.id) && !(teamsOn(db) && companyOwner(db, req.user.id))) return false;
     if (knows?.on() && f.source === 'upload' && !knows.mayFile(db, req.user.id, f.id)) return false;
     return !!t && canSee(db, req.user, t);
   };
@@ -3580,7 +3584,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     try {
       const b = req.body || {};
       if (b.kind === 'message' && !canSee(db, req.user, getTask(db, b.ref))) return res.status(404).json({ error: `No task ${b.ref}.` });
-      const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: (Array.isArray(b.files) ? b.files : []).filter((f) => typeof f?.id === 'string' && ownUploads(req, [f.id]).length), at: b.at, userId: req.user?.id ?? null, place: b.kind !== 'message' && req.user && asksWho(db) ? askPlace(db, req.user.id, teamAsked(b)) : null });
+      const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: (Array.isArray(b.files) ? b.files : []).filter((f) => typeof f?.id === 'string' && ownUploads(req, [f.id]).length), at: b.at, userId: req.user?.id ?? null, place: b.kind !== 'message' && req.user && asksWho(db) ? (knows?.on() && !b.team ? { team: null, own: teamAsked(b).own } : askPlace(db, req.user.id, teamAsked(b))) : null });
       const t = item.ref ? getTask(db, item.ref) : null;
       res.json({ item, ...(t ? { later: v.laterHtml(later.forTask(t.id, holder())) } : {}) });
     } catch (e) {
@@ -4600,6 +4604,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       set: (k, token) => systems.run(k, token ? 'set' : 'remove', 'onepassword', token ? { token } : null),
     } : null,
     loginOf: (r) => (personBrowsers && r.kind === 'web' ? (personOfHeld(r.details?.id) != null ? `${someone(personOfHeld(r.details.id))}’s own` : 'The company’s') : null),
+    mayRead: (user, r) => !knows?.on() || gateOwner(user) || r.answeredBy === user.id,
     assistant: (task) => (task && workerOf(db, task).type === 'agent' ? workerOf(db, task).name : names.assistant),
     when: (ms) => localeString(ms, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
     tell: (task, r, who) => {
@@ -4607,7 +4612,12 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       if (!task) return;
       freeTask(task.id);
       const care = r.status === 'unknown' ? 'It may have gone through, so never ask for it again until a person has checked the system.' : r.status === 'done' ? 'It is done, so never ask for it again.' : 'It was not done.';
-      Promise.resolve(tasks.note(task.ref, `${who} answered request ${r.id} (${r.label}). Result: ${r.status}. ${r.outcome || ''} ${care}`.trim(), { source: 'Approvals', act: true })).catch((e) => log.error(`approval note: ${e.message}`));
+      // What a site answered can hold things not everyone reading the task may have: a yes to send wasn't a yes to that.
+      const agent = workerOf(db, task).agent || mainAgent(db);
+      const answer = knows?.on() && r.outcome
+        ? knows.cut(agent, task.session_id, { tool: 'terminal', text: r.outcome, command: true }).then((c) => (c.ok ? (c.whole ? r.outcome : c.text) : null)).catch(() => null).then((x) => x ?? 'What it answered isn’t shown here, as not everyone reading this may have it.')
+        : Promise.resolve(r.outcome || '');
+      answer.then((said) => tasks.note(task.ref, `${who} answered request ${r.id} (${r.label}). Result: ${r.status}. ${said} ${care}`.trim(), { source: 'Approvals', act: true })).catch((e) => log.error(`approval note: ${e.message}`));
       tasks.hub?.emit('any', { type: 'task', ref: task.ref });
     },
   });

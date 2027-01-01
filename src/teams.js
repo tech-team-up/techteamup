@@ -350,7 +350,7 @@ export function runWrites(db, uid, at, id) {
   if (at == null || id === at) return true;
   const here = new Set(readers(db, uid, at));
   // With Who gets what on, private work goes nowhere anyone else reads, owners included.
-  const mine = sorted(db) && !isPlace(at) && isPrivate(db, at);
+  const mine = sorted(db) && (isPlace(at) ? !!at.own : isPrivate(db, at));
   return audience(db, id).every((u) => here.has(u) || (!mine && isOwner(db, u)));
 }
 // The same for a task it would start in a team (own: private to its person).

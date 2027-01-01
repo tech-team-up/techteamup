@@ -884,6 +884,9 @@ async function refreshLive() {
       holder.__v = d.v || null;
       steady(holder, d.list, { free: Date.now() < freeUntil });
       endHeld(holder, d.list);
+      // An urgent request that came with it shows in the same step. Left to the next tick it sat above the screen for up
+      // to a second, and then moved everything under a finger already on its way down.
+      showArrived();
       tickProgress();
       // A tab chosen while this refresh was on its way wins over the tab it was rendered for.
       if (chosenTab) showTab(chosenTab);
@@ -1705,7 +1708,7 @@ if (ask) {
     render(c);
     remember();
     try {
-      const r = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ id: c.id, text: c.text, files: c.fileIds, ...(c.team ? { team: c.team, ...(c.own == null ? {} : { private: c.own }) } : {}) }) });
+      const r = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ id: c.id, text: c.text, files: c.fileIds, ...(c.team ? { team: c.team } : {}), ...(c.own == null ? {} : { private: c.own }) }) });
       const d = await r.json();
       // Refused for a reason worth reading.
       if (r.status >= 400 && r.status < 500) c.error = d.error;
@@ -1754,7 +1757,9 @@ if (ask) {
   // Teams on: who this ask is for, as chosen in the box (teams.js asks before anything is sent).
   const teamPicked = () => {
     const t = Number(ask.querySelector('input[name=team]:checked')?.value) || null;
-    return t ? { team: t, private: !!ask.querySelector('.tm-only input')?.checked } : {};
+    const own = !!ask.querySelector('.tm-only input')?.checked;
+    // With Who gets what on nobody picks a workspace, and Private is sent only when it is switched on.
+    return t ? { team: t, private: own } : own ? { private: true } : {};
   };
   const composer = initComposer(ask, {
     draftKey: 'draft:ask',

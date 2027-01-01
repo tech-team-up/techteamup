@@ -99,6 +99,7 @@ document.addEventListener('ask-taken', () => {
   const d = $('form.ask .tm-to');
   if (!d) return;
   const p = $('input[name=private]', d);
+  if (!p) return;
   delete p.dataset.set;
   p.checked = 'own' in ($('input[name=team]:checked', d)?.dataset || {});
   showChosen(d);

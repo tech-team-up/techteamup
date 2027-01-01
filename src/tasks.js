@@ -39,14 +39,15 @@ import { answersText, cancelOpen, cleanQuestions, createSet, optionsRefusal, opt
 import { FULL_SYNC_MS } from './cronsync.js';
 import { cutRunTasks } from './runtasks.js';
 import { heldNote, heldWait, holdWait } from './heldwait.js';
-import { allWorkChat, canSee, ownTakesTask, walledFrom, accountOwnerId, addTaskMessage, findPerson, agentWorkspaces, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, taskMessages, taskPeople, watch as setWatching, workerOf } from './people.js';
+import { allWorkChat, ownTakesTask, walledFrom, accountOwnerId, addTaskMessage, findPerson, agentWorkspaces, mainAgent, mayUseAgent, memoryAuthor, visibleWorkspaces, newTaskRoles, ownerIdOf, parseWorker, person, personWorked, resolveWorker, setTaskOwner, setTaskWorker, teamAgent, taskMessages, taskPeople, watch as setWatching, workerOf, canSee } from './people.js';
 import { outsideScope } from './projectscope.js';
 import { viewer } from './viewer.js';
 import { createGrant, endGrant, endTaskGrants, grantFor, grantValue, parseGrantTap, SCOPES, useGrant } from './grants.js';
 import { isSelfAgent } from './self.js';
 import { appClock, zoned, localeString, localeTime } from './clock.js';
 import { jobOfInput, jobsAhead } from './repeats.js';
-import { memoryPlace, ownersOnly, runTeams, setPrivate, sharesByDefault, team as teamRow, teamsOn } from './teams.js';
+import { aboutOf, covers, give, knowsOn, setAbout } from './knows.js';
+import { memoryPlace, ownersOnly, personSees, runTeams, setPrivate, sharesByDefault, team as teamRow, teamsOn } from './teams.js';
 import { bindRunKey, endRunKey, endRunKeyOf, issueRunKey, memberOf, memberRunNote, memberRunRules, noteRun, personOfRun, teamRunNote, teamRunRules, scopeOfRun } from './runscope.js';
 import { isNoAiAccount } from './aiready.js';
 import { limitedRunRules } from './agentscope.js';
@@ -2268,7 +2269,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // Answers as soon as the task is saved: its Hermes session (id chosen here) and first run start
   // in the background, written down first (session_pending, start_pending) so a restart finishes
   // them (resume). ask = the Ask box ask whose intake is filing this: the ask shows the task at once.
-  async function create({ brand, tags, project, title, brief, task_type, request, notify = true, start = true, ask = null, priority = 'normal', test = false, owner = null, worker = null, watchers = null, by = null, caller = null, isPrivate = null, onSaved = null, strong = false }) {
+  async function create({ brand, tags, project, title, brief, task_type, request, notify = true, start = true, ask = null, priority = 'normal', test = false, owner = null, worker = null, watchers = null, by = null, caller = null, isPrivate = null, onSaved = null, strong = false, about = null }) {
     // Check everything before a ref is allocated, so a failed create never uses one up.
     const b = findBrand(db, brand);
     if (!b) throw unknownBrand(db, brand);
@@ -2282,6 +2283,11 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       if (!p) throw new Error(`No person called "${w}" to watch it.`);
       return p;
     });
+    // With Who gets what on, a workspace's own setting never hands work to a colleague who may not read it.
+    if (knowsOn(db) && !worker && String(roles.worker || '').startsWith('user:') && roles.worker !== `user:${roles.owner_id ?? accountOwnerId(db)}`) {
+      const was = ask ? askTask(ask) : null;
+      if ((isPrivate ?? teamRow(db, b.id)?.new_tasks === 'private') || !covers(db, Number(roles.worker.slice(5)), about || (was ? aboutOf(db, was.id) : []))) roles.worker = `agent:${(teamAgent(db, b.id) || mainAgent(db)).id}`;
+    }
     const byPerson = String(roles.worker || '').startsWith('user:');
     const full = String(title || '').replace(/\s+/g, ' ').trim();
     if (!full) throw new Error('title is required.');
@@ -2292,7 +2298,9 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const wanted = split.tags;
     // Its own brand's name, however written, says no project.
     const ownName = !!project && !findProject(db, project) && recordedTag(db, project)?.brand_id === b.id;
-    const projectName = (ownName || genericName(project, b.name) ? '' : String(project || '').trim()) || split.project || '';
+    const named = (ownName || genericName(project, b.name) ? '' : String(project || '').trim()) || split.project || '';
+    // A private request makes no project: others would read its name.
+    const projectName = named && ask && isPrivate && knowsOn(db) && !findProject(db, named) ? '' : named;
     LIMITS.tags.check(wanted);
     // Over-long titles are trimmed; the full text goes to the top of the brief.
     const short = full.length > TITLE_MAX ? `${full.slice(0, TITLE_MAX - 1).trimEnd()}…` : full;
@@ -2331,6 +2339,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       addTags(db, 'task', taskId, all);
       if (strong && strongModel()) db.prepare('UPDATE tasks SET strong = 1 WHERE id = ?').run(taskId);
       onSaved?.(taskId);
+      if (about) setAbout(db, taskId, [...aboutOf(db, taskId), ...about]); // before anybody is told of it, and on top of what it got from the work it came from
       // A team's own setting, unless the person chose when they asked.
       if (teamsOn(db)) setPrivate(db, taskId, !!(isPrivate ?? teamRow(db, b.id)?.new_tasks === 'private'), by?.id ?? roles.owner_id ?? accountOwnerId(db));
       for (const p of watchList) if (p.id !== (roles.owner_id ?? accountOwnerId(db))) db.prepare('INSERT OR IGNORE INTO task_watchers (task_id, user_id, created_at) VALUES (?, ?, ?)').run(taskId, p.id, now());
@@ -3270,7 +3279,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // author never gets their own news.
   function tell(task, line, ids, authorId = null) {
     if (isHidden(task)) return;
-    const to = [...new Set(ids)].filter((id) => id != null && id !== authorId);
+    const to = [...new Set(ids)].filter((id) => id != null && id !== authorId && (!knowsOn(db) || personSees(db, id, task.id)));
     if (to.length && notifier?.tell) notifier.tell(task, line, to).catch((e) => log.error(`tell ${task.ref}: ${e.message}`));
   }
 
@@ -3300,6 +3309,12 @@ If the answer/question is unchanged, preserve it and any open multi-question set
       if (worker != null && worker !== '') setTaskWorker(db, getTask(db, ref), worker);
       for (const w of list(add_watchers)) setWatching(db, getTask(db, ref), w, true);
       for (const w of list(remove_watchers)) setWatching(db, getTask(db, ref), w, false);
+      // Put on it by a person, they can open it, whatever it is about.
+      if (by?.id) {
+        const t = getTask(db, ref);
+        const w = workerOf(db, t);
+        for (const id of [owner != null && owner !== '' ? ownerIdOf(db, t) : null, worker != null && worker !== '' && w.type === 'person' ? w.id : null, ...list(add_watchers).map((x) => findPerson(db, x)?.id)]) if (id != null) give(db, t.id, id);
+      }
       touch(task.id);
     })();
     task = getTask(db, ref);

@@ -146,3 +146,17 @@ test('the installer tells the admin about it', () => {
   assert.match(sh, /transparent_hugepage\/defrag/);
   assert.match(sh, /note "[^"]*hugepages\.conf/);
 });
+
+test('a freeze filled by the app\'s own memory stall says so, whatever one sample of the thread caught', () => {
+  // 1.2 s with 39 ms of CPU, caught once, runnable: it read \"runnable but not given the CPU\" with a CPU stall of 3 ms.
+  const ready = { state: 'R', syscall: 'running', wchan: '0', file: null };
+  const none = { memory: 0, cpu: 0 };
+  assert.equal(freezeOf({ samples: [ready], before: none, after: { memory: 1_320_000, cpu: 3000 } }).message, 'Server froze for 2.0 s waiting, not working (76 ms of CPU), while the server was short of memory, no page request open');
+  assert.match(freezeOf({ samples: [], before: none, after: { memory: 1_320_000, cpu: 3000 } }).message, /, while the server was short of memory, no page/);
+  // Kept off the processor, or little of it memory: as before.
+  assert.match(freezeOf({ samples: [ready], before: none, after: { memory: 1_320_000, cpu: 1_500_000 } }).message, /, runnable but not given the CPU, no page/);
+  assert.match(freezeOf({ samples: [ready], before: none, after: { memory: 300_000, cpu: 3000 } }).message, /, runnable but not given the CPU, no page/);
+  // A wait that was named says more.
+  const page = { state: 'D', syscall: 'none', wchan: 'migration_entry_wait_on_locked', file: null };
+  assert.match(freezeOf({ samples: Array(6).fill(page), before: none, after: { memory: 1_900_000, cpu: 0 } }).message, /, on a memory page another program was moving, no page/);
+});

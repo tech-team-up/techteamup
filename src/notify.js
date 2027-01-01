@@ -9,6 +9,7 @@ import { isPaused } from './pause.js';
 import { urgentIdOf, urgentTag } from './urgent.js';
 import { readQuiet, isQuiet, isPhone, heldRefs, setHeld, summaryRefs, setSummaryRefs, peopleHolding, SUMMARY_TAG, summaryTagOf, summaryUserOf } from './quiet.js';
 import { readPrefs } from './prefs.js';
+import { knowsOn, sinceOf } from './knows.js';
 import { accountOwnerId, canSee, ownerIdOf, person, watchersOf } from './people.js';
 import { nativeDevices, sendToDevice } from './nativeapp.js';
 import { withButtons } from './alertactions.js';
@@ -518,6 +519,8 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
       const body = JSON.stringify({ title: task.title, body: plainText(line).slice(0, 180), url: task.url || `/t/${task.ref}`, tag, actions: [], open: openTagsNow() });
       let sent = 0;
       for (const id of [...new Set(ids.map(idOf))]) {
+        // With Who gets what, nobody is sent words from a task that closed to them.
+        if (task.id != null && id != null && (knowsOn(db) || sinceOf(db)) && teamsOn(db) && !canSee(db, person(db, id), task)) continue;
         const prefs = readPrefs(db, id);
         if (prefs.alerts[kind] === false || (kind === 'messages' && !prefs.alerts.messages)) {
           log.log(`tell ${task.ref}: person ${id ?? 'owner'} turned these off`);
@@ -545,7 +548,7 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
       const line = `${who} opened this private task. Reason given: ${why}`;
       if (lead !== by) await this.tell(task, line, [lead], 'opened');
       const others = ownerIds(db).filter((id) => id !== by && id !== lead);
-      if (others.length) await this.tell({ ...task, title: `A private task of ${person(db, lead)?.label || 'one person'}'s` }, `${who} opened it. Reason given: ${why}`, others, 'opened');
+      if (others.length) await this.tell({ ...task, id: null, title: `A private task of ${person(db, lead)?.label || 'one person'}'s` }, `${who} opened it. Reason given: ${why}`, others, 'opened');
     },
     // Watchers follow a task as closely as they chose. by = who made the change (never
     // told of their own). event: 'update' | 'status' | 'done'; line = what to say (default from the task).
