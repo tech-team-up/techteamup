@@ -105,22 +105,24 @@ const rowOf = (r) => `<div class="grant-row"><span class="grant-text"><span clas
 export const waitingRows = (list) => (list || []).map(rowOf).join('');
 export const skillRows = (list) => (list || []).map((d) => `<div class="grant-row"><span class="grant-text"><span class="gseg">Check the skill “${esc(d.name)}”</span></span><a class="btn primary" href="/skill-check/${d.id}">Check it</a></div>`).join('');
 // Pressed on the task, it opens the site at once: the address is said here, because a page only looks like the site it claims to be.
-const allowCard = (a) => `<section class="cc" id="sign-in-${a.id}"><header><h2>Let ${esc(a.place)} use the assistant’s browser?</h2></header>${a.mine ? `<p>It’s needed to connect ${esc(a.name)}. ${esc(a.people)} could then have the assistant sign in to websites and read them.${a.open ? ` It’s already signed in to ${esc(a.open)}.` : ''}</p><form method="post" action="/assistant-browser/allow"><input type="hidden" name="ask" value="${a.id}"><div class="set-acts"><button class="btn primary" data-wait="Saving…">Let them use it</button><span class="set-note">You can change this in Admin settings, Connections.</span></div></form>` : `<p>${esc(a.owners)} can turn this on for you. They’ve been asked.</p>`}</section>`;
+const allowCard = (a) => `<section class="cc" id="sign-in-${a.id}"><header><h2>Let ${esc(a.place)} use the assistant’s browser?</h2>${notNow(a)}</header>${a.mine ? `<p>It’s needed to connect ${esc(a.name)}. ${esc(a.people)} could then have the assistant sign in to websites and read them.${a.open ? ` It’s already signed in to ${esc(a.open)}.` : ''}</p><form method="post" action="/assistant-browser/allow"><input type="hidden" name="ask" value="${a.id}"><div class="set-acts"><button class="btn primary" data-wait="Saving…">Let them use it</button><span class="set-note">You can change this in Admin settings, Connections.</span></div></form>` : `<p>${esc(a.owners)} can turn this on for you. They’ve been asked.</p>`}</section>`;
 // Who else gets what a login signed in here can read, said before anybody signs in. others: their names, ready to read.
 // first: an owner's to open, because people who aren't owners would get what is named ({ names, shows }).
 const othersLine = (others, first = null, name = '') => (first ? `<p>${esc(first.names)} could then ask about ${esc(first.shows)}. They share this browser with you, so ${esc(name || 'this site')} can’t be kept to owners here.</p>` : others ? `<p>${esc(others)} could then have the assistant read what your login sees.</p>` : '');
-export const signInRows = (list) => (list || []).map((a) => a.waitsFor ? `<section class="cc" id="sign-in-${a.id}"><header><h2>Waiting for ${esc(a.waitsFor)} to sign in to ${esc(a.name || a.site)}</h2></header></section>` : a.allow ? allowCard(a) : `<section class="cc" id="sign-in-${a.id}"><header><h2>Sign in to ${esc(a.name)}</h2></header><p>${esc(a.why)}</p>${a.left ? `<p>${esc(a.left)}</p>` : ''}${a.can === false ? `<p>${esc(a.who)} can sign in here. They’ve been asked.</p></section>` : `${othersLine(a.others, a.first, a.name)}<form method="post" action="/assistant-browser"><input type="hidden" name="ask" value="${a.id}"><input type="hidden" name="agent" value="${esc(a.agent)}"><div class="set-acts"><button class="btn primary" data-wait="Opening ${esc(a.name)}…">Open ${esc(a.name)}</button><span class="set-note">It opens ${esc(a.site)}. The assistant can’t see your password.</span></div></form></section>`}`).join('');
+const notNow = (a) => (a.mayStop ? `<form method="post" action="/assistant-browser/not-now"><input type="hidden" name="ask" value="${a.id}"><button class="btn link">Not now</button></form>` : '');
+export const signInRows = (list) => (list || []).map((a) => a.waitsFor ? `<section class="cc" id="sign-in-${a.id}"><header><h2>Waiting for ${esc(a.waitsFor)} to sign in to ${esc(a.name || a.site)}</h2></header></section>` : a.allow ? allowCard(a) : `<section class="cc" id="sign-in-${a.id}"><header><h2>Sign in to ${esc(a.name)}</h2>${notNow(a)}</header><p>${esc(a.why)}</p>${a.left ? `<p>${esc(a.left)}</p>` : ''}${a.can === false ? `<p>${esc(a.who)} can sign in here. They’ve been asked.</p></section>` : `${othersLine(a.others, a.first, a.name)}<form method="post" action="/assistant-browser"><input type="hidden" name="ask" value="${a.id}"><input type="hidden" name="agent" value="${esc(a.agent)}"><div class="set-acts"><button class="btn primary" data-wait="Opening ${esc(a.name)}…">Open ${esc(a.name)}</button><span class="set-note">It opens ${esc(a.site)}. The assistant can’t see your password.</span></div></form></section>`}`).join('');
 
-const LOG_WORDS = { asked: 'Asked', approved: 'Approved', declined: 'Turned down', done: 'Done', failed: 'Refused by the system', unknown: 'Unclear', replaced: 'Taken back', 'went ahead under a permission': 'Went ahead under a written permission', 'record changed': 'Changed in the system while waiting', 'system set': 'System set up', 'system removed': 'System removed', 'approver set': 'Who can approve changed', 'sign-in started': 'Took over the assistant’s browser', 'sign-in finished': 'Gave the browser back', 'free sites set': 'Sites it can use without asking', 'company logins set': 'Who can use company logins changed', 'asking switched off': 'Asking switched off', 'asking switched on': 'Asking switched back on', 'went ahead without asking': 'Went ahead without asking', 'permission given': 'Written permission added', 'permission ended': 'Written permission ended', 'login filled in': 'Filled in a saved login', 'signed itself in': 'Signed itself in with a saved login', 'could not sign itself in': 'Tried a saved login and stopped', 'site connected': 'Website connected', 'site disconnected': 'Website disconnected', 'signs itself in set': 'Signing in by itself', 'saved logins connected': 'Saved logins connected', 'saved logins disconnected': 'Saved logins disconnected', 'saved logins connection unclear': 'Saved logins connection not confirmed', 'saved logins disconnection unclear': 'Saved logins disconnection not confirmed', 'look-ups asked for': 'Look-ups login asked for', 'look-ups connected': 'Look-ups connected', 'look-ups disconnected': 'Look-ups disconnected', 'look-ups connection unclear': 'Look-ups connection not confirmed', 'look-ups disconnection unclear': 'Look-ups disconnection not confirmed', 'second step cleared': 'Second sign-in step cleared', 'second step allowed': 'Second sign-in step allowed' };
+const LOG_WORDS = { asked: 'Asked', approved: 'Approved', declined: 'Turned down', done: 'Done', failed: 'Refused by the system', unknown: 'Unclear', replaced: 'Taken back', 'went ahead under a permission': 'Went ahead under a written permission', 'record changed': 'Changed in the system while waiting', 'system set': 'System set up', 'system removed': 'System removed', 'approver set': 'Who can approve changed', 'sign-in started': 'Took over the assistant’s browser', 'sign-in finished': 'Gave the browser back', 'free sites set': 'Sites it can use without asking', 'company logins set': 'Who can use company logins changed', 'asking switched off': 'Asking switched off', 'asking switched on': 'Asking switched back on', 'went ahead without asking': 'Went ahead without asking', 'permission given': 'Written permission added', 'permission ended': 'Written permission ended', 'login filled in': 'Filled in a saved login', 'signed itself in': 'Signed itself in with a saved login', 'could not sign itself in': 'Tried a saved login and stopped', 'site connected': 'Website connected', 'site disconnected': 'Website disconnected', 'signs itself in set': 'Signing in by itself', 'staff sign-in set': 'Staff signing in to websites', 'saved logins connected': 'Saved logins connected', 'saved logins disconnected': 'Saved logins disconnected', 'saved logins connection unclear': 'Saved logins connection not confirmed', 'saved logins disconnection unclear': 'Saved logins disconnection not confirmed', 'look-ups asked for': 'Look-ups login asked for', 'look-ups connected': 'Look-ups connected', 'look-ups disconnected': 'Look-ups disconnected', 'look-ups connection unclear': 'Look-ups connection not confirmed', 'look-ups disconnection unclear': 'Look-ups disconnection not confirmed', 'second step cleared': 'Second sign-in step cleared', 'second step allowed': 'Second sign-in step allowed' };
 // An agent's own browser, where the server has one (BROWSER_GATE_URL). agent: whose (its key); name is said when
 // there is more than one.
-export function browserCard({ agent = 'main', name = '', own = false, signed = [], company = null, sites, owner, error = '', ask = null, asker = '', task = null, others = '', first = null }) {
+export function browserCard({ agent = 'main', name = '', own = false, signed = [], company = null, sites, owner, error = '', ask = null, asker = '', task = null, others = '', first = null, staff = null }) {
   const whose = `<input type="hidden" name="agent" value="${esc(agent)}">${ask ? `<input type="hidden" name="ask" value="${ask.id}">` : ''}`;
   // Asked for on a task: the site is said plainly, because a page only looks like the site it claims to be.
   if (ask) return `<section class="set-card"><h1 class="headline">Sign in to ${esc(ask.site)}</h1><p>${esc(asker)} needs this${task ? ` for <a href="/t/${esc(task.ref)}">${esc(task.title)}</a>` : ''}. ${esc(ask.why)}</p><p>Only carry on if ${esc(ask.site)} is where you normally sign in. ${esc(asker)} can’t see the password. Afterwards it stays signed in, for ${own ? 'your work only' : 'the work it does here'}.</p>${othersLine(others, first, ask.name)}${errLine(error)}<form method="post" action="/assistant-browser" class="ga-form">${whose}<input type="hidden" name="url" value="${esc(ask.url)}"><div class="set-acts"><button class="btn primary" data-wait="Opening…">Open ${esc(ask.site)}</button></div></form></section>`;
   return `<section class="set-card" id="browser${agent === 'main' ? '' : `-${esc(agent)}`}"><h2 class="sec-h">${own ? 'Your sites' : company ? 'Company logins' : name ? `${esc(name)}’s browser` : 'The assistant’s browser'}</h2><p class="set-note">${company ? `For sites where the company has one login. Everybody’s other sites are in a browser of their own.${company.on.length ? ` Signed in to ${esc(listed(company.on))}.` : ''}` : ''} ${own ? `Sign in to a website once and the assistant can use it for your work. It uses your login for nobody else.${signed.length ? ` You’ve signed in to ${esc(listed(signed))}.` : ''}` : 'It can open and read most websites.'} Anything it would send, like a form or a payment, waits for a yes${owner ? ', except on sites you list below' : ''}.</p>${errLine(error)}
     <form method="post" action="/assistant-browser" class="ga-form">${whose}<label class="set-field">${own ? 'Which website?' : 'Sign the browser in to a site'}<input name="url" required maxlength="500" inputmode="url" autocapitalize="off" placeholder="${own ? 'example.com' : 'https://'}"><span class="set-note">You sign in yourself. The assistant can’t see the password.</span></label>${own || company ? '' : othersLine(others)}<div class="set-acts"><button class="btn primary" data-wait="Opening…">Open the site</button></div></form>
     ${company ? `<form method="post" action="/admin/approvals/company-logins" class="ga-form"><fieldset class="set-field"><legend>Whose work can use them</legend>${company.people.map((p) => `<label class="ga-tick"><input type="checkbox" name="who" value="${p.id}"${company.who.includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</fieldset><div class="set-acts"><button class="btn secondary">Save</button></div></form>` : ''}
+    ${staff ? `<form method="post" action="/admin/approvals/staff-sign-in" class="ga-form"><p>${staff.on ? 'Staff can sign in to ordinary websites when a task they can see asks for it and their work uses this browser. They use their own logins. What they sign in to can then be read for everyone whose work uses this browser. A site waits for an owner when the assistant recognises it as showing money, pay or a mailbox.' : 'Only owners, and people who can approve sending on a website, can sign in to websites.'}</p><input type="hidden" name="on" value="${staff.on ? '' : '1'}"><div class="set-acts"><button class="btn secondary">${staff.on ? 'Stop staff signing in' : 'Let staff sign in'}</button></div></form>` : ''}
     ${owner ? `<details class="ga-more"><summary>Sites it can use without asking</summary><form method="post" action="/admin/approvals/free-sites" class="ga-form">${whose}<label class="set-field">One site per line<textarea name="sites" rows="4" maxlength="5000" spellcheck="false" placeholder="example.com">${esc((sites || []).join('\n'))}</textarea></label><p>On a site listed here it can change prices, place orders, send messages and delete things, and nobody checks first. A payment it can recognise still asks, but not every site makes that clear, so an order on a saved card could go through. A page or email with hidden instructions could also trick it. You’re responsible for what it does there. Banks and payment companies can’t be listed. Take a site off to have it ask again.</p><label class="ga-tick"><input type="checkbox" name="sure" value="1" required> I’m happy for it to do anything on these sites without asking</label><div class="set-acts"><button class="btn primary">Save</button></div></form></details>` : ''}</section>`;
 }
 export const signInPage = ({ agent = 'main', live, site = '', until, when }) => `<div class="widepage set-form"><section class="set-card"><h1 class="headline">Sign in${site ? ` to ${esc(site)}` : ' below'}</h1><p class="set-note">Tap a box in the page, then type in the bar under it. Check the address above the page before you type a password. The assistant can’t use its browser until you finish. This closes by itself at ${esc(when(until * 1000))}.</p><iframe class="ga-live" src="${esc(live)}" title="The assistant’s browser"></iframe><form method="post" action="/assistant-browser/done"><input type="hidden" name="agent" value="${esc(agent)}"><div class="set-acts"><button class="btn primary">I’ve finished</button></div></form></section></div>`;
@@ -167,7 +169,7 @@ export function settingsPage({ passed, on, browser = '', systems = [], people = 
   <section class="set-card"><h2 class="sec-h">Record</h2>${broken ? `<p class="set-msg set-err" role="alert">This record was changed after it was written, from line ${broken}. Compare it with the copy kept off this server.</p>` : '<p class="set-note">Each line is sealed to the one before it, so a change shows.</p>'}<ol class="ga-log">${lines || '<li>Nothing yet.</li>'}</ol></section>`;
 }
 
-export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsItself = () => false, signedIn = () => {}, othersOn = () => '', ownersFirst = () => null, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, loginOf = () => null, ownSaved = null, tell, sameSite, assistant, when, heldYes = null, waitsForUndo = () => false, yesSaid = null, userOf = null, heldLine = null }) {
+export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsItself = () => false, signedIn = () => {}, othersOn = () => '', ownersFirst = () => null, staffMaySign = () => false, takesGuests = async () => false, notKept = () => {}, signedInStill = () => true, staffSignIn = null, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, loginOf = () => null, ownSaved = null, tell, sameSite, assistant, when, heldYes = null, waitsForUndo = () => false, yesSaid = null, userOf = null, heldLine = null }) {
   const about = (id) => `g${id}`;
   const heldOn = (id) => heldYes?.on(about(id)) || null;
   // A yes whose few seconds of Undo are over (heldyes.js): checked again in full, by whoever said it.
@@ -289,13 +291,20 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
   };
   const browserOf = (k) => browsers.get(k) || browsers.own?.(k) || null;
   const called = (k) => (browsers.size > 1 ? browserOf(k)?.name() || '' : '');
+  const isGuest = (req) => browserOf(whose(req)).person == null && !gate.mayKind(req.user, 'web');
   const mayDrive = (req) => {
     if (!whose(req) || !device(req)) return 404;
     // Somebody's own browser is theirs alone, an owner included, and needs no right to approve: what it sends once they
     // have gone still waits for one. The second step is asked for where they have set one up.
     const theirs = browserOf(whose(req)).person;
     if (theirs != null) return theirs !== req.user.id ? 404 : !second.has(req.user.id) || second.passed(req.user.id, device(req)) ? 0 : 401;
-    if (!gate.mayKind(req.user, 'web')) return 403;
+    // Staff are let in for one site asked for on a task, and for as long as that is so. As with a browser of their own,
+    // the second step is asked for where they have one.
+    if (isGuest(req)) {
+      const ask = askOf(req) || (drives(req) && signIns?.get(driverOf(whose(req)).ask));
+      if (!ask || ask.agent !== whose(req) || !staffMaySign(ask, req.user)) return 403;
+      return !second.has(req.user.id) || second.passed(req.user.id, device(req)) ? 0 : 401;
+    }
     if (askOf(req) && ownersFirst(askOf(req)) && !people().find((p) => p.id === req.user.id)?.owner) return 403;
     return second.passed(req.user.id, device(req)) ? 0 : 401;
   };
@@ -303,6 +312,27 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
   const driverOf = (k) => {
     if (!drivers.has(k)) drivers.set(k, { user: null, session: null, until: 0 });
     return drivers.get(k);
+  };
+  // Somebody on the staff is in only for as long as they may be: a request withdrawn, a workspace they have left or an
+  // owner's switch ends it, with what they had done there.
+  const watchGuest = (k) => {
+    const d = driverOf(k);
+    clearInterval(d.watch);
+    let n = 0;
+    d.watch = setInterval(() => {
+      if (!d.guest || d.until <= Date.now()) return clearInterval(d.watch);
+      const a = signIns?.get(d.ask);
+      if (a && staffMaySign(a, { id: d.user }) && signedInStill(d.session) && (!second.has(d.user) || second.passed(d.user, d.session))) {
+        // Said every few seconds. The gate shuts it by itself when this stops, as when the app does.
+        if (++n % 3 === 0) browserOf(k).call('POST', '/stay', { pass: d.pass }).catch(() => {});
+        return;
+      }
+      clearInterval(d.watch);
+      Object.assign(d, { user: null, session: null, until: 0, live: '', ask: null, guest: false });
+      const shut = (left) => browserOf(k).call('POST', '/person', { minutes: 0 }).catch(() => left > 0 && d.until <= Date.now() && setTimeout(shut, 2000, left - 1).unref?.());
+      shut(10); // and by itself within the ten minutes if none of them gets through
+    }, 1500);
+    d.watch.unref?.();
   };
   const drives = (req) => {
     const d = whose(req) && driverOf(whose(req));
@@ -315,7 +345,7 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
       gate.record({ event: 'login filled in', login: String(f?.login || '').slice(0, 80), site: String(f?.site || '').slice(0, 200), why: what, ...(was?.user ? { by: was.user, name: nameOf(was.user) } : {}), ...(k === 'main' ? {} : { agent: k }) });
     }
   };
-  const notYours = '<div class="widepage set-form"><section class="set-card"><h1 class="headline">Someone else needs to do this</h1><p>You can’t sign the browser in. An owner can, or can let you in Admin settings, Approvals, under Sending on a website.</p></section></div>';
+  const notYours = '<div class="widepage set-form"><section class="set-card"><h1 class="headline">Someone else needs to do this</h1><p>You can’t sign the browser in. An owner can do it, or can let you in Admin settings, Approvals.</p></section></div>';
   const back = (k) => `/assistant-browser${k === 'main' && !browsers.own ? '' : `?agent=${k}`}`;
   const cardPage = async (req, res, error = '', status = 200, savedError = '') => {
     const ask = askOf(req);
@@ -359,19 +389,37 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
     const k = whose(req);
     const driver = driverOf(k);
     const ask = askOf(req);
+    const guest = isGuest(req);
+    if (guest && !ask) return no(res, 403); // only ever where a request sends them
+    // An old page or alert, for something since withdrawn or done: never a sign-in nobody is asking for.
+    if (req.body?.ask && !ask) return show(res, 'The assistant’s browser', '<div class="widepage set-form"><section class="set-card"><h1 class="headline">Nothing to sign in to</h1><p>That request has been answered or withdrawn.</p></section></div>', 409);
     let url = ask ? ask.url : String(req.body?.url || '').trim();
     if (!/^[a-z]+:\/\//i.test(url)) url = `https://${url}`;
     try {
       // Left open on another device of theirs: this one takes over, and the page there stops.
-      if (driver.until > Date.now() && !drives(req) && browserOf(k).person == null) throw new Error('Someone else is using it just now.');
+      if ((driver.starting || (driver.until > Date.now() && !drives(req))) && browserOf(k).person == null) throw new Error('Someone else is using it just now.');
       const u = new URL(url);
-      const r = await browserOf(k).call('POST', '/person', { minutes: 10, url: u.href, fill: signsItself(k) }, 120_000); // signing itself in first takes its time
+      u.hostname = u.hostname.replace(/\.+$/, '');
+      // With no task asking, the address is all there is to go by. An owner's site stays an owner's here too.
+      const isOwner = !!people().find((p) => p.id === req.user.id)?.owner;
+      if (!ask && !isOwner && browserOf(k).person == null && ownersFirst({ agent: k, name: '', site: u.hostname, shows: '' })) throw new Error('An owner needs to sign in to this one.');
+      driver.starting = true;
+      if (guest && !(await takesGuests(k, u.href))) throw new Error('An owner needs to sign in to this one.');
+      const r = await browserOf(k).call('POST', '/person', { minutes: 10, url: u.href, ...(guest ? { guest: true } : { fill: signsItself(k) }) }, 120_000); // signing itself in first takes its time
+      // Opening takes a while, and it may have been withdrawn meanwhile.
+      if (guest && (r.guest !== true || !staffMaySign(signIns.get(ask.id), req.user))) {
+        await browserOf(k).call('POST', '/person', { minutes: 0 });
+        throw new Error('An owner needs to sign in to this one.');
+      }
       filledIn(k, r, { user: driver.last }); // left from a sign-in that ran out of time
-      Object.assign(driver, { user: req.user.id, last: req.user.id, session: device(req), until: r.until * 1000, live: r.live, site: u.host, ask: ask?.id || null });
+      Object.assign(driver, { user: req.user.id, last: req.user.id, session: device(req), until: r.until * 1000, live: r.live, site: u.host, ask: ask?.id || null, guest, pass: String(r.live || '').split('t=')[1] || '' });
+      if (guest) watchGuest(k);
       gate.record({ event: 'sign-in started', site: u.host, by: req.user.id, name: nameOf(req.user.id), ...(k === 'main' ? {} : { agent: k }) });
       res.redirect(303, back(k));
     } catch (e) {
       cardPage(req, res, e.code === 'ERR_INVALID_URL' ? 'Give the site’s address.' : e.message, 400);
+    } finally {
+      driver.starting = false;
     }
   });
   app.post('/assistant-browser/done', form, async (req, res) => {
@@ -379,13 +427,23 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
     if (!sameSite(req) || !drives(req)) return no(res, 403);
     const k = whose(req);
     try {
-      filledIn(k, await browserOf(k).call('POST', '/person', { minutes: 0 }), driverOf(k));
-      const { ask, site } = driverOf(k);
-      if (site && !ask) browsers.signed?.(k, `https://${site}`, req.user.id);
-      Object.assign(driverOf(k), { user: null, session: null, until: 0, live: '', ask: null });
+      const { ask, site, guest, pass } = driverOf(k);
+      // Somebody on the staff had an empty browser of their own. That one site comes across if the request still stands.
+      // Ended first, so a Not now pressed meanwhile can't come too late to stop it.
+      const was = ask && signIns?.get(ask);
+      const stands = guest && staffMaySign(was, req.user) && (!second.has(req.user.id) || second.passed(req.user.id, device(req))) && signIns.end(ask, req.user.id);
+      const r = await browserOf(k).call('POST', '/person', { minutes: 0, ...(stands ? { keep: pass } : {}) }, 120_000);
+      filledIn(k, r, driverOf(k));
+      if (site && !guest && (!ask || !signIns?.get(ask)?.open)) await browsers.signed?.(k, `https://${site}`, req.user.id);
+      Object.assign(driverOf(k), { user: null, session: null, until: 0, live: '', ask: null, guest: false });
       gate.record({ event: 'sign-in finished', by: req.user.id, name: nameOf(req.user.id), ...(k === 'main' ? {} : { agent: k }) });
       const a = ask && signIns?.get(ask);
-      if (a?.open && signIns.end(a.id, req.user.id)) {
+      if (guest && r.kept !== true) {
+        const task = a && taskOf(a.taskId);
+        if (stands && task) notKept(task, a, nameOf(req.user.id));
+        return task && canSee(req.user, task) ? res.redirect(303, `/t/${task.ref}`) : no(res);
+      }
+      if (stands || (a?.open && signIns.end(a.id, req.user.id))) {
         const task = taskOf(a.taskId);
         await signedIn(task, a, nameOf(req.user.id), req.user.id);
         if (task && canSee(req.user, task)) return res.redirect(303, `/t/${task.ref}`);
@@ -406,7 +464,7 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
     let card = '';
     for (const [k, b] of passed ? browsers : []) {
       try {
-        card += browserCard({ agent: k, name: called(k), sites: (await b.call('GET', '/free-sites')).sites, owner: true, others: req.user ? othersOn(k, req.user.id) : '', company: k === 'main' && browsers.setCompany ? { people: people(), who: browsers.companyWho(), on: browsers.companyOn() } : null });
+        card += browserCard({ agent: k, name: called(k), sites: (await b.call('GET', '/free-sites')).sites, owner: true, staff: k === [...browsers.keys()][0] && staffSignIn?.applies() ? { on: staffSignIn.on() } : null, others: req.user ? othersOn(k, req.user.id) : '', company: k === 'main' && browsers.setCompany ? { people: people(), who: browsers.companyWho(), on: browsers.companyOn() } : null });
       } catch {
         card += browserCard({ agent: k, name: called(k), sites: null, owner: false, error: 'The browser isn’t answering just now.' });
       }
@@ -461,6 +519,12 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
     const r = await browsers.get(k).call('POST', '/free-sites', { sites });
     gate.record({ event: 'free sites set', sites: r.sites, added: r.sites.filter((x) => !before.includes(x)), removed: before.filter((x) => !r.sites.includes(x)), by: u.id, name: nameOf(u.id), ...(k === 'main' ? {} : { agent: k }) });
     return 'Saved.';
+  });
+  change('staff-sign-in', (u, s, b) => {
+    if (!staffSignIn?.applies()) throw bad('There is nothing to set here.');
+    staffSignIn.set(b.on === '1');
+    gate.record({ event: 'staff sign-in set', why: b.on === '1' ? 'on' : 'off', by: u.id, name: nameOf(u.id) });
+    return b.on === '1' ? 'Staff can sign in to websites.' : 'Only owners and approvers can sign in now.';
   });
   // Whose work may use the company's own logins, where each person has a browser too.
   change('company-logins', (u, s, b) => {

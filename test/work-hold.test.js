@@ -55,7 +55,7 @@ test('turning it on stops running work, holds every automatic start and leaves t
   const sc1 = getTask(db, 'SC-1');
   db.prepare("INSERT INTO workers (task_id, n, kind, source_id, title, brief, status, started_at, created_at) VALUES (?, 1, 'hermes_subagent', 'child_1', 'Research', '', 'running', ?, ?)").run(sc1.id, Date.now(), Date.now());
   assert.equal(adapter.runs.length, 1);
-  const r = tasks.holdOn({ note: 'test' });
+  const r = await tasks.holdOn({ note: 'test' });
   assert.equal(r.on, true);
   assert.deepEqual(r.stopped, ['SC-1']);
   // The running task is paused by the hold: its turn is cut and a stop-only turn stops its helper.
@@ -92,7 +92,7 @@ test('the owner can still deal with any one task: Resume, a message, Run now or 
   t.after(() => tasks.stop());
   await tasks.create({ brand: 'SC', title: 'Running', brief: 'Do it' });
   await tasks.create({ brand: 'SC', title: 'Running too', brief: 'Do it' });
-  tasks.holdOn({});
+  await tasks.holdOn({});
   await until(() => adapter.runs.length === 4, 3000); // two stop-only turns
   end(adapter, 'run_3');
   end(adapter, 'run_4');
@@ -135,7 +135,7 @@ test('turning it off carries on what it stopped, lets the line go, and never lif
   await tasks.create({ brand: 'SC', title: 'Owner delayed', brief: 'b', start: false });
   tasks.pause('SC-2', { via: 'owner', note: 'mine' });
   tasks.pause('SC-3', { via: 'owner', until: new Date(Date.now() + 86400_000).toISOString() });
-  tasks.holdOn({});
+  await tasks.holdOn({});
   await until(() => adapter.runs.length === 2, 3000);
   end(adapter, 'run_2');
   await until(() => !tasks.activeRun(getTask(db, 'SC-1').id), 2000);
@@ -158,7 +158,7 @@ test('an owner pause on a task the hold stopped makes it his: turning the hold o
   const { db, adapter, tasks } = service();
   t.after(() => tasks.stop());
   await tasks.create({ brand: 'SC', title: 'Running', brief: 'Do it' });
-  tasks.holdOn({});
+  await tasks.holdOn({});
   await until(() => adapter.runs.length === 2, 3000);
   end(adapter, 'run_2');
   tasks.pause('SC-1', { via: 'owner', note: 'actually keep this one held' });
@@ -177,7 +177,7 @@ test('an end time releases it by itself, and the hold and its end time survive a
   await s.tasks.create({ brand: 'SC', title: 'Running', brief: 'Do it' });
   const at = Date.now();
   const until0 = new Date(at + 2 * 3600_000).toISOString();
-  const r = s.tasks.holdOn({ until: until0 });
+  const r = await s.tasks.holdOn({ until: until0 });
   assert.equal(r.until, until0);
   await until(() => s.adapter.runs.length === 2, 3000);
   end(s.adapter, 'run_2');
@@ -205,7 +205,7 @@ test('routine runs: held in the line, a running one is told to stop at its beat 
   const running = tasks.slots.routineAsk(meta(1));
   assert.equal(await running.wait, true);
   assert.deepEqual(tasks.slots.routineBeat(meta(1)), { admitted: true });
-  tasks.holdOn({});
+  await tasks.holdOn({});
   assert.deepEqual(tasks.slots.routineBeat(meta(1)), { admitted: true, stop: true });
   // A new routine run waits, held.
   const waiting = tasks.slots.routineAsk(meta(2));
@@ -331,7 +331,7 @@ test('global hold reconciles idle and queued Working rows without changing workf
   await tasks.create({ brand: 'SC', title: 'Idle working', brief: 'b', start: false });
   await tasks.create({ brand: 'SC', title: 'Review ready', brief: 'b', start: false });
   db.prepare("UPDATE tasks SET status='review' WHERE ref='SC-2'").run();
-  tasks.holdOn({});
+  await tasks.holdOn({});
   await tasks.fileHeld({ brand: 'SC', title: 'Queued working', brief: 'b' });
   await tick(50);
   assert.equal(statusCounts(db).working, 0);
@@ -367,7 +367,7 @@ test('hold stops a live turn even when its task is Done, without reopening or re
   t.after(() => tasks.stop());
   await tasks.create({ brand: 'SC', title: 'Done but turn still alive', brief: 'b' });
   db.prepare("UPDATE tasks SET status='done' WHERE ref='SC-1'").run();
-  tasks.holdOn({});
+  await tasks.holdOn({});
   await until(() => adapter.stops.includes('run_1'), 2000);
   await until(() => !tasks.activeRun(getTask(db,'SC-1').id), 2000);
   assert.equal(getTask(db,'SC-1').status, 'done');
@@ -396,7 +396,7 @@ test('Resume on the global overlay starts just that idle task and keeps all othe
   t.after(() => tasks.stop());
   await tasks.create({ brand: 'SC', title: 'Resume me', brief: 'Do this exact work', start: false });
   await tasks.create({ brand: 'SC', title: 'Leave held', brief: 'b', start: false });
-  tasks.holdOn({});
+  await tasks.holdOn({});
   await tasks.resumeTask('SC-1', {via:'owner'});
   await until(() => runsFor(adapter, db, 'SC-1').length === 1, 2000);
   assert.equal(runsFor(adapter, db, 'SC-1')[0].input, 'Do this exact work');
@@ -413,7 +413,7 @@ test('Done with an attached process gets stop-only cleanup and never restarts on
   const x = getTask(db,'SC-1');
   db.prepare("UPDATE tasks SET status='done' WHERE id=?").run(x.id);
   db.prepare("INSERT INTO workers (task_id,n,kind,source_id,title,brief,status,started_at,created_at) VALUES (?,1,'process','12345','Detached child','','running',?,?)").run(x.id,Date.now(),Date.now());
-  tasks.holdOn({});
+  await tasks.holdOn({});
   await until(() => adapter.runs.length === 1, 2000);
   assert.match(adapter.runs[0].input,/STOP ALL WORK/);
   assert.match(adapter.runs[0].input,/PID 12345/);
@@ -430,7 +430,7 @@ test('Done with an attached process gets stop-only cleanup and never restarts on
 test('the real Runs and limits page counts admitted work, not a held scheduler process waiting for its slot', async (t) => {
   const { db, adapter, tasks } = service();
   t.after(() => tasks.stop());
-  tasks.holdOn({});
+  await tasks.holdOn({});
   db.prepare("INSERT INTO task_types (id,name,cron_job_id,agent) VALUES (42,'Held routine','job-held','main')").run();
   const req = tasks.slots.routineAsk({sessionId:'cron_job-held_20261120_1600', jobId:'job-held', typeId:42, title:'Held routine', href:'/type/42', priority:'normal'});
   assert.equal(req.admitted,false);

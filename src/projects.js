@@ -351,10 +351,18 @@ export function reopenProject(db, id) {
 const OPEN = "('needs_you', 'review', 'working', 'waiting')";
 const SNOOZED = "((t.status IN ('needs_you', 'review') AND COALESCE(t.snoozed_until, 0) > ?) OR COALESCE(t.paused_at, 0) > 0)";
 
-export function projectInfo(db, id) {
+// Open tasks, and how many of them need the owner, for every project that has any: id -> { open, needs }. One
+// reading of the open tasks, whatever number of projects is asked about. Asked project by project it read every
+// task each one ever had, and worked out which cards stand aside (atWorkSql) once more for each of them.
+function openCounts(db, { at = now(), mine = { sql: '', args: [] } } = {}) {
+  const rows = db.prepare(`SELECT x.project_id AS id, SUM(NOT ${SNOOZED}) AS open, SUM(t.status IN ('needs_you', 'review') AND NOT ${SNOOZED} AND NOT ${atWorkSql(db)}${mine.sql}) AS needs FROM tasks t JOIN task_projects x ON x.task_id = t.id WHERE t.status IN ${OPEN} AND ${notTest()} GROUP BY x.project_id`).all(at, at, ...mine.args);
+  return new Map(rows.map((r) => [r.id, { open: r.open || 0, needs: r.needs || 0 }]));
+}
+
+// counts: openCounts, which a list of projects reads once for all of them.
+export function projectInfo(db, id, counts = openCounts(db)) {
   const p = db.prepare('SELECT p.*, b.name AS brand_name, b.key AS brand_key FROM projects p JOIN brands b ON b.id = p.brand_id WHERE p.id = ?').get(id);
   if (!p) return null;
-  const c = db.prepare(`SELECT SUM(NOT ${SNOOZED}) AS open, SUM(t.status IN ('needs_you', 'review') AND NOT ${SNOOZED} AND NOT ${atWorkSql(db)}) AS needs FROM task_projects x JOIN tasks t ON t.id = x.task_id WHERE x.project_id = ? AND t.status IN ${OPEN} AND ${notTest()}`).get(now(), now(), id);
   const routines = db.prepare('SELECT COUNT(*) AS n FROM type_projects y JOIN task_types tt ON tt.id = y.type_id WHERE y.project_id = ? AND tt.enabled = 1').get(id).n;
   const dates = db.prepare('SELECT on_date AS date, at_time AS time, label FROM project_dates WHERE project_id = ? AND on_date >= ? ORDER BY on_date, COALESCE(at_time, \'\')').all(id, ukToday());
   return {
@@ -368,8 +376,8 @@ export function projectInfo(db, id) {
     state: p.state,
     status: p.status,
     ...(p.result ? { result: p.result } : {}),
-    open_tasks: c.open || 0,
-    needs_owner: c.needs || 0,
+    open_tasks: counts.get(id)?.open || 0,
+    needs_owner: counts.get(id)?.needs || 0,
     routines,
     dates,
   };
@@ -380,10 +388,11 @@ export function listProjects(db, { brand, include_finished = false } = {}) {
   if (isGroupWord(brand)) brand = null;
   const b = brand ? readBrand(db, brand) : null;
   if (brand && !b) throw unknownBrand(db, brand);
+  const counts = openCounts(db);
   return db
     .prepare(`SELECT p.id FROM projects p JOIN brands b ON b.id = p.brand_id WHERE (? IS NULL OR p.brand_id = ?) AND (? OR p.status != 'finished') AND p.archived_at IS NULL AND b.archived_at IS NULL ORDER BY b.sort, p.name = '${OTHER}', p.name COLLATE NOCASE`)
     .all(b?.id ?? null, b?.id ?? null, include_finished ? 1 : 0)
-    .map((r) => projectInfo(db, r.id));
+    .map((r) => projectInfo(db, r.id, counts));
 }
 
 // What the Overview and a project page show. nowMs fixes "now" for tests.
@@ -395,10 +404,7 @@ export function overview(db, { nowMs = now(), line = [] } = {}) {
   const projects = db.prepare('SELECT p.*, b.name AS brand_name, b.key AS brand_key, b.sort AS brand_sort, tg.slug AS brand_slug FROM projects p JOIN brands b ON b.id = p.brand_id LEFT JOIN tags tg ON tg.brand_id = b.id WHERE p.archived_at IS NULL AND b.archived_at IS NULL').all();
   const byId = new Map(projects.map((p) => [p.id, { ...p, open: 0, needs: 0, routines: 0, coming: [] }]));
   const mine = mineSql(db, viewer()); // "needs you" is what waits on the person looking, as on the Tasks tabs
-  for (const r of db.prepare(`SELECT x.project_id AS id, SUM(NOT ${SNOOZED}) AS open, SUM(t.status IN ('needs_you', 'review') AND NOT ${SNOOZED} AND NOT ${atWorkSql(db)}${mine.sql}) AS needs FROM task_projects x JOIN tasks t ON t.id = x.task_id WHERE t.status IN ${OPEN} AND ${notTest()} GROUP BY x.project_id`).all(nowMs, nowMs, ...mine.args)) {
-    const p = byId.get(r.id);
-    if (p) Object.assign(p, { open: r.open, needs: r.needs || 0 });
-  }
+  for (const [id, c] of openCounts(db, { at: nowMs, mine })) if (byId.has(id)) Object.assign(byId.get(id), c);
   const typeProject = db.prepare('SELECT project_id FROM type_projects WHERE type_id = ? LIMIT 1');
   const closedTaskProject = db.prepare(`SELECT x.project_id FROM task_projects x JOIN tasks t ON t.id = x.task_id WHERE x.task_id = ? AND t.status NOT IN ${OPEN} AND t.status != 'chat' LIMIT 1`);
   for (const w of line) {

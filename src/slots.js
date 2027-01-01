@@ -187,6 +187,8 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
   const reserved = new Map(); // taskId -> count
   let seq = 0;
   let timer = null;
+  // While Hold all work is being switched off (keepLine): nobody in the line moves.
+  let kept = false;
 
   // Routine runs: key -> { sessionId, jobId, typeId, title, href, since, beat } while
   // holding a slot, and key -> { meta, ctrl, polled, wait } while waiting in line.
@@ -287,21 +289,54 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     }
   }
 
-  // Let waiting tasks through while slots are free, best first.
+  // The line moved: every task in it is told, once, however many joins and departures came together.
+  // Telling them at each one was the square of the line: 45 tasks carrying on at once announced over
+  // a thousand changes, and every open page checks its sign-in again for each.
+  const toTell = new Set();
+  let telling = null;
+  function tellLine() {
+    if (kept) return; // told once, when it moves again (keepLine)
+    for (const w of waiters) toTell.add(w.taskId);
+    if (telling || !toTell.size) return;
+    telling = setImmediate(() => {
+      telling = null;
+      const ids = [...toTell];
+      toTell.clear();
+      for (const id of ids) onChange(id);
+    });
+  }
+
+  // Let waiting tasks through while slots are free, best first. Whether there is room comes before
+  // whether the task is held: this runs at every start and end of a turn, and with the slots taken no
+  // waiting task has to be read at all.
   function pump() {
     if (!waiters.length) return;
     waiters.sort(before);
     const used = inUse();
+    let free = { task: room({ meta: null }, used), routine: room({ meta: {} }, used) };
     let moved = false;
     for (const w of [...waiters]) {
+      if (kept && !w.forced) continue;
       const mine = used.has(w.taskId);
-      if (w.forced || (!holdsTask(w.meta, w.taskId) && !heldAll(w) && (mine || room(w, used)))) {
+      if (w.forced || ((mine || (w.meta ? free.routine : free.task)) && !holdsTask(w.meta, w.taskId) && !heldAll(w))) {
         if (!mine) used.add(w.taskId);
         admit(w);
+        free = { task: room({ meta: null }, used), routine: room({ meta: {} }, used) };
         moved = true;
       }
     }
-    if (moved) for (const w of waiters) onChange(w.taskId);
+    if (moved) tellLine();
+  }
+
+  // Hold all work is being switched off: the tasks it stopped join the line one by one, and until the
+  // last has joined (on = false) nobody in it moves and nobody new goes past it, so the slots go in the
+  // line's own order and not to whoever asked first. Run now and the owner's own words still go.
+  function keepLine(on) {
+    if (kept === !!on) return;
+    kept = !!on;
+    if (kept) return;
+    pump();
+    tellLine();
   }
 
   function admit(w) {
@@ -346,9 +381,10 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     const key = keyFor(task, owner);
     // Routines and tasks each go in their own share of the slots, so only a wait of the
     // same kind can be ahead; one held back by the rate-limit back-off is not ahead of anyone.
-    const someoneAhead = waiters.some((w) => w.taskId !== task.id && !!w.meta === !!meta && !blockedByUsage(w) && before(w, { priority, key, seq: Infinity }) < 0);
+    // Asked only when there is a slot to take, and the wait's hold last: it reads that task.
     const overRoutines = capped({ taskId: task.id, meta, forced: force }, used);
-    const fits = room({ taskId: task.id, meta }, used);
+    const fits = !kept && room({ taskId: task.id, meta }, used);
+    const someoneAhead = !mine && fits && waiters.some((w) => w.taskId !== task.id && !!w.meta === !!meta && before(w, { priority, key, seq: Infinity }) < 0 && !blockedByUsage(w));
     if (mine || (fits && !someoneAhead && !holdsTask(meta, task.id) && !held)) {
       if (Number.isFinite(task?.line_key) && !waiters.some((w) => w.taskId === task.id)) setWaiting(task.id, false, { forget: true });
       reserved.set(task.id, (reserved.get(task.id) || 0) + 1);
@@ -364,14 +400,15 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
         // A pause forgets the place; the owner's message going instead, or the app stopping, keeps it.
         if (!waiters.some((x) => x.taskId === w.taskId)) setWaiting(w.taskId, false, { forget: !!signal?.reason?.paused });
         onChange(w.taskId);
-        for (const x of waiters) onChange(x.taskId);
+        tellLine();
         reject(abortError(signal));
       };
       signal?.addEventListener?.('abort', w.onAbort, { once: true });
       waiters.push(w);
       waiters.sort(before);
       setWaiting(task.id, true, { key, priority });
-      for (const x of waiters) onChange(x.taskId);
+      onChange(task.id);
+      tellLine();
       try {
         onWait?.();
       } catch {
@@ -433,6 +470,21 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
     const place = entryOf(found.w, found.position, lineNow());
     place.count = seen.size;
     return place;
+  }
+
+  // Which of these tasks wait in the line but are held there, as their entries in queue() say, asking
+  // only their own holds. A card that steps aside for newer work asks this (db.js atWork), several times a
+  // page: building the line for it read every waiting task each time.
+  function heldAmong(taskIds) {
+    const asked = new Set(taskIds);
+    const held = new Set();
+    waiters.sort(before);
+    for (const w of waiters) {
+      if (!asked.size) break;
+      if (!asked.delete(w.taskId)) continue;
+      if (!w.forced && (holdsTask(w.meta, w.taskId) || allHeld(w.taskId, w.meta))) held.add(w.taskId);
+    }
+    return held;
   }
 
   // Whether a run of this routine is waiting in line. The workers' poll asks it for every scheduled
@@ -503,7 +555,7 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
   function reprioritise(taskId, priority) {
     for (const w of waiters) if (w.taskId === taskId) w.priority = priority;
     pump();
-    for (const w of waiters) onChange(w.taskId);
+    tellLine();
   }
 
   function status() {
@@ -838,8 +890,10 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
   return {
     acquire,
     pump,
+    keepLine,
     queue,
     placeOf,
+    heldAmong,
     keep,
     runNow,
     reprioritise,
@@ -894,6 +948,9 @@ export function createSlots({ db, holders, helpers = () => 0, helperTasks = () =
           // the database is already closed: the last mark stands
         }
       }
+      clearImmediate(telling);
+      telling = null;
+      toTell.clear();
       for (const w of waiters.splice(0)) w.reject(Object.assign(new Error('The app is stopping.'), { name: 'AbortError' }));
     },
   };

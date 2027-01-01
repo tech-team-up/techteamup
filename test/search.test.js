@@ -166,6 +166,38 @@ test('a search of the live-sized data answers in well under a keystroke', async 
   assert.ok(took.at(-1) < 150, `slowest search ${took.at(-1).toFixed(0)} ms`);
 });
 
+test('the first read of every title gives the thread back as it goes, and misses nothing changed meanwhile', async () => {
+  const { db, add } = make();
+  const made = [];
+  db.transaction(() => {
+    for (let i = 0; i < 3500; i++) made.push(add('SC', `Harbour task number ${i}`, { ago: 40 }));
+  })();
+  const s = createSearch({ db, workerVocab: false });
+  let turns = 0;
+  let on = true;
+  const turn = () => {
+    turns++;
+    if (on) setImmediate(turn);
+  };
+  const warm = s.warm();
+  turn();
+  // Renamed after its slice was read, and one filed, while the rest are still to come.
+  db.prepare('UPDATE tasks SET title = ?, updated_at = ? WHERE id = ?').run('Lighthouse repainting', NOW, made[0].id);
+  const filed = add('SC', 'Breakwater survey', { ago: 0 });
+  await warm;
+  on = false;
+  assert.ok(turns >= 3, `the thread was given back ${turns} times`);
+  assert.equal(s.search('lighthouse repainting', { now: NOW }).results[0].ref, made[0].ref);
+  assert.equal(s.search('breakwater survey', { now: NOW }).results[0].ref, filed.ref);
+  assert.equal(s.search(made[3499].ref, { now: NOW }).results[0].ref, made[3499].ref);
+  // A search that comes first reads them all at once, and the fill stops there.
+  const s2 = createSearch({ db, workerVocab: false });
+  const going = s2.warm();
+  assert.equal(s2.search(made[3000].ref, { now: NOW }).results[0].ref, made[3000].ref);
+  await going;
+  db.close();
+});
+
 test('marks: titles and text show what matched; next words are one mark', () => {
   const hl = highlights('More links for Harbour Coffee', ['harbour', 'coffee']);
   assert.equal(markTitle('More links for Harbour Coffee', hl), 'More links for <mark>Harbour Coffee</mark>');
