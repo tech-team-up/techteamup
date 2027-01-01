@@ -44,6 +44,9 @@ test('a card that needs the owner keeps its place and its time while work goes o
   await tasks.note(old, 'The file is ready.', { source: 'Another task' });
   assert.ok(getTask(db, old).updated_at >= now, 'the note and the summary are changes');
 
+  // While the turn the note started goes on, the card steps aside (test/card-steps-aside.test.js).
+  assert.deepEqual((await tab('needs_you')).map((r) => r[0]), [newer]);
+  db.prepare("UPDATE task_runs SET status = 'completed'").run();
   const rows = await tab('needs_you');
   assert.deepEqual(rows.map((r) => r[0]), [newer, old]);
   near(rows[1][1], now - 5 * HOUR);

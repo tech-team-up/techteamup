@@ -515,6 +515,9 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   addColumn('tasks', 'slot_wait_since', 'INTEGER');
   // The few tasks waiting for a slot, for the start-up reset (tasks.js): not every task (19.6 MB).
   db.exec('CREATE INDEX IF NOT EXISTS tasks_slot_wait ON tasks(id) WHERE slot_wait_since IS NOT NULL');
+  // When the agent last said the card already up still stands (task_update with that status again), so it
+  // stays with the owner while the turn goes on (atWork).
+  addColumn('tasks', 'card_ok_at', 'INTEGER');
   // The task's place in that line when the owner moved it up or down (slots.js moveInLine):
   // kept through a restart of the app, forgotten once it goes or is paused. NULL: by priority and time.
   addColumn('tasks', 'line_key', 'REAL');
@@ -1248,6 +1251,34 @@ LEFT JOIN questions ql ON ql.id = (SELECT id FROM questions WHERE set_id = qs.id
 // A held task whose hold check has put the question to the owner is not held from view.
 const SNOOZED_SQL = `((t.status IN ('needs_you', 'review') AND COALESCE(t.snoozed_until, 0) > ?) OR (t.status NOT IN ('done', 'chat') AND COALESCE(t.paused_at, 0) > 0 AND COALESCE(t.hold_asked_at, 0) = 0) OR (t.status = 'working' AND ${GLOBAL_HELD_SQL}))`;
 
+// A card steps aside while newer work goes on. A turn the app starts beside an open card (a routine's note,
+// a worker's result, a repeating job, words from the Ask box, a check) may change what it asks, so until
+// that turn ends the task is shown under Working, not Needs you, and then comes back by itself if the card
+// is still up. Nothing is stored and the card isn't touched: it can still be answered on the task's page.
+// Only work newer than the card counts. The turn that put it up, or has since said it still stands
+// (card_ok_at), leaves it with the owner, so a long turn can't hide a live question. So does an open set of
+// questions (the owner may be part-way through it), and a turn that can't start yet: one held in the line
+// (lineHeld), or with all work on hold.
+const heldInLine = new WeakMap();
+// lineHeld: reads the ids of the tasks whose turn waits in the line but is held there (tasks.js).
+export const watchLine = (db, lineHeld) => heldInLine.set(db, lineHeld);
+export function atWork(db) {
+  const since = 'MAX(COALESCE(t.needs_at, t.updated_at), COALESCE(t.card_ok_at, 0))';
+  const going = "SELECT 1 FROM task_runs r WHERE r.task_id = t.id AND r.status = 'running' AND r.kind != 'pause'";
+  const rows = db.prepare(`SELECT t.id, EXISTS (${going}) AS going FROM tasks t WHERE t.status IN ('needs_you', 'review') AND NOT ${GLOBAL_HELD_SQL}
+    AND NOT EXISTS (SELECT 1 FROM question_sets q WHERE q.task_id = t.id AND q.status = 'open')
+    AND (EXISTS (${going} AND r.created_at > ${since})
+      OR (NOT EXISTS (${going}) AND (COALESCE(t.slot_wait_since, 0) > ${since} OR EXISTS (SELECT 1 FROM queued w WHERE w.task_id = t.id AND w.created_at > ${since}))))`).all();
+  if (!rows.length) return new Set();
+  const held = rows.every((r) => r.going) ? null : heldInLine.get(db)?.();
+  return new Set(rows.filter((r) => r.going || !held?.has(r.id)).map((r) => r.id));
+}
+// The same, as SQL for a query on tasks (alias t). The ids are the database's own whole numbers.
+export const atWorkSql = (db) => {
+  const ids = [...atWork(db)];
+  return ids.length ? `t.id IN (${ids.join(', ')})` : '0';
+};
+
 const withTags = (row) => (row ? { ...row, tags: parseTags(row.tags_json), project: row.project_slug ? { name: row.project_name, slug: row.project_slug } : null } : null);
 
 // Answer buttons the assistant offered with a Needs you question.
@@ -1275,7 +1306,7 @@ export function statusCounts(db, tags = [], scope = scopeFor(db, viewer()), { do
   // A Done task is never held, so Done is counted straight from the status index and only the open
   // tasks (a hundred or so, not every task ever) are checked for being held.
   const open = STATUSES.filter((s) => s !== 'done');
-  const rows = db.prepare(`SELECT CASE WHEN ${SNOOZED_SQL} THEN 'held' ELSE t.status END AS s, COUNT(*) AS n FROM tasks t
+  const rows = db.prepare(`SELECT CASE WHEN ${SNOOZED_SQL} THEN 'held' WHEN ${atWorkSql(db)} THEN 'working' ELSE t.status END AS s, COUNT(*) AS n FROM tasks t
     WHERE t.status IN (${open.map(() => '?').join(', ')}) AND ${notTest()}${f ? ` AND ${f.sql}` : ''} GROUP BY s`).all(Date.now(), ...open, ...(f ? f.args : []));
   for (const r of rows) if (r.s in counts) counts[r.s] += r.n;
   if (!done) return counts;
@@ -1346,8 +1377,9 @@ export function mineSql(db, user) {
 export function needsCounts(db, user = viewer()) {
   const at = Date.now();
   const m = mineSql(db, user);
-  const total = db.prepare(`SELECT COUNT(*) AS n FROM tasks t WHERE t.status IN ('needs_you', 'review') AND NOT ${SNOOZED_SQL} AND ${notTest()}${m.sql}`).get(at, ...m.args).n;
-  const rows = db.prepare(`SELECT tg.slug, COUNT(*) AS n FROM task_tags x JOIN tags tg ON tg.id = x.tag_id JOIN tasks t ON t.id = x.task_id WHERE t.status IN ('needs_you', 'review') AND NOT ${SNOOZED_SQL} AND ${notTest()}${m.sql} GROUP BY tg.id`).all(at, ...m.args);
+  const busy = atWorkSql(db);
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM tasks t WHERE t.status IN ('needs_you', 'review') AND NOT ${SNOOZED_SQL} AND NOT ${busy} AND ${notTest()}${m.sql}`).get(at, ...m.args).n;
+  const rows = db.prepare(`SELECT tg.slug, COUNT(*) AS n FROM task_tags x JOIN tags tg ON tg.id = x.tag_id JOIN tasks t ON t.id = x.task_id WHERE t.status IN ('needs_you', 'review') AND NOT ${SNOOZED_SQL} AND NOT ${busy} AND ${notTest()}${m.sql} GROUP BY tg.id`).all(at, ...m.args);
   // Urgent requests count as needing the owner too: the Inbox badge and the tab title show them.
   const urgent = urgentCount(db, at, user?.id ?? null);
   // So does a workspace an assistant made, until an owner says who sees it (whosees.js).
@@ -1427,8 +1459,9 @@ export function getTasksByIds(db, ids) {
   const want = [...new Set((ids || []).filter(Number.isFinite))];
   if (!want.length) return [];
   const byId = new Map();
+  const busy = atWork(db);
   for (const row of db.prepare(`${TASK_SELECT} WHERE t.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(want))) {
-    if (!byId.has(row.id)) byId.set(row.id, row);
+    if (!byId.has(row.id)) byId.set(row.id, { ...row, at_work: busy.has(row.id) });
   }
   return want.filter((id) => byId.has(id)).map((id) => withGrants(db, withTags(byId.get(id))));
 }
@@ -1477,17 +1510,19 @@ export const byListed = (a, b) => listedAt(b) - listedAt(a) || b.id - a.id;
 
 // tags: every one must be on the task (names, slugs or brand keys). brand is the old filter
 // and means the same as a tag; project = the task's project (name or slug).
-// snoozed: true = only snoozed tasks, false = none of them, unset = both.
+// snoozed: true = only snoozed tasks, false = none of them, unset = both. false is a list as the owner sees
+// it, so there a card with newer work going on is under Working (atWork); unset goes by the status alone.
 // runs: false = leave out routine runs (runtasks.js), true = only them, unset = both.
 export function listTasks(db, opts = {}) {
   const picked = taskIds(db, opts);
   if (!picked.length) return [];
   const place = new Map(picked.map((id, i) => [id, i]));
+  const busy = atWork(db);
   return db
     .prepare(`${TASK_SELECT} WHERE t.id IN (SELECT value FROM json_each(?))`)
     .all(JSON.stringify(picked))
     .sort((a, b) => place.get(a.id) - place.get(b.id))
-    .map(withTags);
+    .map((row) => ({ ...withTags(row), at_work: busy.has(row.id) }));
 }
 
 // Just the ids of the tasks listTasks would list, newest first, from the indexes: for a caller that
@@ -1537,9 +1572,11 @@ export function taskIds(db, { tags = [], brand, project, projectId, status, quer
   const col = listed && !Array.isArray(ids) ? LISTED_COLUMN[st] : null;
   // Written out for Done: an index of only the finished tasks is used only when the query says so itself.
   if (col === 'done_at') where.push("t.status = 'done'");
+  else if (st === 'working' && snoozed === false) where.push(`t.status IN ('working', 'needs_you', 'review') AND (t.status = 'working' OR ${atWorkSql(db)})`);
   else if (st) {
     where.push('t.status = ?');
     args.push(st);
+    if (snoozed === false && (st === 'needs_you' || st === 'review')) where.push(`NOT ${atWorkSql(db)}`);
   } else where.push("t.status != 'chat'"); // chats are not tasks
   if (typeId) {
     where.push('t.task_type_id = ?');
