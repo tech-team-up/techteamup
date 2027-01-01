@@ -1056,7 +1056,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
         const last = lastFor(task.id);
         if (last != null) forId = last;
       }
-      if (forId == null && kind === 'start' && nowTask.of_nobody) forId = 0;
+      if (forId == null && nowTask.of_nobody) forId = 0;
       // Somebody who has left or can't open it any more: then it is nobody's, never the lead's.
       if (forId && (note || restartCut || CARRIES_ON.has(kind))) {
         const was = person(db, forId);
@@ -1070,8 +1070,10 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
       // A team with its own agent never has its words given to another one, whatever led here.
       if (teamsOn(db) && workerOf(db, nowTask).type === 'agent' && !allWorkChat(db, nowTask) && walledFrom(db, nowTask.brand_id, agent)) throw new Error(`${teamRow(db, nowTask.brand_id).name} has its own assistant, which isn't ready: a company owner connects it in Admin settings, Agents.`);
       if (reach && !isChat(nowTask) && !reach.has(nowTask.brand_id)) throw new Error(`${agent.name} is limited to other workspaces: hand the task to another agent.`);
-      runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null, nobody: kind === 'pause' || (forId != null && !person(db, forId)) }) : null;
-      if (!runKey) noted = noteRun(forId ?? ownerIdOf(db, nowTask), { taskId: task.id });
+      // Nor has anybody asked for the stop of a pause or a review of the app's own: they open nobody's accounts.
+      const nobody = kind === 'pause' || isReview(kind) || (forId != null && !person(db, forId));
+      runKey = member ? issueRunKey(db, member.id, { taskId: task.id, agentId: agent?.id ?? null, nobody }) : null;
+      if (!runKey) noted = noteRun(nobody ? 0 : forId ?? ownerIdOf(db, nowTask), { taskId: task.id });
       const memberRules = `${reach ? `\n\n${limitedRunRules(db, agent, names.owner)}` : ''}${runKey ? `\n\n${teamsOn(db) ? teamRunRules({ sharing: sharesByDefault(db) }) : memberRunRules(names.owner)}` : ''}`;
       const forWhom = runKey ? (teamsOn(db) ? teamRunNote(db, runKey.token, member, task.id) : memberRunNote(runKey.token, member.label, names.owner)) : '';
       // Staff's work (a member's run, or a limited agent's) is given its workspaces' working rules, never
@@ -2728,7 +2730,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     const peopleArgs = ['owner', 'worker', 'add_watchers', 'remove_watchers'].filter((k) => args[k] != null && args[k] !== '' && !(Array.isArray(args[k]) && !args[k].length));
     if (peopleArgs.length) {
       assign(ref, args);
-      const rest = Object.keys(args).filter((k) => !['ref', ...peopleArgs].includes(k) && args[k] != null);
+      const rest = Object.keys(args).filter((k) => !['ref', 'from', ...peopleArgs].includes(k) && args[k] != null);
       if (!rest.length) return publicTask(getTask(db, ref));
     }
     // A repeating job's turn works beside a question that was there before it: it never takes it down.
@@ -3296,7 +3298,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
   // Change a task's owner, worker or watchers. by = the person making the change (null: the agent).
   // A worker change is a handover: an agent handed a task gets a turn with what was said so far; a
   // person handed one stops the agent's going turn and is told.
-  function assign(ref, { owner, worker, add_watchers, remove_watchers } = {}, { by = null } = {}) {
+  function assign(ref, { owner, worker, add_watchers, remove_watchers, from = null } = {}, { by = null } = {}) {
     let task = getTask(db, ref);
     if (!task) throw noTask(ref);
     if (isChat(task)) throw new Error(`${task.ref} is a chat, not a task: it has no owner or worker.`);
@@ -3330,13 +3332,14 @@ If the answer/question is unchanged, preserve it and any open multi-question set
     task = getTask(db, ref);
     const after = workerOf(db, task);
     const byName = by?.id ? person(db, by.id)?.label : names.assistant;
-    if (after.key !== before.key) handOver(task, before, after, by, byName);
+    if (after.key !== before.key) handOver(task, before, after, by, byName, from);
     if (owner != null && owner !== '') tell(task, `${byName || 'Someone'} made you the owner of: ${task.title}`, [ownerIdOf(db, task)], by?.id);
     emit(task.id, { type: 'task' });
     return publicTask(task);
   }
 
-  function handOver(task, before, after, by, byName) {
+  // from: whose work handed it over (0: nobody's), so the turn isn't taken for its new lead's own.
+  function handOver(task, before, after, by, byName, from = null) {
     if (after.type === 'person') {
       const going = activeRun(task.id);
       if (going && going.kind !== 'pause') setTimeout(() => cutShort(going.run_id, `the task was handed to ${after.name}`), 0).unref?.();
@@ -3366,7 +3369,7 @@ If the answer/question is unchanged, preserve it and any open multi-question set
         !ran ? task.brief : '',
         `[TechTeamUp] ${byName || 'Someone'} handed this task to you, ${after.name}${before.type === 'person' ? ` (${before.name} was working it)` : fromAgent ? `, from ${before.name}, another agent: you have none of its conversation, so read the task with task_get first` : ''}.${said ? ` What was said on it, oldest first:\n\n${said}` : ''}${talk ? `\n\nThe task's brief, then its conversation with ${before.name} so far, oldest first:\n\n${task.brief}\n\n${talk}` : ''}`,
       ].filter(Boolean).join('\n\n');
-      await enqueue(task, text, null, { author: by?.id ?? null });
+      await enqueue(task, text, null, { author: by?.id ?? null, from });
     })().catch((e) => log.error(`handover ${task.ref}: ${e.message}`));
   }
 

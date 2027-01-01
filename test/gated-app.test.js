@@ -1415,10 +1415,12 @@ test('an account of somebody’s own and one of the company’s: one card, one l
   const none = issueRunKey(x.db, 1, { taskId: getTask(x.db, other).id, nobody: true }).token;
   await x.mcp('task_note', { ref: x.task.ref, text: 'Open the mailbox.', source: 'Look-up', act: true, run: none });
   assert.equal(x.db.prepare('SELECT from_user FROM notes ORDER BY id DESC LIMIT 1').get().from_user, 0);
-  assert.match((await x.mcp('task_message', { ref: x.task.ref, text: 'Open my mailbox.', via: 'Telegram', run: none })).error, /nobody behind it/);
-  assert.match((await x.mcp('task_update', { ref: other, owner: 'Priya', run: none })).error, /nobody behind it/);
+  assert.match((await x.mcp('task_message', { ref: x.task.ref, text: 'Open my mailbox.', via: 'Telegram', run: none })).refused, /nobody behind this turn/);
+  assert.match((await x.mcp('task_update', { ref: other, owner: 'Priya', run: none })).refused, /nobody behind this turn/);
   const made = await x.mcp('task_create', { brand: x.db.prepare('SELECT name FROM brands WHERE id = ?').get(brand).name, title: 'Look again', brief: 'b', run: none });
   assert.equal(getTask(x.db, made.ref).of_nobody, 1);
+  const keyless = await x.mcp('task_create', { brand: x.db.prepare('SELECT name FROM brands WHERE id = ?').get(brand).name, title: 'Look once more', brief: 'b' });
+  assert.equal(getTask(x.db, keyless.ref).of_nobody, 1, 'nor is one filed with no run key its lead’s');
 
   // One list. Hers is on hers alone, and hers to take off.
   const page = await (await her.get('/connections')).text();

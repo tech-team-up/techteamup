@@ -251,3 +251,25 @@ test('the lead’s note isn’t pushed into a turn that is nobody’s, and a tas
   await until(first);
   assert.equal(first().for_user, 0);
 });
+
+test('a review of the app’s own opens nobody’s accounts, and what follows it is for whoever was last', async (t) => {
+  const s = await two(t, 'member');
+  s.tasks.update(s.ref, { status: 'waiting', ...WAIT() });
+  await s.tasks.message(s.ref, 'Order it', { user: { id: s.priya } });
+  await s.ends(await s.nth(1));
+  await s.tasks.startRun(getTask(s.db, s.ref), 'review', '[TechTeamUp] Reviewing this task.');
+  assert.equal(s.who(), null);
+  await s.ends(await s.nth(2));
+  await s.tasks.note(s.ref, 'Yes was tapped.', { source: 'Approvals', act: true });
+  assert.equal((await s.nth(3)).for_user, s.priya);
+});
+
+test('a task handed to a new lead by somebody else’s work doesn’t start as the lead’s', async (t) => {
+  const s = await two(t, 'member');
+  const made = await s.tasks.create({ brand: s.db.prepare('SELECT name FROM brands ORDER BY sort, id LIMIT 1').get().name, title: 'His', brief: 'Open the mailbox.', owner: '1', worker: '1' });
+  const id = getTask(s.db, made.ref).id;
+  s.tasks.update(made.ref, { owner: String(s.priya), worker: 'agent:1', from: 1 });
+  const run = () => s.db.prepare('SELECT for_user FROM task_runs WHERE task_id = ?').get(id);
+  await until(run);
+  assert.equal(run().for_user, 1);
+});

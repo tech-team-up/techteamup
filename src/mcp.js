@@ -471,7 +471,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
   const workOf = (extra) => (!runsNamed() ? null : ofNobody(extra) ? 0 : extra?.scope?.userId ?? 0);
   // A note left by the task's own turn, its own review's finding among them.
   const onIt = (extra, ref) => extra?.scope?.taskId != null && getTask(db, ref)?.id === extra.scope.taskId;
-  const NO_PERSON = 'This turn carries on with nobody behind it, as whoever it was for has left or can\'t open the task any more. ';
+  const NO_PERSON = 'There is nobody behind this turn: it is a check of the app\'s own, or whoever it was for has left or can\'t open the task any more. ';
   const onOwnTask = (extra, ref) => {
     if (runsNamed() && !onIt(extra, ref)) throw new Error('A worker goes on the task this turn is for. Nothing was done: leave a note on the other one with task_note.');
   };
@@ -510,7 +510,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     const alone = extra?.scope?.taskId != null && unattended(db, extra.scope.taskId);
     // Marked as the task is saved, before its first turn can do anything.
     const from = knowsOn(db) && extra?.scope ? runAt(extra.scope) : null;
-    const onSaved = (id) => { if (ofNobody(extra)) db.prepare('UPDATE tasks SET of_nobody = 1 WHERE id = ?').run(id); if (alone) madeUnattended(db, id); if (from != null && typeof from !== 'object') sameAbout(db, from, id); };
+    const onSaved = (id) => { if (workOf(extra) === 0) db.prepare('UPDATE tasks SET of_nobody = 1 WHERE id = ?').run(id); if (alone) madeUnattended(db, id); if (from != null && typeof from !== 'object') sameAbout(db, from, id); };
     const r = await tasks.create({ ...a, caller, onSaved });
     if (goalId != null && r?.ref) db.prepare('UPDATE tasks SET goal_id = ? WHERE ref = ?').run(goalId, r.ref);
     // Until a workspace has goals there is nothing to link to, so nothing is said about it.
@@ -572,7 +572,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     if (a.worker) noToolRunOnTest(a.ref); // a handover starts a turn with its brief
     const from = extra?.scope?.taskId ?? getTask(db, a.ref)?.id;
     if ((a.owner || a.worker || a.add_watchers?.length) && from != null && unattended(db, from)) throw limit('This turn was started by the timetable, with nobody asking just now, so it changes no task\'s owner, worker or watchers: say what you suggest in the result. Nothing was done.');
-    if ((a.owner || a.worker || a.add_watchers?.length) && ofNobody(extra)) throw limit(`${NO_PERSON}So it changes no task's owner, worker or watchers: say what you suggest in the result. Nothing was done.`);
+    if ((a.owner || a.worker || a.add_watchers?.length || a.remove_watchers?.length) && ofNobody(extra)) throw limit(`${NO_PERSON}So it changes no task's owner, worker or watchers: say what you suggest in the result. Nothing was done.`);
     const estimate = [estimate_minutes, steps_done, steps_total].some((x) => x != null);
     // Checked before anything else is saved, so a refused estimate leaves the whole update unapplied.
     if (estimate_minutes != null && !estimateOk(estimate_minutes)) throw new Error(estimateRefusal(estimate_minutes, names.owner));
@@ -617,7 +617,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       if (model && !more()) return withEstimate(model);
       const own = keepOnTask(db, a.ref, rest);
       kept = own.kept;
-      r = { ...tasks.update(a.ref, checkReview(db, own.given)), ...(model?.next ? { next: model.next } : {}) };
+      r = { ...tasks.update(a.ref, { ...checkReview(db, own.given), ...(a.worker ? { from: workOf(extra) } : {}) }), ...(model?.next ? { next: model.next } : {}) };
     } catch (err) {
       putBack();
       throw err;
