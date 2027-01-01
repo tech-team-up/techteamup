@@ -884,6 +884,9 @@ async function refreshLive() {
       holder.__v = d.v || null;
       steady(holder, d.list, { free: Date.now() < freeUntil });
       endHeld(holder, d.list);
+      // An urgent request that came with it shows in the same step. Left to the next tick it sat above the screen for up
+      // to a second, and then moved everything under a finger already on its way down.
+      showArrived();
       tickProgress();
       // A tab chosen while this refresh was on its way wins over the tab it was rendered for.
       if (chosenTab) showTab(chosenTab);

@@ -466,7 +466,9 @@ test('Ready for review: its own tab and cards; Approve makes it Done quietly; No
   assert.ok(panel.indexOf('Ready for your review</h3>') < panel.indexOf('Shortlist for hiring'));
   // The run through them: questions, then reviews, and where a task now stands.
   const q = await (await fetch(`${base}/queue?cur=SC-1`)).json();
-  assert.deepEqual(q, { refs: ['SC-3', 'SC-2', 'SC-1'], status: 'review', snoozed: false });
+  const { card, ...rest } = q;
+  assert.deepEqual(rest, { refs: ['SC-3', 'SC-2', 'SC-1'], status: 'review', snoozed: false });
+  assert.match(card, /^[\w-]{16}$/, 'which card it is');
   assert.match(await (await fetch(`${base}/t/SC-1`)).text(), /<div class="qrun" data-qrun hidden>[\s\S]*?data-skip>Skip for now/);
   tasks.update('SC-3', { status: 'working', summary: 'x' });
   assert.match(panel, /<article class="card decision review[^"]*"/);
