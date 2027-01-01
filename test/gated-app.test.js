@@ -1051,6 +1051,18 @@ test('a website that shows money waits for an owner, who reads who else would ge
     assert.match(await (await me.get(`/assistant-browser?ask=${ask}`)).text(), words);
   }
   assert.match((await connect({ system: 'HSBC', url: 'https://www.hsbc.co.uk/', shows: 'bank balances' })).error, /never signed in to banks/);
+  // Nor from the page for signing in with no task, by somebody who may approve sending.
+  const opened = () => x.asked.filter((a) => a[1] === '/person' && a[2].minutes).length;
+  const before = opened();
+  for (const url of ['https://www.linnworks.net/', 'go.xero.com', 'https://go.xero.com./', 'https://outlook.office.com/mail']) {
+    const res = await her.form('/assistant-browser', { url });
+    assert.equal(res.status, 400, url);
+    assert.match(await res.text(), /An owner needs to sign in to this one/);
+  }
+  assert.equal(opened(), before, 'the browser was never told to open it');
+  assert.equal((await her.form('/assistant-browser', { url: 'https://courier.example/' })).status, 303, 'other sites are still hers');
+  await her.form('/assistant-browser/done', {});
+  assert.equal(x.db.prepare("SELECT by_user FROM connected_sites WHERE site = 'courier.example'").get().by_user, x.priya, 'and listed');
   // Anything else goes on as it did.
   x.signs(IN);
   assert.equal((await connect({ system: 'Trello', url: 'https://trello.com/login' })).status, 'connected');
@@ -1079,6 +1091,11 @@ test('a system an owner kept to owners isn’t handed to everyone by signing in 
   for (const [n, a] of [['connection_request', { system: 'The accounts' }], ['browser_sign_in', {}]]) assert.match((await go(n, a)).error, /isn’t on for everyone who shares this browser[^]*private task/, n);
   assert.equal(x.db.prepare('SELECT COUNT(*) n FROM sign_in_asks').get().n, 0);
   assert.equal(x.asked.filter((a) => a[1] === '/sign-in').length, 0);
+  // A website connected before its look-ups were kept to owners isn't signed back in for everyone either.
+  x.db.prepare("INSERT INTO connected_sites (browser, site, name, url, by_user, at) VALUES ('main', 'xero.com', 'Xero', 'https://go.xero.com/', 1, 1)").run();
+  for (const a of [{ system: 'Xero' }, { system: 'The accounts' }, { system: 'Xero', do: 'login' }]) assert.match((await go('connection_request', a)).error, /isn’t on for everyone who shares this browser/, JSON.stringify(a));
+  assert.equal(x.asked.filter((a) => a[1] === '/sign-in').length, 0);
+  x.db.prepare('DELETE FROM connected_sites').run();
   // Given to that workspace by an owner, its website is an owner's to open like any other that shows money.
   setConnection(x.db, main, 'xero', { used_by: 'teams', teams: [brand] }, 1);
   assert.equal((await go('connection_request', { system: 'The accounts' })).status, 'waiting for an owner');

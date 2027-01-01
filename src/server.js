@@ -500,7 +500,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const name = String(system || row?.name || u.hostname.replace(/^www\./, '')).trim();
     SITE_NAME.check(name);
     const first = row ? null : ownersFirst({ agent: k, name, site: u.hostname, shows });
-    const svc = first && cards ? systemAt(name, u.hostname) : null;
+    const svc = cards && teamsOn(db) && personOfKey(k) == null ? systemAt(row ? '' : name, u.hostname) : null;
     const here = cards ? await systems.all().catch(() => null) : null;
     if (svc) {
       // Its look-ups are on for fewer people than use this browser: its website would hand them what an owner kept back.
@@ -526,7 +526,7 @@ export function createApp({ operatorLogins = [], systems = null, whatsapp = null
     const a = signIns.ask({ taskId: task.id, agent: k, url: u.href, name, why: why || 'The assistant needs it for this task.', left: saved ? '' : r.why || '', shows, own: !first && saved && r.state !== 'off' });
     signIns.asked?.(task, a);
     const offer = /1Password isn't connected/.test(r.why || '') && here?.offered.includes('onepassword') && by != null && gateOwner(person(db, by));
-    if (first) return { system: name, site: u.hostname, status: 'waiting for an owner', next: `The task shows a company owner one button, Open ${name}, and says that ${first.names} could then ask about ${first.shows}, because they share this browser. Send only a summary with task_update (no status, needs, context, options or action), say in a line that an owner decides, then end your turn.${svc && here?.offered.includes(svc) ? ` If they would rather keep it to owners, call this again with system ${SYSTEMS[svc].name} and how lookups: that link can be kept to them.` : ''}` };
+    if (first) return { system: name, site: u.hostname, status: 'waiting for an owner', next: `The task shows a company owner one button, Open ${name}, and says that ${first.names} could then ask about ${first.shows}, because they share this browser. Send only a summary with task_update (no status, needs, context, options or action), say in a line that an owner decides, then end your turn.${first && svc && here?.offered.includes(svc) ? ` If they would rather keep it to owners, call this again with system ${SYSTEMS[svc].name} and how lookups: that link can be kept to them.` : ''}` };
     return { system: name, site: u.hostname, status: 'waiting for a person to sign in', because: r.why || undefined, next: `The task shows them one button, Open ${name}. Send only a summary with task_update (no status, needs, context, options or action), say in a line that they sign in there and you do the rest, then end your turn.${offer ? ' You can add that with 1Password connected (connection_request, system onepassword) you would sign in by yourself next time.' : ''}` };
   }
   const cardTools = (cards || hasGate) && {

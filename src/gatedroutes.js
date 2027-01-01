@@ -399,6 +399,10 @@ export function gatedRoutes(app, { browsers = new Map(), signIns = null, signsIt
       // Left open on another device of theirs: this one takes over, and the page there stops.
       if ((driver.starting || (driver.until > Date.now() && !drives(req))) && browserOf(k).person == null) throw new Error('Someone else is using it just now.');
       const u = new URL(url);
+      u.hostname = u.hostname.replace(/\.+$/, '');
+      // With no task asking, the address is all there is to go by. An owner's site stays an owner's here too.
+      const isOwner = !!people().find((p) => p.id === req.user.id)?.owner;
+      if (!ask && !isOwner && browserOf(k).person == null && ownersFirst({ agent: k, name: '', site: u.hostname, shows: '' })) throw new Error('An owner needs to sign in to this one.');
       driver.starting = true;
       if (guest && !(await takesGuests(k, u.href))) throw new Error('An owner needs to sign in to this one.');
       const r = await browserOf(k).call('POST', '/person', { minutes: 10, url: u.href, ...(guest ? { guest: true } : { fill: signsItself(k) }) }, 120_000); // signing itself in first takes its time
