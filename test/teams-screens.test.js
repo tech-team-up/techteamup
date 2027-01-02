@@ -121,9 +121,9 @@ test('an owner sets up a team from the screen, and a mistake says why', async (t
   assert.equal(T.team(db, made.brand_id), null);
 });
 
-test('an ask says who it is for before anything is sent', async (t) => {
+test('an ask says which workspace it goes in before anything is sent', async (t) => {
   const { db, id, team } = await start(t);
-  assert.throws(() => T.askPlace(db, 1, {}), /Choose who this is for/);
+  assert.throws(() => T.askPlace(db, 1, {}), /Choose a workspace/);
   assert.deepEqual(T.askPlace(db, id.clerk, {}), { team: team.Finance, own: false }, 'in one team: that one');
   assert.throws(() => T.askPlace(db, id.clerk, { team: team.Sales }), /can't start work/);
   assert.throws(() => T.askPlace(db, id.settings, {}), /aren't in a workspace yet/);
@@ -180,6 +180,30 @@ test('Private sits beside the ask box, starts as the workspace has it, and can b
   assert.match(sw(await box()), / checked/, 'a workspace whose tasks start private starts it on');
   const at = (own) => T.askPlace(db, id.clerk, { team: team.Finance, own });
   assert.deepEqual([at(null).own, at(true).own, at(false).own], [true, true, false]);
+});
+
+test('the Ask box starts on the workspace the last ask went in, for that person, while they may still use it', async (t) => {
+  const { db, id, team, as } = await start(t);
+  T.setPeople(db, team['Company-wide'], [], 1);
+  T.setPeople(db, team.Sales, [id.clerk], 1);
+  const clerk = await as('clerk');
+  const box = async (go = clerk) => (await go('/')).text.match(/<form[^>]*class="ask[\s\S]*?<\/form>/)[0];
+  const on = (html) => [...html.matchAll(/name="team" value="(\d+)"[^>]* checked/g)].map((m) => Number(m[1]));
+  let n = 0;
+  const sent = (who, where, own = 0) => db.prepare("INSERT INTO asks (id, text, started, status, user_id, team_id, own) VALUES (?, 'x', ?, 'done', ?, ?, ?)").run(`a${++n}`, n, who, where, own);
+  assert.match(await box(), /Which workspace\?<\/b>/);
+  assert.deepEqual(on(await box()), [], 'a first ask chooses');
+  sent(id.clerk, team.Finance); sent(id.clerk, team.Sales, 1); sent(id.lead, team.Finance);
+  const html = await box();
+  assert.deepEqual(on(html), [team.Sales]);
+  assert.match(html, /class="tm-to" data-chosen/);
+  assert.match(html.slice(0, html.indexOf('id="tm-to-pop"')), /<b>Sales<\/b><small>/);
+  assert.doesNotMatch(html.match(/<input type="checkbox" name="private"[^>]*>/)[0], / checked/, "Private was for that one ask");
+  assert.deepEqual(on(await box(await as('second'))), [], "nobody starts on a colleague's");
+  T.setPeople(db, team.Company || team['Company-wide'], [id.clerk], 1);
+  T.setPeople(db, team.Sales, [], 1);
+  assert.deepEqual(on(await box()), [], 'out of it since: asked again');
+  assert.throws(() => T.askPlace(db, id.clerk, {}), /Choose a workspace/, 'the choice is always sent, never guessed by the server');
 });
 
 test('the screens call the place work lives a workspace, never a team', async (t) => {

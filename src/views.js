@@ -2520,7 +2520,7 @@ export function sharePage(data = null) {
 <p class="share-note" role="status" hidden></p>
 <div class="search share-find">${I.search}<input type="search" placeholder="Find a task" aria-label="Find a task" autocomplete="off" enterkeyhint="search"></div>
 <div class="share-list" role="listbox" aria-label="Send to">
-${((c) => (c?.length > 1 ? c : [null]))(viewer()?.teams?.choices()).map((t) => `<button type="button" class="share-opt share-new" role="option" aria-selected="false" data-ask${t ? ` data-team="${t.id}"` : ''}><span class="so-plus">${PLUS}</span><span class="so-t"><span class="so-name">New ask${t ? ` for ${esc(t.name)}` : ''}</span></span><span class="so-mark">${CHECK_MARK}</span></button>`).join('')}
+${((c) => (c?.length > 1 ? c : [null]))(viewer()?.teams?.choices()).map((t) => `<button type="button" class="share-opt share-new" role="option" aria-selected="false" data-ask${t ? ` data-team="${t.id}"` : ''}><span class="so-plus">${PLUS}</span><span class="so-t"><span class="so-name">New ask${t ? ` in ${esc(t.name)}` : ''}</span></span><span class="so-mark">${CHECK_MARK}</span></button>`).join('')}
 <div class="share-tasks"></div>
 </div>
 <div class="share-bar"><button type="button" class="btn primary share-send" disabled><span>Pick a task</span></button></div>
