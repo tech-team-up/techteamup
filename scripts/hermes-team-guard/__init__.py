@@ -586,7 +586,7 @@ def _with_way_out(name: str, session_id: str, args: Any) -> Optional[dict[str, A
         said = _ask({"session": who, "out": True})
         mark = str(said.get("pass") or "none")
         with _lock:  # once cut, always: what an earlier command saved is still in its box
-            _cuts[f"out {who}"] = said.get("cut") is True or _cuts.get(f"out {who}", False)
+            _cuts["out last"] = _cuts[f"out {who}"] = said.get("cut") is True
     except Exception:
         with _lock:  # it runs all the same, with nothing let out, and what it prints is asked about
             _cuts.setdefault(f"out {who}", True)
@@ -765,14 +765,13 @@ def _cut(name: str, result: Any, session_id: str, args: Any = None) -> Optional[
 
 
 def _cut_now(session_id: str) -> bool:
-    """Whether this conversation's commands are cut, for a tool that may be its first look into the box. With no answer it
-    goes by what was last heard, so nothing is any different where this is off."""
+    """Whether this conversation's commands are cut, for a tool that may be its first look into the box. The
+    switch is one for the whole install, so with no answer it goes by what was last heard, here or in another conversation."""
     who = f"out {_root(session_id)}"
     try:
         cut = _ask({"session": _root(session_id), "out": True}).get("cut") is True
         with _lock:
-            _cuts["out last"] = cut
-            _cuts[who] = cut or _cuts.get(who, False)
+            _cuts["out last"] = _cuts[who] = cut
     except Exception:
         with _lock:
             _cuts.setdefault(who, _cuts.get("out last", True))

@@ -308,7 +308,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
         // A long file is read to its end, in parts. Past what Hermes hands over in one answer it isn't.
         const parts = String(text).length > 240_000 ? [] : Array.from({ length: Math.ceil(text.length / 55_000) }, (_, i) => text.slice(i ? i * 55_000 - 200 : 0, (i + 1) * 55_000));
         const each = await Promise.all(parts.map((p) => pageFor(uids, p, false, ran)));
-        const got = !parts.length ? [] : each.every((x) => x === null) ? null : each.flatMap((x, i) => x ?? [parts[i]]);
+        const got = !parts.length ? [] : each.every((x) => x === null) ? null : each.flatMap((x, i) => x ?? [parts[i].slice(each[i - 1] ? 200 : 0, each[i + 1] ? -200 : undefined)]); // what two parts share goes when either may not pass
         return got ? { ok: true, text: JSON.stringify({ printed: got, note: `${ONLY} The command ran. Only what it printed was gone through.` }) } : whole;
       }
       if (page) {
