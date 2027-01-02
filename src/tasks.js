@@ -870,7 +870,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
   // A wake naming only scheduled checks that are back on the schedule, by the time its turn can start.
   function endingsUndone(task, input) {
     const head = /^\[TechTeamUp\] (?:A worker|Workers) on \S+ ended[^\n]*/.exec(typeof input === 'string' ? input : '')?.[0];
-    const named = head ? [...head.matchAll(/[A-Z0-9]+-\d+\/(\d+) "/g)].map((m) => Number(m[1])) : [];
+    const named = (head || '').split(`${task.ref}/`).slice(1).map((s) => Number(/^(\d{1,9}) "/.exec(s)?.[1])).filter(Boolean);
     const get = db.prepare('SELECT kind, status FROM workers WHERE task_id = ? AND n = ?');
     return named.length > 0 && named.every((n) => { const w = get.get(task.id, n); return w?.kind === 'cron_job' && ['scheduled', 'running'].includes(w.status); });
   }
