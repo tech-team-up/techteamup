@@ -48,7 +48,7 @@ test('an ask waits the same way; one held for a time does too; a change goes at 
   const c = await company(t); const alex = await c.as('alex@example.test'); const id = 'a-long-enough-id-01';
   const r = await alex('/ask', { id, text: 'Make boxes' }); assert.equal(r.status, 200); assert.equal(r.body.later.waits, true); assert.equal((await alex('/ask', { id, text: 'Make boxes' })).body.later.id, id); assert.equal(c.rows().length, 1);
   await alex(`/later/${id}/edit`, { text: 'Order lids', at: '2020-01-01T09:00' }); c.mode('back'); await c.later.tick(Date.now() + 5); assert.deepEqual(c.asked.map((a) => a.text), ['Order lids']);
-  c.mode('away'); await alex('/later', { kind: 'message', ref: 'AWAY-1', text: 'Order lids', at: 'hour' }); c.due(); await c.later.tick(); assert.equal(c.rows().at(-1).status, 'pending');
+  c.mode('away'); await alex('/later', { kind: 'message', ref: 'AWAY-1', text: 'Order lids', at: 'hour' }); c.due(); await c.later.tick(); assert.equal(c.rows().at(-1).status, 'pending'); c.mode('back'); c.due(); await c.later.tick(); assert.match(c.got.at(-1).receipt, /^later-/, 'one held for a time keeps its own number');
 });
 
 test('words the agent won’t check, and answers to a question, are refused as before', async (t) => {
