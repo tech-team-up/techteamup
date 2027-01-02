@@ -24,7 +24,7 @@ import { extractFiles, fileSpans, ownerFiles, stripAttachmentLines } from './fil
 import { names, refsToTitles } from './names.js';
 import { refPattern } from './refs.js';
 import { errorHref, routineHref } from './links.js';
-import { attentionOf, isCutOff, isMissed, itemText, progressParts, whoLabel } from './workers.js';
+import { attentionOf, isCutOff, isMissed, isPausedCheck, isRemoved, itemText, progressParts, unrunWords, whoLabel } from './workers.js';
 import { dayLabel, fullStamp, stamp, timeTag, until } from '../public/when.js';
 import { progressBox, progressRow, minutes as spanOf } from '../public/progress.js';
 import { resultsHtml } from '../public/searchrows.js';
@@ -1971,7 +1971,7 @@ export function linkChip(d) {
 export const thumbStrip = (ids) => (ids?.length ? `<span class="strip" data-viewer-scope>${ids.slice(0, 3).map((id) => `<img src="/files/${id}/thumb" alt="" loading="lazy" data-fid="${id}" data-viewer data-kind="image" data-src="/files/${id}">`).join('')}</span>` : '');
 
 const STATUS_PILL = { running: ['rs-running', 'Running'], scheduled: ['rs-scheduled', 'Scheduled'], finished: ['r-ok', 'Finished'], failed: ['r-failed', 'Failed'] };
-const pillOf = (w) => (isCutOff(w) ? ['r-failed', 'Cut off'] : isMissed(w) ? ['r-failed', 'Missed'] : STATUS_PILL[w.status] || STATUS_PILL.running);
+const pillOf = (w) => (isCutOff(w) ? ['r-failed', 'Cut off'] : isMissed(w) ? ['r-failed', 'Missed'] : isRemoved(w) ? ['r-paused', 'Removed'] : isPausedCheck(w) ? ['r-paused', 'Paused'] : STATUS_PILL[w.status] || STATUS_PILL.running);
 // A running worker's state in one line (how long, last activity, how far, expected end): what
 // needs a look (quiet, overdue) in amber. Ended: when it ended and how long it took.
 export function workerState(w, now = Date.now()) {
@@ -2007,7 +2007,7 @@ const nextRun = (w) => {
   return w.status === 'scheduled' && ms ? `Next run ${stamp(ms, { time: true })}` : '';
 };
 const cronMeta = (w) =>
-  isMissed(w)
+  isMissed(w) || unrunWords(w)
     ? esc(w.note)
     : w.status === 'running' || w.status === 'scheduled'
     ? [nextRun(w), `${w.status === 'running' ? 'Checking now · w' : nextRun(w) ? 'w' : 'W'}atching since ${stamp(w.started_at, { time: true })}`].filter(Boolean).join(' · ')
@@ -2434,7 +2434,7 @@ export function workerPage({ task, w, items, thread = '', runs = [], labelling, 
   <header class="task-top">
     <div class="task-head"><a class="back" href="/t/${esc(task.ref)}" aria-label="Back to the task">${I.back}</a><nav class="crumb"><a href="/t/${esc(task.ref)}">${esc(task.title)}</a><span>/</span><span>${esc(workerWho(w))}</span></nav></div>
     <div class="title-row"><h1 title="${esc(noRefs(w.title))}">${esc(noRefs(w.title))}</h1><span class="pill ${cls}"><i></i>${label}</span></div>
-    <p class="run-when">${esc(workerWho(w))} · ${w.kind === 'cron_job' ? `${isMissed(w) ? `${esc(w.note)} · ` : nextRun(w) ? `${nextRun(w).replace(/^N/, "n")} · ` : ''}watching since ${stamp(w.started_at, { time: true })}` : `${workerState(w).replace(/^[A-Z]/, (c) => c.toLowerCase())} · started ${stamp(w.started_at, { time: true })}`}</p>
+    <p class="run-when">${esc(workerWho(w))} · ${w.kind === 'cron_job' ? `${isMissed(w) || unrunWords(w) ? `${esc(w.note)} · ` : nextRun(w) ? `${nextRun(w).replace(/^N/, "n")} · ` : ''}watching since ${stamp(w.started_at, { time: true })}` : `${workerState(w).replace(/^[A-Z]/, (c) => c.toLowerCase())} · started ${stamp(w.started_at, { time: true })}`}</p>
     ${w.status === 'running' && w.last_item ? `<p class="run-when w-live">Latest progress: ${esc(itemText(w.last_item))}</p>` : ''}
   </header>
   <div class="task-scroll" data-scroll><div class="task-flow">

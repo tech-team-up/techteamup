@@ -131,7 +131,8 @@ test("other agents' scheduled jobs become routines, kept current, and are not re
     sessions: [sess('local-a1', { agent: 'ash', job: '69ef7f4797c9', ended: NOW - 10, usage: [u('anthropic', 'claude-backup', 10, 0.2)] })],
     agentJobs: { ash: { ok: true, jobs: [{ id: '69ef7f4797c9', name: 'SEO mailbox daily review', enabled: true, schedule: '0 1 * * 1-5', next_run_at: '2026-10-29T01:00:00+00:00', last_status: 'ok' }] }, cole: { ok: false, jobs: [] } },
   };
-  const sync = createRunSync({ db, read: fakeHost(state), log: quiet });
+  let at = Date.now();
+  const sync = createRunSync({ db, read: fakeHost(state), log: quiet, now: () => at });
   await sync.syncAll();
   const tt = db.prepare("SELECT * FROM task_types WHERE cron_job_id = 'ash:69ef7f4797c9'").get();
   assert.equal(tt.agent, 'ash');
@@ -146,7 +147,7 @@ test("other agents' scheduled jobs become routines, kept current, and are not re
   assert.equal(db.prepare("SELECT last_status FROM task_types WHERE cron_job_id = 'ash:69ef7f4797c9'").get().last_status, 'ok');
   // The team agent stops listing it: removed. A store that could not be read changes nothing.
   state.agentJobs.ash.jobs = [];
-  await sync.syncAll();
+  for (let i = 0; i < 4; i++) { at += 60_000; await sync.syncAll(); }
   assert.equal(db.prepare("SELECT last_status FROM task_types WHERE cron_job_id = 'ash:69ef7f4797c9'").get().last_status, 'removed');
 });
 
