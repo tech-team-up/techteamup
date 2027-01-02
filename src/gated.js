@@ -216,7 +216,7 @@ export function recordFile(db, file) {
   };
 }
 
-export function createGate({ db, box, person, isOwner, secondStep, send = fetch, ship = null, still = null, now = Date.now, log = console }) {
+export function createGate({ db, box, person, isOwner, secondStep, send = fetch, ship = null, still = null, before = null, now = Date.now, log = console }) {
   const older = !db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'gated_about'").get();
   db.exec(GATED_SCHEMA);
   // record = what the outside record said when it was asked, seen = what it said when last read.
@@ -616,6 +616,11 @@ export function createGate({ db, box, person, isOwner, secondStep, send = fetch,
     const s = db.prepare('SELECT * FROM gated_systems WHERE id = ?').get(r.system_id);
     const { details } = JSON.parse(r.detail);
     const a = JSON.parse(s.actions)[r.action];
+    const no = before?.(r.task_id, { ...JSON.parse(r.detail), answeredBy: r.answered_by }, r.id);
+    if (no) {
+      finish(mine, 'failed', no);
+      return view(get(r.id));
+    }
     let res;
     try {
       res = await send(s.base_url + fill(a.path, details), {

@@ -62,7 +62,7 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
     if (!g) return { ok: false };
     const w = workOf(db, agent, session);
     const keys = usable(agent, session);
-    const body = Buffer.from(JSON.stringify({ task: typeof w?.at === 'number' ? w.at : 0, keys, made: Math.floor(now() / 1000), ends: Math.floor(now() / 1000) + LASTS })).toString('base64url');
+    const body = Buffer.from(JSON.stringify({ task: typeof w?.at === 'number' ? w.at : 0, keys, made: now() / 1000, ends: Math.floor(now() / 1000) + LASTS })).toString('base64url');
     return { ok: true, pass: `${body}.${crypto.createHmac('sha256', g.key).update(`out.${body}`).digest('hex')}` };
   }
   // The assistant names what waits by its id and says what it is in a line of its own. What is sent is read from the gate,
@@ -121,13 +121,36 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
     const all = [...new Map([...places.values()].flat().map((p) => [p.id, p])).values()];
     return { who: all.map((p) => p.name).join(', ') || 'Only owners', people: [...places].map(([id, them]) => `workspace ${id}: ${them.map((p) => p.id).sort((x, y) => x - y).join(', ') || 'owners'}`).join('; ') };
   };
+  const freshIn = (keys) => [...new Set(parts(keys).filter(isNew).map((x) => connectionOf(x.split(' ')[0])))];
+  // Just before the gate is asked to connect a new sign-in: the list of the one before is shut, so nobody on it is given a
+  // pass for the new one in between, however long the answer takes. Who it is for is set once it is connected.
+  const shut = new Map();
+  function before(_taskId, d, id) {
+    if (!String(d.system).startsWith(OUT) || d.action !== 'connect' || !teamsOn(db)) return null;
+    const fresh = freshIn(d.details?.keys);
+    if (!fresh.length) return null;
+    const a = byKey(String(d.system).split(' ')[1] || 'main');
+    if (!a || !isOwner(db, d.answeredBy)) return 'Only a company owner can connect somebody’s sign-in, so nothing was connected.';
+    sawConnections(db, a.id, fresh);
+    const had = listConnections(db, a.id).filter((c) => fresh.includes(c.name)).map((c) => ({ name: c.name, used_by: c.used_by, teams: c.teams }));
+    for (const c of had) setConnection(db, a.id, c.name, { used_by: 'owners' }, d.answeredBy);
+    shut.set(id, { agent: a.id, had });
+    return null;
+  }
+  // The gate said no, so nothing took the place of what there was. With no answer at all it stays with owners.
+  function undone(id, by) {
+    const was = shut.get(id);
+    shut.delete(id);
+    for (const c of was?.had || []) if (c.used_by !== 'owners' && listConnections(db, was.agent).find((x) => x.name === c.name)?.used_by === 'owners') setConnection(db, was.agent, c.name, c, by);
+  }
   function connected(task, r, agentKey = 'main') {
+    shut.delete(r.id);
     const a = byKey(agentKey);
     // The gate has just used these, so they are saved, whatever became of the save here (one that outlasted its time limit
     // was called failed). Without a record the pass would go on leaving them out.
     if (a && keyAsks) for (const n of names(r).filter((x) => !/_SIGNIN$/.test(x) && !Object.values(GIVEN).flat().includes(x))) keyAsks.saved(n, r.answeredBy, agentKey);
     if (!a || !teamsOn(db) || !isOwner(db, r.answeredBy)) return;
-    const fresh = new Set(parts(r.details?.keys).filter(isNew).map((x) => connectionOf(x.split(' ')[0])));
+    const fresh = new Set(freshIn(r.details?.keys));
     for (const n of new Set(names(r).map(connectionOf))) {
       sawConnections(db, a.id, n);
       if (fresh.has(n)) {
@@ -139,5 +162,5 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
       if (gains(task, agentKey).length) setConnection(db, a.id, n, { used_by: 'teams', teams: [...new Set([...(c?.teams || []), task.brand_id])] }, r.answeredBy);
     }
   }
-  return { has: (agent) => !!of(agent), pass, instead, usable, complete, refuses, still, gains, connected, gates };
+  return { has: (agent) => !!of(agent), pass, instead, usable, complete, refuses, still, gains, before, undone, connected, gates };
 }

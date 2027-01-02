@@ -691,7 +691,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   const skillFiles = files?.dir ? createSkillFiles({ db, dir: files.dir, files }) : null;
   // The way out for agents' own commands, and what waits in it (outgate.js).
   const out = createOut({ db, gates: outGate || [], keyAsks });
-  const gate = createGate({ db, box: gBox, isOwner: gateOwner, person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, still: out.still, log });
+  const gate = createGate({ db, box: gBox, isOwner: gateOwner, person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, still: out.still, before: out.before, log });
   const mainAccounts = aiAccounts || createAiAccounts({ command: null, log });
   urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
   const app = express();
@@ -4636,6 +4636,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     when: (ms) => localeString(ms, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
     tell: (task, r, who) => {
       if (task && r.status === 'done' && r.action === 'connect' && r.system.startsWith(OUT)) out.connected(task, r, r.system.split(' ')[1] || 'main');
+      else if (r.status === 'failed') out.undone(r.id, r.answeredBy);
       if (!task) return;
       freeTask(task.id);
       const care = r.status === 'unknown' ? 'It may have gone through, so never ask for it again until a person has checked the system.' : r.status === 'done' ? 'It is done, so never ask for it again.' : 'It was not done.';

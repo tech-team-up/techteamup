@@ -23,6 +23,7 @@ import { quiet, setup } from './helpers.js';
 // that lets something out.
 // What waits in the made-up gate, by id.
 const HELD = new Map();
+const ANSWER = { now: null }; // what the gate says to a yes, where a test needs something else
 const PW = ['correct', 'horse', 'battery', 'staple'].join(' ');
 const MCP = 'mcp-key-for-tests';
 function command() {
@@ -56,7 +57,7 @@ async function start(t, more = {}) {
   db.prepare("INSERT INTO agent_keys_held (agent, name, label, set_by, set_at) VALUES ('main', 'SHOPIFY_CLIENT_ID', '', 1, 1), ('main', 'SHOPIFY_CLIENT_SECRET', '', 1, 1)").run();
   const sent = [];
   HELD.clear();
-  const gateServer = await new Promise((r) => { const s = http.createServer((q, res) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => { const d = JSON.parse(b); if (q.url === '/held') { const h = HELD.get(d.id); res.statusCode = h && q.headers.authorization === 'Bearer GATE-KEY' ? 200 : 404; return res.end(JSON.stringify(h || {})); } sent.push({ url: q.url, key: q.headers.authorization, ...d }); res.end('{"site_answered":200}'); }); }); s.listen(0, '127.0.0.1', () => r(s)); });
+  const gateServer = await new Promise((r) => { const s = http.createServer((q, res) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => { const d = JSON.parse(b); if (q.url === '/held') { const h = HELD.get(d.id); res.statusCode = h && q.headers.authorization === 'Bearer GATE-KEY' ? 200 : 404; return res.end(JSON.stringify(h || {})); } sent.push({ url: q.url, key: q.headers.authorization, ...d }); if (ANSWER.now) return ANSWER.now(q, res); res.end('{"site_answered":200}'); }); }); s.listen(0, '127.0.0.1', () => r(s)); });
   t.after(() => (gateServer.closeAllConnections(), gateServer.close()));
   const auth = createAuth({ db, log: quiet, delayMs: 1, bearer: MCP });
   const app = createApp({ db, tasks, adapter, keyAsks: keys, outGate: [{ agent: 'main', url: `http://127.0.0.1:${gateServer.address().port}`, key: 'GATE-KEY' }], mcpToken: MCP, systems: createSystems({ command: cmd.command }), auth, gateBox: createSecretBox(Buffer.alloc(32, 3)), log: quiet, ...more });
@@ -283,6 +284,19 @@ test('a new sign-in is for the people on its card and no longer for those who ha
   assert.equal(has('microsoft-signin').used_by, 'owners', 'also where everybody had the one before');
   await connect('MICROSOFT_SIGNIN (nina@example.test: Mail.Read)', { where: 'Private', was: stock });
   assert.equal(has('microsoft-signin').used_by, 'owners', 'a gate that doesn’t say counts as new');
+  // Nobody on the list of the one before is given a pass for the new one while the gate is still answering.
+  let during;
+  ANSWER.now = (_q, res) => { during = has('microsoft-signin').used_by; res.end('{"connected":"x"}'); };
+  await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { was: stock });
+  assert.equal(during, 'owners', 'the old list is shut before the gate is asked');
+  assert.deepEqual(has('microsoft-signin').teams, [ids.sales]);
+  ANSWER.now = (_q, res) => { res.statusCode = 410; res.end('{"error":"connected since"}'); };
+  await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { was: stock });
+  assert.deepEqual([has('microsoft-signin').used_by, has('microsoft-signin').teams], ['teams', [other]], 'the gate said no: whoever had it still does');
+  ANSWER.now = (_q, res) => res.destroy();
+  await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { was: stock });
+  assert.equal(has('microsoft-signin').used_by, 'owners', 'no answer at all: it stays with owners');
+  ANSWER.now = null;
   card = await connect('MICROSOFT_SIGNIN already connected (orders@example.test: Mail.Read)', { was: stock });
   assert.match(card, /Kate, Sam, Lee/, 'the same sign-in on one more site: the card names everybody who will have it');
   assert.deepEqual(has('microsoft-signin').teams.slice().sort(), [ids.sales, other].sort());
