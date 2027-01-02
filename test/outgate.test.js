@@ -16,13 +16,14 @@ import { mainAgent } from '../src/people.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sawConnections } from '../src/teamuse.js';
+import { sawConnections, setConnection } from '../src/teamuse.js';
 import { quiet, setup } from './helpers.js';
 
 // An agent's own commands and the gate they go out through (src/outgate.js): the pass each one carries, and the one press
 // that lets something out.
 // What waits in the made-up gate, by id.
 const HELD = new Map();
+const ANSWER = { now: null }; // what the gate says to a yes, where a test needs something else
 const PW = ['correct', 'horse', 'battery', 'staple'].join(' ');
 const MCP = 'mcp-key-for-tests';
 function command() {
@@ -56,7 +57,7 @@ async function start(t, more = {}) {
   db.prepare("INSERT INTO agent_keys_held (agent, name, label, set_by, set_at) VALUES ('main', 'SHOPIFY_CLIENT_ID', '', 1, 1), ('main', 'SHOPIFY_CLIENT_SECRET', '', 1, 1)").run();
   const sent = [];
   HELD.clear();
-  const gateServer = await new Promise((r) => { const s = http.createServer((q, res) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => { const d = JSON.parse(b); if (q.url === '/held') { const h = HELD.get(d.id); res.statusCode = h && q.headers.authorization === 'Bearer GATE-KEY' ? 200 : 404; return res.end(JSON.stringify(h || {})); } sent.push({ url: q.url, key: q.headers.authorization, ...d }); res.end('{"site_answered":200}'); }); }); s.listen(0, '127.0.0.1', () => r(s)); });
+  const gateServer = await new Promise((r) => { const s = http.createServer((q, res) => { let b = ''; q.on('data', (d) => (b += d)); q.on('end', () => { const d = JSON.parse(b); if (q.url === '/held') { const h = HELD.get(d.id); res.statusCode = h && q.headers.authorization === 'Bearer GATE-KEY' ? 200 : 404; return res.end(JSON.stringify(h || {})); } sent.push({ url: q.url, key: q.headers.authorization, ...d }); if (ANSWER.now) return ANSWER.now(q, res); res.end('{"site_answered":200}'); }); }); s.listen(0, '127.0.0.1', () => r(s)); });
   t.after(() => (gateServer.closeAllConnections(), gateServer.close()));
   const auth = createAuth({ db, log: quiet, delayMs: 1, bearer: MCP });
   const app = createApp({ db, tasks, adapter, keyAsks: keys, outGate: [{ agent: 'main', url: `http://127.0.0.1:${gateServer.address().port}`, key: 'GATE-KEY' }], mcpToken: MCP, systems: createSystems({ command: cmd.command }), auth, gateBox: createSecretBox(Buffer.alloc(32, 3)), log: quiet, ...more });
@@ -248,6 +249,59 @@ test('a key whose save was called failed is usable once an owner connects it', a
   const c = cards((await nina.get(`/t/${ref}`)).t);
   await nina.post(/action="(\/approve\/\d+)"/.exec(c)[1], { ...press(c), answer: 'yes', back: '1' }, { json: false });
   assert.equal(await has(), true);
+});
+
+test('a new sign-in is for the people on its card and no longer for those who had the one before', async (t) => {
+  const { db, login, task, row, tool, ids } = await start(t);
+  const other = ensureTag(db, 'Stock', 'brand').brand_id;
+  T.saveTeam(db, other, { entry: 'closed' }, 1);
+  const lee = Number(await addPerson(db, { email: 'lee@example.test', name: 'Lee', role: 'member', password: PW }));
+  T.setPeople(db, other, [lee], 1);
+  T.setAgentOff(db, lee, false, 1);
+  const a = mainAgent(db).id;
+  sawConnections(db, a, ['microsoft-signin', 'shopify-key']);
+  const has = (n) => listConnections(db, a).find((c) => c.name === n);
+  const nina = await login('owner');
+  await nina.step();
+  let n = 0;
+  const connect = async (keys, { where = 'Sales', was } = {}) => {
+    if (was) for (const c of ['microsoft-signin', 'shopify-key']) setConnection(db, a, c, was, 1);
+    const ref = (await task(1, where));
+    await tool(1, ref, 'action_request', { system: 'Commands', action: 'connect', details: waits('connect', { id: `t${row(ref).id}-n${++n}`, what: 'Reads a mailbox', site: 'graph.microsoft.com', keys }) });
+    const c = cards((await nina.get(`/t/${ref}`)).t);
+    const link = /action="(\/approve\/\d+)"/.exec(c)[1];
+    const full = (await nina.get(link)).t;
+    await nina.post(link, { ...press(c), answer: 'yes', back: '1' }, { json: false });
+    return full;
+  };
+  const stock = { used_by: 'teams', teams: [other] };
+  let card = await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { was: stock });
+  assert.ok(!card.includes('Lee'));
+  assert.deepEqual([has('microsoft-signin').used_by, has('microsoft-signin').teams], ['teams', [ids.sales]], 'who had the old one doesn’t have this');
+  await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { where: 'Private', was: stock });
+  assert.equal(has('microsoft-signin').used_by, 'owners', 'asked for in owners’ own work, it is theirs alone');
+  await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { where: 'Private', was: { used_by: 'everyone' } });
+  assert.equal(has('microsoft-signin').used_by, 'owners', 'also where everybody had the one before');
+  await connect('MICROSOFT_SIGNIN (nina@example.test: Mail.Read)', { where: 'Private', was: stock });
+  assert.equal(has('microsoft-signin').used_by, 'owners', 'a gate that doesn’t say counts as new');
+  // Nobody on the list of the one before is given a pass for the new one while the gate is still answering.
+  let during;
+  ANSWER.now = (_q, res) => { during = has('microsoft-signin').used_by; res.end('{"connected":"x"}'); };
+  await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { was: stock });
+  assert.equal(during, 'owners', 'the old list is shut before the gate is asked');
+  assert.deepEqual(has('microsoft-signin').teams, [ids.sales]);
+  ANSWER.now = (_q, res) => { res.statusCode = 410; res.end('{"error":"connected since"}'); };
+  await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { was: stock });
+  assert.deepEqual([has('microsoft-signin').used_by, has('microsoft-signin').teams], ['teams', [other]], 'the gate said no: whoever had it still does');
+  ANSWER.now = (_q, res) => res.destroy();
+  await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { was: stock });
+  assert.equal(has('microsoft-signin').used_by, 'owners', 'no answer at all: it stays with owners');
+  ANSWER.now = null;
+  card = await connect('MICROSOFT_SIGNIN already connected (orders@example.test: Mail.Read)', { was: stock });
+  assert.match(card, /Kate, Sam, Lee/, 'the same sign-in on one more site: the card names everybody who will have it');
+  assert.deepEqual(has('microsoft-signin').teams.slice().sort(), [ids.sales, other].sort());
+  card = await connect('SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET', { was: stock });
+  assert.match(card, /Kate, Sam, Lee/, 'a saved key too');
 });
 
 test('a yes to connect is for the people named on it, and nobody who joined since', async (t) => {
