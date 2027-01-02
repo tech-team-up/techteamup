@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS info_uncut (session_id TEXT PRIMARY KEY);
 CREATE INDEX IF NOT EXISTS info_facts_kind ON info_facts(kind_id);
 CREATE INDEX IF NOT EXISTS info_steers_task ON info_steers(task_id);
 CREATE INDEX IF NOT EXISTS info_told_user ON info_told(user_id);
+-- Somebody needs more, or their job has changed: waits for an owner (wants.js). kinds: what the suggestion touched.
+CREATE TABLE IF NOT EXISTS info_wants (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, by_id INTEGER NOT NULL, task_id INTEGER, what TEXT NOT NULL, job TEXT NOT NULL DEFAULT '', kinds TEXT NOT NULL DEFAULT '[]', at INTEGER NOT NULL, ended_at INTEGER, said TEXT NOT NULL DEFAULT '', answered_by INTEGER, gave TEXT NOT NULL DEFAULT '[]');
+CREATE INDEX IF NOT EXISTS info_wants_open ON info_wants(user_id, ended_at);
 CREATE TABLE IF NOT EXISTS info_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, by_id INTEGER, user_id INTEGER, what TEXT NOT NULL);
 `;
 // Somebody new, or whose standing has changed: sorted work is closed to them at once and looked at again on the next
@@ -59,7 +62,7 @@ const SHUT = (who) => `INSERT INTO info_hidden (task_id, user_id) SELECT a.task_
 const TRIGGERS = [['new', 'INSERT ON users', 'NEW.id'], ['back', 'UPDATE OF deleted_at ON users', 'NEW.id'], ['stands', 'INSERT ON team_standing', 'NEW.user_id'], ['changed', 'UPDATE ON team_standing', 'NEW.user_id'], ['stood', 'DELETE ON team_standing', 'OLD.user_id']]
   .map(([n, on, who]) => `DROP TRIGGER IF EXISTS info_${n}; CREATE TRIGGER info_${n} AFTER ${on} BEGIN ${SHUT(who)} END;`).join('\n');
 // Somebody has gone: their job, what they could have and their private notes go, and their name comes off the rest.
-const GONE_ROWS = (who) => `DELETE FROM info_jobs WHERE user_id = ${who}; DELETE FROM info_access WHERE user_id = ${who}; DELETE FROM info_told WHERE user_id = ${who}; DELETE FROM info_given WHERE user_id = ${who}; DELETE FROM info_hidden WHERE user_id = ${who}; DELETE FROM info_log WHERE user_id = ${who}; UPDATE info_log SET by_id = NULL WHERE by_id = ${who}; DELETE FROM info_facts WHERE own_id = ${who}; UPDATE info_facts SET said_by = 'Somebody who has left', said_id = NULL WHERE said_id = ${who};`;
+const GONE_ROWS = (who) => `DELETE FROM info_jobs WHERE user_id = ${who}; DELETE FROM info_access WHERE user_id = ${who}; DELETE FROM info_told WHERE user_id = ${who}; DELETE FROM info_wants WHERE user_id = ${who} OR by_id = ${who}; DELETE FROM info_given WHERE user_id = ${who}; DELETE FROM info_hidden WHERE user_id = ${who}; DELETE FROM info_log WHERE user_id = ${who}; UPDATE info_log SET by_id = NULL WHERE by_id = ${who}; DELETE FROM info_facts WHERE own_id = ${who}; UPDATE info_facts SET said_by = 'Somebody who has left', said_id = NULL WHERE said_id = ${who};`;
 const LEAVES = `DROP TRIGGER IF EXISTS info_left; CREATE TRIGGER info_left AFTER UPDATE OF deleted_at ON users WHEN NEW.deleted_at IS NOT NULL BEGIN ${GONE_ROWS('NEW.id')} END;
 DROP TRIGGER IF EXISTS info_gone; CREATE TRIGGER info_gone AFTER DELETE ON users BEGIN ${GONE_ROWS('OLD.id')} END;`;
 export const setupKnows = (db) => { db.exec(KNOWS_SCHEMA); if (!db.prepare('PRAGMA table_info(info_facts)').all().some((c) => c.name === 'said_id')) db.exec('ALTER TABLE info_facts ADD COLUMN said_id INTEGER');
@@ -123,7 +126,7 @@ export function allowed(db, uid, x) {
   // Said in somebody's private work: theirs alone, owners included.
   if (x.ownId != null) return x.ownId === uid ? { ok: true, leaves: [] } : no;
   const a = accessTo(db, uid, x.kind);
-  if (x.aboutId === uid && x.subjectOk) return { ok: true, leaves: a.level === 'some' ? a.leaves : [] };
+  if (x.aboutId === uid && x.subjectOk) return { ok: true, leaves: a.level === 'some' && a.whose === 'own' ? a.leaves : [] }; // what is left out of everybody's isn't left out of their own
   if (a.level === 'none') return no;
   if (a.level === 'all') return { ok: true, leaves: [] };
   if (a.whose === 'own' && x.aboutId !== uid) return no;
@@ -248,7 +251,7 @@ export const setFile = (db, fileId, held) => db.prepare('INSERT OR REPLACE INTO 
 // --- Suggested, then confirmed by an owner ---
 export const jobOf = (db, uid) => db.prepare('SELECT job FROM info_jobs WHERE user_id = ?').get(uid)?.job || '';
 const mustOwn = (db, by) => { if (!isOwner(db, by)) throw bad('Only a company owner can decide who may have what.', 403); };
-// A new job: what was confirmed for the old one stops at once, as it was given for work they no longer do.
+// A new job: what they had goes on until an owner confirms what the new one needs, so nobody is stopped halfway.
 export function setJob(db, by, uid, job) {
   mustOwn(db, by);
   const j = String(job || '').replace(/\s+/g, ' ').trim();
@@ -256,7 +259,6 @@ export function setJob(db, by, uid, job) {
   const had = jobOf(db, uid);
   db.transaction(() => {
     db.prepare('INSERT INTO info_jobs (user_id, job, at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET job = excluded.job, at = excluded.at').run(uid, j.slice(0, 500), now());
-    if (had && norm(had) !== norm(j)) db.prepare("DELETE FROM info_access WHERE user_id = ? AND state = 'on'").run(uid);
     rehide(db);
     note(db, by, uid, had ? `changed their job to "${j}"` : `set their job: "${j}"`);
   })();

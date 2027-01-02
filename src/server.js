@@ -380,6 +380,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     db, sendKey: peopleGate.key, mayCompany: (id) => companyWho().includes(id),
     mayCompanyHere: (session) => mayUse(db, mainAgent(db), session, 'web-browser').ok,
   }) : null;
+  // An owner is asked to give somebody more: on their devices too.
+  if (knows?.wants) knows.wants.alert = (ids, title, line, url) => notifier?.tell?.({ ref: `access-${url}`, title, url }, line, ids, 'needs')?.catch?.((e) => log.error(`access notice: ${e.message}`));
   if (knows && personBrowsers) knows.pageOf = (session) => personBrowsers.pageOf(session);
   nameRuns(personBrowsers ? () => teamsOn(db) : false);
   // Somebody has left: their own browser goes, with every site they signed in to and their vault's token.
