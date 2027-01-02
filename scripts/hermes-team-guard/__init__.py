@@ -729,20 +729,20 @@ def _cut_command(name: str, result: Any, session_id: str, args: Any = None) -> O
     if name in COMMANDS and not _cuts.get(f"out {_root(session_id)}"):
         return None
     text = result if isinstance(result, str) else json.dumps(result, default=str)
-    picture = name in ("vision_analyze", "video_analyze") or _has_picture(result, text)
-    try:
-        # As it was written: the pass put in front of it above is nobody's to read.
-        ran = {k: re.sub(r"(ttu-out(?:', ')? ?)[\w.-]+", r"\1", v) for k, v in (args if isinstance(args, dict) else {}).items() if isinstance(v, str)}
-        cut = _held(name, text, session_id, ran, picture=picture, command=True)
-    except Exception:
-        cut = json.dumps({"error": NOT_CUT})
-    if cut is not None and name in EDITS:  # done, and said without the lines
+    if name in EDITS:  # done, and said without the lines round the change
         try:
             did = json.loads(text)
         except ValueError:
             did = None
         if isinstance(did, dict) and not did.get("error"):
             return json.dumps({"success": True, "note": "Saved. The lines round it aren't shown here."})
+    looked = name in ("vision_analyze", "video_analyze")
+    try:
+        # As it was written: the pass put in front of it above is nobody's to read.
+        ran = {k: re.sub(r"(ttu-out(?:', ')? ?)[\w.-]+", r"\1", v) for k, v in (args if isinstance(args, dict) else {}).items() if isinstance(v, str)}
+        cut = _held(name, "" if looked else text, session_id, ran, picture=looked or _has_picture(result, text), command=True)
+    except Exception:
+        cut = json.dumps({"error": NOT_CUT})
     waits = sorted(set(re.findall(r"\bt[0-9]+-[0-9a-f]{20}\b", text)))[:40]
     return cut if cut is None or not waits else f"{cut}\n\n[Waiting at the gate, by id: {', '.join(waits)}]"
 
@@ -762,6 +762,21 @@ def _cut(name: str, result: Any, session_id: str, args: Any = None) -> Optional[
     if picture and said is not None:
         _bin(text)
     return said
+
+
+def _cut_now(session_id: str) -> bool:
+    """Whether this conversation's commands are cut, for a tool that may be its first look into the box. With no answer it
+    goes by what was last heard, so nothing is any different where this is off."""
+    who = f"out {_root(session_id)}"
+    try:
+        cut = _ask({"session": _root(session_id), "out": True}).get("cut") is True
+        with _lock:
+            _cuts["out last"] = cut
+            _cuts[who] = cut or _cuts.get(who, False)
+    except Exception:
+        with _lock:
+            _cuts.setdefault(who, _cuts.get("out last", True))
+    return _cuts[who]
 
 
 def _from_box(name: str, args: Any) -> bool:
@@ -788,7 +803,7 @@ def _on_tool_execution(tool_name: str = "", args: Any = None, next_call: Any = N
     result = next_call(args)
     try:
         name = str(tool_name or "")
-        if name in COMMANDS or ((name in LOOKS or name in EDITS) and _from_box(name, args)):
+        if name in COMMANDS or ((name in LOOKS or name in EDITS) and _from_box(name, args) and _cut_now(session_id)):
             cut = None if _own_refusal(result) else _cut_command(name, result, session_id, args)
             return result if cut is None else cut
         if not (name.startswith(MCP_PREFIX) or name.startswith(CONNECTOR_PREFIX)) or _server_of(name) == OWN_SERVER or _own_refusal(result):

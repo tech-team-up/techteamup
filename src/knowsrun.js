@@ -299,12 +299,16 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       if (command) {
         // With what was run or opened beside it, so a bare figure is taken for what it is.
         // The ones before it count too: a file is read by its name alone, and an earlier command says what went into it.
-        const now = [args.command, args.code, args.path, args.pattern, args.image_url].filter((x) => typeof x === 'string').join(' ').slice(0, 2000) || tool;
+        const now = [args.command, args.code, args.path, args.pattern, args.image_url, args.video_url].filter((x) => typeof x === 'string').join(' ').slice(0, 2000) || tool;
         const before = lately.get(session) || [];
-        lately.delete(session); lately.set(session, [...before, now].slice(-6)); if (lately.size > 500) lately.delete(lately.keys().next().value);
+        if (args.command || args.code) { lately.delete(session); lately.set(session, [...before, now].slice(-6)); } if (lately.size > 500) lately.delete(lately.keys().next().value);
         const ran = [...before.map((x) => `Earlier: ${x}`), `Now: ${now}`].join('\n');
         if (uids.length && uids.every((u) => isOwner(db, u))) return { ...whole, all: true };
-        const got = await pageFor(uids, text, false, ran);
+        if (!String(text).trim()) return whole;
+        // A long file is read to its end, in parts. Past what Hermes hands over in one answer it isn't.
+        const parts = String(text).length > 240_000 ? [] : Array.from({ length: Math.ceil(text.length / 55_000) }, (_, i) => text.slice(i ? i * 55_000 - 200 : 0, (i + 1) * 55_000));
+        const each = await Promise.all(parts.map((p) => pageFor(uids, p, false, ran)));
+        const got = !parts.length ? [] : each.every((x) => x === null) ? null : each.flatMap((x, i) => x ?? [parts[i]]);
         return got ? { ok: true, text: JSON.stringify({ printed: got, note: `${ONLY} The command ran. Only what it printed was gone through.` }) } : whole;
       }
       if (page) {

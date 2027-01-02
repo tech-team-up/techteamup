@@ -453,5 +453,7 @@ test('what a command brought back: whole when nothing has to go, cut with what w
   assert.deepEqual(await go({ command: 'echo ready' }, 'ready'), { ok: true, whole: true }); assert.match(asked.at(-1), /Now: echo ready/);
   await go({ command: 'curl books/wages > /tmp/n' }, ''); holds = [{ kind: 'Pay', details: ['amount'], text: 'Wages are 18360', everyone: false }];
   const r = await go({ path: '/tmp/n' }, '18360'); assert.doesNotMatch(r.text, /18360/); assert.match(asked.at(-1), /Earlier: curl books\/wages[^]*Now: \/tmp\/n/, 'what went into the file is known from the command before it');
+  for (let i = 0; i < 8; i++) await go({ path: `/tmp/f${i}` }, 'x'); await go({ path: '/tmp/n' }, 'x'); assert.match(asked.at(-1), /Earlier: curl books\/wages/, 'files opened since don’t push the command out');
+  const n = asked.length; assert.deepEqual(await go({ command: 'true' }, ''), { ok: true, whole: true }); assert.equal(asked.length, n, 'nothing came back: nothing to ask'); holds = []; assert.deepEqual(await go({ path: '/tmp/long' }, 'a '.repeat(50_000)), { ok: true, whole: true }, 'a long harmless file comes back whole');
   c.task('W-8', c.alex, true); assert.deepEqual(await k.cut(agent, 's-W-8', { tool: 'terminal', text: '18360', args: {}, command: true }), { ok: true, whole: true, all: true }, 'an owner alone gets it as it is');
 });
