@@ -2169,7 +2169,7 @@ html.call-framed body > :not(.callbar):not(.call-frame) { display: none !importa
 }
 /* State colours: running/done green, needs you amber, in progress blue, waiting pale blue, gaps and failures coral,
    off amber-outlined, by hand slate, not used and not for this faint. */
-.processes { --st-live: var(--brand-green, #2f9e44); --st-needs: #e8a200; --st-progress: var(--blue-ink); --st-waiting: color-mix(in srgb, var(--blue-ink) 38%, var(--surface)); --st-bad: #e5484d; --st-off: #e5484d; --st-hand: var(--slate-ink); }
+.processes { --st-live: var(--brand-green, #2f9e44); --st-needs: #e8a200; --st-progress: var(--blue-ink); --st-waiting: color-mix(in srgb, var(--blue-ink) 50%, var(--surface)); --st-bad: #e5484d; --st-off: #e5484d; --st-hand: var(--slate-ink); }
 .widepage.processes { max-width: 1440px; }
 .pill.h-ok { background: var(--green-bg); color: var(--green-ink); }
 .pill.h-ok i { background: var(--brand-green); }

@@ -451,6 +451,7 @@ test('a step whose task waits on somebody outside reads Waiting, not In progress
   assert.match(on, /ps-state st-waiting">Waiting</);
   assert.match(on, /ps-state st-progress">In progress</);
   assert.match(await page('/processes/supplier-set-up'), /kdot st-waiting"><\/i>Waiting on somebody outside/);
+  assert.match(on, /2 of 2 steps covered/);
   // A process inside another reads Waiting only when nothing else in it is moving.
   const outer = async () => (await callTool(base, 'processes_list', { name: 'New supplier', project: 'Shop site' })).data.steps[0].state;
   assert.equal(await outer(), 'Running');

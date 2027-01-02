@@ -3820,7 +3820,7 @@ function healthWords(p) {
   if (!p.projects.length) return { cls: 'h-none', text: 'No project runs it' };
   if (p.gaps) return { cls: 'h-bad', text: p.projects.length === 1 ? plural(p.gaps, 'gap', 'gaps') : `${plural(p.gaps, 'gap', 'gaps')} on ${p.projects_with_gaps} of ${p.projects.length} projects` };
   if (p.needs) return { cls: 'h-needs', text: `${p.needs} need${p.needs === 1 ? 's' : ''} you` };
-  return { cls: 'h-ok', text: 'All running' };
+  return { cls: 'h-ok', text: 'No gaps' };
 }
 const healthPill = (p) => {
   const h = healthWords(p);
@@ -3905,7 +3905,7 @@ export function processesPage({ map, tags = [], active = [], tab = 'map', head =
           .map((pj) => {
             const gaps = pj.bad ? `<span class="pc-h h-bad">${plural(pj.bad, 'gap', 'gaps')}</span>` : '';
             const procs = pj.processes
-              .map((r) => `<a class="pc-sub pp-proc" href="${esc(r.href)}" title="${esc(`${r.name}: ${r.good} of ${r.of} steps running`)}"><span class="pc-sub-n">${esc(r.name)}</span>${stateBar(countsOf(r.cells))}<span class="pm-of${r.bad ? ' bad' : ''}">${r.good}/${r.of}</span></a>`)
+              .map((r) => `<a class="pc-sub pp-proc" href="${esc(r.href)}" title="${esc(`${r.name}: ${r.good} of ${r.of} steps covered`)}"><span class="pc-sub-n">${esc(r.name)}</span>${stateBar(countsOf(r.cells))}<span class="pm-of${r.bad ? ' bad' : ''}">${r.good}/${r.of}</span></a>`)
               .join('');
             return `<div class="pc"><a class="pc-main" href="/projects/${esc(pj.slug)}"><b class="pc-name">${esc(pj.name)}</b><span class="pc-line"><span class="pc-meta">${plural(pj.processes.length, 'process', 'processes')}</span>${gaps}</span></a><div class="pc-subs">${procs}</div></div>`;
           })
@@ -4050,7 +4050,7 @@ export function processOnProjectPage(r, nowMs = Date.now()) {
   // The bar counts the same steps as its words: the top-level steps, each by its state here.
   const counts = countsOf(r.steps.map((s) => s.cell));
   const body = r.on
-    ? `${KEY_LINE}<div class="pop-prog">${stateBar(counts)}<span class="pm-of${r.bad ? ' bad' : ''}">${r.good} of ${r.of} steps running</span></div><ol class="pmap">${r.steps.map((s) => projectStep(s, nowMs)).join('')}</ol>`
+    ? `${KEY_LINE}<div class="pop-prog">${stateBar(counts)}<span class="pm-of${r.bad ? ' bad' : ''}">${r.good} of ${r.of} steps covered</span></div><ol class="pmap">${r.steps.map((s) => projectStep(s, nowMs)).join('')}</ol>`
     : `<p class="empty">${esc(r.project.name)} doesn't run ${esc(p.name)}.</p>`;
   return `<div class="widepage processes pop">${crumbOf(p, `<span>/</span><a href="${esc(p.href)}">${esc(p.name)}</a>`)}
   <div class="title-row"><h1>${esc(r.project.name)}</h1></div>
