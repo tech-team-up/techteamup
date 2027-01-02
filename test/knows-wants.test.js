@@ -47,6 +47,7 @@ test('asking adds only what was asked, and nothing changes until an owner says y
 test('not now leaves everything as it was, and asking for what they have asks nobody', async (t) => {
   const c = await company(t); c.says(MORE); const before = c.has(c.steve); const r = await c.wants.ask({ by: c.steve, uid: c.steve, what: 'Payments', taskId: c.id }); assert.throws(() => c.wants.answer(r.id, 1, false, ''), /changed while/); c.wants.answer(r.id, 1, false, shownOf(c.db, c.steve));
   assert.deepEqual(c.has(c.steve), before); assert.equal(K.rowsOf(c.db, c.steve, 'suggested').length, 0); assert.match(c.notes[0].text, /not now/);
+  K.addKind(c.db, { name: 'Projects', details: [] }); await c.wants.ask({ by: c.steve, uid: c.steve, what: 'x' }); assert.match(c.asked.at(-1), /- Projects: nothing/, 'nobody has decided on it, so it isn’t given along with something else'); c.wants.answer(c.wants.openFor(c.steve)[0].id, 1, false, shownOf(c.db, c.steve));
   c.says([{ kind: 'Selling prices', level: 'all' }]); assert.deepEqual(await c.wants.ask({ by: c.steve, uid: c.steve, what: 'Prices' }), { asked: false, why: 'nothing' }); assert.deepEqual(await c.wants.ask({ by: 1, uid: 1, what: 'All' }), { asked: false, why: 'owner' });
   await assert.rejects(c.wants.ask({ by: c.steve, uid: c.scott, what: 'x' }), /only ask for themselves/);
 });
