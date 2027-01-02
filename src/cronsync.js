@@ -2,6 +2,7 @@ import { fileType } from './projects.js';
 import { addTags, brandTag, defaultBrand, getMeta, setMeta } from './db.js';
 import { isSilent, transcriptFiles } from './timeline.js';
 import { isUnreachable } from './agents/shared.js';
+import { createJobGone } from './jobgone.js';
 
 const DAY = 86400;
 const FIRST_IMPORT_DAYS = 14;
@@ -54,7 +55,8 @@ export function quickSignature(jobs, sessions = []) {
 
 // onChange(jobIds) is called after a sync that added or changed anything, with the
 // cron job ids of the routines affected, so open pages can refresh.
-export function createCronSync({ db, adapter, log = console, onChange = () => {} }) {
+export function createCronSync({ db, adapter, log = console, onChange = () => {}, now = Date.now }) {
+  const jobGone = createJobGone({ db, log, now });
   // Each scheduled job is a routine. New jobs get the default workspace's tag until the
   // assistant tags them with task_type_set.
   async function syncJobs(changed = new Set()) {
@@ -75,14 +77,10 @@ export function createCronSync({ db, adapter, log = console, onChange = () => {}
         updateJob(db, j);
         changed.add(j.id);
       }
-      // A job the agent no longer lists has been removed: it stops counting as running. Other
-      // agents' jobs (agent:id, runs.js) are not in the main agent's list and are kept current there.
-      const listed = new Set(jobs.map((j) => j.id));
-      for (const t of db.prepare("SELECT id, cron_job_id FROM task_types WHERE cron_job_id IS NOT NULL AND cron_job_id NOT LIKE '%:%' AND NOT (enabled = 0 AND last_status IS 'removed' AND next_run_at IS NULL)").all()) {
-        if (listed.has(t.cron_job_id)) continue;
-        db.prepare("UPDATE task_types SET enabled = 0, last_status = 'removed', next_run_at = NULL WHERE id = ?").run(t.id);
-        changed.add(t.cron_job_id);
-      }
+      // A job the agent no longer lists has been removed, once it has stayed off the list (jobgone.js): it
+      // stops counting as running. Other agents' jobs (agent:id, runs.js) are not in the main agent's list
+      // and are kept current there.
+      jobGone.read(new Set(jobs.map((j) => j.id)), changed);
     })();
     return { jobs: jobs.length, added };
   }
@@ -205,13 +203,13 @@ export function createCronSync({ db, adapter, log = console, onChange = () => {}
   }
 
   // A cheap look at the job list and the newest cron sessions; a full sync only when
-  // something moved since the last look.
+  // something moved since the last look, or while a job or two missing from the list are being waited out.
   let lastSig = null;
   async function quickCheck() {
     try {
       const [jobs, recent] = await Promise.all([adapter.jobs(), adapter.jobRuns ? adapter.jobRuns(QUICK_SESSIONS, 0) : null]);
       const sig = quickSignature(jobs, recent?.data || []);
-      if (sig === lastSig) return false;
+      if (sig === lastSig && !jobGone.waiting()) return false;
       const first = lastSig == null;
       lastSig = sig;
       if (first) return false;

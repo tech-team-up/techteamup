@@ -10,6 +10,7 @@
 // health, a task's status, what needs the owner) is read live when a map is drawn, so the state of
 // a step on a site is never typed in.
 import { findBrand, getTask, slugify } from './db.js';
+import { isOnce, migrateJobGone } from './jobgone.js';
 import { findProject } from './projects.js';
 import { projectInView } from './projectscope.js';
 import { brandInstead, closestNames, lookupProject, readBrand } from './lookup.js';
@@ -119,6 +120,7 @@ export function setupProcesses(db) {
   if (!cols.has('job_timezone')) db.exec('ALTER TABLE task_types ADD COLUMN job_timezone TEXT');
   if (!cols.has('job_paused_reason')) db.exec('ALTER TABLE task_types ADD COLUMN job_paused_reason TEXT');
   if (!cols.has('job_model')) db.exec('ALTER TABLE task_types ADD COLUMN job_model TEXT');
+  migrateJobGone(db);
   const lcols = new Set(db.prepare('PRAGMA table_info(step_links)').all().map((c) => c.name));
   if (!lcols.has('system')) db.exec("ALTER TABLE step_links ADD COLUMN system TEXT NOT NULL DEFAULT ''");
   if (!lcols.has('system_url')) db.exec("ALTER TABLE step_links ADD COLUMN system_url TEXT NOT NULL DEFAULT ''");
@@ -519,8 +521,6 @@ function whenOf(tt) {
 }
 
 // --- Routine state, read live ------------------------------------------------------------------
-// A one-off: a 'once' job, or a job given a single run (a dated check on a cron line).
-const isOnce = (tt) => /^once/i.test(String(tt?.schedule || '')) || tt?.job_repeat_times === 1;
 export function routineGap(tt) {
   if (!tt) return null;
   if (tt.last_status === 'removed') return isOnce(tt) && tt.last_run_at ? 'ended' : 'removed';

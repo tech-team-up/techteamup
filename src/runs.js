@@ -25,6 +25,7 @@ import { spawn } from './spawner.js'; // never from the app itself
 import { describeEnd, endError, isHostDown, isStopped, noteRestart, runSsh } from './bridge.js';
 import { addTags, brandTag, defaultBrand, getMeta, setMeta } from './db.js';
 import { fileType } from './projects.js';
+import { createJobGone } from './jobgone.js';
 import { setupTokenUse } from './tokens.js';
 import { names } from './names.js';
 import { isSelfAgent, selfAgent } from './self.js';
@@ -390,7 +391,8 @@ export async function resolveOwnersSoon(db, opts = {}) {
   return changed;
 }
 
-export function createRunSync({ db, read, log = console, onChange = () => {}, onHealth = () => {} }) {
+export function createRunSync({ db, read, log = console, onChange = () => {}, onHealth = () => {}, now = Date.now }) {
+  const jobGone = createJobGone({ db, log, now });
   const upRun = db.prepare(`INSERT INTO runs (session_id, agent, source, title, parent_id, root_id, job_id, started_at, ended_at, last_active, msgs, tokens, cost, usage_json, state, ref_hint, began_at)
     VALUES (@id, @agent, @source, @title, @parent, @root, @job, @started, @ended, @active, @msgs, @tokens, @cost, @usage, @state, @ref, @began)
     ON CONFLICT(session_id) DO UPDATE SET agent = excluded.agent, source = excluded.source, title = excluded.title, parent_id = excluded.parent_id,
@@ -442,11 +444,7 @@ export function createRunSync({ db, read, log = console, onChange = () => {}, on
           upd.run(...next, key);
           changed.add(key);
         }
-        for (const t of db.prepare("SELECT id, cron_job_id FROM task_types WHERE cron_job_id LIKE ? AND NOT (enabled = 0 AND last_status IS 'removed' AND next_run_at IS NULL)").all(`${agent}:%`)) {
-          if (listed.has(t.cron_job_id)) continue;
-          db.prepare("UPDATE task_types SET enabled = 0, last_status = 'removed', next_run_at = NULL WHERE id = ?").run(t.id);
-          changed.add(t.cron_job_id);
-        }
+        jobGone.read(listed, changed, agent);
       }
     })();
     return { added };

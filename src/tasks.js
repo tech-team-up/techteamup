@@ -22,7 +22,7 @@ import { names, refsToTitles } from './names.js';
 import { hideInStep } from './stepsecrets.js';
 import { queuedParts, readableResult, readResult, runInput, steerText, FAULT_CARRY_ON } from './timeline.js';
 
-import { attentionOf, cronJobState, DELIVERY_GRACE_MS, isCutOff, MISSED, missedOneShot, span, workerLine } from './workers.js';
+import { attentionOf, cronJobState, DELIVERY_GRACE_MS, isCutOff, MISSED, missedOneShot, span, unrunWords, workerLine } from './workers.js';
 import { CLAUDE_WAIT_LINE, createClaudeCool, isRateLimited, NOT_PROCESSED, PART_RAN, runFailure } from './ratelimit.js';
 import { createSlots, isRoutineKey, priorityOf as taskPriority, PRIORITIES, PRIORITY_LABELS } from './slots.js';
 import { nameList, recordedTag } from './lookup.js';
@@ -864,7 +864,16 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
   const endedUntold = (taskId, since, at = now()) =>
     db.prepare(`SELECT * FROM workers WHERE task_id = ? AND status IN ('finished', 'failed') AND manual = 0 AND ended_at >= ? AND ended_at > ?
       AND (kind != 'hermes_subagent' OR ended_at < ?) ORDER BY n`).all(taskId, since, at - 24 * 3600_000, at - DELIVERY_GRACE_MS);
-  const endedAs = (task, w) => `${task.ref}/${w.n} "${w.title}" ${isCutOff(w) ? 'was cut off' : w.status === 'failed' ? 'failed' : 'finished'}`;
+  const endedAs = (task, w) => `${task.ref}/${w.n} "${w.title}" ${isCutOff(w) ? 'was cut off' : unrunWords(w) || (w.status === 'failed' ? 'failed' : 'finished')}`;
+  // What to do about checks that were removed or paused, not finished.
+  const UNRUN = 'find out whether that was meant, book it again if its work is still needed, and never do a dated step early';
+  // A wake naming only scheduled checks that are back on the schedule, by the time its turn can start.
+  function endingsUndone(task, input) {
+    const head = /^\[TechTeamUp\] (?:A worker|Workers) on \S+ ended[^\n]*/.exec(typeof input === 'string' ? input : '')?.[0];
+    const named = (head || '').split(`${task.ref}/`).slice(1).map((s) => Number(/^(\d{1,9}) "/.exec(s)?.[1])).filter(Boolean);
+    const get = db.prepare('SELECT kind, status FROM workers WHERE task_id = ? AND n = ?');
+    return named.length > 0 && named.every((n) => { const w = get.get(task.id, n); return w?.kind === 'cron_job' && ['scheduled', 'running'].includes(w.status); });
+  }
   const endedLine = (task, w) => `${endedAs(task, w)}${w.note ? ` (${String(w.note).replace(/\s+/g, ' ').slice(0, 200)})` : ''}`;
   // What a turn is told of them, whatever started it, beside its own words: a message or a routine's note
   // takes the place of a wake waiting in line, and any turn that runs counts as having dealt with every
@@ -881,7 +890,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
     if (!list.length) return '';
     const one = list.length === 1;
     const it = one ? 'it' : 'them';
-    return `Work you started on ${task.ref} has ended since your last ${whole ? 'finished ' : ''}turn began: ${list.map((w) => `${endedLine(task, w)} at ${ukWhen(w.ended_at)}`).join('; ')}. This needs doing, not only knowing: no other turn will be started for ${it}. Unless you have already dealt with ${it}, read what ${one ? 'it' : 'they'} produced in this turn, as well as doing what the message above asks, and carry on with the task from there. Never say ${one ? 'it is' : 'they are'} still going.`;
+    return `Work you started on ${task.ref} has ended since your last ${whole ? 'finished ' : ''}turn began: ${list.map((w) => `${endedLine(task, w)} at ${ukWhen(w.ended_at)}`).join('; ')}. This needs doing, not only knowing: no other turn will be started for ${it}. Unless you have already dealt with ${it}, ${list.every(unrunWords) ? UNRUN : `read what ${one ? 'it' : 'they'} produced in this turn`}, as well as doing what the message above asks, and carry on with the task from there. Never say ${one ? 'it is' : 'they are'} still going.`;
   }
 
   // A turn that starts beside a question still up: the task shows as Working until it ends (db.js atWork), so
@@ -1041,6 +1050,13 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
         freeSlot = null;
         if (keep) db.prepare('UPDATE tasks SET turn_pending = NULL WHERE id = ?').run(task.id);
         log.log(`${task.ref} is Done: its waiting ${kind} turn was dropped`);
+        return null;
+      }
+      if (kind === 'worker' && endingsUndone(task, input)) {
+        freeSlot?.();
+        freeSlot = null;
+        if (keep) db.prepare('UPDATE tasks SET turn_pending = NULL WHERE id = ?').run(task.id);
+        log.log?.(`${task.ref}: its checks are back on the schedule, so the turn about them ending was dropped`);
         return null;
       }
       // Run now: first in Hermes' own queue too, also when pressed while the start waits there.
@@ -2188,7 +2204,7 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
     const one = kind === 'worker' && ended.length === 1;
     const kept = heldWait(getTaskById(db, task.id) || task);
     const keptLine = kept && !runningNow.length ? ` Before ${one ? 'it' : 'they'} started, ${task.ref} was Waiting on ${kept.waiting_on}; that wait is kept: if only their step is left, task_update(status "waiting") alone puts it back as it was (add check_at if its next check has passed).` : '';
-    const next = `Act on ${one ? 'it' : 'them'} now: check what ${one ? 'it' : 'they'} produced, carry on with the task, then set the right status with task_update (review with next_step "nothing", result and purpose once the whole request is finished; needs_you with context + action for a finished stage that needs ${names.owner}'s go-ahead for the next; needs_you with needs if ${names.owner} must act, waiting only if it is blocked on someone outside, never on our own scheduled job).${keptLine}`;
+    const next = `Act on ${one ? 'it' : 'them'} now: ${ended.length && ended.every(unrunWords) ? UNRUN : `check what ${one ? 'it' : 'they'} produced${ended.some(unrunWords) ? ` (for one that was removed or paused, ${UNRUN})` : ''}`}, carry on with the task, then set the right status with task_update (review with next_step "nothing", result and purpose once the whole request is finished; needs_you with context + action for a finished stage that needs ${names.owner}'s go-ahead for the next; needs_you with needs if ${names.owner} must act, waiting only if it is blocked on someone outside, never on our own scheduled job).${keptLine}`;
     if (kind === 'early') {
       const n = delivered.length;
       return `[TechTeamUp] ${n === 1 ? 'A background helper' : `${n} background helpers`} you started on ${task.ref} stopped before finishing while others are still running (${n === 1 ? 'the early warning' : 'the early warnings'} just above: failed, or ran out of steps). Pick up what ${n === 1 ? 'it' : 'they'} left now rather than when the rest end: read ${n === 1 ? 'its' : 'their'} live transcript and the work ${n === 1 ? 'it' : 'they'} produced, keep what is done, and start a new helper for what is left (or do it here). The batch's own results message still arrives when the last helper ends.${still}${live}`;
