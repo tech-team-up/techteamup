@@ -3,10 +3,10 @@
 // under the id it was first sent with (its receipt), so however many times it arrives the server takes it
 // once. Kept for the person who wrote them: another sign-in on the same device never sends them.
 // A tapped answer button is not kept: its card is still up and asks again.
+import { ME } from './mine.js';
 import { timed } from './net.js';
 
 const KEY = 'unsent';
-const ME = document.documentElement.dataset.me || '';
 
 const all = () => {
   try {
@@ -52,8 +52,11 @@ export function sendUnsent(open = []) {
         if (r.ok) {
           sentNow(u.receipt);
           went.push(u);
-        } else if (r.status >= 400 && r.status < 500 && r.status !== 401) keepUnsent({ ...u, refused: (await r.json().catch(() => ({}))).error || 'Could not send' });
-        else break; // restarting or signed out: later
+          continue;
+        }
+        const d = await r.json().catch(() => ({}));
+        if (r.status >= 500 || r.status === 401 || d.otherPerson) break; // restarting, signed out or somebody else signed in: later
+        keepUnsent({ ...u, refused: d.error || 'Could not send' });
       } catch {
         break; // still no signal
       }

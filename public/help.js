@@ -8,12 +8,12 @@
    A voice note stays here until the report it went with has gone: one that couldn't be saved is saved again by Send,
    and nothing goes without it unless they remove it.
    A device-made id means a retried send never makes a second report; a failed send keeps the words. */
+import { ME } from './mine.js'; // whose page this is: nothing goes under anyone who signs in here after
 import { timed } from './net.js';
 
 const me = document.querySelector('script[src*="help.js"]');
 const voiceOn = me?.dataset.voice === '1';
 const priv = me?.dataset.private === '1'; // it goes to the people who run this server, not to GitHub
-const ME = document.documentElement.dataset.me || ''; // whose page this is: nothing goes under anyone who signs in here after
 const agent = document.documentElement.dataset.assistant || 'Your agent';
 const MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
 const STOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></svg>';
@@ -415,6 +415,7 @@ function upload({ blob, ext, seconds }) {
     };
     x.open('PUT', `/ask/upload?name=${encodeURIComponent(`help-voice-note.${ext}`)}&seconds=${seconds.toFixed(1)}`);
     x.setRequestHeader('content-type', blob.type);
+    if (ME) x.setRequestHeader('x-for-person', ME);
     x.upload.addEventListener('progress', moved);
     x.addEventListener('loadend', () => {
       clearTimeout(timer);

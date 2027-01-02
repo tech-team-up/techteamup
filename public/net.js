@@ -6,6 +6,8 @@
 // a body that stalls part way is abandoned too. The abort is an AbortError, which callers treat
 // like "offline for a moment" and the error log ignores; real failures still reject as before.
 // Not for anything the owner sends (POSTs): abandoning one could leave its outcome unknown.
+import { ME } from './mine.js';
+
 export const POLL_MS = 15_000;
 
 // The page's own id for something it sends: sent again with the same one (no answer came back), the server
@@ -42,13 +44,21 @@ export function current(r) {
   const s = stamp(r);
   return !s || s.boot !== fresh.boot || s.n >= fresh.need;
 }
+// Everything the page sends says whose page it is, and the server refuses it when somebody else is signed in by
+// then (src/server.js, X-For-Person): nothing goes under another person's name.
+function forMe(input, init) {
+  if (!ME || new URL(input?.url || input, location.href).origin !== location.origin) return init;
+  const headers = new Headers(init?.headers || input?.headers);
+  if (!headers.has('x-for-person')) headers.set('X-For-Person', ME);
+  return { ...init, headers };
+}
 if (!fresh.wrapped && typeof globalThis.fetch === 'function') {
   fresh.wrapped = true;
   const f = globalThis.fetch;
   globalThis.fetch = (input, init) => {
-    const p = f(input, init);
     const method = String(init?.method || input?.method || 'GET').toUpperCase();
-    return method === 'GET' || method === 'HEAD' ? p : p.then((r) => (noteChange(r), r));
+    if (method === 'GET' || method === 'HEAD') return f(input, init);
+    return f(input, forMe(input, init)).then((r) => (noteChange(r), r));
   };
 }
 

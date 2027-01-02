@@ -1,3 +1,4 @@
+import { ME, draftsLetGo, mineKey } from './mine.js'; // first: it clears what the last person's tab left
 import { liveStream } from './live.js';
 import { initTask } from './task.js';
 import { initCall } from './call.js';
@@ -1457,11 +1458,10 @@ const swReady = 'serviceWorker' in navigator ? navigator.serviceWorker.register(
 // Another person signed in on this device: the pages and the share page's task list kept for opening offline were the
 // last one's.
 swReady.then((reg) => {
-  const me = document.documentElement.dataset.me || '';
-  if (!reg?.active || localStorage.getItem('pages:me') === me) return;
+  if (!reg?.active || ME === 'nobody' || localStorage.getItem('pages:me') === ME) return;
   localStorage.removeItem('share:tasks');
   reg.active.postMessage({ type: 'new-person' });
-  localStorage.setItem('pages:me', me);
+  localStorage.setItem('pages:me', ME);
 }).catch(() => {});
 // Shares sent while offline go as soon as the app is open and online again.
 const flushShares = () => swReady.then((reg) => reg?.active?.postMessage({ type: 'share-flush' })).catch(() => {});
@@ -1470,7 +1470,7 @@ window.addEventListener('online', flushShares);
 document.addEventListener('visibilitychange', () => document.hidden || flushShares());
 // One the server refused is still on this device: say so, and open it to pick again.
 navigator.serviceWorker?.addEventListener('message', (e) => {
-  if (e.data?.type !== 'share-refused' || location.pathname === '/share' || (e.data.me && e.data.me !== document.documentElement.dataset.me)) return;
+  if (e.data?.type !== 'share-refused' || location.pathname === '/share' || (e.data.me && e.data.me !== ME)) return;
   say({ text: 'What you shared wasn’t sent. Tap to choose where it goes.', name: e.data.what, href: `/share?k=${encodeURIComponent(e.data.id)}`, ms: 20_000 }, { bad: true });
 });
 
@@ -1600,6 +1600,7 @@ async function flushUnsent() {
   topLine(went.length > 1 ? `Sent ${went.length} messages that were waiting` : `Sent: ${words.length > 60 ? `${words.slice(0, 60)}…` : words}`);
   refreshInbox();
 }
+if (draftsLetGo()) say({ text: 'A half-typed message from before the last update isn’t shown here, as we can’t tell who typed it.', ms: 20_000 });
 window.addEventListener('online', flushUnsent);
 setInterval(flushUnsent, 30_000);
 flushUnsent();
@@ -1611,7 +1612,7 @@ flushUnsent();
 const ask = document.querySelector('form.ask');
 if (ask) {
   const out = document.querySelector('.ask-out');
-  const KEEP = 'asks';
+  const KEEP = mineKey('asks'); // each person's own (mine.js)
   const cards = [];
   const DOTS = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
   const OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
@@ -1711,7 +1712,8 @@ if (ask) {
       const r = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ id: c.id, text: c.text, files: c.fileIds, ...(c.team ? { team: c.team } : {}), ...(c.own == null ? {} : { private: c.own }) }) });
       const d = await r.json();
       // Refused for a reason worth reading.
-      if (r.status >= 400 && r.status < 500) c.error = d.error;
+      // Signed out, or somebody else signed in by now: kept for its sender, and it goes when they are back.
+      if (r.status >= 400 && r.status < 500 && r.status !== 401 && !d.otherPerson) c.error = d.error;
       if (!r.ok) throw new Error(d.error);
       Object.assign(c, { id: d.id, state: 'task', ref: d.ref, title: d.title || '', joined: !!d.joined, sorting: d.status === 'running', ...(typeof d.text === 'string' && d.text ? { text: d.text } : {}) }); // the words as kept: some may have been left out
       render(c);
