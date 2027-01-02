@@ -24,6 +24,7 @@ TechTeamUp's own tools pass: they check the run key themselves.
 from __future__ import annotations
 
 import contextlib
+import glob
 import json
 import logging
 import os
@@ -56,7 +57,7 @@ BROWSER_OFF = "The browser is switched off here, as it could send things without
 NO_ANSWER = "TechTeamUp didn't answer whether this workspace may use that account, so nothing was done. Try again shortly, or tell the person."
 
 # One signed-in browser (an MCP server called "web-browser") serves every conversation, so they take turns: it is the
-# conversation's that used it last, until that one has left it alone this long. Copies of one agent
+# conversation's that used it last, until its turn ends or that one has left it alone this long. Copies of one agent
 # (scripts/hermes-copies) are separate processes on that same browser, so they keep the turn in a file they share.
 BROWSER_SERVER = "web-browser"   # not "browser": switching that toolset off would switch this off too
 BROWSER_IDLE = 90
@@ -445,9 +446,26 @@ def _browser_turn(session_id: str, which: str = "main") -> Optional[str]:
     now = time.time() if home else time.monotonic()  # a clock every process shares
     with _lock, _shared_turn(home, which) if home else contextlib.nullcontext(_browser if which == "main" else _browsers.setdefault(which, {"who": "", "at": 0.0})) as turn:
         if turn["who"] not in ("", who) and abs(now - turn["at"]) < BROWSER_IDLE:
-            return "Another task is using the browser. Nothing was done. Carry on with something else and try again in a couple of minutes."
+            return "Another task is using the browser. Nothing was done. Carry on with something else, or wait 20 seconds and try again."
         turn.update(who=who, at=now)
     return None
+
+
+def _on_session_end(session_id: str = "", **_: Any) -> None:
+    """A turn is over, however it ended: the browsers it had are free at once, so nobody waits for a conversation that has finished."""
+    who = str(session_id or "")
+    with _lock:  # a helper's end isn't its conversation's, and one that started helpers may still have them at work
+        if not who or who in _parents or who in _parents.values():
+            return
+        for turn in (_browser, *_browsers.values()):
+            if turn["who"] == who:
+                turn.update(who="", at=0.0)
+    home = _first_copy()
+    for path in glob.glob(os.path.join(home, "state", "ttu-browser-turn*.json")) if home else ():
+        which = os.path.basename(path)[len("ttu-browser-turn"):-len(".json")].lstrip("-") or "main"
+        with _lock, _shared_turn(home, which) as turn:
+            if turn["who"] == who:
+                turn.update(who="", at=0.0)
 
 
 def check(tool_name: str, session_id: str = "", args: Any = None) -> Optional[str]:
@@ -788,6 +806,7 @@ def register(ctx) -> None:
     ctx.register_hook("pre_llm_call", _on_pre_llm_call)
     ctx.register_hook("transform_tool_result", _on_transform_tool_result)
     ctx.register_hook("subagent_start", _on_subagent_start)
+    ctx.register_hook("on_session_end", _on_session_end)
     ctx.register_hook("pre_background_review", _on_pre_background_review)
     if hasattr(ctx, "register_sdk_http_route"):  # an older Hermes: Who gets what can't be switched on, the rest works
         ctx.register_sdk_http_route("POST", "/answer", lambda request: _answer(ctx, request))

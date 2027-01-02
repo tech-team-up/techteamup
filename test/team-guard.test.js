@@ -25,6 +25,10 @@ g._ask = lambda b: {'ok': True}
 use = lambda sid: g._on_pre_tool_call(tool_name='mcp__web_browser__browser_click', args={}, session_id=sid) is None
 turns = [use('fin'), use('deep'), use('ops'), use('fin')]; g._browser['at'] -= 91
 out['one at a time'] = turns == [True, True, False, True] and use('ops') and not use('fin')
+g._browser.update(who='', at=0.0); free = [use('solo'), use('ops')]; g._on_session_end(session_id='solo', completed=False); free += [use('ops'), use('solo')]; g._on_session_end(session_id='solo'); free += [use('solo')]
+g._browser.update(who='', at=0.0); free += [use('fin')]; g._on_session_end(session_id='deep'); free += [use('ops')]; g._on_session_end(session_id='fin'); free += [use('ops')]  # helpers of 'fin' may still be at work
+g._on_session_end(); out['free as soon as a turn ends'] = free == [True, False, True, False, False, True, False, False]
+g._browser.update(who='', at=0.0)
 import tempfile
 root = tempfile.mkdtemp(); homes = [os.path.join(root, n) for n in ('first', '2', 'profile')]
 def copy(home, sid):
@@ -32,6 +36,8 @@ def copy(home, sid):
 turns = [copy(homes[1], 'fin'), copy(homes[0], 'ops'), copy(homes[1], 'deep'), copy(homes[2], 'ops')]
 f = os.path.join(homes[0], 'state', 'ttu-browser-turn.json'); d = json.load(open(f)); d['at'] -= 91; json.dump(d, open(f, 'w'))
 out['one at a time across copies'] = turns == [True, False, True, True] and copy(homes[0], 'ops') and not copy(homes[1], 'fin')
+g._on_session_end(session_id='other'); still = copy(homes[1], 'solo'); copy(homes[0], 'ops'); g._on_session_end(session_id='ops')
+out['and across copies'] = not still and copy(homes[1], 'solo')
 for k in ('HERMES_COPIES', 'HERMES_HOME'): del os.environ[k]
 import re
 def ask(b):
@@ -74,9 +80,9 @@ test('the Hermes team guard: only a clear yes from TechTeamUp lets an account be
   });
   t.after(() => s.close());
   const url = `http://127.0.0.1:${s.address().port}/mcp`;
-  assert.deepEqual(await run(url), { fin: true, helper: true, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': true, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'one at a time across copies': true, 'a pass each, no waiting': true, 'what the assistant wrote goes': true, 'refused steps': true, 'one browser, forged pass emptied': true, 'no answer, no step': true, 'browser on': true, 'browser off': false });
+  assert.deepEqual(await run(url), { fin: true, helper: true, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': true, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'one at a time across copies': true, 'free as soon as a turn ends': true, 'and across copies': true, 'a pass each, no waiting': true, 'what the assistant wrote goes': true, 'refused steps': true, 'one browser, forged pass emptied': true, 'no answer, no step': true, 'browser on': true, 'browser off': false });
   assert.deepEqual(asked[0], ['/api/agent/may', 'Bearer key']);
-  const shut = { fin: false, helper: false, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': false, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'one at a time across copies': true, 'a pass each, no waiting': true, 'what the assistant wrote goes': true, 'refused steps': true, 'one browser, forged pass emptied': true, 'no answer, no step': true, 'browser on': false, 'browser off': false };
+  const shut = { fin: false, helper: false, ops: false, unknown: false, connector: false, own: true, web: false, 'web fin': false, history: false, notes: false, skills: false, plain: true, 'one at a time': true, 'one at a time across copies': true, 'free as soon as a turn ends': true, 'and across copies': true, 'a pass each, no waiting': true, 'what the assistant wrote goes': true, 'refused steps': true, 'one browser, forged pass emptied': true, 'no answer, no step': true, 'browser on': false, 'browser off': false };
   for (const odd of ['', 'not json', '{"ok":"yes"}', '{"ok":1}', '[]']) {
     answer = () => odd;
     assert.deepEqual(await run(url), shut, `answer ${odd}`);
