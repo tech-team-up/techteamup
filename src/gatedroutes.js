@@ -62,8 +62,8 @@ export function approvalPage({ r, login = null, others = null, read = true, now 
   // In the order its set-up lists them.
   const order = (k) => Object.keys(r.fields || {}).indexOf(k);
   const web = r.kind === 'web' || r.kind === 'connect';
-  const names = web ? { what: 'What it does, in the assistant’s words', does: 'What TechTeamUp can tell', who: 'Who can then ask about what it reads there', uses: 'Login used', sends: r.system === 'Commands' ? 'What is sent' : 'What the page sends', address: 'Goes to', id: 'Reference' } : {};
-  const rows = (login ? `<div class="ga-row"><dt>Login used</dt><dd>${esc(login)}</dd></div>` : '') + Object.entries(r.details).filter(([k]) => k !== 'id' || r.status !== 'waiting' || !r.system.startsWith('Commands')).sort((x, y) => order(x[0]) - order(y[0])).map(([k, v]) => `<div class="ga-row"><dt>${esc(names[k] || nice(k))}</dt><dd>${val(k, v)}</dd></div>`).join('');
+  const names = web ? { what: 'What it does, in the assistant’s words', does: 'What TechTeamUp can tell', who: 'Who can then ask about what it reads there', uses: 'Login used', sends: r.system === 'Commands' ? 'What is sent' : 'What the page sends', address: 'Goes to', people: 'Their numbers here', id: 'Reference' } : {};
+  const rows = (login ? `<div class="ga-row"><dt>Login used</dt><dd>${esc(login)}</dd></div>` : '') + Object.entries(r.details).filter(([k]) => !['id', 'people'].includes(k) || r.status !== 'waiting' || !r.system.startsWith('Commands')).sort((x, y) => order(x[0]) - order(y[0])).map(([k, v]) => `<div class="ga-row"><dt>${esc(names[k] || nice(k))}</dt><dd>${val(k, v)}</dd></div>`).join('');
   const again = r.doneBefore && r.status === 'waiting' ? `<p class="set-msg set-err" role="alert">The same thing already went ahead on ${esc(when(r.doneBefore))}. Check this isn’t a repeat.</p>` : '';
   const odd = Object.keys(r.details).filter((k) => hasHidden(r.details[k])).map((k) => names[k] || nice(k));
   const unseen = odd.length ? `<p class="set-msg set-err" role="alert">${esc(listed(odd))} ${odd.length > 1 ? 'have' : 'has'} characters that can’t normally be seen, shown here in square brackets. They would be sent too.</p>` : '';

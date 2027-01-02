@@ -25,7 +25,7 @@ export function outGates(env) {
   });
 }
 export const ACTIONS = {
-  connect: { kind: 'connect', label: 'Connect it', method: 'POST', path: '/connect', fields: { what: 'text', site: 'text', keys: 'text', who: 'text', id: 'text' } },
+  connect: { kind: 'connect', label: 'Connect it', method: 'POST', path: '/connect', fields: { what: 'text', site: 'text', keys: 'text', who: 'text', people: 'text', id: 'text' } },
   send: { kind: 'web', label: 'Yes, do this', method: 'POST', path: '/send', fields: { what: 'text', does: 'text', site: 'text', address: 'text', sends: 'text', uses: 'text', id: 'text' } },
 };
 
@@ -77,7 +77,7 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
     if (!d?.details || d.kind !== a.action) throw new Error('That is no longer waiting. Run the command again and use the id it gives. Nothing was asked.');
     const what = String(a.details.what || '').trim();
     if (!what) throw new Error('Add what: one plain line saying what will change, for the person who says yes. Nothing was asked.');
-    return { ...a, details: { ...d.details, what, ...(a.action === 'connect' ? { who: whoGains(task, agentKey) } : {}) } };
+    return { ...a, details: { ...d.details, what, ...(a.action === 'connect' ? whoGains(task, agentKey) : {}) } };
   }
   // What waits is asked for on its own task and no other.
   const refuses = (task, a) => (a.system === OUT && a.action && !String(a.details?.id || '').startsWith(`t${task.id}-`) ? 'That isn’t waiting for this task. Run the command again and use the details it gives. Nothing was asked.' : null);
@@ -86,7 +86,10 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
     if (!String(d.system).startsWith(OUT)) return null;
     const t = db.prepare('SELECT session_id, brand_id FROM tasks WHERE id = ?').get(taskId);
     // A yes to connect was for the people named on it.
-    if (d.action === 'connect') return t && d.details?.who === whoGains(t, String(d.system).split(' ')[1] || 'main') ? null : 'The people who could use this login have changed since it was asked, so nothing was connected. The assistant has to ask again.';
+    if (d.action === 'connect') {
+      const then = t && whoGains(t, String(d.system).split(' ')[1] || 'main');
+      return then && d.details?.who === then.who && d.details?.people === then.people ? null : 'The people who could use this login have changed since it was asked, so nothing was connected. The assistant has to ask again.';
+    }
     const a = byKey(String(d.system).split(' ')[1] || 'main');
     const used = [...new Set((String(d.details?.uses || '').match(/\b[A-Z][A-Z0-9_]+\b/g) || []).map(connectionOf))];
     return used.every((n) => a && mayUse(db, a, t?.session_id, n).ok) ? null : 'The people on this task can’t use that login any more, so nothing was sent.';
@@ -95,9 +98,13 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
   // Who a yes lets ask about it: everybody who works where the task is. Named on the card before anybody says it.
   function gains(task, agentKey = 'main') {
     if (!teamsOn(db)) return [];
-    return choicesFor(db, [agentKey]).find((c) => c.value === `w${task.brand_id}`)?.staff?.map((p) => p.name) || [];
+    return choicesFor(db, [agentKey]).find((c) => c.value === `w${task.brand_id}`)?.staff || [];
   }
-  const whoGains = (task, agentKey) => gains(task, agentKey).join(', ') || 'Only owners';
+  // Their names for the card, and which workspace and people those are, as two can share a name.
+  const whoGains = (task, agentKey) => {
+    const them = gains(task, agentKey);
+    return { who: them.map((p) => p.name).join(', ') || 'Only owners', people: `workspace ${task.brand_id}: ${them.map((p) => p.id).sort((x, y) => x - y).join(', ') || 'owners'}` };
+  };
   function connected(task, r, agentKey = 'main') {
     const a = byKey(agentKey);
     // The gate has just used these, so they are saved, whatever became of the save here (one that outlasted its time limit

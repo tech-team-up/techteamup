@@ -261,6 +261,7 @@ test('a yes to connect is for the people named on it, and nobody who joined sinc
   const full = (await nina.get(link)).t;
   assert.match(full, /Who can then ask about what it reads there[\s\S]{0,40}Kate, Sam/);
   assert.ok(!full.includes('Nobody at all'), 'the assistant can’t say who');
+  assert.match(JSON.parse(db.prepare('SELECT detail FROM gated_requests').get().detail).details.people, new RegExp(`^workspace ${ids.sales}: ${ids.kate}, ${ids.sam}$`), 'people and place by number, as two can share a name');
   const lee = Number(await addPerson(db, { email: 'lee@example.test', name: 'Lee', role: 'member', password: PW }));
   T.setAgentOff(db, lee, false, 1);
   T.setPeople(db, ids.sales, [...T.peopleIn(db, ids.sales), lee], 1);
