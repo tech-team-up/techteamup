@@ -96,6 +96,36 @@ test('only an Android app that says it can gets buttons, the same ones as the br
   assert.ok(x.sends.length === 2 && x.sends.every((m) => !m.actions && !m.action_token), 'an alert with nothing to press has no buttons');
 });
 
+test('an iPhone is told that something happened, never a title, a question or a message; Android keeps them', async (t) => {
+  const x = await rig(t);
+  const cookie = await x.signIn();
+  await x.phone(cookie, 1);
+  await x.phone(cookie, 2, NEW, 'ios');
+  const iphone = (n = 2) => {
+    assert.equal(x.sends.length, n);
+    const s = x.sends.find((m) => m.pushKey === `key-${TOKEN(2)}`);
+    assert.doesNotMatch(JSON.stringify(s), /van|day suits|Patel|Alpha|alpha|Code for/);
+    return s;
+  };
+  const a = await x.make(NEEDS);
+  await x.alert(a);
+  let s = iphone();
+  assert.deepEqual([s.kind, s.url, s.tag], ['needs_you', `/t/${a}`, a]);
+  assert.ok(x.sends.some((m) => m.title === 'Pick a van'));
+  await x.alert(await x.make(REVIEW));
+  assert.equal(iphone().kind, 'review');
+  x.sends.length = 0;
+  await x.notifier.tell(getTask(x.db, a), 'Mrs Patel asked for a refund', [null]);
+  assert.equal(iphone().kind, 'task');
+  x.sends.length = 0;
+  await x.notifier.projectAlert({ name: 'Alpha Foods', slug: 'alpha-foods', result: 'Mrs Patel agreed' });
+  s = iphone();
+  assert.deepEqual([s.kind, s.url, s.tag], ['project', '/projects', '']);
+  x.sends.length = 0;
+  await x.notifier.urgent({ id: 7, kind: 'code', question: 'Code for Mrs Patel', options: '[]', expires_at: Date.now() + 600_000 });
+  assert.equal(iphone().kind, 'code');
+});
+
 test('Approve and Snooze do what the page does, once; the same press again is answered ok', async (t) => {
   const x = await rig(t);
   const cookie = await x.signIn();

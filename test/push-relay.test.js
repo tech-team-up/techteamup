@@ -4,7 +4,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import {
+import { IPHONE_WORDS,
   handle, makePushKey, openPushKey, fcmMessage, apnsRequest, signJwt, readMessage, resetCaches, LIMITS, ANDROID, unb64url,
 } from '../relay/push/lib/relay.js';
 
@@ -143,7 +143,7 @@ test('Android: FCM HTTP v1 with a service-account RS256 sign-in, house notificat
 test('iPhone: APNs with an ES256 provider token, topic = the app id, collapse id = tag', async () => {
   const up = upstream();
   const pushKey = await register('ios');
-  const r = await call('/v1/send', { pushKey, title: 'SYS-12 needs you', body: 'Approve the draft', url: '/t/SYS-12', tag: 'n-SYS-12', badge: 2 }, { fetch: up.fetch });
+  const r = await call('/v1/send', { pushKey, title: 'x', kind: 'needs_you', url: '/t/SYS-12', tag: 'SYS-12', badge: 2, data: { who: 'Jane Patel' } }, { fetch: up.fetch });
   assert.equal(r.status, 202);
   const [send] = up.calls;
   assert.equal(send.url, `https://api.push.apple.com/3/device/${APNS_TOKEN}`);
@@ -151,7 +151,7 @@ test('iPhone: APNs with an ES256 provider token, topic = the app id, collapse id
   assert.equal(hd['apns-topic'], APP);
   assert.equal(hd['apns-push-type'], 'alert');
   assert.equal(hd['apns-priority'], '10');
-  assert.equal(hd['apns-collapse-id'], 'n-SYS-12');
+  assert.equal(hd['apns-collapse-id'], 'SYS-12');
   assert.equal(Number(hd['apns-expiration']), NOW / 1000 + 86400);
   const [h, c, s] = hd.authorization.replace(/^bearer /, '').split('.');
   assert.deepEqual(JSON.parse(Buffer.from(h, 'base64url')), { alg: 'ES256', kid: 'KEYID12345' });
@@ -159,9 +159,26 @@ test('iPhone: APNs with an ES256 provider token, topic = the app id, collapse id
   assert.equal(Buffer.from(s, 'base64url').length, 64, 'r||s, not DER');
   assert.ok(crypto.verify('sha256', Buffer.from(`${h}.${c}`), { key: ec.publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(s, 'base64url')), 'ES256 signature verifies');
   assert.deepEqual(JSON.parse(send.init.body), {
-    aps: { alert: { title: 'SYS-12 needs you', body: 'Approve the draft' }, sound: 'default', 'thread-id': 'n-SYS-12', badge: 2 },
-    url: '/t/SYS-12', tag: 'n-SYS-12',
+    aps: { alert: { title: 'A task needs you', body: 'Open TechTeamUp to see it' }, sound: 'default', 'thread-id': 'SYS-12', badge: 2 },
+    url: '/t/SYS-12', tag: 'SYS-12',
   });
+});
+
+test('iPhone: nothing a server writes reaches Apple, whatever it sends', async () => {
+  const pushKey = await register('ios');
+  const name = 'jane-patel-osteopathy-clinic-and-wellness-in-chelmsford';
+  for (const kind of [undefined, 'needs_you', 'Jane Patel', 'constructor']) {
+    for (const [url, tag] of [['/t/SYS-12', 'SYS-12'], [`/projects/${name}`, `msg-project-${name}-mjx1`], [`/w/${name}`, `msg-${name}`], ['/t/SYS-12/jane-patel', 'jane-patel-12'], ['/t/jane-1', 'msg-test-janepatel'], ['/projects/123', 'msg-project-123-mjx1patel']]) {
+      const up = upstream();
+      const r = await call('/v1/send', { pushKey, title: 'Invoice for Jane Patel', body: 'She owes 400', url, tag, kind, plain: true, data: { who: 'Jane Patel' } }, { fetch: up.fetch });
+      assert.equal(r.status, 202);
+      const headers = { ...up.calls[0].init.headers, authorization: '' };
+      assert.doesNotMatch(JSON.stringify(headers) + up.calls[0].init.body, /jane|patel|400|invoice/i);
+      const b = JSON.parse(up.calls[0].init.body);
+      assert.equal(b.aps.alert.title, kind === 'needs_you' ? 'A task needs you' : 'Something new for you');
+      assert.equal(b.url, url === '/t/SYS-12' ? url : '/');
+    }
+  }
 });
 
 test('410 gone when FCM says UNREGISTERED or APNs says Unregistered / BadDeviceToken (after the sandbox)', async () => {
@@ -250,7 +267,7 @@ test('fcmMessage and apnsRequest leave out what was not given', () => {
     android: { priority: 'HIGH', ttl: '86400s', notification: { channel_id: ANDROID.channel, icon: 'ic_stat_notify', color: ANDROID.color, default_sound: true } },
   });
   const a = apnsRequest(APP, { title: 'a', body: '', url: '', tag: '', data: {} }, NOW);
-  assert.deepEqual(a.body, { aps: { alert: { title: 'a' }, sound: 'default' } });
+  assert.deepEqual(a.body, { aps: { alert: { title: IPHONE_WORDS.news, body: 'Open TechTeamUp to see it' }, sound: 'default' }, url: '/' });
   assert.equal(a.headers['apns-collapse-id'], undefined);
 });
 
@@ -303,7 +320,7 @@ test('an iPhone alert carries the name the phone gave the server, apart from ano
   const bind = async (o) => (await call('/v1/bind', bindBody({ platform: 'ios', token: APNS_TOKEN, ...o }), { env })).body.pushKey;
   const send = async (pushKey) => { assert.equal((await call('/v1/send', { pushKey, title: 'Hi', body: 'b', url: '/t/A-1', tag: 'A-1', badge: 3 }, { env, fetch: up.fetch })).status, 202); return { ...sent(up), id: up.calls.at(-1).init.headers['apns-collapse-id'] }; };
   const one = await send(await bind({}));
-  assert.deepEqual(one.aps.alert, { title: 'Hi', body: 'b' });
+  assert.deepEqual(one.aps.alert, { title: IPHONE_WORDS.news, body: 'Open TechTeamUp to see it' });
   assert.equal(one.aps.badge, 3);
   const nick = await send(await bind({ srv: SRV.nick, label: 'Nick\'s', several: true }));
   assert.equal(nick.aps.alert.subtitle, 'Nick\'s');
@@ -313,7 +330,7 @@ test('an iPhone alert carries the name the phone gave the server, apart from ano
   assert.notEqual(one.id, nick.id);
   const long = await bind({ srv: SRV.nick });
   await call('/v1/send', { pushKey: long, title: 'x', tag: 'é'.repeat(60) }, { env, fetch: up.fetch });
-  assert.ok(Buffer.byteLength(up.calls.at(-1).init.headers['apns-collapse-id']) <= 64);
+  assert.equal(up.calls.at(-1).init.headers['apns-collapse-id'], undefined, 'a tag that is not a task or one of ours is not passed on');
 });
 
 test('binding a phone ends alerts through its token, and only the same copy of the app can bind it again', async () => {

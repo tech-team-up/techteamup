@@ -159,6 +159,22 @@ export function pushEndpointOk(endpoint) {
   return u.protocol === 'https:' && !u.username && !u.password && (u.port === '' || u.port === '443') && PUSH_HOSTS.some((re) => re.test(u.hostname));
 }
 
+// What an iPhone is told: which kind of thing happened, never a task's title or anybody's words. Apple's terms for its
+// push service have no data agreement and forbid confidential details about a person; Google's cover Android. The push
+// relay has the words for each kind (relay/push/lib/relay.js, IPHONE_WORDS), so nothing written here can reach Apple.
+// b: the alert as a browser gets it.
+export function forIphone(db, b) {
+  const tag = String(b.tag || '');
+  const of = (kind, more = {}) => ({ title: 'TechTeamUp', body: '', kind, ...more });
+  if (b.urgent) return of(b.urgent.kind === 'code' ? 'code' : 'confirm');
+  if (summaryUserOf(tag) !== undefined) return of('several');
+  if (/^msg-test-/.test(tag)) return of('test');
+  // A project's address and tag hold its name, which is often a client's.
+  if (/^msg-project-/.test(tag)) return of('project', { url: '/projects', tag: '' });
+  const status = taskByRef(db, tag)?.status;
+  return of(['needs_you', 'review', 'done'].includes(status) ? status : /^msg-/.test(tag) ? 'task' : 'news');
+}
+
 export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {}, log = console, sender = webpush, sweepDelayMs = 500, retryDelaysMs = [1000, 3000], quietEveryMs = 60_000, now = Date.now, relay = null }) {
   const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl; // live: the setup can change it
   let enabled = !!(vapid.publicKey && vapid.privateKey);
@@ -371,7 +387,8 @@ export function createNotifier({ db, telegram, mailer = null, baseUrl, vapid = {
     let ok = 0;
     for (const d of nativeDevices(db)) {
       if (!to(d)) continue;
-      if (!(await sendToDevice(db, relay, d, withButtons(db, d, { ...msg, badge: visibleTags(open, idOf(d.user_id)).length }, b), log))) continue;
+      const said = d.platform === 'ios' ? { ...msg, ...forIphone(db, b) } : msg;
+      if (!(await sendToDevice(db, relay, d, withButtons(db, d, { ...said, badge: visibleTags(open, idOf(d.user_id)).length }, b), log))) continue;
       log.log(`push delivered: ${msg.tag} -> ${d.device}`);
       ok++;
     }

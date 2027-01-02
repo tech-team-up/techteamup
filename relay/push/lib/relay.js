@@ -4,7 +4,7 @@
 // and forwards. Runs as a Cloudflare Pages function (relay/push/README.md).
 //
 //   POST /v1/register   {app, platform: android|ios, token} -> 200 {pushKey}
-//   POST /v1/send       {pushKey, title, body, url, tag, badge?, data?, actions? + action_token?} -> 202 {ok} | 410 {error: gone, reason}
+//   POST /v1/send       {pushKey, title, body, url, tag, kind?, badge?, data?, actions? + action_token?} -> 202 {ok} | 410 {error: gone, reason}
 //                       (forget the device) | 429 | 400 | 502/503 (try again later)
 //   POST /v1/unregister {pushKey} -> 200 {ok}
 //   POST /v1/bind       {app, platform, token, claim, srv, label?, several?} -> 200 {pushKey}   (the app itself, never a server)
@@ -181,6 +181,7 @@ export function readMessage(b) {
         m.data[key] = val;
       }
     }
+    m.kind = str(b.kind, 40, 'kind');
     if (b.actions != null || b.action_token != null) Object.assign(m, readActions(b));
     return m;
   } catch (e) {
@@ -249,8 +250,36 @@ export function fcmMessage(token, m, from = null) {
   };
 }
 
+// Apple's terms for its push service have no data agreement and forbid confidential details about a person in a
+// notification. So the words on an iPhone are always these, never a server's: a server only says which (`kind`), and
+// one that says nothing, or has not been updated, gets `news`.
+export const IPHONE_WORDS = {
+  news: 'Something new for you',
+  needs_you: 'A task needs you',
+  review: 'A task is ready for your review',
+  done: 'A task is done',
+  task: 'News on a task',
+  several: 'Some tasks need you',
+  project: 'A project is ready for your review',
+  code: 'A code is needed now',
+  confirm: 'Something to confirm now',
+  test: 'Test alert',
+};
+// The address and the tag go to Apple as well, so only these shapes do: anything else can hold a name (a project's do).
+const TASK = '(?:[A-Z0-9]{1,4}|[A-Z0-9]{1,3}\\d{1,3})-\\d{1,9}'; // capitals, so "project-123" is not one
+const PAGE = new RegExp(`^/(t/${TASK}|projects|settings|\\?u=\\d{1,12})?$`);
+const TAG = new RegExp(`^(${TASK}|msg-${TASK}-[a-z0-9]{1,24}|urgent-\\d{1,12}|quiet-summary(-\\d{1,12})?)$`);
+const forIphone = (m) => ({
+  title: IPHONE_WORDS[Object.hasOwn(IPHONE_WORDS, m.kind) ? m.kind : 'news'],
+  body: m.kind === 'test' ? 'Your alerts from TechTeamUp reach this device.' : 'Open TechTeamUp to see it',
+  url: PAGE.test(m.url || '') ? m.url : '/',
+  tag: TAG.test(m.tag || '') ? m.tag : '',
+  badge: m.badge,
+});
+
 /** APNs request (headers + JSON body) for an iPhone. */
-export function apnsRequest(topic, m, now = Date.now(), from = null) {
+export function apnsRequest(topic, msg, now = Date.now(), from = null) {
+  const m = forIphone(msg);
   const key = collapse(m.tag, from);
   const headers = {
     'apns-topic': topic,
@@ -261,13 +290,13 @@ export function apnsRequest(topic, m, now = Date.now(), from = null) {
   };
   const body = {
     aps: {
-      alert: { title: m.title, ...(from?.label ? { subtitle: from.label } : {}), ...(m.body ? { body: m.body } : {}) },
+      // the phone's owner's own name for that server, from the app, so two servers' alerts can be told apart
+      alert: { title: m.title, ...(from?.label ? { subtitle: from.label } : {}), body: m.body },
       sound: 'default',
       ...(key ? { 'thread-id': key } : {}),
       // The icon has one number. With several servers each alert would set it to its own server's count, so it is left alone.
       ...(m.badge != null && !from?.several ? { badge: m.badge } : {}),
     },
-    ...m.data,
     ...(m.url ? { url: m.url } : {}),
     ...(m.tag ? { tag: m.tag } : {}),
     ...(from ? { srv: from.srv } : {}),

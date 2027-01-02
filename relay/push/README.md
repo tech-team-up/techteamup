@@ -42,7 +42,7 @@ All requests are `POST` with a JSON body; answers are JSON.
 | Call | Body | Answer |
 | --- | --- | --- |
 | `/v1/register` | `{"app": "com.techteamup.app", "platform": "android" or "ios", "token": "<device token>"}` | `200 {"pushKey"}`. The same token always gets the same pushKey. |
-| `/v1/send` | `{"pushKey", "title", "body", "url", "tag", "badge"?, "data"?, "actions"?, "action_token"?}` | `202 {"ok": true}` sent; `410 {"error": "gone", "reason"}` the device is gone, delete it; `429` over a limit (`Retry-After`); `400` a bad request or a pushKey this relay didn't issue; `502`/`503` Firebase or Apple couldn't be reached or refused, try again later. |
+| `/v1/send` | `{"pushKey", "title", "body", "url", "tag", "kind"?, "badge"?, "data"?, "actions"?, "action_token"?}` | `202 {"ok": true}` sent; `410 {"error": "gone", "reason"}` the device is gone, delete it; `429` over a limit (`Retry-After`); `400` a bad request or a pushKey this relay didn't issue; `502`/`503` Firebase or Apple couldn't be reached or refused, try again later. |
 | `/v1/unregister` | `{"pushKey"}` | `200 {"ok": true}` (nothing is stored, so this only checks the pushKey). |
 | `/v1/bind` (the app) | `{"app", "platform", "token", "claim": 43 characters, "srv": 16 hex characters, "label"?, "several"?}` | `200 {"pushKey"}`. `label` (up to 60 characters) is shown on iPhone alerts under the title; `several` leaves the icon number alone. `403` another copy of the app holds this phone; `503` the relay has no store. |
 | `/v1/settle` (the app) | `{"pushKey", "claim"}` | `200 {"ok": true}`: keys made from this phone's token no longer send. |
@@ -55,7 +55,12 @@ All requests are `POST` with a JSON body; answers are JSON.
 - `tag`: a later notification with the same tag replaces the earlier one (up to 64 bytes; a longer
   tag is shortened).
 - `badge`: the number on the app icon (iPhone; a count on Android launchers that show one).
-- `data`: up to ten extra text values for the app.
+- `kind`: what an iPhone is told, one of `needs_you`, `review`, `done`, `task`, `several`, `project`, `code`,
+  `confirm`, `test` or `news` (the default). An iPhone never gets `title`, `body` or `data`. The relay writes the
+  words itself, and passes on a page or tag only when it's a task's or one of a few fixed ones. Apple's developer
+  terms have no data agreement for its push service and forbid confidential details about a person in a
+  notification. Android isn't affected.
+- `data`: up to ten extra text values for the app (Android only).
 - `actions` and `action_token` (Android, always together): up to three buttons, `[{"id": "snooze", "title":
   "Snooze until tomorrow"}]`, and a random token your server made for this one alert (32 to 64 characters
   of `A-Z a-z 0-9 - _`). An id is up to 20 small letters, digits or `_`, starting with a letter, and no two are
@@ -69,8 +74,8 @@ Android (FCM HTTP v1): a notification on channel `alerts` with the small icon `i
 colour `#07b2d0`, `tag` as the notification tag and collapse key, high priority, kept for a day if
 the phone is offline, and data `{url, tag, ...data}`.
 
-iPhone (APNs, topic = the app id): `aps.alert {title, body}`, `sound: default`, `thread-id` and the
-collapse id set to `tag`, `badge`, plus `url`, `tag` and `data` beside `aps`.
+iPhone (APNs, topic = the app id): `aps.alert` (the relay's own words for `kind`), `sound: default`, `thread-id` and the
+collapse id set to `tag`, `badge`, plus `url` and `tag` beside `aps` (only the shapes above).
 
 With a key made by `/v1/bind`, the phone also gets `srv`, the collapse id on iPhone is `<srv>:<tag>` so two
 servers' alerts for the same task stay apart, and Android always gets the data-only message below, with no collapse
