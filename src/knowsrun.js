@@ -27,6 +27,12 @@ const PLACE_PROMPT = `Somebody typed a request for the company's agent. Say whic
 n = the number of the workspace it fits best. sure = true only when it is plainly that workspace's work and its writer would expect everybody who reads that workspace to see it. sure = false when it is about the writer's own life, family, health, money or future, when it is about a colleague in a way the colleague or others shouldn't read, when it could belong to two workspaces that different people read, or when you can't tell. Company information that only some staff may have (a price, a cost, a supplier's bill), or that the writer wants kept to the staff whose job it is, is still that workspace's work: a later step keeps it from everybody else, so that alone is never a reason for false. Somebody would rather share a task afterwards than find it was read.
 personal = true when it is about the writer's own life, family, health, money or future, about a colleague in a way others shouldn't read, or when they say it is for themselves alone. false when it is the company's business.
 Answer ONLY with JSON: {"n":0,"sure":false,"personal":true}`;
+// A browser step that answers with the page's address and title and a link to its words, and none of the words.
+export const unread = (text) => {
+  let t = String(text);
+  try { const d = JSON.parse(t); if (typeof d?.result === 'string') t = d.result; } catch { /* not wrapped */ }
+  return /^- \[Snapshot\]\(/m.test(t) && !t.replace(/^### Ran Playwright code\s*```[\s\S]*?```/gm, '').split('\n').some((l) => l.trim() && !/^(### (Page|Snapshot\b.*|Events)|- (Page URL|Page Title|Console):.*|- \[Snapshot\]\(.*)$/.test(l.trim()));
+};
 const unheard = (f) => f?.kind === 'audio' && !String(f.transcript || '').trim();
 const say = (m, status = 409) => Object.assign(new Error(m), { status });
 
@@ -296,6 +302,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
         if (uids.length && (uids.every((u) => isOwner(db, u)) || (uids.length === 1 && uids[0] === whose))) return { ...whole, all: true };
         const got = await pageFor(uids, text, whose === 0);
         // With nothing to keep back it can be used like any other page. Otherwise they get what they may have from it.
+        if (got && unread(text)) return { ok: true, text: JSON.stringify({ page: got, note: 'The page opened, and its words haven’t been read yet, so nothing on it has been held back. Read it with browser_snapshot now, before you answer.' }) };
         return got ? { ok: true, text: JSON.stringify({ page: got, note: `${ONLY} The page itself opened. If you opened it to check that somebody’s sign-in works and it shows them signed in or held their own records, it works: say it’s connected and stop there, without offering a private task. Nothing can be pressed or typed on this page here, because part of it isn’t for everyone reading this work. Opening the exact page for the record they need may avoid that. If it doesn’t, say that step is one for an owner.` }) } : whole;
       }
       let alone = '';

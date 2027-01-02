@@ -20,7 +20,7 @@ async function company(t) {
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('knows_on', '1')").run();
   const id = Number(db.prepare("INSERT INTO tasks (ref, brand_id, title, brief, status, session_id, owner_id, created_at, updated_at) VALUES ('MORE-1', ?, 'Check a payment', 'x', 'waiting', 's-more', ?, 1, 1)").run(work, steve).lastInsertRowid);
   const notes = []; tasks.note = async (ref, text, o) => { notes.push({ ref, text, ...o }); return {}; };
-  let rows = []; const asked = []; const complete = async (_s, u) => { asked.push(`${_s}\n${u}`); return JSON.stringify({ rows }); };
+  let rows = []; const asked = []; const complete = async (_s, u) => { asked.push(`${_s}\n${u}`); return JSON.stringify({ rows: rows.map((r) => ({ asked: true, ...r })) }); };
   const knows = startKnows({ db, tasks, adapter, complete, log: quiet }); const alerts = []; knows.wants.alert = (...a) => alerts.push(a);
   for (const [name, details] of [['Selling prices', ['price', 'lowest price']], ['Supplier payments', ['amount', 'bank details']], ['Profit', ['amount']]]) K.addKind(db, { name, details });
   K.setJob(db, 1, steve, 'Sets the prices'); K.suggest(db, steve, [{ kind: 'Selling prices', level: 'all' }, { kind: 'Supplier payments', level: 'none' }, { kind: 'Profit', level: 'none' }]); K.confirm(db, 1, steve, K.stamp(K.rowsOf(db, steve, 'suggested')));
@@ -85,6 +85,12 @@ test('the newest job wins, the same ask elsewhere hears the answer, and an unrel
   const a = { by: 1, uid: c.steve, what: 'x' }; await c.wants.ask({ ...a, job: 'One', taskId: c.id }); await c.wants.ask({ ...a, job: 'Two', taskId: two }); await c.wants.ask({ ...a, job: 'Three', taskId: c.id }); assert.match(shownOf(c.db, c.steve), /Three/);
   const d = await company(t); d.says(MORE); await d.wants.ask({ by: d.steve, uid: d.steve, what: 'Payments', taskId: d.id }); assert.equal((await d.wants.ask({ by: d.steve, uid: d.steve, what: 'Payments again', taskId: null })).asked, true); d.says([{ kind: 'Selling prices', level: 'all' }, { kind: 'Supplier payments', level: 'none' }, { kind: 'Profit', level: 'none' }]); assert.deepEqual(await d.wants.ask({ by: d.steve, uid: d.steve, what: 'Something nobody has recorded' }), { asked: false, why: 'nothing' }); assert.doesNotMatch(d.asked.at(-1), /Supplier payments: everything/, 'worked out from what he has');
   await d.wants.ask({ by: 1, uid: d.steve, what: 'Something else' }); assert.deepEqual(K.rowsOf(d.db, d.steve, 'suggested').map((x) => [x.name, x.level]), [['Supplier payments', 'some']], 'an owner’s other ask leaves what is waiting alone');
+});
+
+test('only what was asked about is put to an owner, and a yes that can’t be finished gives nothing', async (t) => {
+  const c = await company(t); c.says([...MORE.slice(0, 1), { kind: 'Profit', level: 'all', asked: false }]); const r = await c.wants.ask({ by: c.steve, uid: c.steve, what: 'Payments', taskId: c.id }); assert.deepEqual(K.rowsOf(c.db, c.steve, 'suggested').map((x) => x.name), ['Supplier payments']);
+  const before = c.has(c.steve); c.db.exec("CREATE TRIGGER broken BEFORE UPDATE OF ended_at ON info_wants BEGIN SELECT RAISE(ABORT, 'disk'); END"); assert.throws(() => c.wants.answer(r.id, 1, true, shownOf(c.db, c.steve)), /disk/); assert.deepEqual(c.has(c.steve), before); assert.equal(c.notes.length, 0);
+  c.db.exec('DROP TRIGGER broken'); c.wants.answer(r.id, 1, true, shownOf(c.db, c.steve)); assert.equal(c.has(c.steve)['Supplier payments'], 'everything except bank details'); assert.equal(c.notes.length, 1);
 });
 
 const CHROME = ['/usr/bin/google-chrome', '/usr/bin/chromium-browser'].find((p) => fs.existsSync(p));

@@ -42,7 +42,7 @@ export function createWants({ db, sorts, tasks = null, log = console, now = Date
       let already = false; // the same change is waiting for an owner from another ask
       const rows = (await sorts.propose(uid, { say: words, job: now_, theirs: !boss, fromNow: true })).flatMap((r) => {
         const kind = kindNamed(db, r.kind);
-        if (!kind || kind.never || kind.open_all) return [];
+        if (!r.asked || !kind || kind.never || kind.open_all) return [];
         const live = on.get(kind.id); const was = waiting.get(kind.id);
         const row = { level: r.level, whose: r.level === 'some' ? r.whose : 'everyone', leaves: r.level === 'some' ? r.leaves : [], saw: kind.details };
         if (live ? same(row, live) && !gains(row, live).length : r.level === 'none') return []; // as it is now
@@ -78,36 +78,46 @@ export function createWants({ db, sorts, tasks = null, log = console, now = Date
       if (yes) {
         const rows = rowsOf(db, w.user_id, 'suggested');
         if ((!rows.length && !jobWaiting(db, w.user_id))) throw bad('This changed while you were reading it. Have another look.', 409);
-        const gave = changes(db, w.user_id);
-        if (rows.length) confirm(db, by, w.user_id, stamp(rows));
-        db.prepare('UPDATE info_wants SET gave = ? WHERE user_id = ? AND ended_at IS NULL').run(JSON.stringify(gave), w.user_id);
-        return api.settled(w.user_id, by, jobWaiting(db, w.user_id));
+        // Given, put down and answered in one go, or not at all. The tasks hear of it once it stands.
+        const done = db.transaction(() => {
+          const gave = changes(db, w.user_id);
+          if (rows.length) confirm(db, by, w.user_id, stamp(rows));
+          db.prepare('UPDATE info_wants SET gave = ? WHERE user_id = ? AND ended_at IS NULL').run(JSON.stringify(gave), w.user_id);
+          return settle(w.user_id, by, jobWaiting(db, w.user_id));
+        })();
+        return hear(done);
       }
       // Only what was asked for here. What an owner has changed since is theirs, and stays for a yes.
       for (const r of rowsOf(db, w.user_id, 'suggested')) if (JSON.parse(w.kinds).includes(stamp([r]))) db.prepare("DELETE FROM info_access WHERE user_id = ? AND kind_id = ? AND state = 'suggested'").run(w.user_id, r.kind_id);
       note(db, by, w.user_id, 'said not now');
-      return end(w.user_id, by, 'no');
+      return hear(end(w.user_id, by, 'no'));
     },
     // Confirmed, here or on Who gets what: everything waiting for that person has its answer. job: the one they were shown.
-    settled(uid, by, job = '') {
-      if (job && job !== jobOf(db, uid)) {
-        db.prepare('INSERT INTO info_jobs (user_id, job, at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET job = excluded.job, at = excluded.at').run(uid, job, now());
-        note(db, by, uid, `changed their job to "${job}"`);
-      }
-      return end(uid, by, 'yes');
-    },
+    settled: (uid, by, job = '') => hear(db.transaction(() => settle(uid, by, job))()),
   };
+  function settle(uid, by, job) {
+    if (job && job !== jobOf(db, uid)) {
+      db.prepare('INSERT INTO info_jobs (user_id, job, at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET job = excluded.job, at = excluded.at').run(uid, job, now());
+      note(db, by, uid, `changed their job to "${job}"`);
+    }
+    return end(uid, by, 'yes');
+  }
   function end(uid, by, said) {
     const open = openFor(uid);
     for (const w of open) {
       db.prepare('UPDATE info_wants SET ended_at = ?, said = ?, answered_by = ? WHERE id = ?').run(now(), said, by, w.id);
       for (const o of owners(db)) readHref(db, o, href(w.id));
-      const t = w.task_id && db.prepare('SELECT ref, status FROM tasks WHERE id = ? AND deleted_at IS NULL').get(w.task_id);
-      // Never what it came to: others may read this task.
-      const text = said === 'yes' ? 'A company owner said yes to what was asked for here. Look again at anything that was waiting for it, then carry on.' : 'A company owner said not now to what was asked for here. Say so in a line, and don’t ask for it again unless they want you to.';
+    }
+    return { said, open };
+  }
+  // Never what it came to, nor whose: others may read the task.
+  function hear({ said, open }) {
+    const text = said === 'yes' ? 'A company owner said yes to what was asked for here. Look again at anything that was waiting for it, then carry on.' : 'A company owner said not now to what was asked for here. Say so in a line, and don’t ask for it again unless they want you to.';
+    for (const w of open) {
+      const t = w.task_id && db.prepare('SELECT ref FROM tasks WHERE id = ? AND deleted_at IS NULL').get(w.task_id);
       if (t) tasks?.note?.(t.ref, text, { source: 'Who gets what', act: true, from: w.by_id })?.catch?.((e) => log.error?.(`who gets what, telling ${t.ref}: ${e.message}`));
     }
-    return { name: nameOf(uid), said, n: open.length };
+    return { said, n: open.length };
   }
   return api;
 }

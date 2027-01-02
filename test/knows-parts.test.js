@@ -437,3 +437,11 @@ test('a page is filed record by record, so a phone number doesn’t take the mes
   await s.sort('x', { by: 'A page the agent opened', outside: true, page: true }); await s.sort('x', { by: 'Notes', outside: true }); await s.sort('x', { by: 'Sam' });
   assert.deepEqual(seen.map((u) => /a fact of its own/.test(u)), [true, false, false]);
 });
+
+test('a page that was only opened is said to be unread, never held back', async () => {
+  const { unread } = await import('../src/knowsrun.js'); const nav = '### Ran Playwright code\n```js\nawait page.goto(\'https://mail.rig.test/\');\n```\n### Page\n- Page URL: https://mail.rig.test/\n- Page Title: Mail\n### Snapshot r1\n- [Snapshot](var/lib/b/page-1.yml)';
+  assert.equal(unread(nav), true); assert.equal(unread(JSON.stringify({ result: nav })), true); assert.equal(unread(nav.replace('- [Snapshot](var/lib/b/page-1.yml)', '```yaml\n- listitem: Bea earns 30\n```')), false); assert.equal(unread(`${nav}\n- Bea earns 30`), false); assert.equal(unread(''), false);
+  const c = company(); c.on(); c.task('W-9', c.sam); const agent = c.db.prepare('SELECT * FROM agents ORDER BY id LIMIT 1').get(); const kind = { kind: 'Mailboxes', details: [], text: 'x', everyone: false };
+  const k = startKnows({ db: c.db, tasks: null, adapter: {}, complete: async () => JSON.stringify({ holds: [kind], facts: [kind], asks: [], clean: '' }), log: quiet }); k.pageOf = () => 0; const cut = async (text) => JSON.parse((await k.cut(agent, 's-W-9', { tool: 'browser', text, page: true })).text).note;
+  assert.match(await cut(nav), /haven’t been read yet.*browser_snapshot/); assert.doesNotMatch(await cut(nav), /private task/); assert.match(await cut('- listitem: Bea earns 30'), /private task/);
+});
