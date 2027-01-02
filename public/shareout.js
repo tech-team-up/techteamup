@@ -109,7 +109,7 @@
       let out;
       if (rec.target.ask) {
         const d = await answer(await call('/ask', { method: 'POST', headers: json, body: JSON.stringify({ text: rec.text || '', files: ids, ...(rec.target.team ? { team: Number(rec.target.team) } : {}) }) }));
-        out = { ask: d.id };
+        out = { ask: d.later ? d.later.id : d.id }; // held while the agent is away: its own card shows it
       } else {
         const ref = rec.target.ref;
         const d = await answer(await call(`/t/${encodeURIComponent(ref)}/message`, { method: 'POST', headers: json, body: JSON.stringify({ text: rec.text || '', files: ids, receipt: rec.id }) }));

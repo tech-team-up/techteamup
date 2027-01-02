@@ -1641,9 +1641,9 @@ if (ask) {
       note: `<div class="a">${esc(c.error || '')}</div>${close}`,
       failed: `<div class="a">${c.error ? esc(c.error) : `That didn't send. Your words are kept here. <button type="button" class="ask-retry">Try again</button>`}</div>${close}`,
       // Send later: held until its time, then it goes like any other ask.
-      later: `<div class="a status later">${CLOCK}<span>Sends ${esc(c.when || '')} (${esc(document.documentElement.dataset.tzLabel || 'local')})</span></div><div class="ask-acts"><button type="button" data-lact="edit">Edit</button><button type="button" data-lact="now">Send now</button><button type="button" data-lact="cancel">Cancel</button></div>`,
+      later: `<div class="a status later">${CLOCK}<span>${c.waits ? 'Waiting for the agent. It sends by itself.' : `Sends ${esc(c.when || '')} (${esc(document.documentElement.dataset.tzLabel || 'local')})`}</span></div><div class="ask-acts"><button type="button" data-lact="edit">Edit</button><button type="button" data-lact="now">Send now</button><button type="button" data-lact="cancel">Cancel</button></div>`,
       lsending: `<div class="a status">${DOTS}<span>Sending…</span></div>`,
-      ledit: `<div class="ask-ledit">${editorHtml(esc, c.text || '', c.at || '')}</div>`,
+      ledit: `<div class="ask-ledit">${editorHtml(esc, c.text || '', c.at || '', c.waits)}</div>`,
     }[c.state];
     c.el.className = `ask-msg is-${c.state}`;
     c.el.innerHTML = (c.state === 'ledit' ? '' : q) + line;
@@ -1715,6 +1715,13 @@ if (ask) {
       // Signed out, or somebody else signed in by now: kept for its sender, and it goes when they are back.
       if (r.status >= 400 && r.status < 500 && r.status !== 401 && !d.otherPerson) c.error = d.error;
       if (!r.ok) throw new Error(d.error);
+      if (d.later) {
+        // The same card becomes the waiting one, so the words are never there twice.
+        if (cards.some((x) => x !== c && x.laterId === d.later.id)) c.el.remove(), cards.splice(cards.indexOf(c), 1);
+        else Object.assign(c, { laterId: d.later.id, id: null });
+        remember();
+        return showLater(d.later);
+      }
       Object.assign(c, { id: d.id, state: 'task', ref: d.ref, title: d.title || '', joined: !!d.joined, sorting: d.status === 'running', ...(typeof d.text === 'string' && d.text ? { text: d.text } : {}) }); // the words as kept: some may have been left out
       render(c);
       remember();
@@ -1794,7 +1801,7 @@ if (ask) {
       addCard(c);
     }
     if (c.state === 'ledit') return; // being changed: left alone until saved or closed
-    Object.assign(c, { text: item.text, when: item.when, at: item.at });
+    Object.assign(c, { text: item.text, when: item.when, at: item.at, waits: !!item.waits });
     if (item.status === 'pending') c.state = 'later';
     else if (item.status === 'sending') c.state = 'lsending';
     else if (item.status === 'failed') Object.assign(c, { state: 'failed', error: item.error || 'It could not be sent.' });

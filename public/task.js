@@ -589,7 +589,11 @@ export function initTask(root) {
         return;
       }
       if (!r.ok) throw new Error(d.error || 'Could not send');
-      if (d.queued || d.held) {
+      if (d.waits) {
+        // The agent is away: it is in the list under the thread, and goes by itself.
+        li.remove();
+        setLater(d.later);
+      } else if (d.queued || d.held) {
         // Swap the sending bubble for the queue as it now stands, in one step. Answers can
         // come back out of order; the queue only grows while a run goes, so keep the longer one.
         keepDown(() => {
@@ -852,7 +856,7 @@ export function initTask(root) {
     if (act === 'edit') {
       laterEditing = id;
       li.classList.add('editing');
-      li.querySelector('.bubble').innerHTML = `<div class="who sendstate">Editing</div>${editorHtml(esc, li.dataset.words || '', li.dataset.at || '')}`;
+      li.querySelector('.bubble').innerHTML = `<div class="who sendstate">Editing</div>${editorHtml(esc, li.dataset.words || '', li.dataset.at || '', 'waits' in li.dataset)}`;
       const ta = li.querySelector('textarea');
       const grow = () => {
         ta.style.height = 'auto';

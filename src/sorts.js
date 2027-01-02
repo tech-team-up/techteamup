@@ -36,6 +36,9 @@ Answer ONLY with JSON: {"holds":[{"kind":"","kind_about":"","details":[],"about"
 // Everybody on the work sees the site's name on its sign-in card, and nothing can be connected without it.
 const sites = (t) => [...new Set(String(t).match(/(?<![^\s"'<(,;])(?:https?:\/\/|www\.)(?![^\s/?#]*@)[^\s/\\?#@"'<>()]*[\p{L}\d]/giu) || [])];
 
+// One record often holds a part for everybody and a part for a few. As one fact nobody but the few would have any of it.
+const SPLIT = '\nIn each message or record on it, what only some may have (a phone number, an address, an amount, a cost) is a fact of its own, and the rest of that message or record, such as who wrote or who it is with and what about, is another fact without it. Never split when who it is from or that it exists gives the rest away: then it is one fact.';
+
 export function createSorts({ db, complete, today = () => new Date().toISOString().slice(0, 10) }) {
   const health = () => db.prepare("SELECT value FROM meta WHERE key = 'knows_health'").get()?.value === '1';
   const ask = async (system, user, o) => {
@@ -47,8 +50,8 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
       }
     }
   };
-  async function sort(text, { by = '', outside = false, images = [] } = {}) {
-    const d = await ask(SORT_PROMPT, `Today: ${today()}\nPeople here: ${people(db).map((p) => p.name).join(', ')}\n${outside ? `This came from outside, or is a file: ${by}` : `Written by: ${by}`}\n\nKinds so far:\n${kindList(db)}\n\nThe text, between the lines:\n-----\n${String(text).slice(0, 60_000)}\n-----`, { images });
+  async function sort(text, { by = '', outside = false, images = [], page = false } = {}) {
+    const d = await ask(SORT_PROMPT, `Today: ${today()}\nPeople here: ${people(db).map((p) => p.name).join(', ')}\n${outside ? `This came from outside, or is a file: ${by}${page ? SPLIT : ''}` : `Written by: ${by}`}\n\nKinds so far:\n${kindList(db)}\n\nThe text, between the lines:\n-----\n${String(text).slice(0, 60_000)}\n-----`, { images });
     return { read: Array.isArray(d.facts), facts: Array.isArray(d.facts) ? d.facts.slice(0, 80) : [], quiet: d.quiet === true, asks: Array.isArray(d.asks) ? d.asks.filter((a) => a && typeof a === 'object') : [], clean: typeof d.clean === 'string' ? d.clean : null, bare: typeof d.bare === 'string' ? d.bare : null };
   }
   // A kind that would be open to everybody working here is looked at once more, on its own, before it is. Either look
@@ -86,6 +89,8 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
         if (!e.declined || !/^no\b/i.test(String(await complete(SICK_PROMPT, text)).trim())) throw e;
         return { bare: text, words: own ? text : '', kept: 0, health: 0, more: [], asked: [], held: [], facts: [], unsure: !own };
       }
+      // No list at all, or more than one look reads: not checked, so it isn't for anybody else.
+      if (!own && (!d.read || text.length > 60_000 || d.facts.length >= 80)) return { bare: !health() && d.facts.some((f) => f?.health) ? (d.bare != null && d.bare !== text ? d.bare : '') : text, words: '', kept: 0, health: 0, more: [], asked: [], held: [], facts: [], unsure: true };
       if (doubt && d.quiet) own = true; // said for themselves after all
       let kept = 0;
       const ids = [];
