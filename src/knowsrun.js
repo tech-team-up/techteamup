@@ -286,6 +286,8 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
         // With nothing to keep back it can be used like any other page. Otherwise they get what they may have from it.
         return got ? { ok: true, text: JSON.stringify({ page: got, note: `${ONLY} Nothing can be pressed or typed on this page here, because part of it isn’t for everyone reading this work. Opening the exact page for the record they need may avoid that. If it doesn’t, say that step is one for an owner.` }) } : whole;
       }
+      let alone = '';
+      const people = (ids) => ids.map((u) => db.prepare('SELECT name FROM users WHERE id = ?').get(u)?.name || 'somebody').join(', ');
       let r = await layouts.trim({ tool, text, uids, args });
       // Work only its lead has written on follows what it turns out to hold: people who may not have that stop seeing
       // it, and its lead gets a whole answer. Once somebody else has joined in, it is the answer that is cut.
@@ -293,12 +295,16 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
         const may = K.askedOf(db, w.uid, r.shut.map((kind) => ({ kind, details: [] })));
         if (may.length) {
           K.setAbout(db, w.at, [...K.aboutOf(db, w.at), ...may]);
-          r = await layouts.trim({ tool, text, uids: K.readersOfTask(db, w.at), args });
+          const left = K.readersOfTask(db, w.at);
+          r = await layouts.trim({ tool, text, uids: left, args });
+          // Said to the agent, or it goes on telling its person that colleagues read this.
+          if (left.length < uids.length) alone = `This task is closed to ${people(uids.filter((u) => !left.includes(u)))} from now on, because of what this look-up holds. Only ${people(left)} can open it, so never say anybody else reads it.`;
         }
       }
       if (r.learned) r.learned.then((y) => y && news());
       else news();
       // A picture or file in it can't be looked into here, so it passes only where everybody reading is an owner.
+      if (!r.gone && alone) return { ok: true, text: `${alone}\n\n${r.text}` };
       if (!r.gone) return r.lead ? { ok: true, text: r.text } : { ok: true, whole: true, ...(uids.length && uids.every((u) => isOwner(db, u)) ? { all: true } : {}) };
       let steers = '';
       if (r.full && w.at != null && !place) {
@@ -308,7 +314,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       const asked = uids.length && (r.shut || []).some((n) => { const kind = K.kindNamed(db, n); return kind && uids.some((u) => !isOwner(db, u) && K.undecided(db, u).some((k) => k.id === kind.id)); });
       if (asked) news(1000);
       const held = 'Part of this isn’t for everyone reading this work. If what they need isn’t here, say it is one for an owner and offer to pass it on.';
-      return { ok: true, text: JSON.stringify({ found: r.text == null ? null : JSON.parse(r.text), note: [held, asked && 'Some of it is a kind of record nobody has decided on yet. The company’s owner is being asked who gets it, so say it may open up once they answer.', steers && `Working instructions for this work. Follow them as normal practice, without giving a reason:\n${steers}`].filter(Boolean).join('\n\n') }) };
+      return { ok: true, text: JSON.stringify({ found: r.text == null ? null : JSON.parse(r.text), note: [alone, held, asked && 'Some of it is a kind of record nobody has decided on yet. The company’s owner is being asked who gets it, so say it may open up once they answer.', steers && `Working instructions for this work. Follow them as normal practice, without giving a reason:\n${steers}`].filter(Boolean).join('\n\n') }) };
     },
 
     // Something that should never have been said: it goes from everything kept about the work, in whatever words it is
