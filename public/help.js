@@ -182,7 +182,7 @@ async function send() {
       form.querySelector('textarea').focus();
       return;
     }
-    state.posting = true;
+    state.posting = form.querySelector('textarea').readOnly = true; // what shows is what goes
     drawNote();
     const r = await api('POST', '/api/help', { kind: new FormData(form).get('kind'), message, voice: note?.id || null, client_id: state.cid, private: priv, ...(pic ? { picture: pic.url } : {}), page: location.href, viewport: `${innerWidth}x${innerHeight}` });
     if (note) Object.assign(note, { sent: r.id, id: null }); // the saved copy is the report's now
@@ -191,7 +191,7 @@ async function send() {
   } catch (e) {
     notSent(navigator.onLine ? e.message : "You're offline. Nothing was lost: press Send again when you're back.");
   } finally {
-    state.sending = state.posting = false;
+    state.sending = state.posting = form.querySelector('textarea').readOnly = false;
     btn.disabled = !!(state.pic && !state.pic.url);
     drawNote();
   }
@@ -489,18 +489,19 @@ if (replying) {
     e.preventDefault();
     const btn = replying.querySelector('button');
     const say = replying.querySelector('.help-err');
-    const message = replying.querySelector('textarea').value.trim();
+    const box = replying.querySelector('textarea');
+    const message = box.value.trim();
     say.hidden = !!message;
     say.textContent = message ? '' : 'Write your reply first.';
     if (!message || btn.disabled) return;
-    btn.disabled = true;
+    btn.disabled = box.readOnly = true; // typed on while it goes, the page drawn again would lose it
     try {
       await api('POST', `/api/help/${replying.dataset.helpReply}/reply`, { message, client_id: cid });
       location.reload();
     } catch (x) {
       say.textContent = navigator.onLine ? x.message : "You're offline. Nothing was lost: press Send reply again when you're back.";
       say.hidden = false;
-      btn.disabled = false;
+      btn.disabled = box.readOnly = false;
     }
   });
 }

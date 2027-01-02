@@ -117,6 +117,7 @@ test('staff reach help and their answer from the tab, on a computer, a tablet an
   if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/ticket-412.png` });
   // The reply got there and its answer was lost: the same words again are there once, and changed words go as well.
   const lost = async (r) => {
+    assert.equal(await page.evaluate(() => document.querySelector('#fb-reply').readOnly), true, 'nothing is typed while it goes');
     await r.fetch();
     await r.abort();
   };
@@ -126,6 +127,7 @@ test('staff reach help and their answer from the tab, on a computer, a tablet an
     await page.route('**/reply', lost, { times: 1 });
     await page.getByRole('button', { name: 'Send reply' }).click();
     await page.locator('.fb-reply .help-err').waitFor();
+    assert.equal(await page.evaluate(() => document.querySelector('#fb-reply').readOnly), false);
     if (then !== 'Same words') await page.fill('#fb-reply', then);
     await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Send reply' }).click()]);
   }

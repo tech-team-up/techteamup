@@ -289,6 +289,7 @@ function mount() {
   document.addEventListener('click', (e) => e.target.closest('[data-feedback-open]') && open()); // Local change: the button on /feedback
   scrim.addEventListener('click', (e) => { if (e.target === scrim || e.target.closest('[data-close]')) close(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !scrim.hidden) close(); });
+  ta.addEventListener('input', () => { cid = uid(); }); // Local change: other words are another report, never answered with one the server already has
   ta.addEventListener('paste', (e) => {
     const it = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
     if (it) { pasted = it.getAsFile(); $('[data-hint]').textContent = 'Picture pasted. It is sent instead of the screenshot.'; }

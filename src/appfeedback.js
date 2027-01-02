@@ -41,11 +41,12 @@ export function decodeImage(dataUrl) {
 export function createAppFeedback({ db, tasks, files = null, baseUrl, brand, project = '', appName = 'TechTeamUp', now = Date.now, log = console }) {
   const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl; // live: the setup can change it
   db.exec(APP_FEEDBACK_SCHEMA);
-  // Who sent it. Older rows never said: they are the only person's where there is one, and otherwise nobody's.
+  // Who sent it. Older rows never said: they are the one person's where nobody else has ever been
+  // added (people.js keeps the last number given), and otherwise nobody's.
   if (!db.prepare('PRAGMA table_info(app_feedback)').all().some((c) => c.name === 'user_id')) {
     db.exec('ALTER TABLE app_feedback ADD COLUMN user_id INTEGER');
     const people = db.prepare('SELECT id FROM users').all();
-    if (people.length === 1) db.prepare('UPDATE app_feedback SET user_id = ?').run(people[0].id);
+    if (people.length === 1 && !db.prepare("SELECT 1 FROM meta WHERE key = 'last_person_id'").get()) db.prepare('UPDATE app_feedback SET user_id = ?').run(people[0].id);
   }
   const enabled = !!brand;
 
