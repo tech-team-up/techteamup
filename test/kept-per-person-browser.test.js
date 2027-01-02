@@ -518,7 +518,7 @@ test('one recording the browser can’t read holds up neither the others nor a n
   }), x.user(OWNER).id);
   // As Chrome answers for one it lost: not at all, with its transaction left open.
   await x.page.addInitScript(() => {
-    const P = IDBObjectStore.prototype;
+    const P = window.IDBObjectStore.prototype;
     const stuck = (st) => {
       const spin = () => { st.count().onsuccess = spin; };
       spin();
