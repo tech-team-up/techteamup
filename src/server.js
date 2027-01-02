@@ -24,7 +24,7 @@ import { createRepeats, repeatBlock, taskIdsWithJobs } from './repeats.js';
 import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
 import { issueLessonKey, nameRuns, runKey } from './runscope.js';
-import { askPlace, asksWho, needsAsking, isOwner as companyOwner, mayOpenPrivate, openPrivate, ownersOnly, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess, startsIn } from './teams.js';
+import { isOutside, askPlace, asksWho, needsAsking, isOwner as companyOwner, mayOpenPrivate, openPrivate, ownersOnly, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess, startsIn } from './teams.js';
 import { filed, forgotten, listConnections, setConnection, mayLearn, mayReview, mayUse, memoryFor, workOf, removeSkill, sawConnections } from './teamuse.js';
 import { askTeam, askTeams, lockedPage, personTeams, seesBit, skillCheckPage, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
@@ -55,8 +55,9 @@ import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
 import { ACTIONS as OUT_ACTIONS, createOut, OUT, outGates } from './outgate.js';
+import { createAiPeople } from './aipeople.js';
 import { browserGone, companyPeople, personLeaves, setCompanyPeople, createPersonBrowsers, keyOfPerson, personOfHeld, personOfKey } from './personbrowsers.js';
-import { AI_KEYS, AI_PROVIDERS, createAiAccounts, keysFrom, memoryId, memoryWithout } from './aiaccounts.js';
+import { SIGN_IN_PROVIDERS, AI_KEYS, AI_PROVIDERS, createAiAccounts, keysFrom, memoryId, memoryWithout } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
 import { addPerson, createAuth, linkOf, makeLink, safeNext, setOwner, setPassword } from './auth.js';
 import * as sv from './setupviews.js';
@@ -363,7 +364,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ diskCopy = null, operatorLogins = [], systems = null, whatsapp = null, browserGate = null, outGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => !!connections?.on('transcribe'), relay = null, knows = null }) {
+export function createApp({ aiEach = false, diskCopy = null, operatorLogins = [], systems = null, whatsapp = null, browserGate = null, outGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => !!connections?.on('transcribe'), relay = null, knows = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -385,7 +386,9 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   if (knows && personBrowsers) knows.pageOf = (session) => personBrowsers.pageOf(session);
   nameRuns(personBrowsers ? () => teamsOn(db) : false);
   // Somebody has left: their own browser goes, with every site they signed in to and their vault's token.
+  let aiPeople = null; // set up with the AI accounts, below
   const browserGoes = (id) => {
+    aiPeople?.leaves(id).catch((e) => log.error(`AI accounts: ${e.message}`));
     const k = personLeaves(db, id);
     if (!k) return;
     personBrowsers?.leaves(id);
@@ -695,6 +698,14 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   const out = createOut({ db, gates: outGate || [], keyAsks });
   const gate = createGate({ db, box: gBox, isOwner: gateOwner, person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, still: out.still, before: out.before, log });
   const mainAccounts = aiAccounts || createAiAccounts({ command: null, log });
+  // Each person's own Claude and ChatGPT (aipeople.js). Off: the accounts are the company's, and only owners see them.
+  aiPeople = aiEach && auth && mainAccounts.configured() ? createAiPeople({ db, accounts: mainAccounts, log, tell: (id, name) => notifier?.tell?.({ ref: 'ai-account', title: `Sign in to ${name} again`, url: ownAiUrl(id) }, `Your ${name} account was signed out of ${names.assistant}. Your work carries on with a colleague's until you sign in again.`, [id], 'needs') }) : null;
+  const ownAiUrl = (id) => (isAdmin(person(db, id)) ? '/admin/ai-accounts' : '/connections');
+  if (aiPeople) {
+    const look = () => aiPeople.look().catch((e) => log.error(`AI accounts: ${e.message}`));
+    setTimeout(look, 60_000).unref();
+    setInterval(look, 30 * 60_000).unref();
+  }
   urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
   const app = express();
   app.disable('x-powered-by');
@@ -948,7 +959,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
     ['GET', /^\/approve\/\d+$/], ['POST', /^\/approve\/\d+$/], ['GET', /^\/skill-check\/\d+(\/file\/sk[a-f0-9]{18})?$/], ['POST', /^\/skill-check\/\d+$/], ['GET', /^\/second-step$/], ['GET', /^\/approvals$/], ['GET', /^\/assistant-browser(\/ok)?$/], ['POST', /^\/assistant-browser(\/(done|saved|not-now|whose))?$/], ['POST', /^\/second-step$/],
-    ['GET', /^\/connections$/], ['POST', /^\/connections\/(new|remove)$/], ['GET', /^\/connect\/\d+$/], ['POST', /^\/connect\/\d+$/], ['POST', /^\/connect\/card\/\d+\/(step|cancel)$/],
+    ['GET', /^\/connections$/], ['POST', /^\/connections\/(new|remove)$/], ['POST', /^\/connections\/ai\/(connect|remove|signin\/[^/]+\/(code|cancel))$/], ['GET', /^\/connections\/ai\/signin\/[^/]+$/], ['GET', /^\/connect\/\d+$/], ['POST', /^\/connect\/\d+$/], ['POST', /^\/connect\/card\/\d+\/(step|cancel)$/],
     ['GET', /^\/keys\/\d+$/], ['POST', /^\/keys\/\d+(\/cancel)?$/],
     ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
@@ -1253,6 +1264,11 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     if (Array.isArray(b.seen)) sawConnections(db, agent.id, b.seen.slice(0, 100));
     if (Array.isArray(b.forgotten)) forgotten(db, agent, b.forgotten);
     if (Array.isArray(b.filed)) filed(db, agent, b.filed);
+    if (b.ai === true) return res.json({ ok: true, accounts: aiPeople && isMainAgent(agent) ? aiPeople.order(b.session) : null });
+    if (typeof b.ai_order === 'string') {
+      if (aiPeople && b.ai_order !== 'on') log.error(`AI accounts: people's own accounts are not being used first, because the agent's Hermes has changed (${b.ai_order.slice(0, 200)})`);
+      return res.json({ ok: true });
+    }
     if (b.memory) return res.json({ ok: true, memory: memoryFor(db, agent, b.session) });
     if (b.learn) return res.json(mayLearn(db, agent, b.session));
     if (b.review) {
@@ -4784,6 +4800,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
         accounts = await aiAccounts.status();
         // A connect (or a disconnect) shows here first: work waiting for an account starts at once.
         ready?.seen?.(accounts);
+        if (aiPeople && key === 'main') for (const p of SIGN_IN_PROVIDERS) for (const a of accounts[p]) if (a.kind === 'sign_in') a.person = person(db, aiPeople.ownerOf(p, a.id))?.label || 'Somebody who has left';
       } catch (e) {
         error = e.message;
       }
@@ -4792,7 +4809,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       if (memory && !memory.keys) Object.assign(memory, { guess: true, keys: key === 'main' ? keysFrom(accounts) : [] });
     }
     const signIn = signInId ? aiAccounts.get(signInId) : null;
-    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, memory, providers: AI_PROVIDERS, agent: key, typed: typedKeys(key), agents: [{ key: 'main', name: mainAgent(db)?.name }, ...aiAdded().map((x) => ({ key: x.key, name: x.agent.name }))] }), msg) });
+    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('ai-accounts', v.aiAccountsPage({ configured: aiAccounts.configured(), accounts, error, signIn, memory, providers: AI_PROVIDERS, agent: key, each: !!aiPeople && key === 'main', typed: typedKeys(key), agents: [{ key: 'main', name: mainAgent(db)?.name }, ...aiAdded().map((x) => ({ key: x.key, name: x.agent.name }))] }), msg) });
   };
   // An action that failed says why. One cut off by the app's own stop is answered the same, but is no
   // fault to record.
@@ -4817,7 +4834,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     if (adminOnly(req, res)) return;
     if (!sameSite(req)) return refuse(req, res, 'Forbidden');
     try {
-      const s = await res.locals.ai.accounts.start(String(req.body?.provider || ''));
+      const { accounts, key } = res.locals.ai;
+      const s = aiPeople && key === 'main' ? await aiPeople.start(String(req.body?.provider || ''), req.user.id) : await accounts.start(String(req.body?.provider || ''));
       res.redirect(303, aiTo(res, `signin=${s.id}`));
     } catch (e) {
       await aiFailed(res, e);
@@ -4911,7 +4929,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       // Its id stays the same when it is replaced, so a page left open since then would take out the new one.
       if (typed && String(req.body?.at || '') !== String(typed.set_at)) throw Object.assign(new Error('That key has been replaced since this page was opened, so nothing was disconnected. This is how it stands now.'), { status: 409 });
       if (typed) await keyAsks.remove(typed.name, key);
-      await accounts.remove(provider, id);
+      if (aiPeople && key === 'main') await aiPeople.remove(provider, id, { any: true });
+      else await accounts.remove(provider, id);
       const said = memorySaid(memory, key, row ? memoryId(row) : id);
       res.redirect(303, aiTo(res, `ok=${encodeURIComponent(`Disconnected.${said}`)}`, said ? '#memory' : ''));
     } catch (e) {
@@ -5249,8 +5268,56 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   };
   app.get('/connections', async (req, res) => {
     if (!req.user || gateOwner(req.user)) return res.redirect(303, '/admin/connections');
-    page(res.set('Cache-Control', 'no-store'), { title: 'Connections', page: 'wide', wide: await connectionLines(req.user) });
+    await ownConnections(req, res);
   });
+  // A person's own Claude and ChatGPT: signed in to and disconnected here, and nobody else's is ever named.
+  const ownConnections = async (req, res, { error = '', status = 200 } = {}) => {
+    const lines = await connectionLines(req.user);
+    let ai = '';
+    if (aiPeople && mayHaveOwnAi(req.user)) {
+      const s = mainAccounts.get(String(req.query.signin || '').slice(0, 64));
+      const signIn = s && mainAccounts.byOf(s.id) === req.user.id ? s : null;
+      const [mine, why] = await aiPeople.mine(req.user.id).then((m) => [m, ''], (e) => [null, e.message]);
+      ai = v.ownAiAccounts({ mine, signIn, providers: AI_PROVIDERS, error: error || why || (signIn?.state === 'failed' ? signIn.why : ''), ok: signIn?.state === 'done' ? `${signIn.name} is connected. Your tasks use it from now on.` : String(req.query.ok || '') === 'off' ? 'Disconnected.' : '' });
+    }
+    page(res.status(status).set('Cache-Control', 'no-store'), { title: 'Connections', page: 'wide', wide: lines.replace('<h1 class="headline">Connections</h1>', (h) => h + ai) });
+  };
+  // Anyone the assistant works for. Somebody from outside the company has no account in its pool.
+  const mayHaveOwnAi = (u) => !isOutside(db, u.id);
+  const ownAi = (fn) => async (req, res) => {
+    if (!aiPeople || !req.user) return refuse(req, res, 'Not found.', 404);
+    if (!sameSite(req)) return refuse(req, res, 'Forbidden');
+    if (!mayHaveOwnAi(req.user)) return refuse(req, res, 'Not found.', 404);
+    try {
+      res.redirect(303, await fn(req));
+    } catch (e) {
+      if (isStopped(e)) res.locals.errorRecorded = true;
+      await ownConnections(req, res, { error: e.message, status: e.status || 400 });
+    }
+  };
+  const ownSignIn = (req) => {
+    const s = mainAccounts.get(req.params.id);
+    if (!s || mainAccounts.byOf(s.id) !== req.user.id) throw Object.assign(new Error('This sign-in has ended. Start again.'), { status: 410 });
+    return s;
+  };
+  app.post('/connections/ai/connect', express.urlencoded({ extended: false }), ownAi(async (req) => `/connections?signin=${(await aiPeople.start(String(req.body?.provider || ''), req.user.id)).id}`));
+  app.get('/connections/ai/signin/:id', (req, res) => {
+    const s = aiPeople && req.user && mainAccounts.byOf(req.params.id) === req.user.id ? mainAccounts.get(req.params.id) : null;
+    res.status(s ? 200 : 404).set('Cache-Control', 'no-store').json({ state: s?.state || 'gone' });
+  });
+  app.post('/connections/ai/signin/:id/code', express.urlencoded({ extended: false, limit: '8kb' }), ownAi(async (req) => {
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    if (req.body) req.body.code = undefined;
+    return `/connections?signin=${(await mainAccounts.code(ownSignIn(req).id, code)).id}`;
+  }));
+  app.post('/connections/ai/signin/:id/cancel', ownAi(async (req) => {
+    mainAccounts.cancel(ownSignIn(req).id);
+    return '/connections';
+  }));
+  app.post('/connections/ai/remove', express.urlencoded({ extended: false }), ownAi(async (req) => {
+    await aiPeople.remove(String(req.body?.provider || ''), String(req.body?.id || ''), { userId: req.user.id });
+    return '/connections?ok=off';
+  }));
   // Who can use one of the assistant's other connections. Chosen by workspace, for every assistant that has it.
   const useOf = (req) => otherConnections(db, Object.keys(SYSTEMS)).find((c) => c.name === req.params.name);
   const useShown = (res, c, chosen, error = '') => page(res, { title: 'Admin settings', page: 'wide', active: 'admin', wide: v.adminShell('connections', usePage({ c, choices: choicesFor(db, c.on), chosen, error })) });
@@ -6082,7 +6149,7 @@ async function main() {
     setInterval(() => whatsapp.tidy(), 60 * 60_000).unref();
   }
   const knows = startKnows({ db, tasks, ask, files, adapter, baseUrl });
-  const app = createApp({ diskCopy: () => walSync.copy(), operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, outGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ aiEach: /^(on|1|true|yes)$/i.test(String(env.AI_ACCOUNTS_EACH || '').trim()), diskCopy: () => walSync.copy(), operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, outGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   if (background) heldYes.start();
   // Any line of the record the copy missed last time.
   gateShip?.().catch((e) => console.error(`approvals log: not copied at start: ${e.message}`));

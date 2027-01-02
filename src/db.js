@@ -1,3 +1,4 @@
+import { setupAiPeople } from './aipeople.js';
 import { brandInView } from './projectscope.js';
 import { notTest } from './testview.js';
 import { ALERT_ACTIONS_SCHEMA } from './alertactions.js';
@@ -655,6 +656,7 @@ BEGIN UPDATE tasks SET done_at = COALESCE(NEW.updated_at, NEW.created_at) WHERE 
   setupPeople(db);
   setupTeams(db);
   setupTeamUse(db);
+  setupAiPeople(db); // whose each AI account is (aipeople.js)
   setupKnows(db);
   setupRepeats(db);
   setupPersonSet(db);
