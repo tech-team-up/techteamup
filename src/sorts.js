@@ -34,7 +34,7 @@ Answer ONLY with JSON: {"holds":[{"kind":"","kind_about":"","details":[],"about"
 
 // The sites a person typed, without what may follow the name or stand before it (a page's own address or a login in it).
 // Everybody on the work sees the site's name on its sign-in card, and nothing can be connected without it.
-const sites = (t) => [...new Set(String(t).match(/\b(?:https?:\/\/|www\.)(?![^\s/?#]*@)[^\s/\\?#@"'<>()]*[\p{L}\d]/giu) || [])];
+const sites = (t) => [...new Set(String(t).match(/(?<![^\s"'<(,;])(?:https?:\/\/|www\.)(?![^\s/?#]*@)[^\s/\\?#@"'<>()]*[\p{L}\d]/giu) || [])];
 
 export function createSorts({ db, complete, today = () => new Date().toISOString().slice(0, 10) }) {
   const health = () => db.prepare("SELECT value FROM meta WHERE key = 'knows_health'").get()?.value === '1';

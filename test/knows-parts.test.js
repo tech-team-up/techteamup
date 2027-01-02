@@ -421,6 +421,7 @@ test('a site somebody gives always reaches the agent, without what follows its n
   assert.equal(await go('Open https://sam:plum@rig.test now', 'Open it now'), 'Open it now'); assert.equal(await go('Open www.rig.test, then stop', 'Open www.rig.test'), 'Open www.rig.test');
   for (const u of ['www.sam:plum@rig.test', 'https://www.sam:plum@rig.test']) assert.equal(await go(`Open ${u} now`, 'Open it now'), 'Open it now', u);
   assert.equal(await go('Open https://rig.test\\pay-of-bea now', 'Open it now'), 'Open it now https://rig.test');
+  for (const u of ['https://rig.test\\www.pay-of-bea', 'https://rig.test/www.pay-of-bea', 'https://rig.test/?to=https://pay-of-bea']) assert.equal(await go(`Open ${u} now`, 'Open it now'), 'Open it now https://rig.test', u);
   assert.equal(await go('Bea earns 30 at https://rig.test', ''), '', 'nothing left: not a bare address');
 });
 
