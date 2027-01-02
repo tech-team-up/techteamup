@@ -64,7 +64,7 @@ test('someone from outside gets nothing by default; a leaver gets nothing at all
 });
 test('a new job ends what the old one had', () => {
   const c = company(); K.setJob(c.db, c.alex, c.sam, 'Packs orders'); give(c, c.sam, [{ kind: 'Sales orders', level: 'all' }]); const f = K.addFact(c.db, { kind: 'Sales orders', text: 'Order 7' });
-  assert.equal(has(c, [c.sam], f), true); K.setJob(c.db, c.alex, c.sam, 'Drives the van'); assert.equal(has(c, [c.sam], f), false);
+  assert.equal(has(c, [c.sam], f), true); K.setJob(c.db, c.alex, c.sam, 'Drives the van'); assert.equal(has(c, [c.sam], f), true, 'until an owner confirms what the new job needs');
 });
 test('a suggestion that leaves out something the kind does not have gives nothing', () => {
   const c = company(); K.suggest(c.db, c.sam, [{ kind: 'Pay', level: 'some', leaves: ['made up'] }]); assert.equal(K.rowsOf(c.db, c.sam, 'suggested')[0].level, 'none');

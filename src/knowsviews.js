@@ -1,5 +1,5 @@
 // Screens for who may have what: an owner's page, and each person's own.
-import { changes } from './wants.js';
+import { changes, jobWaiting, shownOf } from './wants.js';
 import { OWN, factsListed, jobOf, kinds, rowsOf, sayFact, sayLevel, sayNew, stamp, sickFiles } from './knows.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -38,15 +38,16 @@ const card = (db, p, waiting) => {
   const was = (r) => p.on.find((x) => x.kind_id === r.kind_id);
   const fresh = p.on.length ? p.sug.filter((r) => !was(r) || stamp([was(r)]) !== stamp([r])) : [];
   const st = p.sug.length ? '<span class="st wait">Needs your yes</span>' : p.on.length ? '<span class="st">Confirmed</span>' : `<span class="st wait">${p.job ? 'Not set up yet' : 'Needs a job'}</span>`;
-  const yes = p.sug.length ? `<form method="post" action="/admin/knows/${p.id}/confirm" class="kn-go"><input type="hidden" name="seen" value="${esc(stamp(p.sug))}"><button class="btn primary">Yes, give ${esc(p.name)} this</button><p>${p.on.length ? 'What they had before stays until you do.' : 'Until then they get only what everyone gets.'}</p></form>` : '';
+  const yes = p.sug.length ? `<form method="post" action="/admin/knows/${p.id}/confirm" class="kn-go"><input type="hidden" name="seen" value="${esc(stamp(p.sug))}">${jobWaiting(db, p.id) ? `<input type="hidden" name="job" value="${esc(jobWaiting(db, p.id))}">` : ''}<button class="btn primary">Yes, give ${esc(p.name)} this</button><p>${p.on.length ? 'What they had before stays until you do.' : 'Until then they get only what everyone gets.'}</p></form>` : '';
+  const next = jobWaiting(db, p.id);
   const change = rows.length ? `<form method="post" action="/admin/knows/${p.id}/say" class="f"><label for="s${p.id}">Change something</label><input type="text" id="s${p.id}" name="say" maxlength="300" required placeholder="Leave out cost prices"><button class="btn secondary">Change it</button></form>` : '';
   return `<details id="k${p.id}"${p.sug.length && waiting < 4 ? ' open' : ''}><summary><b>${esc(p.name)}</b><span class="job">${esc(p.job)}</span>${st}</summary><div class="kn-in">
-    ${fresh.length ? `<div class="kn-new"><h4>What’s new</h4><ul>${fresh.map((r) => `<li><b>${esc(r.name)}</b> <span>${esc(sayNew(r, was(r)))}</span></li>`).join('')}</ul></div>` : ''}${rows.length ? inWords(rows) : ''}${yes}
+    ${fresh.length ? `<div class="kn-new"><h4>What’s new</h4><ul>${fresh.map((r) => `<li><b>${esc(r.name)}</b> <span>${esc(sayNew(r, was(r)))}</span></li>`).join('')}</ul></div>` : ''}${next ? `<div><h4>Their job from now on</h4><p>${esc(next)}</p></div>` : ''}${rows.length ? inWords(rows) : ''}${yes}
     <div class="kn-edit">${change}<form method="post" action="/admin/knows/${p.id}/job" class="f"><label for="j${p.id}">What ${esc(p.name)} does</label><textarea id="j${p.id}" name="job" rows="2" maxlength="500" required>${esc(p.job)}</textarea><button class="btn secondary">${rows.length ? 'Save' : 'See what they need'}</button></form></div></div></details>`;
 };
 // What's new for people who are already set up, read once and agreed once, whoever it is for.
-const together = (staff) => {
-  const who = staff.filter((p) => p.on.length && p.sug.length);
+const together = (db, staff) => {
+  const who = staff.filter((p) => p.on.length && p.sug.length && !jobWaiting(db, p.id)); // a new job is read on their own card
   if (who.length < 2) return '';
   const by = new Map();
   for (const p of who) for (const r of p.sug) {
@@ -73,7 +74,7 @@ export function ownerPage(db, people, { on = true, teams = true, health = false 
   const all = open.length ? `<details class="kn-all"><summary><b>Everyone</b><span class="job">${esc(open.slice(0, 5).map((k) => k.name).join(', '))}${open.length > 5 ? ' and more' : ''}</span><span class="st">${n(open.length, 'thing')}</span></summary><div class="kn-in"><ul>${open.map((k) => `<li>${esc(k.name)}</li>`).join('')}</ul><form method="post" action="/admin/knows/everyone" class="f"><label for="sall">Change something</label><input type="text" id="sall" name="say" maxlength="300" required placeholder="Payment terms aren’t for everyone"><button class="btn secondary">Change it</button></form></div></details>` : '';
   const healthNote = health ? 'Kept, and given only to people whose job needs them. The agent should never be the only place safety information is kept.' : 'Left out of what people write, and whoever wrote them is told, so they can pass them on another way. A file with health details in it stays until it’s removed: only its sender and owners can open it, and the agent can’t.';
   return `${CSS}<section class="set-card kn"><h2 class="sec-h">Who gets what</h2><p class="set-note">People get what their job needs, and their own pay, holiday and records. The agent works with the full picture and tells each person only their part.</p>
-  ${together(staff)}${cards || '<p>Add the people you work with in <a href="/people">People</a>, then say here what each one does.</p>'}${all}
+  ${together(db, staff)}${cards || '<p>Add the people you work with in <a href="/people">People</a>, then say here what each one does.</p>'}${all}
   <div class="kn-foot"><div><h4>Health details</h4><p>${healthNote}</p></div>${button('/admin/knows/health', health ? 0 : 1, health ? 'Stop keeping them' : 'Keep them')}</div>
   <div class="kn-foot"><div><h4>Switch off Who gets what</h4><p>The agent goes back to telling people whatever their workspace shares. Work some people can’t see stays that way.</p></div>${button('/admin/knows/on', 0, 'Switch off')}</div></section>`;
 }
@@ -90,16 +91,16 @@ export function minePage(db, uid, mayRemove = () => false) {
 }
 
 // One person's ask, for an owner: what was said, what would change, yes or not now.
-export function wantPage(db, w, { name, by, answered = '', others = [], task = null }) {
+export function wantPage(db, w, { name, by, answered = '', others = [], task = null, told = false }) {
   const row = ([kind, gets, now]) => `<li><b>${esc(kind)}</b><span>${esc(gets)}${now ? `. Now: ${esc(now)}` : ''}</span></li>`;
   const mine = w.by_id === w.user_id;
   const says = [w, ...others].map((x) => `<p class="said">“${esc(x.what)}”</p>`).join('');
   const where = task ? `<p>From <a href="/t/${esc(task.ref)}">${esc(task.title)}</a></p>` : '';
-  if (w.ended_at) return `${CSS}<section class="set-card kn kn-ask"><h2 class="sec-h">${w.said === 'yes' ? `${esc(name)} has this now` : `${esc(name)} stays as they were`}</h2>${says}${where}${w.said === 'yes' ? `<ul>${JSON.parse(w.gave).map(([kind, gets]) => row([kind, gets, ''])).join('')}</ul>` : ''}<p>${esc(answered)} said ${w.said === 'yes' ? 'yes' : 'not now'}.${w.task_id ? ` The agent is letting ${esc(by)} know.` : ''}</p><p><a href="/admin/knows#k${w.user_id}">See everything ${esc(name)} gets</a></p></section>`;
+  if (w.ended_at) return `${CSS}<section class="set-card kn kn-ask"><h2 class="sec-h">${w.said === 'yes' ? `${esc(name)} has this now` : `${esc(name)} stays as they were`}</h2>${says}${where}${w.said === 'yes' ? `<ul>${JSON.parse(w.gave).map(([kind, gets]) => row([kind, gets, ''])).join('')}</ul>` : ''}<p>${esc(answered)} said ${w.said === 'yes' ? 'yes' : 'not now'}.${told ? ` The agent lets ${esc(by)} know.` : ''}</p><p><a href="/admin/knows#k${w.user_id}">See everything ${esc(name)} gets</a></p></section>`;
   const new_ = changes(db, w.user_id);
-  const job = [w, ...others].map((x) => x.job).filter(Boolean).at(-1);
+  const job = jobWaiting(db, w.user_id);
   return `${CSS}<section class="set-card kn kn-ask"><h2 class="sec-h">${mine ? `${esc(name)} is asking for more` : `Change what ${esc(name)} gets`}</h2>${says}${mine ? '' : `<p>Asked by ${esc(by)}</p>`}${where}
   ${job ? `<h4>Their job from now on</h4><p>${esc(job)}</p>` : ''}${new_.length ? `<h4>What would change</h4><ul>${new_.map(row).join('')}</ul>` : ''}
-  <form method="post" action="/admin/knows/ask/${w.id}" class="kn-go"><input type="hidden" name="seen" value="${esc(stamp(rowsOf(db, w.user_id, 'suggested')))}"><button class="btn primary" name="answer" value="yes">${mine ? `Yes, give ${esc(name)} this` : 'Yes, change it'}</button><button class="btn secondary" name="answer" value="no">Not now</button></form>
+  <form method="post" action="/admin/knows/ask/${w.id}" class="kn-go"><input type="hidden" name="seen" value="${esc(shownOf(db, w.user_id))}"><button class="btn primary" name="answer" value="yes">${mine ? `Yes, give ${esc(name)} this` : 'Yes, change it'}</button><button class="btn secondary" name="answer" value="no">Not now</button></form>
   <p class="set-note">Nothing changes until you say yes. To give something different, <a href="/admin/knows#k${w.user_id}">change it on ${esc(name)}’s card</a>.</p></section>`;
 }

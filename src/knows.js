@@ -126,7 +126,7 @@ export function allowed(db, uid, x) {
   // Said in somebody's private work: theirs alone, owners included.
   if (x.ownId != null) return x.ownId === uid ? { ok: true, leaves: [] } : no;
   const a = accessTo(db, uid, x.kind);
-  if (x.aboutId === uid && x.subjectOk) return { ok: true, leaves: a.level === 'some' ? a.leaves : [] };
+  if (x.aboutId === uid && x.subjectOk) return { ok: true, leaves: a.level === 'some' && a.whose === 'own' ? a.leaves : [] }; // what is left out of everybody's isn't left out of their own
   if (a.level === 'none') return no;
   if (a.level === 'all') return { ok: true, leaves: [] };
   if (a.whose === 'own' && x.aboutId !== uid) return no;
@@ -251,7 +251,7 @@ export const setFile = (db, fileId, held) => db.prepare('INSERT OR REPLACE INTO 
 // --- Suggested, then confirmed by an owner ---
 export const jobOf = (db, uid) => db.prepare('SELECT job FROM info_jobs WHERE user_id = ?').get(uid)?.job || '';
 const mustOwn = (db, by) => { if (!isOwner(db, by)) throw bad('Only a company owner can decide who may have what.', 403); };
-// A new job: what was confirmed for the old one stops at once, as it was given for work they no longer do.
+// A new job: what they had goes on until an owner confirms what the new one needs, so nobody is stopped halfway.
 export function setJob(db, by, uid, job) {
   mustOwn(db, by);
   const j = String(job || '').replace(/\s+/g, ' ').trim();
@@ -259,7 +259,6 @@ export function setJob(db, by, uid, job) {
   const had = jobOf(db, uid);
   db.transaction(() => {
     db.prepare('INSERT INTO info_jobs (user_id, job, at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET job = excluded.job, at = excluded.at').run(uid, j.slice(0, 500), now());
-    if (had && norm(had) !== norm(j)) db.prepare("DELETE FROM info_access WHERE user_id = ? AND state = 'on'").run(uid);
     rehide(db);
     note(db, by, uid, had ? `changed their job to "${j}"` : `set their job: "${j}"`);
   })();

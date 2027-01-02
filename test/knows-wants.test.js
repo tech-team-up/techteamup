@@ -8,6 +8,7 @@ import * as K from '../src/knows.js';
 import { startKnows } from '../src/knowsrun.js';
 import { createApp } from '../src/server.js';
 import * as T from '../src/teams.js';
+import { shownOf } from '../src/wants.js';
 import { quiet, setup, until } from './helpers.js';
 
 const PW = 'correct horse battery staple';
@@ -38,9 +39,9 @@ test('asking adds only what was asked, and nothing changes until an owner says y
   const r = await c.wants.ask({ by: c.steve, uid: c.steve, what: 'I check supplier payments now', taskId: c.id }); assert.equal(r.asked, true); assert.deepEqual(c.has(c.steve), before); assert.match(c.asked.at(-1), /They ask for more themselves/);
   assert.deepEqual(K.toldTo(c.db, 1).map((x) => [x.text, x.href]), [['Steve is asking for more from the agent.', r.href]]); assert.deepEqual(c.alerts[0][0], [1]); assert.doesNotMatch(c.alerts[0].join(' '), /payments/); assert.equal(K.toldTo(c.db, c.steve).length, 0);
   assert.deepEqual(K.rowsOf(c.db, c.steve, 'suggested').map((x) => x.name), ['Supplier payments'], 'what he has isn’t taken away by his own asking');
-  assert.throws(() => c.wants.answer(r.id, c.steve, true, K.stamp(K.rowsOf(c.db, c.steve, 'suggested'))), /owner/); assert.throws(() => c.wants.answer(r.id, 1, true, 'something else'), /changed while/); assert.deepEqual(c.has(c.steve), before);
-  c.wants.answer(r.id, 1, true, K.stamp(K.rowsOf(c.db, c.steve, 'suggested'))); assert.deepEqual(c.has(c.steve), { ...before, 'Supplier payments': 'everything except bank details' });
-  assert.equal(K.toldTo(c.db, 1).length, 0); assert.equal(c.notes.length, 1); assert.equal(c.notes[0].act, true); assert.equal(c.notes[0].from, c.steve); assert.doesNotMatch(c.notes[0].text, /payment|bank/i, 'others may read the task'); assert.throws(() => c.wants.answer(r.id, 1, false), /already/);
+  assert.throws(() => c.wants.answer(r.id, c.steve, true, shownOf(c.db, c.steve)), /owner/); assert.throws(() => c.wants.answer(r.id, 1, true, 'something else'), /changed while/); assert.deepEqual(c.has(c.steve), before);
+  c.wants.answer(r.id, 1, true, shownOf(c.db, c.steve)); assert.deepEqual(c.has(c.steve), { ...before, 'Supplier payments': 'everything except bank details' });
+  assert.equal(K.toldTo(c.db, 1).length, 0); assert.equal(c.notes.length, 1); assert.equal(c.notes[0].act, true); assert.equal(c.notes[0].from, c.steve); assert.doesNotMatch(c.notes[0].text, /payment|bank|Steve/i, 'others may read the task'); assert.throws(() => c.wants.answer(r.id, 1, false), /already/);
 });
 
 test('not now leaves everything as it was, and asking for what they have asks nobody', async (t) => {
@@ -55,13 +56,27 @@ test('a changed job: an owner says so once, sees what starts and what stops, and
   const r = await c.wants.ask({ by: 1, uid: c.steve, what: 'Steve pays suppliers now and Scott sets prices', job: 'Pays the suppliers' }); assert.match(c.asked.at(-1), /Their job has changed/); assert.match(c.asked.at(-1), /Job: Pays the suppliers/); assert.equal(K.jobOf(c.db, c.steve), 'Sets the prices'); assert.equal(c.has(c.steve)['Selling prices'], 'all of it', 'he can go on working meanwhile');
   const { as } = await c.serve(); const nick = await as('nick@example.test'); const steve = await as('steve@example.test'); assert.notEqual((await steve(r.href)).status, 200); assert.notEqual((await steve(r.href, { answer: 'yes', seen: '' })).status, 200);
   const page = await nick(r.href); assert.equal(page.status, 200); assert.match(page.text, /Change what Steve gets/); assert.match(page.text, /Supplier payments<\/b><span>All of it/); assert.match(page.text, /Selling prices<\/b><span>Stops getting this/); assert.match(page.text, /Pays the suppliers/); assert.doesNotMatch(page.text, /Profit<\/b>/);
-  const seen = /name="seen" value="([^"]*)"/.exec(page.text)[1]; const done = await nick(r.href, { answer: 'yes', seen }); assert.match(done.text, /Steve has this now/); assert.match(done.text, /Supplier payments<\/b><span>All of it/); assert.deepEqual(c.has(c.steve), { Profit: 'nothing', 'Selling prices': 'nothing', 'Supplier payments': 'all of it' }); assert.equal(K.jobOf(c.db, c.steve), 'Pays the suppliers');
+  const seen = /name="seen" value="([^"]*)"/.exec(page.text)[1].replaceAll('&quot;', '"'); const done = await nick(r.href, { answer: 'yes', seen }); assert.match(done.text, /Steve has this now/); assert.match(done.text, /Supplier payments<\/b><span>All of it/); assert.deepEqual(c.has(c.steve), { Profit: 'nothing', 'Selling prices': 'nothing', 'Supplier payments': 'all of it' }); assert.equal(K.jobOf(c.db, c.steve), 'Pays the suppliers');
 });
 
 test('said yes to on Who gets what instead, it is answered there too; somebody who leaves takes theirs along', async (t) => {
   const c = await company(t); c.says(MORE); await c.wants.ask({ by: c.steve, uid: c.steve, what: 'Payments', taskId: c.id }); const { as } = await c.serve(); const nick = await as('nick@example.test');
   await nick(`/admin/knows/${c.steve}/confirm`, { seen: K.stamp(K.rowsOf(c.db, c.steve, 'suggested')) }); assert.equal(c.wants.openFor(c.steve).length, 0); assert.match(c.notes[0].text, /said yes/);
   await c.wants.ask({ by: c.scott, uid: c.scott, what: 'Payments' }); assert.equal(c.wants.openFor(c.scott).length, 1); c.db.prepare('UPDATE users SET deleted_at = 1 WHERE id = ?').run(c.scott); assert.equal(c.wants.openFor(c.scott).length, 0);
+});
+
+test('an owner gives what they read: a job waiting, another owner’s change, and two people asking on one task', async (t) => {
+  const c = await company(t); c.says(MORE); const rows = (u) => K.rowsOf(c.db, u, 'suggested');
+  const r = await c.wants.ask({ by: 1, uid: c.steve, what: 'He pays suppliers now', job: 'Pays the suppliers', taskId: c.id }); const was = shownOf(c.db, c.steve); const { as } = await c.serve(); const nick = await as('nick@example.test');
+  await nick(`/admin/knows/${c.steve}/confirm`, { seen: K.stamp(rows(c.steve)) }); assert.equal(c.has(c.steve)['Supplier payments'], 'nothing', 'the new job wasn’t sent back, so it wasn’t read'); await nick('/admin/knows/confirm', { seen: `${c.steve} ${K.stamp(rows(c.steve))}` }); assert.equal(c.has(c.steve)['Supplier payments'], 'nothing'); assert.match((await nick('/admin/knows')).text, /Their job from now on<\/h4><p>Pays the suppliers/);
+  await c.wants.ask({ by: 1, uid: c.steve, what: 'Again', job: 'Something else', taskId: c.id }); assert.throws(() => c.wants.answer(r.id, 1, true, was), /changed while/);
+  K.suggest(c.db, c.steve, [{ kind: 'Supplier payments', level: 'all' }], [K.kindNamed(c.db, 'Supplier payments')]); c.wants.answer(r.id, 1, false); assert.deepEqual(rows(c.steve).map((x) => [x.name, x.level]).filter(([, l]) => l === 'all'), [['Supplier payments', 'all']], 'changed by an owner since: still waits for a yes');
+  const d = await company(t); d.says(MORE); await d.wants.ask({ by: d.steve, uid: d.steve, what: 'Mine', taskId: d.id }); await d.wants.ask({ by: 1, uid: d.steve, what: 'The owner’s', taskId: d.id }); assert.deepEqual(d.wants.openFor(d.steve).map((w) => [w.by_id, w.what]), [[d.steve, 'Mine'], [1, 'The owner’s']]);
+});
+
+test('given part of everybody’s, nobody loses any of their own', async (t) => {
+  const c = await company(t); const kind = K.kindNamed(c.db, 'Profit'); const own = () => K.allowed(c.db, c.steve, { kind, details: ['amount'], aboutId: c.steve, subjectOk: true }); assert.deepEqual(own(), { ok: true, leaves: [] });
+  K.suggest(c.db, c.steve, [{ kind: 'Profit', level: 'some', leaves: ['amount'] }], [kind]); K.confirm(c.db, 1, c.steve, K.stamp(K.rowsOf(c.db, c.steve, 'suggested'))); assert.deepEqual(own(), { ok: true, leaves: [] });
 });
 
 const CHROME = ['/usr/bin/google-chrome', '/usr/bin/chromium-browser'].find((p) => fs.existsSync(p));

@@ -13,7 +13,7 @@ import { key, OFFICE, readOffice, records, tableWords } from './office.js';
 import { ownerIdOf, workerOf } from './people.js';
 import { createRecords } from './records.js';
 import { createSorts } from './sorts.js';
-import { createWants } from './wants.js';
+import { createWants, jobWaiting } from './wants.js';
 import { createSteer } from './steer.js';
 import { getStrategy } from './strategy.js';
 import { isOutside, asksWho, isOwner, isPrivate, startsIn, teamsOn } from './teams.js';
@@ -649,7 +649,7 @@ export function knowsRoutes(app, { db, knows, express, page, adminShell, adminOn
     try { res.json(await knows.removeSaid({ taskId: t.id, words: String(req.body?.words || ''), by: req.user.id })); } catch (e) { fail(res, e); }
   });
   // What somebody has to be told stays up on every page until they say they've read it.
-  app.get('/knows/told', (req, res) => res.json({ told: req.user && K.knowsOn(db) ? K.toldTo(db, req.user.id) : [] }));
+  app.get('/knows/told', (req, res) => res.json({ told: req.user && K.knowsOn(db) ? K.toldTo(db, req.user.id).filter((x) => !x.href.startsWith('/admin/') || isOwner(db, req.user.id)) : [] }));
   app.post('/knows/told/:id', (req, res) => { K.read(db, req.user.id, Number(req.params.id)); res.json({ ok: true }); });
   const mayRemove = (req) => (f) => isOwner(db, req.user.id) || (f.said_id != null && f.said_id === req.user.id);
   app.get('/knows', (req, res) => page(res, { title: 'What the company knows', page: 'wide', wide: minePage(db, req.user.id, mayRemove(req)) }));
@@ -674,7 +674,7 @@ export function knowsRoutes(app, { db, knows, express, page, adminShell, adminOn
   const looked = (req) => { K.readHref(db, req.user.id, '/admin/knows'); return true; };
   app.get('/admin/knows', (req, res) => adminOnly(req, res) || (owner(req, res) && looked(req) && show(req, res, { ok: req.query.ok ? String(req.query.ok).slice(0, 160) : '' })));
   // One thing asked for, with one answer to give.
-  const askPage = (req, res, w, msg = {}) => page(res, { title: 'Who gets what', page: 'wide', active: 'admin', wide: adminShell('knows', wantPage(db, w, { name: nameOf(w.user_id), by: nameOf(w.by_id), answered: w.answered_by ? nameOf(w.answered_by) : '', others: knows.wants.openFor(w.user_id).filter((x) => x.id !== w.id), task: w.task_id && K.readersOfTask(db, w.task_id).includes(req.user.id) ? getTaskById(db, w.task_id) : null }), msg) });
+  const askPage = (req, res, w, msg = {}) => page(res, { title: 'Who gets what', page: 'wide', active: 'admin', wide: adminShell('knows', wantPage(db, w, { name: nameOf(w.user_id), by: nameOf(w.by_id), answered: w.answered_by ? nameOf(w.answered_by) : '', others: w.ended_at ? [] : knows.wants.openFor(w.user_id).filter((x) => x.id !== w.id), told: !!w.task_id && !!getTaskById(db, w.task_id) && !getTaskById(db, w.task_id).deleted_at, task: w.task_id && K.readersOfTask(db, w.task_id).includes(req.user.id) ? getTaskById(db, w.task_id) : null }), msg) });
   app.get('/admin/knows/ask/:id', (req, res) => {
     if (adminOnly(req, res) || !owner(req, res)) return;
     const w = knows.on() && knows.wants.get(Number(req.params.id));
@@ -704,8 +704,8 @@ export function knowsRoutes(app, { db, knows, express, page, adminShell, adminOn
   // Everything new, for everybody it was shown for. Any of it that has changed since is left for another look.
   app.post('/admin/knows/confirm', form, act(async (_i, b, by) => {
     let left = 0;
-    for (const x of [].concat(b.seen || [])) { const [, id, seen] = /^(\d+) (.*)$/s.exec(String(x)) || []; try { K.confirm(db, by, Number(id), seen); knows.wants.settled(Number(id), by); } catch (e) { if (e.status === 403) throw e; left++; } }
+    for (const x of [].concat(b.seen || [])) { const [, id, seen] = /^(\d+) (.*)$/s.exec(String(x)) || []; try { if (jobWaiting(db, Number(id))) throw say('Read their new job first.'); K.confirm(db, by, Number(id), seen); knows.wants.settled(Number(id), by); } catch (e) { if (e.status === 403) throw e; left++; } }
     return left ? 'Confirmed, except what has changed since you opened the page. That is still here to read.' : 'Confirmed.';
   }));
-  app.post('/admin/knows/:id/confirm', form, act(async (id, b, by) => { K.confirm(db, by, id, b.seen); knows.wants.settled(id, by); return `Confirmed. ${nameOf(id)} has this now.`; }));
+  app.post('/admin/knows/:id/confirm', form, act(async (id, b, by) => { if (String(b.job || '') !== jobWaiting(db, id)) throw say('This changed while you were reading it. Have another look, then confirm.'); K.confirm(db, by, id, b.seen); knows.wants.settled(id, by, String(b.job || '')); return `Confirmed. ${nameOf(id)} has this now.`; }));
 }
