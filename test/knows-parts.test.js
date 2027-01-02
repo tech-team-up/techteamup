@@ -129,8 +129,9 @@ test('work only its lead has written on closes to people who may not have what i
   const x = c.task('W-2', c.alex);
   const body = { tool: 'x', text: JSON.stringify(INVOICES) };
   assert.ok(K.readersOfTask(c.db, w).includes(c.sam));
-  assert.deepEqual(await k.cut(agent, 's-W-1', body), { ok: true, whole: true });
+  const first = await k.cut(agent, 's-W-1', body); assert.match(first.text, /^Right now only the person you are working for/); assert.doesNotMatch(first.text, /Sam|Bea|because/, 'no names and no reason'); assert.match(first.text, /Corvane/); assert.ok(!first.all);
   assert.deepEqual(K.readersOfTask(c.db, w), [c.alex]);
+  assert.deepEqual(await k.cut(agent, 's-W-1', body), { ok: true, whole: true, all: true }, 'said once: after that he is the only one reading');
   c.db.prepare('INSERT INTO task_watchers (task_id, user_id, created_at) VALUES (?, ?, 1)').run(x, c.sam);
   assert.doesNotMatch((await k.cut(agent, 's-W-2', body)).text, /Corvane/);
   assert.ok(K.readersOfTask(c.db, x).includes(c.sam));
