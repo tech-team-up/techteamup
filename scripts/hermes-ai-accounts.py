@@ -8,9 +8,9 @@ list` and `hermes auth remove`. Hermes does the sign-in and keeps the credential
 this script never reads, writes or prints a token or a key.
 
   status                     the accounts Hermes holds, as JSON (names and kinds, never secrets)
-  connect anthropic          Claude sign-in: prints the sign-in link, then reads the code the person
+  connect anthropic [NAME]   Claude sign-in: prints the sign-in link, then reads the code the person
                              pastes from standard input
-  connect openai-codex       ChatGPT sign-in (device code): prints the link and the code, finishes
+  connect openai-codex [NAME] ChatGPT sign-in (device code): prints the link and the code, finishes
                              by itself once the person signs in
   key anthropic|openai-api   an API key, read from standard input
   remove PROVIDER ID         removes one account (ID from status)
@@ -191,10 +191,14 @@ def label_of(out, provider):
     return m.group(1)[:80] if m else ""
 
 
-def connect(provider):
+def connect(provider, name=""):
     if provider not in SIGN_IN:
         fail("That account can't be signed in to from here.", 2)
-    s = Session(["auth", "add", provider, "--type", "oauth", "--no-browser"])
+    if name and not re.fullmatch(r"[A-Za-z0-9-]{2,32}", name):
+        fail("That name can't be used.", 2)
+    # Which account this sign-in adds is told from the ones there before, by its name too, as two people may sign in at once.
+    before = {r["id"] for r in accounts()[provider]} if name else set()
+    s = Session(["auth", "add", provider, "--type", "oauth", "--no-browser", *(["--label", name] if name else [])])
     # One end for the whole sign-in, whatever it is waiting for: a connection that drops without a word closes nothing.
     signal.signal(signal.SIGALRM, lambda *_: s.stop(why="The sign-in ran out of time. Start again."))
     signal.alarm(SIGN_IN_WAIT)
@@ -217,7 +221,8 @@ def connect(provider):
         say(event="link", url=OPENAI_LINK.search(s.out).group(0), code=DEVICE_CODE.search(s.out.split("Enter this code", 1)[-1]).group(1), needs_code=False)
         code = s.finish(SIGN_IN_WAIT)
     if code == 0:
-        say(event="done", label=label_of(s.out, provider), same_account="same OpenAI account" in s.out)
+        new = [r["id"] for r in accounts()[provider] if r["id"] not in before and r["label"] == name] if name else []
+        say(event="done", label=label_of(s.out, provider), same_account="same OpenAI account" in s.out, **({"id": new[-1]} if new else {}))
         return
     if "state mismatch" in s.out.lower() or "did not return credentials" in s.out:
         fail("Claude didn't accept that code. Start again and paste the code from the page that sign-in opened.")
@@ -269,8 +274,8 @@ def main(argv):
     cmd, rest = argv[0], argv[1:]
     if cmd == "status" and not rest:
         say(event="status", accounts=accounts())
-    elif cmd == "connect" and len(rest) == 1:
-        connect(rest[0])
+    elif cmd == "connect" and len(rest) in (1, 2):
+        connect(*rest)
     elif cmd == "key" and len(rest) == 1:
         key(rest[0])
     elif cmd == "remove" and len(rest) == 2:

@@ -3138,6 +3138,10 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .ai-steps > li > .btn { margin-left: 8px; }
 .ai-code .copybox { margin: 8px 0 0; max-width: 340px; }
 .ai-code .copy-text { font-size: 26px; font-weight: 600; letter-spacing: 0.12em; text-align: center; padding: 12px; }
+.ai-mine { margin-bottom: 16px; }
+.ai-mine > p { margin: 0; max-width: 75ch; }
+.ai-own { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.ai-own h3, .ai-own p, .ai-own .set-acts { margin: 0; } .ai-own h3 { font-size: 1em; } .ai-own .set-note { max-width: 75ch; }
 .ai-key summary { cursor: pointer; }
 .ai-key[open] summary { margin-bottom: 12px; }
 
