@@ -49,7 +49,7 @@ import { viewerSession } from './viewer.js';
 import { createSites, siteAddress, SITE_NAME } from './sites.js';
 import { asksOpen, createSystems, saidOf, setupSystems, SYSTEMS, systemAt, systemsRoutes } from './clientsystems.js';
 import { choicesFor, chosenNow, isHeld, keepUse, otherConnections, planFor, whoFills, whoUses, words } from './connectionuse.js';
-import { askCards, connectionsList, myConnections, ownerCards, useCopyBox, usePage, ownFills } from './connectionviews.js';
+import { askCards, connectionsList, myConnections, ownerCards, useCopyBox, usePage } from './connectionviews.js';
 import { createWhatsApp, whatsappRoutes, startsTurn } from './whatsapp.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
@@ -4624,14 +4624,6 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     taskOf: (id) => getTaskById(db, id),
     canSee: (u, task) => canSee(db, u, task),
     nameOf: someone,
-    ownSaved: personBrowsers && systems ? {
-      card: async (k, error) => {
-        const l = await systems.run(k, 'list');
-        if (!(l.offered || []).includes('onepassword')) return '';
-        return ownFills({ s: SYSTEMS.onepassword, on: (l.connected || []).includes('onepassword'), error, open: !!error });
-      },
-      set: (k, token) => systems.run(k, token ? 'set' : 'remove', 'onepassword', token ? { token } : null),
-    } : null,
     loginOf: (r) => (personBrowsers && r.kind === 'web' ? (personOfHeld(r.details?.id) != null ? `${someone(personOfHeld(r.details.id))}’s own` : 'The company’s') : null),
     mayRead: (user, r) => !knows?.on() || gateOwner(user) || r.answeredBy === user.id,
     assistant: (task) => (task && workerOf(db, task).type === 'agent' ? workerOf(db, task).name : names.assistant),

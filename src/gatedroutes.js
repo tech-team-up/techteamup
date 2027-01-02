@@ -174,7 +174,7 @@ export function settingsPage({ passed, on, browser = '', systems = [], people = 
   <section class="set-card"><h2 class="sec-h">Record</h2>${broken ? `<p class="set-msg set-err" role="alert">This record was changed after it was written, from line ${broken}. Compare it with the copy kept off this server.</p>` : '<p class="set-note">Each line is sealed to the one before it, so a change shows.</p>'}<ol class="ga-log">${lines || '<li>Nothing yet.</li>'}</ol></section>`;
 }
 
-export function gatedRoutes(app, { mayRead = () => true, browsers = new Map(), signIns = null, signsItself = () => false, signedIn = () => {}, othersOn = () => '', ownersFirst = () => null, staffMaySign = () => false, takesGuests = async () => false, notKept = () => {}, signedInStill = () => true, staffSignIn = null, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, loginOf = () => null, ownSaved = null, tell, sameSite, assistant, when, heldYes = null, waitsForUndo = () => false, yesSaid = null, userOf = null, heldLine = null }) {
+export function gatedRoutes(app, { mayRead = () => true, browsers = new Map(), signIns = null, signsItself = () => false, signedIn = () => {}, othersOn = () => '', ownersFirst = () => null, staffMaySign = () => false, takesGuests = async () => false, notKept = () => {}, signedInStill = () => true, staffSignIn = null, gate, second, auth, layout, adminShell, adminOnly, people, taskOf, canSee, nameOf, loginOf = () => null, tell, sameSite, assistant, when, heldYes = null, waitsForUndo = () => false, yesSaid = null, userOf = null, heldLine = null }) {
   const about = (id) => `g${id}`;
   const heldOn = (id) => heldYes?.on(about(id)) || null;
   // A yes whose few seconds of Undo are over (heldyes.js): checked again in full, by whoever said it.
@@ -353,30 +353,12 @@ export function gatedRoutes(app, { mayRead = () => true, browsers = new Map(), s
   };
   const notYours = '<div class="widepage set-form"><section class="set-card"><h1 class="headline">Someone else needs to do this</h1><p>You can’t sign the browser in. An owner can do it, or can let you in Admin settings, Approvals.</p></section></div>';
   const back = (k) => `/assistant-browser${k === 'main' && !browsers.own ? '' : `?agent=${k}`}`;
-  const cardPage = async (req, res, error = '', status = 200, savedError = '') => {
+  const cardPage = async (req, res, error = '', status = 200) => {
     const ask = askOf(req);
     const task = ask && taskOf(ask.taskId);
     const own = browserOf(whose(req))?.person != null;
-    const saved = own && !ask && ownSaved ? await ownSaved.card(whose(req), savedError).catch(() => '') : '';
-    show(res, own ? 'Your sites' : 'The assistant’s browser', `<div class="widepage set-form">${browserCard({ agent: whose(req), name: called(whose(req)), own, signed: own ? browsers.sitesOf(whose(req)) : [], owner: false, error, ask, asker: ask ? assistant(task) : '', task: task && canSee(req.user, task) ? task : null, others: ask ? othersOn(ask.agent, req.user.id) : '', first: ask ? ownersFirst(ask) : null })}${saved}</div>`, status);
+    show(res, own ? 'Your sites' : 'The assistant’s browser', `<div class="widepage set-form">${browserCard({ agent: whose(req), name: called(whose(req)), own, signed: own ? browsers.sitesOf(whose(req)) : [], owner: false, error, ask, asker: ask ? assistant(task) : '', task: task && canSee(req.user, task) ? task : null, others: ask ? othersOn(ask.agent, req.user.id) : '', first: ask ? ownersFirst(ask) : null })}</div>`, status);
   };
-  // Somebody's own saved logins, for their own browser: theirs to add and take off, with nobody asked.
-  app.post('/assistant-browser/saved', form, async (req, res) => {
-    const k = req.user && `p${req.user.id}`;
-    if (!ownSaved || !device(req) || browserOf(k)?.person !== req.user.id) return no(res);
-    if (!sameSite(req)) return no(res, 403);
-    const token = String(req.body?.token || '').trim();
-    if (req.body) req.body.token = undefined;
-    try {
-      const off = !!req.body?.off;
-      if (!off && !token) throw bad('Paste the token in the last step.');
-      await ownSaved.set(k, off ? null : token);
-      gate.record({ event: off ? 'saved logins disconnected' : 'saved logins connected', by: req.user.id, name: nameOf(req.user.id), agent: k });
-      res.redirect(303, '/assistant-browser#saved');
-    } catch (e) {
-      cardPage(req, res, '', 400, e.status ? e.message : 'That didn’t work. Try again in a minute.');
-    }
-  });
   app.get('/assistant-browser', async (req, res) => {
     const no_ = mayDrive(req);
     if (no_ === 401) return res.redirect(303, `/second-step?next=${encodeURIComponent(askOf(req) ? `/assistant-browser?ask=${askOf(req).id}` : back(whose(req)))}`);
