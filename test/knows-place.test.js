@@ -23,15 +23,15 @@ async function company(t, { on = true } = {}) {
   for (const x of T.allTeams(db)) if (x.brand_id !== work) T.removeTeam?.(db, x.brand_id, 1);
   const home = ensureTag(db, 'Personal', 'brand').brand_id; T.saveTeam(db, home, { entry: 'hidden' }, 1);
   const put = () => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('knows_on', '1')").run(); if (on) put();
-  const sent = []; let place = { n: 0, sure: true }; let asked = 0; let down = false;
+  const sent = []; let place = { n: 0, sure: true }; let asked = 0; let down = false; let sorted = null;
   const complete = async (system, user) => {
-    if (!/which workspace it belongs in/.test(system)) return JSON.stringify({ facts: [], asks: [], clean: user.match(/Order boxes|Book my leave|Plan something/)?.[0] || 'Go', bare: 'Go' });
+    if (!/which workspace it belongs in/.test(system)) return JSON.stringify(sorted ? sorted(user) : { facts: [], asks: [], clean: user.match(/Order boxes|Book my leave|Plan something/)?.[0] || 'Go', bare: 'Go' });
     asked++; if (down) throw new Error('away');
     return JSON.stringify(typeof place === 'function' ? place(user) : place);
   };
   const known = new Set(); const ask = { start: (text, o) => { sent.push({ text, team: o.team, own: o.own }); known.add(o.id || 'x'); return o.id || 'x'; }, get: (id) => (known.has(id) ? { id, status: 'running' } : null) };
   const knows = startKnows({ db, tasks, ask, adapter, complete, log: quiet });
-  return { db, tasks, adapter, ask, knows, sam, work, home, sent, put, say: (p) => { place = p; }, fail: () => { down = true; }, asked: () => asked, at: (user, name) => Number(user.match(new RegExp(`(\\d+): ${name}\\.`))[1]) };
+  return { db, tasks, adapter, ask, knows, sam, work, home, sent, put, say: (p) => { place = p; }, fail: () => { down = true; }, sort: (f) => { sorted = f; }, asked: () => asked, at: (user, name) => Number(user.match(new RegExp(`(\\d+): ${name}\\.`))[1]) };
 }
 const last = (c) => { const { team, own } = c.sent.at(-1); return { team, own: !!own }; };
 
@@ -170,4 +170,13 @@ test('a workspace opened while the words are being sorted isn’t trusted either
   const c = await company(t); T.saveTeam(c.db, c.work, { entry: 'closed' }, 1); let open = () => T.saveTeam(c.db, c.work, { entry: 'open' }, 1); const theo = await addPerson(c.db, { email: 'theo@example.test', name: 'Theo', role: 'member', password: PW }); assert.ok(theo);
   startKnows({ db: c.db, tasks: c.tasks, ask: c.ask, adapter: c.adapter, log: quiet, complete: async () => { open(); return JSON.stringify({ facts: [], asks: [], clean: 'Order boxes', bare: 'Order boxes' }); } });
   await c.ask.begin('Order boxes', { userId: c.sam }); assert.equal(last(c).own, true); open = () => {}; await c.ask.begin('Order boxes', { userId: c.sam }); assert.equal(last(c).own, false);
+});
+
+test('private only because the place wasn’t plain: what it says goes to the people whose job needs it', async (t) => {
+  const c = await company(t); const text = 'The lowest we sell a carton of lids for is 7.35'; const own = () => K.facts(c.db).map((f) => f.own_id);
+  const words = (quiet) => () => ({ facts: [{ text, kind: 'Selling prices', details: ['lowest price'] }], asks: [], quiet, clean: '', bare: text });
+  const place = (personal) => c.say((u) => ({ n: c.at(u, T.team(c.db, c.work).name), sure: false, personal })); const clear = () => c.db.prepare('DELETE FROM info_facts').run();
+  c.sort(words(false)); place(false); await c.ask.begin(text, { userId: 1 }); assert.deepEqual(last(c), { team: c.work, own: true }); assert.equal(c.sent.at(-1).text, text, 'whole: its writer alone reads it'); assert.deepEqual(own(), [null]);
+  K.suggest(c.db, c.sam, [{ kind: 'Selling prices', level: 'all' }]); assert.equal(K.factsFor(c.db, [c.sam]).length, 0, 'not without an owner’s yes'); K.confirm(c.db, 1, c.sam, K.stamp(K.rowsOf(c.db, c.sam, 'suggested'))); assert.equal(K.factsFor(c.db, [c.sam]).length, 1);
+  for (const [why, go] of [['personal', async () => { place(true); await c.ask.begin(text, { userId: 1 }); }], ['not said', async () => { place(undefined); await c.ask.begin(text, { userId: 1 }); }], ['chosen', async () => { place(false); await c.ask.begin(text, { userId: 1, own: true }); }], ['asked quietly', async () => { c.sort(words(true)); place(false); await c.ask.begin(text, { userId: 1 }); }], ['private by default', async () => { c.sort(words(false)); T.saveTeam(c.db, c.work, { new_tasks: 'private' }, 1); place(false); await c.ask.begin(text, { userId: 1 }); }]]) { clear(); await go(); assert.equal(last(c).own, true, why); assert.deepEqual(own(), [1], why); }
 });
