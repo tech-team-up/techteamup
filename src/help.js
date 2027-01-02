@@ -10,10 +10,11 @@
 //     becomes a Bug report issue, an Idea a post in Discussions > Ideas, a Question a post in
 //     Discussions > Q&A. No install ever holds a GitHub token.
 //  4. The panel shows the link to the post. Each report is kept here (help_reports), so the person
-//     sees their earlier ones and a report that could not be posted can be sent again.
+//     finds their earlier ones on /feedback (helpviews.js) and can send again one that could not be posted.
 // HELP_PRIVATE=on, for a server someone else looks after: nothing goes to GitHub or the relay. The words stay in
 // help_reports as they were sent, the people who run the server read them through the operator's socket
-// (src/operator.js, which it needs), and their answer shows in the same panel. They may add one picture, of the page
+// (src/operator.js, which it needs), and each report is a page of its own, /feedback/<id>, with their answers and what
+// the person writes back (help_replies). They may add one picture, of the page
 // or one they choose, and see it before it goes. It is kept with the report (help_pictures), not among the install's
 // files, so only the person who sent it and the people who run the server can open it.
 // HELP_RELAY_URL=off turns it off (no button). A report for GitHub is public, so it never takes a picture.
@@ -49,6 +50,16 @@ CREATE TABLE IF NOT EXISTS help_reports (
 CREATE TABLE IF NOT EXISTS help_pictures (
   report_id INTEGER PRIMARY KEY REFERENCES help_reports(id) ON DELETE CASCADE,
   jpeg BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS help_replies (      -- what was said after a private report, by either side
+  id INTEGER PRIMARY KEY,
+  report_id INTEGER NOT NULL REFERENCES help_reports(id) ON DELETE CASCADE,
+  client_id TEXT,                 -- made on the device: a retried reply is never there twice
+  from_team INTEGER NOT NULL,     -- 1: from the people who run the server
+  words TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  seen_at INTEGER,                -- theirs: when the person opened it
+  UNIQUE (report_id, client_id)
 );
 CREATE INDEX IF NOT EXISTS help_reports_user ON help_reports(user_id, created_at);
 CREATE INDEX IF NOT EXISTS help_reports_created ON help_reports(created_at);
@@ -256,6 +267,8 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
   const have = new Set(db.prepare('PRAGMA table_info(help_reports)').all().map((c) => c.name));
   for (const [c, type] of [['answer', 'TEXT'], ['answered_at', 'INTEGER'], ['answer_seen_at', 'INTEGER'], ['private', 'INTEGER']]) if (!have.has(c)) db.exec(`ALTER TABLE help_reports ADD COLUMN ${c} ${type}`);
   if (keepPrivate) db.exec("UPDATE help_reports SET private = 1 WHERE private IS NULL AND status NOT IN ('posted')");
+  // Answers from before help_replies, which is where they are read now. By time, so one given by an older version in between comes too.
+  db.exec('INSERT INTO help_replies (report_id, from_team, words, created_at, seen_at) SELECT h.id, 1, h.answer, h.answered_at, h.answer_seen_at FROM help_reports h WHERE h.answer IS NOT NULL AND h.answered_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM help_replies r WHERE r.report_id = h.id AND r.from_team = 1 AND r.created_at >= h.answered_at)');
   const RETRIES = 12;
   const tries = new Map();
   const relay = String(relayUrl ?? DEFAULT_RELAY).trim();
@@ -296,7 +309,7 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
       ...(r.status === 'failed' && noteLost(r) ? { note_lost: true, typed: strip(r.words).length >= 3 } : {}),
       created_at: r.created_at,
       posted_at: r.posted_at,
-      ...(keepPrivate ? { words: r.words, answer: r.answer, answered_at: r.answered_at, picture: hasPicture(r.id) } : {}),
+      ...(keepPrivate ? { picture: hasPicture(r.id) } : {}),
     };
 
   async function typedUp(r) {
@@ -474,31 +487,69 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     const r = get(id);
     return keepPrivate && r && r.user_id === userId ? pictureOf(r.id) : null;
   };
-  // The newest few, and every one with an answer not read yet, however old: the dot must lead to it.
-  const mine = (userId, limit = 5) =>
+  const replies = (id) => db.prepare('SELECT id, from_team, words, created_at, seen_at FROM help_replies WHERE report_id = ? ORDER BY id').all(id);
+  // Everything this person sent, for /feedback: an answer not read yet first, then the latest.
+  const mine = (userId) =>
     db
-      .prepare('SELECT * FROM help_reports WHERE user_id IS @u AND ((answer IS NOT NULL AND answer_seen_at IS NULL) OR id IN (SELECT id FROM help_reports WHERE user_id IS @u ORDER BY created_at DESC, id DESC LIMIT @n)) ORDER BY (answer IS NOT NULL AND answer_seen_at IS NULL) DESC, created_at DESC, id DESC')
-      .all({ u: userId, n: limit })
-      .map(shown);
+      .prepare(
+        `SELECT h.*, r.n AS answers, r.unread, COALESCE(r.last, h.created_at) AS last_at, COALESCE((SELECT from_team FROM help_replies WHERE report_id = h.id ORDER BY id DESC LIMIT 1), 0) AS answered
+         FROM help_reports h LEFT JOIN (SELECT report_id, sum(from_team) n, sum(from_team = 1 AND seen_at IS NULL) unread, max(created_at) last FROM help_replies GROUP BY report_id) r ON r.report_id = h.id
+         WHERE h.user_id IS ? ORDER BY COALESCE(r.unread, 0) > 0 DESC, last_at DESC, h.id DESC`,
+      )
+      .all(userId)
+      .map((r) => ({ ...shown(r), ...(r.status === 'sent' ? { title: strip(r.words).split('\n')[0] || r.title } : {}), unread: !!r.unread, answered: !!r.answered, last_at: r.last_at }));
+  // A private report with everything said on it: the person who sent it only, whoever else is signed in.
+  const own = (id, userId) => {
+    const r = get(id);
+    return r && r.status === 'sent' && r.user_id === userId ? r : null;
+  };
+  const ticket = (id, userId) => {
+    const r = own(id, userId);
+    return r && { id: r.id, kind: r.kind, words: r.words, picture: keepPrivate && hasPicture(r.id), created_at: r.created_at, open: keepPrivate, replies: replies(r.id) };
+  };
+  const read = (id, userId) => (own(id, userId) ? db.prepare('UPDATE help_replies SET seen_at = ? WHERE report_id = ? AND from_team = 1 AND seen_at IS NULL').run(now(), id).changes : 0);
+  // What they write back. It puts the report in front of the people who run the server again (inbox).
+  function reply(id, userId, b = {}) {
+    if (!keepPrivate || !own(id, userId)) throw new HelpError(404, 'not found');
+    const words = strip(b.message);
+    if (!words) throw new HelpError(422, 'Write your reply first.');
+    if (words.length > MAX_WORDS) throw new HelpError(422, "That's very long. Keep it under 5,000 characters.");
+    const cid = idOf(b);
+    const had = cid && db.prepare('SELECT id FROM help_replies WHERE report_id = ? AND client_id = ?').get(id, cid);
+    if (had) return { id: had.id };
+    if (db.prepare('SELECT count(*) n FROM help_replies r JOIN help_reports h ON h.id = r.report_id WHERE h.user_id IS ? AND r.from_team = 0 AND r.created_at > ?').get(userId, now() - HOUR).n >= 20) throw new HelpError(429, "That's a lot of replies in an hour. Try again later.");
+    return { id: Number(db.prepare('INSERT INTO help_replies (report_id, client_id, from_team, words, created_at) VALUES (?, ?, 0, ?, ?)').run(id, cid, words, now()).lastInsertRowid) };
+  }
 
-  // Private reports, for the people who run the server (the operator's socket).
+  // Private reports waiting for an answer, for the people who run the server (the operator's socket): new ones, and ones
+  // the person has written on since. words: all they said since the last answer, and parts the
+  // same one by one (id: null for the report itself); reply: the last of it, to answer it by.
   const inbox = () =>
     db
-      .prepare("SELECT h.id, h.kind, h.words, h.page, h.device, h.posted_at AS at, u.name, u.email, EXISTS (SELECT 1 FROM help_pictures p WHERE p.report_id = h.id) AS picture FROM help_reports h LEFT JOIN users u ON u.id = h.user_id WHERE h.status = 'sent' AND h.answer IS NULL ORDER BY h.id")
+      .prepare("SELECT h.id, h.kind, h.words, h.page, h.device, h.posted_at AS at, u.name, u.email, EXISTS (SELECT 1 FROM help_pictures p WHERE p.report_id = h.id) AS picture FROM help_reports h LEFT JOIN users u ON u.id = h.user_id WHERE h.status = 'sent' AND COALESCE((SELECT from_team FROM help_replies WHERE report_id = h.id ORDER BY id DESC LIMIT 1), 0) = 0 ORDER BY h.id")
       .all()
-      .map((r) => ({ ...r, picture: !!r.picture, version }));
+      .map((r) => {
+        const all = [{ words: r.words, created_at: r.at }, ...replies(r.id)];
+        const from = all.findLastIndex((x) => x.from_team) + 1;
+        const last = all.at(-1);
+        const more = last.id ? { words: all.slice(from).map((x) => x.words).join('\n\n'), at: last.created_at, reply: last.id, parts: all.slice(from).map((x) => ({ id: x.id ?? null, words: x.words })), earlier: all.slice(0, from).map((x) => ({ from: x.from_team ? 'support' : 'them', words: x.words, at: x.created_at })) } : {};
+        return { ...r, ...more, picture: !!r.picture, version };
+      });
   // Any private report's picture, answered or not.
   const inboxPicture = (id) => (keepPrivate ? pictureOf(Number(id)) : null);
-  function answer(id, text) {
+  // upTo: the reply it answers. One that came in meanwhile would leave the inbox unread, so the answer is refused until it has been read.
+  function answer(id, text, upTo = null) {
     const said = strip(text);
     const r = get(Number(id));
     if (!keepPrivate || !r || r.status !== 'sent') throw new HelpError(404, 'There is no such private report.');
     if (!said || said.length > MAX_WORDS) throw new HelpError(422, 'An answer is 1 to 5,000 characters.');
-    set(r.id, { answer: said, answered_at: now(), answer_seen_at: null });
-    return { id: r.id, answer: get(r.id).answer };
+    const last = replies(r.id).at(-1);
+    if (last && !last.from_team && last.id !== Number(upTo)) throw new HelpError(409, `They have written again since. Read it, then answer ${r.id}.${last.id}.`);
+    db.prepare('INSERT INTO help_replies (report_id, from_team, words, created_at) VALUES (?, 1, ?, ?)').run(r.id, said, now());
+    return { id: r.id, answer: replies(r.id).at(-1).words };
   }
-  const unread = (userId) => (keepPrivate ? db.prepare('SELECT count(*) n FROM help_reports WHERE user_id IS ? AND answer IS NOT NULL AND answer_seen_at IS NULL').get(userId).n : 0);
-  const seen = (userId) => db.prepare('UPDATE help_reports SET answer_seen_at = ? WHERE user_id IS ? AND answer IS NOT NULL AND answer_seen_at IS NULL').run(now(), userId).changes;
+  const unread = (userId) => (keepPrivate ? db.prepare("SELECT count(DISTINCT h.id) n FROM help_reports h JOIN help_replies r ON r.report_id = h.id WHERE h.user_id IS ? AND h.status = 'sent' AND r.from_team = 1 AND r.seen_at IS NULL").get(userId).n : 0);
+  const any = (userId) => !!db.prepare('SELECT 1 FROM help_reports WHERE user_id IS ? LIMIT 1').get(userId);
 
   // After a restart: anything mid-way carries on.
   function resume() {
@@ -507,5 +558,5 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
     return open.length;
   }
 
-  return { enabled, private: keepPrivate, inbox, inboxPicture, picture, answer, unread, seen, relay, submit, submitWith, retry, one, mine, resume, work, onChange: (fn) => listeners.add(fn) };
+  return { enabled, private: keepPrivate, inbox, inboxPicture, picture, answer, unread, any, ticket, read, reply, relay, submit, submitWith, retry, one, mine, resume, work, onChange: (fn) => listeners.add(fn) };
 }

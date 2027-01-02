@@ -776,12 +776,12 @@ export function holdDialog(h, nowMs = Date.now()) {
 }
 export const holdParts = (h, nowMs = Date.now()) => ({ side: holdSwitch(h, nowMs), menu: holdMenuItem(h), strip: holdStrip(h, nowMs), dlg: holdDialog(h, nowMs) });
 
-// Help & feedback (public/help.js opens the panel): just above Account in the sidebar.
+// Help & feedback: just above Account in the sidebar, to what they sent and the answers (src/helpviews.js).
 const helpDot = (h) => (h?.unread ? '<i class="help-dot" aria-label="New answer"></i>' : '');
-const helpButton = (h) => `<button type="button" class="help-btn" data-help-open aria-label="Help and feedback" title="Tell the TechTeamUp team about a problem, an idea or a question">${I.help}<span class="help-label">Help &amp; feedback</span>${helpDot(h)}</button>`;
-// Where the people who run the server answer (HELP_PRIVATE), it is also a tab on the right edge of every page, at
-// every size: on a phone the only other way in is inside the Account menu. Never beside the Feedback tab, which has that place.
-const helpTab = (nav) => (nav.help?.private && !nav.feedback ? `<button type="button" class="help-tab" data-help-open aria-haspopup="dialog" aria-label="Help and feedback">${I.help}<span>Help &amp; feedback</span>${helpDot(nav.help)}</button>` : '');
+const helpButton = (h, on) => `<a class="help-btn${on ? ' on' : ''}" href="/feedback"${on ? ' aria-current="page"' : ''} aria-label="Help and feedback" title="What you've sent, and the answers">${I.help}<span class="help-label">Help &amp; feedback</span>${helpDot(h)}</a>`;
+// Sending something new is the slim Feedback tab on the right edge of every page, at every size (public/help.js opens
+// the panel). Someone whose feedback becomes a task here has feedback-tab.js's own, the same to look at, in that place.
+const helpTab = (nav) => (nav.help && !nav.feedback ? `<button type="button" class="help-tab" data-help-open aria-haspopup="dialog" aria-label="Send feedback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Feedback</span>${helpDot(nav.help)}</button>` : '');
 // At the top of every page and on the pages before signing in: the install's own logo when it has one
 // (branding.js), else TechTeamUp's.
 const barLogo = () => brandLogo() || '<img class="mark" src="/static/brand/ttu-icon.svg" alt="" width="30" height="30"><span class="word">TechTeamUp</span>';
@@ -798,7 +798,7 @@ const CHANGE_SERVER_MENU = '<button type="button" class="menu-link" data-change-
 // Which server this is, above the sign-in form (the app has no address bar to show it).
 const CHANGE_SERVER_LOGIN = '<p class="login-at" data-change-server hidden><span data-server-host></span><button type="button" class="link-btn" aria-label="Change server">Change</button></p>';
 const accountMenu = (signedIn, errors = false, hold = null, role = 'admin', help = false, on = false, runs = false) => {
-  const items = `${help ? `<button type="button" class="menu-link menu-help" data-help-open>${I.help}Help &amp; feedback${helpDot(help)}</button>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' || runs ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}${role === 'member' ? '<a href="/connections" class="menu-link">Connections</a>' : ''}${viewer()?.knows ? '<a href="/knows" class="menu-link">What the company knows</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
+  const items = `${help ? `<a href="/feedback" class="menu-link menu-help">${I.help}Help &amp; feedback${helpDot(help)}</a>` : ''}${signedIn ? `<a href="/settings" class="menu-link">My settings</a>${role !== 'member' || runs ? '<a href="/admin" class="menu-link">Admin settings</a>' : ''}${role === 'member' ? '<a href="/connections" class="menu-link">Connections</a>' : ''}${viewer()?.knows ? '<a href="/knows" class="menu-link">What the company knows</a>' : ''}` : ''}${signedIn ? '<a href="/archive" class="menu-link">Archived and deleted</a>' : ''}${errors ? '<a href="/errors" class="menu-link">Errors</a>' : ''}${hold ? holdMenuItem(hold) : ''}${signedIn && inApp() ? CHANGE_SERVER_MENU : ''}${signedIn ? '<form method="post" action="/logout" class="menu-sep"><button>Log out</button></form>' : ''}`;
   if (!items) return '';
   const label = signedIn ? 'Account' : 'Menu';
   return `<details class="account-menu${on ? ' on' : ''}"><summary aria-label="${label}">${I.user}<span class="account-label">${label}</span>${helpDot(help)}</summary><div class="menu" popover="manual" role="group" aria-label="${label}">${items}</div></details>`;
@@ -892,11 +892,11 @@ ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
       ${nav.role === 'member' ? '' : allWorkCall(nav, 'nav-item nav-call', `<span class="nav-label">Call ${esc((nav.calls || [])[0]?.name || names.assistant)}</span>`)}
     </nav>
     ${sideTags(nav, filter, place || active, project)}
-    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.help ? helpButton(nav.help) : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role, false, ['settings', 'admin', 'errors', 'archive'].includes(active), nav.runsSettings)}</div>
+    <div class="side-foot">${nav.signedIn ? holdSwitch(nav.hold) : ''}${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${nav.help || nav.feedback ? helpButton(nav.help, active === 'feedback') : ''}${accountMenu(nav.signedIn, nav.errors, null, nav.role, false, ['settings', 'admin', 'errors', 'archive'].includes(active), nav.runsSettings)}</div>
   </aside>
   <div class="col-resize" data-resize="side" role="separator" aria-orientation="vertical" aria-label="Sidebar width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>
   ${wide ? '' : `<div class="col-resize" data-resize="${own ? 'place' : 'list'}" role="separator" aria-orientation="vertical" aria-label="${own ? 'Page' : 'Task list'} width (drag; double-click to reset)" tabindex="0" title="Drag to resize. Double-click to reset."></div>`}
-  <header class="top"><a class="logo" href="/" aria-label="TechTeamUp, to your tasks">${barLogo()}</a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${mainAreas(nav, q).length < 2 ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help, false, nav.runsSettings)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
+  <header class="top"><a class="logo" href="/" aria-label="TechTeamUp, to your tasks">${barLogo()}</a><nav class="top-actions">${nav.signedIn && nav.role !== 'member' ? usageBadge(nav.usage) : ''}${mainAreas(nav, q).length < 2 ? '' : areaMenu(active, nav, q)}${accountMenu(nav.signedIn, nav.errors, nav.signedIn ? nav.hold : null, nav.role, nav.help || nav.feedback, false, nav.runsSettings)}${allWorkCall(nav, 'icon-btn')}<a href="/search${q}" class="icon-btn" data-search aria-label="Search">${I.search}</a></nav></header>
   ${nav.signedIn ? holdStrip(nav.hold) : ''}
   ${chipsHtml}
   ${body}
@@ -905,8 +905,8 @@ ${nav.signedIn ? holdDialog(nav.hold) : ''}
 ${callsOn() ? '' : callOffDialog(nav.role)}${callPickDialog(nav)}
 <p class="conn" hidden>Reconnecting…</p>
 <script type="module" src="${asset('app.js')}"></script>${viewer()?.knows ? `<script type="module" src="${asset('knows.js')}"></script>` : ''}${viewer()?.teams || page === 'wide' ? `<script type="module" src="${asset('teams.js')}"></script>` : ''}
-${helpTab(nav)}${nav.help ? `<script type="module" src="${asset('help.js')}" data-voice="${nav.help.voice ? 1 : 0}"${nav.help.private ? ' data-private="1"' : ''}></script>` : ''}
-${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="${names.several ? "It goes straight in as a task, with the page you're on." : `It goes straight to ${esc(names.assistant)} as a task, with the page you're on.`}" data-accent="var(--tab-accent, var(--primary, #06748a))"></script>` : ''}
+${helpTab(nav)}${nav.help ? `<script type="module" src="${asset('help.js')}" data-voice="${nav.help.voice ? 1 : 0}"${nav.help.private ? ' data-private="1"' : ''}${nav.help.past ? ' data-past="1"' : ''}${nav.feedback ? ' data-beside="1"' : ''}></script>` : ''}
+${nav.feedback ? `<script type="module" src="${asset('feedback/feedback-tab.js')}" data-endpoint="/api/feedback" data-app="TechTeamUp" data-note="${names.several ? "It goes straight in as a task, with the page you're on." : `It goes straight to ${esc(names.assistant)} as a task, with the page you're on.`}" data-accent="var(--tab-accent, #06748a)" data-follow="/feedback"></script>` : ''}
 </body></html>`;
 }
 

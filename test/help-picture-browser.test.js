@@ -118,7 +118,7 @@ test('one that would be refused anyway is refused before its picture is opened',
   assert.equal((await help.submitWith(bad, { message: 'Mine alone', client_id: cid }, me)).id, first.id, 'a retry is the same report');
   const theirs = await help.submitWith(pic, { message: 'Somebody else', client_id: cid }, other);
   assert.notEqual(theirs.id, first.id);
-  assert.equal(theirs.words, 'Somebody else', "never another person's report");
+  assert.equal(help.ticket(theirs.id, 1).words, 'Somebody else', "never another person's report");
   const many = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => help.submitWith(pic, { message: `Number ${i}` }, me)));
   assert.equal(many.filter((x) => x.status === 'fulfilled').length, 7, 'ten an hour are opened, at once or not');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM help_pictures').get().n, 9);
@@ -253,12 +253,12 @@ test('in the panel: added only when asked for, shown first, taken off again, sen
     db.prepare("UPDATE help_reports SET status = 'failed', title = NULL WHERE id = ?").run(old);
     await page.click('[data-pic-page]');
     await shown.waitFor({ timeout: 20_000 });
-    await page.click('.help-x');
-    await page.locator('.help-tab').click();
-    await page.click(`[data-help-retry="${old}"]`);
-    await page.getByText('Thanks, support has it.').waitFor();
-    await page.click('.help-x');
-    await page.locator('.help-tab').click();
+    const list = await cx.newPage();
+    await list.goto(`${base}/feedback`);
+    await pageReady(list);
+    await list.click(`[data-help-retry="${old}"]`);
+    await list.locator(`a[href="/feedback/${old}"]`).waitFor();
+    await list.close();
     assert.ok(await shown.isVisible());
     db.prepare('DELETE FROM help_reports WHERE id = ?').run(old);
     await page.click('[data-pic-remove]');
@@ -300,7 +300,8 @@ test('in the panel: added only when asked for, shown first, taken off again, sen
     await page.setInputFiles('.help-pic input[type=file]', { name: 'x.png', mimeType: 'image/png', buffer: Buffer.from('not a picture') });
     await page.getByText("That picture couldn't be added.").waitFor();
     assert.equal((await send('After a bad file')).picture, false);
-    assert.ok(await page.getByText('Picture you sent').count());
+    await page.goto(`${base}/feedback/${own.id}`);
+    await page.waitForFunction(() => document.querySelector('.fb-pic img')?.naturalWidth > 0);
     assert.deepEqual(failed, []);
     await cx.close();
     db.prepare('UPDATE help_reports SET created_at = 1').run(); // ten an hour is the limit, and each width sends several

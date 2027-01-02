@@ -319,7 +319,7 @@ test('a lost answer or a failed report never leaves the note out of the next one
 
 test('a note that can\'t be typed up: the list offers the words without it, in those words', { timeout: 120_000 }, async (t) => {
   const { db, open, reports } = await rig(t);
-  const { page, error, line, words, send, talk, gone, shot } = await open(SIZES[1]);
+  const { page, error, line, words, send, talk, shot } = await open(SIZES[1]);
   await words('Typed part');
   await talk();
   await page.route('**/api/help', async (r) => {
@@ -330,10 +330,12 @@ test('a note that can\'t be typed up: the list offers the words without it, in t
   await send();
   await error.filter({ hasText: "The voice note couldn't be typed up" }).waitFor();
   assert.equal(await line.isVisible(), false, 'it would only fail again');
+  await shot('not-typed-up');
+  await page.goto(new URL('/feedback', page.url()).href);
+  await pageReady(page);
   const again = page.locator('[data-help-retry]');
   assert.equal(await again.textContent(), 'Send without the voice note');
-  await shot('not-typed-up');
   await again.click();
-  const r = await gone();
-  assert.deepEqual([r.words, reports().length], ['Typed part', 1]);
+  await page.locator('a[href^="/feedback/"]').waitFor();
+  assert.deepEqual(reports().map((r) => [r.words, r.status]), [['Typed part', 'sent']]);
 });

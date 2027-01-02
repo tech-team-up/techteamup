@@ -29,6 +29,7 @@ import { filed, forgotten, listConnections, setConnection, mayLearn, mayReview, 
 import { askTeam, askTeams, lockedPage, personTeams, seesBit, skillCheckPage, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
 import { createHelp, DEFAULT_RELAY, wantsPrivate } from './help.js';
+import { feedbackPage, ticketPage } from './helpviews.js';
 import { checkRuns, createWorkers } from './workers.js';
 import { sshProcShow, sshProcsReader, sshProgressReader, sshTurnsReader, sshUnitReader } from './procs.js';
 import { createNotifier, deviceName } from './notify.js';
@@ -903,7 +904,7 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
   };
   // How long ago this person signed in on this device, or 'all' when nobody else has an account (public/mine.js).
   const signedFor = () => !viewer()?.signedAt ? null : db.prepare('SELECT 1 FROM users WHERE id <> ? LIMIT 1').get(viewerId()) ? Math.max(0, Date.now() - viewer().signedAt) : 'all';
-  const nav = (req = null) => ({ me: viewerId(), signed: signedFor(), side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member() && !viewer()?.runsSettings, undo: !!heldYes && readPrefs(db, viewerId()).undo, help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0 } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), runsSettings: !!viewer()?.runsSettings, setup: member() || !auth ? null : setupNav(), staffOverview: hasStaffOverview(db, viewer()), first: firstOf() });
+  const nav = (req = null) => ({ me: viewerId(), signed: signedFor(), side: sideOf(req), hold: member() ? null : holdNav(), callRef: member() ? null : callRefNow(), calls: callsNow(), urgent: v.urgentHtml(openUrgent(db, Date.now(), viewerId()), Date.now(), { dock: true }), tags: tagsFor(), counts: needsCounts(db), projectReview: member() ? 0 : projectReviewCount(db), signedIn: !!auth, errors: !!errors && !member(), feedback: !!feedback?.enabled && !member() && !viewer()?.runsSettings, undo: !!heldYes && readPrefs(db, viewerId()).undo, help: help?.enabled ? { voice: !!voiceTyped(), private: !!help.private, unread: help.unread?.(viewerId()) || 0, past: !!help.any?.(viewerId()) } : null, usage: member() ? null : usage?.peek() || null, role: viewer()?.role || (auth ? 'admin' : null), runsSettings: !!viewer()?.runsSettings, setup: member() || !auth ? null : setupNav(), staffOverview: hasStaffOverview(db, viewer()), first: firstOf() });
   // Where a server error happened: the page or call, and the task it was about.
   const reqRef = (req) => decodeURIComponent((req.path.match(/^\/t\/([^/]+)/) || [])[1] || '') || null;
   const serverError = (req, e, kind = 'route', extra = {}) =>
@@ -964,7 +965,7 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
     ['POST', /^\/first-steps\/hide$/], ['GET', /^\/push\/(key|open)$/], ['POST', /^\/push\/(subscribe|unsubscribe|shown)$/],
     ['POST', /^\/api\/errors$/], ['POST', /^\/logout$/],
     // Help & feedback: anyone signed in can tell the TechTeamUp team (src/help.js).
-    ['GET', /^\/api\/help(\/\d+(\/picture)?)?$/], ['POST', /^\/api\/help(\/\d+\/retry|\/seen)?$/],
+    ['GET', /^\/api\/help\/\d+(\/picture)?$/], ['POST', /^\/api\/help(\/\d+\/(retry|reply))?$/], ['GET', /^\/feedback(\/\d+)?$/],
     // My settings: every person's own.
     ['GET', /^\/settings$/], ['POST', /^\/settings(\/test-alert)?$/], ['GET', /^\/settings\/delete-account$/], ['POST', /^\/settings\/delete-account$/],
     // Their own WhatsApp (whatsapp.js).
@@ -3807,7 +3808,21 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
     res.status(e.status || 500).json({ error: e.status ? e.message : 'Something went wrong. Try again.' });
   };
   const helpOn = (res) => (help?.enabled ? true : (res.status(404).json({ error: 'not found' }), false));
-  app.get('/api/help', (req, res) => helpOn(res) && res.set('Cache-Control', 'no-store').json({ reports: help.mine(req.user?.id ?? null) }));
+  // What they sent and the answers (src/helpviews.js). Kept by no browser: it is theirs alone.
+  const tabHere = () => !!feedback?.enabled && !member() && !viewer()?.runsSettings;
+  app.get('/feedback', (req, res, next) => {
+    if (!help?.enabled && !tabHere()) return next();
+    const tasks = tabHere() ? feedback.sent(req.user?.id ?? null).filter((t) => canSee(db, req.user, getTask(db, t.ref))) : [];
+    page(res.set('Cache-Control', 'no-store'), { title: 'Your feedback', page: 'wide', active: 'feedback', wide: feedbackPage({ reports: help?.enabled ? help.mine(req.user?.id ?? null) : [], tasks, tab: tabHere(), help: !!help?.enabled }) });
+  });
+  app.get('/feedback/:id', (req, res, next) => {
+    const id = Number(req.params.id);
+    const who = req.user?.id ?? null;
+    const t = help?.enabled && Number.isSafeInteger(id) ? help.ticket(id, who) : null;
+    if (!t) return help?.enabled ? missing(res, "That feedback isn't here.") : next();
+    help.read(id, who); // before the page is drawn, so its dot is gone
+    page(res.set('Cache-Control', 'no-store'), { title: 'Your feedback', page: 'wide', active: 'feedback', wide: ticketPage(t) });
+  });
   app.get('/api/help/:id', (req, res) => {
     if (!helpOn(res)) return;
     const r = help.one(Number(req.params.id), req.user?.id ?? null);
@@ -3830,7 +3845,14 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
       helpErr(req, res, e);
     }
   });
-  app.post('/api/help/seen', (req, res) => helpOn(res) && res.json({ seen: help.seen(req.user?.id ?? null) }));
+  app.post('/api/help/:id/reply', express.json({ limit: '64kb' }), (req, res) => {
+    if (!helpOn(res)) return;
+    try {
+      res.status(201).json(help.reply(Number(req.params.id), req.user?.id ?? null, req.body || {}));
+    } catch (e) {
+      helpErr(req, res, e);
+    }
+  });
   app.post('/api/help/:id/retry', (req, res) => {
     if (!helpOn(res)) return;
     try {
@@ -3843,7 +3865,7 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
   app.post('/api/feedback', express.json({ limit: '5mb' }), async (req, res) => {
     if (!feedback?.enabled) return res.status(404).json({ error: 'not found' });
     try {
-      res.status(201).json(await feedback.submit(req.body || {}, { userAgent: req.get('user-agent') || '' }));
+      res.status(201).json(await feedback.submit(req.body || {}, { userAgent: req.get('user-agent') || '', userId: req.user?.id ?? null }));
     } catch (e) {
       if (!e.status) log.error(`feedback: ${e.stack || e.message}`);
       res.status(e.status || 500).json({ error: e.status ? e.message : "Couldn't send it. Try again." });
