@@ -117,7 +117,9 @@ test('a cron job Hermes no longer lists is marked removed and its worker finishe
   const { db, adapter, tasks } = setup();
   t.after(() => tasks.stop());
   adapter.jobs = async () => [{ id: '000000000002', name: 'Journalist requests', enabled: true }];
-  await createCronSync({ db, adapter, log: quiet }).syncJobs();
+  let at = Date.now();
+  const sync = createCronSync({ db, adapter, log: quiet, now: () => at });
+  for (let i = 0; i < 4; i++) { await sync.syncJobs(); at += 3600_000; } // missing for hours, not for one read
   const gone = db.prepare("SELECT enabled, last_status FROM task_types WHERE cron_job_id = '000000000001'").get();
   assert.deepEqual(gone, { enabled: 0, last_status: 'removed' });
   const workers = createWorkers({ db, adapter, log: quiet, claudeDir: '/nonexistent', codexDir: '/nonexistent' });

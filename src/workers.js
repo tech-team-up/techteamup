@@ -7,6 +7,7 @@ import { hideInStep } from './stepsecrets.js';
 import { names } from './names.js';
 import { getTask, getMeta, setMeta } from './db.js';
 import { isUnreachable } from './agents/shared.js';
+import { ukWhen } from './pause.js';
 import { isHostDown, isStopped } from './bridge.js';
 import { UNIT_ID } from './procs.js';
 import { PROCESS_BY_HAND } from './toolneeds.js';
@@ -118,6 +119,27 @@ export const CUT_OFF = 'Cut off';
 // never will unless rescheduled. Its worker ends with this note, shown on its card and to the assistant.
 export const MISSED = 'Missed:';
 export const isMissed = (w) => w?.kind === 'cron_job' && w.status === 'finished' && String(w.note || '').startsWith(MISSED);
+// A scheduled check whose job was taken off the schedule, or paused, with a run still to come. It ended, but
+// it did not finish: the card and the assistant are told so, in this note.
+const REMOVED = 'Removed:';
+const PAUSED = 'Paused:';
+const noteIs = (w, start) => w?.kind === 'cron_job' && w.status === 'finished' && String(w.note || '').startsWith(start);
+export const isRemoved = (w) => noteIs(w, REMOVED);
+export const isPausedCheck = (w) => noteIs(w, PAUSED);
+const APP_NOTE = new RegExp(`^(?:${MISSED}|${REMOVED}|${PAUSED})`);
+export const unrunWords = (w) => (isRemoved(w) ? (/never ran/.test(w.note) ? 'was removed without running' : 'was removed from the schedule') : isPausedCheck(w) ? 'was paused' : null);
+// The note for a job that has ended, or null when it ended by doing its work.
+function unrunNote(db, jobId) {
+  const job = db.prepare('SELECT schedule, job_repeat_times, enabled, last_status, last_run_at, job_state, job_unrun_at FROM task_types WHERE cron_job_id = ?').get(jobId);
+  if (!job) return null;
+  if (job.last_status !== 'removed') return job.enabled === 0 && job.job_state === 'paused' ? `${PAUSED} the job is switched off, so it doesn't run until it is resumed` : null;
+  const due = Date.parse(job.job_unrun_at || '');
+  if (!due) return null;
+  const ran = !!job.last_run_at || !!db.prepare('SELECT 1 FROM cron_runs WHERE cron_job_id = ? LIMIT 1').get(jobId);
+  if (!ran) return `${REMOVED} taken off the schedule before its run on ${ukWhen(due)}, so it never ran`;
+  // A job given a number of runs leaves the list by itself after the last of them, its next time already worked out.
+  return job.job_repeat_times && !/^once/i.test(job.schedule || '') ? null : `${REMOVED} taken off the schedule before its run on ${ukWhen(due)}`;
+}
 // Hermes refuses to resume a one-shot job whose time has passed: "Cannot resume: one-shot time
 // <ISO> is in the past (grace window: 120s) and will never fire." That is an expected state after a
 // pause, not a fault. Returns { due } (ms, or null when the time can't be read), else null.
@@ -221,7 +243,7 @@ export function progressParts(w, now = Date.now()) {
 // state and the evidence behind it, so a review reads live state rather than a summary.
 export function workerLine(ref, w, now = Date.now()) {
   const head = `${ref}/${w.n} "${w.title}" (${whoLabel(w.kind)})`;
-  if (w.kind === 'cron_job') return `${head}: ${isMissed(w) ? w.note : w.status}`;
+  if (w.kind === 'cron_job') return `${head}: ${isMissed(w) || unrunWords(w) ? w.note : w.status}`;
   if (w.status !== 'running') return `${head}: ${isCutOff(w) ? 'cut off' : w.status}${w.ended_at ? ` at ${ukHm(w.ended_at)} ${appClock.label}` : ''}${w.note ? ` (${String(w.note).replace(/\s+/g, ' ').slice(0, 200)})` : ''}`;
   const bits = progressParts(w, now).map((p) => p.text);
   if (w.doing) bits.push(`Hermes says: ${w.doing}`);
@@ -1072,7 +1094,8 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
       const s = pinned || unknownYet ? w.status : state === 'running' || state === 'scheduled' ? state : 'finished';
       if (s !== w.status) {
         // A missed one-shot that was rescheduled is watching again: the missed note no longer applies.
-        const note = s !== 'finished' && String(w.note || '').startsWith(MISSED) ? null : w.note;
+        // The same for a removed or paused one that is back.
+        const note = s === 'finished' ? unrunNote(db, w.source_id) || w.note : APP_NOTE.test(w.note || '') ? null : w.note;
         db.prepare('UPDATE workers SET status = ?, ended_at = ?, note = ? WHERE id = ?').run(s, s === 'finished' ? Date.now() : null, note ?? null, w.id);
         changed = true;
       }
@@ -1211,8 +1234,10 @@ export function createWorkers({ db, adapter, cronWaiting = () => false, procs = 
       const ran = [];
       for (const w of ws.filter((x) => x.kind === 'cron_job' && x.status === 'scheduled' && !x.first_run_at)) {
         const r = db.prepare('SELECT MAX(ended_at) AS e FROM cron_runs WHERE cron_job_id = ? AND started_at >= ? AND ended_at IS NOT NULL').get(w.source_id, (w.created_at || w.started_at) / 1000);
-        const next = Date.parse(db.prepare('SELECT next_run_at FROM task_types WHERE cron_job_id = ?').get(w.source_id)?.next_run_at || '') || 0;
-        if (r?.e && next > r.e * 1000) ran.push({ ...w, ran_at: Math.round(r.e * 1000) });
+        const job = db.prepare('SELECT next_run_at, job_missing_since FROM task_types WHERE cron_job_id = ?').get(w.source_id);
+        const next = Date.parse(job?.next_run_at || '') || 0;
+        // Off the list, not yet known to be removed (jobgone.js): its ending, if it is one, wakes the task.
+        if (r?.e && next > r.e * 1000 && !job.job_missing_since) ran.push({ ...w, ran_at: Math.round(r.e * 1000) });
       }
       if (ran.length) {
         for (const w of ran) db.prepare('UPDATE workers SET first_run_at = ? WHERE id = ?').run(w.ran_at, w.id);
