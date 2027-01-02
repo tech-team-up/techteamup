@@ -955,7 +955,7 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
     ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial|calls\/[^/]+|\d+\/calls\/[^/]+))?$/],
     ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status|private|open|repeat\/\d+\/\w+)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
     ['PUT', /^\/t\/[^/]+\/upload$/], ['DELETE', /^\/uploads\/[^/]+$/],
-    ['GET', /^\/files\/(meta|[^/]+(\/(thumb|pages|page\/\d+))?)$/],
+    ['GET', /^\/files\/(meta|[^/]+(\/(thumb|pages|page\/\d+|still\/\d+))?)$/],
     ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
@@ -1379,7 +1379,7 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
   // and the usage left (the sidebar figure). Cheap, never waits on the usage host: a background
   // tab asks every 30 seconds.
   app.get('/api/tab', (req, res) => {
-    res.set('Cache-Control', 'no-store').json({ needs: needsCounts(db).total, left: v.usageLeft(usage?.peek() || null) });
+    res.set('Cache-Control', 'no-store').json({ me: req.user?.id ?? null, needs: needsCounts(db).total, left: v.usageLeft(usage?.peek() || null) });
   });
   // up: seconds since this process started, so a page can tell a release restart from a fault.
   // While shutting down the old process still answers on connections the proxy kept open, with
@@ -3397,6 +3397,14 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
     const p = f && (await files.pdfPage(f, Number(req.params.n)).catch(() => null));
     if (!p) return res.status(404).end();
     res.setHeader('Cache-Control', 'private, max-age=604800');
+    sendFrom(res.type('image/webp'), p);
+  });
+  // A still from a video, for whoever may open the video.
+  app.get('/files/:id/still/:n', async (req, res) => {
+    const f = fileFor(req, req.params.id);
+    const p = f && (await files.still(f, Number(req.params.n)).catch(() => null));
+    if (!p) return res.status(404).end();
+    res.setHeader('Cache-Control', 'private, no-cache'); // asked about again every time, so it shuts when the video does
     sendFrom(res.type('image/webp'), p);
   });
   app.get('/files/:id', async (req, res) => {
