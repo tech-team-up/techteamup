@@ -202,36 +202,24 @@
   }
 
   // Live updates: a stream that drops is normal (a restart, the phone sleeping) as long as it comes
-  // back; one still down after 20s on a visible page, while online, is an error.
+  // back. Once the page has to say Reconnecting (live.js, after 15 s on a visible page, while online)
+  // it is an error. live.js says so, as it opens a new stream for each try and no one stream is down that long.
+  document.addEventListener('live-lost', function (e) {
+    var path = String(e.detail.url).replace(location.origin, '');
+    if (!leaving) report('sse', 'Live updates lost for 15s: ' + path.replace(/\?.*$/, '').replace(/^\/t\/[^/]+/, '/t/:ref'), null, { url: path.slice(0, 300) });
+  });
   var NativeES = window.EventSource;
   var streamsDown = 0; // live streams currently not connected: the server is away
   var backAt = 0; // when a stream last came back (the server may still be starting)
   if (NativeES) {
     var Wrapped = function (url, opts) {
       var es = new NativeES(url, opts);
-      var timer = null;
-      var since = 0;
-      var path = String(url).replace(location.origin, '');
       var isDown = false;
       var setDown = function (d) { if (d !== isDown) { isDown = d; streamsDown += d ? 1 : -1; } };
-      var clear = function () { clearTimeout(timer); timer = null; };
-      es.addEventListener('open', function () { if (isDown) backAt = Date.now(); clear(); setDown(false); since = 0; if (queued().length) send([]); });
-      es.addEventListener('error', function () {
-        setDown(true);
-        if (timer) return;
-        since = since || Date.now();
-        timer = setTimeout(function check() {
-          timer = null;
-          if (es.readyState === NativeES.OPEN) return;
-          if (leaving || document.visibilityState !== 'visible' || !navigator.onLine) {
-            since = 0;
-            return;
-          }
-          report('sse', 'Live updates lost for 20s: ' + path.replace(/\?.*$/, '').replace(/^\/t\/[^/]+/, '/t/:ref'), null, { url: path.slice(0, 300), state: es.readyState === NativeES.CLOSED ? 'closed' : 'reconnecting' });
-        }, 20000);
-      });
+      es.addEventListener('open', function () { if (isDown) backAt = Date.now(); setDown(false); if (queued().length) send([]); });
+      es.addEventListener('error', function () { setDown(true); });
       var close = es.close.bind(es);
-      es.close = function () { clear(); setDown(false); close(); };
+      es.close = function () { setDown(false); close(); };
       return es;
     };
     Wrapped.prototype = NativeES.prototype;
