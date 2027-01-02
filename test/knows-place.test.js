@@ -53,9 +53,9 @@ test('Private and a workspace somebody did choose are kept', async (t) => {
 });
 test('the box and the Share page ask only while it is off; Send later keeps Private and works the place out as it goes', async (t) => {
   const c = await company(t, { on: false }); const alex = { id: 1, role: 'admin' }; const sam = { id: c.sam, role: 'member' };
-  assert.match(askTeam(c.db, alex), /Who is this for\?/); assert.equal(askTeams(c.db, alex).length, T.startsIn(c.db, 1).length);
+  assert.match(askTeam(c.db, alex), /Which workspace\?/); assert.equal(askTeams(c.db, alex).length, T.startsIn(c.db, 1).length);
   c.put();
-  for (const me of [alex, sam]) { const h = askTeam(c.db, me); assert.doesNotMatch(h, /Who is this for|name="team"/); assert.match(h, /data-chosen/); assert.match(h, /name="private"/); assert.doesNotMatch(h, /checked/); assert.deepEqual(askTeams(c.db, me), []); }
+  for (const me of [alex, sam]) { const h = askTeam(c.db, me); assert.doesNotMatch(h, /Which workspace|name="team"/); assert.match(h, /data-chosen/); assert.match(h, /name="private"/); assert.doesNotMatch(h, /checked/); assert.deepEqual(askTeams(c.db, me), []); }
   const later = createLater({ db: c.db, tasks: c.tasks, ask: c.ask, log: quiet, attachments: async () => null, claim() {}, discard() {} }); t.after(() => later.stop?.());
   const server = createApp({ db: c.db, tasks: c.tasks, adapter: c.adapter, ask: c.ask, later, knows: c.knows, auth: createAuth({ db: c.db, log: quiet, secureCookies: false }), baseUrl: 'http://app.test', log: quiet }).listen(0); t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;

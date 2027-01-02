@@ -121,9 +121,9 @@ test('an owner sets up a team from the screen, and a mistake says why', async (t
   assert.equal(T.team(db, made.brand_id), null);
 });
 
-test('an ask says who it is for before anything is sent', async (t) => {
+test('an ask says which workspace it goes in before anything is sent', async (t) => {
   const { db, id, team } = await start(t);
-  assert.throws(() => T.askPlace(db, 1, {}), /Choose who this is for/);
+  assert.throws(() => T.askPlace(db, 1, {}), /Choose a workspace/);
   assert.deepEqual(T.askPlace(db, id.clerk, {}), { team: team.Finance, own: false }, 'in one team: that one');
   assert.throws(() => T.askPlace(db, id.clerk, { team: team.Sales }), /can't start work/);
   assert.throws(() => T.askPlace(db, id.settings, {}), /aren't in a workspace yet/);

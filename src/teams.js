@@ -363,7 +363,7 @@ export function runStarts(db, uid, at, teamId, own) {
   const here = new Set(readers(db, uid, at));
   return placeReaders(db, uid, { team: teamId, own }).every((u) => here.has(u) || isOwner(db, u));
 }
-// Whether an ask has to say who it is for: once someone who isn't a company owner has a login, or a team
+// Whether an ask has to say which workspace it goes in: once someone who isn't a company owner has a login, or a team
 // has its own agent. Until then the agent files it where it belongs, as with teams off.
 export const asksWho = (db) => teamsOn(db) && (!allOwners(db) || !!db.prepare('SELECT 1 FROM teams WHERE own_agent = 1 LIMIT 1').get());
 // Where an ask goes: the team its person chose (theirs to start work in), and whether it is private.
@@ -371,7 +371,7 @@ export function askPlace(db, uid, { team: id, own } = {}) {
   const mine = startsIn(db, uid);
   if (!mine.length) throw bad("You aren't in a workspace yet. A company owner adds you in Admin settings, Workspaces.", 403);
   const t = id == null || id === '' ? (mine.length === 1 ? mine[0] : null) : mine.find((x) => x.brand_id === Number(id));
-  if (!t) throw bad(id == null || id === '' ? 'Choose who this is for.' : 'You can\'t start work in that workspace.', id == null || id === '' ? 400 : 403);
+  if (!t) throw bad(id == null || id === '' ? 'Choose a workspace.' : 'You can\'t start work in that workspace.', id == null || id === '' ? 400 : 403);
   return { team: t.brand_id, own: own == null ? t.new_tasks === 'private' : !!own };
 }
 

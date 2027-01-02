@@ -81,7 +81,7 @@ document.addEventListener('click', (e) => {
   sel.focus();
 });
 
-// Nothing is sent before it is known who it is for.
+// Nothing is sent before a workspace is chosen.
 const waits = () => {
   const d = $('form.ask .tm-to');
   return d && !('chosen' in d.dataset) ? d : null;
