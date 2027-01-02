@@ -287,7 +287,6 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
         return got ? { ok: true, text: JSON.stringify({ page: got, note: `${ONLY} Nothing can be pressed or typed on this page here, because part of it isn’t for everyone reading this work. Opening the exact page for the record they need may avoid that. If it doesn’t, say that step is one for an owner.` }) } : whole;
       }
       let alone = '';
-      const people = (ids) => ids.map((u) => db.prepare('SELECT name FROM users WHERE id = ?').get(u)?.name || 'somebody').join(', ');
       let r = await layouts.trim({ tool, text, uids, args });
       // Work only its lead has written on follows what it turns out to hold: people who may not have that stop seeing
       // it, and its lead gets a whole answer. Once somebody else has joined in, it is the answer that is cut.
@@ -297,8 +296,8 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
           K.setAbout(db, w.at, [...K.aboutOf(db, w.at), ...may]);
           const left = K.readersOfTask(db, w.at);
           r = await layouts.trim({ tool, text, uids: left, args });
-          // Said to the agent, or it goes on telling its person that colleagues read this.
-          if (left.length < uids.length) alone = `This task is closed to ${people(uids.filter((u) => !left.includes(u)))} from now on, because of what this look-up holds. Only ${people(left)} can open it, so never say anybody else reads it.`;
+          // Said to the agent, or it goes on telling its person that colleagues read this. No names and no reason: who went, and why, is theirs to know.
+          if (left.length < uids.length) alone = left.every((u) => u === w.uid || isOwner(db, u)) ? 'Right now only the person you are working for and the company’s owners can open this task.' : 'Who can open this task has changed. Don’t say who reads it.';
         }
       }
       if (r.learned) r.learned.then((y) => y && news());
