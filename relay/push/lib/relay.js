@@ -4,15 +4,23 @@
 // and forwards. Runs as a Cloudflare Pages function (relay/push/README.md).
 //
 //   POST /v1/register   {app, platform: android|ios, token} -> 200 {pushKey}
-//   POST /v1/send       {pushKey, title, body, url, tag, badge?, data?, actions? + action_token?} -> 202 {ok} | 410 {error: gone, reason}
+//   POST /v1/send       {pushKey, title, body, url, tag, kind?, badge?, data?, actions? + action_token?} -> 202 {ok} | 410 {error: gone, reason}
 //                       (forget the device) | 429 | 400 | 502/503 (try again later)
 //   POST /v1/unregister {pushKey} -> 200 {ok}
+//   POST /v1/bind       {app, platform, token, claim, srv, label?, several?} -> 200 {pushKey}   (the app itself, never a server)
+//   POST /v1/settle     {pushKey, claim} -> 200 {ok}   (the app: a server has its new key, so keys made from the phone's token end)
+//   POST /v1/revoke     {pushKey} -> 200 {ok}   (the app: a server was removed, or has a newer key)
 //   GET  /healthz       -> 200 {ok, fcm, apns}
 //
-// Nothing is stored. A pushKey is the device token sealed with AES-GCM under a key only the relay
+// An app that can hold several servers binds each one itself, and gives the server the sealed key (v2) where an older app
+// gave it the phone's token. The key names the server, so the relay says which server an alert is from and a server can't say
+// it is another one, and a server never holds the token. /v1/register answers a v2 key with itself, so servers need no change.
+//
+// No message, token or name is stored. A pushKey is the device token sealed with AES-GCM under a key only the relay
 // holds, so only the relay can open it, nobody can make one for a token that did not register through
-// the relay, and the token itself is never handed back. The only state is a set of hourly counters
-// for the rate limits, keyed by a keyed hash (never the token or the message).
+// the relay, and the token itself is never handed back. The state is a set of hourly counters
+// for the rate limits, and in Workers KV (binding KEYS) which phones bind their own servers and which v2 keys are
+// switched off, all under keyed hashes (never the token or the message).
 //
 // Secrets (Pages > Settings > Variables, encrypted): RELAY_SECRET (any long random string),
 // FCM_SERVICE_ACCOUNT (service account JSON allowed to send FCM), APNS_KEY (the .p8 key), APNS_KEY_ID,
@@ -60,6 +68,37 @@ async function keys(secret) {
   return k;
 }
 
+// ---- v2 keys: one server on one phone ------------------------------------------------------------
+const OFF_SECONDS = 400 * 86400;
+// A key ends before the record that switched it off does, so a server that was removed never gets it back. The app makes
+// each one afresh every 30 days it is used.
+const KEY_DAYS = 390;
+const DAY = 86400_000;
+const SRV_RE = /^[a-f0-9]{16}$/;
+/** Seals {platform, app, token, srv, label, several} with the day. Never the same key twice: one that was switched off can't come back. */
+export async function makeBoundKey(secret, b, now = Date.now()) {
+  const k = await keys(secret);
+  const plain = enc.encode(JSON.stringify([b.platform, b.app, b.token, b.srv, b.label || '', b.several ? 1 : 0, Math.floor(now / DAY), b64url(crypto.getRandomValues(new Uint8Array(9)))]));
+  const iv = new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, concat(enc.encode('v2\n'), plain))).slice(0, 12);
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode('ttu-push v2') }, k.seal, plain));
+  return `v2.${b64url(concat(iv, sealed))}`;
+}
+async function openBoundKey(secret, pushKey) {
+  const k = await keys(secret);
+  let raw;
+  let plain;
+  try {
+    raw = unb64url(pushKey.slice(3));
+    plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: enc.encode('ttu-push v2') }, k.seal, raw.slice(12)));
+  } catch { return null; }
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, concat(enc.encode('v2\n'), plain)));
+  if (b64url(mac.slice(0, 12)) !== b64url(raw.slice(0, 12))) return null;
+  const [platform, app, token, srv, label, several, day] = JSON.parse(dec.decode(plain));
+  // device: this server on this phone, so one server's alerts can't use up another's hourly limit
+  return { app, platform, token, srv, label, several: !!several, day, device: b64url(mac.slice(12, 28)) };
+}
+const concat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
+
 const PLATFORMS = { android: 'a', ios: 'i' };
 const PLATFORM_OF = { a: 'android', i: 'ios' };
 
@@ -78,9 +117,11 @@ export async function makePushKey(secret, app, platform, token) {
   return `v1.${b64url(out)}`;
 }
 
-/** Opens a pushKey: {app, platform, token, device} or null when it was not made by this relay. */
+/** Opens a pushKey: {app, platform, token, device} (v2 also srv, label, several) or null when it was not made by this relay. */
 export async function openPushKey(secret, pushKey) {
-  if (typeof pushKey !== 'string' || !pushKey.startsWith('v1.') || pushKey.length > 6000) return null;
+  if (typeof pushKey !== 'string' || pushKey.length > 6000) return null;
+  if (pushKey.startsWith('v2.')) return openBoundKey(secret, pushKey);
+  if (!pushKey.startsWith('v1.')) return null;
   const k = await keys(secret);
   let raw;
   try { raw = unb64url(pushKey.slice(3)); } catch { return null; }
@@ -140,6 +181,7 @@ export function readMessage(b) {
         m.data[key] = val;
       }
     }
+    m.kind = str(b.kind, 40, 'kind');
     if (b.actions != null || b.action_token != null) Object.assign(m, readActions(b));
     return m;
   } catch (e) {
@@ -160,19 +202,31 @@ function readActions(b) {
   if (new Set(actions.map((a) => a.id)).size !== actions.length) throw new Error('action ids must differ');
   return { actions, action_token: b.action_token };
 }
-const RESERVED = new Set(['url', 'title', 'body', 'tag', 'badge', 'aps', 'from', 'message_type', 'collapse_key', 'notification', 'shell', 'actions', 'action_url', 'action_token']);
+const RESERVED = new Set(['url', 'title', 'body', 'tag', 'badge', 'aps', 'from', 'message_type', 'collapse_key', 'notification', 'shell', 'srv', 'shell_server', 'actions', 'action_url', 'action_token']);
 
 // ---- what each platform receives -----------------------------------------------------------------
+/** What replaces what on the phone: two servers' alerts with the same tag are two alerts. */
+const collapse = (tag, from) => {
+  let t = tag && from ? `${from.srv}:${tag}` : tag;
+  while (t && enc.encode(t).length > 64) t = t.slice(0, -1);
+  return t;
+};
 /** FCM HTTP v1 message for an Android device (a notification the system draws; tap opens data.url). */
-export function fcmMessage(token, m) {
+export function fcmMessage(token, m, from = null) {
   const data = { ...m.data };
   if (m.url) data.url = m.url;
   if (m.tag) data.tag = m.tag;
   // With buttons, the app draws the notification itself: data only (a server asks for this only from an app that says it can).
-  if (m.actions) {
-    Object.assign(data, { shell: '1', title: m.title, body: m.body, actions: JSON.stringify(m.actions), action_token: m.action_token });
+  // An app that holds several servers draws every one: it puts its own name for the server on it, and drops one from a
+  // server it no longer has.
+  if (m.actions || from) {
+    Object.assign(data, { shell: '1', title: m.title, body: m.body });
+    if (m.actions) Object.assign(data, { actions: JSON.stringify(m.actions), action_token: m.action_token });
+    if (from) data.srv = from.srv;
     if (m.badge != null) data.badge = String(m.badge);
-    return { message: { token, data, android: { priority: 'HIGH', ttl: `${TTL_SECONDS}s`, ...(m.tag ? { collapse_key: m.tag } : {}) } } };
+    // Firebase keeps only four collapse keys for a phone that is off, so one server's alerts would push out another's. The
+    // app replaces an older alert of the same task itself.
+    return { message: { token, data, android: { priority: 'HIGH', ttl: `${TTL_SECONDS}s`, ...(m.tag && !from ? { collapse_key: m.tag } : {}) } } };
   }
   return {
     message: {
@@ -196,25 +250,56 @@ export function fcmMessage(token, m) {
   };
 }
 
+// Apple's terms for its push service have no data agreement and forbid confidential details about a person in a
+// notification. So the words on an iPhone are always these, never a server's: a server only says which (`kind`), and
+// one that says nothing, or has not been updated, gets `news`.
+export const IPHONE_WORDS = {
+  news: 'Something new for you',
+  needs_you: 'A task needs you',
+  review: 'A task is ready for your review',
+  done: 'A task is done',
+  task: 'News on a task',
+  several: 'Some tasks need you',
+  project: 'A project is ready for your review',
+  code: 'A code is needed now',
+  confirm: 'Something to confirm now',
+  test: 'Test alert',
+};
+// The address and the tag go to Apple as well, so only these shapes do: anything else can hold a name (a project's do).
+const TASK = '(?:[A-Z0-9]{1,4}|[A-Z0-9]{1,3}\\d{1,3})-\\d{1,9}'; // capitals, so "project-123" is not one
+const PAGE = new RegExp(`^/(t/${TASK}|projects|settings|\\?u=\\d{1,12})?$`);
+const TAG = new RegExp(`^(${TASK}|msg-${TASK}-[a-z0-9]{1,24}|urgent-\\d{1,12}|quiet-summary(-\\d{1,12})?)$`);
+const forIphone = (m) => ({
+  title: IPHONE_WORDS[Object.hasOwn(IPHONE_WORDS, m.kind) ? m.kind : 'news'],
+  body: m.kind === 'test' ? 'Your alerts from TechTeamUp reach this device.' : 'Open TechTeamUp to see it',
+  url: PAGE.test(m.url || '') ? m.url : '/',
+  tag: TAG.test(m.tag || '') ? m.tag : '',
+  badge: m.badge,
+});
+
 /** APNs request (headers + JSON body) for an iPhone. */
-export function apnsRequest(topic, m, now = Date.now()) {
+export function apnsRequest(topic, msg, now = Date.now(), from = null) {
+  const m = forIphone(msg);
+  const key = collapse(m.tag, from);
   const headers = {
     'apns-topic': topic,
     'apns-push-type': 'alert',
     'apns-priority': '10',
     'apns-expiration': String(Math.floor(now / 1000) + TTL_SECONDS),
-    ...(m.tag ? { 'apns-collapse-id': m.tag } : {}),
+    ...(key ? { 'apns-collapse-id': key } : {}),
   };
   const body = {
     aps: {
-      alert: { title: m.title, ...(m.body ? { body: m.body } : {}) },
+      // the phone's owner's own name for that server, from the app, so two servers' alerts can be told apart
+      alert: { title: m.title, ...(from?.label ? { subtitle: from.label } : {}), body: m.body },
       sound: 'default',
-      ...(m.tag ? { 'thread-id': m.tag } : {}),
-      ...(m.badge != null ? { badge: m.badge } : {}),
+      ...(key ? { 'thread-id': key } : {}),
+      // The icon has one number. With several servers each alert would set it to its own server's count, so it is left alone.
+      ...(m.badge != null && !from?.several ? { badge: m.badge } : {}),
     },
-    ...m.data,
     ...(m.url ? { url: m.url } : {}),
     ...(m.tag ? { tag: m.tag } : {}),
+    ...(from ? { srv: from.srv } : {}),
   };
   return { headers, body };
 }
@@ -282,13 +367,13 @@ export function resetCaches() { fcmToken = null; apnsJwt = null; memCounters.cle
 
 // ---- sending ------------------------------------------------------------------------------------
 // Each returns {status, gone, reason}: status is the upstream HTTP status (0 = no answer).
-export async function sendFcm(env, token, m, { fetch: doFetch, now }) {
+export async function sendFcm(env, token, m, { fetch: doFetch, now }, from = null) {
   const acc = fcmAccount(env);
   if (!acc) return { status: 0, gone: false, reason: 'Android sending is not set up on this relay' };
   const r = await doFetch(`https://fcm.googleapis.com/v1/projects/${acc.project_id}/messages:send`, {
     method: 'POST',
     headers: { authorization: `Bearer ${await fcmAccessToken(acc, doFetch, now)}`, 'content-type': 'application/json' },
-    body: JSON.stringify(fcmMessage(token, m)),
+    body: JSON.stringify(fcmMessage(token, m, from)),
   });
   if (r.ok) return { status: r.status, gone: false };
   const err = await r.json().catch(() => ({}));
@@ -297,9 +382,9 @@ export async function sendFcm(env, token, m, { fetch: doFetch, now }) {
   return { status: r.status, gone: r.status === 404 || code === 'UNREGISTERED', reason: code || `FCM ${r.status}` };
 }
 
-export async function sendApns(env, topic, token, m, { fetch: doFetch, now }) {
+export async function sendApns(env, topic, token, m, { fetch: doFetch, now }, from = null) {
   if (!apnsReady(env)) return { status: 0, gone: false, reason: 'iPhone sending is not set up on this relay' };
-  const { headers, body } = apnsRequest(topic, m, now);
+  const { headers, body } = apnsRequest(topic, m, now, from);
   const post = async (host) => {
     const r = await doFetch(`https://${host}/3/device/${token}`, {
       method: 'POST',
@@ -345,6 +430,18 @@ async function ipName(env, ip) {
 
 const tooMany = (what) => json(429, { error: `Too many ${what} in the last hour. Try again later.` }, { 'retry-after': '600' });
 
+// ---- which copy of the app a phone belongs to ----------------------------------------------------
+async function ownerOf(env, { app, platform, token }, secret) {
+  const k = await keys(env.RELAY_SECRET);
+  const phone = b64url((await deviceMac(k, app, platform, token)).slice(12, 28));
+  const claim = b64url(new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, enc.encode(`claim\n${secret}`))).slice(0, 16));
+  const [was, day] = String(await env.KEYS.get(`own:${phone}`) || '').split('.');
+  return { phone, claim, owner: was ? { claim: was, day: Number(day) || 0 } : null };
+}
+const keep = async (env, name, value) => {
+  try { await env.KEYS.put(name, value, { expirationTtl: OFF_SECONDS }); return true; } catch (e) { console.error(`[push-relay] store: ${e.message}`); return false; }
+};
+
 // ---- the handler --------------------------------------------------------------------------------
 /** deps: {fetch, cache (Cache API or null), now (ms)}. */
 export async function handle(request, env, deps = {}) {
@@ -356,7 +453,7 @@ export async function handle(request, env, deps = {}) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return json(405, { error: 'Use GET.' });
     return json(200, { ok: true, fcm: !!fcmAccount(env), apns: apnsReady(env), apps: apps(env) });
   }
-  const route = { '/v1/register': 'register', '/v1/send': 'send', '/v1/unregister': 'unregister' }[path];
+  const route = { '/v1/register': 'register', '/v1/send': 'send', '/v1/unregister': 'unregister', '/v1/bind': 'bind', '/v1/revoke': 'revoke', '/v1/settle': 'settle' }[path];
   if (!route) return json(404, { error: 'Not found. See https://github.com/tech-team-up/techteamup/tree/main/relay/push' });
   if (request.method !== 'POST') return json(405, { error: 'Use POST.' });
   if (!env.RELAY_SECRET) return json(503, { error: 'This relay is not set up yet.' });
@@ -375,21 +472,68 @@ export async function handle(request, env, deps = {}) {
   if (route === 'register') {
     if (!apps(env).includes(b.app)) return json(400, { error: `app must be one of: ${apps(env).join(', ')}` });
     if (!(b.platform in PLATFORMS)) return json(400, { error: 'platform must be android or ios' });
+    // An app that binds its own servers handed over the finished key instead of its token.
+    if (typeof b.token === 'string' && b.token.startsWith('v2.')) {
+      const made = await openPushKey(env.RELAY_SECRET, b.token);
+      if (!made || made.app !== b.app || made.platform !== b.platform) return json(400, { error: 'token was not issued by this relay.' });
+      return json(200, { pushKey: b.token });
+    }
     if (!validToken(b.platform, b.token)) return json(400, { error: `token is not a valid ${b.platform === 'ios' ? 'APNs' : 'FCM'} device token` });
     return json(200, { pushKey: await makePushKey(env.RELAY_SECRET, b.app, b.platform, b.token) });
+  }
+
+  if (route === 'bind') {
+    if (!env.KEYS) return json(503, { error: 'This relay has no store for bound keys yet (README, KEYS).' });
+    if (!apps(env).includes(b.app)) return json(400, { error: `app must be one of: ${apps(env).join(', ')}` });
+    if (!(b.platform in PLATFORMS) || !validToken(b.platform, b.token)) return json(400, { error: 'not a valid device token' });
+    if (typeof b.claim !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(b.claim)) return json(400, { error: 'claim must be 43 characters of A-Z a-z 0-9 - _' });
+    if (typeof b.srv !== 'string' || !SRV_RE.test(b.srv)) return json(400, { error: 'srv must be 16 hex characters' });
+    if (b.label != null && (typeof b.label !== 'string' || b.label.length > 60)) return json(400, { error: 'label is up to 60 characters' });
+    // The first app to bind this phone keeps it: servers of older apps were given the token, and must not bind with it.
+    const { phone, claim, owner } = await ownerOf(env, b, b.claim);
+    if (owner && owner.claim !== claim) return json(403, { error: 'This phone is bound by another copy of the app.' });
+    // Written once a month at most: the store takes one write a second for a name, and a phone binds all its servers at once.
+    const day = Math.floor(d.now / DAY);
+    if ((!owner || day - owner.day >= 30) && !(await keep(env, `own:${phone}`, `${claim}.${day}`))) return json(503, { error: 'Try again in a moment.' });
+    const label = [...(b.label || '')].filter((c) => c >= ' ' && c !== '\u007f').join('').trim();
+    return json(200, { pushKey: await makeBoundKey(env.RELAY_SECRET, { platform: b.platform, app: b.app, token: b.token, srv: b.srv, label, several: b.several === true }, d.now) });
   }
 
   const dev = await openPushKey(env.RELAY_SECRET, b.pushKey);
   if (!dev || !apps(env).includes(dev.app)) return json(400, { error: 'pushKey was not issued by this relay.' });
   if (route === 'unregister') return json(200, { ok: true });
+  if (route === 'revoke') {
+    if (!dev.srv) return json(400, { error: 'Only a v2 pushKey can be switched off.' });
+    if (!env.KEYS) return json(503, { error: 'This relay has no store for bound keys yet (README, KEYS).' });
+    return await keep(env, `off:${dev.device}`, '1') ? json(200, { ok: true }) : json(503, { error: 'Try again in a moment.' });
+  }
+  if (route === 'settle') {
+    if (!dev.srv || typeof b.claim !== 'string') return json(400, { error: 'settle needs a v2 pushKey and the claim it was made with.' });
+    if (!env.KEYS) return json(503, { error: 'This relay has no store for bound keys yet (README, KEYS).' });
+    const { phone, claim, owner } = await ownerOf(env, dev, b.claim);
+    if (owner?.claim !== claim) return json(403, { error: 'This phone is bound by another copy of the app.' });
+    return await keep(env, `old:${phone}`, '1') ? json(200, { ok: true }) : json(503, { error: 'Try again in a moment.' });
+  }
 
   const m = readMessage(b);
   if (typeof m === 'string') return json(400, { error: m });
   if (!(await count(d.cache, `key:${dev.device}`, LIMITS.perKeyHour, d.now))) return tooMany('notifications for this device');
 
+  // Switched off: this server was removed from the phone or has a newer key, or (v1) the phone makes its own keys and a
+  // server has one, so a key made from its token would bring every alert twice.
+  if (dev.srv && d.now / DAY - dev.day > KEY_DAYS) return json(410, { error: 'gone', reason: 'expired' });
+  // A store that can't be read, asked three times, never holds an alert back: that would stop every phone's alerts. What is
+  // let through is a removed server's, and only if that server was also out of reach when the phone signed out of it.
+  let off = null;
+  for (let n = 0; env.KEYS && n < 3; n++) {
+    try { off = await env.KEYS.get(dev.srv ? `off:${dev.device}` : `old:${dev.device}`); break; } catch (e) { console.error(`[push-relay] store: ${e.message}`); }
+  }
+  if (off) return json(410, { error: 'gone', reason: 'switched off' });
+
+  const from = dev.srv ? dev : null;
   let res;
   try {
-    res = dev.platform === 'android' ? await sendFcm(env, dev.token, m, d) : await sendApns(env, dev.app, dev.token, m, d);
+    res = dev.platform === 'android' ? await sendFcm(env, dev.token, m, d, from) : await sendApns(env, dev.app, dev.token, m, d, from);
   } catch (e) {
     // the error names the step that failed (sign-in, network), never the device or the message
     console.error(`[push-relay] ${dev.platform} send failed: ${e.message}`);
