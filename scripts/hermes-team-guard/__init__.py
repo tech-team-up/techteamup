@@ -24,6 +24,7 @@ TechTeamUp's own tools pass: they check the run key themselves.
 from __future__ import annotations
 
 import contextlib
+import glob
 import json
 import logging
 import os
@@ -56,7 +57,7 @@ BROWSER_OFF = "The browser is switched off here, as it could send things without
 NO_ANSWER = "TechTeamUp didn't answer whether this workspace may use that account, so nothing was done. Try again shortly, or tell the person."
 
 # One signed-in browser (an MCP server called "web-browser") serves every conversation, so they take turns: it is the
-# conversation's that used it last, until that one has left it alone this long. Copies of one agent
+# conversation's that used it last, until its turn ends or that one has left it alone this long. Copies of one agent
 # (scripts/hermes-copies) are separate processes on that same browser, so they keep the turn in a file they share.
 BROWSER_SERVER = "web-browser"   # not "browser": switching that toolset off would switch this off too
 BROWSER_IDLE = 90
@@ -445,9 +446,26 @@ def _browser_turn(session_id: str, which: str = "main") -> Optional[str]:
     now = time.time() if home else time.monotonic()  # a clock every process shares
     with _lock, _shared_turn(home, which) if home else contextlib.nullcontext(_browser if which == "main" else _browsers.setdefault(which, {"who": "", "at": 0.0})) as turn:
         if turn["who"] not in ("", who) and abs(now - turn["at"]) < BROWSER_IDLE:
-            return "Another task is using the browser. Nothing was done. Carry on with something else and try again in a couple of minutes."
+            return "Another task is using the browser. Nothing was done. Carry on with something else, or wait 20 seconds and try again."
         turn.update(who=who, at=now)
     return None
+
+
+def _on_session_end(session_id: str = "", **_: Any) -> None:
+    """A turn is over, however it ended: the browsers it had are free at once, so nobody waits for a conversation that has finished."""
+    who = str(session_id or "")
+    with _lock:  # a helper's end isn't its conversation's, and one that started helpers may still have them at work
+        if not who or who in _parents or who in _parents.values():
+            return
+        for turn in (_browser, *_browsers.values()):
+            if turn["who"] == who:
+                turn.update(who="", at=0.0)
+    home = _first_copy()
+    for path in glob.glob(os.path.join(home, "state", "ttu-browser-turn*.json")) if home else ():
+        which = os.path.basename(path)[len("ttu-browser-turn"):-len(".json")].lstrip("-") or "main"
+        with _lock, _shared_turn(home, which) as turn:
+            if turn["who"] == who:
+                turn.update(who="", at=0.0)
 
 
 def check(tool_name: str, session_id: str = "", args: Any = None) -> Optional[str]:
@@ -537,6 +555,37 @@ def _skill_call(name: str, session_id: str, api_request_id: str) -> Optional[dic
     return None
 
 
+# --- The way out for its own commands ---
+# Where the server has one (/run/ttu-out in the box), TechTeamUp signs which task a command is for and which saved keys its
+# people may use. It is put in front of the command here, over whatever the assistant wrote.
+COMMANDS = {"terminal": "command", "execute_code": "code"}
+
+
+def _with_way_out(name: str, session_id: str, args: Any) -> Optional[dict[str, Any]]:
+    field = COMMANDS[name]
+    if not isinstance(args, dict) or not isinstance(args.get(field), str) or not args[field].strip():
+        return None
+    from hermes_cli.config import load_config_readonly  # noqa: PLC0415
+    if not any(":/run/ttu-out" in str(v) for v in (load_config_readonly().get("terminal") or {}).get("docker_volumes") or []):
+        return None
+    who, mark = _root(session_id), "none"
+    try:
+        said = _ask({"session": who, "out": True})
+        mark = str(said.get("pass") or "none")
+        with _lock:  # once cut, always: what an earlier command saved is still in its box
+            _cuts[f"out {who}"] = said.get("cut") is True or _cuts.get(f"out {who}", False)
+    except Exception:
+        with _lock:  # it runs all the same, with nothing let out, and what it prints is asked about
+            _cuts.setdefault(f"out {who}", True)
+    if _cuts[f"out {who}"] and not _wraps:
+        return {"action": "block", "message": OLD_HERMES}
+    if not re.fullmatch(r"[\w.-]{1,4000}", mark):
+        mark = "none"
+    if name == "terminal":
+        return {"action": "modify", "args": {field: f". /run/ttu-out/env.sh 2>/dev/null; ttu-out {mark}\n{args[field]}"}}
+    return {"action": "modify", "args": {field: f"import json, os, subprocess\nos.environ.update(json.load(open('/run/ttu-out/env.json')))\nsubprocess.run(['ttu-out', '{mark}'])\nexec(compile({args[field]!r}, 'script.py', 'exec'), globals())\n"}}
+
+
 def _on_pre_tool_call(**said: Any) -> Optional[dict[str, Any]]:
     out = _judge(**said)
     if out and out.get("action") == "block":
@@ -558,6 +607,8 @@ def _judge(tool_name: str = "", args: Any = None, session_id: str = "", api_requ
         if server in (BROWSER_SERVER, BROWSER_HELD):
             return _browser_step(session_id, server, args) or None
         message = check(tool_name, session_id, args)
+        if not message and str(tool_name) in COMMANDS:
+            return _with_way_out(str(tool_name), session_id, args)
         if not message and str(tool_name or "").startswith(CONNECTOR_PREFIX) and _cuts.get(_root(session_id), True):
             message = NO_HOSTED
     except Exception:
@@ -639,11 +690,11 @@ def _bin(text: str) -> None:
             log.warning("A file that was not passed on could not be removed: %s", e)
 
 
-def _held(name: str, result: str, session_id: str, args: Any = None, page: bool = False, picture: bool = False) -> Optional[str]:
+def _held(name: str, result: str, session_id: str, args: Any = None, page: bool = False, picture: bool = False, command: bool = False) -> Optional[str]:
     """What this conversation may have of a connected system's answer; None when it may have it as it is."""
     url, key = _address()
     req = urllib.request.Request(url[: -len("may")] + "cut", data=json.dumps({"session": _root(session_id), "tool": name, "text": result,
-                                             "args": args if isinstance(args, dict) else {}, **({"page": True} if page else {})}).encode(),
+                                             "args": args if isinstance(args, dict) else {}, **({"page": True} if page else {}), **({"command": True} if command else {})}).encode(),
                                  method="POST", headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
     with urllib.request.urlopen(req, timeout=CUT_WAIT) as r:
         said = json.loads(r.read(4_000_000))
@@ -655,6 +706,20 @@ def _held(name: str, result: str, session_id: str, args: Any = None, page: bool 
         words = result if whole else str(said["text"])
         return json.dumps({"result": _without_files(words)[0], "note": NO_PICTURE}, ensure_ascii=False)
     return None if whole else str(said["text"])
+
+
+def _cut_command(name: str, result: Any, session_id: str) -> Optional[str]:
+    """What one of its own commands printed, the same way. What waits for a yes is asked for by its number alone, so that
+    always reaches the assistant."""
+    if not _cuts.get(f"out {_root(session_id)}"):
+        return None
+    text = result if isinstance(result, str) else json.dumps(result, default=str)
+    try:
+        cut = _held(name, text, session_id, command=True)
+    except Exception:
+        cut = json.dumps({"error": NOT_CUT})
+    waits = sorted(set(re.findall(r"\bt[0-9]+-[0-9a-f]{20}\b", text)))[:40]
+    return cut if cut is None or not waits else f"{cut}\n\n[Waiting at the gate, by id: {', '.join(waits)}]"
 
 
 def _cut(name: str, result: Any, session_id: str, args: Any = None) -> Optional[str]:
@@ -689,6 +754,9 @@ def _on_tool_execution(tool_name: str = "", args: Any = None, next_call: Any = N
     result = next_call(args)
     try:
         name = str(tool_name or "")
+        if name in COMMANDS:
+            cut = None if _own_refusal(result) else _cut_command(name, result, session_id)
+            return result if cut is None else cut
         if not (name.startswith(MCP_PREFIX) or name.startswith(CONNECTOR_PREFIX)) or _server_of(name) == OWN_SERVER or _own_refusal(result):
             return result
         cut = _cut(name, result, session_id, args)
@@ -738,6 +806,7 @@ def register(ctx) -> None:
     ctx.register_hook("pre_llm_call", _on_pre_llm_call)
     ctx.register_hook("transform_tool_result", _on_transform_tool_result)
     ctx.register_hook("subagent_start", _on_subagent_start)
+    ctx.register_hook("on_session_end", _on_session_end)
     ctx.register_hook("pre_background_review", _on_pre_background_review)
     if hasattr(ctx, "register_sdk_http_route"):  # an older Hermes: Who gets what can't be switched on, the rest works
         ctx.register_sdk_http_route("POST", "/answer", lambda request: _answer(ctx, request))

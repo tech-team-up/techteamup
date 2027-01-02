@@ -54,6 +54,7 @@ import { createWhatsApp, whatsappRoutes, startsTurn } from './whatsapp.js';
 import { createSecondStep } from './secondstep.js';
 import { amountOf, gatedRoutes } from './gatedroutes.js';
 import { browserGates, commandAgents } from './agentcommand.js';
+import { ACTIONS as OUT_ACTIONS, createOut, OUT, outGates } from './outgate.js';
 import { browserGone, companyPeople, personLeaves, setCompanyPeople, createPersonBrowsers, keyOfPerson, personOfHeld, personOfKey } from './personbrowsers.js';
 import { AI_KEYS, AI_PROVIDERS, createAiAccounts, keysFrom, memoryId, memoryWithout } from './aiaccounts.js';
 import { createAiReady } from './aiready.js';
@@ -362,7 +363,7 @@ const STARTED_AT = Date.now();
 // shutdown exits 0, and both systemd (Restart=always) and Docker (unless-stopped) start it again.
 export const supervised = (env = process.env) => !!(env.INVOCATION_ID || env.RESTARTS === '1' || fs.existsSync('/.dockerenv'));
 
-export function createApp({ diskCopy = null, operatorLogins = [], systems = null, whatsapp = null, browserGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => !!connections?.on('transcribe'), relay = null, knows = null }) {
+export function createApp({ diskCopy = null, operatorLogins = [], systems = null, whatsapp = null, browserGate = null, outGate = null, gateBox = null, gateShip = null, trustProxy = 'loopback', voice = null, voiceSends = null, db, tasks, adapter, labeller, ask, later = null, repeats = null, heldYes = null, workers = null, notifier = null, auth = null, files = null, linkNames = null, errors = null, usage = null, tokens = null, feedback = null, runSync = null, urgent = null, urgentToken = '', mcpToken, agentKeys = null, keyAsks = null, aiAccounts = null, aiAgents = null, aiReady = null, mailer = null, addons = [], uploadMaxBytes = 200 * 1024 * 1024, shareMaxBytes = SHARE_MAX_BYTES, version = 'dev', log = console, stalls = null, connections = null, setup = null, help = null, voiceTyped = () => !!connections?.on('transcribe'), relay = null, knows = null }) {
   // Connections: main() passes the app's own (sealed with its master key); tests get one
   // with a throwaway key.
   connections = connections || createConnections({ db, box: createSecretBox(crypto.randomBytes(32)), log });
@@ -551,6 +552,9 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     async list(scope, check, agent = 'main', sees = undefined) {
       const uid = scope?.userId ?? null;
       const said = cards ? await cards.list({ userId: uid, at: scope ? scope.taskId ?? scope.place ?? null : null, taskId: scope?.taskId ?? null, sees }) : { connections: [], cards_open: [] };
+      const me = agent === 'main' ? mainAgent(db) : listAgents(db).find((a) => a.key === agent);
+      const session = scope?.taskId ? getTaskById(db, scope.taskId)?.session_id : null;
+      for (const r of said.connections) { const more = r.status === 'connected' ? out.instead(me, session, r.system) : null; if (more) r.beyond_the_look_ups = more; }
       const on = scope?.taskId ? getTaskById(db, scope.taskId) : null;
       // With a browser each: the sites of the person this work is for, and the company's.
       const each = personBrowsers && agent === 'main';
@@ -567,7 +571,10 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       const works = await systems.run(has.on[it.system]?.[0], 'check', it.system).then((x) => ({ works: true, said: x.message }), (e) => ({ works: false, said: e.message }));
       return { ...said, check: { system: it.name, status: it.status, tested: true, ...works } };
     },
-    async request(task, { system = '', kind = 'connect', who, how = 'website', ...rest }, scope, agent = 'main') {
+    async request(task, { system = '', kind = 'connect', who, how: asked = '', ...rest }, scope, agent = 'main') {
+      const how = asked || 'website';
+      const other = kind === 'connect' && !asked && rest.whose !== 'person' ? out.instead(agent === 'main' ? mainAgent(db) : listAgents(db).find((a) => a.key === agent), task.session_id, system) : null;
+      if (other) return { system, status: 'nobody was asked', next: `${other} If that can’t give what the work needs, call this again with how website.` };
       const svc = Object.keys(SYSTEMS).find((x) => x === String(system).trim().toLowerCase() || SYSTEMS[x].name.toLowerCase() === String(system).trim().toLowerCase()) || (how === 'lookups' ? systemAt(system, hostOf(rest.url)) : null);
       // With a browser each, the account is that of whoever this task's turn is for. A turn for somebody else, on another
       // task, can't ask in their name.
@@ -681,7 +688,9 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     return ref;
   };
   const skillFiles = files?.dir ? createSkillFiles({ db, dir: files.dir, files }) : null;
-  const gate = createGate({ db, box: gBox, isOwner: gateOwner, person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, log });
+  // The way out for agents' own commands, and what waits in it (outgate.js).
+  const out = createOut({ db, gates: outGate || [], keyAsks });
+  const gate = createGate({ db, box: gBox, isOwner: gateOwner, person: (u) => person(db, u.id)?.label || u.email || '', secondStep: (u, s) => second.passed(u.id, s), ship: gateShip, still: out.still, log });
   const mainAccounts = aiAccounts || createAiAccounts({ command: null, log });
   urgent = urgent || createUrgent({ db, notifier, log, changed: () => tasks.hub?.emit('any', { type: 'urgent' }), deliver: (task, text) => tasks.message(task.ref, text, { via: 'Urgent request', now: true }), report: (task, text) => tasks.note(task.ref, text, { source: 'Urgent action' }) });
   const app = express();
@@ -1220,7 +1229,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       }
     }
     next();
-  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, notAKey: systems?.notAKey, connect: cardTools || null, gate, signIns, whatsapp, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, knows, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
+  }, mcpHandler({ db, tasks, workers, urgent, keyAsks, notAKey: systems?.notAKey, connect: cardTools || null, gate, signIns, out, whatsapp, newWorkspace: (w) => notifier?.whoSees?.(w, whoHref(w.id))?.catch?.((e) => log.error(`workspace ${w.id}: ${e.message}`)), hasBrowser: (k) => browsers.has(k), skillFiles, repeats, adapter, knows, token: mcpKey, agentOfKey: (t) => agentOfKey(db, t), errors, log }));
   // The agent whose key a call carries, or null.
   const agentCalling = (req) => {
     const key = (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
@@ -1245,6 +1254,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       const r = mayReview(db, agent, b.session);
       return res.json({ ok: r.ok, ...(r.work ? { run: issueLessonKey(db, r.work, agent.id) } : {}) });
     }
+    if (b.out === true) return res.json({ ...out.pass(agent, b.session), ...(knows?.on() ? { cut: true } : {}) });
     if (b.name == null) return res.json({ ok: true });
     // An individual browser opens only for private work. Company logins still require the workspace's browser
     // permission, as well as permission for everyone who can read what this turn produces.
@@ -1263,7 +1273,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   // The key is looked at before anything of the answer is read.
   app.post('/api/agent/cut', (req, res, next) => { req.cutAgent = agentCalling(req); if (req.cutAgent) next(); else res.status(401).json({ ok: false }); }, express.json({ limit: '4mb' }), async (req, res) => {
     if (!knows) return res.json({ ok: true, whole: true });
-    try { res.json(await knows.cut(req.cutAgent, req.body?.session, { tool: String(req.body?.tool || ''), text: String(req.body?.text ?? ''), args: req.body?.args && typeof req.body.args === 'object' ? req.body.args : {}, page: req.body?.page === true })); } catch (e) { log.error?.(`cutting an answer: ${e.message}`); res.status(500).json({ ok: false }); }
+    try { res.json(await knows.cut(req.cutAgent, req.body?.session, { tool: String(req.body?.tool || ''), text: String(req.body?.text ?? ''), args: req.body?.args && typeof req.body.args === 'object' ? req.body.args : {}, page: req.body?.page === true, command: req.body?.command === true })); } catch (e) { log.error?.(`cutting an answer: ${e.message}`); res.status(500).json({ ok: false }); }
   });
 
   // Files for an agent whose commands run in a box with no network (scripts/hermes-task-files): its add-on
@@ -2482,7 +2492,12 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     const update = !task.sorting && !error && tasks.updateLine?.(task.id);
     if (update) kept.push({ ts: Date.now(), html: v.sortingHtml(update) });
     if (personOnly && task.brief) kept.push({ ts: task.created_at, html: v.personBriefHtml(task, resolve) });
-    task.gated = gate.waiting(task.id);
+    task.gated = gate.waiting(task.id).map((r) => {
+      if (!r.system.startsWith(OUT)) return r;
+      const me = viewer();
+      // The button itself where this person, on this device, could say yes on the next page with one press.
+      return { ...r, tap: !!me && !gate.whyNot(me, r.id) && second.passed(me.id, viewerSession()) };
+    });
     // With a card for somebody's own account or the company's, a tap says it is the other one.
     const account = (a) => (personBrowsers && (a.agent === 'main' || personOfKey(a.agent) != null) ? { mine: personOfKey(a.agent) != null, seen: listPeople(db).some((p) => p.role !== 'system' && p.id !== viewer()?.id && canSee(db, p, task)), flip: !!viewer() && maySignAs(a, viewer()) } : null);
     const stops = (a) => !!viewer() && mayStopAsk(a, task, viewer());
@@ -4505,6 +4520,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   };
   // What waits in a person's browser is asked for only in that person's work, and goes with their login.
   gate.refuses = (task, a, agent) => {
+    const no = out.refuses(task, a);
+    if (no) return no;
     if (!personBrowsers || agent !== 'main' || a.system !== 'Browser') return null;
     return personBrowsers.mayAsk(db.prepare('SELECT session_id FROM tasks WHERE id = ?').get(task.id)?.session_id, a.details?.id) ? null : 'That isn’t waiting in the browser this work uses. Read web_held again and ask for what it lists. Nothing was asked.';
   };
@@ -4543,6 +4560,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     browsers.set(agent, { call, name: () => (agent === 'main' ? mainAgent(db)?.name : listAgents(db).find((a) => a.key === agent)?.name) || null });
     gate.builtIn({ name: agent === 'main' ? 'Browser' : `Browser ${agent}`, as: 'Browser', agent, baseUrl: g.url, headers: { authorization: `Bearer ${g.key}` }, actions: { send: { kind: 'web', label: 'Send this on a website', method: 'POST', path: '/send', fields: { site: 'text', sends: 'text', address: 'text', id: 'text' } } } });
   }
+  for (const g of out.gates) gate.builtIn({ name: g.agent === 'main' ? OUT : `${OUT} ${g.agent}`, as: OUT, agent: g.agent, baseUrl: g.url, headers: { authorization: `Bearer ${g.key}` }, actions: OUT_ACTIONS });
   sites = createSites({
     db,
     call: (k) => {
@@ -4588,13 +4606,20 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       set: (k, token) => systems.run(k, token ? 'set' : 'remove', 'onepassword', token ? { token } : null),
     } : null,
     loginOf: (r) => (personBrowsers && r.kind === 'web' ? (personOfHeld(r.details?.id) != null ? `${someone(personOfHeld(r.details.id))}’s own` : 'The company’s') : null),
+    mayRead: (user, r) => !knows?.on() || gateOwner(user) || r.answeredBy === user.id,
     assistant: (task) => (task && workerOf(db, task).type === 'agent' ? workerOf(db, task).name : names.assistant),
     when: (ms) => localeString(ms, 'en-GB', { timeZone: appClock.zone, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
     tell: (task, r, who) => {
+      if (task && r.status === 'done' && r.action === 'connect' && r.system.startsWith(OUT)) out.connected(task, r, r.system.split(' ')[1] || 'main');
       if (!task) return;
       freeTask(task.id);
       const care = r.status === 'unknown' ? 'It may have gone through, so never ask for it again until a person has checked the system.' : r.status === 'done' ? 'It is done, so never ask for it again.' : 'It was not done.';
-      Promise.resolve(tasks.note(task.ref, `${who} answered request ${r.id} (${r.label}). Result: ${r.status}. ${r.outcome || ''} ${care}`.trim(), { source: 'Approvals', act: true })).catch((e) => log.error(`approval note: ${e.message}`));
+      // What a site answered can hold things not everyone reading the task may have: a yes to send wasn't a yes to that.
+      const agent = workerOf(db, task).agent || mainAgent(db);
+      const answer = knows?.on() && r.outcome
+        ? knows.cut(agent, task.session_id, { tool: 'terminal', text: r.outcome, command: true }).then((c) => (c.ok ? (c.whole ? r.outcome : c.text) : null)).catch(() => null).then((x) => x ?? 'What it answered isn’t shown here, as not everyone reading this may have it.')
+        : Promise.resolve(r.outcome || '');
+      answer.then((said) => tasks.note(task.ref, `${who} answered request ${r.id} (${r.label}). Result: ${r.status}. ${said} ${care}`.trim(), { source: 'Approvals', act: true })).catch((e) => log.error(`approval note: ${e.message}`));
       tasks.hub?.emit('any', { type: 'task', ref: task.ref });
     },
   });
@@ -6028,6 +6053,7 @@ async function main() {
   const approvalsFile = env.APPROVALS_LOG || path.join(dataDir, 'approvals.jsonl');
   const gateShip = approvalsFile === 'off' ? null : recordFile(db, approvalsFile);
   const browserGate = browserGates(env);
+  const outGate = outGates(env);
   const systems = createSystems({ command: env.CONNECT_COMMAND || '', agents: commandAgents(env.AGENT_COMMANDS_FOR) });
   const whatsapp = createWhatsApp({ db, url: env.WHATSAPP_READER_URL || '', key: env.WHATSAPP_READER_KEY || '' });
   if (background && whatsapp.on) {
@@ -6035,7 +6061,7 @@ async function main() {
     setInterval(() => whatsapp.tidy(), 60 * 60_000).unref();
   }
   const knows = startKnows({ db, tasks, ask, files, adapter, baseUrl });
-  const app = createApp({ diskCopy: () => walSync.copy(), operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
+  const app = createApp({ diskCopy: () => walSync.copy(), operatorLogins: String(env.OPERATOR_LOGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean), systems, whatsapp, browserGate, outGate, gateShip, gateBox: createSecretBox(master.key), trustProxy: env.TRUST_PROXY, voice, voiceSends, db, tasks, adapter, labeller, ask, later, repeats, heldYes, workers, notifier, auth, files, linkNames, errors, usage, tokens, feedback, runSync, urgent, agentKeys, keyAsks, aiAccounts, aiAgents, mailer, addons, version, stalls, connections, help, relay, knows, setup: { dataDir, addressFixed: address.from === 'env', joinHelp: AGENT_CONNECTIONS[kind]?.joinHelp || null, agentsHub, kind, kindFromEnv: !!String(env.AGENT || '').trim(), restart: supervised(env) ? () => process.kill(process.pid, 'SIGTERM') : null } });
   if (background) heldYes.start();
   // Any line of the record the copy missed last time.
   gateShip?.().catch((e) => console.error(`approvals log: not copied at start: ${e.message}`));
