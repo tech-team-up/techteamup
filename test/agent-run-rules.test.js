@@ -29,3 +29,17 @@ test("run rules: a very long owner name cannot slow the wording down", () => {
   rulesForAgent(long, new Set());
   assert.ok(Date.now() - t0 < 200);
 });
+
+test("run rules: every task and chat says how to write to a person", () => {
+  const named = { ...task, people: { owner: { label: "Dana Reed" } } };
+  for (const caps of [null, new Set()]) {
+    const t = runInstructions(named, "http://app.test", { caps });
+    assert.equal(t.match(/How to write what Dana Reed reads here/g)?.length, 1);
+    assert.match(t, /no bold/);
+    assert.match(t, /keep every cost, risk, limit and thing you couldn't check/);
+    assert.match(t, /this install's own rules on writing, come before this/);
+  }
+  const chat = runInstructions({ ...task, ref: "CHAT-1", status: "chat", project: { name: "Shop", slug: "shop" } }, "http://app.test");
+  assert.match(chat, /Replies are short and plain/);
+  assert.match(chat, /no bold/);
+});
