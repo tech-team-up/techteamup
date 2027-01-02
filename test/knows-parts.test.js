@@ -445,3 +445,17 @@ test('a page that was only opened is said to be unread, never held back', async 
   const k = startKnows({ db: c.db, tasks: null, adapter: {}, complete: async () => JSON.stringify({ holds: [kind], facts: [kind], asks: [], clean: '' }), log: quiet }); k.pageOf = () => 0; const cut = async (text) => JSON.parse((await k.cut(agent, 's-W-9', { tool: 'browser', text, page: true })).text).note;
   assert.match(await cut(nav), /haven’t been read yet.*browser_snapshot/); assert.doesNotMatch(await cut(nav), /private task/); assert.match(await cut('- listitem: Bea earns 30'), /private task/);
 });
+
+test('what a command brought back: whole when nothing has to go, cut with what was run in mind, a figure from a file too', async () => {
+  const c = company(); c.on(); c.task('W-7', c.sam); const agent = c.db.prepare('SELECT * FROM agents ORDER BY id LIMIT 1').get(); const asked = []; let holds = [];
+  const k = startKnows({ db: c.db, tasks: null, adapter: {}, complete: async (_s, u) => { asked.push(u); return JSON.stringify({ holds, facts: holds, asks: [], clean: '' }); }, log: quiet });
+  const go = (args, text) => k.cut(agent, 's-W-7', { tool: 'terminal', text, args, command: true });
+  assert.deepEqual(await go({ command: 'echo ready' }, 'ready'), { ok: true, whole: true }); assert.match(asked.at(-1), /Now: echo ready/);
+  await go({ command: 'curl books/wages > /tmp/n' }, ''); holds = [{ kind: 'Pay', details: ['amount'], text: 'Wages are 18360', everyone: false }];
+  const r = await go({ path: '/tmp/n' }, '18360'); assert.doesNotMatch(r.text, /18360/); assert.match(asked.at(-1), /Earlier: curl books\/wages[^]*Now: \/tmp\/n/, 'what went into the file is known from the command before it');
+  for (let i = 0; i < 8; i++) await go({ path: `/tmp/f${i}` }, 'x'); await go({ path: '/tmp/n' }, 'x'); assert.match(asked.at(-1), /Earlier: curl books\/wages/, 'files opened since don’t push the command out');
+  const n = asked.length; assert.deepEqual(await go({ command: 'true' }, ''), { ok: true, whole: true }); assert.equal(asked.length, n, 'nothing came back: nothing to ask'); holds = []; assert.deepEqual(await go({ path: '/tmp/long' }, 'a '.repeat(50_000)), { ok: true, whole: true }, 'a long harmless file comes back whole');
+  const k2 = startKnows({ db: c.db, tasks: null, adapter: {}, complete: async (_s, u) => { const h = u.includes('FIRST') ? [{ kind: 'Pay', details: ['amount'], text: 'x', everyone: false }] : []; return JSON.stringify({ holds: h, facts: h, asks: [], clean: '' }); }, log: quiet });
+  const long = `FIRST${'a'.repeat(54_795)}${'S'.repeat(200)}${'b'.repeat(40_000)}`; const r2 = await k2.cut(agent, 's-W-7', { tool: 'read_file', text: long, args: { path: '/tmp/z' }, command: true }); assert.ok(r2.text.includes('bbbb') && !r2.text.includes('SS'), 'what two parts share goes with the one that may not pass');
+  c.task('W-8', c.alex, true); assert.deepEqual(await k.cut(agent, 's-W-8', { tool: 'terminal', text: '18360', args: {}, command: true }), { ok: true, whole: true, all: true }, 'an owner alone gets it as it is');
+});
