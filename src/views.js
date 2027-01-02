@@ -3720,7 +3720,7 @@ export function dashboardHtml(d) {
 
 // The Overview for staff (staffoverview.js): their own workspaces, to read. Tasks are the only links.
 // A step's state in words for someone who isn't its owner.
-const STAFF_WORDS = { failing: 'Last run failed', gap: 'Nothing doing it yet', paused: 'Off', needs: 'Waiting for an answer', progress: 'In progress', live: 'Runs by itself', done: 'Done', person: 'As it comes up', optional: 'Not used here' };
+const STAFF_WORDS = { failing: 'Last run failed', gap: 'Nothing doing it yet', paused: 'Off', needs: 'Waiting for an answer', progress: 'In progress', waiting: 'Waiting on somebody outside', live: 'Runs by itself', done: 'Done', person: 'As it comes up', optional: 'Not used here' };
 const staffWhere = (x, many) => [x.project, many || !x.project ? x.workspace : ''].filter(Boolean).join(' · ');
 const staffWhen = (at, time, nowMs) => `<span class="ov-d">${esc(shortDay(at, nowMs))}</span>${time ? `<span class="ov-tm">${esc(hmOf(at))}</span>` : ''}`;
 export function staffOverviewHtml(d) {
@@ -3802,10 +3802,10 @@ const whoCls = (who) => {
 const whoName = (w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : '');
 const whoChip = (s) => (s.role ? `<span class="ps-who ${whoCls(s.role)}"><i aria-hidden="true">${esc(s.who_name.charAt(0))}</i>${esc(s.who_name)}</span>` : '');
 // A step's state on a project: its words and colour class. The words live in processes.js (STATES).
-const ST_WORDS = { failing: 'Failing', gap: 'Gap', paused: 'Off', needs: 'Needs you', progress: 'In progress', live: 'Running', done: 'Done', person: 'As it comes up', optional: 'Not used', na: 'Not for this' };
+const ST_WORDS = { failing: 'Failing', gap: 'Gap', paused: 'Off', needs: 'Needs you', progress: 'In progress', waiting: 'Waiting', live: 'Running', done: 'Done', person: 'As it comes up', optional: 'Not used', na: 'Not for this' };
 const ST_ORDER = Object.keys(ST_WORDS);
 const ST_BAD = new Set(['failing', 'gap', 'paused']);
-const ST_ICON = { live: I.check, done: I.check, failing: I.alert, gap: '+', paused: '–', needs: '!', progress: '…', person: '', optional: '', na: '' };
+const ST_ICON = { live: I.check, done: I.check, failing: I.alert, gap: '+', paused: '–', needs: '!', progress: '…', waiting: I.clock, person: '', optional: '', na: '' };
 
 // A bar of states, one segment per state in order (worst first), sized by how many.
 function stateBar(counts, { label = '' } = {}) {
@@ -3820,7 +3820,7 @@ function healthWords(p) {
   if (!p.projects.length) return { cls: 'h-none', text: 'No project runs it' };
   if (p.gaps) return { cls: 'h-bad', text: p.projects.length === 1 ? plural(p.gaps, 'gap', 'gaps') : `${plural(p.gaps, 'gap', 'gaps')} on ${p.projects_with_gaps} of ${p.projects.length} projects` };
   if (p.needs) return { cls: 'h-needs', text: `${p.needs} need${p.needs === 1 ? 's' : ''} you` };
-  return { cls: 'h-ok', text: 'All running' };
+  return { cls: 'h-ok', text: 'No gaps' };
 }
 const healthPill = (p) => {
   const h = healthWords(p);
@@ -3905,7 +3905,7 @@ export function processesPage({ map, tags = [], active = [], tab = 'map', head =
           .map((pj) => {
             const gaps = pj.bad ? `<span class="pc-h h-bad">${plural(pj.bad, 'gap', 'gaps')}</span>` : '';
             const procs = pj.processes
-              .map((r) => `<a class="pc-sub pp-proc" href="${esc(r.href)}" title="${esc(`${r.name}: ${r.good} of ${r.of} steps running`)}"><span class="pc-sub-n">${esc(r.name)}</span>${stateBar(countsOf(r.cells))}<span class="pm-of${r.bad ? ' bad' : ''}">${r.good}/${r.of}</span></a>`)
+              .map((r) => `<a class="pc-sub pp-proc" href="${esc(r.href)}" title="${esc(`${r.name}: ${r.good} of ${r.of} steps covered`)}"><span class="pc-sub-n">${esc(r.name)}</span>${stateBar(countsOf(r.cells))}<span class="pm-of${r.bad ? ' bad' : ''}">${r.good}/${r.of}</span></a>`)
               .join('');
             return `<div class="pc"><a class="pc-main" href="/projects/${esc(pj.slug)}"><b class="pc-name">${esc(pj.name)}</b><span class="pc-line"><span class="pc-meta">${plural(pj.processes.length, 'process', 'processes')}</span>${gaps}</span></a><div class="pc-subs">${procs}</div></div>`;
           })
@@ -3979,7 +3979,7 @@ const cellBox = (c, { href = '', title = '' } = {}) => {
 };
 
 // One key for every bar and box on the process pages.
-const KEY_WORDS = { live: 'Running or done', progress: 'In progress', needs: 'Needs you', person: 'As it comes up', optional: 'Not used', paused: 'Routine off', gap: 'Gap or failing' };
+const KEY_WORDS = { live: 'Running or done', progress: 'In progress', waiting: 'Waiting on somebody outside', needs: 'Needs you', person: 'As it comes up', optional: 'Not used', paused: 'Routine off', gap: 'Gap or failing' };
 const KEY_LINE = `<p class="pkey pkey-top">${Object.entries(KEY_WORDS).map(([k, w]) => `<span><i class="kdot st-${k}"></i>${esc(w)}</span>`).join('')}</p>`;
 
 // A process: the steps in order (with how many projects stand where on each), then every project it
@@ -3988,7 +3988,7 @@ export function processPage({ p, active = [], place = null }) {
   const flow = p.steps
     .map((s) => {
       const c = p.counts[s.pos - 1] || {};
-      const good = ['live', 'done', 'needs', 'progress'].reduce((n, k) => n + (c[k] || 0), 0);
+      const good = ['live', 'done', 'needs', 'progress', 'waiting'].reduce((n, k) => n + (c[k] || 0), 0);
       const bad = (c.gap || 0) + (c.failing || 0) + (c.paused || 0);
       const line = p.projects.length ? (bad ? `<span class="pf-bad">Gaps on ${bad} of ${p.projects.length}</span>` : good ? `<span class="pf-ok">Covered on ${good}</span>` : c.person ? '<span class="pf-mut">As it comes up</span>' : '<span class="pf-mut">Not used</span>') : '';
       const who = s.sub || (p.owner && s.role === p.owner) ? '' : whoChip(s);
@@ -4050,7 +4050,7 @@ export function processOnProjectPage(r, nowMs = Date.now()) {
   // The bar counts the same steps as its words: the top-level steps, each by its state here.
   const counts = countsOf(r.steps.map((s) => s.cell));
   const body = r.on
-    ? `${KEY_LINE}<div class="pop-prog">${stateBar(counts)}<span class="pm-of${r.bad ? ' bad' : ''}">${r.good} of ${r.of} steps running</span></div><ol class="pmap">${r.steps.map((s) => projectStep(s, nowMs)).join('')}</ol>`
+    ? `${KEY_LINE}<div class="pop-prog">${stateBar(counts)}<span class="pm-of${r.bad ? ' bad' : ''}">${r.good} of ${r.of} steps covered</span></div><ol class="pmap">${r.steps.map((s) => projectStep(s, nowMs)).join('')}</ol>`
     : `<p class="empty">${esc(r.project.name)} doesn't run ${esc(p.name)}.</p>`;
   return `<div class="widepage processes pop">${crumbOf(p, `<span>/</span><a href="${esc(p.href)}">${esc(p.name)}</a>`)}
   <div class="title-row"><h1>${esc(r.project.name)}</h1></div>

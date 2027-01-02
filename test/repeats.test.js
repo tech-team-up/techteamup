@@ -410,6 +410,17 @@ test('a job on a paused task keeps a one-off, with the reason, until the pause e
   assert.ok(c.one(x.job).due_at);
 });
 
+test('a check on a task waiting for somebody outside that finds nothing leaves it Waiting', async (t) => {
+  const c = await start(t);
+  const x = await onceIn(c, { status: 'waiting', waiting_on: 'Acme', check_at: new Date(Date.now() + 864e5).toISOString(), give_up_at: new Date(Date.now() + 1728e5).toISOString(), owner_action: 'nothing', our_action: 'nothing' });
+  await c.pass(HOUR + MIN);
+  assert.match(c.last().input, /a step for somebody outside, it is Waiting on them, not Working or for review/);
+  assert.match(c.adapter.runs[0].instructions, /only watches for something a person or company outside has to do, the task is Waiting on them/);
+  assert.equal(getTask(c.db, x.ref).status, 'waiting', 'while the check runs');
+  await c.end(x.id, null);
+  assert.deepEqual([getTask(c.db, x.ref).status, getTask(c.db, x.ref).waiting_on], ['waiting', 'Acme']);
+});
+
 // The line under a task's title saying it is paused or on hold.
 const strip = (c, ref) => pauseForm(getTask(c.db, ref));
 
