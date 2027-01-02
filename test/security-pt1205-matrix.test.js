@@ -96,7 +96,7 @@ test('a member reaches none of another member\'s tasks, files or reports, on any
   assert.deepEqual(bad, []);
   assert.deepEqual(snapshot(r), before, 'nothing of Kate\'s changed');
   // The lists a member may open show none of Kate's work either.
-  for (const p of ['/', '/inbox', '/live-list', '/api/tab', '/urgent', '/push/open', '/api/help', '/search?q=pt1205', '/api/search?q=pt1205', '/?tab=done', '/?tab=waiting']) {
+  for (const p of ['/', '/inbox', '/live-list', '/api/tab', '/urgent', '/push/open', '/feedback', '/search?q=pt1205', '/api/search?q=pt1205', '/?tab=done', '/?tab=waiting']) {
     const res = await fetch(r.base + p, { headers: { cookie, Accept: p.startsWith('/api/') || p.startsWith('/push/') ? 'application/json' : 'text/html' } });
     assert.doesNotMatch(await res.text(), new RegExp(SECRET), p);
   }

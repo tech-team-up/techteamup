@@ -91,5 +91,12 @@ export function createAppFeedback({ db, tasks, files = null, baseUrl, brand, pro
     return thanks(t.ref);
   }
 
-  return { enabled, submit };
+  // The tasks made from it, for /feedback. A deleted one is left out.
+  const sent = () =>
+    db
+      .prepare('SELECT t.ref, t.title, t.status, f.created_at AS at FROM app_feedback f JOIN tasks t ON t.ref = f.task_ref WHERE t.deleted_at IS NULL ORDER BY f.created_at DESC')
+      .all()
+      .map((t) => ({ ...t, title: t.title.startsWith(`${appName} feedback: `) ? t.title.slice(appName.length + 11) : t.title }));
+
+  return { enabled, submit, sent };
 }

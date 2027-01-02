@@ -246,16 +246,14 @@ test('every page carries the Help & feedback button and the API answers; off = n
   try {
     const base = `http://127.0.0.1:${srv.address().port}`;
     const html = await (await fetch(`${base}/`)).text();
-    assert.match(html, /<div class="side-foot">(?:(?!<\/div>).)*<button type="button" class="help-btn" data-help-open[^>]*>.*?Help &amp; feedback<\/span><\/button>/, 'the sidebar has its button in the foot, where Account is');
-    assert.match(html, /<button type="button" class="menu-link menu-help" data-help-open>/, 'and heads the Account menu on phones');
+    assert.match(html, /<div class="side-foot">(?:(?!<\/div>).)*<a class="help-btn" href="\/feedback"[^>]*>.*?Help &amp; feedback<\/span><\/a>/, 'the sidebar has its button in the foot, where Account is');
+    assert.match(html, /<a href="\/feedback" class="menu-link menu-help">/, 'and heads the Account menu on phones');
     assert.match(html, /<script type="module" src="\/static\/v\/dev\/help\.js" data-voice="1"><\/script>/);
     const r = await fetch(`${base}/api/help`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'idea', message: 'Group tasks by week', client_id: CID }) });
     assert.equal(r.status, 201);
     const j = await r.json();
     await until(async () => (await (await fetch(`${base}/api/help/${j.id}`)).json()).status === 'posted');
-    const list = await (await fetch(`${base}/api/help`)).json();
-    assert.equal(list.reports[0].post, 'Idea');
-    assert.match(list.reports[0].url, /discussions/);
+    assert.match(await (await fetch(`${base}/feedback`)).text(), /href="[^"]*discussions[^"]*"[^>]*>[^]*?On GitHub/);
     assert.equal((await fetch(`${base}/api/help`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"message":""}' })).status, 422);
     assert.equal((await fetch(`${base}/api/help/99999`)).status, 404);
   } finally {
@@ -268,7 +266,7 @@ test('every page carries the Help & feedback button and the API answers; off = n
   try {
     const b2 = `http://127.0.0.1:${srv2.address().port}`;
     assert.doesNotMatch(await (await fetch(`${b2}/`)).text(), /data-help-open|help\.js/);
-    assert.equal((await fetch(`${b2}/api/help`)).status, 404);
+    assert.equal((await fetch(`${b2}/feedback`)).status, 404);
   } finally {
     srv2.close();
   }

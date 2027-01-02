@@ -96,7 +96,8 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok && !res.redirected) {
+          // What someone asked support, and the answers, are never kept on the device (src/helpviews.js).
+          if (res.ok && !res.redirected && !/^\/feedback(\/|$)/.test(url.pathname)) {
             const copy = res.clone();
             e.waitUntil(caches.open(PAGES).then((c) => c.put(key, copy)).catch(() => {}));
           }
