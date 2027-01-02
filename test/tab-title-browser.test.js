@@ -62,7 +62,7 @@ test('pages render the prefix into the title and /api/tab answers the same figur
   assert.equal(title, `${tabPrefix(needs, 38)}Tasks · TechTeamUp`);
   assert.match(html, new RegExp(`data-tab-needs="${needs}" data-tab-left="38"`));
   const j = await (await get('/api/tab')).json();
-  assert.deepEqual(j, { needs, left: 38 });
+  assert.deepEqual(j, { me: ctx.db.prepare('SELECT id FROM users').get().id, needs, left: 38 });
   const u = await (await get('/api/usage')).json();
   assert.equal(u.left, 38);
   // Signed out: the sign-in page carries no figures, and the figures need a session.

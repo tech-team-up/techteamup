@@ -115,6 +115,19 @@ test('switched on while a video waits its turn, its sound goes nowhere', async (
   assert.equal(files.row(b.id).transcript_status, null);
 });
 
+test('switched on while its stills are being made, neither they nor its words go', async (t) => {
+  const { ctx, files, put } = await rig(t);
+  const f = await put(film(tmp('ttu-src-'), 'recording.mp4'));
+  for (let i = 0; i < 400 && files.row(f.id).transcript_status !== 'done'; i++) await new Promise((r) => setTimeout(r, 25));
+  const going = files.attachments([f.id], 'https://app.test');
+  setTimeout(() => {
+    for (const k of ['teams_on', 'knows_on']) ctx.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, '1');
+  }, 20);
+  const att = await going;
+  assert.equal(att.images.length, 0);
+  assert.doesNotMatch(att.text, /filters/);
+});
+
 test('a still opens only for somebody who may open the video', async (t) => {
   const { ctx, files, put } = await rig(t);
   const f = await put(film(tmp('ttu-src-'), 'recording.mp4'));

@@ -826,7 +826,6 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     if (transcriber && wait) await transcriber.wait(ids);
     const rows = (ids || []).map((id) => row(id)).filter((f) => f && f.source === 'upload');
     if (!rows.length) return null;
-    const text = `[Attached files]\n${rows.map((f) => fileLine(f, baseUrl)).join('\n')}`;
     const images = [];
     const sharp = await loadSharp();
     for (const f of rows.filter((x) => x.kind === 'image').slice(0, 6)) {
@@ -835,6 +834,7 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     }
     // What a video shows, in the places the pictures leave. Not while Who gets what is on: nobody has checked it.
     const films = knowsOn(db) ? [] : rows.filter((x) => x.kind === 'video');
+    const own = images.length;
     for (const [i, v] of films.entries()) {
       if (!v.duration) await thumb(v).catch(() => null);
       const f = row(v.id);
@@ -846,6 +846,8 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
         if (buf) images.push(`data:image/jpeg;base64,${buf.toString('base64')}`);
       }
     }
+    if (films.length && knowsOn(db)) images.length = own;
+    const text = `[Attached files]\n${rows.map((f) => fileLine(f.kind === 'video' ? row(f.id) || f : f, baseUrl)).join('\n')}`;
     // The words of the voice notes among them, for the record of what an answer said.
     const said = rows.filter((f) => f.kind === 'audio' && f.transcript).map((f) => f.transcript).join('\n\n');
     return { text, images, said, ids: rows.map((f) => f.id) };
