@@ -307,8 +307,8 @@ a.tag:hover { text-decoration: none; box-shadow: inset 0 0 0 1px currentColor; }
 .pane-empty { display: none; }
 
 .conn { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 30; margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--ink); color: var(--bg); font-size: 14px; }
-/* Words waiting for a connection sit above it, not under it. */
-body:has(.conn:not([hidden])) [data-part=outbox]:has(li) { margin-bottom: 48px; }
+/* Words waiting for a connection, and the Ask box's cards with their buttons, sit above it, not under it. */
+body:has(.conn:not([hidden])) :is([data-part=outbox]:has(li), .ask-out:not(:empty)) { margin-bottom: 60px; }
 
 /* Type ------------------------------------------------------------------- */
 .headline { font-size: 24px; line-height: 1.2; font-weight: 700; letter-spacing: -0.02em; margin: 2px 0 14px; }
