@@ -1,4 +1,5 @@
 // Screens for who may have what: an owner's page, and each person's own.
+import { changes } from './wants.js';
 import { OWN, factsListed, jobOf, kinds, rowsOf, sayFact, sayLevel, sayNew, stamp, sickFiles } from './knows.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -90,16 +91,15 @@ export function minePage(db, uid, mayRemove = () => false) {
 
 // One person's ask, for an owner: what was said, what would change, yes or not now.
 export function wantPage(db, w, { name, by, answered = '', others = [], task = null }) {
-  const on = rowsOf(db, w.user_id, 'on'); const sug = rowsOf(db, w.user_id, 'suggested'); const was = (r) => on.find((x) => x.kind_id === r.kind_id);
-  const new_ = sug.filter((r) => !was(r) || stamp([was(r)]) !== stamp([r])).filter((r) => r.level !== 'none' || was(r));
+  const row = ([kind, gets, now]) => `<li><b>${esc(kind)}</b><span>${esc(gets)}${now ? `. Now: ${esc(now)}` : ''}</span></li>`;
   const mine = w.by_id === w.user_id;
   const says = [w, ...others].map((x) => `<p class="said">“${esc(x.what)}”</p>`).join('');
   const where = task ? `<p>From <a href="/t/${esc(task.ref)}">${esc(task.title)}</a></p>` : '';
-  if (w.ended_at) return `${CSS}<section class="set-card kn kn-ask"><h2 class="sec-h">${w.said === 'yes' ? `${esc(name)} has this now` : `${esc(name)} stays as they were`}</h2>${says}${where}<p>${esc(answered)} said ${w.said === 'yes' ? 'yes' : 'not now'}, and the agent is telling them.</p><p><a href="/admin/knows#k${w.user_id}">See everything ${esc(name)} gets</a></p></section>`;
-  const row = (r) => `<li><b>${esc(r.name)}</b><span>${esc(r.level === 'none' ? 'Stops getting this' : `${sayNew(r, was(r))[0].toUpperCase()}${sayNew(r, was(r)).slice(1)}`)}${was(r) && was(r).level !== 'none' && r.level !== 'none' ? `. Now: ${esc(sayLevel(was(r)))}` : ''}</span></li>`;
+  if (w.ended_at) return `${CSS}<section class="set-card kn kn-ask"><h2 class="sec-h">${w.said === 'yes' ? `${esc(name)} has this now` : `${esc(name)} stays as they were`}</h2>${says}${where}${w.said === 'yes' ? `<ul>${JSON.parse(w.gave).map(([kind, gets]) => row([kind, gets, ''])).join('')}</ul>` : ''}<p>${esc(answered)} said ${w.said === 'yes' ? 'yes' : 'not now'}.${w.task_id ? ` The agent is letting ${esc(by)} know.` : ''}</p><p><a href="/admin/knows#k${w.user_id}">See everything ${esc(name)} gets</a></p></section>`;
+  const new_ = changes(db, w.user_id);
   const job = [w, ...others].map((x) => x.job).filter(Boolean).at(-1);
   return `${CSS}<section class="set-card kn kn-ask"><h2 class="sec-h">${mine ? `${esc(name)} is asking for more` : `Change what ${esc(name)} gets`}</h2>${says}${mine ? '' : `<p>Asked by ${esc(by)}</p>`}${where}
   ${job ? `<h4>Their job from now on</h4><p>${esc(job)}</p>` : ''}${new_.length ? `<h4>What would change</h4><ul>${new_.map(row).join('')}</ul>` : ''}
-  <form method="post" action="/admin/knows/ask/${w.id}" class="kn-go"><input type="hidden" name="seen" value="${esc(stamp(sug))}"><button class="btn primary" name="answer" value="yes">${mine ? `Yes, give ${esc(name)} this` : 'Yes, change it'}</button><button class="btn secondary" name="answer" value="no">Not now</button></form>
+  <form method="post" action="/admin/knows/ask/${w.id}" class="kn-go"><input type="hidden" name="seen" value="${esc(stamp(rowsOf(db, w.user_id, 'suggested')))}"><button class="btn primary" name="answer" value="yes">${mine ? `Yes, give ${esc(name)} this` : 'Yes, change it'}</button><button class="btn secondary" name="answer" value="no">Not now</button></form>
   <p class="set-note">Nothing changes until you say yes. To give something different, <a href="/admin/knows#k${w.user_id}">change it on ${esc(name)}’s card</a>.</p></section>`;
 }

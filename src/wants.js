@@ -1,6 +1,6 @@
 // Somebody needs more than they get, or their job has changed. The agent puts it to a company owner, whose tap gives it
 // (knows.js confirm). Until then nothing is any different, and the agent is never told which kinds it came to.
-import { confirm, gains, jobOf, kindNamed, note, owners, readHref, rowsOf, stamp, suggest, tell } from './knows.js';
+import { confirm, gains, jobOf, kindNamed, note, owners, readHref, rowsOf, sayLevel, sayNew, stamp, suggest, tell } from './knows.js';
 import { isOwner } from './teams.js';
 
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
@@ -8,6 +8,14 @@ const LEVEL = { none: 0, some: 1, all: 2 };
 const same = (a, b) => stamp([{ ...a, kind_id: 0 }]) === stamp([{ ...b, kind_id: 0 }]);
 // Nothing they have now would go: what somebody asks for themselves only ever adds.
 const keeps = (r, was) => !was || LEVEL[r.level] > LEVEL[was.level] || (r.level === was.level && (r.level !== 'some' || ((r.whose === was.whose || was.whose === 'own') && r.leaves.every((l) => was.leaves.includes(l)))));
+
+// What a yes would change, in words: [name, what of it, what they have now].
+export function changes(db, uid) {
+  const on = new Map(rowsOf(db, uid, 'on').map((r) => [r.kind_id, r]));
+  const up = (s) => s[0].toUpperCase() + s.slice(1);
+  return rowsOf(db, uid, 'suggested').filter((r) => { const was = on.get(r.kind_id); return was ? stamp([was]) !== stamp([r]) : r.level !== 'none'; })
+    .map((r) => { const was = on.get(r.kind_id); return [r.name, r.level === 'none' ? 'Stops getting this' : up(sayNew(r, was)), was && was.level !== 'none' && r.level !== 'none' ? sayLevel(was) : '']; });
+}
 
 export function createWants({ db, sorts, tasks = null, log = console, now = Date.now }) {
   const nameOf = (id) => db.prepare('SELECT name FROM users WHERE id = ?').get(id)?.name || 'Somebody';
@@ -59,8 +67,10 @@ export function createWants({ db, sorts, tasks = null, log = console, now = Date
       if (!isOwner(db, by)) throw bad('Only a company owner can decide who may have what.', 403);
       if (w.ended_at) throw bad('This has been answered already.', 409);
       if (yes) {
+        const gave = changes(db, w.user_id);
         if (rowsOf(db, w.user_id, 'suggested').length) confirm(db, by, w.user_id, seen);
         else if (!w.job) throw bad('This changed while you were reading it. Have another look.', 409);
+        db.prepare('UPDATE info_wants SET gave = ? WHERE user_id = ? AND ended_at IS NULL').run(JSON.stringify(gave), w.user_id);
         return api.settled(w.user_id, by);
       }
       for (const k of JSON.parse(w.kinds)) db.prepare("DELETE FROM info_access WHERE user_id = ? AND kind_id = ? AND state = 'suggested'").run(w.user_id, k);

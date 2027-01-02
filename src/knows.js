@@ -51,7 +51,7 @@ CREATE INDEX IF NOT EXISTS info_facts_kind ON info_facts(kind_id);
 CREATE INDEX IF NOT EXISTS info_steers_task ON info_steers(task_id);
 CREATE INDEX IF NOT EXISTS info_told_user ON info_told(user_id);
 -- Somebody needs more, or their job has changed: waits for an owner (wants.js). kinds: what the suggestion touched.
-CREATE TABLE IF NOT EXISTS info_wants (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, by_id INTEGER NOT NULL, task_id INTEGER, what TEXT NOT NULL, job TEXT NOT NULL DEFAULT '', kinds TEXT NOT NULL DEFAULT '[]', at INTEGER NOT NULL, ended_at INTEGER, said TEXT NOT NULL DEFAULT '', answered_by INTEGER);
+CREATE TABLE IF NOT EXISTS info_wants (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, by_id INTEGER NOT NULL, task_id INTEGER, what TEXT NOT NULL, job TEXT NOT NULL DEFAULT '', kinds TEXT NOT NULL DEFAULT '[]', at INTEGER NOT NULL, ended_at INTEGER, said TEXT NOT NULL DEFAULT '', answered_by INTEGER, gave TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS info_wants_open ON info_wants(user_id, ended_at);
 CREATE TABLE IF NOT EXISTS info_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, by_id INTEGER, user_id INTEGER, what TEXT NOT NULL);
 `;
