@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import path from 'node:path';
 import { transcribeProvider } from './connections.js';
 import { dropFile } from './drop.js';
+import { knowsOn } from './knows.js';
 
 // Voice notes typed up. Every audio file the owner sends (a voice note recorded in a
 // message box, or an audio file attached) is typed up by the speech-to-text service connected in
@@ -16,6 +17,8 @@ import { dropFile } from './drop.js';
 //     message goes (files.attachments waits for them, up to WAIT_MS).
 //   - One recording at a time; a passing failure (service restarting) is tried again for up to ten
 //     minutes, then shown with the reason (the message still goes, with the recording to listen to). A note "being typed up" when the app stopped is picked up again at start.
+//   - A screen recording or other video with sound is typed up the same way, from its sound alone. Not while
+//     Who gets what is on: what a video shows can't be checked there, so its words go nowhere either.
 //   - Nothing connected: the note is kept as audio (status 'off') and still goes to the assistant,
 //     who is told it was not typed up.
 
@@ -39,7 +42,9 @@ const run = (cmd, args) =>
 
 // A browser's recording (webm/ogg from MediaRecorder) has no length in its header, so players show
 // no duration and can't seek. Copying the stream into a new file (no re-encoding) writes it in.
+// A screen recording can be an MP4 in pieces (so a crash never loses it): put in one piece it can be wound back and forth.
 async function tidy(f) {
+  if (f.kind === 'video') return tidyVideo(f);
   if (!/\.(webm|ogg|oga)$/i.test(f.path) || !fs.existsSync(f.path)) return null;
   const tmp = `${f.path}.fix${f.path.slice(f.path.lastIndexOf('.'))}`;
   const r = await run('ffmpeg', ['-y', '-v', 'error', '-i', f.path, '-c', 'copy', tmp]);
@@ -50,10 +55,36 @@ async function tidy(f) {
   return Number.isFinite(dur) && dur > 0 ? dur : null;
 }
 
+const lengthOf = async (p) => {
+  const probe = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', p]);
+  const dur = Number(probe.out.trim());
+  return Number.isFinite(dur) && dur > 0 ? dur : null;
+};
+async function tidyVideo(f) {
+  if (/\.mp4$/i.test(f.path) && fs.existsSync(f.path)) {
+    const tmp = `${f.path}.fix.mp4`;
+    const r = await run('ffmpeg', ['-y', '-v', 'error', '-i', f.path, '-map', '0', '-c', 'copy', '-movflags', '+faststart', tmp]);
+    if (r.code === 0 && fs.statSync(tmp, { throwIfNoEntry: false })?.size > 0) await fs.promises.rename(tmp, f.path);
+    else await dropFile(tmp);
+  }
+  return lengthOf(f.path);
+}
+// A video's sound in a small file of its own. null: it has none.
+async function soundOf(f) {
+  const has = await run('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', f.path]);
+  if (has.code !== 0) throw Object.assign(new Error('the video could not be read'), { permanent: has.code !== -1 });
+  if (!has.out.trim()) return null;
+  const to = `${f.path}.sound.ogg`;
+  const r = await run('ffmpeg', ['-y', '-v', 'error', '-i', f.path, '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'libopus', '-b:a', '32k', to]);
+  if (r.code === 0) return to;
+  await dropFile(to);
+  throw Object.assign(new Error('its sound could not be read'), { permanent: r.code !== -1 });
+}
+
 // settings: the 'Voice notes typed up' connection, read at each use (it can be connected, changed
 // or removed while the app runs). url/token/language/words are for tests and older callers: the own
 // Whisper service at that address.
-export function createTranscriber({ db, url = '', token = '', language = 'en', words = '', settings = null, fetchImpl = fetch, log = console, retryMs = 5000, retryForMs = RETRY_FOR_MS, prepare = tidy }) {
+export function createTranscriber({ db, url = '', token = '', language = 'en', words = '', settings = null, fetchImpl = fetch, log = console, retryMs = 5000, retryForMs = RETRY_FOR_MS, prepare = tidy, sound = soundOf }) {
   const cfg = () => {
     if (!settings) return url && token ? { provider: 'local', url, token, language, words } : null;
     const s = settings();
@@ -80,7 +111,12 @@ export function createTranscriber({ db, url = '', token = '', language = 'en', w
     const c = cfg();
     if (!c) throw Object.assign(new Error('speech-to-text was disconnected'), { permanent: true });
     const p = transcribeProvider(c);
-    const r = await p.request(c, { body: fs.readFileSync(f.path), mime: f.mime, name: path.basename(f.path) }, { fetchImpl: (u, o) => fetchImpl(u, { ...o, signal: AbortSignal.any([o.signal, gone]) }), timeoutMs: 30 * 60_000 });
+    const from = f.kind === 'video' ? await sound(f) : f.path;
+    if (!from) return { silent: true };
+    const body = await fs.promises.readFile(from);
+    if (from !== f.path) await dropFile(from);
+    if (gone.aborted) throw new Error('taken away');
+    const r = await p.request(c, { body, mime: from === f.path ? f.mime : 'audio/ogg', name: path.basename(from) }, { fetchImpl: (u, o) => fetchImpl(u, { ...o, signal: AbortSignal.any([o.signal, gone]) }), timeoutMs: 30 * 60_000 });
     if (!r.ok) throw Object.assign(new Error(r.error || `${p.where(c)} answered ${r.status}`), { permanent: [400, 401, 403, 404, 413, 415, 422].includes(r.status) });
     return { text: r.text, by: p.by(c) };
   }
@@ -107,8 +143,9 @@ export function createTranscriber({ db, url = '', token = '', language = 'en', w
     const until = Date.now() + retryForMs;
     for (let n = 1; ; n++) {
       try {
-        const { text, by } = await once(f, gone);
+        const { text, by, silent } = await once(f, gone);
         if (!row(id)) return;
+        if (silent) return void set.run(null, null, null, id);
         set.run('done', text, null, id);
         setBy.run(by, id);
         log.log(`voice note ${id} typed up (${text.split(' ').filter(Boolean).length} words)`);
@@ -148,10 +185,11 @@ export function createTranscriber({ db, url = '', token = '', language = 'en', w
     }
   }
 
-  // An audio upload: typed up in the background. Without the service it is just kept as audio.
+  // An audio upload, or a video for what is said in it: typed up in the background. Without the service it is just kept.
   function start(id) {
     const f = row(id);
-    if (!f || f.kind !== 'audio' || f.source !== 'upload') return false;
+    if (!f || !['audio', 'video'].includes(f.kind) || f.source !== 'upload') return false;
+    if (f.kind === 'video' && (!isOn() || knowsOn(db))) return false;
     if (!isOn()) {
       set.run('off', null, null, id);
       return false;

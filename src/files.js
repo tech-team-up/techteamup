@@ -7,6 +7,7 @@ import { cutByStop, runSsh } from './bridge.js';
 import { dropFile } from './drop.js';
 import { allOwners, teamsOn } from './teams.js';
 import { folderRefs, isFolderOf } from './refs.js';
+import { knowsOn } from './knows.js';
 
 // Files in tasks: detected in what the assistant wrote and what its tools returned,
 // fetched lazily from where the assistant runs (over SSH, or the local disk), cached
@@ -45,6 +46,10 @@ const UNREADABLE = /unsupported image format|premature end|corrupt|truncated|not
 
 const EXTS = Object.keys(EXT_KIND).join('|');
 // The most pages of a PDF the app's viewer shows; the rest are a tap away in the PDF itself.
+// Stills from a video, for an agent that reads pictures and not film: one about every STILL_S seconds, spread out further
+// in a long one.
+const STILL_S = 5;
+export const STILLS = 40;
 // sharp (thumbnails, PDF pages, attached images), loaded once and shared. main() awaits it before the
 // server listens: its CommonJS load reads dozens of files synchronously, and done by the first image job
 // after a release (a cold disk cache) it held the app's thread over a second, recorded as a freeze.
@@ -711,6 +716,42 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     return job;
   }
 
+  // A video's stills, made on first view and kept beside the PDF pages (remove() clears both).
+  const stillCount = (f) => (f?.kind === 'video' && f.duration > 0 ? Math.min(STILLS, Math.max(1, Math.ceil(f.duration / STILL_S))) : 0);
+  const stillAt = (f, n) => ((n - 0.5) * f.duration) / stillCount(f);
+  async function still(f, n) {
+    if (f?.kind === 'video' && !f.duration) {
+      await thumb(f).catch(() => null); // measures it
+      f = row(f.id);
+    }
+    if (!Number.isInteger(n) || n < 1 || n > stillCount(f)) return null;
+    const out = path.join(dir, 'pages', `${f.id}-s${n}.webp`);
+    if (fs.existsSync(out)) return out;
+    if (pageJobs.has(out)) return pageJobs.get(out);
+    const job = (async () => {
+      const src = await local(f);
+      if (!src) return null;
+      const tmp = path.join(path.dirname(out), `.${path.basename(out, '.webp')}-${crypto.randomBytes(4).toString('hex')}`);
+      try {
+        const ff = await runCmd('ffmpeg', ['-y', '-v', 'error', '-ss', stillAt(f, n).toFixed(2), '-i', src, '-frames:v', '1', `${tmp}.png`]);
+        if (ff.code === -1 || !fs.existsSync(`${tmp}.png`)) return null;
+        const sharp = await loadSharp();
+        await sharp(`${tmp}.png`).resize(1920, 1920, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toFile(`${tmp}.webp`);
+        if (!row(f.id)) return null; // removed while it was being made
+        await fs.promises.rename(`${tmp}.webp`, out);
+        return out;
+      } finally {
+        await dropFile(`${tmp}.png`, log);
+        await dropFile(`${tmp}.webp`, log);
+      }
+    })().catch((e) => {
+      log.error(`still ${f.id} ${n}: ${e.message}`);
+      return null;
+    }).finally(() => pageJobs.delete(out));
+    pageJobs.set(out, job);
+    return job;
+  }
+
   // A picture with nothing in it: all white, or wholly see-through (Word's spacer images,
   // ~WRD0002.jpg, are plain white 100x100 squares). On a card it looks like a picture that failed
   // to load, so the strip leaves it out. Read from its thumbnail, remembered beside it.
@@ -792,6 +833,19 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
       const buf = await sharp(f.cached).rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer().catch(() => null);
       if (buf) images.push(`data:image/jpeg;base64,${buf.toString('base64')}`);
     }
+    // What a video shows, in the places the pictures leave. Not while Who gets what is on: nobody has checked it.
+    const films = knowsOn(db) ? [] : rows.filter((x) => x.kind === 'video');
+    for (const [i, v] of films.entries()) {
+      if (!v.duration) await thumb(v).catch(() => null);
+      const f = row(v.id);
+      const all = stillCount(f);
+      const take = Math.min(all, Math.floor((6 - images.length) / (films.length - i)));
+      for (let k = 0; k < take; k++) {
+        const p = await still(f, 1 + Math.floor((k * all) / take));
+        const buf = p && (await sharp(p).resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer().catch(() => null));
+        if (buf) images.push(`data:image/jpeg;base64,${buf.toString('base64')}`);
+      }
+    }
     // The words of the voice notes among them, for the record of what an answer said.
     const said = rows.filter((f) => f.kind === 'audio' && f.transcript).map((f) => f.transcript).join('\n\n');
     return { text, images, said, ids: rows.map((f) => f.id) };
@@ -799,12 +853,21 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
 
   // What the assistant is told about an audio file's words (voice notes).
   function spoken(f) {
+    if (f.kind === 'video') return shown(f);
     if (f.kind !== 'audio') return '';
     if (f.transcript_status === 'done') return f.transcript ? `\n  Voice note, typed up by ${f.transcript_by || "TechTeamUp's own Whisper"} (take it as the owner's words): "${f.transcript}"` : '\n  Voice note: no words were heard in it.';
     if (f.transcript_status === 'failed') return `\n  Voice note: it could not be typed up (${f.transcript_error || 'unknown reason'}). Listen to it at the link above.`;
     if (f.transcript_status === 'pending') return `\n  ${VOICE_PENDING} Listen to it at the link above, or ask the owner.`;
     if (f.transcript_status === 'off') return '\n  Voice note: not typed up, as no speech-to-text service is connected in this workspace. Listen to it at the link above.';
     return '';
+  }
+  // And about a video: what is said in it, and where its stills are.
+  function shown(f) {
+    const n = stillCount(f);
+    const stills = n ? `\n  Stills from it: the same link with /still/1${n > 1 ? ` to /still/${n}, one about every ${Math.round(f.duration / n)} seconds` : ''}.` : '';
+    if (knowsOn(db)) return stills;
+    const said = { done: f.transcript ? `What is said in it, typed up by ${f.transcript_by || "TechTeamUp's own Whisper"} (take it as the owner's words): "${f.transcript}"` : 'No words were heard in it.', failed: `What is said in it could not be typed up (${f.transcript_error || 'unknown reason'}).`, pending: 'What is said in it is still being typed up.' }[f.transcript_status];
+    return `${said ? `\n  ${said}` : ''}${stills}`;
   }
   const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
   const len = (s) => (s ? `, ${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '');
@@ -864,7 +927,7 @@ export function createFiles({ db, dir, fetcher: given = null, transcriber = null
     return n;
   }
 
-  return { dir, latestImages, forPath, pathRow, saveUpload, uploadsUsed, sweepUnsent, row, check, local, thumb, pdfPages, pdfPage, attachments, lineFor, claim, requestFiles, discard, remove, transcriber,
+  return { dir, latestImages, forPath, pathRow, saveUpload, uploadsUsed, sweepUnsent, row, check, local, thumb, pdfPages, pdfPage, still, attachments, lineFor, claim, requestFiles, discard, remove, transcriber,
     get enabled() {
       return !!fetcherNow();
     },

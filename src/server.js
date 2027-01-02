@@ -955,7 +955,7 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
     ['GET', /^\/t\/[^/]+(\/(pane|partial|live|files|\d+|\d+\/partial|calls\/[^/]+|\d+\/calls\/[^/]+))?$/],
     ['POST', /^\/t\/[^/]+\/(message|approve|snooze|question|people|status|private|open|repeat\/\d+\/\w+)$/], ['POST', /^\/t\/[^/]+\/queued\/\d+\/\w+$/],
     ['PUT', /^\/t\/[^/]+\/upload$/], ['DELETE', /^\/uploads\/[^/]+$/],
-    ['GET', /^\/files\/(meta|[^/]+(\/(thumb|pages|page\/\d+))?)$/],
+    ['GET', /^\/files\/(meta|[^/]+(\/(thumb|pages|page\/\d+|still\/\d+))?)$/],
     ['GET', /^\/manage$/], ['POST', /^\/manage(\/undo)?$/], ['GET', /^\/archive$/], ['POST', /^\/done\/read$/], ['GET', /^\/search$/], ['GET', /^\/api\/search$/],
     ['GET', /^\/urgent$/], ['POST', /^\/u\/\d+\/answer$/],
     // Whether they may approve it is asked in gated.js, every time.
@@ -3395,6 +3395,14 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
   app.get('/files/:id/page/:n', async (req, res) => {
     const f = fileFor(req, req.params.id);
     const p = f && (await files.pdfPage(f, Number(req.params.n)).catch(() => null));
+    if (!p) return res.status(404).end();
+    res.setHeader('Cache-Control', 'private, max-age=604800');
+    sendFrom(res.type('image/webp'), p);
+  });
+  // A still from a video, for whoever may open the video.
+  app.get('/files/:id/still/:n', async (req, res) => {
+    const f = fileFor(req, req.params.id);
+    const p = f && (await files.still(f, Number(req.params.n)).catch(() => null));
     if (!p) return res.status(404).end();
     res.setHeader('Cache-Control', 'private, max-age=604800');
     sendFrom(res.type('image/webp'), p);
