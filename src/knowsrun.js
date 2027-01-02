@@ -451,11 +451,10 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     // Taps are the app's own words. What has no person behind it (a routine's note, an approval's result) isn't sorted here.
     tasks.message = async (ref, text, o = {}) => {
       const at = getTask(db, ref)?.id;
-      const had = extra.get(at);
       const words = new Map();
       try { return await check(ref, text, o, words); } catch (e) {
-        // Tried again later as if never sent, so what was set aside for its turn goes back.
-        if (e.away) { if (had) extra.set(at, had); else extra.delete(at); early.delete(at); words.forEach((v, id) => read.set(id, v)); }
+        // Tried again later as if never sent, so its files' words go back.
+        if (e.away) { early.delete(at); words.forEach((v, id) => read.set(id, v)); }
         throw e;
       }
     };
@@ -469,19 +468,26 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       const spoken = o.files?.said || '';
       // Each file is read first. One not everybody here may have isn't put in front of the agent in this work.
       const ids = o.files?.ids || [];
+      const beside = []; // for its own turn, and only once it is really sent
       for (const id of ids) await api.readFile(id, { taskId: t.id, teamId: t.brand_id, apart: isPrivate(db, t.id) && !own, own, by: uid });
       ids.forEach((id) => read.has(id) && words.set(id, read.get(id)));
       const out = ids.filter((id) => (files.row(id)?.kind !== 'audio' || unheard(files.row(id))) && (K.sickFile(db, id) || !readers.every((u) => K.mayFile(db, u, id))));
       out.forEach((id) => read.delete(id));
-      add(t.id, wordsIn(ids));
+      beside.push(wordsIn(ids));
       if (out.length) {
         o = { ...o, files: out.length === ids.length ? null : await files.attachments(ids.filter((id) => !out.includes(id)), baseUrl()) };
         const parts = [];
         for (const id of out.filter((x) => !K.sickFile(db, x))) { const got = await part(id, readers); if (got) parts.push(`From the file:\n${got}`); }
-        if (parts.length) add(t.id, `The file sent with this can’t be opened here, as not everyone reading may have all of it. Below is the part they all may have. Work from that, say in a line that some was left out, and offer a private task for the rest.\n${parts.join('\n\n')}`);
-        else add(t.id, `${out.length === 1 ? 'A file' : `${out.length} files`} sent with this can’t be used here, as not everyone reading may have what it holds. Say so in a line and offer to start a private task for it.`);
+        if (parts.length) beside.push(`The file sent with this can’t be opened here, as not everyone reading may have all of it. Below is the part they all may have. Work from that, say in a line that some was left out, and offer a private task for the rest.\n${parts.join('\n\n')}`);
+        else beside.push(`${out.length === 1 ? 'A file' : `${out.length} files`} sent with this can’t be used here, as not everyone reading may have what it holds. Say so in a line and offer to start a private task for it.`);
       }
-      if (!typed.trim() && !spoken) return send(ref, out.length && out.length === ids.length ? 'I sent a file.' : text, o);
+      // Somebody has started reading it since: it was never checked for them, so it waits and is checked again.
+      const goes = (...a) => {
+        if (K.readersOfTask(db, t.id).some((u) => !readers.includes(u))) throw Object.assign(say('Somebody else can read this task now, so this has to be checked again. It hasn’t been sent. Send it again.'), { away: true });
+        beside.forEach((x) => add(t.id, x));
+        return send(...a);
+      };
+      if (!typed.trim() && !spoken) return goes(ref, out.length && out.length === ids.length ? 'I sent a file.' : text, o);
       if (typed.trim() && !spoken) api.begin(t, typed);
       const r = await api.incoming({ text: [typed, spoken].filter(Boolean).join('\n\n'), userId: uid, readers, taskId: t.id, own, teamId: t.brand_id, apart: isPrivate(db, t.id) && !own });
       if (r.unsure) { early.delete(t.id); throw say('This couldn’t be checked for everyone who reads this task, so it hasn’t been sent. Ask it in a private task instead.', 422); }
@@ -495,14 +501,14 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       const same = r.words === [typed, spoken].filter(Boolean).join('\n\n');
       // Words that were cut can't be used in an instruction others read, so it is asked again without them.
       if (!same) early.delete(t.id);
-      if (r.kept && r.words.trim()) add(t.id, LEFT_OUT);
-      if (r.more.length) add(t.id, `They may have more on this than everyone reading here may (${r.more.join(', ')}). Offer once, in a line, to start a private task for it.`);
+      if (r.kept && r.words.trim()) beside.push(LEFT_OUT);
+      if (r.more.length) beside.push(`They may have more on this than everyone reading here may (${r.more.join(', ')}). Offer once, in a line, to start a private task for it.`);
       if (!r.words.trim() && r.asked.length) r.words = 'I asked about something that isn’t for everyone here.';
       if (!r.words.trim()) { if (r.health && !r.kept) throw say(K.HEALTH_LEFT); return { ref: t.ref, kept: true }; }
       // What a voice note said stays with its writer and the owners when part of it was cut.
       const f = spoken && !same ? { ...o.files, text: '[A voice note was sent with this. Its words are above.]', said: '' } : o.files;
       if (spoken && same) o.files.ids.filter((id) => files.row(id)?.kind === 'audio').forEach((id) => K.setFile(db, id, []));
-      return send(ref, same ? text : r.words, { ...o, files: f });
+      return goes(ref, same ? text : r.words, { ...o, files: f });
     };
     const make = tasks.create;
     tasks.create = async (a) => {

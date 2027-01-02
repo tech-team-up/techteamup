@@ -2757,6 +2757,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   const waitingFiles = (req) => ownUploads(req, Array.isArray(req.body.files) ? req.body.files.filter((x) => typeof x === 'string').slice(0, 20) : []).map((id) => files?.row(id)).filter(Boolean).map((f) => ({ id: f.id, name: f.name, kind: f.kind }));
   app.post('/t/:ref/message', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
+    const up = getTask(db, req.params.ref) ? cardKey(getTask(db, req.params.ref)) : null; // the card on it as this arrived
     try {
       const ids = ownUploads(req, Array.isArray(req.body.files) ? req.body.files.filter((x) => typeof x === 'string').slice(0, 20) : []);
       let task = getTask(db, req.params.ref);
@@ -2786,8 +2787,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
         if (wantsJson) return res.json({ ref: task.ref, held: true, queue: queueFor(task.id) });
         return res.redirect(303, `/t/${task.ref}`);
       }
-      const waiting = task && receipt && later?.get(receipt);
-      if (waiting && later.writer(receipt) === (req.user?.id ?? later.writer(receipt))) return res.json({ ref: task.ref, waits: true, later: v.laterHtml(later.forTask(task.id, holder())) });
+      if (task && later?.waiting(receipt, req.user?.id ?? null, task.id)) return res.json({ ref: task.ref, waits: true, later: v.laterHtml(later.forTask(task.id, holder())) });
       // Held voice notes go later without a sender, so only the owner's are held.
       if (task && voiceSends && !asking && ownerIdOf(db, task) === (req.user?.id ?? ownerIdOf(db, task)) && voiceSends.holds(task.id, ids)) {
         voiceSends.hold({ id: receipt || `srv-${crypto.randomUUID()}`, taskId: task.id, text: req.body.text, ids, device, card: cardOf(req) ?? cardKey(task) });
@@ -2820,7 +2820,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       const t = e.away && later && wantsJson && !(req.body.tap || req.body.beside || (req.body.q != null && req.body.q !== '')) ? getTask(db, req.params.ref) : null;
       if (t) {
         const id = typeof req.body.receipt === 'string' && /^[\w-]{8,64}$/.test(req.body.receipt) ? `web-${req.body.receipt}` : undefined;
-        later.add({ kind: 'message', ref: t.ref, text: req.body.text, files: waitingFiles(req), userId: req.user?.id ?? null, card: cardOf(req), waits: true, id });
+        later.add({ kind: 'message', ref: t.ref, text: req.body.text, files: waitingFiles(req), userId: req.user?.id ?? null, card: cardOf(req) ?? up, waits: true, id });
         tasks.markSeen(t.id);
         return res.json({ ref: t.ref, waits: true, later: v.laterHtml(later.forTask(t.id, holder())) });
       }
@@ -3555,7 +3555,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       // The page chooses the id, so words sent again (the answer was lost, or a reload cut it off) are one ask.
       const id = typeof req.body.id === 'string' && /^[\w-]{16,64}$/.test(req.body.id) ? req.body.id : null;
       if (id && ask.get(id) && db.prepare('SELECT user_id FROM asks WHERE id = ?').get(id).user_id !== (req.user?.id ?? null)) return res.status(409).json({ error: 'Send that again.' });
-      if (id && later?.get(id)) return later.writer(id) === (req.user?.id ?? later.writer(id)) ? res.json({ later: later.get(id) }) : res.status(409).json({ error: 'Send that again.' });
+      const waits = later?.waiting(id, req.user?.id ?? null);
+      if (waits) return res.json({ later: waits });
       const got = await (ask.begin || ask.start)(req.body.text, { files: ids, id, userId: req.user?.id ?? null, ...teamAsked(req.body) });
       // With Who gets what on, the words as they were kept, so the page doesn't go on showing what was left out.
       res.json({ id: got, ...ask.get(got), ...(knows?.on() ? { text: db.prepare('SELECT text FROM asks WHERE id = ?').get(got)?.text } : {}) });

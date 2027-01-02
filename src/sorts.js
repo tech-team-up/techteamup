@@ -89,6 +89,8 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
         if (!e.declined || !/^no\b/i.test(String(await complete(SICK_PROMPT, text)).trim())) throw e;
         return { bare: text, words: own ? text : '', kept: 0, health: 0, more: [], asked: [], held: [], facts: [], unsure: !own };
       }
+      // No list at all, or more than one look reads: not checked, so it isn't for anybody else.
+      if (!own && (!d.read || text.length > 60_000 || d.facts.length >= 80)) return { bare: text, words: '', kept: 0, health: 0, more: [], asked: [], held: [], facts: [], unsure: true };
       if (doubt && d.quiet) own = true; // said for themselves after all
       let kept = 0;
       const ids = [];

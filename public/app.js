@@ -1715,7 +1715,13 @@ if (ask) {
       // Signed out, or somebody else signed in by now: kept for its sender, and it goes when they are back.
       if (r.status >= 400 && r.status < 500 && r.status !== 401 && !d.otherPerson) c.error = d.error;
       if (!r.ok) throw new Error(d.error);
-      if (d.later) { drop(c); return showLater(d.later); }
+      if (d.later) {
+        // The same card becomes the waiting one, so the words are never there twice.
+        if (cards.some((x) => x !== c && x.laterId === d.later.id)) c.el.remove(), cards.splice(cards.indexOf(c), 1);
+        else Object.assign(c, { laterId: d.later.id, id: null });
+        remember();
+        return showLater(d.later);
+      }
       Object.assign(c, { id: d.id, state: 'task', ref: d.ref, title: d.title || '', joined: !!d.joined, sorting: d.status === 'running', ...(typeof d.text === 'string' && d.text ? { text: d.text } : {}) }); // the words as kept: some may have been left out
       render(c);
       remember();

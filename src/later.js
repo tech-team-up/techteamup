@@ -103,6 +103,11 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
       taskId = t.id;
       card ??= cardKey(t);
     }
+    if (row(id)) { // the same send again, or by chance somebody else's number
+      const r = row(id);
+      if (waits && r.waits && r.kind === kind && r.task_id === taskId && r.user_id === userId) return view(r, nowMs);
+      id = crypto.randomUUID();
+    }
     const due = waits ? nowMs + AGAIN : sendAt(at, nowMs);
     db.prepare('INSERT INTO later (id, kind, task_id, text, files, due_at, created_at, user_id, team_id, own, card, waits) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, kind, taskId, body, JSON.stringify(list), due, nowMs, userId, place?.team ?? null, place?.own == null ? null : place.own ? 1 : 0, card, waits ? 1 : 0);
     const r = row(id);
@@ -143,7 +148,7 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
   // Send one: claimed first (pending -> sending), so two passes never send it twice.
   async function fire(r, nowMs = Date.now()) {
     if (!db.prepare("UPDATE later SET status = 'sending', fired_at = ? WHERE id = ? AND status = 'pending'").run(nowMs, r.id).changes) return false;
-    return deliver({ ...r, status: 'sending', fired_at: nowMs });
+    return deliver(row(r.id)); // as it reads now: it may have been changed since the list was made
   }
 
   async function deliver(r) {
@@ -155,7 +160,8 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
         if (r.user_id != null && !person(db, r.user_id)) throw new Error('whoever wrote it no longer has a login.');
         if (r.user_id != null && r.team_id != null) askPlace(db, r.user_id, { team: r.team_id, own: !!r.own });
         // The ask's id comes from this one, so a restart mid-send finds it rather than asking twice.
-        const askId = `later-${r.id}`;
+        // One that waited keeps the id it was first sent with, so the two are never both taken.
+        const askId = r.waits ? r.id : `later-${r.id}`;
         await (ask.begin || ask.start)(r.text, { files: ids, id: askId, userId: r.user_id ?? null, team: r.team_id ?? null, own: r.own == null ? null : !!r.own });
         db.prepare("UPDATE later SET status = 'sent', ask_id = ? WHERE id = ?").run(askId, r.id);
       } else {
@@ -169,7 +175,7 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
         if (r.user_id != null && (!by || !canSee(db, by, t) || (w.type === 'agent' && !mayUseAgent(db, by, w.id)))) throw new Error('whoever wrote it no longer has access to this task.');
         claim(ids, t.id);
         // Sent as the owner's own message at this moment (a held message carries the files it was written with).
-        await tasks.message(t.ref, r.text, { files: ids.length ? await attachments(ids) : null, receipt: `later-${r.id}`, byHand: false, card: r.card, user: by, bystander: !!by && !isAdmin(by) && ownerIdOf(db, t) !== by.id });
+        await tasks.message(t.ref, r.text, { files: ids.length ? await attachments(ids) : null, receipt: r.waits ? r.id : `later-${r.id}`, byHand: false, card: r.card, user: by, bystander: !!by && !isAdmin(by) && ownerIdOf(db, t) !== by.id });
         db.prepare("UPDATE later SET status = 'sent', seen = 1 WHERE id = ?").run(r.id);
       }
       log.log?.(`send later: sent ${r.kind} ${r.id}`);
@@ -222,6 +228,8 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
     tick,
     recover,
     view,
+    // What waits under the id it was sent with: that person's, for that task (null: the Ask box).
+    waiting: (id, userId, taskId = null) => { const r = id && row(id); return r && r.waits && r.user_id === userId && r.task_id === taskId ? view(r) : null; },
     get: (id) => (row(id) ? view(row(id)) : null),
     writer: (id) => row(id)?.user_id ?? accountOwnerId(db),
     // The Ask box's list: held asks, then sent ones whose outcome hasn't been seen yet.
