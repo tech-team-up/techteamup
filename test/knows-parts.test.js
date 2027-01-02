@@ -149,6 +149,7 @@ test('a page read for one person in work others read carries only what all of th
   c.task('W-1', c.bea);
   c.task('W-2', c.bea, true);
   const got = (await k.cut(agent, 's-W-1', { tool: 'browser', text: 'page words 18,400', page: true })).text;
+  assert.match(got, /say it’s connected and stop there/, 'a sign-in check can answer, though part of the page is held back');
   assert.match(got, /Doors open/);
   assert.doesNotMatch(got, /18,400/);
   assert.doesNotMatch((await k.cut(agent, 's-W-2', { tool: 'browser', text: 'x', page: true })).text, /18,400/, 'alone, and it is the company’s: cut as well');
@@ -429,4 +430,10 @@ test('a kind the first answer left out is asked about again, and given to nobody
   const c = company(); K.setJob(c.db, c.alex, c.sam, 'Buyer'); K.addKind(c.db, { name: 'Stock', details: [] }); K.addKind(c.db, { name: 'Pay', details: [] }); const asked = [];
   await createSorts({ db: c.db, complete: async (_s, u) => { asked.push(u.split('Kinds:')[1].split('As it stands')[0]); return JSON.stringify({ rows: asked.length === 1 ? [] : [{ kind: 'Stock', level: 'all' }] }); } }).suggestFor(c.sam);
   assert.equal(asked.length, 2); assert.deepEqual(Object.fromEntries(K.rowsOf(c.db, c.sam, 'suggested').map((r) => [r.name, r.level])), { Stock: 'all', Pay: 'none' });
+});
+
+test('a page is filed record by record, so a phone number doesn’t take the message with it; what people write isn’t', async () => {
+  const c = company(); const seen = []; const s = createSorts({ db: c.db, complete: async (_s, u) => { seen.push(u); return JSON.stringify({ facts: [], asks: [], clean: '', bare: '' }); } });
+  await s.sort('x', { by: 'A page the agent opened', outside: true, page: true }); await s.sort('x', { by: 'Notes', outside: true }); await s.sort('x', { by: 'Sam' });
+  assert.deepEqual(seen.map((u) => /a fact of its own/.test(u)), [true, false, false]);
 });

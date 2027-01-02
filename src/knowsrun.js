@@ -171,7 +171,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
   // facts all of them may have. A kind nobody has met yet on a company site is put to the owner, as with other systems.
   async function pageFor(uids, text, company) {
     if (!uids.length) return [];
-    const [holds, got] = await Promise.all([sorts.holds(text), sorts.sort(text, { by: 'A page the agent opened', outside: true })]);
+    const [holds, got] = await Promise.all([sorts.holds(text), sorts.sort(text, { by: 'A page the agent opened', outside: true, page: true })]);
     const ok = async (f) => !!f && typeof f === 'object' && !(f.health && !sorts.healthOn()) && (mayAllHave(uids, f) || (!K.kindNamed(db, f.kind) && !uids.some((u) => isOutside(db, u)) && await sorts.openToAll(f)));
     const may = [];
     for (const f of got.facts) if (await ok(f) && String(f.text || '').trim()) may.push(f.text);
@@ -293,7 +293,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
         if (uids.length && (uids.every((u) => isOwner(db, u)) || (uids.length === 1 && uids[0] === whose))) return { ...whole, all: true };
         const got = await pageFor(uids, text, whose === 0);
         // With nothing to keep back it can be used like any other page. Otherwise they get what they may have from it.
-        return got ? { ok: true, text: JSON.stringify({ page: got, note: `${ONLY} Nothing can be pressed or typed on this page here, because part of it isn’t for everyone reading this work. Opening the exact page for the record they need may avoid that. If it doesn’t, say that step is one for an owner.` }) } : whole;
+        return got ? { ok: true, text: JSON.stringify({ page: got, note: `${ONLY} The page itself opened. If you opened it to check that somebody’s sign-in works and it shows them signed in or held their own records, it works: say it’s connected and stop there, without offering a private task. Nothing can be pressed or typed on this page here, because part of it isn’t for everyone reading this work. Opening the exact page for the record they need may avoid that. If it doesn’t, say that step is one for an owner.` }) } : whole;
       }
       let alone = '';
       let r = await layouts.trim({ tool, text, uids, args });
