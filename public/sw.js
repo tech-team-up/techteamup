@@ -38,6 +38,9 @@ async function asKept(res) {
 }
 
 async function dropOtherBuilds() {
+  // The version before this kept every page, /feedback too if it was opened in between.
+  const kept = await caches.open(PAGES);
+  for (const req of await kept.keys()) if (/^\/feedback(\/|$)/.test(new URL(req.url).pathname)) await kept.delete(req);
   const shell = await caches.open(SHELL);
   // Only once this build can open offline by itself: a half-done pre-cache keeps the old one.
   if (!(await shell.match(`${BUILD_DIR}app.js`))) return;

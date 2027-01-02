@@ -3812,7 +3812,7 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
   const tabHere = () => !!feedback?.enabled && !member() && !viewer()?.runsSettings;
   app.get('/feedback', (req, res, next) => {
     if (!help?.enabled && !tabHere()) return next();
-    const tasks = tabHere() ? feedback.sent().filter((t) => canSee(db, req.user, getTask(db, t.ref))) : [];
+    const tasks = tabHere() ? feedback.sent(req.user?.id ?? null).filter((t) => canSee(db, req.user, getTask(db, t.ref))) : [];
     page(res.set('Cache-Control', 'no-store'), { title: 'Your feedback', page: 'wide', active: 'feedback', wide: feedbackPage({ reports: help?.enabled ? help.mine(req.user?.id ?? null) : [], tasks, tab: tabHere(), help: !!help?.enabled }) });
   });
   app.get('/feedback/:id', (req, res, next) => {
@@ -3865,7 +3865,7 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
   app.post('/api/feedback', express.json({ limit: '5mb' }), async (req, res) => {
     if (!feedback?.enabled) return res.status(404).json({ error: 'not found' });
     try {
-      res.status(201).json(await feedback.submit(req.body || {}, { userAgent: req.get('user-agent') || '' }));
+      res.status(201).json(await feedback.submit(req.body || {}, { userAgent: req.get('user-agent') || '', userId: req.user?.id ?? null }));
     } catch (e) {
       if (!e.status) log.error(`feedback: ${e.stack || e.message}`);
       res.status(e.status || 500).json({ error: e.status ? e.message : "Couldn't send it. Try again." });

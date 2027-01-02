@@ -100,7 +100,10 @@ function build() {
     e.preventDefault();
     usePicture(() => f);
   });
-  ta.addEventListener('input', pastLink);
+  ta.addEventListener('input', () => {
+    state.cid = uid(); // other words are another report, for the same reason as with a note or a picture
+    pastLink();
+  });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     send();
@@ -480,7 +483,8 @@ document.addEventListener('click', async (e) => {
 });
 const replying = document.querySelector('[data-help-reply]');
 if (replying) {
-  const cid = uid(); // one page, one reply: the page is drawn again once it has gone
+  let cid = uid();
+  replying.addEventListener('input', () => (cid = uid())); // other words are another reply: never answered with one the server already has
   replying.addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = replying.querySelector('button');

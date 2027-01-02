@@ -7,7 +7,8 @@
 //                    got an answer from the workspace's tools (null: not since this start)
 //   GET /help        ->  {reports: [{id, kind, words, page, device, at, name, email, picture, version}]}: private
 //                        Help & feedback reports waiting for an answer (HELP_PRIVATE, src/help.js). One the person has
-//                        written on since also has reply (the id of the last of it) and earlier [{from, words, at}]
+//                        written on since also has reply (the id of the last of it), parts [{id, words}] (each thing
+//                        not answered yet; id null: the report itself) and earlier [{from, words, at}]
 //   GET /help/picture/<id>  ->  the picture sent with one (picture: true), as a JPEG
 //   POST /help/answer {id, answer, reply}  ->  {id, answer}, as stored after; it shows on that person's own page for it.
 //                        reply: as GET /help gave it. Refused when they have written again since

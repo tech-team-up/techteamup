@@ -522,7 +522,8 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
   }
 
   // Private reports waiting for an answer, for the people who run the server (the operator's socket): new ones, and ones
-  // the person has written on since. words: all they said since the last answer; reply: the last of it, to answer it by.
+  // the person has written on since. words: all they said since the last answer, and parts the
+  // same one by one (id: null for the report itself); reply: the last of it, to answer it by.
   const inbox = () =>
     db
       .prepare("SELECT h.id, h.kind, h.words, h.page, h.device, h.posted_at AS at, u.name, u.email, EXISTS (SELECT 1 FROM help_pictures p WHERE p.report_id = h.id) AS picture FROM help_reports h LEFT JOIN users u ON u.id = h.user_id WHERE h.status = 'sent' AND COALESCE((SELECT from_team FROM help_replies WHERE report_id = h.id ORDER BY id DESC LIMIT 1), 0) = 0 ORDER BY h.id")
@@ -531,7 +532,7 @@ export function createHelp({ db, adapter = null, files = null, relayUrl = DEFAUL
         const all = [{ words: r.words, created_at: r.at }, ...replies(r.id)];
         const from = all.findLastIndex((x) => x.from_team) + 1;
         const last = all.at(-1);
-        const more = last.id ? { words: all.slice(from).map((x) => x.words).join('\n\n'), at: last.created_at, reply: last.id, earlier: all.slice(0, from).map((x) => ({ from: x.from_team ? 'support' : 'them', words: x.words, at: x.created_at })) } : {};
+        const more = last.id ? { words: all.slice(from).map((x) => x.words).join('\n\n'), at: last.created_at, reply: last.id, parts: all.slice(from).map((x) => ({ id: x.id ?? null, words: x.words })), earlier: all.slice(0, from).map((x) => ({ from: x.from_team ? 'support' : 'them', words: x.words, at: x.created_at })) } : {};
         return { ...r, ...more, picture: !!r.picture, version };
       });
   // Any private report's picture, answered or not.

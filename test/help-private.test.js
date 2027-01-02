@@ -129,6 +129,7 @@ test('a reply goes back to the people who run the server with what came before, 
   const two = help.reply(id, staff, { message: 'On my phone too' });
   const [r] = (await call('GET', '/help')).reports;
   assert.deepEqual([r.id, r.reply, r.words, r.email], [id, two.id, 'Still broken\n\nOn my phone too', 'staff@example.test']);
+  assert.deepEqual(r.parts, [{ id: one.id, words: 'Still broken' }, { id: two.id, words: 'On my phone too' }]);
   assert.deepEqual(r.earlier.map((x) => [x.from, x.words]), [['them', 'It broke'], ['support', 'Fixed.']]);
   for (const reply of [undefined, one.id]) assert.equal((await call('POST', '/help/answer', { id, answer: 'Sorry', reply })).code, 400, 'there is more they have not read');
   assert.equal((await call('POST', '/help/answer', { id, answer: 'Now it is.', reply: two.id })).code, 200);

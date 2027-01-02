@@ -115,6 +115,21 @@ test('staff reach help and their answer from the tab, on a computer, a tablet an
   await page.locator('.fb-thread').getByText('I can’t see People').waitFor();
   assert.equal(help.inbox().find((r) => r.reply).words, 'I can’t see People');
   if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/ticket-412.png` });
+  // The reply got there and its answer was lost: the same words again are there once, and changed words go as well.
+  const lost = async (r) => {
+    await r.fetch();
+    await r.abort();
+  };
+  for (const then of ['Same words', 'Other words']) {
+    await pageReady(page);
+    await page.fill('#fb-reply', 'Same words');
+    await page.route('**/reply', lost, { times: 1 });
+    await page.getByRole('button', { name: 'Send reply' }).click();
+    await page.locator('.fb-reply .help-err').waitFor();
+    if (then !== 'Same words') await page.fill('#fb-reply', then);
+    await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Send reply' }).click()]);
+  }
+  assert.deepEqual(help.inbox().find((r) => r.reply).parts.map((x) => x.words), ['I can’t see People', 'Same words', 'Same words', 'Other words']);
   assert.equal(await page.evaluate(async () => (await Promise.all((await caches.keys()).map(async (k) => (await (await caches.open(k)).keys()).map((r) => r.url)))).flat().filter((u) => u.includes('/feedback')).filter((u) => !u.includes('/static/')).length), 0, 'no copy is kept on the device');
   // Sent from the list: it is there when the panel closes.
   await page.goto(`${base}/feedback`);
@@ -141,6 +156,8 @@ test('where the Feedback tab files a task, /feedback lists the tasks, and its bu
   const html = await get('owner');
   assert.match(html, new RegExp(`href="/t/${r.ref}"[^]*?The list jumps`));
   assert.match(html, /href="https:\/\/github.com\/x\/y\/issues\/1" target="_blank"/);
+  const other = await addPerson(db, { email: 'two@example.test', name: 'Two', role: 'admin', password: PW });
+  assert.ok(other && !(await get('two')).includes('The list jumps'), 'another admin can open the task, and it is still not theirs here');
   const staff = await get('staff');
   assert.ok(!staff.includes('The list jumps') && !staff.includes('Group by week'), 'each person has their own');
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', timeout: 30_000 });

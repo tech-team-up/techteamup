@@ -41,9 +41,15 @@ export function decodeImage(dataUrl) {
 export function createAppFeedback({ db, tasks, files = null, baseUrl, brand, project = '', appName = 'TechTeamUp', now = Date.now, log = console }) {
   const baseOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl; // live: the setup can change it
   db.exec(APP_FEEDBACK_SCHEMA);
+  // Who sent it. Older rows never said: they are the only person's where there is one, and otherwise nobody's.
+  if (!db.prepare('PRAGMA table_info(app_feedback)').all().some((c) => c.name === 'user_id')) {
+    db.exec('ALTER TABLE app_feedback ADD COLUMN user_id INTEGER');
+    const people = db.prepare('SELECT id FROM users').all();
+    if (people.length === 1) db.prepare('UPDATE app_feedback SET user_id = ?').run(people[0].id);
+  }
   const enabled = !!brand;
 
-  async function submit(b = {}, { userAgent = '' } = {}) {
+  async function submit(b = {}, { userAgent = '', userId = null } = {}) {
     if (!enabled) throw new FeedbackError(404, 'Feedback is not set up.');
     const kind = KINDS[b.kind] ? String(b.kind) : 'problem';
     const message = String(b.message || '').trim();
@@ -74,7 +80,7 @@ export function createAppFeedback({ db, tasks, files = null, baseUrl, brand, pro
     if (img && files) file = await files.saveUpload({ name: `feedback-screenshot-${new Date(now()).toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${img.ext}`, mime: img.mime, stream: Readable.from([img.buf]), taskId: null });
     // with a picture the task is started here, with the picture in its first message (as the Ask box does)
     const t = await tasks.create({ brand, project, tags: ['App build'], title, brief, request: message, start: !file });
-    db.prepare('INSERT OR IGNORE INTO app_feedback (client_id, task_ref, created_at) VALUES (?, ?, ?)').run(cid || `server-${t.ref}`, t.ref, now());
+    db.prepare('INSERT OR IGNORE INTO app_feedback (client_id, task_ref, created_at, user_id) VALUES (?, ?, ?, ?)').run(cid || `server-${t.ref}`, t.ref, now(), userId);
     if (file) {
       const taskId = getTask(db, t.ref).id;
       files.claim([file.id], taskId, 'request');
@@ -91,11 +97,11 @@ export function createAppFeedback({ db, tasks, files = null, baseUrl, brand, pro
     return thanks(t.ref);
   }
 
-  // The tasks made from it, for /feedback. A deleted one is left out.
-  const sent = () =>
+  // The tasks made from what this person sent, for /feedback. A deleted one is left out.
+  const sent = (userId) =>
     db
-      .prepare('SELECT t.ref, t.title, t.status, f.created_at AS at FROM app_feedback f JOIN tasks t ON t.ref = f.task_ref WHERE t.deleted_at IS NULL ORDER BY f.created_at DESC')
-      .all()
+      .prepare('SELECT t.ref, t.title, t.status, f.created_at AS at FROM app_feedback f JOIN tasks t ON t.ref = f.task_ref WHERE f.user_id IS ? AND t.deleted_at IS NULL ORDER BY f.created_at DESC')
+      .all(userId)
       .map((t) => ({ ...t, title: t.title.startsWith(`${appName} feedback: `) ? t.title.slice(appName.length + 11) : t.title }));
 
   return { enabled, submit, sent };
