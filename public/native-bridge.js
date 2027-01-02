@@ -43,12 +43,32 @@
   function sameApp(u) {
     try { var x = new URL(u, location.href); return x.origin === location.origin || (cfg.apiOrigin && x.origin === cfg.apiOrigin) || (cfg.linkHosts || []).indexOf(x.host) >= 0; } catch (e) { return false; }
   }
+  /** Our own server, the only place our sign-in is ever sent */
+  function mine(u) {
+    try { var x = new URL(u, location.href); return x.origin === location.origin || (!!cfg.apiOrigin && x.origin === cfg.apiOrigin) || (x.protocol === 'https:' && (cfg.linkHosts || []).indexOf(x.host) >= 0); } catch (e) { return false; }
+  }
   function headers(extra) {
     var h = { 'Content-Type': 'application/json' };
     return Promise.resolve(cfg.fetchAuth ? cfg.fetchAuth() : {}).then(function (a) { return Object.assign(h, a || {}, extra || {}); });
   }
 
   /* ---------- downloads: save on the phone, then the share sheet ---------- */
+  // A file is written to the phone in pieces as it arrives, so its size is limited by the phone's space and not by the
+  // app's memory. Anything slow shows a bar with how far it has got, and anything that fails says so and what to do.
+  // The copy sits in the app's own cache only for as long as the share needs it:
+  //  - a failed or stopped download is cleared at once, and so is a shared file on an iPhone, which says when the share is over;
+  //  - Android says only that the person is back in the app, and the app they chose can still be reading, so a shared
+  //    file goes KEEP_MS after that. If the app is closed first, it goes the next time the app is opened.
+  // A clear-up the phone refuses is tried again every half minute while the app is open, and at its next start.
+  var DOWNLOADS = 'native-downloads'; // the one folder, inside the app's cache, that downloads are ever written to
+  var PIECE = 1536 * 1024;            // bytes a write; must divide by 3, so each piece is whole base64
+  var SILENCE_MS = 2 * 60 * 1000;     // nothing arriving for this long is a lost connection (Cloudflare itself waits about as long for a server)
+  var KEEP_MS = 10 * 60 * 1000;
+  var SHARED_KEY = 'native-downloads:shared'; // folder -> when it was last in the share sheet
+  var OLD_KEY = 'native-downloads:old-cleared'; // set once the loose copies of earlier versions are gone
+  var jobs = {}, line = Promise.resolve(), sharing = null, box = null, sweeping = null, sweepAt = 0;
+  var using = {}; // folders this page is writing, sharing, or keeping for Try again: never cleared under it
+
   function blobToBase64(blob) {
     return new Promise(function (ok, no) {
       var r = new FileReader();
@@ -60,26 +80,294 @@
   function filenameFrom(res, fallback) {
     var cd = res.headers && res.headers.get && res.headers.get('content-disposition');
     var m = cd && /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd);
-    return (m && decodeURIComponent(m[1])) || fallback || 'download';
+    var n = m && m[1];
+    try { n = n && decodeURIComponent(n); } catch (e) { /* a plain name with a % in it */ }
+    return n || fallback || 'download';
   }
+  function safeName(n) { // # and % too: the phone reads the saved file's address as a link
+    n = String(n || '').replace(/[\\/:*?"<>|#%\u0000-\u001f]+/g, '_').replace(/^[.\s]+/, '').trim();
+    if (n.length > 120) { var x = /\.[a-z0-9]{1,8}$/i.exec(n); x = x ? x[0] : ''; n = n.slice(0, 120 - x.length) + x; }
+    return n || 'download';
+  }
+  // No file name or address in the error itself: it can reach a log, and a file is often named after a person
+  function failed(kind, more) { return Object.assign(new Error('download failed: ' + kind), { kind: kind }, more || {}); }
+  function onPhone(p) { return Promise.resolve(p).catch(function () { throw failed('phone'); }); }
+  function removeFolder(dir) { return within(Promise.resolve(P.Filesystem.rmdir({ path: dir, directory: 'CACHE', recursive: true })), 5000).then(function () { return true; }, function () { return false; }); }
+  function idOf(dir) { return dir.split('/').pop(); }
+  function noop() {}
+
+  /** Resolves when it is all over: true once the file was in the share sheet, false if not. The person has been told by then. */
   function saveAndShare(url, filename) {
-    // A blob:/data: file is read at once, in the same tick as the tap: pages commonly revoke the object
-    // URL straight after a.click(), and a later read of a revoked URL fails (nothing saved, no share sheet).
-    var local = url.indexOf('blob:') === 0 || url.indexOf('data:') === 0;
-    var got = local ? fetch(url) : headers().then(function (h) {
-      delete h['Content-Type'];
-      return fetch(url, { credentials: 'include', headers: h });
+    if (box && box.kind === 'failed') box.close(); // they have moved on, or are asking for it again
+    if (jobs[url]) return jobs[url]; // tapped again while it is on its way
+    var j = { url: url, name: safeName(filename) };
+    // A blob:/data: file is opened at once, in the same tick as the tap: pages commonly revoke the object URL straight
+    // after a.click(), and a later read of a revoked URL fails. (Opening it doesn't copy it into memory.)
+    if (/^(blob|data):/.test(url)) { j.blob = fetch(url).then(function (r) { return r.blob(); }); j.blob.catch(noop); }
+    var p = line.then(function () { return run(j); }); // one at a time: a phone has one share sheet
+    jobs[url] = p;
+    line = p.then(function () { if (jobs[url] === p) delete jobs[url]; }, noop);
+    return p;
+  }
+  async function run(j) {
+    var again = false;
+    for (;;) {
+      // each try has its own record, so work left over from a stopped one can't mistake the next for itself
+      j = { url: j.url, name: j.name, blob: j.blob, file: j.file, dir: j.dir, got: 0, total: 0, state: 'getting', why: null, last: Date.now() };
+      var e = await attempt(j);
+      if (!e) return true;
+      if (e.kind === 'stopped') return false;
+      if (e.kind === 'elsewhere') return true;
+      console.error('[native-bridge] ' + e.message + (e.status ? ' ' + e.status : ''));
+      if (e.kind === 'share' && again) await discard(j); // the kept copy failed twice: the next try downloads it afresh
+      again = e.kind === 'share' && !!j.file;
+      if (!(await askAgain(j, e))) { await discard(j); return false; }
+    }
+  }
+  /** One try, start to finish -> nothing, or what went wrong */
+  async function attempt(j) {
+    var began = Date.now(), tick = began, awake = null, work = null;
+    j.stop = new AbortController();
+    // whatever is being waited for (the sign-in, the server, the phone), a stop ends the wait
+    var stopped = new Promise(function (ok, no) { j.stopWaiting = function () { no(failed(j.why)); }; }); stopped.catch(noop);
+    // no screen lock part way through: a phone that locks stops the app, and the download with it
+    if (root.navigator.wakeLock) Promise.resolve().then(function () { return root.navigator.wakeLock.request('screen'); }).then(function (l) { if (j.state === 'getting') awake = l; else l.release(); }).catch(noop);
+    // off the network with nothing arriving for a few seconds is a lost signal; a phone moving between networks blinks off
+    var offAt = 0, offline = function () { offAt = Date.now(); }, online = function () { offAt = 0; };
+    root.addEventListener('offline', offline); root.addEventListener('online', online);
+    var watch = setInterval(function () {
+      var now = Date.now();
+      if (now - tick > 10000) j.last = now; // the app was asleep, not the connection
+      tick = now;
+      if (offAt && now - Math.max(offAt, j.last) > 4000 && !j.blob) end(j, 'network');
+      else if (now - j.last > SILENCE_MS) end(j, j.blob || j.writing ? 'phone' : 'network');
+      else if (now - began > 600) showProgress(j);
+    }, 300);
+    try {
+      if (!j.file) { work = toPhone(j); j.file = await Promise.race([work, stopped]); }
+      j.state = 'sharing'; clearInterval(watch); hideBox();
+      await onScreen(); // Android refuses to open the share sheet for an app that isn't on the screen
+      await share(j);
+      return null;
+    } catch (e) {
+      e = e.kind ? e : failed('phone');
+      j.state = 'over'; hideBox();
+      if (e.kind !== 'share') {
+        var d = j.dir, ended = !work, rest = Promise.resolve(work).then(noop, noop).then(function () { ended = true; });
+        await within(rest, 3000).catch(noop); // a write under way would put the folder back
+        if (!ended) rest.then(function () { if (d && j.wrote) clearAway(d); });
+        await discard(j);
+      }
+      return e;
+    } finally {
+      clearInterval(watch); root.removeEventListener('offline', offline); root.removeEventListener('online', online);
+      if (awake) Promise.resolve(awake.release()).catch(noop);
+    }
+  }
+  function end(j, why) { if (j.state === 'getting' && !j.why) { j.why = why; j.stop.abort(); j.stopWaiting(); } }
+  function forget(id) { var s = store(SHARED_KEY) || {}; delete s[id]; store(SHARED_KEY, s); }
+  function clearAway(dir) { forget(idOf(dir)); return removeFolder(dir).then(function (gone) { delete using[idOf(dir)]; if (!gone) sweepIn(30000); }); }
+  function discard(j) { var d = j.dir, wrote = j.wrote || j.file; j.dir = null; j.file = null; return d && wrote ? clearAway(d) : Promise.resolve(); }
+  function onScreen() {
+    return new Promise(function (ok) {
+      if (document.visibilityState !== 'hidden') return ok();
+      document.addEventListener('visibilitychange', function f() { if (document.visibilityState !== 'hidden') { document.removeEventListener('visibilitychange', f); ok(); } });
     });
-    return got.then(function (res) {
-      if (!res.ok) throw new Error('download failed ' + res.status);
-      var name = filenameFrom(res, filename);
-      return res.blob().then(function (b) { return blobToBase64(b).then(function (d) { return { name: name, data: d, size: b.size }; }); });
-    }).then(function (f) {
-      var safe = f.name.replace(/[\\/:*?"<>|]+/g, '_') || 'download';
-      return P.Filesystem.writeFile({ path: safe, data: f.data, directory: 'CACHE' }).then(function (w) {
-        root.__lastNativeDownload = { name: safe, bytes: f.size, uri: w.uri };
-        return P.Share.share({ title: safe, files: [w.uri] }).catch(function (e) { if (!/cancel/i.test(String(e && e.message))) throw e; });
-      });
+  }
+
+  /** The server's answer, or a failure that says what went wrong */
+  async function ask(j) {
+    var own = mine(j.url), h = own ? await headers() : {}, res; // our sign-in goes to our own server only
+    delete h['Content-Type'];
+    if (j.why) throw failed(j.why);
+    try { res = await fetch(j.url, { credentials: own ? 'include' : 'omit', headers: h, signal: j.stop.signal }); } catch (e) {
+      // another site's file that it won't hand to a page: the phone's browser can still get it
+      if (!own && !j.why && root.navigator.onLine !== false) {
+        try { await openExternal(j.url); } catch (x) { throw failed('refused', { status: 0 }); }
+        throw failed('elsewhere');
+      }
+      throw failed('network');
+    }
+    var type = String(res.headers.get('content-type') || '').toLowerCase();
+    if (res.status !== 200) { // 206 is a part of a file, 204 is none
+      var said = '';
+      if (own && res.status < 500 && type.indexOf('json') > 0) { try { var d = await within(res.json(), 5000); said = (d.error && d.error.message) || d.error || d.message; } catch (e) { /* no words from the server */ } }
+      said = typeof said === 'string' && /^[A-Z][^{}<>[\]]{10,200}$/.test(said) && said.indexOf(' ') > 0 ? said : ''; // a sentence for people, not a code
+      throw failed('refused', { status: res.status, said: said });
+    }
+    var asked = j.name; j.name = safeName(filenameFrom(res, asked));
+    // a page (the sign-in one, or one saying something is wrong) must never be saved under the file's name
+    if (type.indexOf('text/html') === 0 && !/\.html?$/i.test(/\.[a-z0-9]{1,8}$/i.test(asked) ? asked : j.name)) throw failed('refused', { status: res.redirected ? 401 : 0 });
+    // the size is only the file's own when it isn't packed for the journey, and another origin doesn't say if it is
+    if (res.type === 'basic' && !res.headers.get('content-encoding')) j.total = Number(res.headers.get('content-length')) || 0;
+    return res;
+  }
+
+  /** Writes the file to the phone a piece at a time -> { uri, name } */
+  async function toPhone(j) {
+    var res = null, blob = null;
+    if (j.blob) { try { blob = await j.blob; } catch (e) { throw failed('read'); } j.total = blob.size; } else res = await ask(j);
+    if (j.why) throw failed(j.why);
+    var stamp = Date.now(); if (stamp <= toPhone.last) stamp = toPhone.last + 1; toPhone.last = stamp; // one folder each
+    j.dir = DOWNLOADS + '/' + stamp; using[stamp] = true;
+    var path = j.dir + '/' + j.name, uri = null, wrote = 0, tail = new Blob([]);
+    async function write(piece) {
+      var data; try { data = await blobToBase64(piece); } catch (e) { throw failed('read'); }
+      if (j.why) throw failed(j.why);
+      j.writing = j.wrote = true;
+      if (uri === null) uri = (await onPhone(P.Filesystem.writeFile({ path: path, data: data, directory: 'CACHE', recursive: true }))).uri;
+      else await onPhone(P.Filesystem.appendFile({ path: path, data: data, directory: 'CACHE' }));
+      j.writing = false; tail = new Blob([tail.slice(-ZIP_END), piece]).slice(-ZIP_END);
+      wrote += piece.size; j.last = Date.now();
+      if (blob) j.got = wrote;
+    }
+    if (res && !(res.body && res.body.getReader)) { // a web view too old to hand the file over as it arrives
+      try { blob = await res.blob(); } catch (e) { throw failed(j.why || 'network'); }
+      if (j.total && blob.size < j.total) throw failed('network');
+    }
+    if (blob) {
+      for (var at = 0; at < blob.size || uri === null; at += PIECE) await write(blob.slice(at, at + PIECE));
+    } else {
+      var from = res.body.getReader(), held = [], size = 0, part;
+      do {
+        try { part = await from.read(); } catch (e) { throw failed(j.why || 'network'); }
+        if (part.value) { held.push(part.value); size += part.value.length; j.got += part.value.length; j.last = Date.now(); }
+        if (size >= PIECE || part.done) {
+          var all = new Blob(held), pos = 0;
+          while (size - pos >= PIECE) { await write(all.slice(pos, pos + PIECE)); pos += PIECE; }
+          if (part.done && (pos < size || uri === null)) { await write(all.slice(pos)); pos = size; }
+          held = pos < size ? [all.slice(pos)] : []; size -= pos;
+        }
+      } while (!part.done);
+      if (j.total && j.got < j.total) throw failed('network'); // cut short, whatever the web view says
+    }
+    // a server that stops in the middle can still end its answer tidily; a zip says in its last bytes that it is whole
+    if (/\.zip$/i.test(j.name) && !(await endsAsZip(tail, wrote))) throw failed(blob && !res ? 'read' : 'network');
+    var st = await onPhone(P.Filesystem.stat({ path: path, directory: 'CACHE' }));
+    if (j.why) throw failed(j.why);
+    if (Number(st.size) !== wrote) throw failed('phone');
+    root.__lastNativeDownload = { name: j.name, bytes: wrote, uri: uri };
+    return { uri: uri, name: j.name };
+  }
+  toPhone.last = 0;
+
+  var ZIP_END = 65557; // the closing record (22 bytes) and the longest comment it can carry
+  /** Its closing record is there, and the list of contents that record points to fits in front of it */
+  async function endsAsZip(tail, size) {
+    var b = new Uint8Array(await new Response(tail).arrayBuffer()), v = new DataView(b.buffer);
+    for (var i = b.length - 22; i >= 0; i--) if (b[i] === 80 && b[i + 1] === 75 && b[i + 2] === 5 && b[i + 3] === 6 && i + 22 + v.getUint16(i + 20, true) === b.length) {
+      var end = size - b.length + i, length = v.getUint32(i + 12, true), from = v.getUint32(i + 16, true);
+      return length === 0xffffffff || from === 0xffffffff || (from + length <= end && (length > 0 || end === 0)); // ffffffff: a very large zip, which says it elsewhere
+    }
+    return false;
+  }
+
+  async function share(j) {
+    var id = idOf(j.dir), answer;
+    using[id] = true; note(id); // noted before too: the app can be closed with the sheet open
+    var back = new Promise(function (ok) { sharing = { at: Date.now(), over: ok }; });
+    try { answer = P.Share.share({ title: j.name, files: [j.file.uri] }); Promise.resolve(answer).catch(noop); await Promise.race([answer, back]); } catch (e) {
+      if (!/cancel/i.test(String(e && e.message))) throw failed('share');
+    } finally { sharing = null; }
+    // Android also answers 'canceled' when the chosen app opened as a small window over this one, so both endings wait
+    if (platform() === 'ios') return discard(j);
+    note(id); delete using[id]; sweepIn(KEEP_MS + 1000);
+  }
+  function note(id) { var s = store(SHARED_KEY) || {}; s[id] = Date.now(); store(SHARED_KEY, s); }
+  function sweepIn(ms) { // the soonest one asked for wins
+    var at = Date.now() + ms; if (sweepAt && sweepAt <= at) return;
+    clearTimeout(sweeping); sweepAt = at; sweeping = setTimeout(sweep, ms);
+  }
+  // Clears copies nothing needs any more: shared ones past their time, part files left when the app was closed in the
+  // middle, and, once, what versions of this script before this folder left loose in the cache.
+  async function sweep() {
+    sweepAt = 0;
+    var next = Infinity;
+    function due(at) { var t = at + KEEP_MS - Date.now(); if (!(t > 0 && t <= KEEP_MS)) return true; next = Math.min(next, t + 1000); return false; }
+    async function list(path) { return (await P.Filesystem.readdir({ path: path, directory: 'CACHE' })).files || []; }
+    try {
+      var top = await list('');
+      if (!store(OLD_KEY)) {
+        for (var f of top) {
+          if (f.type === 'file' && /^download$|\.(pdf|png|jpe?g|gif|webp|heic|csv|tsv|xlsx?|docx?|pptx?|zip|txt|json|html?|xml|ics|vcf|eml|mp3|m4a|wav|webm|mp4|mov)$/i.test(f.name) && due(f.mtime)) {
+            await Promise.resolve(P.Filesystem.deleteFile({ path: f.name, directory: 'CACHE' })).catch(function () { next = Math.min(next, 30000); });
+          }
+        }
+        if (next === Infinity) store(OLD_KEY, 1);
+      }
+      if (top.some(function (x) { return x.name === DOWNLOADS; })) {
+        for (var d of await list(DOWNLOADS)) {
+          // one never noted as shared, and not this page's, was left by a page or an app that was closed part way
+          var at = (store(SHARED_KEY) || {})[d.name]; // read now: a share may have ended while this was looking
+          if (using[d.name] || (at && !due(at))) continue;
+          if (!(await removeFolder(DOWNLOADS + '/' + d.name))) { next = Math.min(next, 30000); continue; }
+          forget(d.name);
+        }
+      }
+    } catch (e) { next = 30000; }
+    if (next < Infinity) sweepIn(next);
+  }
+
+  function T(k, v) { var w = cfg.updates && cfg.updates.words; return ((w && w[k]) || k).replace(/\{(\w+)\}/g, function (m, n) { return v && v[n] !== undefined ? v[n] : m; }); }
+  function titled(j, known, unknown) { return /.\.[a-z0-9]{1,8}$/i.test(j.name) ? T(known, { file: j.name }) : T(unknown); } // a name only when it is one
+  function inMB(n) { return n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n < 1e9 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB' : (n / 1e9).toFixed(1) + ' GB'; }
+  function hideBox() { if (box) { clearInterval(box.timer); box.remove(); box = null; } }
+  // A box at the bottom of the screen. It sits inside an open dialog, because a page behind one can't be tapped.
+  function showBox(j, kind, title, close) {
+    hideBox();
+    var d = dark(); box = make('div', 'pointer-events:auto;position:fixed;left:12px;right:12px;max-width:520px;margin:0 auto;z-index:2147483000;border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.28);background:' + (d ? '#2a313c' : '#fff') + ';border:1px solid ' + (d ? '#465061' : '#d9dee6'));
+    box.job = j; box.kind = kind; box.close = close; box.setAttribute('data-native-download', kind);
+    ['pointerdown', 'mousedown', 'touchstart', 'focusin', 'click'].forEach(function (n) { box.addEventListener(n, function (e) { e.stopPropagation(); }); }); // not a tap outside the app's own dialog
+    var inner = make('div', FONT + 'padding:14px 12px 12px 16px;color:' + (d ? '#fff' : '#14181f'));
+    var head = make('div', 'font-size:16px;line-height:1.35;font-weight:600;padding-right:8px;overflow-wrap:anywhere', title); head.setAttribute('role', kind === 'failed' ? 'alert' : 'status');
+    box.words = make('div', 'font-weight:400;font-size:15px;line-height:1.4;padding:4px 8px 0 0;color:' + (d ? '#d5dae2' : '#434b57'));
+    box.row = make('div', 'display:flex;justify-content:flex-end;gap:4px;padding-top:10px');
+    inner.appendChild(head); inner.appendChild(box.words);
+    if (kind === 'progress') {
+      box.track = make('div', 'height:6px;border-radius:3px;overflow:hidden;margin:10px 8px 0 0;background:' + (d ? '#465061' : '#e3e7ed'));
+      box.fill = make('div', 'height:100%;width:0;border-radius:3px;background:' + (up.opts.accent || (d ? '#fff' : '#14181f'))); box.track.appendChild(box.fill); inner.appendChild(box.track);
+    }
+    inner.appendChild(box.row); box.attachShadow({ mode: 'open' }).appendChild(inner);
+    seat(); box.timer = setInterval(seat, 1000);
+    return d;
+  }
+  function seat() { // a page that redraws itself can't lose the box
+    if (!box) return;
+    var open = document.querySelectorAll('dialog[open]'), home = document.body;
+    for (var i = 0; i < open.length; i++) try { if (open[i].matches(':modal')) home = open[i]; } catch (e) { home = open[i]; /* a web view too old to know */ }
+    if (box.parentNode !== home) { home.appendChild(box); placeBar(box); }
+  }
+  function showProgress(j) {
+    if (j.state !== 'getting' || j.why) return;
+    if (!box || box.kind !== 'progress' || box.job !== j) {
+      var d = showBox(j, 'progress', j.blob ? titled(j, 'Saving {file}', 'Saving your file') : titled(j, 'Downloading {file}', 'Downloading your file'), function () { end(j, 'stopped'); hideBox(); }); box.title = j.name;
+      box.row.appendChild(button(T('Cancel'), false, d, box.close));
+    } else if (box.title !== j.name) { hideBox(); return showProgress(j); } // the server gave the file its real name
+    box.words.textContent = (!j.got ? T('Getting it ready.') : j.total ? T('{size} of {all}.', { size: inMB(j.got), all: inMB(j.total) }) : T('{size} so far.', { size: inMB(j.got) })) + ' ' + T('Stay on this screen until it finishes.');
+    box.track.style.display = j.total ? '' : 'none'; box.fill.style.width = (j.total ? Math.min(100, j.got / j.total * 100) : 0) + '%';
+  }
+  /** Says what went wrong and what to do -> true to try again. Stays until they answer. */
+  function askAgain(j, e) {
+    var s = e.status, again = true, words;
+    if (e.said) words = e.said + (/[.!?]$/.test(e.said) ? '' : '.');
+    else if (e.kind === 'network') words = T('The connection dropped before it finished. Check your signal and try again. If it is a big file, download it on a computer instead.');
+    else if (e.kind === 'phone') words = T('Your phone could not save it. It may be short of space. Free some up and try again, or download it on a computer.');
+    else if (e.kind === 'share') words = T('Your phone reported a problem while saving or sending it. Check whether it arrived, then try again if it did not. If that does not work, close the app and open it again.');
+    else if (e.kind === 'read') { words = T('The app could not read it. Open it again, then try once more.'); }
+    else if (s === 401) words = T('You are signed out. Sign in again, then download it.');
+    else if (s === 403 || s === 404 || s === 410) words = T('You may not have access to it, or it may have been removed.');
+    else if (s === 429) words = T('It has been asked for too many times. Wait a few minutes and try again.');
+    else words = T('Something went wrong at our end. Try again in a few minutes, or download it on a computer.');
+    if (e.kind === 'read' || s === 401 || s === 403 || s === 404 || s === 410) again = false;
+    return new Promise(function (ok) {
+      // a copy kept for Try again isn't kept for longer than a shared one: after that it downloads again
+      var keep = j.file ? setTimeout(function () { discard(j); }, KEEP_MS) : 0;
+      function answer(yes) { return function () { clearTimeout(keep); hideBox(); if (!yes) delete jobs[j.url]; ok(yes); }; }
+      var d = showBox(j, 'failed', e.kind === 'share' ? titled(j, '{file} may not have been saved', 'Your file may not have been saved') : titled(j, '{file} was not saved', 'Your file was not saved'), answer(false));
+      box.words.textContent = words;
+      box.row.appendChild(button(T('Close'), !again, d, box.close));
+      if (again) box.row.appendChild(button(T('Try again'), true, d, answer(true)));
+      placeBar(box);
     });
   }
   function isDownload(a) {
@@ -125,7 +413,7 @@
     root.open = function (url, target, features) {
       if (url && /^(blob|data):/.test(String(url))) { report(saveAndShare(String(url), 'download')); return null; }
       if (url && /^https?:/i.test(String(url)) && !sameApp(String(url))) { openExternal(String(url)); return null; }
-      if (url && /^https?:|^\//i.test(String(url))) { openInApp(String(url)); return null; }
+      if (url && /^https?:|^\//i.test(String(url))) { if (sameApp(String(url))) openInApp(String(url)); else openExternal(new URL(String(url), location.href).href); return null; }
       return origOpen ? origOpen.call(root, url, target, features) : null;
     };
     if (P.Printer) {
@@ -145,9 +433,9 @@
     var done = false;
     function go() { if (!done) { done = true; navigate(u.href); } }
     var timer = setTimeout(go, 4000);
-    headers().then(function (h) {
+    (mine(u.href) ? headers() : Promise.resolve({})).then(function (h) {
       delete h['Content-Type'];
-      return fetch(u.href, { method: 'HEAD', credentials: 'include', headers: h });
+      return fetch(u.href, { method: 'HEAD', credentials: mine(u.href) ? 'include' : 'omit', headers: h });
     }).then(function (r) {
       clearTimeout(timer);
       if (done) return;
@@ -354,6 +642,7 @@
   var lastBack = null;
   function goBack(canGoBack) {
     if (up.wall) { report(P.App.minimizeApp()); return 'away'; }
+    if (box) { box.close(); return 'download'; } // Cancel while it downloads, Close once it failed: leaving the page would drop it silently
     if (cfg.onBack && cfg.onBack({ canGoBack: !!canGoBack }) === true) return 'app';
     if (closeOverlay()) return 'overlay';
     var here = location.pathname + location.search;
@@ -572,7 +861,7 @@
   }
   function screenKey() { return location.pathname + location.search; }
   function quiet() { // is this a moment to ask?
-    if (document.visibilityState === 'hidden' || inField() || up.touched === screenKey()) return false;
+    if (box || document.visibilityState === 'hidden' || inField() || up.touched === screenKey()) return false;
     if (first('dialog[open], [aria-modal="true"]') || first(up.opts.blockSelector) || noticeUp()) return false;
     try { return !up.opts.canPrompt || up.opts.canPrompt() !== false; } catch (e) { return false; }
   }
@@ -634,10 +923,10 @@
     if (fill && up.opts.accent) { b.style.background = up.opts.accent; b.style.color = up.opts.accentText || '#fff'; }
     b.type = 'button'; b.addEventListener('click', function (e) { e.stopPropagation(); fn(); }); return b;
   }
-  function place() { // above whatever is fixed to the bottom of the app (its tab bar), else clear of the gesture strip
-    if (!up.bar) return;
+  function place() { if (up.bar) placeBar(up.bar); }
+  function placeBar(bar) { // above whatever is fixed to the bottom of the app (its tab bar), else clear of the gesture strip
     var h = root.innerHeight, lift = 0;
-    up.bar.style.visibility = 'hidden';
+    bar.style.visibility = 'hidden';
     // Tabs in an app frame that doesn't scroll aren't fixed, so a nav at the edge counts whatever its position. The
     // bottom strip is read at a few heights, so things that float just above the edge (a chat button) count too
     [0.12, 0.5, 0.88].forEach(function (x) { [3, 28, 60].forEach(function (y) {
@@ -646,8 +935,8 @@
         if ((pos === 'fixed' || pos === 'sticky' || el.matches('nav, [role="navigation"], [role="tablist"]')) && r.bottom >= h - y && r.height < h * 0.4) lift = Math.max(lift, h - r.top);
       }
     }); });
-    up.bar.style.visibility = '';
-    up.bar.style.bottom = lift ? (lift + 8) + 'px' : 'calc(env(safe-area-inset-bottom, 0px) + 12px)';
+    bar.style.visibility = '';
+    bar.style.bottom = lift ? (lift + 8) + 'px' : 'calc(env(safe-area-inset-bottom, 0px) + 12px)';
   }
   function drop(k) { if (up[k]) { up[k].remove(); up[k] = null; } }
   var said = 0;
@@ -731,6 +1020,12 @@
     installAppLinks();
     installBack();
     installRelisten();
+    if (P.Filesystem) {
+      sweepIn(1500);
+      root.addEventListener('resize', function () { if (box) placeBar(box); });
+      // A tap on the page means no share sheet is over it, so a share the phone never answered doesn't hold up the next file
+      document.addEventListener('pointerdown', function () { if (sharing && Date.now() - sharing.at > 1500) sharing.over(); }, true);
+    }
     if (P.SplashScreen) P.SplashScreen.hide();
     // Live updates: this bundle started fine, so the updater must not roll it back.
     if (P.CapacitorUpdater) report(P.CapacitorUpdater.notifyAppReady());
@@ -744,6 +1039,7 @@
     init: init,
     enablePush: enablePush,
     pushToken: function () { return pushToken; },
+    downloadFolder: DOWNLOADS, // inside the app's cache (Filesystem directory 'CACHE')
     saveAndShare: function (url, name) { return native ? saveAndShare(url, name) : Promise.resolve(); },
     openExternal: function (url) { return native ? openExternal(url) : Promise.resolve(root.open(url, '_blank', 'noopener')); },
     navigate: navigate,
