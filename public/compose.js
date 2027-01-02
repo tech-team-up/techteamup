@@ -20,7 +20,7 @@ const VOICE_TYPES = [['audio/webm;codecs=opus', 'webm'], ['audio/webm', 'webm'],
 // an upload the connection drops is tried again, and a page closed or reloaded meanwhile
 // uploads it again when it opens, so a voice note is never lost on the way.
 const VOICE_DB = 'ttu-voice-notes';
-const idb = (mode, fn) =>
+const idb = (mode, fn, wait = 0) =>
   new Promise((ok, no) => {
     if (!window.indexedDB) return no(new Error('no storage'));
     const open = indexedDB.open(VOICE_DB, 1);
@@ -29,16 +29,32 @@ const idb = (mode, fn) =>
     open.onsuccess = () => {
       const tx = open.result.transaction('notes', mode);
       const r = fn(tx.objectStore('notes'));
+      // A read that never answers holds up every write after it, so it is given up on.
+      const late = wait && setTimeout(() => tx.abort(), wait);
       tx.oncomplete = () => {
+        clearTimeout(late);
         open.result.close();
         ok(r?.result);
       };
-      tx.onerror = () => no(tx.error);
+      tx.onabort = () => {
+        clearTimeout(late);
+        open.result.close();
+        no(tx.error || new Error('no answer'));
+      };
     };
   });
 const keepNote = (key, file) => idb('readwrite', (st) => st.put({ blob: file, name: file.name, type: file.type, voice: file.voice }, key)).catch(() => {});
 const dropNote = (key) => idb('readwrite', (st) => st.delete(key)).catch(() => {});
-const keptNotes = (prefix) => idb('readonly', (st) => st.getAll(IDBKeyRange.bound(prefix, `${prefix}\uffff`))).then(async (vals) => ({ vals, keys: await idb('readonly', (st) => st.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`))) })).catch(() => ({ vals: [], keys: [] }));
+// One at a time: a browser can lose a recording it was still writing when its page closed, and asking for that one then
+// never answers. The others still come.
+const keptNotes = async (prefix) => {
+  const got = { vals: [], keys: [] };
+  for (const k of await idb('readonly', (st) => st.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`)), 4000).catch(() => [])) {
+    const v = await idb('readonly', (st) => st.get(k), 4000).catch(() => null);
+    if (v) got.vals.push(v), got.keys.push(k);
+  }
+  return got;
+};
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const online = () => (navigator.onLine ? Promise.resolve() : new Promise((ok) => addEventListener('online', ok, { once: true })));
 
@@ -303,12 +319,33 @@ export function initComposer(form, { draftKey: firstKey, onSend, onLater = null,
   };
   keptNotes(voiceKey).then((got) => sendNotes(got));
   // Ones from before they had a person on them: the time is in the key (mine.js wasMine).
-  if (ME) keptNotes(`${firstKey}:voice:`).then((got) => {
+  if (ME) keptNotes(`${firstKey}:voice:`).then(async (got) => {
     const at = (k) => Number(k.slice(`${firstKey}:voice:`.length).split('-')[0]);
     for (const k of got.keys) if (!wasMine(at(k)) && at(k) < Date.now() - OLD_MS) dropNote(k);
     // Kept under their name before it goes: refused (somebody else signed in meanwhile), it is still theirs.
-    const ours = got.keys.flatMap((k, i) => (wasMine(at(k)) ? [{ k, to: `${voiceKey}${k.slice(`${firstKey}:voice:`.length)}`, v: got.vals[i] }] : []));
-    return idb('readwrite', (st) => ours.forEach(({ k, to, v }) => (st.put(v, to), st.delete(k)))).then(() => sendNotes({ vals: ours.map((o) => o.v), keys: ours.map((o) => o.to) })).catch(() => {});
+    const ours = { vals: [], keys: [] };
+    for (const [i, k] of got.keys.entries()) {
+      if (!wasMine(at(k))) continue;
+      const to = `${voiceKey}${k.slice(`${firstKey}:voice:`.length)}`;
+      try {
+        // Its bytes, not the browser's own file: put back as it was read, a page closing at that moment left a recording
+        // nothing could read again. Another tab may have taken it meanwhile, and then it is theirs to send.
+        const v = { ...got.vals[i], blob: new Blob([await got.vals[i].blob.arrayBuffer()], { type: got.vals[i].type }) };
+        let took = false;
+        await idb('readwrite', (st) => {
+          st.getKey(k).onsuccess = (e) => {
+            if (e.target.result === undefined) return;
+            took = true;
+            st.put(v, to);
+            st.delete(k);
+          };
+        });
+        if (took) ours.vals.push(v), ours.keys.push(to);
+      } catch {
+        // left where it is, and tried again on the next page
+      }
+    }
+    sendNotes(ours);
   });
 
   picker.addEventListener('change', () => {
