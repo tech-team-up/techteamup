@@ -207,7 +207,9 @@ export function mayUse(db, agent, sessionId, name) {
 const theirs = (db, agent, home) => agentWorkspaces(db, agent)?.size === 1 && agentWorkspaces(db, agent).has(home);
 const outsiders = (db) => db.prepare('SELECT DISTINCT user_id AS id FROM team_people').all().some((r) => isOutside(db, r.id));
 export function learnsItself(db, agent, home) {
-  if (!sharesByDefault(db)) return false;
+  // With Who gets what on, what it learns is kept here, where its words are looked at first (knowsrun.js mayStand). Its
+  // own skill files are read by everybody's work, and nobody looks at what goes into them.
+  if (!sharesByDefault(db) || knowsOn(db)) return false;
   return theirs(db, agent, home) || (openTeams(db).includes(home) && !outsiders(db));
 }
 export function mayLearn(db, agent, sessionId) {
@@ -218,6 +220,7 @@ export function mayLearn(db, agent, sessionId) {
   const home = w && teachesTeam(db, w.uid, w.at);
   if (home == null) return { ok: false, why: "This work is private, or read by fewer people than its workspace, so nothing is learned from it. Don't save it anywhere else." };
   if (learnsItself(db, agent, home)) return { ok: true };
+  if (knowsOn(db)) return { ok: false, why: `Everybody’s work reads your own skill files, so nothing is saved in them here. ${here}` };
   return { ok: false, why: `This workspace is closed and shares its assistant, which shows its skills to everyone it works for. ${here}` };
 }
 

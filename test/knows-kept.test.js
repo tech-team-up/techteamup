@@ -8,6 +8,7 @@ import { ensureProject } from '../src/projects.js';
 import { setStrategy } from '../src/strategy.js';
 import { deleteOwnAccount, insertPerson, removePerson } from '../src/people.js';
 import * as T from '../src/teams.js';
+import { mayLearn, mayReview, saveSkill } from '../src/teamuse.js';
 import { quiet, setup } from './helpers.js';
 
 // Alex owns the company. Sam and Bea work in Work, and only Sam in Finance, which is closed.
@@ -139,4 +140,10 @@ test('watching a task yourself doesn’t keep it open once what it is about is t
   const c = await company(t); c.give(c.bea); const id = c.task('V-1', c.work, c.sam, 500); K.setAbout(c.db, id, [{ kind: 'Supplier bills', details: ['amount'] }]);
   await c.tasks.assign('V-1', { add_watchers: [String(c.bea)] }, { by: c.who(c.bea) }); assert.equal(c.db.prepare('SELECT count(*) n FROM info_given WHERE user_id = ?').get(c.bea).n, 0);
   await c.tasks.assign('V-1', { add_watchers: [String(c.bea)] }, { by: c.who(c.sam) }); assert.equal(c.db.prepare('SELECT count(*) n FROM info_given WHERE user_id = ?').get(c.bea).n, 1, 'put on by somebody else: it lasts');
+});
+
+test('what the agent learns is saved where its words are looked at, never in its own skill files', async (t) => {
+  const c = await company(t); const agent = c.db.prepare('SELECT * FROM agents ORDER BY id LIMIT 1').get(); const id = c.task('L-1', c.work, c.sam, 500); const save = () => saveSkill(c.db, { uid: c.sam, at: id, agent }, { name: 'greeting', about: 'How we greet', body: 'Be polite' });
+  const no = mayLearn(c.db, agent, 's-L-1'); assert.equal(no.ok, false); assert.match(no.why, /team_skill_save/); assert.equal(save().saved, 'new', 'and it isn’t sent back to skill_manage'); const r = mayReview(c.db, agent, 's-L-1'); assert.equal(r.ok, true); assert.ok(r.work, 'a look back gets a key, so it saves the same way');
+  c.db.prepare("DELETE FROM meta WHERE key = 'knows_on'").run(); assert.equal(mayLearn(c.db, agent, 's-L-1').ok, true, 'off: as before'); assert.throws(save, /skill_manage/);
 });
