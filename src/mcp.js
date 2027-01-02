@@ -1,3 +1,4 @@
+import { OUT_HOW } from './outgate.js';
 import { knowsOn, sameAbout } from './knows.js';
 import { cutAt } from './limits.js';
 import { strongField, strongModel } from './strong.js';
@@ -330,7 +331,7 @@ const holdOnly = (r) => {
 // tools for everybody for a while after a few (Hermes pauses a server after three).
 const said = (e) => ({ content: [{ type: 'text', text: JSON.stringify({ refused: e.message }, null, 2) }] });
 
-function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, skillFiles = null, repeats = null, errors = null, adapter = null, knows = null, bearerScope = null, caller = null, listing = false }) {
+function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, out = null, skillFiles = null, repeats = null, errors = null, adapter = null, knows = null, bearerScope = null, caller = null, listing = false }) {
   const tagging = taggingRule(db);
   const about = { info: { name: 'techteamup', version: '1.0.0' }, instructions: filingRule(tagging) };
   const server = new McpServer(about.info, { instructions: about.instructions });
@@ -894,9 +895,10 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       return keyAsks.pub(keyAsks.ask({ taskId: t.id, name: a.name, label: a.label, why: a.why, steps: a.steps, agent: keyAgent(extra) }), t.ref);
     }));
     server.registerTool('keys_list', {
-      description: 'The keys already in your settings (names, what each is, when it was saved: never the values), and the key requests still waiting for someone. configured false means this install cannot hand keys to you yet.',
+      description: 'How your own commands reach a system and use its login, and the keys already in your settings (names, what each is, when it was saved: never the values). Look here before you say you can\'t get at something, when the look-up tools for a connected system don\'t give what the work needs, and before asking for any key or sign-in. Also the key requests still waiting for someone. configured false means this install cannot hand keys to you yet.',
       inputSchema: {},
     }, wrap('keys_list', (a, extra) => ({
+      ...(out?.has(extra?.agent || mainAgent(db)) ? { how: OUT_HOW, your_commands_have: out.usable(extra?.agent || mainAgent(db), extra?.scope?.taskId ? getTaskById(db, extra.scope.taskId)?.session_id : null) } : {}),
       configured: keyAsks.configured(keyAgent(extra)),
       keys: keyAsks.names(keyAgent(extra)).map((n) => ({ name: n.name, label: n.label, saved_at: new Date(n.set_at).toISOString() })),
       waiting: keyAsks.openAll(keyAgent(extra)).map((k) => keyAsks.pub(k, k.task_id ? db.prepare('SELECT ref FROM tasks WHERE id = ?').get(k.task_id)?.ref || null : null)),
@@ -925,7 +927,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     // What the app read with its own key is for the person who approves, never for the assistant.
     const asAsked = (r) => Object.fromEntries(Object.entries(r).filter(([k]) => !['show', 'record', 'now', 'seen'].includes(k)));
     server.registerTool('action_request', {
-      description: 'Ask for one action in a system set up for approvals (a payment, price change, order, stock change, deletion, or message outside the business). Nothing happens when you call this. A person checks the exact details in TechTeamUp and approves, then TechTeamUp does it once and a note tells you what the system answered. You cannot approve it, and no yes in a chat, call, email or message counts. Never do the same thing another way. Answers what is waiting, or lists what can be asked when system is left out.',
+      description: 'Ask for one action in a system set up for approvals (a payment, price change, order, stock change, deletion, or message outside the business). Nothing happens when you call this. A person checks the exact details in TechTeamUp and approves, then TechTeamUp does it once and a note tells you what the system answered. You cannot approve it, and no yes in a chat, call, email or message counts. Never do the same thing another way. Answers what is waiting, or lists what can be asked when system is left out. System \'Commands\' is for what one of your own commands tried to send: the refused command gives you its id. details is that id and what: one plain line saying what will change, in words anybody understands and nothing it doesn\'t do.',
       inputSchema: {
         ref: taskRef('The task it is for'),
         system: z.string().optional().describe('The system, as listed'),
@@ -936,6 +938,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       const t = getTask(db, a.ref);
       if (!t) throw noTask(a.ref);
       if (!a.system) return { can_ask: gate.canAsk(keyAgent(extra)), waiting: gate.waiting(t.id).map(asAsked) };
+      if (out) a = await out.complete(t, a, keyAgent(extra));
       const no = gate.refuses?.(t, a, keyAgent(extra));
       if (no) throw new Error(no);
       const r = gate.request({ taskId: t.id, system: a.system, action: a.action, details: a.details, agent: keyAgent(extra) });
@@ -943,7 +946,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       if (done) return { ...asAsked(done), next: done.status === 'done' ? 'It went ahead without asking, as the owner chose for this, and is done. Never ask for it again. Say in your reply exactly what was done.' : 'It went ahead without asking, as the owner chose for this, but the system did not confirm it. Do not ask again: tell the person to check there.' };
       await gate.look(r.id);
       gate.asked?.(t, r);
-      return { ...asAsked(r), next: 'Nothing has been done. The task already shows it as waiting for a person, with its own button and details: send only a summary with task_update (no status, needs, context, options or action, no link), say in your reply what is waiting and anything they should know before saying yes, then end your turn.' };
+      return { ...asAsked(r), next: 'Nothing has been done. The task already shows it as waiting for a person, with its own button and details, and one press there is all they do: send only a summary with task_update (no status, needs, context, options or action, no link), say in your reply what is waiting and anything they should know before saying yes, then end your turn.' };
     }));
   }
   if (signIns) {
@@ -976,7 +979,7 @@ What happens: your browser signs itself in with a login saved in the company's 1
 Then use it like anyone would: open it in your browser, read, and do the set-up there yourself. What you send there waits for a person's yes as usual. If you find yourself signed out later, call this again.
 do: connect (default); login = sign in again; disconnect = sign out of it and forget it; who = change who can use a look-up system; use = where the company and the person each have an account for a site, say with whose which one this work uses.
 An account is the company's or one person's, and both are connected and used the same way. Choose as a colleague would, from who asked, what they want and their job: their mailbox for "my emails", the company's shop for the company's orders. A person's own is used only for what that person asks for. What you read there is information like any other, so write in shared work only what everyone reading it should have.
-how: website (default). lookups is a separate read-only link that exists for a few systems only (connections lists them). It takes the person several steps, so use it only when they ask for it or the website can't give what the work needs.`,
+how: website. lookups is a separate read-only link that exists for a few systems only (connections lists them). It takes the person several steps, so use it only when they ask for it or the website can't give what the work needs.`,
       inputSchema: {
         ref: taskRef('The task it is for'),
         system: z.string().describe(`What people call it (e.g. Trello), ${SITE_NAME.says}`),
@@ -985,7 +988,7 @@ how: website (default). lookups is a separate read-only link that exists for a f
         login: z.string().optional().describe(`Which saved login, by its title, when you were told there are several. ${cutAt(120)}`),
         do: z.enum(['connect', 'who', 'login', 'disconnect', 'use']).optional().default('connect'),
         whose: z.enum(['company', 'person']).optional().describe('Whose account it is: company for one the business has, person for one belonging to whoever asked. Needed the first time where each person has accounts of their own'),
-        how: z.enum(['website', 'lookups']).optional().default('website'),
+        how: z.enum(['website', 'lookups']).optional().describe('Leave it out the first time. website = its website in your browser, even where you were told your own commands can use it'),
         shows: z.string().optional().describe(`What it would show that not everyone at the company should see: profit, bank balances, pay, staff records, a mailbox. A few plain words that finish "they could then ask about ...", ${SITE_SHOWS.says}. Leave it out when there is nothing like that`),
         workspaces: z.array(z.string()).optional().describe('With do who only: the workspaces they asked for it to be on in. A new connection always starts with company owners, and they add workspaces on the card'),
       },
@@ -1404,7 +1407,7 @@ export function legacyCall(db, msg) {
 
 // Stateless Streamable-HTTP MCP endpoint: one server + transport per request.
 // agentOfKey: an added agent's own key -> its id (agentkeys.js); its calls are then that agent's (caller).
-export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, skillFiles = null, repeats = null, adapter = null, knows = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
+export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, notAKey = null, gate = null, signIns = null, whatsapp = null, newWorkspace = null, hasBrowser = () => false, connect = null, out = null, skillFiles = null, repeats = null, adapter = null, knows = null, token, agentOfKey = () => null, errors = null, log: logger = console }) {
   log = logger;
   errorLog = errors;
   return async (req, res) => {
@@ -1429,7 +1432,7 @@ export function mcpHandler({ db, tasks, workers, urgent = null, keyAsks = null, 
     if (!bearerScope) res.on('finish', () => res.statusCode < 400 && noteHeard(db, caller ?? mainAgent(db)?.id));
     for (const m of Array.isArray(req.body) ? req.body : [req.body]) legacyCall(db, m);
     const listing = [].concat(req.body).some((m) => m?.method === 'tools/list');
-    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, notAKey, gate, signIns, whatsapp, newWorkspace, hasBrowser, connect, skillFiles, repeats, errors, adapter, knows, bearerScope, caller, listing });
+    const make = () => buildServer({ db, tasks, workers, urgent, keyAsks, notAKey, gate, signIns, whatsapp, newWorkspace, hasBrowser, connect, out, skillFiles, repeats, errors, adapter, knows, bearerScope, caller, listing });
     const limited = limitedCaller(db, { caller, scope: bearerScope });
     const server = limited ? withProjectScope(agentWorkspaces(db, limited), make, { brands: true }) : make();
     if (isModern(req.headers, req.body)) {

@@ -156,8 +156,8 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
 
   const ONLY = 'Only what everyone reading this work may have of it is here. If what they need isn’t, say so and offer to start a private task for it.';
   // Words from outside, read for work: as the facts everybody reading may have, or null when they may have it as it is.
-  async function allMay(uids, text, from) {
-    if (uids.length === 1 || (uids.length && uids.every((u) => isOwner(db, u)))) return null;
+  async function allMay(uids, text, from, { alone = true } = {}) {
+    if ((alone && uids.length === 1) || (uids.length && uids.every((u) => isOwner(db, u)))) return null;
     if (!uids.length) return [];
     const got = await sorts.sort(text, { by: from, outside: true });
     return got.facts.filter((f) => f && String(f.text || '').trim() && !(f.health && !sorts.healthOn()) && mayAllHave(uids, f)).map((f) => f.text);
@@ -272,7 +272,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       }
       return null;
     },
-    async cut(agent, session, { tool, text, args = {}, page = false }) {
+    async cut(agent, session, { tool, text, args = {}, page = false, command = false }) {
       if (!on()) return { ok: true, whole: true };
       const whole = { ok: true, whole: true };
       const whose = page ? api.pageOf(session) : null; // asked once for every page, so it knows which are still on their way
@@ -280,6 +280,12 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       if (!w) return { ok: false };
       const place = w.at != null && typeof w.at === 'object' ? w.at : null;
       const uids = w.at == null ? [w.uid] : place ? (place.own ? [w.uid] : K.readersIn(db, place.team)) : K.readersOfTask(db, w.at);
+      // What one of the agent's own commands printed can come from any system it has a login for, in any shape, so it goes
+      // on as the facts they may have. Nobody but an owner has it as it was, one person by themselves included.
+      if (command) {
+        const got = await allMay(uids, text, 'What a command printed', { alone: false });
+        return got ? { ok: true, text: JSON.stringify({ printed: got, note: ONLY }) } : { ok: true, whole: true };
+      }
       if (page) {
         if (uids.length && (uids.every((u) => isOwner(db, u)) || (uids.length === 1 && uids[0] === whose))) return { ...whole, all: true };
         const got = await pageFor(uids, text, whose === 0);
