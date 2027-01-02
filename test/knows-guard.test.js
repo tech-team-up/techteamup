@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const GUARD = fileURLToPath(new URL('../scripts/hermes-team-guard/__init__.py', import.meta.url));
@@ -65,4 +65,23 @@ test('an account’s answer goes to the agent only as TechTeamUp hands it back, 
   for (const t of ['read_file', 'search_files', 'process_manage', 'vision_analyze', 'video_analyze', 'read_terminal']) { assert.equal(got[`${t} whole`], null, t); assert.equal(got[`${t} off`], null, `${t}: off, nothing is any different`); assert.ok(got[`${t} cut`] && !got[`${t} cut`].includes('10442917'), `${t}: what a command saved is cut as well`); assert.match(got[`${t} broken`], /nothing was passed on/, t); }
   assert.equal(got['web picture'], null); assert.equal(got.todo, null); assert.match(got.edit, /Saved/); assert.ok(!got.edit.includes('10442917')); assert.match(got['edit whole'], /Saved/); assert.equal(got['edit off'], null);
   assert.deepEqual([got.later.background, got.later.notify, got.later.timeout], [false, false, 600], 'nothing reports back by itself later'); assert.ok(ran.at(-1).includes('curl x')); assert.ok(!ran.some((x) => x.includes('secret.pass')));
+});
+
+test('starting never waits for the slow parts of Hermes, which would get the whole add-on dropped', () => {
+  const py = `
+import sys, types, importlib.util, time, json
+s = importlib.util.spec_from_file_location('g', sys.argv[1]); g = importlib.util.module_from_spec(s); s.loader.exec_module(g)
+g._tell_accounts = lambda: None; tried = []; g._tell_pool = lambda m: None; g._own_account_first = lambda: tried.append(time.monotonic()) or ''
+class S: _initializing = True
+def mod(n, spec=None):
+    m = types.ModuleType(n); m.__spec__ = spec; sys.modules[n] = m; return m
+hooks = []; t = time.monotonic()
+g.register(types.SimpleNamespace(register_hook=lambda n, f: hooks.append(n), register_middleware=lambda n, f: hooks.append(n), register_sdk_http_route=lambda m, p, f: hooks.append(p)))
+took = time.monotonic() - t
+slow = S(); mod('agent.credential_pool_selection'); mod('gateway.platforms.api_server', slow)
+time.sleep(0.8); early = len(tried); slow._initializing = False; time.sleep(0.8)
+print(json.dumps({'took': took, 'hooks': hooks, 'early': early, 'after': len(tried)}))
+`;
+  const r = spawnSync('python3', ['-c', py, GUARD], { encoding: 'utf8', env: { PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: '1' } }); assert.equal(r.status, 0, r.stderr); const got = JSON.parse(r.stdout);
+  assert.ok(got.took < 0.5, `${got.took}`); assert.ok(got.hooks.includes('tool_execution') && got.hooks.includes('/answer')); assert.equal(got.early, 0, 'not while Hermes is still loading it'); assert.equal(got.after, 1);
 });

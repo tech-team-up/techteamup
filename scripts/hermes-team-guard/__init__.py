@@ -35,6 +35,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -943,7 +944,17 @@ def _own_account_first() -> str:
     return ""
 
 
-def _set_up_accounts() -> None:
+def _loaded(name: str) -> bool:
+    at = sys.modules.get(name)
+    return at is not None and not getattr(getattr(at, "__spec__", None), "_initializing", False)
+
+
+def _set_up_accounts(most: float = 60) -> None:
+    """Beside the start, never in it: loading these while Hermes loads them too can lock both, and Hermes then drops this
+    whole add-on, which stops every message where Who gets what is on. So it waits until Hermes has them."""
+    until = time.monotonic() + most
+    while time.monotonic() < until and not (_loaded("gateway.platforms.api_server") and _loaded("agent.credential_pool_selection")):
+        time.sleep(0.25)
     try:
         missing = _own_account_first()
     except Exception as e:  # noqa: BLE001
@@ -986,5 +997,5 @@ def register(ctx) -> None:
     ctx.register_hook("pre_background_review", _on_pre_background_review)
     if hasattr(ctx, "register_sdk_http_route"):  # an older Hermes: Who gets what can't be switched on, the rest works
         ctx.register_sdk_http_route("POST", "/answer", lambda request: _answer(ctx, request))
-    _set_up_accounts()
+    threading.Thread(target=_set_up_accounts, daemon=True, name="ttu-team-guard-accounts").start()
     threading.Thread(target=_tell_accounts, daemon=True, name="ttu-team-guard").start()
