@@ -89,7 +89,10 @@ export function createSites({ db, call, now = Date.now }) {
   // Whether it's one the browser is never signed in to (a bank), asked without signing in to anything. A gate from
   // before it knew the question doesn't answer it, and then a person is asked.
   const never = (browser, url) => call(browser)('POST', '/never', { url }).then((r) => !!r.never, () => false);
+  // Whether the address does something by being opened (a cancel link), or leads to one that does. Signing in opens it with
+  // nothing held back, so it is asked before anybody, or the browser itself, goes there.
+  const acts = (browser, url) => call(browser)('POST', '/never', { url }).then((r) => r.acts === true, () => false);
   // Whether its gate can let somebody in to one site and no other. Asked before they are: an older one can't.
   const takesGuests = (browser, url) => call(browser)('POST', '/never', { url }).then((r) => r.guests === true && !r.never, () => false);
-  return { on, sharing, add, remove, find, never, takesGuests, signIn, signsItself, setSignsItself, staffSignIn, setStaffSignIn, tell };
+  return { on, sharing, add, remove, find, never, acts, takesGuests, signIn, signsItself, setSignsItself, staffSignIn, setStaffSignIn, tell };
 }
