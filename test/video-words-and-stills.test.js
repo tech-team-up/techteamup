@@ -103,6 +103,18 @@ test('while Who gets what is on, a video is not typed up and nothing it shows or
   assert.equal(svc.seen.length, n);
 });
 
+test('switched on while a video waits its turn, its sound goes nowhere', async (t) => {
+  const { ctx, svc, files, put } = await rig(t);
+  const src = tmp('ttu-src-');
+  const a = await put(film(src, 'first.mp4'));
+  const b = await put(film(src, 'second.mp4'));
+  for (const k of ['teams_on', 'knows_on']) ctx.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, '1');
+  await files.attachments([a.id, b.id], 'https://app.test');
+  assert.equal(svc.seen.length, 0);
+  assert.equal(files.row(b.id).transcript, null);
+  assert.equal(files.row(b.id).transcript_status, null);
+});
+
 test('a still opens only for somebody who may open the video', async (t) => {
   const { ctx, files, put } = await rig(t);
   const f = await put(film(tmp('ttu-src-'), 'recording.mp4'));
@@ -115,6 +127,7 @@ test('a still opens only for somebody who may open the video', async (t) => {
   t.after(() => { s.closeAllConnections(); s.close(); });
   const get = async (p) => (await fetch(`http://127.0.0.1:${s.address().port}${p}`)).status;
   assert.equal(await get(`/files/${f.id}/still/1`), 200);
+  assert.match((await fetch(`http://127.0.0.1:${s.address().port}/files/${f.id}/still/1`)).headers.get('cache-control'), /no-cache/);
   assert.equal(await get(`/files/${f.id}/still/99`), 404);
   assert.equal(await get(`/files/${f.id}/still/x`), 404);
   who = { id: 7, role: 'member', email: 'b@x.test' };

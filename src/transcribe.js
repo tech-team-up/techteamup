@@ -31,13 +31,17 @@ const waitFor = (f) => Math.min(20 * 60_000, Math.max(WAIT_MS, 60_000 + 1.5 * 10
 const RETRY_FOR_MS = 10 * 60_000;
 const RETRY_MAX_MS = 60_000;
 
+const RUN_MS = 5 * 60_000; // the longest any one file may hold up the rest
 const run = (cmd, args) =>
   new Promise((resolve) => {
-    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    // What it complains about is not read, so it is not piped: a full pipe would hold it, and every note behind it, for ever.
+    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    const late = setTimeout(() => p.kill('SIGKILL'), RUN_MS);
     let out = '';
+    const end = (r) => (clearTimeout(late), resolve(r));
     p.stdout.on('data', (d) => (out += d));
-    p.on('close', (code) => resolve({ code, out }));
-    p.on('error', () => resolve({ code: -1, out: '' }));
+    p.on('close', (code) => end({ code: code ?? 1, out }));
+    p.on('error', () => end({ code: -1, out: '' }));
   });
 
 // A browser's recording (webm/ogg from MediaRecorder) has no length in its header, so players show
@@ -111,11 +115,13 @@ export function createTranscriber({ db, url = '', token = '', language = 'en', w
     const c = cfg();
     if (!c) throw Object.assign(new Error('speech-to-text was disconnected'), { permanent: true });
     const p = transcribeProvider(c);
+    if (shut(f)) return { silent: true };
     const from = f.kind === 'video' ? await sound(f) : f.path;
     if (!from) return { silent: true };
     const body = await fs.promises.readFile(from);
     if (from !== f.path) await dropFile(from);
     if (gone.aborted) throw new Error('taken away');
+    if (shut(f)) return { silent: true };
     const r = await p.request(c, { body, mime: from === f.path ? f.mime : 'audio/ogg', name: path.basename(from) }, { fetchImpl: (u, o) => fetchImpl(u, { ...o, signal: AbortSignal.any([o.signal, gone]) }), timeoutMs: 30 * 60_000 });
     if (!r.ok) throw Object.assign(new Error(r.error || `${p.where(c)} answered ${r.status}`), { permanent: [400, 401, 403, 404, 413, 415, 422].includes(r.status) });
     return { text: r.text, by: p.by(c) };
@@ -185,11 +191,13 @@ export function createTranscriber({ db, url = '', token = '', language = 'en', w
     }
   }
 
+  // Who gets what may have been switched on since it was queued, so it is asked again each time, up to the moment it is sent.
+  const shut = (f) => f.kind === 'video' && knowsOn(db);
   // An audio upload, or a video for what is said in it: typed up in the background. Without the service it is just kept.
   function start(id) {
     const f = row(id);
     if (!f || !['audio', 'video'].includes(f.kind) || f.source !== 'upload') return false;
-    if (f.kind === 'video' && (!isOn() || knowsOn(db))) return false;
+    if (f.kind === 'video' && (!isOn() || shut(f))) return false;
     if (!isOn()) {
       set.run('off', null, null, id);
       return false;

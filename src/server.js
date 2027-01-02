@@ -1379,7 +1379,7 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
   // and the usage left (the sidebar figure). Cheap, never waits on the usage host: a background
   // tab asks every 30 seconds.
   app.get('/api/tab', (req, res) => {
-    res.set('Cache-Control', 'no-store').json({ needs: needsCounts(db).total, left: v.usageLeft(usage?.peek() || null) });
+    res.set('Cache-Control', 'no-store').json({ me: req.user?.id ?? null, needs: needsCounts(db).total, left: v.usageLeft(usage?.peek() || null) });
   });
   // up: seconds since this process started, so a page can tell a release restart from a fault.
   // While shutting down the old process still answers on connections the proxy kept open, with
@@ -3404,7 +3404,7 @@ export function createApp({ aiEach = false, diskCopy = null, operatorLogins = []
     const f = fileFor(req, req.params.id);
     const p = f && (await files.still(f, Number(req.params.n)).catch(() => null));
     if (!p) return res.status(404).end();
-    res.setHeader('Cache-Control', 'private, max-age=604800');
+    res.setHeader('Cache-Control', 'private, no-cache'); // asked about again every time, so it shuts when the video does
     sendFrom(res.type('image/webp'), p);
   });
   app.get('/files/:id', async (req, res) => {
