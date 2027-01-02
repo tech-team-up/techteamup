@@ -62,6 +62,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
   const extra = new Map(); // task id -> lines for its next turn
   const add = (taskId, line) => line && extra.set(taskId, [extra.get(taskId), line].filter(Boolean).join('\n\n'));
   const read = new Map(); // file id -> its words, for the turn it is sent with, so nobody is asked to paste them
+  const lately = new Map(); // conversation -> its agent's last few commands, for what the next one's answer means
   const handed = new Map(); // ask id -> the same, until its task is made
   const wordsIn = (ids) => {
     const got = (ids || []).filter((id) => read.has(id)).map((id) => `${files.row(id)?.name}:\n${read.get(id)}`);
@@ -178,9 +179,10 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
   // A page, for work somebody other than an owner reads. null, as it is, only when it was read to its end and two looks
   // at it, one for every kind on it and one for each fact, both find nothing anybody reading may not have. Otherwise the
   // facts all of them may have. A kind nobody has met yet on a company site is put to the owner, as with other systems.
-  async function pageFor(uids, text, company) {
+  // ran: for what one of the agent's own commands brought back, what was run. A figure on its own is what was asked for.
+  async function pageFor(uids, text, company, ran = null) {
     if (!uids.length) return [];
-    const [holds, got] = await Promise.all([sorts.holds(text), sorts.sort(text, { by: 'A page the agent opened', outside: true, page: true })]);
+    const [holds, got] = await Promise.all(ran == null ? [sorts.holds(text), sorts.sort(text, { by: 'A page the agent opened', outside: true, page: true })] : [sorts.holds(text, ran), sorts.sort(text, { by: 'What a command of the agent’s printed', outside: true, page: true, ran })]);
     const ok = async (f) => !!f && typeof f === 'object' && !(f.health && !sorts.healthOn()) && (mayAllHave(uids, f) || (!K.kindNamed(db, f.kind) && !uids.some((u) => isOutside(db, u)) && await sorts.openToAll(f)));
     const may = [];
     for (const f of got.facts) if (await ok(f) && String(f.text || '').trim()) may.push(f.text);
@@ -295,8 +297,15 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       // What one of the agent's own commands printed can come from any system it has a login for, in any shape, so it goes
       // on as the facts they may have. Nobody but an owner has it as it was, one person by themselves included.
       if (command) {
-        const got = await allMay(uids, text, 'What a command printed', { alone: false });
-        return got ? { ok: true, text: JSON.stringify({ printed: got, note: ONLY }) } : { ok: true, whole: true };
+        // With what was run or opened beside it, so a bare figure is taken for what it is.
+        // The ones before it count too: a file is read by its name alone, and an earlier command says what went into it.
+        const now = [args.command, args.code, args.path, args.pattern, args.image_url].filter((x) => typeof x === 'string').join(' ').slice(0, 2000) || tool;
+        const before = lately.get(session) || [];
+        lately.delete(session); lately.set(session, [...before, now].slice(-6)); if (lately.size > 500) lately.delete(lately.keys().next().value);
+        const ran = [...before.map((x) => `Earlier: ${x}`), `Now: ${now}`].join('\n');
+        if (uids.length && uids.every((u) => isOwner(db, u))) return { ...whole, all: true };
+        const got = await pageFor(uids, text, false, ran);
+        return got ? { ok: true, text: JSON.stringify({ printed: got, note: `${ONLY} The command ran. Only what it printed was gone through.` }) } : whole;
       }
       if (page) {
         if (uids.length && (uids.every((u) => isOwner(db, u)) || (uids.length === 1 && uids[0] === whose))) return { ...whole, all: true };

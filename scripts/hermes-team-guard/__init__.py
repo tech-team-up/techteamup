@@ -559,14 +559,21 @@ def _skill_call(name: str, session_id: str, api_request_id: str) -> Optional[dic
 # Where the server has one (/run/ttu-out in the box), TechTeamUp signs which task a command is for and which saved keys its
 # people may use. It is put in front of the command here, over whatever the assistant wrote.
 COMMANDS = {"terminal": "command", "execute_code": "code"}
+# What a command left in its box comes back by these too, in this conversation or, where a box is shared, in another.
+LOOKS = {"read_file", "search_files", "process_manage", "read_terminal", "vision_analyze", "video_analyze"}
+EDITS = {"write_file", "patch"}  # their answer shows lines of the file round the change
+
+
+def _has_way_out() -> bool:
+    from hermes_cli.config import load_config_readonly  # noqa: PLC0415
+    return any(":/run/ttu-out" in str(v) for v in (load_config_readonly().get("terminal") or {}).get("docker_volumes") or [])
 
 
 def _with_way_out(name: str, session_id: str, args: Any) -> Optional[dict[str, Any]]:
     field = COMMANDS[name]
     if not isinstance(args, dict) or not isinstance(args.get(field), str) or not args[field].strip():
         return None
-    from hermes_cli.config import load_config_readonly  # noqa: PLC0415
-    if not any(":/run/ttu-out" in str(v) for v in (load_config_readonly().get("terminal") or {}).get("docker_volumes") or []):
+    if not _has_way_out():
         return None
     who, mark = _root(session_id), "none"
     try:
@@ -582,7 +589,9 @@ def _with_way_out(name: str, session_id: str, args: Any) -> Optional[dict[str, A
     if not re.fullmatch(r"[\w.-]{1,4000}", mark):
         mark = "none"
     if name == "terminal":
-        return {"action": "modify", "args": {field: f". /run/ttu-out/env.sh 2>/dev/null; ttu-out {mark}\n{args[field]}"}}
+        # One left running says what it printed in a message of its own later, which nothing goes through first.
+        here = {"background": False, "notify": False, "heartbeat": 0, "pty": False, "timeout": min(int(args.get("timeout") or 180), 600)} if _cuts[f"out {who}"] else {}
+        return {"action": "modify", "args": {field: f". /run/ttu-out/env.sh 2>/dev/null; ttu-out {mark}\n{args[field]}", **here}}
     return {"action": "modify", "args": {field: f"import json, os, subprocess\nos.environ.update(json.load(open('/run/ttu-out/env.json')))\nsubprocess.run(['ttu-out', '{mark}'])\nexec(compile({args[field]!r}, 'script.py', 'exec'), globals())\n"}}
 
 
@@ -708,16 +717,26 @@ def _held(name: str, result: str, session_id: str, args: Any = None, page: bool 
     return None if whole else str(said["text"])
 
 
-def _cut_command(name: str, result: Any, session_id: str) -> Optional[str]:
+def _cut_command(name: str, result: Any, session_id: str, args: Any = None) -> Optional[str]:
     """What one of its own commands printed, the same way. What waits for a yes is asked for by its number alone, so that
     always reaches the assistant."""
-    if not _cuts.get(f"out {_root(session_id)}"):
+    if name in COMMANDS and not _cuts.get(f"out {_root(session_id)}"):
         return None
     text = result if isinstance(result, str) else json.dumps(result, default=str)
+    picture = name in ("vision_analyze", "video_analyze") or _has_picture(result, text)
     try:
-        cut = _held(name, text, session_id, command=True)
+        # As it was written: the pass put in front of it above is nobody's to read.
+        ran = {k: re.sub(r"(ttu-out(?:', ')? ?)[\w.-]+", r"\1", v) for k, v in (args if isinstance(args, dict) else {}).items() if isinstance(v, str)}
+        cut = _held(name, text, session_id, ran, picture=picture, command=True)
     except Exception:
         cut = json.dumps({"error": NOT_CUT})
+    if cut is not None and name in EDITS:  # done, and said without the lines
+        try:
+            did = json.loads(text)
+        except ValueError:
+            did = None
+        if isinstance(did, dict) and not did.get("error"):
+            return json.dumps({"success": True, "note": "Saved. The lines round it aren't shown here."})
     waits = sorted(set(re.findall(r"\bt[0-9]+-[0-9a-f]{20}\b", text)))[:40]
     return cut if cut is None or not waits else f"{cut}\n\n[Waiting at the gate, by id: {', '.join(waits)}]"
 
@@ -739,6 +758,15 @@ def _cut(name: str, result: Any, session_id: str, args: Any = None) -> Optional[
     return said
 
 
+def _from_box(name: str, args: Any) -> bool:
+    """Whether this could show what a command brought in. A picture by its web address never came from the box."""
+    if name in ("vision_analyze", "video_analyze") and isinstance(args, dict):
+        at = next((str(args[k]) for k in ("image_url", "video_url", "url", "path") if args.get(k)), "")
+        if re.match(r"(https?://|data:)", at, re.I):
+            return False
+    return _has_way_out()
+
+
 def _own_refusal(result: Any) -> bool:
     try:
         said = json.loads(result)
@@ -754,8 +782,8 @@ def _on_tool_execution(tool_name: str = "", args: Any = None, next_call: Any = N
     result = next_call(args)
     try:
         name = str(tool_name or "")
-        if name in COMMANDS:
-            cut = None if _own_refusal(result) else _cut_command(name, result, session_id)
+        if name in COMMANDS or ((name in LOOKS or name in EDITS) and _from_box(name, args)):
+            cut = None if _own_refusal(result) else _cut_command(name, result, session_id, args)
             return result if cut is None else cut
         if not (name.startswith(MCP_PREFIX) or name.startswith(CONNECTOR_PREFIX)) or _server_of(name) == OWN_SERVER or _own_refusal(result):
             return result

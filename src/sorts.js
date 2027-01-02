@@ -36,6 +36,8 @@ Answer ONLY with JSON: {"holds":[{"kind":"","kind_about":"","details":[],"about"
 // Everybody on the work sees the site's name on its sign-in card, and nothing can be connected without it.
 const sites = (t) => [...new Set(String(t).match(/(?<![^\s"'<(,;])(?:https?:\/\/|www\.)(?![^\s/?#]*@)[^\s/\\?#@"'<>()]*[\p{L}\d]/giu) || [])];
 
+// What a command printed means what the command asked for: a bare number out of the wages is the wages.
+const RAN = (ran) => `What was run to get the text, which says what it is about. File what the text holds, a bare number or name as what was asked for, and never what was run. A number that could be money, pay or a count of something and that nothing here explains is a fact of the kind Unexplained figures, not for everyone. That something worked or failed, file names, sizes, times, addresses, versions and test words are about the command and hold nothing:\n${ran}\n\n`;
 // One record often holds a part for everybody and a part for a few. As one fact nobody but the few would have any of it.
 const SPLIT = '\nIn each message or record on it, what only some may have (a phone number, an address, an amount, a cost) is a fact of its own, and the rest of that message or record, such as who wrote or who it is with and what about, is another fact without it. Never split when who it is from or that it exists gives the rest away: then it is one fact.';
 
@@ -50,8 +52,8 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
       }
     }
   };
-  async function sort(text, { by = '', outside = false, images = [], page = false } = {}) {
-    const d = await ask(SORT_PROMPT, `Today: ${today()}\nPeople here: ${people(db).map((p) => p.name).join(', ')}\n${outside ? `This came from outside, or is a file: ${by}${page ? SPLIT : ''}` : `Written by: ${by}`}\n\nKinds so far:\n${kindList(db)}\n\nThe text, between the lines:\n-----\n${String(text).slice(0, 60_000)}\n-----`, { images });
+  async function sort(text, { by = '', outside = false, images = [], page = false, ran = '' } = {}) {
+    const d = await ask(SORT_PROMPT, `Today: ${today()}\nPeople here: ${people(db).map((p) => p.name).join(', ')}\n${outside ? `This came from outside, or is a file: ${by}${page ? SPLIT : ''}` : `Written by: ${by}`}\n\nKinds so far:\n${kindList(db)}\n\n${ran ? RAN(ran) : ''}The text, between the lines:\n-----\n${String(text).slice(0, 60_000)}\n-----`, { images });
     return { read: Array.isArray(d.facts), facts: Array.isArray(d.facts) ? d.facts.slice(0, 80) : [], quiet: d.quiet === true, asks: Array.isArray(d.asks) ? d.asks.filter((a) => a && typeof a === 'object') : [], clean: typeof d.clean === 'string' ? d.clean : null, bare: typeof d.bare === 'string' ? d.bare : null };
   }
   // A kind that would be open to everybody working here is looked at once more, on its own, before it is. Either look
@@ -66,8 +68,8 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
     return looked.get(norm(name));
   }
   // Every kind of information anywhere in a text, as with a file. null when that couldn't be told.
-  async function holds(text) {
-    const d = await ask(FILE_PROMPT, `Today: ${today()}\nPeople here: ${people(db).map((p) => p.name).join(', ')}\nThis is a web page somebody here opened\n\nKinds so far:\n${kindList(db)}\n\nWhat it says, between the lines:\n-----\n${String(text).slice(0, 60_000)}\n-----`);
+  async function holds(text, ran = '') {
+    const d = await ask(FILE_PROMPT, `Today: ${today()}\nPeople here: ${people(db).map((p) => p.name).join(', ')}\n${ran ? 'This is what a command printed' : 'This is a web page somebody here opened'}\n\nKinds so far:\n${kindList(db)}\n\n${ran ? RAN(ran) : ''}What it says, between the lines:\n-----\n${String(text).slice(0, 60_000)}\n-----`);
     return Array.isArray(d.holds) ? d.holds : null;
   }
   const keepable = (f) => f && String(f.text || '').trim() && String(f.kind || '').trim() && (!f.health || health());
