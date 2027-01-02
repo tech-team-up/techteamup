@@ -281,7 +281,9 @@ test('a new sign-in is for the people on its card and no longer for those who ha
   assert.equal(has('microsoft-signin').used_by, 'owners', 'asked for in owners’ own work, it is theirs alone');
   await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { where: 'Private', was: { used_by: 'everyone' } });
   assert.equal(has('microsoft-signin').used_by, 'owners', 'also where everybody had the one before');
-  card = await connect('MICROSOFT_SIGNIN (orders@example.test: Mail.Read)', { was: stock });
+  await connect('MICROSOFT_SIGNIN (nina@example.test: Mail.Read)', { where: 'Private', was: stock });
+  assert.equal(has('microsoft-signin').used_by, 'owners', 'a gate that doesn’t say counts as new');
+  card = await connect('MICROSOFT_SIGNIN already connected (orders@example.test: Mail.Read)', { was: stock });
   assert.match(card, /Kate, Sam, Lee/, 'the same sign-in on one more site: the card names everybody who will have it');
   assert.deepEqual(has('microsoft-signin').teams.slice().sort(), [ids.sales, other].sort());
   card = await connect('SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET', { was: stock });

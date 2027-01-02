@@ -62,7 +62,7 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
     if (!g) return { ok: false };
     const w = workOf(db, agent, session);
     const keys = usable(agent, session);
-    const body = Buffer.from(JSON.stringify({ task: typeof w?.at === 'number' ? w.at : 0, keys, ends: Math.floor(now() / 1000) + LASTS })).toString('base64url');
+    const body = Buffer.from(JSON.stringify({ task: typeof w?.at === 'number' ? w.at : 0, keys, made: Math.floor(now() / 1000), ends: Math.floor(now() / 1000) + LASTS })).toString('base64url');
     return { ok: true, pass: `${body}.${crypto.createHmac('sha256', g.key).update(`out.${body}`).digest('hex')}` };
   }
   // The assistant names what waits by its id and says what it is in a line of its own. What is sent is read from the gate,
@@ -96,9 +96,10 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
   }
   const parts = (keys) => String(keys || '').split(',').map((x) => x.trim()).filter(Boolean);
   const names = (r) => parts(r.details?.keys).map((x) => x.split(' ')[0]);
-  // A person's sign-in nobody has said yes to yet, in the gate's own words. It takes the place of the one before under the
-  // same name, so whoever had that one doesn't have this: it can be somebody else's mailbox.
-  const isNew = (part) => /^[A-Z]+_SIGNIN new sign-in( \(|$)/.test(part);
+  // A person's sign-in nobody has said yes to yet. It takes the place of the one before under the same name, so whoever had
+  // that one doesn't have this: it can be somebody else's mailbox. The gate says which are connected already, and one it
+  // says nothing of (an older gate) counts as new.
+  const isNew = (part) => /^[A-Z]+_SIGNIN( |$)/.test(part) && !/^[A-Z]+_SIGNIN already connected( \(|$)/.test(part);
   // Who a yes lets ask about it: everybody who works where the task is. Named on the card before anybody says it.
   function gains(task, agentKey = 'main') {
     if (!teamsOn(db)) return [];
