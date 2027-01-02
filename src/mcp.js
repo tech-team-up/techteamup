@@ -45,6 +45,7 @@ import { agentGate, LIMITED_TOOLS, limitedCaller, trimResult } from './agentscop
 import { OPTION, optionsRule, QUESTION, QUESTIONS } from './questions.js';
 import { notSetUp, notSetUpRefusal, partlySetUp, toolNeeds } from './toolneeds.js';
 import { nameByNumber, noTask, REF_RULE } from './unknownref.js';
+import { runsNamed } from './runscope.js';
 
 const ok = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v, null, 2) }] });
 const fail = (e) => ({ isError: true, content: [{ type: 'text', text: e.message || String(e) }] });
@@ -225,6 +226,8 @@ const typeTags = (db, typeId) => parseTags(db.prepare(`SELECT ${TYPE_TAGS_SQL} A
 // --- Member runs (runscope.js) --------------------------------------------------------------------
 // Tools a member's run never uses: they act on the whole account (an admin's in the app).
 export const ACCOUNT_TOOLS = new Set(['estimates_report', 'tag_set', 'work_hold', 'task_review_open', 'feedback_list', 'feedback_mark_reviewed', 'errors_list', 'errors_mark', 'task_type_set', 'projects_list', 'project_set', 'project_date', 'strategy_get', 'strategy_set', 'rule_set', 'goal_set', 'scorecard_set', 'processes_list', 'process_set', 'process_area_set', 'process_link', 'process_run']);
+// Tools whose words stay and are read by everybody's work in a workspace, or in all of them. Goals and figures are owners' only.
+const STANDING = new Set(['rule_set', 'strategy_set', 'process_set', 'process_area_set', 'process_link', 'project_set', 'project_date', 'task_type_set', 'tag_set', 'team_skill_save', 'task_create', 'task_update']); // the last two: only a new name they make
 // Tools on one task (ref): only one the member can see.
 const TASK_TOOLS = new Set(['task_get', 'task_update', 'task_pause', 'task_resume', 'task_message', 'task_note', 'worker_attach', 'worker_update', 'urgent_ask', 'key_request', 'action_request', 'browser_sign_in', 'connection_request', 'task_repeat']);
 // A tool's ref: which task it is, in the tool's own words, then what is no ref (unknownref.js).
@@ -354,7 +357,12 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     return (t) => (!common || commonSees(db, t.id)) && (!scope || (!!viewer && (teamsOn(db) ? runSees(db, viewer.id, runAt(scope), t.id) : canSee(db, viewer, t)))) && (!agent || agentCanSee(db, agent, t));
   };
   const named = (e, who) => nameByNumber(db, e, reads(who));
-  const wrap = (name, fn) => wrapTool(name, fn, named);
+  // With Who gets what on, words that other people's work will read (a working rule, a process, a skill) are looked at first.
+  const wrap = (name, fn) => wrapTool(name, STANDING.has(name) && knows?.mayStand ? async (a, extra) => {
+    const why = await knows.mayStand(name, a);
+    if (why) throw new Error(why);
+    return fn(a, extra);
+  } : fn, named);
   // Every tool takes the run key (run). With one (or with a member run's key as the bearer) the
   // call acts with that member's access only; without, the account key's as before.
   const register = server.registerTool.bind(server);
@@ -465,6 +473,16 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
   // A test task is hidden from the owner, so no tool call may put the assistant to work on
   // it (pt1201-02): it is filed without a start, and a message, note, resume or handover from a tool is refused.
   // Only the check's own signed-in browser (the owner's login, in the test view) drives it.
+  // Whose work a call comes from, where each person has accounts of their own: what it leaves on a task never gets
+  // somebody else's opened (0: nobody's).
+  const ofNobody = (extra) => runsNamed() && !!extra?.scope?.nobody;
+  const workOf = (extra) => (!runsNamed() ? null : ofNobody(extra) ? 0 : extra?.scope?.userId ?? 0);
+  // A note left by the task's own turn, its own review's finding among them.
+  const onIt = (extra, ref) => extra?.scope?.taskId != null && getTask(db, ref)?.id === extra.scope.taskId;
+  const NO_PERSON = 'There is nobody behind this turn: it is a check of the app\'s own, or whoever it was for has left or can\'t open the task any more. ';
+  const onOwnTask = (extra, ref) => {
+    if (runsNamed() && !onIt(extra, ref)) throw new Error('A worker goes on the task this turn is for. Nothing was done: leave a note on the other one with task_note.');
+  };
   const noToolRunOnTest = (ref) => {
     const t = getTask(db, ref);
     if (t?.deleted_at) throw new Error(`${t.ref} was deleted by a person, so nothing more happens on it. Stop any work on it. Nothing was sent.`);
@@ -500,7 +518,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     const alone = extra?.scope?.taskId != null && unattended(db, extra.scope.taskId);
     // Marked as the task is saved, before its first turn can do anything.
     const from = knowsOn(db) && extra?.scope ? runAt(extra.scope) : null;
-    const onSaved = (id) => { if (alone) madeUnattended(db, id); if (from != null && typeof from !== 'object') sameAbout(db, from, id); };
+    const onSaved = (id) => { if (workOf(extra) === 0) db.prepare('UPDATE tasks SET of_nobody = 1 WHERE id = ?').run(id); if (alone) madeUnattended(db, id); if (from != null && typeof from !== 'object') sameAbout(db, from, id); };
     const r = await tasks.create({ ...a, caller, onSaved });
     if (goalId != null && r?.ref) db.prepare('UPDATE tasks SET goal_id = ? WHERE ref = ?').run(goalId, r.ref);
     // Until a workspace has goals there is nothing to link to, so nothing is said about it.
@@ -562,6 +580,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     if (a.worker) noToolRunOnTest(a.ref); // a handover starts a turn with its brief
     const from = extra?.scope?.taskId ?? getTask(db, a.ref)?.id;
     if ((a.owner || a.worker || a.add_watchers?.length) && from != null && unattended(db, from)) throw limit('This turn was started by the timetable, with nobody asking just now, so it changes no task\'s owner, worker or watchers: say what you suggest in the result. Nothing was done.');
+    if ((a.owner || a.worker || a.add_watchers?.length || a.remove_watchers?.length) && ofNobody(extra)) throw limit(`${NO_PERSON}So it changes no task's owner, worker or watchers: say what you suggest in the result. Nothing was done.`);
     const estimate = [estimate_minutes, steps_done, steps_total].some((x) => x != null);
     // Checked before anything else is saved, so a refused estimate leaves the whole update unapplied.
     if (estimate_minutes != null && !estimateOk(estimate_minutes)) throw new Error(estimateRefusal(estimate_minutes, names.owner));
@@ -606,7 +625,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       if (model && !more()) return withEstimate(model);
       const own = keepOnTask(db, a.ref, rest);
       kept = own.kept;
-      r = { ...tasks.update(a.ref, checkReview(db, own.given)), ...(model?.next ? { next: model.next } : {}) };
+      r = { ...tasks.update(a.ref, { ...checkReview(db, own.given), ...(a.worker ? { from: workOf(extra) } : {}) }), ...(model?.next ? { next: model.next } : {}) };
     } catch (err) {
       putBack();
       throw err;
@@ -663,7 +682,8 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
     noToolRunOnTest(a.ref);
     const from = extra?.scope?.taskId ?? null;
     if (from != null && unattended(db, from)) throw limit('This turn was started by the timetable, so nobody has said anything to pass on: leave what you found with task_note. Nothing was done.');
-    if (isRoutineSource(a.via)) return tasks.note(a.ref, a.text, { source: a.via });
+    if (isRoutineSource(a.via)) return tasks.note(a.ref, a.text, { source: a.via, from: workOf(extra), own: onIt(extra, a.ref) });
+    if (ofNobody(extra)) throw limit(`${NO_PERSON}There are no words of anybody's to pass on: leave what you found with task_note. Nothing was done.`);
     // Words from one of the app's own chats never answer a card: it is in front of the owner to tap.
     const target = getTask(db, a.ref);
     if (target && ['needs_you', 'review'].includes(target.status) && inAppChatVia(db, a.via)) {
@@ -697,7 +717,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       source: z.string().describe('The routine or job posting it, e.g. "Inbox routine"'),
       act: z.boolean().optional().describe('true only when the task\'s session must do something about it even though the task is Done or Ready for review (e.g. the customer asks for more). Progress reports never need it.'),
     },
-  }, wrap('task_note', (a) => (noToolRunOnTest(a.ref), tasks.note(a.ref, a.text, { source: a.source, act: !!a.act }))));
+  }, wrap('task_note', (a, extra) => (noToolRunOnTest(a.ref), tasks.note(a.ref, a.text, { source: a.source, act: !!a.act, from: workOf(extra), own: onIt(extra, a.ref) }))));
 
   if (repeats) {
     server.registerTool('task_repeat', {
@@ -731,6 +751,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
       }
       // A turn nobody is behind can end one, never start or change one: that takes its person's words.
       if (unattended(db, t.id)) throw limit('This turn was started by the timetable, so it can stop a repeating job but not set up or change one: say what you suggest in the result, and the person can ask for it. Nothing was done.');
+      if (ofNobody(extra)) throw limit(`${NO_PERSON}So it can stop a repeating job but not set up or change one: say what you suggest in the result. Nothing was done.`);
       const who = scope ? scope.userId : ownerIdOf(db, t);
       if (id == null) repeats.add(t, who, what, { agent: true });
       else repeats.edit(t, who, id, what, { agent: true });
@@ -751,7 +772,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
         total: z.number().int().optional().describe('How many items the work has, so the task shows "6 of 9 done" and works out when it should end.'),
         expected_minutes: z.number().optional().describe(`About how long it should take, in minutes, at most ${EXPECTED_MAX_MINUTES.toLocaleString('en-GB')} (a week; leave it out for longer). The task shows "expected by HH:MM"; running past it shows in amber and gives the task a turn to look at it.`),
       },
-    }, wrap('worker_attach', (a) => (workers.attachTool ? workers.attachTool(a.ref, a) : workers.attach(a.ref, a))));
+    }, wrap('worker_attach', (a, extra) => (onOwnTask(extra, a.ref), workers.attachTool ? workers.attachTool(a.ref, a) : workers.attach(a.ref, a))));
 
     server.registerTool('worker_update', {
       description: 'Set a worker\'s status when the app cannot tell from its log (e.g. a Claude Code session that is still open but done), with an optional note; or update what it declared at attach (progress file, total, a new expected_minutes counted from when it started, e.g. after a "needs a look" turn finds it is fine but slower).',
@@ -764,7 +785,7 @@ function buildServer({ db, tasks, workers, urgent = null, keyAsks = null, notAKe
         total: z.number().int().optional().describe('How many items in all'),
         expected_minutes: z.number().optional().describe(`How long it should take in all, in minutes from when it started, at most ${EXPECTED_MAX_MINUTES.toLocaleString('en-GB')} (a week)`),
       },
-    }, wrap('worker_update', (a) => workers.update(a.ref, a.n, a)));
+    }, wrap('worker_update', (a, extra) => (onOwnTask(extra, a.ref), workers.update(a.ref, a.n, a))));
   }
 
   if (tasks.feedback) {

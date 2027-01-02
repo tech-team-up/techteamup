@@ -4,6 +4,8 @@ import { ensureTag } from '../src/db.js';
 import * as K from '../src/knows.js';
 import { startKnows } from '../src/knowsrun.js';
 import { createNotifier } from '../src/notify.js';
+import { ensureProject } from '../src/projects.js';
+import { setStrategy } from '../src/strategy.js';
 import { deleteOwnAccount, insertPerson, removePerson } from '../src/people.js';
 import * as T from '../src/teams.js';
 import { quiet, setup } from './helpers.js';
@@ -99,4 +101,42 @@ test('a kind everybody here has isn’t given to somebody from outside by way of
   const id = c.task('G-1', c.work, c.sam, 500); T.setPrivate(c.db, id, true, c.sam); const page = () => k.cut(agent, 's-G-1', { tool: 'browser', text: 'page', page: true });
   assert.deepEqual(await page(), { ok: true, whole: true }); T.setStanding(c.db, c.sam, 'outside', c.alex); assert.ok(T.isOutside(c.db, c.sam), 'he is from outside now');
   const r = await page(); assert.ok(!r.whole); assert.doesNotMatch(r.text || '', /Early starts/);
+});
+
+test('what an agent saves for everybody’s work to read holds only what is for everybody, whoever may have it today', async (t) => {
+  const c = await company(t); const bill = { text: c.SAY, kind: 'Supplier bills', details: ['amount'] }; let looks = 0; let holds;
+  const k = startKnows({ db: c.db, tasks: c.tasks, adapter: {}, complete: async (_s, u) => { looks++; const f = u.includes(c.SAY) ? [bill] : []; return JSON.stringify({ facts: f, holds: holds === undefined ? f : holds, asks: [], clean: '' }); }, log: quiet });
+  const name = T.team(c.db, c.work).name; const no = /wasn’t saved/; const rule = (text, x = {}) => k.mayStand('rule_set', { brand: name, step: 'Bills > Pay', text, ...x });
+  assert.match(await rule(c.SAY), no); assert.match(await k.mayStand('team_skill_save', { name: 'Bills', body: `One\n${c.SAY}` }), no); assert.match(await k.mayStand('process_set', { brand: 'group', steps: [{ name: c.SAY }] }), no);
+  assert.equal(await rule('Be polite', { owner_words: c.SAY }), null, 'his own words are kept for owners'); assert.equal(await k.mayStand('strategy_set', { brand: name, vision: c.SAY }), null, 'only owners read that');
+  // A line that stands in the owners' part of a strategy is no reason to let it into the part everybody's work reads.
+  setStrategy(c.db, { brand: name, vision: c.SAY }); assert.match(await k.mayStand('strategy_set', { brand: name, values: c.SAY }), no); assert.match(await k.mayStand('strategy_set', { brand: name, rules: c.SAY }), no);
+  assert.match(await k.mayStand('task_create', { brand: name, title: 'x', project: c.SAY }), no); assert.match(await k.mayStand('task_update', { ref: 'x', add_tags: [c.SAY] }), no);
+  const made = (brand) => ensureProject(c.db, c.SAY, brand); made(c.fin); assert.match(await k.mayStand('task_create', { brand: name, title: 'x', project: c.SAY }), no, 'one of that name in a workspace they can’t open');
+  made(c.work); looks = 0; assert.equal(await k.mayStand('task_create', { brand: name, title: 'x', project: c.SAY }), null, 'already here'); assert.equal(looks, 0);
+  looks = 0; assert.equal(await k.mayStand('task_create', { brand: name, title: c.SAY, tags: [name] }), null); assert.equal(await rule(c.SAY, { id: 1, remove: true }), null); assert.equal(looks, 0, 'no new name, or something going: nothing to look at');
+  holds = null; assert.match(await rule('Be polite'), no, 'no clear answer'); holds = undefined;
+  c.give(c.sam); c.give(c.bea); assert.match(await rule(c.SAY), no, 'all of them may have it today, and whoever joins may not'); c.db.prepare("UPDATE info_kinds SET open_all = 1 WHERE name = 'Supplier bills'").run(); assert.equal(await rule(c.SAY), null, 'for everybody');
+  c.db.prepare("DELETE FROM meta WHERE key = 'knows_on'").run(); looks = 0; assert.equal(await rule('x'), null); assert.equal(looks, 0, 'off: nothing is looked at');
+});
+
+test('what an owner says for some people reaches them, though the app made the task itself private', async (t) => {
+  const c = await company(t); c.give(c.bea); c.tasks.message = async () => ({}); let sent = null;
+  const ask = { start: async (text, o) => { sent = { text, o }; return { id: o.id }; } };
+  const look = (u) => (u.includes(c.SAY) ? [{ text: c.SAY, kind: 'Supplier bills', details: ['amount'] }] : []);
+  startKnows({ db: c.db, tasks: c.tasks, ask, adapter: {}, complete: async (_s, u) => JSON.stringify({ facts: look(u), holds: look(u), asks: [], clean: '' }), log: quiet });
+  await ask.begin(c.SAY, { userId: c.alex, team: c.work }); assert.equal(sent.o.own, true, 'the task is his alone');
+  const id = c.task('AS-1', c.work, c.alex, 500); T.setPrivate(c.db, id, true, c.alex); c.db.prepare('SELECT 1').get();
+  assert.deepEqual([c.told(c.bea), c.told(c.sam)], [[c.SAY], []]); assert.equal(c.db.prepare('SELECT task_id FROM info_facts').get().task_id, null);
+  c.db.prepare('DELETE FROM info_facts').run(); await ask.begin(c.SAY, { userId: c.alex, team: c.work, own: true }); assert.deepEqual(c.told(c.bea), [], 'chosen private: his alone');
+});
+
+test('two people who say the same thing can each remove what they said', async (t) => {
+  const c = await company(t); c.give(c.bea); for (const [n, id] of [['Sam', c.sam], ['Bea', c.bea], ['Bea', c.bea]]) K.addFact(c.db, { kind: 'Supplier bills', details: ['amount'], text: c.SAY, saidBy: n, saidId: id, teamId: c.work });
+  for (const u of [c.sam, c.bea]) assert.equal(K.facts(c.db).filter((f) => f.said_id === u).length, 1);
+});
+test('watching a task yourself doesn’t keep it open once what it is about is taken away', async (t) => {
+  const c = await company(t); c.give(c.bea); const id = c.task('V-1', c.work, c.sam, 500); K.setAbout(c.db, id, [{ kind: 'Supplier bills', details: ['amount'] }]);
+  await c.tasks.assign('V-1', { add_watchers: [String(c.bea)] }, { by: c.who(c.bea) }); assert.equal(c.db.prepare('SELECT count(*) n FROM info_given WHERE user_id = ?').get(c.bea).n, 0);
+  await c.tasks.assign('V-1', { add_watchers: [String(c.bea)] }, { by: c.who(c.sam) }); assert.equal(c.db.prepare('SELECT count(*) n FROM info_given WHERE user_id = ?').get(c.bea).n, 1, 'put on by somebody else: it lasts');
 });

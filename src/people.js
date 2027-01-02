@@ -370,7 +370,7 @@ const LAST_ID = 'last_person_id';
 function nextPersonId(db) {
   const ids = [db.prepare('SELECT MAX(id) AS n FROM users').get().n, Number(db.prepare('SELECT value FROM meta WHERE key = ?').get(LAST_ID)?.value)];
   for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) {
-    for (const c of ['user_id', 'author_id', 'owner_id', 'uploaded_by', 'for_user', 'by_user', 'edited_by']) if (hasColumn(db, name, c)) ids.push(db.prepare(`SELECT MAX(${c}) AS n FROM "${name}"`).get().n);
+    for (const c of ['user_id', 'author_id', 'owner_id', 'uploaded_by', 'for_user', 'by_user', 'from_user', 'edited_by']) if (hasColumn(db, name, c)) ids.push(db.prepare(`SELECT MAX(${c}) AS n FROM "${name}"`).get().n);
   }
   const id = Math.max(0, ...ids.map((n) => Number(n) || 0)) + 1;
   db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(LAST_ID, String(id));

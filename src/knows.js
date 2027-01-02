@@ -179,7 +179,7 @@ export function addFact(db, f) {
   if (kind.never) return null;
   const text = String(f.text || '').replace(/\s+/g, ' ').trim().slice(0, 500);
   if (!text) return null;
-  const same = db.prepare('SELECT id FROM info_facts WHERE kind_id = ? AND lower(text) = lower(?) AND own_id IS ? AND team_id IS ? AND apart = ?').get(kind.id, text, f.ownId ?? null, f.teamId ?? null, f.apart ? 1 : 0);
+  const same = db.prepare('SELECT id FROM info_facts WHERE kind_id = ? AND lower(text) = lower(?) AND own_id IS ? AND team_id IS ? AND apart = ? AND said_id IS ?').get(kind.id, text, f.ownId ?? null, f.teamId ?? null, f.apart ? 1 : 0, f.saidId ?? null); // each writer has their own, to remove
   if (same) return same.id;
   return db.prepare('INSERT INTO info_facts (kind_id, text, details, about_id, subject_ok, said_by, outside, own_id, task_id, file_id, at, said_id, team_id, apart) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(kind.id, text, JSON.stringify(list(f.details)), f.aboutId ?? null, f.subjectOk ? 1 : 0, String(f.saidBy || '').slice(0, 80), f.outside ? 1 : 0, f.ownId ?? null, f.taskId ?? null, f.fileId ?? null, now(), f.saidId ?? null, f.teamId ?? null, f.apart ? 1 : 0).lastInsertRowid;
