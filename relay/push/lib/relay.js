@@ -493,8 +493,12 @@ export async function handle(request, env, deps = {}) {
   // Switched off: this server was removed from the phone or has a newer key, or (v1) the phone makes its own keys and a
   // server has one, so a key made from its token would bring every alert twice.
   if (dev.srv && d.now / DAY - dev.day > KEY_DAYS) return json(410, { error: 'gone', reason: 'expired' });
-  // A store that can't be read never holds an alert back: one too many is better than one lost.
-  const off = env.KEYS && await env.KEYS.get(dev.srv ? `off:${dev.device}` : `old:${dev.device}`).catch((e) => { console.error(`[push-relay] store: ${e.message}`); return null; });
+  // A store that can't be read, asked three times, never holds an alert back: that would stop every phone's alerts. What is
+  // let through is a removed server's, and only if that server was also out of reach when the phone signed out of it.
+  let off = null;
+  for (let n = 0; env.KEYS && n < 3; n++) {
+    try { off = await env.KEYS.get(dev.srv ? `off:${dev.device}` : `old:${dev.device}`); break; } catch (e) { console.error(`[push-relay] store: ${e.message}`); }
+  }
   if (off) return json(410, { error: 'gone', reason: 'switched off' });
 
   const from = dev.srv ? dev : null;
