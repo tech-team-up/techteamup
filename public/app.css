@@ -3777,9 +3777,6 @@ a.mi-said:focus-visible::after { outline: 2px solid var(--primary-ink); outline-
 .look-prev .btn { pointer-events: none; }
 .wa-page .ga-qr { width: 270px; max-width: 100%; }
 .cx-notes { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
-#saved { margin-top: 14px; }
-#saved summary { display: flex; align-items: center; gap: 8px; }
-#saved .own-off { margin-top: 12px; }
 
 /* In place of a page kept for somebody else (public/mine.js) */
 .kept-off { visibility: visible; position: fixed; inset: 40% 0 auto; margin: 0 auto; padding: 0 20px; max-width: 420px; text-align: center; color: var(--ink); }
