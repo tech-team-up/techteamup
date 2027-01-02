@@ -727,7 +727,7 @@ Too many tasks working at once make the agent slow (the app's own pages stay qui
 
 The test is what a mistake could do (money, a legal duty, someone's data or safety, anything that can't be undone), never the words in a title. It is written once, in `STRONG_JUDGE`.
 
-A marked task has every turn started on that model (`strong` on `startRun`; the Hermes adapter sends `model` and `provider`). Marked by the assistant during a turn, `strong_go` starts the next turn as that one ends, so the work itself is done on it. An owner's own choice on the task page is kept (`person_set`).
+A marked task has every turn started on that model (`strong` on `startRun`; the Hermes adapter sends `model` and `provider`). Marked by the assistant during a turn, `strong_go` starts the next turn as that one ends, so the work itself is done on it. That comes before a reply's task is put back to Waiting and before a review's stalled-task question, so marked work is never dropped. An owner's own choice on the task page is kept (`person_set`).
 
 The agent's own fallback decides what happens when the model is at its limit. The app reads `runtime.model` from the finished run, says on the task when another model answered (`strong_miss`), and tells the next turn to check that work again.
 

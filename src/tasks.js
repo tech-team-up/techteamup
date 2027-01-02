@@ -1943,6 +1943,13 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
         await startRun(task, 'continue', `[TechTeamUp] Your status review of ${task.ref} ${reviewEnding({ status, error })}, and nothing else is running for it. Some of its steps may already have run, so check what was done before doing anything again. Then carry on with the task from there and set the right status with task_update.`, { follows: true });
         return;
       }
+      // Marked for the stronger model during this turn: carried on there at once. This goes before anything
+      // below that settles a task left with nothing running, because the agent was told its next turn starts
+      // by itself. A review leaves the status as it was, so a Waiting task it marked carries on too.
+      if (status === 'completed' && task.strong_go && (task.status === 'working' || (isReview(kind) && task.status === 'waiting'))) {
+        await startRun(task, 'continue', strongCarryOn(), { follows: true });
+        return;
+      }
       // The owner's message on a Waiting task: the reply left it Working with nothing running, so it
       // goes back to Waiting as it was.
       if (kind === 'message' && status === 'completed' && task.status === 'working' && runId && (await restoreWaiting(task, runId))) return;
@@ -1975,11 +1982,6 @@ export function createTaskService({ updating = () => false, db, adapter, telegra
         if (!(await workerGoing(taskId)) && !scheduledContinuation(taskId)) {
           stall(task, `${agentName(task)} reviewed the live state and left it Working with nothing running.${failingChecks(taskId)}`);
         }
-        return;
-      }
-      // Marked for the stronger model during this turn: carried on there at once.
-      if (status === 'completed' && task.status === 'working' && task.strong_go) {
-        await startRun(task, 'continue', strongCarryOn(), { follows: true });
         return;
       }
       // Helpers or other workers still going: the task really is Working, and it gets a turn when they end.
