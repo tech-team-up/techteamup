@@ -157,25 +157,39 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
       return { held: all, health: sick };
     },
     // What a job needs, kind by kind, for an owner to read and confirm. say: a change in their own words.
-    async suggestFor(uid, say = '', only = null) {
-      const job = jobOf(db, uid);
+    // What somebody would get, in rows, with nothing saved. theirs: they ask for it themselves, and an owner decides.
+    async propose(uid, { say = '', only = null, job: next = '', theirs = false } = {}) {
+      const job = next || jobOf(db, uid);
       const who = people(db).find((p) => p.id === uid)?.name;
       const out = isOutside(db, uid);
-      const now = rowsOf(db, uid, 'suggested').length ? rowsOf(db, uid, 'suggested') : rowsOf(db, uid, 'on');
+      const waiting = rowsOf(db, uid, 'suggested');
+      const now = [...rowsOf(db, uid, 'on').filter((r) => !waiting.some((x) => x.kind_id === r.kind_id)), ...waiting];
       const ks = (only || kinds(db)).filter((k) => !k.never);
       if (!ks.length) return [];
       const look = (list) => ask(`You suggest what a shared work assistant may give each person in a company. An owner checks it before it counts.
 ${GUIDE}
 For each kind of information: level all (the job needs all of it), some (part of it) or none (no real use, or wrong for them to have). For some: whose = everyone or own (only records about themselves), leaves = the details to leave out, using ONLY that kind's listed details. Give a detail about money (a price, a cost, a profit) only when this job deals with that money. Give the narrowest kind that does the job: somebody who needs what products cost, or the profit on them, doesn't need the whole company's accounts, which show everybody's wages, the rent and what the business makes. Those are for whoever keeps the books.
-${say ? 'Change what stands now only as the owner asks, and leave every other kind as it is.' : ''}
-Answer ONLY with JSON: {"rows":[{"kind":"","level":"all|some|none","whose":"everyone|own","leaves":[]}]} with every kind once.`, `Person: ${who}${out ? ' (from OUTSIDE the company: not staff. What is for everyone here is NOT for them. Give only the few things this job cannot be done without, and none for the rest)' : ''}\nJob: ${job || 'not said'}\n\nKinds:\n${kindList(db, list)}${now.length ? `\n\nAs it stands:\n${now.map((r) => `- ${r.name}: ${sayLevel(r)}`).join('\n')}` : ''}${say ? `\n\nThe owner says: ${say}` : ''}`);
+${next ? 'Their job has changed to the one below. Go by the new job for every kind, and take away what only the old one needed.' : theirs ? 'They ask for more themselves. Add the least that covers what they ask and that this job could reasonably use, take nothing away, and leave every other kind as it is.' : say ? 'Change what stands now only as the owner asks, and leave every other kind as it is.' : ''}
+Answer ONLY with JSON: {"rows":[{"kind":"","level":"all|some|none","whose":"everyone|own","leaves":[]}]} with every kind once.`, `Person: ${who}${out ? ' (from OUTSIDE the company: not staff. What is for everyone here is NOT for them. Give only the few things this job cannot be done without, and none for the rest)' : ''}\nJob: ${job || 'not said'}\n\nKinds:\n${kindList(db, list)}${now.length ? `\n\nAs it stands:\n${now.map((r) => `- ${r.name}: ${sayLevel(r)}`).join('\n')}` : ''}${say ? `\n\n${theirs ? 'They' : 'The owner'} said: ${say}` : ''}`);
       const rows = (d) => (Array.isArray(d.rows) ? d.rows : []);
       const got = rows(await look(ks));
       // A kind the answer missed is asked about once more: left out, somebody would go without it and nobody would see why.
       const missed = ks.filter((k) => !got.some((r) => norm(r?.kind) === norm(k.name)));
       if (missed.length) got.push(...rows(await look(missed)));
       // Missed twice, it is given to nobody by accident.
-      suggest(db, uid, ks.map((k) => got.find((r) => norm(r?.kind) === norm(k.name)) || { kind: k.name, level: 'none' }), only);
+      return ks.map((k) => {
+        const r = got.find((x) => norm(x?.kind) === norm(k.name)) || { level: 'none' };
+        const leaves = [].concat(r.leaves || []).map((l) => k.details.find((d) => norm(d) === norm(l)));
+        const whose = r.whose === 'own' ? 'own' : 'everyone';
+        // A detail this kind doesn't have would leave nothing out while saying it did.
+        const level = !['all', 'some'].includes(r.level) || (r.level === 'some' && leaves.includes(undefined)) ? 'none' : r.level === 'some' && !leaves.length && whose === 'everyone' ? 'all' : r.level;
+        return { kind: k.name, level, whose, leaves: level === 'some' ? leaves : [] };
+      });
+    },
+    async suggestFor(uid, say = '', only = null) {
+      const rows = await this.propose(uid, { say, only });
+      if (!rows.length) return [];
+      suggest(db, uid, rows, only);
       return rowsOf(db, uid, 'suggested');
     },
     // An owner changes what everybody gets, in their own words.

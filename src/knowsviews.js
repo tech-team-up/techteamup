@@ -26,6 +26,7 @@ export const CSS = `<style>
 .kk{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:20px}.kk .set-card{margin:0;padding:18px 20px}.kk h2{margin:0 0 6px;font-size:1.05rem}.kk ul{list-style:none;margin:0;padding:0}.kk li{display:flex;gap:16px;justify-content:space-between;align-items:center;min-height:44px;padding:2px 0;line-height:1.45}.kk .x{background:none;border:0;color:inherit;opacity:.7;font:inherit;font-size:.92rem;text-decoration:underline;cursor:pointer;min-height:44px;padding:0 4px}.kk .x:hover{opacity:1}
 .kn-foot{display:flex;gap:16px 32px;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:18px 4px}.kn-foot h4{margin:0 0 4px}.kn-foot p{margin:0;opacity:.8;max-width:68ch;line-height:1.45}.kn-foot form{flex:none}.kn-tog{border-top:1px solid var(--line);padding:18px 4px 22px}.kn-tog li{padding:6px 0;line-height:1.45}.kn-tog li b{font-weight:600}.kn-tog li span{display:block;opacity:.82}.kn-tog .kn-go{margin-top:14px}.kn-new li{padding:4px 0}.kn-new span{opacity:.8}
 @media(max-width:820px){.kn-foot{flex-direction:column;align-items:flex-start}.kn-cols,.kn-edit{grid-template-columns:1fr}.kn details>summary{grid-template-columns:minmax(0,1fr) auto 20px;gap:4px 12px}.kn summary .job{grid-column:1/-1;grid-row:2;white-space:normal}.kn details[open] summary .job{display:none}.kn-all ul{columns:1}.kn .f{grid-template-columns:1fr}.kn .f .btn{justify-self:start}}
+.kn-ask{max-width:760px}.kn-ask>*{margin:0 0 14px}.kn-ask .said{font-size:1.1rem;line-height:1.5;margin:0 0 8px}.kn-ask h4{margin:22px 0 6px}.kn-ask li{padding:7px 0;line-height:1.45}.kn-ask li b{font-weight:600}.kn-ask li span{display:block;opacity:.8}.kn-ask .kn-go{margin-top:22px}
 </style>`;
 
 const button = (path, on, words, cls = 'secondary') => `<form method="post" action="${path}"><input type="hidden" name="on" value="${on}"><button class="btn ${cls}">${words}</button></form>`;
@@ -85,4 +86,20 @@ export function minePage(db, uid, mayRemove = () => false) {
   const by = new Map();
   for (const f of factsListed(db, uid).slice(0, 400)) by.set(names.get(f.kind_id), [...(by.get(names.get(f.kind_id)) || []), f]);
   return `${CSS}<div class="widepage"><h1 class="headline">What the company knows</h1>${by.size ? `<div class="kk">${[...by].sort((a, b) => a[0].localeCompare(b[0])).map(([k, list]) => `<section class="set-card"><h2>${esc(k)}</h2><ul>${list.map((f) => `<li><span>${esc(sayFact(db, f, [uid]))}</span>${mayRemove(f) ? `<form method="post" action="/knows/${f.id}/remove"><button class="x" aria-label="Remove: ${esc(f.text.slice(0, 60))}">Remove</button></form>` : ''}</li>`).join('')}</ul></section>`).join('')}</div>` : '<section class="set-card"><p>Nothing yet. It fills in as people work.</p></section>'}${held(db, uid)}</div>`;
+}
+
+// One person's ask, for an owner: what was said, what would change, yes or not now.
+export function wantPage(db, w, { name, by, answered = '', others = [], task = null }) {
+  const on = rowsOf(db, w.user_id, 'on'); const sug = rowsOf(db, w.user_id, 'suggested'); const was = (r) => on.find((x) => x.kind_id === r.kind_id);
+  const new_ = sug.filter((r) => !was(r) || stamp([was(r)]) !== stamp([r])).filter((r) => r.level !== 'none' || was(r));
+  const mine = w.by_id === w.user_id;
+  const says = [w, ...others].map((x) => `<p class="said">“${esc(x.what)}”</p>`).join('');
+  const where = task ? `<p>From <a href="/t/${esc(task.ref)}">${esc(task.title)}</a></p>` : '';
+  if (w.ended_at) return `${CSS}<section class="set-card kn kn-ask"><h2 class="sec-h">${w.said === 'yes' ? `${esc(name)} has this now` : `${esc(name)} stays as they were`}</h2>${says}${where}<p>${esc(answered)} said ${w.said === 'yes' ? 'yes' : 'not now'}, and the agent is telling them.</p><p><a href="/admin/knows#k${w.user_id}">See everything ${esc(name)} gets</a></p></section>`;
+  const row = (r) => `<li><b>${esc(r.name)}</b><span>${esc(r.level === 'none' ? 'Stops getting this' : `${sayNew(r, was(r))[0].toUpperCase()}${sayNew(r, was(r)).slice(1)}`)}${was(r) && was(r).level !== 'none' && r.level !== 'none' ? `. Now: ${esc(sayLevel(was(r)))}` : ''}</span></li>`;
+  const job = [w, ...others].map((x) => x.job).filter(Boolean).at(-1);
+  return `${CSS}<section class="set-card kn kn-ask"><h2 class="sec-h">${mine ? `${esc(name)} is asking for more` : `Change what ${esc(name)} gets`}</h2>${says}${mine ? '' : `<p>Asked by ${esc(by)}</p>`}${where}
+  ${job ? `<h4>Their job from now on</h4><p>${esc(job)}</p>` : ''}${new_.length ? `<h4>What would change</h4><ul>${new_.map(row).join('')}</ul>` : ''}
+  <form method="post" action="/admin/knows/ask/${w.id}" class="kn-go"><input type="hidden" name="seen" value="${esc(stamp(sug))}"><button class="btn primary" name="answer" value="yes">${mine ? `Yes, give ${esc(name)} this` : 'Yes, change it'}</button><button class="btn secondary" name="answer" value="no">Not now</button></form>
+  <p class="set-note">Nothing changes until you say yes. To give something different, <a href="/admin/knows#k${w.user_id}">change it on ${esc(name)}’s card</a>.</p></section>`;
 }
