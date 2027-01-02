@@ -366,6 +366,11 @@ export function runStarts(db, uid, at, teamId, own) {
 // Whether an ask has to say which workspace it goes in: once someone who isn't a company owner has a login, or a team
 // has its own agent. Until then the agent files it where it belongs, as with teams off.
 export const asksWho = (db) => teamsOn(db) && (!allOwners(db) || !!db.prepare('SELECT 1 FROM teams WHERE own_agent = 1 LIMIT 1').get());
+// The workspace a person's last ask went in, for the box to start on; null when they can't start work there any more.
+export function lastAskedIn(db, uid, mine = startsIn(db, uid)) {
+  const last = db.prepare('SELECT team_id FROM asks WHERE user_id = ? AND team_id IS NOT NULL ORDER BY started DESC, rowid DESC LIMIT 1').get(uid)?.team_id;
+  return mine.find((t) => t.brand_id === last) || null;
+}
 // Where an ask goes: the team its person chose (theirs to start work in), and whether it is private.
 export function askPlace(db, uid, { team: id, own } = {}) {
   const mine = startsIn(db, uid);
