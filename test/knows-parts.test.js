@@ -412,3 +412,21 @@ test('a new detail in a part somebody has is shown before it is agreed, and an o
   K.addKind(c.db, { name: 'Orders', details: ['margin'] }); K.suggest(c.db, c.sam, row); const now = K.rowsOf(c.db, c.sam, 'suggested');
   assert.notEqual(K.stamp(now), before); assert.throws(() => K.confirm(c.db, c.alex, c.sam, before), /changed while/); assert.match(K.sayNew(now[0], K.rowsOf(c.db, c.sam, 'on')[0]), /now with margin/);
 });
+
+test('a site somebody gives always reaches the agent, without what follows its name or a login in it', async () => {
+  const c = company(); const all = [c.alex, c.sam, c.bea];
+  const go = async (text, clean) => (await createSorts({ db: c.db, complete: async () => JSON.stringify({ facts: [{ text: 'x', kind: 'Email account settings', details: [] }], asks: [], clean, bare: text }) }).takeIn({ text, userId: c.sam, readers: all })).words;
+  assert.equal(await go('Connect my email please, it’s https://mail.rig.test:9444', 'Connect my email please'), 'Connect my email please https://mail.rig.test:9444');
+  assert.equal(await go('Open https://rig.test/pay-of-bea?key=abc. Thanks', 'Open it. Thanks'), 'Open it. Thanks https://rig.test');
+  assert.equal(await go('Open https://sam:plum@rig.test now', 'Open it now'), 'Open it now'); assert.equal(await go('Open www.rig.test, then stop', 'Open www.rig.test'), 'Open www.rig.test');
+  for (const u of ['www.sam:plum@rig.test', 'https://www.sam:plum@rig.test']) assert.equal(await go(`Open ${u} now`, 'Open it now'), 'Open it now', u);
+  assert.equal(await go('Open https://rig.test\\pay-of-bea now', 'Open it now'), 'Open it now https://rig.test');
+  for (const u of ['https://rig.test\\www.pay-of-bea', 'https://rig.test/www.pay-of-bea', 'https://rig.test/?to=https://pay-of-bea']) assert.equal(await go(`Open ${u} now`, 'Open it now'), 'Open it now https://rig.test', u);
+  assert.equal(await go('Bea earns 30 at https://rig.test', ''), '', 'nothing left: not a bare address');
+});
+
+test('a kind the first answer left out is asked about again, and given to nobody if it is left out twice', async () => {
+  const c = company(); K.setJob(c.db, c.alex, c.sam, 'Buyer'); K.addKind(c.db, { name: 'Stock', details: [] }); K.addKind(c.db, { name: 'Pay', details: [] }); const asked = [];
+  await createSorts({ db: c.db, complete: async (_s, u) => { asked.push(u.split('Kinds:')[1].split('As it stands')[0]); return JSON.stringify({ rows: asked.length === 1 ? [] : [{ kind: 'Stock', level: 'all' }] }); } }).suggestFor(c.sam);
+  assert.equal(asked.length, 2); assert.deepEqual(Object.fromEntries(K.rowsOf(c.db, c.sam, 'suggested').map((r) => [r.name, r.level])), { Stock: 'all', Pay: 'none' });
+});
