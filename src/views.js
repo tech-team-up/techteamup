@@ -811,6 +811,15 @@ export const THEMES = [['dark', 'Dark'], ['light', 'Light'], ['system', 'Match m
 // inline script: it carries this response's nonce (csp.js), the only way an inline script runs.
 export const themeBoot = () => `<script${nonceAttr()}>try{var t=localStorage.getItem('theme');if(t==='light')document.documentElement.dataset.theme=t;else if(t==='system')delete document.documentElement.dataset.theme;if(localStorage.getItem('side')==='hidden')document.documentElement.dataset.side='hidden';var r=document.documentElement.style,sw=+localStorage.getItem('sideW'),lw=+localStorage.getItem('listW');if(sw)r.setProperty('--side-w',Math.min(360,Math.max(200,sw))+'px');if(lw)r.setProperty('--list-w',Math.max(320,Math.min(lw,innerWidth-(sw||248)-480))+'px');var ch=+localStorage.getItem('copyH');if(ch)r.setProperty('--copy-h',Math.min(4000,Math.max(60,ch))+'px')}catch(e){}</script>`;
 
+// On the pages that show only once nobody is signed in: this person's other tabs, and Back, then come here instead of
+// showing their last page (public/mine.js). Not when Back brought this page itself up, which says nothing about now.
+// Once somebody signs in, in any tab, this one goes on to the app too.
+const signedOut = () => `<script${nonceAttr()}>try{if(performance.getEntriesByType('navigation')[0].type!=='back_forward')localStorage.setItem('here','nobody');addEventListener('storage',function(e){if(e.key==='here'&&e.newValue&&e.newValue!=='nobody')location.replace('/login'+location.search)})}catch(e){}</script>`;
+
+// A page drawn for somebody who has since given way to another person on this device is never on the screen, not even
+// while the page loads (public/mine.js says what happens then).
+const notTheirs = () => `<script${nonceAttr()}>try{var d=document.documentElement,h=localStorage.getItem('here');if(h&&d.dataset.me&&h!==d.dataset.me&&('kept' in d.dataset||performance.getEntriesByType('navigation')[0].type==='back_forward'))d.style.visibility='hidden'}catch(e){}</script>`;
+
 // Page frame. Desktop: sidebar | list | open task (or sidebar | wide page).
 // Phone: top bar (+ brand chips on list pages), then one column.
 // filter: { active: [tags], base: the page the tag links filter ('/' or '/routines') }.
@@ -859,9 +868,9 @@ export function layout({ title, page, nav, list = '', detail = '', wide = '', ch
     ? `<main class="col-wide">${setupHtml}${wide}</main>${dock}`
     : `${dock}<section class="col-list">${setupHtml}${page === 'home' && active === 'inbox' ? firstStepsCard(nav.first) : ''}${page === 'home' ? pushAsk() : ''}<div data-live-list>${list}</div>${(page === 'home' || page === 'task') && !['overview', 'routines', 'chats'].includes(active) && !String(active).startsWith('ws:') ? askBox() : ''}</section><main class="col-main" id="detail">${detail || empty}</main>`;
   return `<!doctype html>
-<html lang="en" data-theme="dark"${nav.undo ? ' data-undo' : ''} data-assistant="${esc(names.assistant)}"${nav.role === 'member' ? ' data-member' : ''}${nav.me != null ? ` data-me="${esc(nav.me)}"` : ''} data-tz="${esc(appClock.zone)}" data-tz-label="${esc(appClock.label)}" data-build="${esc(buildId)}"${tab ? ` data-tab-needs="${tab.needs}" data-tab-left="${tab.left ?? ''}"` : ''}><head>
+<html lang="en" data-theme="dark"${nav.undo ? ' data-undo' : ''} data-assistant="${esc(names.assistant)}"${nav.role === 'member' ? ' data-member' : ''}${nav.me != null ? ` data-me="${esc(nav.me)}"` : ''}${nav.signed != null ? ` data-signed="${esc(nav.signed)}"` : ''} data-tz="${esc(appClock.zone)}" data-tz-label="${esc(appClock.label)}" data-build="${esc(buildId)}"${tab ? ` data-tab-needs="${tab.needs}" data-tab-left="${tab.left ?? ''}"` : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-${themeBoot()}
+${themeBoot()}${notTheirs()}
 ${nav.errors ? `<script src="${asset('errors.js')}"></script>` : ''}
 <script src="${asset('keyboard.js')}"></script>
 <meta name="theme-color" content="#0e0f10">
@@ -1119,7 +1128,7 @@ const qNav = (t) => (qMode(t)
 // the whole set is answered. While it shows, the panel lies over the conversation and
 // the conversation's own message box is put away (app.css).
 const qReply = (t, options = []) => (qMode(t)
-  ? `<form class="qreply" id="qreply-form-${esc(t.ref)}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}">${whichQ(t)}<label class="qreply-l" for="qreply-${esc(t.ref)}">${options.length ? 'Or type your own answer' : 'Type your answer'}</label><div class="attach-list" data-keep data-viewer-scope hidden></div><div class="qreply-row"><label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/t/${esc(t.ref)}/upload"></label><textarea id="qreply-${esc(t.ref)}" name="text" rows="1" placeholder="Your answer" aria-label="${esc(qBoxText(t))}"></textarea><button type="button" class="mic" aria-label="Record a voice note" title="Record a voice note">${I.mic}</button><button class="send" aria-label="Send answer">${I.send}</button></div><p class="warn qwarn" data-keep hidden></p></form>`
+  ? `<form class="qreply" id="qreply-form-${esc(t.ref)}" method="post" action="/t/${esc(t.ref)}/message" data-ref="${esc(t.ref)}">${whichQ(t)}<label class="qreply-l" for="qreply-${esc(t.ref)}">${options.length ? 'Or type your own answer' : 'Type your answer'}</label><div class="attach-list" data-keep data-viewer-scope hidden></div><div class="qreply-row"><label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/t/${esc(t.ref)}/upload"></label><textarea id="qreply-${esc(t.ref)}" name="text" rows="1" placeholder="Your answer" aria-label="${esc(qBoxText(t))}" autocomplete="off"></textarea><button type="button" class="mic" aria-label="Record a voice note" title="Record a voice note">${I.mic}</button><button class="send" aria-label="Send answer">${I.send}</button></div><p class="warn qwarn" data-keep hidden></p></form>`
   : '');
 
 // On the task page a long context shows its first lines, so the conversation stays in view;
@@ -2224,7 +2233,7 @@ ${hasDrawer(task) ? `  <script${nonceAttr()}>try{var r=document.currentScript.pa
   <form class="composer" method="post" action="/t/${esc(task.ref)}/message">
     <div class="attach-list" data-viewer-scope hidden></div>
     <label class="attach" aria-label="Attach files" title="Attach files">${I.clip}<input type="file" multiple hidden data-upload="/t/${esc(task.ref)}/upload"></label>
-    <textarea name="text" rows="1" data-placeholder="${chat ? `Talk about ${chatSubject(task)}` : esc(toWho)}" placeholder="${chat ? `Talk about ${chatSubject(task)}` : qMode(task) ? qBoxText(task) : esc(toWho)}" aria-label="${chat ? `Talk about ${chatSubject(task)}` : esc(toWho)}"></textarea>
+    <textarea name="text" rows="1" data-placeholder="${chat ? `Talk about ${chatSubject(task)}` : esc(toWho)}" placeholder="${chat ? `Talk about ${chatSubject(task)}` : qMode(task) ? qBoxText(task) : esc(toWho)}" aria-label="${chat ? `Talk about ${chatSubject(task)}` : esc(toWho)}" autocomplete="off"></textarea>
     ${laterControl()}<button type="button" class="mic" aria-label="Record a voice note" title="Record a voice note">${I.mic}</button><button class="send" aria-label="Send">${I.send}</button>
   </form>
 </div>`;
@@ -2623,7 +2632,7 @@ ${themeBoot()}
 <link rel="icon" href="/static/brand/ttu-icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
 <link rel="stylesheet" href="${asset('app.css')}">${brandStyle()}
-</head><body class="p-login">
+</head><body class="p-login">${signedOut()}
 <main class="login">
   ${doorLogo()}
   ${inApp() ? CHANGE_SERVER_LOGIN : ''}
@@ -2663,7 +2672,7 @@ ${themeBoot()}
 </body></html>`;
 }
 // After Delete my account: signed out, on a public page.
-export const accountDeletedPage = () => doorPage('Account deleted', '<h1 class="login-h">Your account has been deleted</h1><p class="login-alt">Your sign-in, settings and devices are gone from this TechTeamUp.</p><p class="login-alt"><a href="/login">Sign in with another account</a></p>');
+export const accountDeletedPage = () => doorPage('Account deleted', signedOut() + '<h1 class="login-h">Your account has been deleted</h1><p class="login-alt">Your sign-in, settings and devices are gone from this TechTeamUp.</p><p class="login-alt"><a href="/login">Sign in with another account</a></p>');
 export function forgotPage({ mailOn = false, email = '', sent = '', error = '', plain = false }) {
   if (!mailOn) return doorPage('Forgot password', '<h1 class="login-h">Forgot your password?</h1><p class="login-alt">Ask an admin of this workspace to set a new one for you (Admin settings, People). Emailed reset links need Email connected in Admin settings, Connections.</p><p class="login-alt"><a href="/login">Back to sign in</a></p>', plain);
   if (sent) return doorPage('Forgot password', `<h1 class="login-h">Check your email</h1><p class="login-alt">If ${esc(sent)} has a login here, a link to set a new password is on its way. It works for an hour.</p><p class="login-alt"><a href="/login">Back to sign in</a></p>`, plain);

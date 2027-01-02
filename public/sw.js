@@ -30,6 +30,13 @@ self.addEventListener('install', (e) => e.waitUntil(caches.open(SHELL).then((c) 
 // The build a cached page was rendered by (the page shell carries data-build).
 const pageBuild = (res) => res.clone().text().then((html) => html.match(/<html[^>]*\sdata-build="([^"]*)"/)?.[1] || null, () => null);
 
+// A kept page says it is one, so it isn't shown to somebody else who has signed in here since (public/mine.js).
+async function asKept(res) {
+  const headers = new Headers(res.headers);
+  for (const h of ['content-encoding', 'content-length']) headers.delete(h);
+  return new Response((await res.text()).replace('<html ', '<html data-kept '), { status: res.status, headers });
+}
+
 async function dropOtherBuilds() {
   const shell = await caches.open(SHELL);
   // Only once this build can open offline by itself: a half-done pre-cache keeps the old one.
@@ -51,13 +58,22 @@ const keepPage = (url) =>
 
 self.addEventListener('activate', (e) => e.waitUntil(dropOtherBuilds().catch(() => {}).then(() => Promise.all([self.clients.claim(), keepPage('/share')]))));
 
+// Who is signed in here: the person the kept pages were drawn for (they go at sign-out). Nobody when there are none.
+const whoHere = () =>
+  caches.open(PAGES)
+    .then(async (c) => (await c.match('/share')) || c.match('/'))
+    .then((r) => (r ? r.text() : ''))
+    .then((h) => /<html[^>]*\sdata-me="([^"]*)"/.exec(h)?.[1] || '')
+    .catch(() => '');
+
 // A share from the phone's share menu (the manifest's share_target, POST /share): kept on the device
 // and the share page opened on it, online or not. If it can't be kept, the server takes it in.
 async function takeShare(req) {
   const copy = req.clone();
   try {
     const rec = self.TTUShare.fromForm(await req.formData());
-    await self.TTUShare.put(rec);
+    const me = await whoHere();
+    await self.TTUShare.put(me ? { ...rec, me } : rec);
     return Response.redirect(`/share?k=${encodeURIComponent(rec.id)}`, 303);
   } catch {
     return fetch(copy);
@@ -86,7 +102,7 @@ self.addEventListener('fetch', (e) => {
           }
           return res;
         })
-        .catch(() => caches.match(key, { cacheName: PAGES }).then((r) => r || caches.match('/', { cacheName: PAGES }))),
+        .catch(() => caches.match(key, { cacheName: PAGES }).then((r) => r || caches.match('/', { cacheName: PAGES })).then((r) => r && asKept(r))),
     );
     return;
   }

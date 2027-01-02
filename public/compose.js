@@ -2,8 +2,9 @@
 // text up to 40% of the screen and then scrolls; files come from the attach button,
 // paste or drag-and-drop, upload at once and show as chips (with an x) until sent.
 // Enter sends on a computer (Shift+Enter is a new line); on a phone Enter is a new line
-// and the send button sends. Ctrl/Cmd+Enter sends everywhere. The draft is kept per box.
+// and the send button sends. Ctrl/Cmd+Enter sends everywhere. The draft is kept per box and person (mine.js).
 import { ukValue } from './later.js';
+import { ME, OLD_MS, mineKey, wasMine } from './mine.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const touch = () => matchMedia('(hover: none) and (pointer: coarse)').matches;
@@ -152,7 +153,7 @@ function initVoice(form, { upload, onError, onDone, box, send }) {
 }
 
 export function initComposer(form, { draftKey: firstKey, onSend, onLater = null, onError = () => {}, dropZone = form }) {
-  let draftKey = firstKey;
+  let draftKey = mineKey(firstKey);
   const box = form.querySelector('textarea');
   const picker = form.querySelector('input[type=file]');
   const chips = form.querySelector('.attach-list');
@@ -175,15 +176,21 @@ export function initComposer(form, { draftKey: firstKey, onSend, onLater = null,
     box.style.overflowY = scrolls ? 'auto' : 'hidden';
     box.scrollTop = scrolls && box.selectionEnd >= box.value.length ? box.scrollHeight : kept;
   };
+  // A message on its way that only this box keeps (hold): with the draft until the server has it, so a page that goes
+  // away meanwhile loses nothing.
+  let going = null;
   const saveDraft = () => {
     try {
-      if (box.value.trim()) localStorage.setItem(draftKey, box.value);
+      const text = [going?.text, box.value].filter((x) => x?.trim()).join('\n\n');
+      if (text) localStorage.setItem(draftKey, text);
       else localStorage.removeItem(draftKey);
     } catch {
       // storage unavailable
     }
   };
   try {
+    // What is in the box already was typed before this ran: the boxes have autocomplete="off", so the browser never
+    // puts the last person's words back in one (Back, a reload).
     box.value = localStorage.getItem(draftKey) || box.value;
   } catch {
     // storage unavailable
@@ -195,7 +202,7 @@ export function initComposer(form, { draftKey: firstKey, onSend, onLater = null,
   let filesKey = `${draftKey}:files`;
   const saveFiles = () => {
     try {
-      const keep = attached.filter((a) => a.id).map(({ id, name, kind, mime, voice: v }) => ({ id, name, kind, mime, ...(v != null ? { voice: v } : {}) }));
+      const keep = [...(going?.files || []), ...attached].filter((a) => a.id).map(({ id, name, kind, mime, voice: v }) => ({ id, name, kind, mime, ...(v != null ? { voice: v } : {}) }));
       if (keep.length) localStorage.setItem(filesKey, JSON.stringify(keep));
       else localStorage.removeItem(filesKey);
     } catch {
@@ -243,7 +250,8 @@ export function initComposer(form, { draftKey: firstKey, onSend, onLater = null,
       }
       const d = r ? await r.json().catch(() => ({})) : {};
       if (r?.ok) return d;
-      if (r && r.status < 500) throw new Error(d.error || 'upload failed');
+      // Signed out, or somebody else signed in: not refused for good, so a recording stays kept for its sender.
+      if (r && r.status < 500) throw Object.assign(new Error(d.error || 'upload failed'), { away: r.status === 401 || !!d.otherPerson });
       if (file.voice == null && n >= 5) throw new Error('the connection dropped');
       if (!file.again) {
         file.again = true;
@@ -271,7 +279,7 @@ export function initComposer(form, { draftKey: firstKey, onSend, onLater = null,
           attached.push({ ...d, at, preview: media ? URL.createObjectURL(file) : '', ...(file.voice != null ? { voice: file.voice } : {}) });
           attached.sort((x, y) => x.at - y.at);
         } catch (ex) {
-          if (key) dropNote(key);
+          if (key && !ex.away) dropNote(key);
           onError(`Could not attach ${file.voice != null ? 'the voice note' : file.name}: ${ex.message || 'upload failed'}.`);
         } finally {
           if (file.again) retrying--;
@@ -284,7 +292,7 @@ export function initComposer(form, { draftKey: firstKey, onSend, onLater = null,
 
   // Recordings this box had not finished uploading when the page last closed: uploaded now, and
   // back in the box ready to send.
-  keptNotes(voiceKey).then(({ vals, keys }) => {
+  const sendNotes = ({ vals, keys }) => {
     const files = vals.map((v, i) => {
       const f = new File([v.blob], v.name, { type: v.type });
       f.voice = v.voice;
@@ -292,6 +300,15 @@ export function initComposer(form, { draftKey: firstKey, onSend, onLater = null,
       return f;
     });
     if (files.length) upload(files);
+  };
+  keptNotes(voiceKey).then((got) => sendNotes(got));
+  // Ones from before they had a person on them: the time is in the key (mine.js wasMine).
+  if (ME) keptNotes(`${firstKey}:voice:`).then((got) => {
+    const at = (k) => Number(k.slice(`${firstKey}:voice:`.length).split('-')[0]);
+    for (const k of got.keys) if (!wasMine(at(k)) && at(k) < Date.now() - OLD_MS) dropNote(k);
+    // Kept under their name before it goes: refused (somebody else signed in meanwhile), it is still theirs.
+    const ours = got.keys.flatMap((k, i) => (wasMine(at(k)) ? [{ k, to: `${voiceKey}${k.slice(`${firstKey}:voice:`.length)}`, v: got.vals[i] }] : []));
+    return idb('readwrite', (st) => ours.forEach(({ k, to, v }) => (st.put(v, to), st.delete(k)))).then(() => sendNotes({ vals: ours.map((o) => o.v), keys: ours.map((o) => o.to) })).catch(() => {});
   });
 
   picker.addEventListener('change', () => {
@@ -480,9 +497,9 @@ export function initComposer(form, { draftKey: firstKey, onSend, onLater = null,
     rekey(key) {
       const files = localStorage.getItem(filesKey);
       for (const old of [draftKey, filesKey]) localStorage.removeItem(old);
-      draftKey = key;
-      filesKey = `${key}:files`;
-      voiceKey = `${key}:voice:`;
+      draftKey = mineKey(key);
+      filesKey = `${draftKey}:files`;
+      voiceKey = `${draftKey}:voice:`;
       saveDraft();
       if (files) localStorage.setItem(filesKey, files);
     },
@@ -495,8 +512,19 @@ export function initComposer(form, { draftKey: firstKey, onSend, onLater = null,
     add({ text, files }) {
       this.restore([box.value.trimEnd(), text].filter((x) => x.trim()).join('\n\n'), [...attached, ...files]);
     },
+    hold(message) {
+      going = message;
+      saveDraft();
+      saveFiles();
+    },
+    // It was refused: back in the box, before anything typed there meanwhile.
+    unhold() {
+      const was = going || { text: '', files: [] };
+      this.restore([was.text, box.value].filter((x) => x.trim()).join('\n\n'), [...was.files, ...attached]);
+    },
     // Put a message back (a send that failed) so nothing is lost.
     restore(text, files = []) {
+      going = null;
       box.value = text;
       attached = files;
       saveDraft();

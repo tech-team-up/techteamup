@@ -6,6 +6,7 @@
 // The share is kept on this device until it has gone (shareout.js). Offline, the page says so; Send
 // still works and the share goes by itself once the app can reach the server: from this page while
 // it is open, or from the service worker (Background Sync) once it is closed.
+import { ME, mineKey, wasMine } from './mine.js';
 import './shareout.js';
 import { timed } from './net.js';
 
@@ -15,13 +16,14 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 const CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
 const TASKS = 'share:tasks';
-const ME = document.documentElement.dataset.me || '';
-const mine = (r) => !r.me || r.me === ME;
+// One with no person on it was made while nobody was signed in, or by an earlier version: in the list only for who was
+// signed in when it was made. The one this page was opened for (?k=) is taken as it comes, as they sign in on the way.
+const mine = (r) => (r.me ? r.me === ME : wasMine(r.at));
 // Background Sync sends a kept share with the app closed. The phone app's web view has none: there it goes when the
 // app is next open (app.js flushShares).
 const BY_WORKER = 'SyncManager' in window;
 
-if (root && S) init();
+if (root && S && ME !== 'nobody') init(); // not on the last person's hidden page (mine.js)
 
 async function init() {
   const box = root.querySelector('.share-text');
@@ -31,7 +33,7 @@ async function init() {
   const find = root.querySelector('.share-find input');
   const btn = root.querySelector('.share-send');
   let rec = await load();
-  if (!rec || !mine(rec)) return nothing();
+  if (!rec || (rec.me && rec.me !== ME)) return nothing();
   if (!rec.me) {
     rec.me = ME;
     S.put(rec).catch(() => {});
@@ -269,9 +271,9 @@ async function init() {
     if (out.ask) {
       // The inbox shows the ask's card, linking to its task, as for one sent from the Ask box.
       try {
-        const keep = JSON.parse(localStorage.getItem('asks') || '[]');
+        const keep = JSON.parse(localStorage.getItem(mineKey('asks')) || '[]');
         keep.push({ id: out.ask, text: rec.text || '', label: rec.files.length === 1 ? rec.files[0].name : rec.files.length ? `${rec.files.length} files` : '', started: Date.now(), state: 'task' });
-        localStorage.setItem('asks', JSON.stringify(keep));
+        localStorage.setItem(mineKey('asks'), JSON.stringify(keep));
       } catch {
         // the ask is filed all the same; it shows in the list once it is a task
       }
@@ -312,7 +314,7 @@ async function load() {
     }
     let rec = await S.get(d.id).catch(() => null);
     if (!rec) {
-      rec = { id: d.id, at: Date.now(), text: S.words(d.title, d.text, d.url), files: d.files || [] };
+      rec = { id: d.id, me: ME, at: Date.now(), text: S.words(d.title, d.text, d.url), files: d.files || [] };
       await S.put(rec).catch(() => {});
     }
     // A reload opens the kept share, never the share menu's form again.
