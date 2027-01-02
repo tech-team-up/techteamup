@@ -336,6 +336,7 @@ export const STATES = {
   paused: { label: 'Off', words: 'Its routine is off' },
   needs: { label: 'Needs you', words: 'Waiting on you' },
   progress: { label: 'In progress', words: 'Being done now' },
+  waiting: { label: 'Waiting', words: 'Waiting on somebody outside' },
   live: { label: 'Running', words: 'A routine does this' },
   done: { label: 'Done', words: 'Done' },
   person: { label: 'As it comes up', words: 'Done by a person, or in a task, as it comes up' },
@@ -344,7 +345,7 @@ export const STATES = {
 };
 export const STATE_ORDER = Object.keys(STATES);
 const BAD = new Set(['failing', 'gap', 'paused']);
-const GOOD = new Set(['live', 'done', 'needs', 'progress']);
+const GOOD = new Set(['live', 'done', 'needs', 'progress', 'waiting']);
 export const isGood = (st) => GOOD.has(st);
 export const isBad = (st) => BAD.has(st);
 
@@ -642,7 +643,7 @@ function linkView(l, ctx) {
   if (l.task_ref) {
     const t = ctx.task(l.task_ref);
     if (!t) return null;
-    const state = t.status === 'needs_you' ? 'needs' : ['working', 'waiting'].includes(t.status) ? 'progress' : 'done';
+    const state = t.status === 'needs_you' ? 'needs' : t.status === 'working' ? 'progress' : t.status === 'waiting' ? 'waiting' : 'done';
     return { kind: 'task', state, ref: t.ref, name: t.title, href: `/t/${t.ref}`, status: t.status, needs: t.status === 'needs_you' ? t.needs || '' : '', all: l.project_id == null };
   }
   return null;
@@ -663,9 +664,10 @@ export function cell(step, project, ctx, depth = 0) {
     const cells = ctx.steps(sub.id).map((s) => cell(s, project, ctx, depth + 1));
     const req = cells.filter((c) => c.state !== 'na' && c.state !== 'optional' && c.state !== 'person');
     const good = req.filter((c) => isGood(c.state)).length;
-    // A sub-process on a project reads as its worst problem, else waiting on the owner, else running.
+    // A sub-process on a project reads as its worst problem, else waiting on the owner, else waiting on
+    // somebody outside when that is all there is, else running.
     const bad = STATE_ORDER.find((k) => BAD.has(k) && cells.some((c) => c.state === k));
-    let state = !cells.length ? 'gap' : bad || (cells.some((c) => c.state === 'needs') ? 'needs' : good ? 'live' : STATE_ORDER.find((k) => cells.some((c) => c.state === k)));
+    let state = !cells.length ? 'gap' : bad || (cells.some((c) => c.state === 'needs') ? 'needs' : good ? (req.every((c) => !isGood(c.state) || c.state === 'waiting') ? 'waiting' : 'live') : STATE_ORDER.find((k) => cells.some((c) => c.state === k)));
     // An optional sub-process nothing does on this project is not used here, not a gap.
     if (step.requirement !== 'required' && !good && cells.every((c) => !['failing', 'paused'].includes(c.state))) state = 'optional';
     return { state, sub: { slug: sub.slug, name: sub.name }, good, of: req.length, cells };
@@ -677,6 +679,7 @@ export function cell(step, project, ctx, depth = 0) {
   if (has('failing')) state = 'failing';
   else if (has('needs')) state = 'needs';
   else if (has('progress')) state = 'progress';
+  else if (has('waiting')) state = 'waiting';
   else if (has('live')) state = 'live';
   else if (has('done')) state = 'done';
   else if (has('paused')) state = 'paused';

@@ -2167,9 +2167,9 @@ html.call-framed body > :not(.callbar):not(.call-frame) { display: none !importa
   :root:not([data-theme='light']) .w-p2 { --who: #a9cc45; }
   :root:not([data-theme='light']) .w-p3 { --who: #c4a3f5; }
 }
-/* State colours: running/done green, needs you amber, in progress blue, gaps and failures coral,
+/* State colours: running/done green, needs you amber, in progress blue, waiting pale blue, gaps and failures coral,
    off amber-outlined, by hand slate, not used and not for this faint. */
-.processes { --st-live: var(--brand-green, #2f9e44); --st-needs: #e8a200; --st-progress: var(--blue-ink); --st-bad: #e5484d; --st-off: #e5484d; --st-hand: var(--slate-ink); }
+.processes { --st-live: var(--brand-green, #2f9e44); --st-needs: #e8a200; --st-progress: var(--blue-ink); --st-waiting: color-mix(in srgb, var(--blue-ink) 38%, var(--surface)); --st-bad: #e5484d; --st-off: #e5484d; --st-hand: var(--slate-ink); }
 .widepage.processes { max-width: 1440px; }
 .pill.h-ok { background: var(--green-bg); color: var(--green-ink); }
 .pill.h-ok i { background: var(--brand-green); }
@@ -2183,6 +2183,7 @@ html.call-framed body > :not(.callbar):not(.call-frame) { display: none !importa
 :is(.sbar > i, .kdot, .pcell).st-live, :is(.sbar > i, .kdot, .pcell).st-done { background: var(--st-live); }
 :is(.sbar > i, .kdot, .pcell).st-needs { background: var(--st-needs); }
 :is(.sbar > i, .kdot, .pcell).st-progress { background: var(--st-progress); }
+:is(.sbar > i, .kdot, .pcell).st-waiting { background: var(--st-waiting); }
 :is(.sbar > i, .kdot, .pcell).st-failing, :is(.sbar > i, .kdot, .pcell).st-gap { background: var(--st-bad); }
 :is(.sbar > i, .kdot, .pcell).st-paused { background: repeating-linear-gradient(135deg, var(--st-off) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px var(--st-off); }
 :is(.sbar > i, .kdot, .pcell).st-person { background: color-mix(in srgb, var(--st-hand) 70%, transparent); }
@@ -2293,6 +2294,7 @@ a.pf-card:hover { background: var(--surface-2); }
 .pcell svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.6; }
 a.pcell:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
 .pcell.st-live, .pcell.st-done { color: #0f2a12; }
+.pcell.st-waiting { color: var(--ink); }
 .pcell.st-gap { background: transparent; color: var(--st-bad); box-shadow: inset 0 0 0 2px var(--st-bad); }
 .pcell.st-paused { color: var(--st-off); box-shadow: inset 0 0 0 2px var(--st-off); }
 .pcell.st-person { background: transparent; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--st-hand) 45%, transparent); }
@@ -2324,6 +2326,7 @@ a.pcell:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
 .ps.st-live > .ps-card, .ps.st-done > .ps-card { --rail: var(--st-live); }
 .ps.st-needs > .ps-card { --rail: var(--st-needs); }
 .ps.st-progress > .ps-card { --rail: var(--st-progress); }
+.ps.st-waiting > .ps-card { --rail: var(--st-waiting); }
 .ps.st-gap > .ps-card, .ps.st-failing > .ps-card { --rail: var(--st-bad); }
 .ps.st-paused > .ps-card { --rail: var(--st-off); }
 .ps.st-optional > .ps-card, .ps.st-na > .ps-card { border-style: dashed; background: transparent; }
@@ -2338,6 +2341,7 @@ a.pcell:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
 .ps-st.st-failing, .ps-state.st-failing { background: var(--st-bad); }
 .ps-st.st-paused { background: var(--st-off); }
 .ps-state { flex: none; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 650; color: #fff; }
+.ps-state.st-waiting, .ps-st.st-waiting { background: var(--st-waiting); color: var(--ink); }
 .ps-state.st-gap, .ps-state.st-paused, .ps-state.st-person, .ps-state.st-optional, .ps-state.st-na { background: transparent; color: var(--ink-2); box-shadow: inset 0 0 0 1.5px var(--line-strong); }
 .ps-state.st-gap { color: var(--coral-ink); box-shadow: inset 0 0 0 1.5px var(--st-bad); }
 .ps-state.st-paused { color: var(--amber-ink); box-shadow: inset 0 0 0 1.5px var(--st-off); }

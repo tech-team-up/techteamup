@@ -429,3 +429,31 @@ test("the cron sync keeps each job's state, run limit and clock", async () => {
   assert.match(html, /Once, 11 Jan 2027 09:30<\/span>/);
   assert.doesNotMatch(html, /Once, 11 Jan 2027 09:30<span class="nw">/);
 });
+
+test('a step whose task waits on somebody outside reads Waiting, not In progress', async (t) => {
+  const { db, base } = await serve(t);
+  await callTool(base, 'project_set', { name: 'Shop site', brand: 'SC' });
+  await callTool(base, 'process_set', { name: 'Supplier set-up', function: 'fulfilment', kind: 'per_item', steps: [{ title: 'Agree the terms' }, { title: 'Load the range' }] });
+  await callTool(base, 'process_set', { name: 'New supplier', function: 'fulfilment', kind: 'per_item', steps: [{ title: 'Set them up', sub_process: 'Supplier set-up' }] });
+  for (const process of ['Supplier set-up', 'New supplier']) await callTool(base, 'process_run', { process, project: 'Shop site', state: 'on' });
+  const ref = {};
+  for (const [step, status] of [['1', 'waiting'], ['2', 'working']]) {
+    ref[step] = (await callTool(base, 'task_create', { title: `Step ${step}`, brand: 'SC', brief: 'x', start: false })).data.ref;
+    db.prepare('UPDATE tasks SET status = ? WHERE ref = ?').run(status, ref[step]);
+    assert.equal((await callTool(base, 'process_link', { process: 'Supplier set-up', step, project: 'Shop site', task: ref[step] })).data.linked, true);
+  }
+  const steps = async () => (await callTool(base, 'processes_list', { name: 'Supplier set-up', project: 'Shop site' })).data;
+  const one = await steps();
+  assert.deepEqual(one.steps.map((s) => s.state), ['Waiting', 'In progress']);
+  assert.equal(one.progress, '2 of 2', 'a step that waits is still covered, not a gap');
+  const page = async (p) => (await fetch(`${base}${p}`)).text();
+  const on = await page('/processes/supplier-set-up/on/shop-site');
+  assert.match(on, /ps-state st-waiting">Waiting</);
+  assert.match(on, /ps-state st-progress">In progress</);
+  assert.match(await page('/processes/supplier-set-up'), /kdot st-waiting"><\/i>Waiting on somebody outside/);
+  // A process inside another reads Waiting only when nothing else in it is moving.
+  const outer = async () => (await callTool(base, 'processes_list', { name: 'New supplier', project: 'Shop site' })).data.steps[0].state;
+  assert.equal(await outer(), 'Running');
+  db.prepare("UPDATE tasks SET status = 'waiting' WHERE ref = ?").run(ref['2']);
+  assert.equal(await outer(), 'Waiting');
+});
