@@ -41,6 +41,7 @@ const css = `
 .fbt-shot{display:flex;flex-direction:column;gap:6px}
 .fbt-shot img{align-self:flex-start;width:auto;height:auto;max-width:100%;max-height:180px;border:1px solid #e5e7eb;border-radius:6px}
 .fbt-muted{color:#6b7280;font-size:13px;margin:0}
+.fbt-panel a{color:var(--fbt-accent);text-decoration:underline}
 .fbt-panel details summary{cursor:pointer;color:#374151}
 .fbt-panel details input{margin-top:8px}
 .fbt-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid #e5e7eb}
