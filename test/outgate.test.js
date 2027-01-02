@@ -16,7 +16,7 @@ import { mainAgent } from '../src/people.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sawConnections } from '../src/teamuse.js';
+import { sawConnections, setConnection } from '../src/teamuse.js';
 import { quiet, setup } from './helpers.js';
 
 // An agent's own commands and the gate they go out through (src/outgate.js): the pass each one carries, and the one press
@@ -248,6 +248,44 @@ test('a key whose save was called failed is usable once an owner connects it', a
   const c = cards((await nina.get(`/t/${ref}`)).t);
   await nina.post(/action="(\/approve\/\d+)"/.exec(c)[1], { ...press(c), answer: 'yes', back: '1' }, { json: false });
   assert.equal(await has(), true);
+});
+
+test('a new sign-in is for the people on its card and no longer for those who had the one before', async (t) => {
+  const { db, login, task, row, tool, ids } = await start(t);
+  const other = ensureTag(db, 'Stock', 'brand').brand_id;
+  T.saveTeam(db, other, { entry: 'closed' }, 1);
+  const lee = Number(await addPerson(db, { email: 'lee@example.test', name: 'Lee', role: 'member', password: PW }));
+  T.setPeople(db, other, [lee], 1);
+  T.setAgentOff(db, lee, false, 1);
+  const a = mainAgent(db).id;
+  sawConnections(db, a, ['microsoft-signin', 'shopify-key']);
+  const has = (n) => listConnections(db, a).find((c) => c.name === n);
+  const nina = await login('owner');
+  await nina.step();
+  let n = 0;
+  const connect = async (keys, { where = 'Sales', was } = {}) => {
+    if (was) for (const c of ['microsoft-signin', 'shopify-key']) setConnection(db, a, c, was, 1);
+    const ref = (await task(1, where));
+    await tool(1, ref, 'action_request', { system: 'Commands', action: 'connect', details: waits('connect', { id: `t${row(ref).id}-n${++n}`, what: 'Reads a mailbox', site: 'graph.microsoft.com', keys }) });
+    const c = cards((await nina.get(`/t/${ref}`)).t);
+    const link = /action="(\/approve\/\d+)"/.exec(c)[1];
+    const full = (await nina.get(link)).t;
+    await nina.post(link, { ...press(c), answer: 'yes', back: '1' }, { json: false });
+    return full;
+  };
+  const stock = { used_by: 'teams', teams: [other] };
+  let card = await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { was: stock });
+  assert.ok(!card.includes('Lee'));
+  assert.deepEqual([has('microsoft-signin').used_by, has('microsoft-signin').teams], ['teams', [ids.sales]], 'who had the old one doesn’t have this');
+  await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { where: 'Private', was: stock });
+  assert.equal(has('microsoft-signin').used_by, 'owners', 'asked for in owners’ own work, it is theirs alone');
+  await connect('MICROSOFT_SIGNIN new sign-in (nina@example.test: Mail.Read)', { where: 'Private', was: { used_by: 'everyone' } });
+  assert.equal(has('microsoft-signin').used_by, 'owners', 'also where everybody had the one before');
+  card = await connect('MICROSOFT_SIGNIN (orders@example.test: Mail.Read)', { was: stock });
+  assert.match(card, /Kate, Sam, Lee/, 'the same sign-in on one more site: the card names everybody who will have it');
+  assert.deepEqual(has('microsoft-signin').teams.slice().sort(), [ids.sales, other].sort());
+  card = await connect('SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET', { was: stock });
+  assert.match(card, /Kate, Sam, Lee/, 'a saved key too');
 });
 
 test('a yes to connect is for the people named on it, and nobody who joined since', async (t) => {

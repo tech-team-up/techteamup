@@ -24,7 +24,7 @@ import { createRepeats, repeatBlock, taskIdsWithJobs } from './repeats.js';
 import { repeatRows } from './repeatviews.js';
 import { labelSends, sendNote, sendsFor } from './sends.js';
 import { issueLessonKey, nameRuns, runKey } from './runscope.js';
-import { askPlace, asksWho, needsAsking, isOwner as companyOwner, mayOpenPrivate, openPrivate, ownersOnly, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess } from './teams.js';
+import { askPlace, asksWho, needsAsking, isOwner as companyOwner, mayOpenPrivate, openPrivate, ownersOnly, setPrivate, teamsOn, mustBeOwner, recordPerson, removeTeam, saveTeam, setPeople, setShares, setSharing, setStanding, startTeams, allTeams, peopleIn, team as teamRow, allOwners, commonSees, runSees, setAgentOff, keepProcessAccess, startsIn } from './teams.js';
 import { filed, forgotten, listConnections, setConnection, mayLearn, mayReview, mayUse, memoryFor, workOf, removeSkill, sawConnections } from './teamuse.js';
 import { askTeam, askTeams, lockedPage, personTeams, seesBit, skillCheckPage, teamsPage } from './teamsviews.js';
 import { createAppFeedback } from './appfeedback.js';
@@ -517,6 +517,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     const u = siteAddress(url || row.url);
     const name = String(system || row?.name || u.hostname.replace(/^www\./, '')).trim();
     SITE_NAME.check(name);
+    if (await sites.acts(k, u.href)) throw refusal(`That address does something by being opened, or leads to one that does, so it can’t be where ${name} is signed in to. Give the address of its sign-in page on its own, without what comes after it. Nothing was done.`);
     const first = row ? null : ownersFirst({ agent: k, name, site: u.hostname, shows });
     const svc = cards && teamsOn(db) && personOfKey(k) == null ? systemAt(row ? '' : name, u.hostname) : null;
     const here = cards ? await systems.all().catch(() => null) : null;
@@ -5347,7 +5348,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     if (!sameSite(req)) return refuse(req, res, 'Forbidden.');
     if (!name) return res.redirect(303, '/admin/connections');
     // In a workspace of theirs whose work has a browser.
-    const at = [...browsers.keys()].filter((k) => mayBrowse(k, req.user.id)).flatMap((k) => browserPeople(k).places).find((w) => w.people.some((p) => p.id === req.user.id))?.id ?? defaultBrand().id;
+    const at = [...browsers.keys()].filter((k) => mayBrowse(k, req.user.id)).flatMap((k) => browserPeople(k).places).find((w) => w.people.some((p) => p.id === req.user.id))?.id ?? (teamsOn(db) ? startsIn(db, req.user.id)[0]?.brand_id : defaultBrand().id);
+    if (at == null) return refuse(req, res, 'You aren’t in a workspace where a task can be started.');
     try {
       const t = await tasks.create({ brand: brandTag(db, at).name, title: `Connect ${name}`, brief: `Connect ${name} for them with connection_request.`, request: `Connect ${name}`, by: req.user, owner: String(req.user.id) });
       res.redirect(303, `/t/${t.ref}`);

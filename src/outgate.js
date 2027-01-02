@@ -77,7 +77,7 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
     if (!d?.details || d.kind !== a.action) throw new Error('That is no longer waiting. Run the command again and use the id it gives. Nothing was asked.');
     const what = String(a.details.what || '').trim();
     if (!what) throw new Error('Add what: one plain line saying what will change, for the person who says yes. Nothing was asked.');
-    return { ...a, details: { ...d.details, what, ...(a.action === 'connect' ? whoGains(task, agentKey) : {}) } };
+    return { ...a, details: { ...d.details, what, ...(a.action === 'connect' ? whoGains(task, agentKey, d.details.keys) : {}) } };
   }
   // What waits is asked for on its own task and no other.
   const refuses = (task, a) => (a.system === OUT && a.action && !String(a.details?.id || '').startsWith(`t${task.id}-`) ? 'That isn’t waiting for this task. Run the command again and use the details it gives. Nothing was asked.' : null);
@@ -87,23 +87,38 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
     const t = db.prepare('SELECT session_id, brand_id FROM tasks WHERE id = ?').get(taskId);
     // A yes to connect was for the people named on it.
     if (d.action === 'connect') {
-      const then = t && whoGains(t, String(d.system).split(' ')[1] || 'main');
+      const then = t && whoGains(t, String(d.system).split(' ')[1] || 'main', d.details?.keys);
       return then && d.details?.who === then.who && d.details?.people === then.people ? null : 'The people who could use this login have changed since it was asked, so nothing was connected. The assistant has to ask again.';
     }
     const a = byKey(String(d.system).split(' ')[1] || 'main');
     const used = [...new Set((String(d.details?.uses || '').match(/\b[A-Z][A-Z0-9_]+\b/g) || []).map(connectionOf))];
     return used.every((n) => a && mayUse(db, a, t?.session_id, n).ok) ? null : 'The people on this task can’t use that login any more, so nothing was sent.';
   }
-  const names = (r) => String(r.details?.keys || '').split(',').map((x) => x.trim().split(' ')[0]).filter(Boolean);
+  const parts = (keys) => String(keys || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const names = (r) => parts(r.details?.keys).map((x) => x.split(' ')[0]);
+  // A person's sign-in nobody has said yes to yet, in the gate's own words. It takes the place of the one before under the
+  // same name, so whoever had that one doesn't have this: it can be somebody else's mailbox.
+  const isNew = (part) => /^[A-Z]+_SIGNIN new sign-in( \(|$)/.test(part);
   // Who a yes lets ask about it: everybody who works where the task is. Named on the card before anybody says it.
   function gains(task, agentKey = 'main') {
     if (!teamsOn(db)) return [];
     return choicesFor(db, [agentKey]).find((c) => c.value === `w${task.brand_id}`)?.staff || [];
   }
-  // Their names for the card, and which workspace and people those are, as two can share a name.
-  const whoGains = (task, agentKey) => {
-    const them = gains(task, agentKey);
-    return { who: them.map((p) => p.name).join(', ') || 'Only owners', people: `workspace ${task.brand_id}: ${them.map((p) => p.id).sort((x, y) => x - y).join(', ') || 'owners'}` };
+  // Workspaces that have it already and go on having it.
+  function has(agent, keys) {
+    if (!agent || !teamsOn(db)) return [];
+    const now = listConnections(db, agent.id);
+    const on = parts(keys).filter((x) => !isNew(x)).map((x) => now.find((c) => c.name === connectionOf(x.split(' ')[0]))).filter(Boolean);
+    const every = on.some((c) => c.used_by === 'everyone');
+    const ids = new Set(on.filter((c) => c.used_by === 'teams').flatMap((c) => c.teams));
+    return choicesFor(db, [isMainAgent(agent) ? 'main' : agent.key]).filter((c) => /^w\d+$/.test(c.value) && (every || ids.has(Number(c.value.slice(1)))));
+  }
+  // Their names for the card, and which workspace and people those are, as two can share a name. Everybody who will have
+  // it, those who have it now among them.
+  const whoGains = (task, agentKey, keys = '') => {
+    const places = new Map([[task.brand_id, gains(task, agentKey)], ...has(byKey(agentKey), keys).filter((c) => c.value !== `w${task.brand_id}`).map((c) => [Number(c.value.slice(1)), c.staff || []])]);
+    const all = [...new Map([...places.values()].flat().map((p) => [p.id, p])).values()];
+    return { who: all.map((p) => p.name).join(', ') || 'Only owners', people: [...places].map(([id, them]) => `workspace ${id}: ${them.map((p) => p.id).sort((x, y) => x - y).join(', ') || 'owners'}`).join('; ') };
   };
   function connected(task, r, agentKey = 'main') {
     const a = byKey(agentKey);
@@ -111,8 +126,13 @@ export function createOut({ db, gates = [], keyAsks = null, now = Date.now }) {
     // was called failed). Without a record the pass would go on leaving them out.
     if (a && keyAsks) for (const n of names(r).filter((x) => !/_SIGNIN$/.test(x) && !Object.values(GIVEN).flat().includes(x))) keyAsks.saved(n, r.answeredBy, agentKey);
     if (!a || !teamsOn(db) || !isOwner(db, r.answeredBy)) return;
+    const fresh = new Set(parts(r.details?.keys).filter(isNew).map((x) => connectionOf(x.split(' ')[0])));
     for (const n of new Set(names(r).map(connectionOf))) {
       sawConnections(db, a.id, n);
+      if (fresh.has(n)) {
+        setConnection(db, a.id, n, gains(task, agentKey).length ? { used_by: 'teams', teams: [task.brand_id] } : { used_by: 'owners' }, r.answeredBy);
+        continue;
+      }
       const c = listConnections(db, a.id).find((x) => x.name === n);
       if (c?.used_by === 'everyone') continue;
       if (gains(task, agentKey).length) setConnection(db, a.id, n, { used_by: 'teams', teams: [...new Set([...(c?.teams || []), task.brand_id])] }, r.answeredBy);
