@@ -394,3 +394,12 @@ test('a store that cannot be read never holds an alert back', async () => {
   env.KEYS.get = async () => { throw new Error('KV GET failed: 429'); };
   for (const pushKey of [key, await register()]) assert.equal((await call('/v1/send', { pushKey, title: 'x' }, { env, fetch: up.fetch })).status, 202);
 });
+
+test('a store that stumbles is asked again, so a removed server stays switched off', async () => {
+  const env = { ...ENV, KEYS: kv() };
+  const key = (await call('/v1/bind', bindBody(), { env })).body.pushKey;
+  assert.equal((await call('/v1/revoke', { pushKey: key }, { env })).status, 200);
+  const get = env.KEYS.get.bind(env.KEYS); let n = 0;
+  env.KEYS.get = async (k) => { if (++n < 3) throw new Error('KV GET failed: 429'); return get(k); };
+  assert.equal((await call('/v1/send', { pushKey: key, title: 'x' }, { env, fetch: upstream().fetch })).status, 410);
+});
