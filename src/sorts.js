@@ -158,11 +158,11 @@ export function createSorts({ db, complete, today = () => new Date().toISOString
     },
     // What a job needs, kind by kind, for an owner to read and confirm. say: a change in their own words.
     // What somebody would get, in rows, with nothing saved. theirs: they ask for it themselves, and an owner decides.
-    async propose(uid, { say = '', only = null, job: next = '', theirs = false } = {}) {
+    async propose(uid, { say = '', only = null, job: next = '', theirs = false, fromNow = false } = {}) {
       const job = next || jobOf(db, uid);
       const who = people(db).find((p) => p.id === uid)?.name;
       const out = isOutside(db, uid);
-      const waiting = rowsOf(db, uid, 'suggested');
+      const waiting = fromNow ? [] : rowsOf(db, uid, 'suggested'); // fromNow: worked out from what they have, whatever else is waiting
       const now = [...rowsOf(db, uid, 'on').filter((r) => !waiting.some((x) => x.kind_id === r.kind_id)), ...waiting];
       const ks = (only || kinds(db)).filter((k) => !k.never);
       if (!ks.length) return [];

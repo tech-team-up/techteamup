@@ -18,7 +18,7 @@ export function changes(db, uid) {
 }
 
 // The newest job somebody is waiting to have put down, and everything an owner's yes would settle, in one string.
-export const jobWaiting = (db, uid) => db.prepare("SELECT job FROM info_wants WHERE user_id = ? AND ended_at IS NULL AND job <> '' ORDER BY id DESC LIMIT 1").get(uid)?.job || '';
+export const jobWaiting = (db, uid) => db.prepare("SELECT job FROM info_wants WHERE user_id = ? AND ended_at IS NULL AND job <> '' ORDER BY at DESC, id DESC LIMIT 1").get(uid)?.job || '';
 export const shownOf = (db, uid) => JSON.stringify([stamp(rowsOf(db, uid, 'suggested')), jobWaiting(db, uid)]);
 
 export function createWants({ db, sorts, tasks = null, log = console, now = Date.now }) {
@@ -39,24 +39,25 @@ export function createWants({ db, sorts, tasks = null, log = console, now = Date
       const now_ = String(job || '').replace(/\s+/g, ' ').trim().slice(0, 500);
       const on = new Map(rowsOf(db, uid, 'on').map((r) => [r.kind_id, r]));
       const waiting = new Map(rowsOf(db, uid, 'suggested').map((r) => [r.kind_id, r]));
-      const rows = (await sorts.propose(uid, { say: words, job: now_, theirs: !boss })).flatMap((r) => {
+      let already = false; // the same change is waiting for an owner from another ask
+      const rows = (await sorts.propose(uid, { say: words, job: now_, theirs: !boss, fromNow: true })).flatMap((r) => {
         const kind = kindNamed(db, r.kind);
         if (!kind || kind.never || kind.open_all) return [];
-        const was = waiting.get(kind.id) || on.get(kind.id);
-        const has = on.get(kind.id);
+        const live = on.get(kind.id); const was = waiting.get(kind.id);
         const row = { level: r.level, whose: r.level === 'some' ? r.whose : 'everyone', leaves: r.level === 'some' ? r.leaves : [], saw: kind.details };
-        if (!was ? r.level === 'none' : same(row, was) && !gains(row, was).length) return [];
-        return boss || (keeps(row, was) && keeps(row, has)) ? [{ ...r, id: kind.id }] : [];
+        if (live ? same(row, live) && !gains(row, live).length : r.level === 'none') return []; // as it is now
+        if (was && same(row, was)) { already = true; return []; }
+        return boss || (keeps(row, live) && keeps(row, was)) ? [{ ...r, id: kind.id }] : [];
       });
-      // Already waiting for an owner: this joins it, so whoever asked here hears the answer too.
-      if (!rows.length && !now_ && !openFor(uid).length) return { asked: false, why: 'nothing' };
+      // Waiting already: this joins it, so whoever asked here hears the answer too.
+      if (!rows.length && !now_ && !(already && openFor(uid).length)) return { asked: false, why: 'nothing' };
       const id = db.transaction(() => {
         if (rows.length) suggest(db, uid, rows, rows);
         const touched = rowsOf(db, uid, 'suggested').filter((r) => rows.some((x) => x.id === r.kind_id)).map((r) => stamp([r]));
         const ids = JSON.stringify([...new Set([...openFor(uid).flatMap((w) => JSON.parse(w.kinds)), ...touched])]);
         const had = taskId != null && openFor(uid).find((w) => w.task_id === taskId && w.by_id === by);
         db.prepare('UPDATE info_wants SET kinds = ? WHERE user_id = ? AND ended_at IS NULL').run(ids, uid);
-        if (had) db.prepare('UPDATE info_wants SET what = ?, job = ? WHERE id = ?').run(words, now_ || had.job, had.id);
+        if (had) db.prepare('UPDATE info_wants SET what = ?, job = ?, at = ? WHERE id = ?').run(words, now_ || had.job, now_ ? Math.max(now(), 1 + db.prepare('SELECT MAX(at) AS at FROM info_wants').get().at) : had.at, had.id);
         const w = had?.id ?? Number(db.prepare('INSERT INTO info_wants (user_id, by_id, task_id, what, job, kinds, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(uid, by, taskId, words, now_, ids, now()).lastInsertRowid);
         note(db, by, uid, `asked for a change in what they get: "${words}"`);
         return w;
@@ -72,9 +73,11 @@ export function createWants({ db, sorts, tasks = null, log = console, now = Date
       if (!w) throw bad('That isn’t here any more.', 404);
       if (!isOwner(db, by)) throw bad('Only a company owner can decide who may have what.', 403);
       if (w.ended_at) throw bad('This has been answered already.', 409);
+      // Either answer is to what was on the page. Something asked for since gets an answer of its own.
+      if (seen !== shownOf(db, w.user_id)) throw bad('This changed while you were reading it. Have another look.', 409);
       if (yes) {
         const rows = rowsOf(db, w.user_id, 'suggested');
-        if (seen !== shownOf(db, w.user_id) || (!rows.length && !jobWaiting(db, w.user_id))) throw bad('This changed while you were reading it. Have another look.', 409);
+        if ((!rows.length && !jobWaiting(db, w.user_id))) throw bad('This changed while you were reading it. Have another look.', 409);
         const gave = changes(db, w.user_id);
         if (rows.length) confirm(db, by, w.user_id, stamp(rows));
         db.prepare('UPDATE info_wants SET gave = ? WHERE user_id = ? AND ended_at IS NULL').run(JSON.stringify(gave), w.user_id);
