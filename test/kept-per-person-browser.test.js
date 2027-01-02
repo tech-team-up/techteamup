@@ -489,3 +489,56 @@ test('with one account everything kept before is theirs: cards, draft and record
   await until(async () => (await x.page.locator('form.ask .chip-voice').count()) === 2);
   assert.equal(await x.page.locator('.mi-toast').count(), 0);
 });
+
+test('a recording being moved when its page closes can still be read, whatever the moment', { timeout: 240_000 }, async (t) => {
+  const x = await rig(t);
+  await x.signIn(OWNER);
+  const chip = x.page.locator('form.ask .chip-voice');
+  for (let n = 0; n < 36; n++) {
+    // Written into a page still opening, which then closes as it takes it: what two tabs did across an update.
+    await x.page.goto(`${x.base}/`, { waitUntil: 'commit' });
+    await new Promise((ok) => setTimeout(ok, 52 + (n % 18) * 4));
+    await plant(x.page, Date.now() + 500);
+    await x.go('/');
+    await chip.first().waitFor({ timeout: 8000 }).catch(() => assert.fail(`gone on turn ${n + 1}`));
+  }
+});
+
+test('one recording the browser can’t read holds up neither the others nor a new one', { timeout: 120_000 }, async (t) => {
+  const x = await rig(t);
+  await x.signIn(OWNER);
+  await x.page.evaluate((me) => new Promise((ok) => {
+    const q = indexedDB.open('ttu-voice-notes', 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('notes');
+    q.onsuccess = () => {
+      const tx = q.result.transaction('notes', 'readwrite');
+      for (const k of ['1-lost', '2-good']) tx.objectStore('notes').put({ blob: new Blob(['x']), name: `voice-note-${k}.webm`, type: 'audio/webm', voice: 2 }, `draft:ask@${me}:voice:${k}`);
+      tx.oncomplete = () => (q.result.close(), ok());
+    };
+  }), x.user(OWNER).id);
+  // As Chrome answers for one it lost: not at all, with its transaction left open.
+  await x.page.addInitScript(() => {
+    const P = window.IDBObjectStore.prototype;
+    const stuck = (st) => {
+      const spin = () => { st.count().onsuccess = spin; };
+      spin();
+      return {};
+    };
+    const { get, getAll } = P;
+    P.get = function (k) { return String(k).endsWith('1-lost') ? stuck(this) : get.call(this, k); };
+    P.getAll = function (...a) { return this.name === 'notes' ? stuck(this) : getAll.apply(this, a); };
+  });
+  await x.go('/');
+  const chip = x.page.locator('form.ask .chip-voice');
+  await chip.first().waitFor({ timeout: 15_000 });
+  assert.equal(await chip.count(), 1, 'the good one is back in the box');
+  const kept = await x.page.evaluate(() => Promise.race([new Promise((ok) => setTimeout(() => ok('held up'), 8000)), new Promise((ok) => {
+    const q = indexedDB.open('ttu-voice-notes', 1);
+    q.onsuccess = () => {
+      const tx = q.result.transaction('notes', 'readwrite');
+      tx.objectStore('notes').put({ blob: new Blob(['y']) }, 'draft:other:voice:3-new');
+      tx.oncomplete = () => (q.result.close(), ok('kept'));
+    };
+  })]));
+  assert.equal(kept, 'kept', 'a new one can be kept');
+});

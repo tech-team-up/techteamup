@@ -89,6 +89,7 @@ Tests: test/leaving-and-back-browser.test.js, test/refused-press-browser.test.js
 - A page left open from before somebody else signed in, or from before its person signed out, is drawn again as soon as another tab says so or it is come back to. So is the browser's own copy of one, brought up by Back. Message boxes have `autocomplete="off"`, or the browser would put back what the last person typed.
 - With no connection, a page kept for opening offline is marked `data-kept` by the service worker. One drawn for somebody else stays hidden and says the device is offline.
 - Things kept by versions that put no person on them are shown only to somebody known to have made them: made since their sign-in here (`data-signed`), or nobody else has an account. Cards and recordings carry a time; others are left where they are, shown to nobody, and dropped after 30 days. Drafts carry none, so with several accounts they are let go and the page says so once.
+- A recording moved from one key to another is written from a copy of its bytes (`keptNotes` and the move in public/compose.js). Written back as it was read, with its page closing at that moment, Chrome kept a row that no read ever gets an answer for, and that read then held up every write. So each is also read on its own, with a time limit.
 
 Test: test/kept-per-person-browser.test.js.
 
