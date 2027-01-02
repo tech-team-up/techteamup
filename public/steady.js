@@ -2,7 +2,7 @@
 // ends, the order changes, a line gets longer. Drawn as they come, the rows being read or about to be tapped
 // jump. So what is on screen keeps its place and its height, and only its words are brought up to date:
 //   - something new waits behind one small button over the list ("2 new"), which takes no room;
-//   - one that has gone stays where it was, dimmed, and says where it is now;
+//   - one that has gone goes: it isn't in this list any more. What was above it stays, and what was below slides up;
 //   - one that would grow keeps its height until the list is next drawn whole.
 // Above and below the screen the list is always up to date, with the scroll moved by exactly what changed above.
 // An urgent request is the exception: it has minutes to live and takes its own room at the top, as everywhere else.
@@ -48,25 +48,20 @@ const shows = (el, v) => {
 };
 const shownPanel = (holder) => [...holder.querySelectorAll('[data-inbox] > [data-panel]')].find((p) => !p.hidden);
 
-const WHERE = { needs_you: 'Needs you', working: 'Working', waiting: 'Waiting', done: 'Done', upcoming: 'Upcoming' };
-function dim(el, ref, fresh) {
-  const in_ = [...fresh.querySelectorAll('[data-panel]')].find((p) => p.querySelector(`[data-task="${CSS.escape(ref)}"]`));
-  const words = in_ ? `Now in ${WHERE[in_.dataset.panel]}` : 'No longer in this list';
-  el.classList.add('is-gone');
-  el.querySelectorAll('button').forEach((b) => (b.disabled = true));
-  const line = el.querySelector('.row-line, .needs-box > span, .review-box > span');
-  if (line) line.textContent = words;
-}
-
-// The new list with this panel as it stands on the page: the same items in the same order, each with its new words.
-function asItStands(panel, next, fresh) {
+// The new list with this panel as it stands on the page: the same items in the same order, each with its new words,
+// without the ones that have gone.
+function asItStands(panel, next) {
   const now = new Map(named(itemsOf(next)).map((x) => [x.id, x]));
   const copy = panel.cloneNode(true);
   copy.querySelectorAll('[data-own]').forEach((n) => n.remove());
   for (const x of named(itemsOf(copy))) {
     const to = now.get(x.id);
     if (to && to.el.nodeName === x.el.nodeName) x.el.replaceWith(to.el.cloneNode(true));
-    else if (!to && x.ref && !isAway(x.el)) dim(x.el, x.ref, fresh);
+    else if (!to && !isAway(x.el)) {
+      const box = x.el.parentElement;
+      x.el.remove();
+      if (box !== copy && !itemsOf(box).length) box.remove();
+    }
   }
   next.replaceChildren(...copy.childNodes);
 }
@@ -159,11 +154,13 @@ export function steady(holder, html, { free = false } = {}) {
   if (!next || free) return whole();
   const v = viewOf(panel);
   const now = named(itemsOf(panel).filter((el) => !isAway(el)));
-  const on = now.filter((x) => shows(x.el, v));
-  // Nothing but "Nothing needs you" on screen: there is nothing to keep still.
-  if (!on.some((x) => x.ref || x.el.matches('a'))) return whole();
   const gone = new Set([...panel.querySelectorAll('[data-away]')].map(refOf));
   const coming = named(itemsOf(next)).filter((x) => !gone.has(x.ref));
+  const listed = new Set(coming.map((x) => x.id));
+  const seen = now.filter((x) => shows(x.el, v));
+  const on = seen.filter((x) => listed.has(x.id));
+  // Nothing but "Nothing needs you" on screen, or nothing that stays: there is nothing to keep still.
+  if (!on.some((x) => x.ref || x.el.matches('a'))) return whole();
   // On screen the list may only change if what is there stays together, in order, at the same place.
   const order = coming.map(kindOf);
   const at = order.indexOf(kindOf(on[0]));
@@ -172,7 +169,8 @@ export function steady(holder, html, { free = false } = {}) {
   const held = on.map((x) => ({ ...x, top: x.el.getBoundingClientRect().top, height: x.el.getBoundingClientRect().height, copy: x.el.cloneNode(true), card: cardOf(x.el), to: coming.find((c) => c.id === x.id)?.el.cloneNode(true) }));
   const have = new Set(now.map((x) => x.id));
   const fewNew = same ? 0 : coming.filter((x) => x.ref && !have.has(x.id)).length;
-  if (!same) asItStands(panel, next, fresh);
+  const slide = on.length < seen.length ? sliding(now.map((x) => x.el)) : null;
+  if (!same) asItStands(panel, next);
   for (const x of now) if (!on.includes(x) && x.el.style.minHeight) x.el.style.minHeight = '';
   morphTo(holder, fresh);
   const full = held.filter((x) => x.el.isConnected).map(keepHeight).every(Boolean);
@@ -180,6 +178,7 @@ export function steady(holder, html, { free = false } = {}) {
   if (holder.__behind) parts.delete(panel.dataset.panel); // not as it came
   const moved = held[0].el.isConnected ? held[0].el.getBoundingClientRect().top - held[0].top : 0;
   if (Math.abs(moved) >= 1) v.area.scrollTop += moved;
+  slide?.();
   countAway(holder);
   news(holder, fewNew, () => {
     const p = shownPanel(holder);
@@ -198,7 +197,10 @@ const MS = 240;
 // between costs the tap tens of milliseconds.
 function around(card) {
   const panel = card.closest('[data-panel]');
-  const was = (panel ? itemsOf(panel) : [...card.parentElement.children]).filter((n) => n !== card).map((n) => [n, n.getBoundingClientRect()]).filter(([, r]) => r.height && r.top > -innerHeight && r.top < innerHeight * 2);
+  return sliding((panel ? itemsOf(panel) : [...card.parentElement.children]).filter((n) => n !== card));
+}
+function sliding(items) {
+  const was = items.map((n) => [n, n.getBoundingClientRect()]).filter(([, r]) => r.height && r.top > -innerHeight && r.top < innerHeight * 2);
   return () => {
     if (calm()) return;
     for (const [n, d] of was.map(([n, r]) => [n, r.top - n.getBoundingClientRect().top])) if (Math.abs(d) > 1) n.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: MS, easing: EASE });

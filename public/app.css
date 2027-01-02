@@ -307,8 +307,8 @@ a.tag:hover { text-decoration: none; box-shadow: inset 0 0 0 1px currentColor; }
 .pane-empty { display: none; }
 
 .conn { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 30; margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--ink); color: var(--bg); font-size: 14px; }
-/* Words waiting for a connection sit above it, not under it. */
-body:has(.conn:not([hidden])) [data-part=outbox]:has(li) { margin-bottom: 48px; }
+/* Words waiting for a connection, and the Ask box's cards with their buttons, sit above it, not under it. */
+body:has(.conn:not([hidden])) :is([data-part=outbox]:has(li), .ask-out:not(:empty)) { margin-bottom: 60px; }
 
 /* Type ------------------------------------------------------------------- */
 .headline { font-size: 24px; line-height: 1.2; font-weight: 700; letter-spacing: -0.02em; margin: 2px 0 14px; }
@@ -605,9 +605,9 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 .away { display: none !important; }
 .answer-ghost { position: fixed; z-index: 74; overflow: hidden; pointer-events: none; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28); }
 .answer-ghost > * { margin: 0 !important; }
-/* A list that keeps still while it is read (public/steady.js): what is new waits on one button that takes no room,
-   and what has gone stays where it was until the list is next drawn. */
-.list-news { position: sticky; top: 76px; z-index: 6; height: 0; display: flex; justify-content: center; overflow: visible; }
+/* A list that keeps still while it is read (public/steady.js): what is new waits on one button that takes no room. Scrolled, it stands just
+   clear of the bar at the top, whose height follows a phone's own strip (.top). */
+.list-news { position: sticky; top: calc(80px + max(10px, env(safe-area-inset-top, 0px))); z-index: 6; height: 0; display: flex; justify-content: center; overflow: visible; }
 /* In the gap between the tabs and the first row, over nobody's words; easy to hit all the same. */
 .list-news .btn { position: relative; flex: none; height: 24px; min-height: 24px; margin-top: -21px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; line-height: 1; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35); }
 .list-news .btn::before { content: ''; position: absolute; inset: -6px -24px -14px; }
@@ -615,13 +615,6 @@ a.row:focus-visible, .card-link:focus-visible, .t-worker .wcard:focus-visible { 
 /* A card held at the height it had (steady.js): its answers' strip fills what is left over. */
 .card[style*='min-height'] { display: flex; flex-direction: column; }
 .card[style*='min-height'] > .card-act { flex: 1; }
-.row.is-gone, .lrow.is-gone > .row { color: var(--muted); }
-.is-gone :is(.row-title, .card-title, .row-meta, .card-top, .strip, .card-what) { opacity: 0.5; }
-.is-gone .row-line { color: var(--ink); }
-.card.is-gone { border-left-color: var(--line-strong); }
-.card.is-gone :is(.needs-box, .review-box) { background: var(--sunken); color: var(--ink); }
-.card.is-gone .card-act { border-top-color: transparent; background: none; }
-.card.is-gone .card-act > * { visibility: hidden; }
 /* A row of the Working list always has room for two lines, so its words can change without moving the rows under it. */
 [data-panel='working'] .row-line { min-height: 2lh; }
 
@@ -3138,6 +3131,10 @@ a.setup-s:hover { border-color: var(--line-strong); color: var(--ink); }
 .ai-steps > li > .btn { margin-left: 8px; }
 .ai-code .copybox { margin: 8px 0 0; max-width: 340px; }
 .ai-code .copy-text { font-size: 26px; font-weight: 600; letter-spacing: 0.12em; text-align: center; padding: 12px; }
+.ai-mine { margin-bottom: 16px; }
+.ai-mine > p { margin: 0; max-width: 75ch; }
+.ai-own { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.ai-own h3, .ai-own p, .ai-own .set-acts { margin: 0; } .ai-own h3 { font-size: 1em; } .ai-own .set-note { max-width: 75ch; }
 .ai-key summary { cursor: pointer; }
 .ai-key[open] summary { margin-bottom: 12px; }
 

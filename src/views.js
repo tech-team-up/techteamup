@@ -3015,11 +3015,11 @@ function aiRows(provider, rows, { memory = null, agent = 'main', nameOf, typed =
   if (!rows.length) return '';
   return `<ul class="key-list">${rows.map((a) => {
     const what = a.kind === 'api_key' ? (a.fromSettings ? 'API key, from the server\'s settings' : 'API key') : a.signedOut ? 'Signed out' : 'Signed in';
-    const shown = a.kind === 'api_key' && /^(api key|api-key-\d+)$/i.test(a.label) ? '' : a.label;
+    const shown = a.person || (a.kind === 'api_key' && /^(api key|api-key-\d+)$/i.test(a.label) ? '' : a.label);
     const m = provider === 'anthropic' && a.kind === 'api_key' ? memoryWithout(memory, agent, memoryId(a)) : null;
     const typedAt = a.fromSettings ? typed.find((n) => n.name === a.label)?.set_at : null;
     const ask = `Disconnect this ${a.kind === 'api_key' ? 'API key' : 'account'}${m && !m.next && !m.guess ? ' and switch memory off' : ''}? ${names.assistant} stops using it at once.${typedAt ? ' It is taken off Agent keys too.' : ''}${m ? ` ${memoryAfter(m, { nameOf, agent, asks: true })}` : ''}`;
-    return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="${esc(ask)}"><span><b>${esc(what)}</b>${m ? ` · memory ${m.guess ? 'may run' : 'runs'} on this key` : ''}${shown ? ` · ${esc(shown)}` : ''}${aiStands(a) ? `<span class="set-note">${aiStands(a)}</span>` : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}">${typedAt ? `<input type="hidden" name="at" value="${esc(String(typedAt))}">` : ''}<button class="btn link">Disconnect</button></form></li>`;
+    return `<li><form method="post" action="/admin/ai-accounts/remove" class="key-row" data-confirm="${esc(ask)}"><span><b>${esc(a.person || what)}</b>${a.person ? ` · ${esc(what)}` : ''}${m ? ` · memory ${m.guess ? 'may run' : 'runs'} on this key` : ''}${shown && !a.person ? ` · ${esc(shown)}` : ''}${aiStands(a) ? `<span class="set-note">${aiStands(a)}</span>` : ''}</span><input type="hidden" name="provider" value="${esc(provider)}"><input type="hidden" name="id" value="${esc(a.id)}">${typedAt ? `<input type="hidden" name="at" value="${esc(String(typedAt))}">` : ''}<button class="btn link">Disconnect</button></form></li>`;
   }).join('')}</ul>`;
 }
 function aiKeyForm(provider, p, rows = []) {
@@ -3031,23 +3031,26 @@ function aiKeyForm(provider, p, rows = []) {
       <div class="set-acts"><button class="btn secondary">Save it securely</button></div>
     </form></details>`;
 }
-function aiSignIn(s) {
+// base: where its forms go (an owner's page, or a person's own accounts on Connections). own: the account is theirs.
+function aiSignIn(s, { base = '/admin/ai-accounts', own = false } = {}) {
+  const which = own ? 'your own' : 'the';
+  const use = own ? '' : ` ${esc(names.assistant)} should use`;
   if (!s || s.state === 'done' || s.state === 'cancelled') return '';
   if (s.state === 'failed') return '';
-  const cancel = `<form method="post" action="/admin/ai-accounts/signin/${esc(s.id)}/cancel" class="set-acts"><button class="btn link">Cancel this sign-in</button></form>`;
+  const cancel = `<form method="post" action="${base}/signin/${esc(s.id)}/cancel" class="set-acts"><button class="btn link">Cancel this sign-in</button></form>`;
   if (s.provider === 'anthropic') {
     return `<div class="ai-signin"><b>Signing in with Claude</b>
       <ol class="ai-steps"><li>Open Claude's sign-in page <a class="btn primary" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open Claude</a></li>
-      <li>Sign in to the Claude account ${esc(names.assistant)} should use, and approve.</li>
+      <li>Sign in to ${which} Claude account${use}, and approve.</li>
       <li>Claude then shows a code. Copy it and paste it below.</li></ol>
-      <form method="post" action="/admin/ai-accounts/signin/${esc(s.id)}/code" autocomplete="off" class="set-form">
+      <form method="post" action="${base}/signin/${esc(s.id)}/code" autocomplete="off" class="set-form">
         <label class="set-field">The code from Claude<input name="code" type="password" autocomplete="off" required maxlength="700" spellcheck="false"></label>
         <div class="set-acts"><button class="btn primary">Connect</button></div>
       </form>${cancel}</div>`;
   }
-  return `<div class="ai-signin" data-signin-poll="${esc(s.id)}"><b>Signing in with ChatGPT</b>
+  return `<div class="ai-signin" data-signin-poll="${esc(s.id)}" data-signin-base="${base}"><b>Signing in with ChatGPT</b>
     <ol class="ai-steps"><li>Open ChatGPT's sign-in page <a class="btn primary" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open ChatGPT</a></li>
-    <li>Sign in to the ChatGPT account ${esc(names.assistant)} should use, and enter this code:<div class="ai-code">${copyBox(s.code)}</div></li></ol>
+    <li>Sign in to ${which} ChatGPT account${use}, and enter this code:<div class="ai-code">${copyBox(s.code)}</div></li></ol>
     <p class="set-note" role="status">Waiting for you to sign in. This page carries on by itself.</p>
     <details class="ai-key"><summary>ChatGPT says to contact your workspace admin?</summary>
       <p class="set-note">Your company's ChatGPT has sign-in by code switched off. Its owner can switch it on in <a href="https://chatgpt.com/admin/settings" target="_blank" rel="noopener noreferrer">ChatGPT's workspace settings</a>. Look for <b>Enable device code authentication for Codex CLI</b> on the General page, or under Codex Local in Permissions &amp; roles. Then enter the code above again, or cancel and start again if it has run out.</p></details>${cancel}</div>`;
@@ -3098,14 +3101,30 @@ export function aiAccountsPage({ agent = 'main', agents = [], ...opts }) {
   const note = other ? `<p class="set-note admin-lead">${esc(names.assistant)} signs in for itself, so it never shares ${esc(other.name)}'s sign-in. A Claude account can be signed in to both. A ChatGPT account signed in here is signed out of ${esc(other.name)}, so use a different ChatGPT account or an OpenAI API key.</p>` : '';
   return agentTabs(agents, agent, '/admin/ai-accounts') + note + (agent === 'main' ? body : body.replace(/action="(\/admin\/ai-accounts[^"?]*)"/g, `action="$1?agent=${esc(agent)}"`));
 }
-function aiAccountsBody({ configured, accounts = null, error = '', signIn = null, memory = null, providers, agent, agents, nameOf, typed = [] }) {
+// How the pool is shared, in the same words for everyone who adds to it.
+const AI_SHARED = 'Each person’s work runs on their own account first. When that reaches its limit, it carries on with a colleague’s until theirs resets.';
+const AI_PLANS = { anthropic: ['Claude', 'Anthropic', 'https://claude.ai/settings/data-privacy-controls', 'Claude’s privacy settings'], 'openai-codex': ['ChatGPT', 'OpenAI', 'https://chatgpt.com/settings/data-controls', 'ChatGPT’s data controls'] };
+export function ownAiAccounts({ mine, signIn = null, providers, error = '', ok = '' }) {
+  const going = signIn && ['starting', 'waiting', 'checking'].includes(signIn.state) ? signIn : null;
+  const one = (p) => {
+    const [name, maker, link, linkName] = AI_PLANS[p];
+    const has = mine[p];
+    const again = has.some((a) => a.signedOut || a.refused);
+    const rows = has.length ? `<ul class="key-list">${has.map((a) => `<li><form method="post" action="/connections/ai/remove" class="key-row" data-confirm="Disconnect your ${name} account? Your work then runs on a colleague’s, if there is one."><span><b>${a.signedOut ? 'Signed out' : 'Signed in'}</b>${aiStands(a) && !a.signedOut ? `<span class="set-note">${aiStands(a)}</span>` : ''}</span><input type="hidden" name="provider" value="${p}"><input type="hidden" name="id" value="${esc(a.id)}"><button class="btn link">Disconnect</button></form></li>`).join('')}</ul>` : '';
+    const start = going?.provider === p ? aiSignIn(going, { base: '/connections/ai', own: true }) : has.length && !again ? '' : `<form method="post" action="/connections/ai/connect" class="set-acts"><input type="hidden" name="provider" value="${p}"><button class="btn primary">${esc(again ? `Sign in to ${name} again` : providers[p].signIn)}</button></form>`;
+    return `<div class="ai-own"><div class="ai-head"><h3>${name}</h3>${aiPill(has)}</div>${rows}${start ? `<p class="set-note">${maker}’s terms don’t allow plans to be used through other apps, so ${maker} can limit or suspend the account you sign in with. On a personal plan, ${maker} may also train on this work unless you switch that off in <a href="${link}" target="_blank" rel="noopener noreferrer">${linkName}</a>.</p>${start}` : ''}</div>`;
+  };
+  return `<section class="set-card ai-mine" id="ai"><h2 class="sec-h">Your AI accounts</h2>${error ? `<p class="set-msg set-err" role="alert">${esc(error)}</p>` : ok ? `<p class="set-msg set-ok" role="status">${esc(ok)}</p>` : ''}<p>Your work runs on your own account first. When that reaches its limit, it carries on with a colleague’s until yours resets, and their work can use yours in the same way.</p>${mine ? one('anthropic') + one('openai-codex') : ''}</section>${mine ? `<script type="module" src="${asset('aiaccounts.js')}"></script>` : ''}`;
+}
+function aiAccountsBody({ each = false, configured, accounts = null, error = '', signIn = null, memory = null, providers, agent, agents, nameOf, typed = [] }) {
   if (!configured) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-note">Connect ${esc(names.assistant)}'s own Claude and ChatGPT accounts here, by signing in on their own pages. This install isn't set up for that yet: set AI_ACCOUNTS_COMMAND to the command that connects accounts for your agent (see the security notes in the TechTeamUp docs).</p></section>`;
   if (!accounts) return `<section class="set-card"><h2 class="sec-h">AI accounts</h2><p class="set-msg set-err" role="alert">${esc(error || `Couldn't read ${names.assistant}'s accounts.`)}</p></section>`;
   const claude = accounts.anthropic || [];
   const chatgpt = [...(accounts['openai-codex'] || []), ...(accounts['openai-api'] || [])];
   const busy = signIn && ['starting', 'waiting', 'checking'].includes(signIn.state) ? signIn.provider : null;
   const start = (provider, label) => (busy === provider ? aiSignIn(signIn) : `<form method="post" action="/admin/ai-accounts/connect" class="set-acts"><input type="hidden" name="provider" value="${esc(provider)}"><button class="btn ${(provider === 'anthropic' ? claude : chatgpt).length ? 'secondary' : 'primary'}">${esc(label)}</button></form>`);
-  return `<section class="set-card"><div class="ai-head"><h2 class="sec-h">Claude</h2>${aiPill(claude)}</div>
+  const team = each ? `<p class="admin-lead">${AI_SHARED} Everyone else signs in to theirs from the <b>Account</b> menu, under <b>Connections</b>. Yours are added here.</p>` : '';
+  return `${team}<section class="set-card"><div class="ai-head"><h2 class="sec-h">Claude</h2>${aiPill(claude)}</div>
     ${aiRows('anthropic', claude, { memory, agent, nameOf, typed })}${start('anthropic', providers.anthropic.signIn)}
     <p class="set-note">Signing in uses your Claude plan. Anthropic's terms don't allow plans to be used through other apps, so they can limit or suspend that account; an API key from console.anthropic.com avoids that.</p>
     <p class="set-note">On a personal plan (Free, Pro or Max), Anthropic may train on this work unless model training is switched off in <a href="https://claude.ai/settings/data-privacy-controls" target="_blank" rel="noopener noreferrer">Claude's privacy settings</a>. It doesn't by default on Team, Enterprise or an API key.</p>

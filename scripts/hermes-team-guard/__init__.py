@@ -17,6 +17,9 @@ TechTeamUp decides who may use what; this asks it, so nothing rests on what the 
 - After a long turn Hermes looks back over it to save what was learned, on the person's AI account. TechTeamUp says
   first whether it could save anything, and gives it a key for this workspace's skills; if not, it isn't run.
 
+- Where each person has AI accounts of their own, a turn runs on those of the person it is for first, then on a
+  colleague's when theirs have run out. TechTeamUp says whose each is; Hermes still says which are usable.
+
 A helper the agent starts has a conversation of its own, so it is answered for as the one that started it.
 TechTeamUp's own tools pass: they check the run key themselves.
 """
@@ -24,7 +27,10 @@ TechTeamUp's own tools pass: they check the run key themselves.
 from __future__ import annotations
 
 import contextlib
+import contextvars
+import functools
 import glob
+import inspect
 import json
 import logging
 import os
@@ -816,6 +822,134 @@ def _answer(ctx, request: Any) -> Any:
     return RouteResponse(status=status, body=json.dumps(body), content_type="application/json")
 
 
+# --- Whose AI account a turn runs on (TechTeamUp src/aipeople.js) ---
+# Each person's own first, then the others', the one whose week resets soonest before the rest. Hermes still decides which
+# are usable and moves on when one runs out; this only puts the usable ones in order. Nothing known: Hermes' own order.
+POOLS = ("anthropic", "openai-codex")
+AI_WAIT = 2    # seconds: a pick is made while Hermes holds its account list
+AI_KEEP = 5    # a turn makes several picks in a row
+AI_REST = 20   # TechTeamUp didn't answer: not asked again at every pick
+_making: contextvars.ContextVar[str] = contextvars.ContextVar("ttu_making_agent_for", default="")
+_orders: dict[str, tuple[float, Optional[dict]]] = {}
+_ai_quiet = 0.0
+
+
+def _session_now() -> str:
+    """The conversation this pick is for. Hermes picks before it ties a run to its conversation, so that one is noted by
+    made() below. Never from the environment, which every conversation of this process shares."""
+    sid = _making.get()
+    if not sid:
+        from gateway.session_context import _SESSION_CHAT_ID, _SESSION_ID  # noqa: PLC0415
+        # The first is the conversation as TechTeamUp named it, in a helper and after a long one was shortened too.
+        sid = next((got for got in (_SESSION_CHAT_ID.get(), _SESSION_ID.get()) if isinstance(got, str) and got), "")
+    return _root(sid)
+
+
+def _order_for(sid: str) -> Optional[dict]:
+    global _ai_quiet
+    now = time.monotonic()
+    with _lock:
+        at, said = _orders.get(sid, (-1e9, None))
+        if now - at < AI_KEEP:
+            return said
+        if now < _ai_quiet:
+            return None
+    try:
+        url, key = _address()
+        req = urllib.request.Request(url, data=json.dumps({"session": sid, "ai": True}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+        with urllib.request.urlopen(req, timeout=AI_WAIT) as r:
+            got = json.loads(r.read(100000)).get("accounts")
+    except Exception as e:  # noqa: BLE001
+        log.warning("TechTeamUp didn't say whose AI account to use, so Hermes' own order is used: %s", type(e).__name__)
+        with _lock:
+            _ai_quiet = now + AI_REST
+        return None
+    said = got if isinstance(got, dict) else None
+    with _lock:
+        if len(_orders) > 1000:
+            _orders.clear()
+        _orders[sid] = (now, said)
+    return said
+
+
+def _week_resets() -> dict[str, float]:
+    """When each account's week resets, as the server's health check last read it ({account id: seconds})."""
+    try:
+        home = os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes")
+        with open(os.path.join(home, "state", "ttu-ai-usage.json"), encoding="utf-8") as f:
+            return {str(k): float(v) for k, v in (json.load(f).get("resets") or {}).items() if float(v) > time.time()}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def in_turn(available: list, said: dict, resets: dict[str, float]) -> list:
+    """The usable accounts in the order this turn takes them."""
+    mine, others, last = (set(map(str, said.get(k) or [])) for k in ("mine", "others", "last"))
+
+    def rank(e: Any) -> tuple:
+        k = str(e.id)
+        whose = 2 if k in last else 0 if k in mine or (said.get("unclaimed") is True and k not in others) else 1
+        return whose, resets.get(k, float("inf"))
+    return sorted(available, key=rank)  # the same rank keeps Hermes' order
+
+
+def _own_account_first() -> str:
+    """Puts both parts in place. Returns what is missing in this Hermes, '' when nothing is."""
+    from agent.credential_pool_selection import CredentialPoolSelectionMixin as Pool  # noqa: PLC0415
+    from gateway.platforms.api_server import APIServerAdapter as Api  # noqa: PLC0415
+    pick, make = getattr(Pool, "_strategy_pick", None), getattr(Api, "_create_agent", None)
+    if not callable(pick):
+        return "the place Hermes picks an account"
+    if not callable(make) or "session_id" not in inspect.signature(make).parameters:
+        return "the conversation Hermes picks an account for"
+    if getattr(pick, "_ttu", False):
+        return ""
+
+    @functools.wraps(pick)
+    def picked(self: Any, available: list) -> Any:
+        try:
+            if getattr(self, "provider", "") in POOLS and len(available) > 1:
+                said = _order_for(_session_now())  # '' is work that is nobody's
+                if said:
+                    return in_turn(available, said, _week_resets())[0]
+        except Exception as e:  # noqa: BLE001
+            log.warning("Whose AI account comes first could not be worked out: %s", e)
+        return pick(self, available)
+
+    @functools.wraps(make)
+    def made(self: Any, *args: Any, **kw: Any) -> Any:
+        was = _making.set(str(kw.get("session_id") or ""))
+        try:
+            return make(self, *args, **kw)
+        finally:
+            _making.reset(was)
+    picked._ttu = made._ttu = True
+    Pool._strategy_pick, Api._create_agent = picked, made
+    return ""
+
+
+def _set_up_accounts() -> None:
+    try:
+        missing = _own_account_first()
+    except Exception as e:  # noqa: BLE001
+        missing = f"{type(e).__name__}: {e}"[:200]
+    if missing:
+        # Said by the app too, as an error, where people have accounts of their own (ai_order).
+        log.info("People's own AI accounts can't come first in this Hermes: %s", missing)
+    threading.Thread(target=_tell_pool, args=(missing,), daemon=True, name="ttu-team-guard-ai").start()
+
+
+def _tell_pool(missing: str) -> None:
+    for pause in (5, 20, 60, 180):
+        threading.Event().wait(pause)
+        try:
+            _ask({"ai_order": missing or "on"})
+            return
+        except Exception:  # noqa: BLE001
+            continue
+
+
 def _on_subagent_start(parent_session_id: Any = None, child_session_id: Any = None, **_: Any) -> None:
     if parent_session_id and child_session_id and str(parent_session_id) != str(child_session_id):
         with _lock:
@@ -838,4 +972,5 @@ def register(ctx) -> None:
     ctx.register_hook("pre_background_review", _on_pre_background_review)
     if hasattr(ctx, "register_sdk_http_route"):  # an older Hermes: Who gets what can't be switched on, the rest works
         ctx.register_sdk_http_route("POST", "/answer", lambda request: _answer(ctx, request))
+    _set_up_accounts()
     threading.Thread(target=_tell_accounts, daemon=True, name="ttu-team-guard").start()

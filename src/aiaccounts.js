@@ -185,17 +185,19 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
     },
     // Starts a sign-in on the agent's server and returns once its link is ready. A sign-in already
     // going for the same provider is returned again rather than started twice.
-    async start(provider) {
+    // by: the person whose own account it is (aipeople.js), label: what the agent calls it, onDone: told which was saved.
+    // Each person's sign-in is their own: nobody is handed the link of somebody else's.
+    async start(provider, { by = null, label = '', onDone = null } = {}) {
       if (!configured()) throw notReady();
       if (!SIGN_IN_PROVIDERS.includes(provider)) throw bad('That account has no sign-in here.');
       sweep();
-      const going = [...signIns.values()].find((s) => s.provider === provider && !s.endedAt);
+      const going = [...signIns.values()].find((s) => s.provider === provider && !s.endedAt && s.by === by);
       if (going) return pub(going);
-      const s = { id: crypto.randomBytes(16).toString('hex'), provider, state: 'starting', startedAt: now() };
+      const s = { id: crypto.randomBytes(16).toString('hex'), provider, by, state: 'starting', startedAt: now() };
       signIns.set(s.id, s);
       let linked;
       const ready = new Promise((r) => (linked = r));
-      const run = runCommand(argv, ['connect', provider], {
+      const run = runCommand(argv, ['connect', provider, ...(label ? [label] : [])], {
         timeoutMs: t.signIn,
         keepOpen: provider === 'anthropic',
         onEvent: (ev) => {
@@ -217,7 +219,15 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
         const ok = r.code === 0 && r.events.some((e) => e.event === 'done');
         const fin = r.events.find((e) => e.event === 'done');
         const ranOut = !!(r.end?.timedOut && s.url);
-        if (ok) end(s, 'done', { label: String(fin.label || '').slice(0, 80), sameAccount: !!fin.same_account });
+        let kept = '';
+        try {
+          if (ok) onDone?.(fin);
+        } catch (e) {
+          kept = e.message;
+          log.error?.(`AI accounts: a sign-in was saved, but not whose it is: ${e.message}`);
+        }
+        if (ok && kept) end(s, 'failed', { why: 'It signed in, but TechTeamUp could not note it as yours. Ask an owner to disconnect it in Admin settings, AI accounts, then try again.' });
+        else if (ok) end(s, 'done', { label: String(fin.label || '').slice(0, 80), sameAccount: !!fin.same_account });
         else end(s, s.state === 'cancelled' ? 'cancelled' : 'failed', { why: s.state === 'cancelled' ? '' : ranOut ? 'The sign-in ran out of time. Start again.' : said(r, r.why ? `It didn't finish: ${r.why}.` : "The sign-in didn't finish. Start again.") });
         log.log?.(`AI accounts: ${AI_PROVIDERS[provider].name} sign-in ${ranOut ? 'ran out of time' : s.state}`);
         linked();
@@ -234,6 +244,10 @@ export function createAiAccounts({ command = null, agent = null, log = console, 
       return pub(s);
     },
     get: (id) => pub(signIns.get(String(id)) || null),
+    byOf: (id) => signIns.get(String(id))?.by ?? null,
+    cancelOf(by) {
+      for (const s of signIns.values()) if (by != null && s.by === by && !s.endedAt) this.cancel(s.id);
+    },
     // The code the person copied from Claude's page. Waits for the sign-in to finish.
     async code(id, value) {
       const s = signIns.get(String(id));

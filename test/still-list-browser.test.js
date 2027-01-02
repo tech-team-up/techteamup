@@ -57,7 +57,7 @@ async function start(t, opts, { needs = 4, working = 10, tab = 'needs_you', path
 }
 
 for (const [size, opts] of Object.entries({ phone: PHONE, computer: DESKTOP })) {
-  test(`${size}: nothing on screen moves as the page opens, or as work starts, ends, changes order and changes its words`, { timeout: 180_000 }, async (t) => {
+  test(`${size}: nothing on screen moves as the page opens, or as work starts, changes order and changes its words, and what ends leaves`, { timeout: 180_000 }, async (t) => {
     const x = await start(t, opts, { tab: 'working' });
     assert.deepEqual(await x.moved(), [], 'as it opens');
     const top = () => x.page.evaluate(() => [...document.querySelectorAll('[data-panel="working"] a.row')].slice(0, 4).map((r) => [r.dataset.task, Math.round(r.getBoundingClientRect().top)]));
@@ -69,23 +69,62 @@ for (const [size, opts] of Object.entries({ phone: PHONE, computer: DESKTOP })) 
     await x.drawn('comparing them');
     x.tasks.update(x.jobs[5], { estimate_minutes: 2, summary: 'Nearly there now.' });
     await x.drawn('Nearly there now');
-    x.tasks.update(x.jobs[0], { status: 'waiting', ...WAIT(), summary: 'Waiting on Bob' });
-    await x.drawn('Waiting on Bob');
     await x.page.waitForTimeout(300);
     assert.deepEqual(await top(), was, 'the same rows at the same places');
     assert.deepEqual(await x.moved(), [], 'and nothing else moved either');
-    const gone = x.page.locator(`[data-panel="working"] a.row[data-task="${x.jobs[0]}"]`);
-    assert.match(await gone.innerText(), /Now in Waiting/);
     assert.match(await x.page.locator(`[data-panel="working"] a.row[data-task="${x.jobs[1]}"]`).innerText(), /comparing them/, 'the words are up to date');
     assert.equal(await x.page.locator('.list-news').innerText(), '1 new');
+    // Its button is whole, not under the bar at the top, wherever the list is scrolled to.
+    for (const y of [0, 260]) {
+      await x.page.evaluate((to) => [document.scrollingElement, document.querySelector('.col-list')].forEach((e) => e?.scrollTo(0, to)), y);
+      await x.page.waitForTimeout(250);
+      assert.equal(await x.page.evaluate(() => {
+        const r = document.querySelector('.list-news button').getBoundingClientRect();
+        return [[r.left + 14, r.top + 1], [r.right - 14, r.bottom - 1]].every(([a, b]) => document.elementFromPoint(a, b)?.closest('.list-news'));
+      }), true, `scrolled ${y}`);
+    }
+    await x.page.evaluate(() => [document.scrollingElement, document.querySelector('.col-list')].forEach((e) => e?.scrollTo(0, 0)));
+    await x.page.waitForTimeout(250);
+    // One in the middle goes to another tab: it is gone from this one, and only what was below it moves, up into its place.
+    const [a, b, c] = await top();
+    x.tasks.update(b[0], { status: 'waiting', ...WAIT(), summary: 'Waiting on Bob' });
+    await x.drawn('Waiting on Bob');
+    await x.page.waitForTimeout(500);
+    assert.deepEqual((await top()).slice(0, 2), [a, [c[0], b[1]]]);
+    assert.equal(await x.page.locator(`[data-panel="working"] [data-task="${b[0]}"]`).count(), 0);
+    assert.equal(await x.page.locator('.list-news').innerText(), '1 new', 'what is new still waits');
     await x.page.locator('.list-news button').click();
     await x.page.waitForFunction(() => !document.querySelector('.list-news'));
     const list = () => x.page.locator('[data-panel="working"] a.row').evaluateAll((l) => l.map((r) => r.querySelector('.row-title').textContent));
     const now = await list();
-    assert.ok(now.includes('New job') && !now.includes('Job 1'), now.join(', '));
+    assert.ok(now.includes('New job') && now.length === 10, now.join(', '));
     await x.page.reload();
     await pageSettled(x.page);
     assert.deepEqual(now, await list(), 'the same list as a page just opened');
+  });
+
+  test(`${size}: what leaves while the list is scrolled moves nothing above it, a card that stopped asking goes too, and the last one leaves the list empty`, { timeout: 180_000 }, async (t) => {
+    const x = await start(t, opts, { needs: 2, working: 30, tab: 'working' });
+    const rows = () => x.page.evaluate(() => [...document.querySelectorAll('[data-panel="working"] a.row')].map((r) => [r.dataset.task, Math.round(r.getBoundingClientRect().top)]).filter(([, y]) => y > 120 && y < window.innerHeight - 160));
+    await x.page.locator('[data-panel="working"] a.row').nth(12).evaluate((r) => r.scrollIntoView({ block: 'start' }));
+    await x.page.waitForTimeout(300);
+    const was = await rows();
+    const at = was.length - 2;
+    x.tasks.update(was[at][0], { status: 'waiting', ...WAIT(), summary: 'Waiting on Bob' });
+    await x.drawn('Waiting on Bob');
+    await x.page.waitForTimeout(500);
+    assert.deepEqual((await rows()).slice(0, at + 1), [...was.slice(0, at), [was[at + 1][0], was[at][1]]]);
+    await x.page.locator('#tab-needs_you').click();
+    await x.card(x.cards[0]).waitFor();
+    await x.page.waitForTimeout(1100); // the tab was just opened: until then it is drawn whole
+    x.tasks.update(x.cards[0], { status: 'waiting', ...WAIT(), question_settled: 'Settled by phone', summary: 'Waiting on Ann' });
+    await x.drawn('Waiting on Ann');
+    await x.page.waitForTimeout(300);
+    assert.equal(await x.card(x.cards[0]).count(), 0);
+    assert.equal(await x.card(x.cards[1]).isVisible(), true);
+    x.tasks.update(x.cards[1], { status: 'waiting', ...WAIT(), question_settled: 'Settled by phone', summary: 'Waiting on Cat' });
+    await x.page.locator('[data-panel="needs_you"]').getByText('Nothing needs you.').waitFor();
+    assert.equal(await x.card(x.cards[1]).count(), 0);
   });
 
   test(`${size}: a tapped yes shows with its Undo before the server has heard of it, and the next card stays put`, { timeout: 180_000 }, async (t) => {

@@ -1011,9 +1011,16 @@ addEventListener('pageshow', (e) => {
 });
 
 const events = liveStream('/events');
+let greeted = false;
 events.onmessage = (m) => {
   const msg = JSON.parse(m.data);
-  if (msg.type === 'hello') return;
+  if (msg.type === 'hello') {
+    // Connected again: what changed while it was down was never sent, and the refresh asked for on
+    // opening the app may have been lost with the old connection.
+    if (greeted) { refreshInbox(); refreshUrgent(); refreshRoutinePage(); }
+    greeted = true;
+    return;
+  }
   if (msg.type === 'urgent') refreshUrgent();
   if (msg.type === 'hold') refreshHold();
   if (msg.type === 'later') return void document.dispatchEvent(new Event('later-changed'));

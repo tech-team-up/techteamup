@@ -1,3 +1,4 @@
+import { sameTurn } from '../../aipeople.js';
 import crypto from 'node:crypto';
 import { selfEnded } from '../contract.js';
 import { readCapped } from '../../outbound.js';
@@ -444,13 +445,15 @@ export function createHermes({ url, key, labelModel = 'claude-sonnet-5-6', label
     // memory files nothing from a bot-authored turn, and labels never pool everyone's words under one
     // shared "user". Hermes' session chat is the call that takes an author; a Hermes without it (404 or
     // 405) gets the chat completions call as before.
-    async complete(system, user) {
+    // sessionId: the conversation it is about, whose person's AI account it then runs on (aipeople.js).
+    async complete(system, user, { sessionId = null } = {}) {
       if (labelComplete) return labelComplete(system, user);
       // Each session has a name of its own: Hermes allows a title on one session at a time, so a shared
       // one was refused whenever the session before was still there (its removal under way, or lost).
       // Without a title Hermes would spend a second model call on naming it.
       const uid = crypto.randomUUID();
       const sid = `ttu-label-${uid}`;
+      sameTurn(sid, sessionId);
       try {
         const d = await gate.run('background', async () => {
           let chat = null;

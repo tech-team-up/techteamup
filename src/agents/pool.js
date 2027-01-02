@@ -245,9 +245,9 @@ export function createAgentPool({ db, main, mainId, now = Date.now, log = consol
   if (main.complete) {
     pool.complete = (system, user, { sessionId = null } = {}) => {
       const a = sessionId == null ? mainId : holderOf(sessionId);
-      if (a === mainId || !agentWorkspaces(db, a)) return main.complete(system, user);
+      if (a === mainId || !agentWorkspaces(db, a)) return main.complete(system, user, { sessionId });
       const own = adapters.get(a);
-      return own?.complete ? own.complete(system, user) : Promise.reject(Object.assign(new Error('this agent words no steps'), { badRequest: true }));
+      return own?.complete ? own.complete(system, user, { sessionId }) : Promise.reject(Object.assign(new Error('this agent words no steps'), { badRequest: true }));
     };
   }
   // Sorting is the company's, not one conversation's, so the main agent answers it, else any that can.
