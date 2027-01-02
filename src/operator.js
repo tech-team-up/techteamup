@@ -6,9 +6,12 @@
 //   GET /agents  ->  {up, agents: [{key, heard}]}: seconds this app has run, and seconds since each agent last
 //                    got an answer from the workspace's tools (null: not since this start)
 //   GET /help        ->  {reports: [{id, kind, words, page, device, at, name, email, picture, version}]}: private
-//                        Help & feedback reports nobody has answered yet (HELP_PRIVATE, src/help.js)
+//                        Help & feedback reports waiting for an answer (HELP_PRIVATE, src/help.js). One the person has
+//                        written on since also has reply (the id of the last of it), parts [{id, words}] (each thing
+//                        not answered yet; id null: the report itself) and earlier [{from, words, at}]
 //   GET /help/picture/<id>  ->  the picture sent with one (picture: true), as a JPEG
-//   POST /help/answer {id, answer}  ->  {id, answer}, as stored after; it shows in that person's panel
+//   POST /help/answer {id, answer, reply}  ->  {id, answer}, as stored after; it shows on that person's own page for it.
+//                        reply: as GET /help gave it. Refused when they have written again since
 import fs from 'node:fs';
 import http from 'node:http';
 
@@ -29,7 +32,7 @@ export function operatorSocket({ file, errors, agents = () => [], help = null, c
       for await (const part of req.setEncoding('utf8')) if ((text += part).length > 64_000) return answer(res, 413, { refused: 'Too long.' });
       if (answering) {
         const b = JSON.parse(text);
-        const said = help.answer(b.id, b.answer);
+        const said = help.answer(b.id, b.answer, b.reply);
         log.log(`operator: help report ${said.id} answered`);
         return answer(res, 200, said);
       }

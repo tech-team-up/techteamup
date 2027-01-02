@@ -38,6 +38,9 @@ async function asKept(res) {
 }
 
 async function dropOtherBuilds() {
+  // The version before this kept every page, /feedback too if it was opened in between.
+  const kept = await caches.open(PAGES);
+  for (const req of await kept.keys()) if (/^\/feedback(\/|$)/i.test(new URL(req.url).pathname)) await kept.delete(req);
   const shell = await caches.open(SHELL);
   // Only once this build can open offline by itself: a half-done pre-cache keeps the old one.
   if (!(await shell.match(`${BUILD_DIR}app.js`))) return;
@@ -96,7 +99,8 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok && !res.redirected) {
+          // What someone asked support, and the answers, are never kept on the device (src/helpviews.js).
+          if (res.ok && !res.redirected && !/^\/feedback(\/|$)/i.test(url.pathname)) {
             const copy = res.clone();
             e.waitUntil(caches.open(PAGES).then((c) => c.put(key, copy)).catch(() => {}));
           }

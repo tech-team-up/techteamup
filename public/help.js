@@ -1,8 +1,8 @@
-/* Help & feedback: the button above Account (in the Account menu on phones), and the tab on the right
-   edge where the people who run the server answer, open this panel.
+/* Help & feedback: the Feedback tab on the right edge opens this panel, which is for sending something new. What they
+   sent before and the answers are on /feedback (src/helpviews.js), whose buttons work from here too.
    What someone types or says goes to the TechTeamUp team on GitHub: their agent writes it up, the
    app takes out anything private and the project's relay posts it (src/help.js). The panel follows
-   the report until it is posted and shows the link; it keeps their earlier reports below.
+   the report until it is posted and shows the link.
    Where help is private they may add one picture: of the page behind the panel, or one they choose or paste. It is taken
    only when they ask, shown before it goes, and can be taken off again.
    A voice note stays here until the report it went with has gone: one that couldn't be saved is saved again by Send,
@@ -14,6 +14,8 @@ import { timed } from './net.js';
 const me = document.querySelector('script[src*="help.js"]');
 const voiceOn = me?.dataset.voice === '1';
 const priv = me?.dataset.private === '1'; // it goes to the people who run this server, not to GitHub
+const past = me?.dataset.past === '1';
+const WAY = me?.dataset.beside === '1' ? 'Open Help & feedback' : 'Press Feedback'; // this panel, from any page
 const agent = document.documentElement.dataset.assistant || 'Your agent';
 const MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
 const STOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></svg>';
@@ -50,6 +52,7 @@ function build() {
     <div class="help-head"><h2 id="help-h">Help &amp; feedback</h2><button type="button" class="help-x" data-help-close aria-label="Close">×</button></div>
     <form class="help-form" novalidate>
       <p class="help-lead">${priv ? 'Ask for help, or tell us about a problem or an idea. It goes straight to TechTeamUp support.' : `Tell the TechTeamUp team about a problem, an idea or a question. It's posted for you on GitHub.`}</p>
+      ${past ? '<p class="help-past"></p>' : ''}
       <div class="help-kinds" role="radiogroup" aria-label="What is it?">
         <label><input type="radio" name="kind" value="problem" checked><span>Problem</span></label>
         <label><input type="radio" name="kind" value="idea"><span>Idea</span></label>
@@ -65,7 +68,6 @@ function build() {
       <div class="help-acts"><button type="button" class="btn secondary" data-help-close>Cancel</button><button type="submit" class="btn primary" data-help-send>Send</button></div>
     </form>
     <div class="help-state" hidden aria-live="polite"></div>
-    <div class="help-mine" hidden><h3>Your reports</h3><ul></ul></div>
   </div>`;
   document.body.append(dlg);
   const form = dlg.querySelector('form');
@@ -78,6 +80,8 @@ function build() {
     if (e.target.closest('[data-pic-remove]')) dropPicture();
   });
   dlg.addEventListener('close', () => {
+    // On the list they just added to: drawn again with it, unless they have started on another.
+    if (/^\/feedback\/?$/.test(location.pathname) && state.shown && form.hidden) location.reload();
     if (state.note?.mr?.state === 'recording') dropNote(); // stopped already, by them or by Send: it is kept
   });
   form.addEventListener('change', (e) => {
@@ -96,6 +100,10 @@ function build() {
     e.preventDefault();
     usePicture(() => f);
   });
+  ta.addEventListener('input', () => {
+    state.cid = uid(); // other words are another report, for the same reason as with a note or a picture
+    pastLink();
+  });
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     send();
@@ -105,12 +113,9 @@ function build() {
 
 function open() {
   if (!dlg) build();
-  // An answer not read yet comes first, above the form.
-  dlg.classList.toggle('help-news', priv && !!document.querySelector('.help-dot'));
   if (!dlg.open) dlg.showModal();
   if (state.following) follow(state.following);
   else showForm(false);
-  loadMine();
 }
 function close() {
   dlg?.close();
@@ -129,7 +134,16 @@ function showForm(fresh) {
   }
   form.hidden = false;
   dlg.querySelector('.help-state').hidden = true;
-  if (!document.querySelector('.help-dot')) setTimeout(() => form.querySelector('textarea').focus(), 30);
+  const line = form.querySelector('.help-past');
+  if (line) line.innerHTML = priv && document.querySelector('.help-dot') ? 'Support has answered you. <a href="/feedback">Read the answer</a>' : `<a href="/feedback">See what you've sent before</a>`;
+  pastLink();
+  setTimeout(() => form.querySelector('textarea').focus(), 30);
+}
+
+// The way to what they sent before, while leaving for it loses nothing.
+function pastLink() {
+  const p = dlg?.querySelector('.help-past');
+  if (p) p.hidden = !!(dlg.querySelector('textarea').value.trim() || state.pic || state.note);
 }
 
 function err(text) {
@@ -141,7 +155,7 @@ function err(text) {
 // Nothing went. Said in the panel, and on the page when they closed the panel after pressing Send.
 function notSent(text) {
   err(text);
-  if (!dlg.open) toast(`Your report wasn't ${priv ? 'sent' : 'posted'}. Open Help & feedback to send it again.`);
+  if (!dlg.open) toast(`Your report wasn't ${priv ? 'sent' : 'posted'}. ${WAY} to send it again.`);
 }
 
 async function send() {
@@ -168,7 +182,7 @@ async function send() {
       form.querySelector('textarea').focus();
       return;
     }
-    state.posting = true;
+    state.posting = form.querySelector('textarea').readOnly = true; // what shows is what goes
     drawNote();
     const r = await api('POST', '/api/help', { kind: new FormData(form).get('kind'), message, voice: note?.id || null, client_id: state.cid, private: priv, ...(pic ? { picture: pic.url } : {}), page: location.href, viewport: `${innerWidth}x${innerHeight}` });
     if (note) Object.assign(note, { sent: r.id, id: null }); // the saved copy is the report's now
@@ -177,7 +191,7 @@ async function send() {
   } catch (e) {
     notSent(navigator.onLine ? e.message : "You're offline. Nothing was lost: press Send again when you're back.");
   } finally {
-    state.sending = state.posting = false;
+    state.sending = state.posting = form.querySelector('textarea').readOnly = false;
     btn.disabled = !!(state.pic && !state.pic.url);
     drawNote();
   }
@@ -202,7 +216,6 @@ async function follow(id, first = null) {
     await new Promise((ok) => setTimeout(ok, 1500));
   }
   state.following = null;
-  loadMine();
 }
 
 function render(r) {
@@ -214,7 +227,7 @@ function render(r) {
     form.hidden = false;
     box.hidden = true;
     err(`It wasn't ${priv ? 'sent' : 'posted'}: ${r.error || 'something went wrong'} Your words are still here.`);
-    if (!dlg.open) toast(`Your report wasn't ${priv ? 'sent' : 'posted'}. Open Help & feedback to send it again.`);
+    if (!dlg.open) toast(`Your report wasn't ${priv ? 'sent' : 'posted'}. ${WAY} to send it again.`);
     return;
   }
   form.hidden = true;
@@ -224,43 +237,17 @@ function render(r) {
   if (r.status === 'sent') {
     state.cid = uid();
     state.shown = r.id;
-    box.innerHTML = `<p class="help-done">Thanks, support has it. The answer will show here, with a dot on Help &amp; feedback when it's in.</p><p class="help-title">${esc(r.title)}</p><div class="help-acts"><button type="button" class="btn secondary" data-help-again>Send another</button><button type="button" class="btn primary" data-help-close>Close</button></div>`;
+    box.innerHTML = `<p class="help-done">Thanks, support has it. You'll find it, and the answer, in <a href="/feedback">Your feedback</a>.</p><p class="help-title">${esc(r.title)}</p><div class="help-acts"><button type="button" class="btn secondary" data-help-again>Send another</button><button type="button" class="btn primary" data-help-close>Close</button></div>`;
     return;
   }
   if (r.status === 'posted') {
     state.cid = uid();
-    state.shown = r.id; // shown above, so not again in Your reports
+    state.shown = r.id;
     box.innerHTML = `<p class="help-done">Thanks, it's posted on GitHub. The TechTeamUp team will see it, and anyone can follow it.</p><p class="help-post">${postLink(r)}</p><p class="help-title">${esc(r.title)}</p><div class="help-acts"><button type="button" class="btn secondary" data-help-again>Send another</button><button type="button" class="btn primary" data-help-close>Close</button></div>`;
     if (!dlg.open) toast(`Your report is on GitHub: ${r.post}${r.number ? ` #${r.number}` : ''}.`, r.url);
     return;
   }
-  box.innerHTML = `<p class="help-busy"><i class="help-spin" aria-hidden="true"></i>${esc(STEP[r.status] || 'Sending…')}</p>${r.error ? `<p class="help-note">${esc(r.error)}</p>` : ''}<p class="help-note">You can close this: it carries on, ${priv ? 'and it stays in your list here.' : "and the link shows here when it's posted."}</p>`;
-}
-
-async function loadMine() {
-  try {
-    const { reports } = await api('GET', '/api/help');
-    const wrap = dlg.querySelector('.help-mine');
-    const list = (reports || []).filter((r) => r.id !== state.following && r.id !== state.shown);
-    wrap.hidden = !list.length;
-    wrap.querySelector('ul').innerHTML = list
-      .map((r) => priv && r.status === 'sent' ? `<li class="help-qa"><span class="help-t">${esc(r.words || r.title)}</span>${r.picture ? `<a class="help-sent-pic" href="/api/help/${r.id}/picture" target="_blank" rel="noopener">${PIC}Picture you sent</a>` : ''}${r.answer ? `<p class="help-answer"><b>Support${r.answered_at ? `, ${esc(new Date(r.answered_at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}` : ''}</b>${esc(r.answer)}</p>` : '<span class="help-st">Waiting for an answer</span>'}</li>` : `<li>${r.status === 'posted' ? postLink(r) : `<span class="help-st">${r.status === 'failed' ? (priv ? 'Not sent' : 'Not posted') : 'Sending'}</span>`}<span class="help-t">${esc(r.title)}</span>${r.picture ? `<a class="help-sent-pic" href="/api/help/${r.id}/picture" target="_blank" rel="noopener">${PIC}Its picture</a>` : ''}${r.status === 'failed' && r.error ? `<span class="help-st">${esc(r.error)}</span>` : ''}${r.status === 'failed' && !(r.note_lost && !r.typed) ? `<button type="button" class="help-linkbtn" data-help-retry="${r.id}">${r.note_lost ? 'Send without the voice note' : 'Try again'}</button>` : ''}</li>`)
-      .join('');
-    if (priv && list.some((r) => r.answer) && document.querySelector('.help-dot')) api('POST', '/api/help/seen').then(() => document.querySelectorAll('.help-dot').forEach((d) => d.remove())).catch(() => {});
-    wrap.querySelectorAll('[data-help-retry]').forEach((b) =>
-      b.addEventListener('click', async () => {
-        b.disabled = true;
-        try {
-          const r = await api('POST', `/api/help/${b.dataset.helpRetry}/retry`);
-          follow(r.id, r);
-        } catch (e) {
-          err(e.message);
-        }
-      }),
-    );
-  } catch {
-    // the list is a convenience; the form still works
-  }
+  box.innerHTML = `<p class="help-busy"><i class="help-spin" aria-hidden="true"></i>${esc(STEP[r.status] || 'Sending…')}</p>${r.error ? `<p class="help-note">${esc(r.error)}</p>` : ''}<p class="help-note">You can close this: it carries on, ${priv ? 'and it will be in Your feedback.' : "and the link shows here when it's posted."}</p>`;
 }
 
 function toast(text, href = '') {
@@ -277,6 +264,7 @@ function toast(text, href = '') {
 function usePicture(get) {
   dropPicture(); // the one before is no longer what goes, whatever becomes of this one
   const pic = (state.pic = { url: '' });
+  pastLink();
   const box = dlg.querySelector('.help-pic');
   const sendBtn = dlg.querySelector('[data-help-send]');
   sendBtn.disabled = true;
@@ -326,6 +314,7 @@ const takePicture = () => usePicture(async () => (await import('./feedback/feedb
 function dropPicture() {
   if (state.pic?.see) URL.revokeObjectURL(state.pic.see);
   state.pic = null;
+  pastLink();
   state.cid = uid(); // with another picture, or none, it is another report: never answered with one the server already has
   const box = dlg?.querySelector('.help-pic');
   if (!box) return;
@@ -452,6 +441,7 @@ function removeNote() {
 }
 function drawNote() {
   const { note } = state;
+  pastLink();
   const line = dlg.querySelector('.help-voice');
   const mic = dlg.querySelector('.help-mic');
   const long = mmss(note?.seconds || 0);
@@ -477,3 +467,49 @@ document.addEventListener('click', (e) => {
   b.closest('details')?.removeAttribute('open'); // the Account menu on phones closes behind it
   open();
 });
+
+// The buttons on /feedback: send one that failed again, write back, and watch one still on its way.
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-help-retry]');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    await api('POST', `/api/help/${b.dataset.helpRetry}/retry`, {});
+    location.reload();
+  } catch (x) {
+    b.disabled = false;
+    toast(x.message);
+  }
+});
+const replying = document.querySelector('[data-help-reply]');
+if (replying) {
+  let cid = uid();
+  replying.addEventListener('input', () => (cid = uid())); // other words are another reply: never answered with one the server already has
+  replying.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = replying.querySelector('button');
+    const say = replying.querySelector('.help-err');
+    const box = replying.querySelector('textarea');
+    const message = box.value.trim();
+    say.hidden = !!message;
+    say.textContent = message ? '' : 'Write your reply first.';
+    if (!message || btn.disabled) return;
+    btn.disabled = box.readOnly = true; // typed on while it goes, the page drawn again would lose it
+    try {
+      await api('POST', `/api/help/${replying.dataset.helpReply}/reply`, { message, client_id: cid });
+      location.reload();
+    } catch (x) {
+      say.textContent = navigator.onLine ? x.message : "You're offline. Nothing was lost: press Send reply again when you're back.";
+      say.hidden = false;
+      btn.disabled = box.readOnly = false;
+    }
+  });
+}
+for (const li of document.querySelectorAll('[data-help-wait]')) {
+  const look = setInterval(async () => {
+    const r = await api('GET', `/api/help/${li.dataset.helpWait}`).catch(() => null);
+    if (!r || !FINAL.has(r.status) || dlg?.open) return;
+    clearInterval(look);
+    location.reload();
+  }, 3000);
+}

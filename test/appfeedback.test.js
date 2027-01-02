@@ -119,3 +119,16 @@ test('pages carry the Feedback tab only when it is set up; POST /api/feedback an
     srv2.close();
   }
 });
+
+test('feedback from before senders were kept is the one person\'s only where nobody else was ever added', () => {
+  for (const [added, n] of [[false, 1], [true, 0]]) {
+    const { db } = setup();
+    db.exec("CREATE TABLE app_feedback (client_id TEXT PRIMARY KEY, task_ref TEXT NOT NULL, created_at INTEGER NOT NULL)");
+    db.prepare("DELETE FROM users").run();
+    db.prepare("INSERT INTO users (id, email, pass_hash, created_at, name, role) VALUES (1, 'o@example.test', 'x', 1, 'O', 'admin')").run();
+    if (added) db.prepare("INSERT INTO meta (key, value) VALUES ('last_person_id', '2')").run();
+    db.prepare("INSERT INTO app_feedback VALUES ('a', 'X-1', 1)").run();
+    createAppFeedback({ db, tasks: null, baseUrl: '', brand: '', log: quiet });
+    assert.equal(db.prepare('SELECT count(*) n FROM app_feedback WHERE user_id = 1').get().n, n);
+  }
+});

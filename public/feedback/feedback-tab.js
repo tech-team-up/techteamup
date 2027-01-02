@@ -24,7 +24,7 @@ const css = `
 .fbt-tab svg{width:14px;height:14px}
 .fbt-scrim{position:fixed;inset:0;z-index:2147483001;background:rgba(15,23,42,.35);display:flex;justify-content:flex-end;align-items:stretch}
 .fbt-scrim[hidden]{display:none}
-.fbt-panel{accent-color:var(--fbt-accent);background:#fff;color:#111827;width:min(440px,100vw);height:100%;display:flex;flex-direction:column;box-shadow:-8px 0 24px rgba(0,0,0,.18);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.fbt-panel{color-scheme:light;accent-color:var(--fbt-accent);background:#fff;color:#111827;width:min(440px,100vw);height:100%;display:flex;flex-direction:column;box-shadow:-8px 0 24px rgba(0,0,0,.18);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 .fbt-head{display:flex;align-items:center;padding:14px 16px;border-bottom:1px solid #e5e7eb}
 .fbt-head h2{flex:1;margin:0;font-size:17px;font-weight:650}
 .fbt-x{border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:#6b7280;padding:4px 8px}
@@ -41,6 +41,7 @@ const css = `
 .fbt-shot{display:flex;flex-direction:column;gap:6px}
 .fbt-shot img{align-self:flex-start;width:auto;height:auto;max-width:100%;max-height:180px;border:1px solid #e5e7eb;border-radius:6px}
 .fbt-muted{color:#6b7280;font-size:13px;margin:0}
+.fbt-panel a{color:var(--fbt-accent);text-decoration:underline}
 .fbt-panel details summary{cursor:pointer;color:#374151}
 .fbt-panel details input{margin-top:8px}
 .fbt-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid #e5e7eb}
@@ -285,8 +286,10 @@ function mount() {
   const close = () => { scrim.hidden = true; opener?.focus?.(); };
   // the picture is taken before the panel shows, so it is the page underneath
   tab.addEventListener('click', open);
+  document.addEventListener('click', (e) => e.target.closest('[data-feedback-open]') && open()); // Local change: the button on /feedback
   scrim.addEventListener('click', (e) => { if (e.target === scrim || e.target.closest('[data-close]')) close(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !scrim.hidden) close(); });
+  ta.addEventListener('input', () => { cid = uid(); }); // Local change: other words are another report, never answered with one the server already has
   ta.addEventListener('paste', (e) => {
     const it = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
     if (it) { pasted = it.getAsFile(); $('[data-hint]').textContent = 'Picture pasted. It is sent instead of the screenshot.'; }
