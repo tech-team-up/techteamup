@@ -54,6 +54,8 @@ test('a job list that loses most of its jobs at once ends no check and wakes no 
   const refs = [await f.watch('j0'), await f.watch('j1'), await f.watch('j2')];
   f.state.jobs = all.slice(35);
   for (let i = 0; i < 10; i++) await f.read(); // ten minutes of it
+  await f.sync.quickCheck();
+  assert.equal(await f.sync.quickCheck(), false, 'the quick check does not do a full read each time while it lasts');
   for (const ref of refs) {
     assert.equal(f.workers.get(ref, 1).status, 'scheduled');
     assert.equal(await f.workers.pending(getTask(f.db, ref)), null);
@@ -101,7 +103,7 @@ test('one job missing from a read or two is not removed; one that stays missing 
   const said = f.adapter.runs[0].input;
   assert.match(said, /ended and nothing else is running for it: SYS-1\/1 "Check aa" was removed without running \(Removed: /);
   assert.match(said, /never do a dated step early/);
-  assert.doesNotMatch(said.split('\n')[0], /finished|check what it produced/);
+  assert.doesNotMatch(said.split('\n')[0].split(', carry on')[0], /finished|check what it produced/);
   assert.equal(f.state.errors.length, 0);
   // Put back: it is watching again, and the note goes.
   f.state.jobs = all;

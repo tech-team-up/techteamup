@@ -23,6 +23,7 @@ export function migrateJobGone(db) {
 export function createJobGone({ db, log = console, now = Date.now }) {
   const reads = new Map(); // job id -> reads in a row without it
   const broken = new Set(); // agents whose list is short of many jobs now
+  const soon = new Set(); // agents with a job or a few to be settled within minutes
   const back = db.prepare('UPDATE task_types SET job_missing_since = NULL, job_unrun_at = NULL WHERE id = ?');
   const first = db.prepare('UPDATE task_types SET job_missing_since = ? WHERE id = ?');
   const gone = db.prepare("UPDATE task_types SET enabled = 0, last_status = 'removed', next_run_at = NULL, job_missing_since = NULL, job_unrun_at = ? WHERE id = ?");
@@ -49,6 +50,7 @@ export function createJobGone({ db, log = console, now = Date.now }) {
       broken.add(agent);
       log.error(`scheduled jobs: ${missing.length} of ${known.length} are missing from the ${agent ? `${agent} ` : ''}agent's job list at once. They are kept as they were, because a list like that is usually broken, and count as removed only if they are still missing in an hour.`);
     } else if (!many && broken.delete(agent)) log.log(`scheduled jobs: the ${agent ? `${agent} ` : ''}agent's job list is whole again`);
+    soon.delete(agent);
     for (const t of missing) {
       const n = (reads.get(t.cron_job_id) || 0) + 1;
       const since = t.job_missing_since ?? at;
@@ -62,9 +64,11 @@ export function createJobGone({ db, log = console, now = Date.now }) {
         changed.add(t.cron_job_id);
       } else {
         reads.set(t.cron_job_id, n);
+        if (!many) soon.add(agent);
         if (t.job_missing_since == null) first.run(since, t.id);
       }
     }
   }
-  return { read, waiting: () => reads.size > 0 };
+  // Worth another read soon. A broken list isn't: the ordinary full reads wait that out.
+  return { read, waiting: () => soon.size > 0 };
 }

@@ -203,7 +203,7 @@ export function createCronSync({ db, adapter, log = console, onChange = () => {}
   }
 
   // A cheap look at the job list and the newest cron sessions; a full sync only when
-  // something moved since the last look, or while a job missing from the list is being waited out.
+  // something moved since the last look, or while a job or two missing from the list are being waited out.
   let lastSig = null;
   async function quickCheck() {
     try {

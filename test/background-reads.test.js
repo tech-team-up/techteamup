@@ -254,5 +254,5 @@ test('the background passes read pages for the live work, not the whole history'
   // Same results as before the change: the wakers found nothing due, the sweep the open tasks only.
   assert.equal(db.prepare("SELECT COUNT(*) n FROM tasks WHERE snoozed_until IS NOT NULL").get().n, 1);
   assert.equal(cronJobState(db, 'job0').state, 'running');
-  assert.equal(cronJobState(db, 'job5').state, 'ended'); // the empty job list above removed it
+  assert.equal(cronJobState(db, 'job5').state, 'scheduled'); // one empty job list, as above, removes nothing
 });
