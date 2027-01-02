@@ -1496,9 +1496,9 @@ export function laterHtml(items = []) {
     .map((x) => {
       const files = x.files?.length ? `<div class="later-files">${esc(x.files.map((f) => f.name).join(', '))}</div>` : '';
       const failed = x.status === 'failed';
-      const head = failed ? `${I.clock}Not sent: ${esc(x.error || 'something went wrong')}` : x.status === 'sending' ? `<i class="spin"></i>Sending…` : `${I.clock}Sends ${esc(x.when)} (${esc(appClock.label)})`;
+      const head = failed ? `${I.clock}Not sent: ${esc(x.error || 'something went wrong')}` : x.status === 'sending' ? `<i class="spin"></i>Sending…` : x.waits ? `${I.clock}Waiting for the agent. It sends by itself.` : `${I.clock}Sends ${esc(x.when)} (${esc(appClock.label)})`;
       const acts = failed ? '<div class="qacts"><button type="button" data-lact="seen">Dismiss</button></div>' : x.status === 'pending' ? '<div class="qacts"><button type="button" data-lact="edit">Edit</button><button type="button" data-lact="now">Send now</button><button type="button" data-lact="cancel">Cancel</button></div>' : '';
-      return `<li class="t-owner pending later-item${failed ? ' failed' : ''}" data-lid="${esc(x.id)}" data-words="${esc(x.text)}" data-at="${esc(x.at)}"><div class="bubble"><div class="who sendstate">${head}</div><div class="later-words">${richText(x.text)}</div>${files}${acts}</div></li>`;
+      return `<li class="t-owner pending later-item${failed ? ' failed' : ''}" data-lid="${esc(x.id)}" data-words="${esc(x.text)}" data-at="${esc(x.at)}"${x.waits ? ' data-waits' : ''}><div class="bubble"><div class="who sendstate">${head}</div><div class="later-words">${richText(x.text)}</div>${files}${acts}</div></li>`;
     })
     .join('');
 }

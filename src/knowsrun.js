@@ -38,7 +38,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     const d = await adapter.plain(system, user, o).catch((e) => { log.error?.(`who gets what: ${e.message}`); if (e.noAddon) throw e;
       // It answered with nothing: it is there, and won't take these words.
       if (/^no answer: empty/.test(e.message)) throw Object.assign(say('This couldn’t be checked, so it hasn’t been sent. Try putting it another way.', 422), { declined: true });
-      throw say('This couldn’t be checked before passing it on, because the agent isn’t answering. It hasn’t been sent. Try again shortly.', 503); });
+      throw Object.assign(say('This couldn’t be checked before passing it on, because the agent isn’t answering. It hasn’t been sent. Try again shortly.', 503), { away: true }); });
     spent.push({ what: system.slice(0, 40), ms: Date.now() - at, in: d.in, out: d.out });
     if (spent.length > 500) spent.shift();
     log.log?.(`who gets what: ${spent.at(-1).what} ${spent.at(-1).ms} ms`);
@@ -450,6 +450,16 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
     const send = tasks.message;
     // Taps are the app's own words. What has no person behind it (a routine's note, an approval's result) isn't sorted here.
     tasks.message = async (ref, text, o = {}) => {
+      const at = getTask(db, ref)?.id;
+      const had = extra.get(at);
+      const words = new Map();
+      try { return await check(ref, text, o, words); } catch (e) {
+        // Tried again later as if never sent, so what was set aside for its turn goes back.
+        if (e.away) { if (had) extra.set(at, had); else extra.delete(at); early.delete(at); words.forEach((v, id) => read.set(id, v)); }
+        throw e;
+      }
+    };
+    const check = async (ref, text, o, words) => {
       const t = getTask(db, ref);
       if (!on() || !t || t.deleted_at || o.tap || (o.via && !o.user && /approval/i.test(o.via))) return send(ref, text, o);
       const uid = o.user?.id ?? ownerIdOf(db, t);
@@ -460,6 +470,7 @@ export function startKnows({ db, tasks = null, ask = null, files = null, adapter
       // Each file is read first. One not everybody here may have isn't put in front of the agent in this work.
       const ids = o.files?.ids || [];
       for (const id of ids) await api.readFile(id, { taskId: t.id, teamId: t.brand_id, apart: isPrivate(db, t.id) && !own, own, by: uid });
+      ids.forEach((id) => read.has(id) && words.set(id, read.get(id)));
       const out = ids.filter((id) => (files.row(id)?.kind !== 'audio' || unheard(files.row(id))) && (K.sickFile(db, id) || !readers.every((u) => K.mayFile(db, u, id))));
       out.forEach((id) => read.delete(id));
       add(t.id, wordsIn(ids));

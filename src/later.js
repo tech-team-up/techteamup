@@ -14,6 +14,7 @@ import { cardKey } from './cards.js';
 import { noTask } from './unknownref.js';
 
 const DAY = 86400_000;
+const AGAIN = 60_000;
 // The soonest a message can be held for: anything sooner is just sending it.
 export const MIN_AHEAD = 1;
 // A fired ask stays listed (on any device) until its outcome has been seen, for this long.
@@ -62,8 +63,9 @@ export function setupLater(db) {
   );
   CREATE INDEX IF NOT EXISTS later_due ON later(status, due_at);`);
   // Who wrote it (null: the account's owner), and with teams on the team it is for.
+  // waits: sent, but it couldn't be checked while the agent was away (knowsrun.js), so it is tried again each minute.
   // card: what was up on the task when it was written (cards.js), so it never answers a question asked since.
-  for (const [c, def] of [['user_id', 'INTEGER'], ['team_id', 'INTEGER'], ['own', 'INTEGER'], ['card', 'TEXT']]) if (!db.prepare("SELECT 1 FROM pragma_table_info('later') WHERE name = ?").get(c)) db.exec(`ALTER TABLE later ADD COLUMN ${c} ${def}`);
+  for (const [c, def] of [['user_id', 'INTEGER'], ['team_id', 'INTEGER'], ['own', 'INTEGER'], ['card', 'TEXT'], ['waits', 'INTEGER']]) if (!db.prepare("SELECT 1 FROM pragma_table_info('later') WHERE name = ?").get(c)) db.exec(`ALTER TABLE later ADD COLUMN ${c} ${def}`);
 }
 
 export function createLater({ db, ask = null, tasks = null, attachments = async () => null, claim = () => {}, discard = () => {}, onChange = () => {}, log = console, everyMs = 15_000 }) {
@@ -84,26 +86,25 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
     const out = { id: r.id, kind: r.kind, text: r.text, files: filesOf(r).map((f) => ({ id: f.id, name: f.name, kind: f.kind })), due_at: r.due_at, when: ukWhen(r.due_at, nowMs), at: ukLocalValue(r.due_at), status: r.status };
     if (r.kind === 'message') out.ref = getTaskById(db, r.task_id)?.ref || null;
     if (r.ask_id) out.ask_id = r.ask_id;
+    if (r.waits) out.waits = true;
     if (r.error) out.error = r.error;
     return out;
   };
 
-  function add({ kind = 'ask', ref = null, text = '', files = [], at, userId = null, place = null, nowMs = Date.now() }) {
+  function add({ kind = 'ask', ref = null, text = '', files = [], at, userId = null, place = null, nowMs = Date.now(), waits = false, id = crypto.randomUUID(), card = null }) {
     if (!['ask', 'message'].includes(kind)) throw Object.assign(new Error('kind must be ask or message.'), { status: 400 });
     const body = String(text || '').trim();
     const list = (Array.isArray(files) ? files : []).filter((f) => f && typeof f.id === 'string').slice(0, 20).map((f) => ({ id: f.id, name: String(f.name || 'file').slice(0, 200), kind: String(f.kind || 'file').slice(0, 20) }));
     if (!body && !list.length) throw Object.assign(new Error('Write the message first.'), { status: 400 });
     let taskId = null;
-    let card = null;
     if (kind === 'message') {
       const t = getTask(db, ref);
       if (!t) throw noTask(ref, { status: 404 });
       taskId = t.id;
-      card = cardKey(t);
+      card ??= cardKey(t);
     }
-    const due = sendAt(at, nowMs);
-    const id = crypto.randomUUID();
-    db.prepare('INSERT INTO later (id, kind, task_id, text, files, due_at, created_at, user_id, team_id, own, card) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, kind, taskId, body, JSON.stringify(list), due, nowMs, userId, place?.team ?? null, place?.own == null ? null : place.own ? 1 : 0, card);
+    const due = waits ? nowMs + AGAIN : sendAt(at, nowMs);
+    db.prepare('INSERT INTO later (id, kind, task_id, text, files, due_at, created_at, user_id, team_id, own, card, waits) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, kind, taskId, body, JSON.stringify(list), due, nowMs, userId, place?.team ?? null, place?.own == null ? null : place.own ? 1 : 0, card, waits ? 1 : 0);
     const r = row(id);
     log.log?.(`send later: ${kind}${ref ? ` ${ref}` : ''} held until ${new Date(due).toISOString()}`);
     changed(r);
@@ -122,7 +123,7 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
     const r = held(id);
     const body = text == null ? r.text : String(text).trim();
     if (!body && !filesOf(r).length) throw Object.assign(new Error('Write the message first, or cancel it.'), { status: 400 });
-    const due = at == null || at === '' ? r.due_at : sendAt(at, nowMs);
+    const due = r.waits ? nowMs : at == null || at === '' ? r.due_at : sendAt(at, nowMs);
     const n = db.prepare("UPDATE later SET text = ?, due_at = ? WHERE id = ? AND status = 'pending'").run(body, due, r.id).changes;
     if (!n) throw Object.assign(new Error('It has already been sent.'), { status: 409, sent: true });
     changed(r);
@@ -173,6 +174,12 @@ export function createLater({ db, ask = null, tasks = null, attachments = async 
       }
       log.log?.(`send later: sent ${r.kind} ${r.id}`);
     } catch (e) {
+      // Nobody there to check it: it stays its writer's, and goes by itself when the agent is back.
+      if (e.away) {
+        db.prepare("UPDATE later SET status = 'pending', waits = 1, due_at = ? WHERE id = ?").run(Date.now() + AGAIN, r.id);
+        changed(r);
+        return true;
+      }
       log.error(`send later ${r.id}: ${e.message}`);
       db.prepare("UPDATE later SET status = 'failed', error = ? WHERE id = ?").run(`Could not send it: ${e.message}`, r.id);
     }

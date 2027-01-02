@@ -2754,6 +2754,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
   // The card a page had up when something was pressed or written on it (cards.js); null from a page that doesn't say.
   const cardOf = (req) => (typeof req.body?.card === 'string' ? req.body.card.slice(0, 40) : null);
   if (knows) knowsRoutes(app, { db, knows, express, page, adminShell: v.adminShell, adminOnly: (q, r) => adminOnly(q, r) });
+  const waitingFiles = (req) => ownUploads(req, Array.isArray(req.body.files) ? req.body.files.filter((x) => typeof x === 'string').slice(0, 20) : []).map((id) => files?.row(id)).filter(Boolean).map((f) => ({ id: f.id, name: f.name, kind: f.kind }));
   app.post('/t/:ref/message', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
     const wantsJson = req.is('json') || req.accepts(['html', 'json']) === 'json';
     try {
@@ -2785,6 +2786,8 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
         if (wantsJson) return res.json({ ref: task.ref, held: true, queue: queueFor(task.id) });
         return res.redirect(303, `/t/${task.ref}`);
       }
+      const waiting = task && receipt && later?.get(receipt);
+      if (waiting && later.writer(receipt) === (req.user?.id ?? later.writer(receipt))) return res.json({ ref: task.ref, waits: true, later: v.laterHtml(later.forTask(task.id, holder())) });
       // Held voice notes go later without a sender, so only the owner's are held.
       if (task && voiceSends && !asking && ownerIdOf(db, task) === (req.user?.id ?? ownerIdOf(db, task)) && voiceSends.holds(task.id, ids)) {
         voiceSends.hold({ id: receipt || `srv-${crypto.randomUUID()}`, taskId: task.id, text: req.body.text, ids, device, card: cardOf(req) ?? cardKey(task) });
@@ -2812,6 +2815,15 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       if (wantsJson) return res.json(r.queued && t ? { ...r, queue: queueFor(t.id) } : r);
       res.redirect(303, `/t/${r.ref}`);
     } catch (e) {
+      // The agent is away and the words couldn't be checked (Who gets what): held for their writer alone, and sent when
+      // it is back. An answer to a question isn't held: the question is still up, and may have changed by then.
+      const t = e.away && later && wantsJson && !(req.body.tap || req.body.beside || (req.body.q != null && req.body.q !== '')) ? getTask(db, req.params.ref) : null;
+      if (t) {
+        const id = typeof req.body.receipt === 'string' && /^[\w-]{8,64}$/.test(req.body.receipt) ? `web-${req.body.receipt}` : undefined;
+        later.add({ kind: 'message', ref: t.ref, text: req.body.text, files: waitingFiles(req), userId: req.user?.id ?? null, card: cardOf(req), waits: true, id });
+        tasks.markSeen(t.id);
+        return res.json({ ref: t.ref, waits: true, later: v.laterHtml(later.forTask(t.id, holder())) });
+      }
       const code = e.status === 409 ? 409 : 400;
       // A refused stale answer is the protection working, not a fault: noted, not an error.
       if (code === 409) console.log(`answer refused ${req.params.ref}${req.body.q != null ? ` q${req.body.q}` : ''}${req.body.tap ? ` tap "${String(req.body.text || '').slice(0, 60)}"` : ''} from ${deviceName(req.headers['user-agent']) || 'unknown device'}: ${e.message}`);
@@ -3532,6 +3544,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
 
   // Who an ask is for (teams on): the team, and private or not when the person said.
   const teamAsked = (b) => ({ team: b?.team ?? null, own: b?.private == null || b.private === '' ? null : b.private === true || String(b.private) === '1' });
+  const laterPlace = (req, b) => (req.user && asksWho(db) ? (knows?.on() && !b.team ? { team: null, own: teamAsked(b).own } : askPlace(db, req.user.id, teamAsked(b))) : null);
   app.post('/ask', express.urlencoded({ extended: false }), express.json(), async (req, res) => {
     if (!ask) return res.status(503).json({ error: 'Ask is not available' });
     // The Ask box goes to the main agent, or for a member who may not use it to an agent they may use
@@ -3542,10 +3555,18 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
       // The page chooses the id, so words sent again (the answer was lost, or a reload cut it off) are one ask.
       const id = typeof req.body.id === 'string' && /^[\w-]{16,64}$/.test(req.body.id) ? req.body.id : null;
       if (id && ask.get(id) && db.prepare('SELECT user_id FROM asks WHERE id = ?').get(id).user_id !== (req.user?.id ?? null)) return res.status(409).json({ error: 'Send that again.' });
+      if (id && later?.get(id)) return later.writer(id) === (req.user?.id ?? later.writer(id)) ? res.json({ later: later.get(id) }) : res.status(409).json({ error: 'Send that again.' });
       const got = await (ask.begin || ask.start)(req.body.text, { files: ids, id, userId: req.user?.id ?? null, ...teamAsked(req.body) });
       // With Who gets what on, the words as they were kept, so the page doesn't go on showing what was left out.
       res.json({ id: got, ...ask.get(got), ...(knows?.on() ? { text: db.prepare('SELECT text FROM asks WHERE id = ?').get(got)?.text } : {}) });
     } catch (e) {
+      // Nobody there to check it: held for its writer, and sent when the agent is back.
+      if (e.away && later) {
+        try {
+          const id = typeof req.body.id === 'string' && /^[\w-]{16,64}$/.test(req.body.id) ? req.body.id : undefined;
+          return res.json({ later: later.add({ text: req.body.text, files: waitingFiles(req), userId: req.user?.id ?? null, place: laterPlace(req, req.body), waits: true, id }) });
+        } catch (x) { log.error(`holding an ask: ${x.message}`); }
+      }
       res.status(e.status || 400).json({ error: e.message });
     }
   });
@@ -3588,7 +3609,7 @@ export function createApp({ diskCopy = null, operatorLogins = [], systems = null
     try {
       const b = req.body || {};
       if (b.kind === 'message' && !canSee(db, req.user, getTask(db, b.ref))) return res.status(404).json({ error: `No task ${b.ref}.` });
-      const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: (Array.isArray(b.files) ? b.files : []).filter((f) => typeof f?.id === 'string' && ownUploads(req, [f.id]).length), at: b.at, userId: req.user?.id ?? null, place: b.kind !== 'message' && req.user && asksWho(db) ? (knows?.on() && !b.team ? { team: null, own: teamAsked(b).own } : askPlace(db, req.user.id, teamAsked(b))) : null });
+      const item = later.add({ kind: b.kind === 'message' ? 'message' : 'ask', ref: b.ref || null, text: b.text, files: (Array.isArray(b.files) ? b.files : []).filter((f) => typeof f?.id === 'string' && ownUploads(req, [f.id]).length), at: b.at, userId: req.user?.id ?? null, place: b.kind !== 'message' ? laterPlace(req, b) : null });
       const t = item.ref ? getTask(db, item.ref) : null;
       res.json({ item, ...(t ? { later: v.laterHtml(later.forTask(t.id, holder())) } : {}) });
     } catch (e) {
