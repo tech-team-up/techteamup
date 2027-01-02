@@ -286,3 +286,21 @@ test('what a site answered reaches the task only as its readers may have it', as
   assert.match(said, /Result: done[\s\S]*trimmed/);
   assert.ok(asked.command && asked.text.includes('site_answered') && !said.includes('site_answered'));
 });
+
+test('with the limits on, what a system answered is on the approval page for owners and whoever said yes', async (t) => {
+  let on = false;
+  const limits = { on: () => on, tools: () => [], cut: async () => ({ ok: true, text: '{}' }), readersOfTask: () => [1], mayFile: () => true };
+  const { db, login, task, row, tool, ids } = await start(t, { knows: limits });
+  const ref = await task(1);
+  for (const who of [ids.kate, ids.sam]) db.prepare("INSERT INTO gated_approvers VALUES (?, 'web', NULL)").run(who);
+  await tool(1, ref, 'action_request', { system: 'Commands', action: 'send', details: SEND(`t${row(ref).id}-p`) });
+  const [nina, kate, sam] = [await login('owner'), await login('kate'), await login('sam')];
+  for (const p of [nina, kate, sam]) await p.step();
+  const link = `/approve/${db.prepare('SELECT id FROM gated_requests').get().id}`;
+  await kate.post(link, { ...press((await kate.get(link)).t), answer: 'yes' }, { json: false });
+  assert.equal(db.prepare('SELECT status FROM gated_requests').get().status, 'done');
+  const shown = async () => Promise.all([nina, kate, sam].map(async (p) => { const r = await p.get(link); assert.equal(r.s, 200); return r.t.includes('site_answered'); }));
+  assert.deepEqual(await shown(), [true, true, true], 'limits off: everybody who can open it');
+  on = true;
+  assert.deepEqual(await shown(), [true, true, false], 'limits on: not another approver');
+});
